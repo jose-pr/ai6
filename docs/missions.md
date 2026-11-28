@@ -1096,8 +1096,8 @@ the charge, or a person, decides it** ([Items are Reports](#items-are-reports)).
   also names the Agent and the provider IDs. `partial` and `overt` also list the tools
   the harness [refused in its last turn](agents.md#what-a-claude-code-mission-may-call). A report
   that fails is retried a few times, then dropped.
-- **Limits.** Review comments on a pull request are not forwarded to the Mission's
-  Run. Jira issues are not transitioned when a Mission starts, only when it ends.
+- **Limits.** Jira issues are not transitioned when a Mission starts, only when it ends.
+  Review comments reach a Mission only while it is unfinished (see Review comments below).
 
 ### Items are Reports
 
@@ -1211,6 +1211,18 @@ issue. A failed send is retried with a doubling delay and fails after `send_atte
 refusal (a call the tracker cannot make, a bad value, an unlinked issue) is never retried.
 Each queue and settle is audited and appears on the timeline as an `issue` event, never with
 the text.
+
+**Review comments.** Once a Mission's safe house has a Git branch, the Headquarters Station looks
+in each of the Operation's GitHub instances, at every `reply_every`, for the open pull request
+whose head is that branch, and links it to the Mission as `related`. The branch is AI6's own name,
+so nothing about the pull request is stored. The instance's replies then include the line comments
+of the pull request's reviews (`review_comments`, default true), each with its file and line,
+and they are delivered as an issue's replies are: from someone allowed to answer (a GitHub owner,
+member or collaborator, someone `reply_authors` names, the pull request's author), fenced as
+untrusted data, to a running Run or by a resume. The Run is marked exposed as `review`. A
+comment by the Operation's `cover_identity` name, and by the token's own login unless
+`ignore_own_review_comments = false`, is skipped as the Agent's own. A Mission that has
+ended is no longer looked at and hears no review comment; GitLab merge requests are not read.
 
 **Waiting on the issue.** An Agent that needs more data asks with `issue_request_info`: the
 question is an outbox entry like any other, the Mission becomes `blocked` with reason `issue`,
@@ -1329,6 +1341,17 @@ ai6 sleeper revoke G nightly-deps
   lease after a failover finds the key already used (queued, running or finished) and
   queues nothing. A window more than 24 hours old is skipped rather than run late.
 - **Prompt.** The prompt is the operator's own text, not fenced as untrusted data.
+- **An event instead of a schedule.** `on = "source:PROVIDER:EVENT"` (and no `schedule`) makes it
+  wait for an event a Source reports, such as `source:github:check_failed`: PROVIDER is a provider
+  ID or the name of one of the Operation's sources, EVENT is what the provider calls it. A Source
+  item the provider marks with that event fires the Sleeper instead of becoming a Report of its
+  own, once for each revision of the item (the same item polled again fires nothing, a changed
+  one fires again), by the same rules as a window: the brief's key comes from the item and its
+  revision, a standing Sleeper runs one event at a time, and `stations`, `agent` and `role` apply.
+  The brief names the event and the item's ID and quotes none of the item's own words. The trigger
+  is part of the definition, so editing it withdraws the approval; an event that arrives while
+  the Sleeper is unauthorized, stopped or still running is on the timeline as `skipped` with the
+  reason and is not kept for later. No bundled provider reports an event yet.
 - **Stations.** `stations = ["ID", ...]` limits the sleeper's briefs to those Stations, as a
   brief's `stations` does: it narrows the Operation's list and never widens it.
 - **A standing Mission.** With `standing = true` the sleeper is one Mission,

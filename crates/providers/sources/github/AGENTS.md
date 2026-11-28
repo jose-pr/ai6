@@ -28,6 +28,7 @@ impl ai6::Tracker for Github {
     fn capabilities(&self, item: Option<String>) -> Result<TrackerCapabilities, ProviderError>;
     fn issue(&self, item: String) -> Result<TrackerIssue, ProviderError>;
     fn replies(&self, request: ReplyPoll) -> Result<ReplyBatch, ProviderError>;
+    fn pull_for_branch(&self, branch: String) -> Result<Option<String>, ProviderError>;   // the open pull request with that head branch, as `owner/name#N`
     fn post(&self, post: TrackerPost) -> Result<PostedComment, ProviderError>;
     fn update(&self, update: TrackerUpdate) -> Result<(), ProviderError>;
     fn create(&self, spec: IssueSpec) -> Result<TrackerIssue, ProviderError>;
@@ -56,6 +57,8 @@ as the value of `Settings` (the provider's `config`).
 
 | `reply_authors` | `[]` | logins besides the issue's author and the associations below whose comments may answer a question |
 | `reply_associations` | `["OWNER", "MEMBER", "COLLABORATOR"]` | `author_association` values that may answer |
+| `review_comments` | true | read pull requests' review line comments as replies, and find a pull request by its head branch; false reads only the conversation's comments |
+| `ignore_own_review_comments` | true | skip review comments written by the token's own login (`GET /user`), taken for the Agent's own |
 | `capability_ttl_secs` | 600 | how long the repository's labels and settings are remembered |
 | `board_url` | the repository's issues page | an `https` page where people read the issues as a board (a Projects board); `board_url` the provider answers (GitHub's own site by default, or the host of a GitHub Enterprise `api_url` ending `/api/v3`; none for another root) |
 
@@ -102,8 +105,13 @@ never reach the provider, nor do the Station's own keys (`status_labels`, `statu
 - **Replies** read `GET .../issues/comments?since=` (repository-wide, cursor = newest
   `updated_at`, inclusive) for the issues asked about. `permitted`: the comment's
   `author_association` is in `reply_associations`, the login is in `reply_authors`, or the
-  login is the issue's author. `own`: the login is the token's (`GET /user`), or the comment
-  carries the provider's marker, for a token with no user.
+  login is the issue's author. `own`: the comment carries the provider's marker.
+  With `review_comments` they also read `GET .../pulls/comments?since=` (the same cursor): each
+  is a reply on its pull request, ID `review:<id>` (`ai6::REVIEW_REPLY_PREFIX`), body headed
+  `On path:line:`, `own` when its author is the token's login (unless
+  `ignore_own_review_comments = false`). **Pull request of a branch**: `pull_for_branch` lists
+  `GET .../pulls?head=owner:branch&state=open` and answers the first; a branch in a fork is not
+  found.
 - **Token**: read from `token_env` on each call; a missing token is an error for every call
   but a read (`GET`), and a private repository answers a read with no token with 404, so that
   error names the unset variable. Errors name the variable, never the value or a response body.
@@ -112,4 +120,3 @@ never reach the provider, nor do the Station's own keys (`status_labels`, `statu
 - **Rate limits**: a 429, or a 403 with `x-ratelimit-remaining: 0`, is an error naming
   the reset time; the cursor does not move and the Station polls again at its next interval.
 - Every request has a `request_timeout_secs` (30 s) timeout and follows no redirects.
-- Review comments on a pull request are not forwarded to the Mission's Run.

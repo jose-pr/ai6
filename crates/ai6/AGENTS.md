@@ -3576,6 +3576,7 @@ pub struct SourceItem {    // also serde Serialize/Deserialize: a Report keeps t
     pub updated: String,       // ISO 8601, as the provider spells it
     pub code: Option<String>,  // the item's code as a person writes it ("AI6-64", "63"); in the Mission ID, made safe
     pub code_tag: Option<String>,  // names the tracker when `code` does not ("gh"); replaced by the instance's name when it is not its provider's only one in the Operation
+    pub event: Option<String>,     // the event the item reports in the provider's words ("check_failed"); an authorized Sleeper with `on = "source:PROVIDER:EVENT"` takes the item instead of a Report. Set by the provider, never from text
 }
 pub struct SourcePoll { pub cursor: Option<String> }
 pub struct SourceBatch { pub items: Vec<SourceItem>, pub cursor: Option<String> }
@@ -3661,6 +3662,7 @@ pub struct TrackerIssue { pub id, native_id, title, body, state /* open|closed *
     pub priority: Option<String>, pub code: Option<String>, pub code_tag: Option<String> }
     // code and code_tag as SourceItem's: what a Mission created with the issue is numbered by
 pub struct ReplyPoll { pub items: Vec<String>, pub since: Option<String> }
+pub const REVIEW_REPLY_PREFIX: &str = "review:";   // starts the ID of a reply that is a pull request's review comment (read as exposure source `review`)
 pub struct Reply { pub id, item, author_id, author: String, pub permitted: bool,
     pub own: bool, pub body: String, pub created: String }   // body untrusted
 pub struct ReplyBatch { pub replies: Vec<Reply>, pub cursor: Option<String> }
@@ -3677,6 +3679,7 @@ pub trait Tracker: Send + Sync {
     fn capabilities(&self, item: Option<String>) -> Result<TrackerCapabilities, ProviderError>;
     fn issue(&self, item: String) -> Result<TrackerIssue, ProviderError>;
     fn replies(&self, request: ReplyPoll) -> Result<ReplyBatch, ProviderError>;
+    fn pull_for_branch(&self, branch: String) -> Result<Option<String>, ProviderError>;   // optional (default None): the open pull request whose head is the branch, as an item ID
     fn post(&self, post: TrackerPost) -> Result<PostedComment, ProviderError>;
     fn update(&self, update: TrackerUpdate) -> Result<(), ProviderError>;
     fn create(&self, spec: IssueSpec) -> Result<TrackerIssue, ProviderError>;
@@ -3711,7 +3714,8 @@ pub enum LinkRelation { Source, Related, Child, Parent, Mirror }   // snake_case
 pub enum LinkState { Proposed, Active, Unlinked }
 pub struct IssueLink { pub operation, mission_id, tracker, item: String, pub url: Option<String>,
     pub relation: LinkRelation, pub state: LinkState, pub linked_by: String /* m | agent:CODENAME | person:SUBJECT */,
-    pub linked_at: f64, pub status_comment: Option<String>, pub phase: Option<String> }
+    pub linked_at: f64, pub status_comment: Option<String>, pub phase: Option<String>,
+    pub branch: Option<String> /* the Mission's Git branch while it is unfinished (`set_issue_branch`); the Headquarters Station links the pull request with that head as `related` by `m` */ }
 pub enum OutboxKind { Status, Report, Comment, Question, Update, Create, Link }
 pub enum OutboxState { Pending, Held, Sending, Posted, Refused, Failed }
 pub struct OutboxEntry { pub id: String, operation, mission_id, tracker, item: String, kind: OutboxKind,
@@ -3777,7 +3781,7 @@ work, `weakenings()` lists each value looser than the default, printed at start 
 `sources` are read on the web. `compose_status(disclosure, phase)` words a status for the cover policy; `is_ready_label(operation,
 label)` says whether a label would start work.
 
-`IssueLink` also carries `snapshot: Option<IssueSnapshot { title, body, state, labels, priority }>`, what the issue said when last read (untrusted; `set_issue_snapshot`). `[registry.limits.issues]` adds
+`IssueLink` also carries `branch: Option<String>` (`MissionIssueStore::set_issue_branch(mission, Option<&str>)`, `None` once the Mission ends), and `snapshot: Option<IssueSnapshot { title, body, state, labels, priority }>`, what the issue said when last read (untrusted; `set_issue_snapshot`). `[registry.limits.issues]` adds
 `replies_per_mission` 200 and `reply_bytes` 64 KiB; `[sources]` adds `reply_every` 60 s.
 `OnTimeout` is `resume`, `fail` or `wait`. New green ink kinds `issue-close`, `issue-assign` and
 `issue-comment` (`ISSUE_CLOSE`, `ISSUE_ASSIGN`, `ISSUE_COMMENT`; `licensed` adds `issue-close` to
@@ -3864,7 +3868,8 @@ An Operation's `sleepers.<name>` tables are standing orders. Names use letters, 
 
 ```rust
 pub struct Sleeper {
-    pub schedule: String,        // five-field cron in UTC
+    pub schedule: String,        // five-field cron in UTC; empty for an event order
+    pub on: Option<String>,      // `source:PROVIDER:EVENT` instead of a schedule (exactly one of the two); part of the fingerprint
     pub title: String,
     pub prompt: String,          // operator-written; not fenced
     pub agent: Option<String>,
@@ -3877,11 +3882,17 @@ pub struct Sleeper {
     // of a Sleeper that sets neither is what it was before they existed
 impl Sleeper {
     pub fn validate(&self) -> Result<(), String>;   // also refuses a `stations` entry that is no Station ID
+    pub fn trigger(&self) -> Option<EventTrigger>;   // the parsed `on`
+    pub fn when(&self) -> &str;   // `on`, else the schedule
     pub fn fingerprint(&self) -> String;   // SHA-256 over every field; any edit changes it
     pub fn due_window(&self, now: i64, since: i64, limits: &SleeperLimits) -> Option<i64>;   // after since, within catch_up
     pub fn latest_window(&self, now: i64, limits: &SleeperLimits) -> Option<i64>;
     pub fn window_before(&self, window: i64, limits: &SleeperLimits) -> Option<i64>;
 }
+pub struct EventTrigger { pub source: String /* provider ID or source name */, pub event: String }
+impl EventTrigger { pub fn parse(text: &str) -> Result<Self, String>; }
+pub struct SleeperEvent { pub instance: String, pub event: String, pub item: String, pub revision: String }
+impl SleeperEvent { pub fn label(&self) -> String; }   // "event-<16 hex>": stands where a window's label would
 pub struct SleeperAuthorization { pub fingerprint: String, pub authorized_by: String, pub at: i64, pub mark: Option<SleeperMark> }
 pub struct SleeperMark { pub since: i64, pub window: i64, pub settled: bool, pub why: Option<String> }
 impl SleeperMark { pub fn new(since: i64, window: i64) -> Self; }   // settled when window <= since
@@ -3903,6 +3914,7 @@ SleeperStore::sleeper_authorization(operation: &str, name: &str) -> io::Result<O
 SleeperStore::revoke_sleeper(operation: &str, name: &str) -> io::Result<bool>   // and its mark
 SleeperStore::mark_sleeper(operation: &str, name: &str, mark: &SleeperMark) -> io::Result<bool>   // false with no approval
 SleeperStore::fire_sleeper(operation: &str, name: &str, sleeper: &Sleeper, window: i64, received_by: &str) -> io::Result<Fire>
+SleeperStore::fire_sleeper_event(operation: &str, name: &str, sleeper: &Sleeper, event: &SleeperEvent, received_by: &str) -> io::Result<Fire>   // once per label; the brief names the event and item, quotes none of the item's text
 ```
 
 Cron fields take `*`, numbers, `a-b`, `,` lists and `/step`; day-of-week is 0-7 (0 and 7 are
