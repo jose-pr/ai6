@@ -574,8 +574,10 @@ impl AntigravityHandler {
             if !commands && !lifted {
                 plan.deny.extend(
                     [
-                        "mcp(ai6-theater/theater_run)",
-                        "mcp(ai6-theater/theater_write)",
+                        "mcp(ai6-theater/exec)",
+                        "mcp(ai6-theater/fs_write)",
+                        "mcp(ai6-theater/edit)",
+                        "mcp(ai6-theater/apply_patch)",
                     ]
                     .map(str::to_owned),
                 );

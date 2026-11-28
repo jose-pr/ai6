@@ -1167,7 +1167,7 @@ fn remote_hands_turns_its_own_tools_off_and_at_desk_the_theaters_commands_too() 
         !launch
             .rules("deny")
             .iter()
-            .any(|rule| rule.contains("theater_run"))
+            .any(|rule| rule.contains("exec"))
     );
 
     let (_root, wd) = checkout();
@@ -1176,14 +1176,8 @@ fn remote_hands_turns_its_own_tools_off_and_at_desk_the_theaters_commands_too() 
     let fake = Fake::with(vec![turn(fixture!("turn_answer.jsonl"))]);
     let _run = started(&fake, request, "");
     let deny = fake.launch().rules("deny");
-    assert!(
-        deny.iter()
-            .any(|rule| rule == "mcp(ai6-theater/theater_run)")
-    );
-    assert!(
-        deny.iter()
-            .any(|rule| rule == "mcp(ai6-theater/theater_write)")
-    );
+    assert!(deny.iter().any(|rule| rule == "mcp(ai6-theater/exec)"));
+    assert!(deny.iter().any(|rule| rule == "mcp(ai6-theater/fs_write)"));
 }
 
 #[test]

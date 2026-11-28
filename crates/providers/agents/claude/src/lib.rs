@@ -553,8 +553,16 @@ fn add_launch_options(argv: &mut Vec<String>, model: Option<&str>, effort: Optio
     }
 }
 
+/// The environment variable that names the plugin whose hook turns Claude Code's shell tools to the Theater: the
+/// take-over. The Station writes the plugin and its hook command; Claude Code only loads it.
+const THEATER_PLUGIN_ENV: &str = "AI6_THEATER_PLUGIN_DIR";
+
+/// Claude's shell tools: with the take-over they stay on in remote-hands mode, since the plugin's hook runs each
+/// command in the Theater.
+const SHELL_TOOLS: [&str; 2] = ["Bash", "PowerShell"];
+
 /// Claude's own shell and file tools, turned off in remote-hands mode so that nothing the
-/// harness does lands on the Station.
+/// harness does lands on the Station (the shell tools only when there is no take-over).
 const OWN_TOOLS: [&str; 8] = [
     "Bash",
     "PowerShell",
@@ -611,13 +619,15 @@ const FIELD_ALLOWED: [&str; 11] = [
 const FIELD_DENIED: [&str; 3] = ["WebFetch", "WebSearch", "Agent"];
 
 /// What a `desk` Run is denied besides [`FIELD_DENIED`]: anything that runs a command, and
-/// `theater_write`, which takes any path on the Theater where `Edit(/**)` stays in the working
+/// the Theater's own writing tools, which take any path on the Theater where `Edit(/**)` stays in the working
 /// directory. A rule in `allowed_tools` lifts each, as a weakening.
-const DESK_DENIED: [&str; 4] = [
+const DESK_DENIED: [&str; 6] = [
     "Bash",
     "PowerShell",
-    "mcp__ai6-theater__theater_run",
-    "mcp__ai6-theater__theater_write",
+    "mcp__ai6-theater__exec",
+    "mcp__ai6-theater__fs_write",
+    "mcp__ai6-theater__edit",
+    "mcp__ai6-theater__apply_patch",
 ];
 
 /// Every tool an answer-only Run is denied by name, besides `--tools=` turning the
@@ -1395,7 +1405,10 @@ fn add_field_tools(
     commands: bool,
 ) {
     let remote_hands = has_endpoint(environment, "AI6_THEATER_MCP");
-    let own = |tool: &str| remote_hands && OWN_TOOLS.contains(&tool);
+    let taken_over = remote_hands && environment.contains_key(THEATER_PLUGIN_ENV);
+    let own = |tool: &str| {
+        remote_hands && OWN_TOOLS.contains(&tool) && !(taken_over && SHELL_TOOLS.contains(&tool))
+    };
     let kept_out = |tool: &str| !commands && DESK_DENIED.contains(&tool);
     let mut offered: Vec<&str> = FIELD_TOOLS
         .iter()
@@ -1422,7 +1435,7 @@ fn add_field_tools(
         })
         .collect();
     if remote_hands {
-        denied.extend(OWN_TOOLS);
+        denied.extend(OWN_TOOLS.iter().filter(|tool| own(tool)));
     }
     denied.extend(settings.denied_tools.iter().map(String::as_str));
     let mut allowed = Vec::new();
@@ -1487,7 +1500,7 @@ fn add_read_only_tools(argv: &mut Vec<String>, environment: &BTreeMap<String, St
 const READ_WITHIN_CHECKOUT: &str = "Read(/**)";
 
 /// What a Run held to reading is denied besides [`FIELD_DENIED`]: everything that writes or runs.
-const READ_ONLY_DENIED: [&str; 12] = [
+const READ_ONLY_DENIED: [&str; 14] = [
     "Edit",
     "Write",
     "NotebookEdit",
@@ -1498,8 +1511,10 @@ const READ_ONLY_DENIED: [&str; 12] = [
     "TaskGet",
     "TaskList",
     "TaskUpdate",
-    "mcp__ai6-theater__theater_run",
-    "mcp__ai6-theater__theater_write",
+    "mcp__ai6-theater__exec",
+    "mcp__ai6-theater__fs_write",
+    "mcp__ai6-theater__edit",
+    "mcp__ai6-theater__apply_patch",
 ];
 
 /// Adds the Station's MCP servers: Cable tools, and, when the Station serves a Theater's tools
@@ -1515,6 +1530,11 @@ fn add_mcp(argv: &mut Vec<String>, environment: &BTreeMap<String, String>) {
     if !servers.is_empty() {
         let config = json!({ "mcpServers": servers });
         argv.extend(["--mcp-config".to_owned(), config.to_string()]);
+    }
+    if has_endpoint(environment, "AI6_THEATER_MCP")
+        && let Some(plugin) = environment.get(THEATER_PLUGIN_ENV)
+    {
+        argv.push(format!("--plugin-dir={plugin}"));
     }
 }
 
@@ -4444,6 +4464,51 @@ mod tests {
         assert!(position("--allowedTools") < position("--mcp-config"));
     }
 
+    #[test]
+    fn a_taken_over_run_keeps_its_shell_for_the_hook_and_loads_the_stations_plugin() {
+        let environment = BTreeMap::from([
+            ("AI6_THEATER_MCP_URL".to_owned(), "http://b/mcp".to_owned()),
+            ("AI6_THEATER_MCP_TOKEN".to_owned(), "b".to_owned()),
+            (
+                "AI6_THEATER_PLUGIN_DIR".to_owned(),
+                "/run/ai6/plugin".to_owned(),
+            ),
+        ]);
+        let mut argv = Vec::new();
+        add_field_tools(&mut argv, &environment, &ClaudeSettings::default(), true);
+        add_mcp(&mut argv, &environment);
+        let (offered, denied, allowed) = field_flags(&argv);
+        let names = |list: &str| list.split(',').map(str::to_owned).collect::<Vec<_>>();
+        for shell in ["Bash", "PowerShell"] {
+            assert!(names(&offered).contains(&shell.to_owned()), "{offered}");
+            assert!(!names(&denied).contains(&shell.to_owned()), "{denied}");
+        }
+        for file in ["Edit", "Write", "NotebookEdit", "Read", "Glob", "Grep"] {
+            assert!(!names(&offered).contains(&file.to_owned()), "{offered}");
+            assert!(names(&denied).contains(&file.to_owned()), "{denied}");
+        }
+        assert!(names(&allowed).contains(&"Bash".to_owned()), "{allowed}");
+        assert!(
+            argv.iter()
+                .any(|argument| argument == "--plugin-dir=/run/ai6/plugin"),
+            "{argv:?}"
+        );
+        // Without the plugin, the shell stays off: nothing would turn it to the Theater.
+        let mut argv = Vec::new();
+        let mut plain = environment.clone();
+        plain.remove("AI6_THEATER_PLUGIN_DIR");
+        add_field_tools(&mut argv, &plain, &ClaudeSettings::default(), true);
+        add_mcp(&mut argv, &plain);
+        let (offered, denied, _) = field_flags(&argv);
+        assert!(!names(&offered).contains(&"Bash".to_owned()), "{offered}");
+        assert!(names(&denied).contains(&"Bash".to_owned()), "{denied}");
+        assert!(
+            !argv
+                .iter()
+                .any(|argument| argument.starts_with("--plugin-dir"))
+        );
+    }
+
     /// What a field Run's tool flags say, as `(offered, denied, allowed)`, after a start.
     fn field_flags(argv: &[String]) -> (String, String, String) {
         assert_eq!(flag(argv, "--permission-mode").as_deref(), Some("dontAsk"));
@@ -4753,8 +4818,8 @@ denied_tools = [\"Bash(rm *)\"]
             ["allowed_tools adds PowerShell to what its desk Runs may call"]
         );
         assert_eq!(
-            weakenings("allowed_tools = [\"mcp__ai6-theater__theater_run\"]"),
-            ["allowed_tools adds mcp__ai6-theater__theater_run to what its desk Runs may call"]
+            weakenings("allowed_tools = [\"mcp__ai6-theater__exec\"]"),
+            ["allowed_tools adds mcp__ai6-theater__exec to what its desk Runs may call"]
         );
         assert!(
             weakenings("allowed_tools = [\"Bash\"]\ndenied_tools = [\"Bash\"]").is_empty(),
@@ -4780,8 +4845,9 @@ denied_tools = [\"Bash(rm *)\"]
             (
                 tasks.to_owned(),
                 format!(
-                    "WebFetch,WebSearch,Agent,mcp__ai6-theater__theater_run,\
-                     mcp__ai6-theater__theater_write,{own}"
+                    "WebFetch,WebSearch,Agent,mcp__ai6-theater__exec,\
+                     mcp__ai6-theater__fs_write,mcp__ai6-theater__edit,\
+                     mcp__ai6-theater__apply_patch,{own}"
                 ),
                 format!("mcp__ai6-theater,{tasks}"),
             )
@@ -4792,16 +4858,16 @@ denied_tools = [\"Bash(rm *)\"]
             "field keeps every Theater tool"
         );
         let consent = ClaudeSettings {
-            allowed_tools: vec![
-                "mcp__ai6-theater__theater_run".to_owned(),
-                "Bash".to_owned(),
-            ],
+            allowed_tools: vec!["mcp__ai6-theater__exec".to_owned(), "Bash".to_owned()],
             denied_tools: Vec::new(),
         };
         let (offered, denied, _) = flags(false, &consent);
         assert_eq!(
             denied,
-            format!("WebFetch,WebSearch,Agent,mcp__ai6-theater__theater_write,{own}"),
+            format!(
+                "WebFetch,WebSearch,Agent,mcp__ai6-theater__fs_write,mcp__ai6-theater__edit,\
+                 mcp__ai6-theater__apply_patch,{own}"
+            ),
             "a rule lifts the Theater tool it names, and never Claude's own shell on the Station"
         );
         assert_eq!(offered, tasks);

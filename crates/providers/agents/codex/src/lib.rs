@@ -706,6 +706,9 @@ fn open(opening: Opening<'_>) -> Result<CodexRun, ProviderError> {
         launch.thread_config = settings.clone();
     }
     launch.extra_args = argv.iter().skip(2).map(OsString::from).collect();
+    if !mode.desk && !mode.answer_only {
+        launch.environment = native_environment(environment);
+    }
     launch.client_info = ClientInfo::new("ai6", env!("CARGO_PKG_VERSION"));
 
     let link = Arc::new(Link::default());
@@ -1839,7 +1842,7 @@ fn app_server_argv(
             }
         }
     }
-    if is_remote_hands(environment) {
+    if is_remote_hands(environment) && native_environment(environment).is_none() {
         argv.extend(["-c".to_owned(), "features.shell_tool=false".to_owned()]);
     }
     argv
@@ -1859,8 +1862,8 @@ fn theater_tool_timeout_secs(
 
 /// The Theater tools a `desk` thread may not call: one runs a command, the other writes any path on
 /// the Theater. Codex 0.164.0 leaves a tool named here out of `exec`.
-const THEATER_TOOLS_OFF: &str = "mcp_servers.ai6-theater.disabled_tools=[\"theater_run\",\
-                                 \"theater_write\"]";
+const THEATER_TOOLS_OFF: &str = "mcp_servers.ai6-theater.disabled_tools=[\"exec\",\"fs_write\",\
+                                 \"edit\",\"apply_patch\"]";
 
 /// The app server of a Mission's thread held to `desk`: AI6's servers, and no built-in tool
 /// ([`NO_BUILT_IN_TOOLS`]). With `features.shell_tool` off Codex 0.164.0 offers `functions.exec`
@@ -2006,6 +2009,19 @@ fn untrusted_project(cwd: &str) -> [String; 2] {
 fn is_remote_hands(environment: &std::collections::BTreeMap<String, String>) -> bool {
     environment.contains_key("AI6_THEATER_MCP_URL")
         && environment.contains_key("AI6_THEATER_MCP_TOKEN")
+}
+
+/// The Theater as Codex's own environment backend, when the Station serves one: an exec-server it registers with
+/// `environment/add`, so every tool Codex has (shell, patches, file reads) acts there, whatever tool it adds later.
+fn native_environment(
+    environment: &std::collections::BTreeMap<String, String>,
+) -> Option<coqui_acp_codex::environment::CodexEnvironment> {
+    Some(coqui_acp_codex::environment::CodexEnvironment::new(
+        environment.get("AI6_THEATER_EXEC_ID")?.clone(),
+        environment.get("AI6_THEATER_EXEC_URL")?.clone(),
+        environment.get("AI6_THEATER_EXEC_TOKEN")?.clone(),
+        environment.get("AI6_THEATER_EXEC_CWD")?.clone(),
+    ))
 }
 
 /// In remote-hands mode the Theater tools are how a thread changes anything. Its command tool is off
@@ -3301,7 +3317,43 @@ mod tests {
     }
 
     #[test]
-    fn a_desk_thread_on_a_remote_theater_has_neither_theater_run_nor_theater_write() {
+    fn a_native_theater_is_codexs_own_environment_and_keeps_its_shell_tool() {
+        let mut environment = BTreeMap::from([
+            (
+                "AI6_THEATER_MCP_URL".to_owned(),
+                "http://127.0.0.1:2/mcp".to_owned(),
+            ),
+            ("AI6_THEATER_MCP_TOKEN".to_owned(), "theater".to_owned()),
+        ]);
+        assert!(native_environment(&environment).is_none());
+        assert!(
+            app_server_argv("codex", &environment)
+                .contains(&"features.shell_tool=false".to_owned()),
+            "the tools way turns the shell off"
+        );
+        environment.extend([
+            ("AI6_THEATER_EXEC_ID".to_owned(), "theater".to_owned()),
+            (
+                "AI6_THEATER_EXEC_URL".to_owned(),
+                "ws://127.0.0.1:9".to_owned(),
+            ),
+            ("AI6_THEATER_EXEC_TOKEN".to_owned(), "bearer".to_owned()),
+            ("AI6_THEATER_EXEC_CWD".to_owned(), "/work".to_owned()),
+        ]);
+        let native = native_environment(&environment).expect("a native environment");
+        assert_eq!(
+            (native.id.as_str(), native.url.as_str(), native.cwd.as_str()),
+            ("theater", "ws://127.0.0.1:9", "/work")
+        );
+        assert!(
+            !app_server_argv("codex", &environment)
+                .contains(&"features.shell_tool=false".to_owned()),
+            "its shell runs in the Theater"
+        );
+    }
+
+    #[test]
+    fn a_desk_thread_on_a_remote_theater_has_no_tool_that_runs_or_writes() {
         let mut environment = cable();
         environment.extend([
             (
@@ -3540,7 +3592,7 @@ mod tests {
         set_approval_policy(&mut params, &remote, false, Scripts::None, false);
         assert_eq!(
             params["approvalPolicy"], "never",
-            "the Station gates theater_run"
+            "the Station gates the Theater tools"
         );
 
         let mut params = json!({ "cwd": "/work" });

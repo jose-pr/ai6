@@ -90,6 +90,18 @@ enum Command {
         #[command(subcommand)]
         command: TheaterCommand,
     },
+    /// What a harness's hook runs in remote-hands mode: it answers one tool call of the harness, or runs one command in the
+    /// Theater, through the Station's channel. Started by the harness, never by a person.
+    #[command(hide = true)]
+    HookForward {
+        /// The file that holds the channel's address and secret.
+        #[arg(long)]
+        channel: PathBuf,
+        /// What the hook asks: `env-tool`, `env-exec` or `env-start`.
+        kind: String,
+        /// For `env-exec`, the command the Station prepared.
+        id: Option<String>,
+    },
     /// Green ink on the harness side.
     GreenInk {
         #[command(subcommand)]
@@ -781,6 +793,18 @@ async fn main() -> ExitCode {
             }
         },
         Command::Runner { command } => runner_command(command).await,
+        Command::HookForward { channel, kind, id } => {
+            let status = coqui_acp_env::intercept::forward(
+                "ai6",
+                &kind,
+                &channel,
+                id.as_deref(),
+                std::io::stdin(),
+                &mut std::io::stdout(),
+                &mut std::io::stderr(),
+            );
+            ExitCode::from(status)
+        }
         Command::GreenInk {
             command: GreenInkCommand::Gate { cable_url },
         } => green_ink_gate(cable_url).await,
@@ -1796,7 +1820,7 @@ fn provision_command(
     let plugins =
         ai6::station::plugins::Plugins::scan_with(&located.value.station.plugins.paths, &policy);
     ai6::station::plugins::log_scan(plugins.scan_summary());
-    let client = match plugins.theater_transport(&declared.access) {
+    let client = match plugins.theater_transport(theater, &declared.access) {
         Ok(client) => client,
         Err(error) => {
             eprintln!("ai6: Theater {theater:?}: {error}");

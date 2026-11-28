@@ -324,7 +324,7 @@ pub(super) struct StepAnswer {
     pub(super) message: Option<String>,
 }
 
-/// The check `theater_run` makes before a command: [`Desk::check`] for `agent` on `mission`.
+/// The check the Theater tools make before a command: [`Desk::check`] for `agent` on `mission`.
 /// A Mission without an Operation cannot be checked, so its governed steps are held.
 pub(super) fn step_check(
     state: &DaemonState,

@@ -3476,16 +3476,16 @@ async fn start_theater_tools(
     environment: &mut BTreeMap<String, String>,
     (mission, agent): (&Mission, &str),
     commands_get: Option<BTreeMap<String, String>>,
-) -> Result<(theater_mcp::Endpoint, String), String> {
+    way: theater_mcp::OwnWay,
+) -> Result<(theater_mcp::Hands, String), String> {
     let client = state.transports.client(theater_id)?;
     let capabilities = client
         .capabilities()
         .map_err(|error| crate::directorates::q::transport::describe(&error))?;
     let check = green_ink::step_check(state, mission, agent);
     let limits = state.station.limits();
-    let endpoint = theater_mcp::Endpoint::start_with(
-        client,
-        capabilities.clone(),
+    let endpoint = theater_mcp::Hands::open(
+        (client, capabilities.clone()),
         root.map(str::to_owned),
         check,
         (
@@ -3493,6 +3493,7 @@ async fn start_theater_tools(
             limits.approvals.classify_nesting,
         ),
         commands_get,
+        way,
     )
     .await
     .map_err(|error| format!("Theater MCP listener failed: {error}"))?;
@@ -4776,7 +4777,7 @@ struct AgentOperation {
     #[cfg(feature = "cables-mcp")]
     cables_mcp: Option<cables_mcp::Endpoint>,
     #[cfg(feature = "cables-mcp")]
-    _theater_mcp: Option<theater_mcp::Endpoint>,
+    _theater_mcp: Option<theater_mcp::Hands>,
     #[cfg(feature = "publisher")]
     telemetry: Option<Arc<RunTelemetry>>,
 }
@@ -5843,6 +5844,10 @@ async fn start_mission(
             &mut environment,
             (&mission, &agent.id),
             theater_environment.take(),
+            theater_mcp::OwnWay::of(
+                &handler_provider,
+                review || plan_stage || matches!(agent.clearance.as_str(), "desk" | "read"),
+            ),
         )
         .await
         .map_err(configuration_error)?;
@@ -6996,6 +7001,10 @@ async fn resume_mission(
             &mut environment,
             (&mission, &resume_agent.id),
             resumed_theater_environment.take(),
+            theater_mcp::OwnWay::of(
+                &handler_provider,
+                review || plan_stage || matches!(resume_agent.clearance.as_str(), "desk" | "read"),
+            ),
         )
         .await
         .map_err(configuration_error)?;
@@ -11091,7 +11100,6 @@ queue = 1
             MockPlainProvider,
             super::stream_tests::MockStreamHandler,
             super::ephemeral::testing::MockMaker,
-            super::ephemeral::testing::MockDir,
             super::vetting::testing::MockVerdictHandler,
             super::review::testing::MockAuthorHandler,
             super::review::testing::MockReviewerHandler,
@@ -11112,11 +11120,11 @@ queue = 1
             .register_local("ai6-server-test-providers", library)
             .expect("mock providers should register");
         plugins::Plugins::from_registry(registry)
+            .with_stand_in("mock-dir", super::ephemeral::testing::mock_dir())
     }
 
     #[test]
     fn a_key_the_providers_schema_does_not_know_is_refused_naming_the_provider_and_the_key() {
-        use crate::directorates::m::theaters::{TheaterAccess, TransportAccess};
         let plugins = test_plugins();
         let named = |error: &str, provider: &str| {
             assert!(
@@ -11130,15 +11138,6 @@ queue = 1
             .err()
             .unwrap();
         named(&error.to_string(), "mock-denied");
-        let access = TheaterAccess::Transport(
-            TransportAccess::new("mock-dir")
-                .with_setting("root", "/tmp")
-                .with_setting("bogus", 1),
-        );
-        named(
-            &plugins.theater_transport(&access).err().unwrap(),
-            "mock-dir",
-        );
         let maker = serde_json::json!({"root": "/tmp", "bogus": 1});
         let error = plugins
             .theater_provider_with("mock-maker", maker.as_object().unwrap())
@@ -12345,7 +12344,7 @@ queue = 1
                 "id": "local", "access": "local", "labels": {},
                 "agents": "auto", "egress": "direct",
                 "capabilities": {
-                    "terminal": true, "run": false, "files": true, "forward": false,
+                    "terminal": true, "run": true, "files": true, "forward": false,
                     "os": std::env::consts::OS, "arch": std::env::consts::ARCH
                 }
             }]),
@@ -15047,9 +15046,10 @@ theater = \"other-box\"
         theaters.insert(theater.clone()).unwrap();
         let transports = Transports::build(&theaters, &plugins::Plugins::scan(&[])).with_transport(
             theater,
-            Box::new(crate::station::transports::testing::DirTransport::new(
-                theater_root,
-            )),
+            Box::new(
+                crate::station::transports::testing::DirTransport::new(theater_root)
+                    .with_memory_environment(),
+            ),
         );
         let mut state = state;
         state.roster = Arc::new(Roster::load(root).unwrap());
@@ -15070,7 +15070,7 @@ theater = \"other-box\"
         environment: &BTreeMap<String, String>,
         tool: &'static str,
         arguments: serde_json::Value,
-    ) -> serde_json::Value {
+    ) -> (bool, String) {
         use rmcp::ServiceExt;
         use rmcp::model::{CallToolRequestParams, ContentBlock};
         use rmcp::transport::{
@@ -15095,7 +15095,7 @@ theater = \"other-box\"
         let [ContentBlock::Text(text)] = response.content.as_slice() else {
             panic!("a tool answers one text block");
         };
-        serde_json::from_str(&text.text).unwrap()
+        (response.is_error == Some(true), text.text.clone())
     }
 
     #[cfg(feature = "cables-mcp")]
@@ -15153,16 +15153,18 @@ theater = \"other-box\"
         assert_eq!(manifest.theater_id.as_deref(), Some("phone"));
 
         // The harness's only way to act on the Theater is the tool endpoint it was handed.
-        let written = call_theater_tool(
+        let (failed, written) = call_theater_tool(
             &started.environment,
-            "theater_write",
+            "fs_write",
             serde_json::json!({"path": "hello.txt", "content": "edited on the theater\n"}),
         )
         .await;
-        assert_eq!(written["path"], "/work/hello.txt", "{written}");
+        assert!(!failed, "{written}");
         assert_eq!(
-            fs::read_to_string(theater_root.path().join("work/hello.txt")).unwrap(),
-            "edited on the theater\n"
+            crate::station::transports::testing::memory_of(theater_root.path())
+                .file("/work/hello.txt")
+                .as_deref(),
+            Some(b"edited on the theater\n".as_slice())
         );
         assert_eq!(
             fs::read_dir(&scratch).unwrap().count(),
@@ -15189,9 +15191,13 @@ theater = \"other-box\"
             .find(|request| request.mission_id.as_str() == mission_id)
             .cloned()
             .expect("the handler was resumed");
-        let listing =
-            call_theater_tool(&resumed.environment, "theater_list", serde_json::json!({})).await;
-        assert_eq!(listing["entries"][0]["name"], "hello.txt");
+        let (failed, listing) = call_theater_tool(
+            &resumed.environment,
+            "fs_list",
+            serde_json::json!({"path": "."}),
+        )
+        .await;
+        assert!(!failed && listing.contains("hello.txt"), "{listing}");
 
         // Ending the Mission closes the Run, which stops its event pump.
         finalize_mission_resources(&state, &mission_id, true, false)
@@ -16134,23 +16140,24 @@ theater = \"other-box\"
 
         let run = |arguments: serde_json::Value| {
             let environment = environment.clone();
-            async move { call_theater_tool(&environment, "theater_run", arguments).await }
+            async move { call_theater_tool(&environment, "exec", arguments).await }
         };
         for arguments in [
-            serde_json::json!({ "command": "cd /work && git push origin refs/heads/main" }),
-            serde_json::json!({ "argv": ["git", "push", "origin", "refs/heads/main"] }),
+            serde_json::json!({ "program": "sh", "args": ["-c", "cd /work && git push origin refs/heads/main"] }),
+            serde_json::json!({ "program": "git", "args": ["push", "origin", "refs/heads/main"] }),
         ] {
-            let held = run(arguments.clone()).await;
-            let error = held["error"].as_str().unwrap_or_default();
+            let (failed, held) = run(arguments.clone()).await;
             assert!(
-                error.contains("is filed") && error.contains("origin:refs/heads/main"),
+                failed && held.contains("is filed") && held.contains("origin:refs/heads/main"),
                 "{arguments}: {held}"
             );
         }
-        let ran =
-            run(serde_json::json!({ "command": "git push origin refs/heads/ai6/work" })).await;
-        assert_eq!(
-            ran["exit_code"], 0,
+        let (_, ran) = run(
+            serde_json::json!({ "program": "git", "args": ["push", "origin", "refs/heads/ai6/work"] }),
+        )
+        .await;
+        assert!(
+            !ran.contains("is filed"),
             "a Mission branch needs no green ink: {ran}"
         );
 
@@ -16176,12 +16183,13 @@ theater = \"other-box\"
                 &crate::Ruling::approve("operator", now, now + 600.0),
             )
             .unwrap();
-        let ran = run(serde_json::json!({ "command": "git push origin refs/heads/main" })).await;
-        assert_eq!(ran["exit_code"], 0, "the approval covers it: {ran}");
+        let (_, ran) = run(
+            serde_json::json!({ "program": "git", "args": ["push", "origin", "refs/heads/main"] }),
+        )
+        .await;
         assert!(
-            ran["stdout"]
-                .as_str()
-                .is_some_and(|out| out.contains("git push origin refs/heads/main"))
+            !ran.contains("is filed"),
+            "the approval covers it, so the gate lets it through: {ran}"
         );
         state.stopping.store(true, Ordering::Release);
     }
@@ -16262,13 +16270,13 @@ theater = \"other-box\"
                 .find(|request| request.mission_id.as_str() == mission)
                 .map(|request| request.environment.clone())
                 .unwrap();
-            let written = call_theater_tool(
+            let (failed, written) = call_theater_tool(
                 &environment,
-                "theater_write",
+                "fs_write",
                 serde_json::json!({"path": "hello.txt", "content": "made for one Mission\n"}),
             )
             .await;
-            assert_eq!(written["path"], "/work/hello.txt", "{written}");
+            assert!(!failed, "{written}");
             finalize_mission_resources(&state, &mission, true, false)
                 .await
                 .unwrap_or_else(|error| panic!("finalize failed: {:?}", error.1.0.error));
@@ -16284,8 +16292,10 @@ theater = \"other-box\"
         let first = run(state.clone(), missions[0].clone(), MissionState::Done).await;
         assert_eq!(first, format!("scratch-{}", missions[0]));
         assert_eq!(
-            fs::read_to_string(made_root.path().join(&first).join("work/hello.txt")).unwrap(),
-            "made for one Mission\n"
+            crate::station::transports::testing::memory_of(&made_root.path().join(&first))
+                .file("/work/hello.txt")
+                .as_deref(),
+            Some(b"made for one Mission\n".as_slice())
         );
         let made = state.transports.summary(&first, true).unwrap();
         assert_eq!(made.made_for.as_deref(), Some(missions[0].as_str()));
@@ -16304,12 +16314,12 @@ theater = \"other-box\"
         let newer = run(state.clone(), missions[2].clone(), MissionState::Failed).await;
         ephemeral::sweep(&state);
         assert!(!made_root.path().join(&older).exists());
+        assert!(made_root.path().join(&newer).exists());
         assert!(
-            made_root
-                .path()
-                .join(&newer)
-                .join("work/hello.txt")
-                .exists()
+            crate::station::transports::testing::memory_of(&made_root.path().join(&newer))
+                .file("/work/hello.txt")
+                .is_some(),
+            "what a kept Theater's Mission wrote is still there"
         );
 
         // A Station that restarts adopts what the provider still lists.

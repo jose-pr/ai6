@@ -1,43 +1,45 @@
-//! Per-Run authenticated MCP tools that act on a Theater through its transport.
+//! Per-Run authenticated MCP tools that act on a Theater through its environment.
 //!
 //! In remote-hands mode the harness runs on the Station and its own shell and file tools
-//! are turned off, so everything it does to the Theater goes through these tools and the
-//! Theater's transport. Paths are the Theater's; a relative path is resolved against the
-//! Mission's working directory there. Every `theater_run` command passes the green ink gate
-//! first, asking the Theater's repository through the same transport: the Agent cannot route
-//! around it, because this is the only way it runs anything.
+//! are turned off, so everything it does to the Theater goes through these tools. They are
+//! `coqui-acp-env`'s: the exec, file and edit tools of the Theater's `agentic-host`
+//! environment, served over MCP here. Paths are the Theater's; a relative path is resolved
+//! against the Mission's working directory there. Every command passes the green ink gate
+//! first, as the environment's [`CallPolicy`]: the agent cannot route around it, because
+//! this is the only way it runs anything.
 
 use crate::station::limits::TheaterToolLimits;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::middleware;
-use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
-use rmcp::model::{ServerCapabilities, ServerConfig};
+use coqui_acp_env::mcp::Access;
+use coqui_acp_env::policy::{Action, Call, CallPolicy};
+use coqui_acp_env::{Env, Limits};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ListToolsResult,
+    PaginatedRequestParams, ServerCapabilities, ServerConfig,
+};
+use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::{
     session::local::LocalSessionManager,
     tower::{StreamableHttpServerConfig, StreamableHttpService},
 };
-use rmcp::{ServerHandler, tool, tool_handler, tool_router};
-use schemars::JsonSchema;
-use serde::Deserialize;
+use rmcp::{ErrorData as McpError, RoleServer, ServerHandler};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use super::cables_mcp::authorize;
 use crate::directorates::m::approvals::{ActionScope, classify};
-use crate::directorates::q::transport::{
-    Capabilities, ReadSpec, RunSpec, TransportClient, WriteSpec, describe,
-};
+use crate::directorates::q::transport::{Capabilities, RunSpec, TransportClient, describe};
 use crate::directorates::section_00::gate::{
     Answers, GateVerdict, GitOutput, GitRepository, decide,
 };
-use guatiao::Bytes;
 
 /// Asks the Station whether a Mission's Agent may take steps now (`check_approval`).
 pub(super) type StepCheck = Arc<dyn Fn(&[ActionScope]) -> Result<Answers, String> + Send + Sync>;
 
-/// Time added to the longest `theater_run` for the harness's MCP client, so the tool's own
+/// Time added to the longest command for the harness's MCP client, so the tool's own
 /// timeout answers before the client gives up.
 const ROUND_TRIP_MARGIN: Duration = Duration::from_secs(30);
 
@@ -45,7 +47,7 @@ const ROUND_TRIP_MARGIN: Duration = Duration::from_secs(30);
 /// `max_timeout` gets this.
 const LONGEST_CLIENT_TIMEOUT_MS: u64 = i32::MAX as u64;
 
-/// Milliseconds a harness's MCP client should wait for one tool call: the longest `theater_run`
+/// Milliseconds a harness's MCP client should wait for one tool call: the longest command
 /// may take plus [`ROUND_TRIP_MARGIN`], at most [`LONGEST_CLIENT_TIMEOUT_MS`].
 pub(super) fn client_timeout_ms(limits: &TheaterToolLimits) -> u64 {
     limits
@@ -65,7 +67,8 @@ pub(super) struct Endpoint {
 }
 
 impl Endpoint {
-    /// Starts the listener with no environment for its commands.
+    /// Starts the listener with no environment for its commands. `root` is the Mission's working directory on the
+    /// Theater; the tools run within `limits` and read commands `nesting` levels deep for green ink.
     #[cfg(test)]
     pub(super) async fn start(
         client: Arc<TransportClient>,
@@ -74,34 +77,25 @@ impl Endpoint {
         check: StepCheck,
         limits: (TheaterToolLimits, usize),
     ) -> std::io::Result<Self> {
-        Self::start_with(client, capabilities, root, check, limits, None).await
+        let theater = Theater::open(client, root, check, limits, None)?;
+        Self::serve(&theater, capabilities).await
     }
 
-    /// Starts the listener. `root` is the Mission's working directory on the Theater; the
-    /// tools run within `limits` and read commands `nesting` levels deep for green ink;
-    /// `environment` is added to what `theater_run`'s commands get.
-    pub(super) async fn start_with(
-        client: Arc<TransportClient>,
-        capabilities: Capabilities,
-        root: Option<String>,
-        check: StepCheck,
-        (limits, nesting): (TheaterToolLimits, usize),
-        environment: Option<std::collections::BTreeMap<String, String>>,
-    ) -> std::io::Result<Self> {
+    /// Serves `theater`'s tools over MCP behind a token of their own.
+    async fn serve(theater: &Theater, capabilities: Capabilities) -> std::io::Result<Self> {
+        let (env, policy) = (theater.env.clone(), theater.policy.clone());
+        let root = theater.root.clone();
         let token = Uuid::new_v4().to_string();
-        let timeout_ms = client_timeout_ms(&limits);
+        let timeout_ms = client_timeout_ms(&theater.limits);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
         let service = StreamableHttpService::<TheaterTools, LocalSessionManager>::new(
             move || {
-                Ok(TheaterTools::new(
-                    client.clone(),
-                    capabilities.clone(),
-                    root.clone(),
-                    check.clone(),
-                    (limits.clone(), nesting),
-                    environment.clone(),
-                ))
+                Ok(TheaterTools {
+                    access: Arc::new(Access::with_policy(env.clone(), policy.clone())),
+                    capabilities: capabilities.clone(),
+                    root: root.clone(),
+                })
             },
             Arc::new(LocalSessionManager::default()),
             StreamableHttpServerConfig::default(),
@@ -139,6 +133,175 @@ impl Drop for Endpoint {
     }
 }
 
+/// One Mission's Theater as its Run's harness acts on it: the environment, and the green ink gate every way of acting
+/// is put to.
+struct Theater {
+    env: Arc<Env>,
+    policy: Arc<GreenInk>,
+    limits: TheaterToolLimits,
+    root: Option<String>,
+}
+
+impl Theater {
+    /// The Theater of `client` as a Mission at `root` sees it, with `environment` added to its commands.
+    fn open(
+        client: Arc<TransportClient>,
+        root: Option<String>,
+        check: StepCheck,
+        (limits, nesting): (TheaterToolLimits, usize),
+        environment: Option<std::collections::BTreeMap<String, String>>,
+    ) -> std::io::Result<Self> {
+        let provider = client
+            .environment_in(root.as_deref(), &environment.unwrap_or_default())
+            .ok_or_else(|| {
+                std::io::Error::other("this Theater's transport has no environment to act on")
+            })?;
+        let env = Arc::new(Env::new("theater", provider).with_limits(tool_limits(&limits)));
+        let policy = Arc::new(GreenInk {
+            client,
+            check,
+            limits: limits.clone(),
+            nesting,
+            root: root.clone(),
+        });
+        Ok(Self {
+            env,
+            policy,
+            limits,
+            root,
+        })
+    }
+}
+
+/// How else than the tools a harness may be given a Theater, by what it has of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OwnWay {
+    /// Only the tools.
+    Tools,
+    /// Codex: its own exec-server backend, an environment it registers, so every tool it has acts there.
+    Native,
+    /// Claude Code: its shell commands run in the Theater by a hook of its own, and its file tools are sent to the
+    /// tools.
+    TakeOver,
+}
+
+impl OwnWay {
+    /// The way the handler `handler` prefers when it holds no Theater tools of its own to turn off.
+    pub(super) fn of(handler: &str, desk: bool) -> Self {
+        match (handler, desk) {
+            (_, true) => Self::Tools,
+            ("codex", false) => Self::Native,
+            ("claude", false) => Self::TakeOver,
+            _ => Self::Tools,
+        }
+    }
+}
+
+/// What a Run's harness is handed to act on its Theater: the tools endpoint always, and the harness's own way besides.
+pub(super) struct Hands {
+    tools: Endpoint,
+    native: Option<(coqui_acp_codex::environment::ExecServer, String)>,
+    take_over: Option<(coqui_acp_env::intercept::Interception, String)>,
+}
+
+impl Hands {
+    /// Opens the ways `way` names beside the tools.
+    pub(super) async fn open(
+        (client, capabilities): (Arc<TransportClient>, Capabilities),
+        root: Option<String>,
+        check: StepCheck,
+        limits: (TheaterToolLimits, usize),
+        environment: Option<std::collections::BTreeMap<String, String>>,
+        way: OwnWay,
+    ) -> std::io::Result<Self> {
+        let theater = Theater::open(client, root, check, limits, environment)?;
+        let tools = Endpoint::serve(&theater, capabilities).await?;
+        let native = match way {
+            OwnWay::Native => {
+                let server = coqui_acp_codex::environment::ExecServer::start(
+                    theater.env.clone(),
+                    theater.policy.clone(),
+                )?;
+                let cwd = theater.root.clone().unwrap_or_else(|| "/".to_owned());
+                Some((server, cwd))
+            }
+            _ => None,
+        };
+        let take_over = match way {
+            OwnWay::TakeOver => {
+                let program = std::env::current_exe()?;
+                let interception = coqui_acp_env::intercept::Interception::open(
+                    theater.env.clone(),
+                    Arc::new(coqui_acp_claude::environment::ClaudeHooks),
+                    coqui_acp_env::intercept::Forwarder::new(program.to_string_lossy())
+                        .label("ai6"),
+                    theater.policy.clone(),
+                    &[],
+                )?;
+                let meta = interception
+                    .plugin_for(
+                        &Uuid::new_v4().to_string(),
+                        theater.root.as_deref().unwrap_or("/"),
+                    )
+                    .map_err(std::io::Error::other)?;
+                let folder = meta["claudeCode"]["options"]["plugins"][0]["path"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| std::io::Error::other("the hook's plugin names no folder"))?;
+                Some((interception, folder))
+            }
+            _ => None,
+        };
+        Ok(Self {
+            tools,
+            native,
+            take_over,
+        })
+    }
+
+    /// What the harness needs to reach each way: the tools' endpoint, Codex's exec-server, Claude Code's plugin.
+    pub(super) fn add_environment(
+        &self,
+        environment: &mut std::collections::BTreeMap<String, String>,
+    ) {
+        self.tools.add_environment(environment);
+        if let Some((server, cwd)) = &self.native {
+            let registered = server.environment(NATIVE_ENVIRONMENT_ID, cwd);
+            environment.insert("AI6_THEATER_EXEC_URL".to_owned(), registered.url.clone());
+            environment.insert(
+                "AI6_THEATER_EXEC_TOKEN".to_owned(),
+                registered.bearer.clone(),
+            );
+            environment.insert("AI6_THEATER_EXEC_ID".to_owned(), registered.id.clone());
+            environment.insert("AI6_THEATER_EXEC_CWD".to_owned(), registered.cwd.clone());
+        }
+        if let Some((_, folder)) = &self.take_over {
+            environment.insert("AI6_THEATER_PLUGIN_DIR".to_owned(), folder.clone());
+        }
+    }
+}
+
+/// The name Codex knows the Theater by.
+const NATIVE_ENVIRONMENT_ID: &str = "theater";
+
+/// The tools' bounds, as `[theater_tools]` says them.
+fn tool_limits(limits: &TheaterToolLimits) -> Limits {
+    let bytes = |limit: crate::bounds::Limit| {
+        limit.get().map_or(usize::MAX, |bytes| {
+            usize::try_from(bytes).unwrap_or(usize::MAX)
+        })
+    };
+    Limits::default()
+        .exec_seconds(
+            limits
+                .max_timeout
+                .get()
+                .map_or(0, |longest| longest.as_secs()),
+        )
+        .message_bytes(bytes(limits.read_bytes))
+        .output_bytes(bytes(limits.output_bytes))
+}
+
 /// What the harness is told about its tools and where it is working.
 pub(super) fn instructions(root: Option<&str>, capabilities: &Capabilities) -> String {
     let place = match root {
@@ -146,83 +309,69 @@ pub(super) fn instructions(root: Option<&str>, capabilities: &Capabilities) -> S
         None => "Relative paths are resolved against the Theater's login directory.".to_owned(),
     };
     let files = if capabilities.files {
-        "theater_read, theater_write and theater_list read, write and list files there. "
+        "fs_read, fs_write, edit, apply_patch and fs_list read, write, change and list files there. "
     } else {
-        "This Theater's transport has no file access: use theater_run for files. "
+        "This Theater's transport has no file access: use exec for files. "
     };
     format!(
         "Your work is on a remote Theater, not on this machine. Your own shell and file tools are \
-         disabled; act on the Theater with the AI6 Theater tools. theater_run runs a command \
+         disabled; act on the Theater with the AI6 Theater tools. exec runs a program \
          there. {files}{place} Everything under your working directory on this machine is \
          scratch space the Theater never sees."
     )
 }
 
-#[derive(Clone)]
-struct TheaterTools {
+/// The green ink gate as the Theater environment's policy: a command is read like a shell
+/// line and put to the Station, which holds it unless the Agent may take its steps.
+struct GreenInk {
     client: Arc<TransportClient>,
-    capabilities: Capabilities,
-    root: Option<String>,
     check: StepCheck,
     limits: TheaterToolLimits,
     nesting: usize,
-    environment: Option<std::collections::BTreeMap<String, String>>,
-    tool_router: ToolRouter<Self>,
+    root: Option<String>,
 }
 
-impl TheaterTools {
-    fn new(
-        client: Arc<TransportClient>,
-        capabilities: Capabilities,
-        root: Option<String>,
-        check: StepCheck,
-        (limits, nesting): (TheaterToolLimits, usize),
-        environment: Option<std::collections::BTreeMap<String, String>>,
-    ) -> Self {
-        Self {
-            client,
-            capabilities,
-            root,
-            check,
-            limits,
-            nesting,
-            environment,
-            tool_router: Self::tool_router(),
+impl GreenInk {
+    /// Lets `line`, run in `cwd` (the Mission's directory when none), through or says why not.
+    fn gate(&self, line: &str, cwd: Option<&str>) -> Result<(), String> {
+        let base = cwd.map(str::to_owned).or_else(|| self.root.clone());
+        let repository = GitRepository::new(base, |args: &[String]| {
+            theater_git(&self.client, args, &self.limits)
+        });
+        match decide(classify(line, &repository, self.nesting), |steps| {
+            (self.check)(steps)
+        }) {
+            GateVerdict::Allow => Ok(()),
+            GateVerdict::Hold(reason) => Err(reason),
         }
-    }
-
-    /// The Theater path a tool argument names.
-    fn resolve(&self, path: &str) -> String {
-        resolve(self.root.as_deref(), path)
-    }
-
-    /// Runs a blocking transport call off the async workers.
-    async fn blocking<T: Send + 'static>(
-        &self,
-        call: impl FnOnce(&TransportClient) -> Result<T, String> + Send + 'static,
-    ) -> Result<T, String> {
-        let client = self.client.clone();
-        tokio::task::spawn_blocking(move || call(&client))
-            .await
-            .map_err(|error| format!("the transport call failed: {error}"))?
     }
 }
 
-/// Resolves `path` against `root` when it is relative.
-fn resolve(root: Option<&str>, path: &str) -> String {
-    let absolute = path.starts_with('/')
-        || path.starts_with('~')
-        || path.starts_with('\\')
-        || path.as_bytes().get(1) == Some(&b':');
-    match root {
-        Some(root) if !absolute => {
-            if path.is_empty() || path == "." {
-                root.to_owned()
-            } else {
-                format!("{}/{path}", root.trim_end_matches('/'))
-            }
+impl CallPolicy for GreenInk {
+    fn judge(&self, call: &Call<'_>) -> Result<(), String> {
+        match call.action {
+            // A script, or a program with its arguments quoted into the line a shell would read; a Codex
+            // exec-server names its command as one text, which is the program.
+            Action::Run {
+                program,
+                args,
+                cwd,
+                script,
+            } => match script {
+                Some(script) => self.gate(script, cwd),
+                None if args.is_empty() => self.gate(program, cwd),
+                None => {
+                    let mut argv = vec![program.to_owned()];
+                    argv.extend(args.iter().cloned());
+                    self.gate(&command_line(&argv), cwd)
+                }
+            },
+            Action::Shell { command } => self.gate(command, None),
+            Action::Terminal { .. } => Err(
+                "interactive terminals are off on this Theater: run commands with exec".to_owned(),
+            ),
+            _ => Ok(()),
         }
-        _ => path.to_owned(),
     }
 }
 
@@ -260,216 +409,48 @@ fn command_line(argv: &[String]) -> String {
         .join(" ")
 }
 
-fn failure(message: impl std::fmt::Display) -> String {
-    serde_json::json!({ "error": message.to_string() }).to_string()
+/// One session's tools: the environment's, behind the gate.
+struct TheaterTools {
+    access: Arc<Access>,
+    capabilities: Capabilities,
+    root: Option<String>,
 }
 
-#[tool_handler(router = self.tool_router)]
 impl ServerHandler for TheaterTools {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_instructions(instructions(self.root.as_deref(), &self.capabilities))
     }
-}
 
-#[derive(Deserialize, JsonSchema)]
-struct RunArgs {
-    /// The command line to run, read by `sh -c` on the Theater.
-    command: Option<String>,
-    /// A program and its arguments, run without a shell. Use this or `command`.
-    argv: Option<Vec<String>>,
-    /// Directory to run in; defaults to the Mission's working directory on the Theater.
-    cwd: Option<String>,
-    /// Seconds before the command is killed (default 120, at most 3600).
-    timeout_secs: Option<u64>,
-}
-
-#[derive(Deserialize, JsonSchema)]
-struct ReadArgs {
-    /// Path of the file on the Theater.
-    path: String,
-    /// First byte to read (default 0).
-    offset: Option<u64>,
-    /// Most bytes to return (default and maximum 262144).
-    limit: Option<u64>,
-}
-
-#[derive(Deserialize, JsonSchema)]
-struct WriteArgs {
-    /// Path of the file on the Theater.
-    path: String,
-    /// The text to write (UTF-8).
-    content: String,
-    /// Add to the end of the file instead of replacing it.
-    #[serde(default)]
-    append: bool,
-    /// Create missing parent directories.
-    #[serde(default)]
-    create_dirs: bool,
-}
-
-#[derive(Deserialize, JsonSchema)]
-struct ListArgs {
-    /// Directory on the Theater; defaults to the Mission's working directory.
-    path: Option<String>,
-}
-
-#[tool_router]
-impl TheaterTools {
-    /// Run a command on the Theater.
-    #[tool(
-        description = "Run a command on the remote Theater and return its exit code, stdout and stderr. Give `command` (read by sh -c) or `argv` (no shell)."
-    )]
-    async fn theater_run(&self, Parameters(args): Parameters<RunArgs>) -> String {
-        if !self.capabilities.run {
-            return failure("this Theater's transport cannot run commands");
-        }
-        let (argv, line) = match (args.command, args.argv) {
-            (Some(command), None) => (
-                vec!["sh".to_owned(), "-c".to_owned(), command.clone()],
-                command,
-            ),
-            (None, Some(argv)) if !argv.is_empty() => {
-                let line = command_line(&argv);
-                (argv, line)
-            }
-            _ => return failure("give exactly one of `command` and a non-empty `argv`"),
-        };
-        let spec = RunSpec {
-            argv,
-            cwd: Some(self.resolve(args.cwd.as_deref().unwrap_or("."))).filter(|cwd| cwd != "."),
-            timeout_ms: millis(
-                args.timeout_secs
-                    .map_or(self.limits.timeout.0, |secs| {
-                        Duration::from_secs(secs.max(1))
-                    })
-                    .min(self.limits.max_timeout.get().unwrap_or(Duration::MAX)),
-            ),
-            max_output: self.limits.output_bytes.get().unwrap_or(u64::MAX),
-            env: self.environment.clone(),
-            ..RunSpec::default()
-        };
-        let check = self.check.clone();
-        let base = spec.cwd.clone().or_else(|| self.root.clone());
-        let (limits, nesting) = (self.limits.clone(), self.nesting);
-        let verdict = self
-            .blocking(move |client| {
-                let repository =
-                    GitRepository::new(base, |args: &[String]| theater_git(client, args, &limits));
-                Ok(decide(classify(&line, &repository, nesting), |steps| {
-                    check(steps)
-                }))
-            })
-            .await;
-        match verdict {
-            Ok(GateVerdict::Allow) => {}
-            Ok(GateVerdict::Hold(reason)) => return failure(reason),
-            Err(error) => return failure(format!("Green ink: the command is held: {error}")),
-        }
-        match self
-            .blocking(move |client| client.run(&spec).map_err(|error| describe(&error)))
-            .await
-        {
-            Ok(output) => serde_json::json!({
-                "exit_code": output.code,
-                "signal": output.signal,
-                "timed_out": output.timed_out,
-                "truncated": output.truncated,
-                "stdout": String::from_utf8_lossy(&output.stdout.0),
-                "stderr": String::from_utf8_lossy(&output.stderr.0),
-            })
-            .to_string(),
-            Err(error) => failure(error),
-        }
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, McpError> {
+        serde_json::from_value(self.access.list())
+            .map_err(|error| McpError::internal_error(error.to_string(), None))
     }
 
-    /// Read a text file on the Theater.
-    #[tool(description = "Read part of a UTF-8 text file on the remote Theater.")]
-    async fn theater_read(&self, Parameters(args): Parameters<ReadArgs>) -> String {
-        if !self.capabilities.files {
-            return failure("this Theater's transport has no file access; use theater_run");
-        }
-        let path = self.resolve(&args.path);
-        let spec = ReadSpec {
-            path: path.clone(),
-            offset: args.offset.unwrap_or(0),
-            limit: {
-                let most = self.limits.read_bytes.get().unwrap_or(u64::MAX);
-                args.limit.unwrap_or(most).min(most)
-            },
-        };
-        let offset = spec.offset;
-        match self
-            .blocking(move |client| client.read_file(&spec).map_err(|error| describe(&error)))
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, McpError> {
+        let name = request.name.to_string();
+        let arguments = serde_json::Value::Object(request.arguments.unwrap_or_default());
+        let access = self.access.clone();
+        let answer = tokio::task::spawn_blocking(move || access.call(&name, &arguments))
             .await
-        {
-            Ok(data) => match String::from_utf8(data.data.0) {
-                Ok(content) => serde_json::json!({
-                    "path": path,
-                    "size": data.size,
-                    "truncated": offset + (content.len() as u64) < data.size,
-                    "content": content,
-                })
-                .to_string(),
-                Err(_) => failure("the file is not UTF-8 text at that offset"),
-            },
-            Err(error) => failure(error),
-        }
-    }
-
-    /// Write a text file on the Theater.
-    #[tool(
-        description = "Write a UTF-8 text file on the remote Theater, replacing it or appending."
-    )]
-    async fn theater_write(&self, Parameters(args): Parameters<WriteArgs>) -> String {
-        if !self.capabilities.files {
-            return failure("this Theater's transport has no file access; use theater_run");
-        }
-        let path = self.resolve(&args.path);
-        let written = args.content.len();
-        let spec = WriteSpec {
-            path: path.clone(),
-            data: Bytes(args.content.into_bytes()),
-            append: args.append,
-            create_dirs: args.create_dirs,
-        };
-        match self
-            .blocking(move |client| client.write_file(&spec).map_err(|error| describe(&error)))
-            .await
-        {
-            Ok(()) => serde_json::json!({ "path": path, "bytes_written": written }).to_string(),
-            Err(error) => failure(error),
-        }
-    }
-
-    /// List a directory on the Theater.
-    #[tool(
-        description = "List a directory on the remote Theater: name, kind (file, dir, link, other) and size."
-    )]
-    async fn theater_list(&self, Parameters(args): Parameters<ListArgs>) -> String {
-        if !self.capabilities.files {
-            return failure("this Theater's transport has no file access; use theater_run");
-        }
-        let path = self.resolve(args.path.as_deref().unwrap_or("."));
-        let listed = path.clone();
-        match self
-            .blocking(move |client| client.list_dir(&listed).map_err(|error| describe(&error)))
-            .await
-        {
-            Ok(listing) => serde_json::json!({
-                "path": path,
-                "entries": listing.entries.iter().map(|entry| serde_json::json!({
-                    "name": entry.name, "kind": entry.kind, "size": entry.size,
-                })).collect::<Vec<_>>(),
-            })
-            .to_string(),
-            Err(error) => failure(error),
-        }
+            .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+        serde_json::from_value::<CallToolResult>(answer)
+            .map(Into::into)
+            .map_err(|error| McpError::internal_error(error.to_string(), None))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use coqui_acp_env::testing::MemoryEnvironment;
     use rmcp::ServiceExt;
     use rmcp::model::{CallToolRequestParams, ContentBlock};
     use rmcp::transport::{
@@ -489,11 +470,12 @@ mod tests {
         })
     }
 
+    /// A tool's answer as `(is_error, text)`.
     async fn call(
         client: &rmcp::service::RunningService<rmcp::RoleClient, ()>,
         tool: &'static str,
         arguments: serde_json::Value,
-    ) -> serde_json::Value {
+    ) -> (bool, String) {
         let response = client
             .call_tool(
                 CallToolRequestParams::new(tool)
@@ -504,7 +486,7 @@ mod tests {
         let [ContentBlock::Text(text)] = response.content.as_slice() else {
             panic!("a tool answers one text block");
         };
-        serde_json::from_str(&text.text).unwrap()
+        (response.is_error == Some(true), text.text.clone())
     }
 
     async fn connect(endpoint: &Endpoint) -> rmcp::service::RunningService<rmcp::RoleClient, ()> {
@@ -540,12 +522,23 @@ mod tests {
         assert_eq!(client_timeout_ms(&limits), LONGEST_CLIENT_TIMEOUT_MS);
     }
 
+    fn client_over(
+        memory: &Arc<MemoryEnvironment>,
+        theater: &std::path::Path,
+    ) -> (Arc<TransportClient>, Capabilities) {
+        let transport = DirTransport::new(theater).with_environment(memory.clone());
+        let capabilities = transport.capabilities_model();
+        (
+            Arc::new(TransportClient::new(Box::new(transport))),
+            capabilities,
+        )
+    }
+
     #[tokio::test]
     async fn the_environment_carries_the_client_timeout_of_the_limits() {
         let theater = tempfile::tempdir().unwrap();
-        let transport = DirTransport::new(theater.path());
-        let capabilities = transport.capabilities_model();
-        let client = Arc::new(TransportClient::new(Box::new(transport)));
+        let memory = Arc::new(MemoryEnvironment::new());
+        let (client, capabilities) = client_over(&memory, theater.path());
         let limits = TheaterToolLimits {
             max_timeout: crate::bounds::TimeLimit::secs(600),
             ..TheaterToolLimits::default()
@@ -559,25 +552,29 @@ mod tests {
         assert_eq!(environment["AI6_THEATER_MCP_URL"], endpoint.url);
     }
 
-    #[test]
-    fn relative_paths_resolve_against_the_missions_directory_on_the_theater() {
-        assert_eq!(resolve(Some("/srv/work"), "a/b.txt"), "/srv/work/a/b.txt");
-        assert_eq!(resolve(Some("/srv/work/"), "a"), "/srv/work/a");
-        assert_eq!(resolve(Some("/srv/work"), "."), "/srv/work");
-        assert_eq!(resolve(Some("/srv/work"), "/etc/hosts"), "/etc/hosts");
-        assert_eq!(resolve(Some("/srv/work"), "~/x"), "~/x");
-        assert_eq!(resolve(Some("C:/work"), "D:/x"), "D:/x");
-        assert_eq!(resolve(None, "a"), "a");
+    #[tokio::test]
+    async fn a_transport_with_no_environment_starts_no_tools() {
+        let theater = tempfile::tempdir().unwrap();
+        let transport = DirTransport::new(theater.path());
+        let capabilities = transport.capabilities_model();
+        let client = Arc::new(TransportClient::new(Box::new(transport)));
+        let refused = Endpoint::start(
+            client,
+            capabilities,
+            None,
+            unchecked(),
+            (TheaterToolLimits::default(), 4),
+        )
+        .await;
+        assert!(refused.is_err());
     }
 
     #[tokio::test]
     async fn the_tools_act_on_the_theater_and_nothing_lands_on_the_station() {
         let theater = tempfile::tempdir().unwrap();
         let station = tempfile::tempdir().unwrap();
-        let transport = DirTransport::new(theater.path());
-        let runs = transport.runs();
-        let capabilities = transport.capabilities_model();
-        let client = Arc::new(TransportClient::new(Box::new(transport)));
+        let memory = Arc::new(MemoryEnvironment::new());
+        let (client, capabilities) = client_over(&memory, theater.path());
         let endpoint = Endpoint::start(
             client,
             capabilities,
@@ -589,112 +586,116 @@ mod tests {
         .unwrap();
         let tools = connect(&endpoint).await;
 
-        let mut names = tools
+        let names = tools
             .list_all_tools()
             .await
             .unwrap()
             .into_iter()
-            .map(|tool| tool.name)
+            .map(|tool| tool.name.to_string())
             .collect::<Vec<_>>();
-        names.sort();
-        assert_eq!(
-            names,
-            [
-                "theater_list",
-                "theater_read",
-                "theater_run",
-                "theater_write"
-            ]
-        );
+        for wanted in [
+            "exec",
+            "fs_read",
+            "fs_write",
+            "edit",
+            "apply_patch",
+            "fs_list",
+        ] {
+            assert!(
+                names.iter().any(|name| name == wanted),
+                "{wanted}: {names:?}"
+            );
+        }
 
-        let written = call(
+        let (failed, _) = call(
             &tools,
-            "theater_write",
-            serde_json::json!({"path": "src/main.rs", "content": "fn main() {}\n", "create_dirs": true}),
+            "fs_write",
+            serde_json::json!({"path": "src/main.rs", "content": "fn main() {}\n"}),
         )
         .await;
-        assert_eq!(written["path"], "/work/src/main.rs");
-        assert!(theater.path().join("work/src/main.rs").is_file());
+        assert!(!failed);
+        assert_eq!(
+            memory.file("/work/src/main.rs").as_deref(),
+            Some(b"fn main() {}\n".as_slice()),
+            "a relative path is the Mission's directory on the Theater"
+        );
         assert_eq!(
             std::fs::read_dir(station.path()).unwrap().count(),
             0,
             "the Station's disk is untouched"
         );
 
-        let read = call(
+        let (failed, read) = call(
             &tools,
-            "theater_read",
+            "fs_read",
             serde_json::json!({"path": "src/main.rs"}),
         )
         .await;
-        assert_eq!(read["content"], "fn main() {}\n");
-        assert_eq!(read["truncated"], false);
-        let part = call(
+        assert!(!failed);
+        assert!(read.contains("fn main() {}"), "{read}");
+        let (failed, listing) = call(&tools, "fs_list", serde_json::json!({"path": "src"})).await;
+        assert!(!failed);
+        assert!(listing.contains("main.rs"), "{listing}");
+
+        let (failed, output) = call(
             &tools,
-            "theater_read",
-            serde_json::json!({"path": "src/main.rs", "offset": 3, "limit": 4}),
+            "exec",
+            serde_json::json!({"program": "echo", "args": ["built"]}),
         )
         .await;
-        assert_eq!(
-            (part["content"].as_str(), part["truncated"].as_bool()),
-            (Some("main"), Some(true))
-        );
+        assert!(!failed);
+        assert!(output.contains("built"), "{output}");
 
-        let listing = call(&tools, "theater_list", serde_json::json!({"path": "src"})).await;
-        assert_eq!(listing["entries"][0]["name"], "main.rs");
-        assert_eq!(listing["entries"][0]["kind"], "file");
-
-        let output = call(
-            &tools,
-            "theater_run",
-            serde_json::json!({"command": "cargo test", "timeout_secs": 5}),
-        )
-        .await;
-        assert_eq!(output["exit_code"], 0);
-        let ran = runs.lock().unwrap().clone();
-        assert_eq!(ran.len(), 1);
-        assert_eq!(ran[0].argv, ["sh", "-c", "cargo test"]);
-        assert_eq!(ran[0].cwd.as_deref(), Some("/work"));
-        assert_eq!(ran[0].timeout_ms, 5000);
-
-        let bad = call(&tools, "theater_run", serde_json::json!({})).await;
-        assert!(bad["error"].as_str().unwrap().contains("exactly one"));
-        let missing = call(
-            &tools,
-            "theater_read",
-            serde_json::json!({"path": "nope.txt"}),
-        )
-        .await;
-        assert!(missing["error"].is_string());
+        let (failed, _) = call(&tools, "fs_read", serde_json::json!({"path": "nope.txt"})).await;
+        assert!(failed, "a missing file is a refusal");
         tools.cancel().await.unwrap();
     }
 
     #[tokio::test]
-    async fn a_transport_without_files_points_the_harness_at_theater_run() {
+    async fn a_command_the_gate_holds_never_reaches_the_theater() {
         let theater = tempfile::tempdir().unwrap();
-        let transport = DirTransport::new(theater.path()).without_files();
-        let capabilities = transport.capabilities_model();
-        assert!(instructions(None, &capabilities).contains("use theater_run for files"));
-        let client = Arc::new(TransportClient::new(Box::new(transport)));
+        let memory = Arc::new(MemoryEnvironment::new());
+        let (client, capabilities) = client_over(&memory, theater.path());
+        let asked = Arc::new(std::sync::Mutex::new(0_usize));
+        let counted = asked.clone();
+        let refusing: StepCheck = Arc::new(move |_| {
+            *counted.lock().unwrap() += 1;
+            Err("the Station says wait".to_owned())
+        });
         let endpoint = Endpoint::start(
             client,
             capabilities,
-            None,
-            unchecked(),
+            Some("/work".to_owned()),
+            refusing,
             (TheaterToolLimits::default(), 4),
         )
         .await
         .unwrap();
         let tools = connect(&endpoint).await;
-        let refused = call(&tools, "theater_read", serde_json::json!({"path": "a"})).await;
+        let (failed, text) = call(
+            &tools,
+            "exec",
+            serde_json::json!({"program": "git", "args": ["push", "origin", "refs/heads/main"]}),
+        )
+        .await;
+        assert!(failed, "{text}");
+        assert!(*asked.lock().unwrap() >= 1, "the Station was asked");
         assert!(
-            refused["error"]
-                .as_str()
-                .unwrap()
-                .contains("no file access")
+            !memory.log().iter().any(|line| line.starts_with("spawn")),
+            "nothing ran on the Theater: {:?}",
+            memory.log()
         );
-        let ran = call(&tools, "theater_run", serde_json::json!({"argv": ["ls"]})).await;
-        assert_eq!(ran["exit_code"], 0);
+        let (failed, text) = call(&tools, "terminal_open", serde_json::json!({})).await;
+        assert!(failed && text.contains("terminals are off"), "{text}");
         tools.cancel().await.unwrap();
+    }
+
+    #[test]
+    fn a_transport_without_files_points_the_harness_at_exec() {
+        let capabilities = Capabilities {
+            run: true,
+            ..Capabilities::default()
+        };
+        assert!(instructions(None, &capabilities).contains("use exec for files"));
     }
 }
