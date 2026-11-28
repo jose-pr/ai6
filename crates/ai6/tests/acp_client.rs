@@ -38,6 +38,9 @@ enum Behaviour {
 struct Seen {
     acks: Mutex<Vec<u64>>,
     closes: AtomicUsize,
+    /// Set once `AcpRun::connect` has returned: an agent that leaves earlier races the connect
+    /// itself, which is not what these tests ask about.
+    connected: std::sync::atomic::AtomicBool,
 }
 
 fn extension_event(seq: u64, kind: &str, text: Option<&str>) -> Value {
@@ -109,6 +112,12 @@ fn serve(behaviour: Behaviour, seen: Arc<Seen>, transport: Channel) {
                                 let seen = for_requests.clone();
                                 std::thread::spawn(move || {
                                     let leave = || {
+                                        let deadline = Instant::now() + Duration::from_secs(120);
+                                        while !seen.connected.load(Ordering::SeqCst)
+                                            && Instant::now() < deadline
+                                        {
+                                            std::thread::sleep(Duration::from_millis(5));
+                                        }
                                         if let Some(hang_up) = hang_up.lock().unwrap().take() {
                                             let _ = hang_up.send(());
                                         }
@@ -252,7 +261,9 @@ fn connect(
     let seen = Arc::new(Seen::default());
     let (agent_end, client_end) = duplex();
     serve(behaviour, seen.clone(), agent_end);
-    (AcpRun::connect(client_end, options, None), seen)
+    let run = AcpRun::connect(client_end, options, None);
+    seen.connected.store(true, Ordering::SeqCst);
+    (run, seen)
 }
 
 /// Events until `done` says so, or the agent has left and nothing more comes, within a deadline.
