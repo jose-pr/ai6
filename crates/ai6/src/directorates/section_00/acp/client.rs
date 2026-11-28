@@ -210,6 +210,21 @@ fn limit_event(text: String, mut hit: LimitHit) -> AgentEvent {
     }
 }
 
+/// What a failed turn says, the agent leaving as one wording whichever side of its send it left
+/// on: a send to an agent already gone surfaces the channel's own error, which says nothing a
+/// person can use.
+fn leave_wording(text: String) -> String {
+    const SEND_GONE: &str = "send failed because receiver is gone";
+    let Some(at) = text.find(SEND_GONE) else {
+        return text;
+    };
+    let detail = text[at + SEND_GONE.len()..].trim_start_matches(':').trim();
+    match detail {
+        "" => "the agent closed its connection".to_owned(),
+        detail => format!("the agent closed its connection: {detail}"),
+    }
+}
+
 fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -666,6 +681,7 @@ impl AcpRun {
                 ),
             },
             Event::Failed(text) => {
+                let text = leave_wording(text);
                 // The agent's own statement of the limit comes first; its words are read only when
                 // it stated none. A lost connection's failure may quote the agent's last words,
                 // which are no provider's answer: only a turn's own failure counts as a limit.
@@ -710,6 +726,7 @@ impl AcpRun {
                 ),
             ),
             Event::PromptFailed(text) => {
+                let text = leave_wording(text);
                 state.prompt_failed = Some(text.clone());
                 let stated = state.stated_limit.take();
                 if !state.finished {
@@ -964,5 +981,29 @@ impl AcpRun {
     /// This run as the object handle a Station holds.
     pub fn into_handle(self) -> Object<dyn AgentSession> {
         self.into_object()
+    }
+}
+
+#[cfg(test)]
+mod leave_wording_tests {
+    use super::leave_wording;
+
+    #[test]
+    fn an_agent_gone_before_the_send_is_worded_as_one_gone_after_it() {
+        assert_eq!(
+            leave_wording(
+                concat!(
+                    "the agent's connection failed: Internal error: send failed because ",
+                    "receiver is gone: it exited with code 7"
+                )
+                .to_owned()
+            ),
+            "the agent closed its connection: it exited with code 7"
+        );
+        assert_eq!(
+            leave_wording("Internal error: send failed because receiver is gone".to_owned()),
+            "the agent closed its connection"
+        );
+        assert_eq!(leave_wording("rate limited".to_owned()), "rate limited");
     }
 }
