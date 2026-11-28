@@ -35,7 +35,7 @@ use ai6::directorates::q::terminal::{ExitInfo, READ_TIMED_OUT, Spec, Terminal, T
 use ai6::guatiao::library::{Object, ProviderError};
 use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue, Value};
 
-use ai6_process_tree::ProcessTree;
+use agentic_host_process::ProcessTree;
 use os::Process;
 
 const EXIT_POLL: Duration = Duration::from_millis(10);

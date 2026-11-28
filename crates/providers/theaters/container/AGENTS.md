@@ -11,8 +11,8 @@ No Cargo features. MSRV: Rust 1.89. Depends on `ai6` (no default features), `ser
 the label names; the library is both an `rlib` and the Guatiao `cdylib` a Station loads.
 Provider ID: `ephemeral-container` (the `container` ID is the transport's). No unsafe code.
 The engine's command line client (`docker` or `podman`) must be installed where the Station
-runs, the image must be pullable or present, and the Station needs the `container` transport
-provider to reach what this one makes.
+runs, and the image must be pullable or present. The Station reaches what this one makes through its built-in
+`container` provider (`agentic-host-container`).
 
 ## Configuration
 
@@ -28,7 +28,6 @@ unknown keys are refused.
 | `run_args` | none | More options for `run`, such as `["--network", "none"]` or a volume. |
 | `engine_timeout_ms` | 600000 | How long one engine command may run (pulling an image can take a while); `0` waits for it. |
 | `engine_output_bytes` | 1048576 | Bytes of an engine command's output kept. |
-| `reader_grace_ms` | 1000 | How long the output readers get to finish once a command has ended. |
 
 ## Behaviour
 

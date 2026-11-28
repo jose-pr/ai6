@@ -41,18 +41,12 @@ fn a_container_theater_is_made_fitted_out_used_and_gone_afterwards() {
     let listed = maker.list(&template).unwrap();
     assert_eq!(listed, std::slice::from_ref(&made));
 
-    // Q fits it out over the transport the provider named, loaded as a Station loads it
-    // (the `container` transport library is built beside this test as a dev-dependency).
+    // Q fits it out over the transport the provider named, which a Station has built in.
     let mut access = TransportAccess::new(made.transport.clone());
     access.config = made.settings.clone();
-    let deps = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_owned();
-    let client = Plugins::scan(&[deps])
-        .theater_transport(&TheaterAccess::Transport(access.clone()))
-        .expect("the container transport library is beside the test");
+    let client = Plugins::scan(&[])
+        .theater_transport(&name, &TheaterAccess::Transport(access.clone()))
+        .expect("the container transport is built in");
     let theater = Theater::new(name.clone(), TheaterAccess::Transport(access))
         .with_requirements(Requirements::default().with_tool("ai6-stand-in".parse().unwrap()))
         .with_provision(ProvisionSpec::default().with_install(

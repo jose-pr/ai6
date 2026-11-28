@@ -20,10 +20,10 @@ transport, and removed once the Mission is done. See the
 
 ## Installation
 
-Part of the AI6 workspace; built with it, beside the `container` transport:
+Part of the AI6 workspace; built with it:
 
 ```bash
-cargo build -p ai6 --features cli -p ai6-transport-container -p ai6-theater-container
+cargo build -p ai6 --features cli -p ai6-theater-container
 ```
 
 ## Quick start

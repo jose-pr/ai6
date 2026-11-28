@@ -16,7 +16,8 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ai6::directorates::q::transport::kit::{ProcessInput, run_process};
+use agentic_host_child::{Child, Pump, capture, start_failure};
+use ai6::guatiao::Bytes;
 use ai6::guatiao::library::ProviderError;
 use ai6::guatiao::{FromValue, Status, ToValue, Value};
 use ai6::{Capabilities, MadeTheater, MadeTheaters, Output, TheaterProvider, TheaterRequest};
@@ -39,24 +40,33 @@ pub trait Engine: Send + Sync {
 
 struct Process {
     executable: String,
-    /// How long one engine command may run, how much of its output is kept and how long the
-    /// output readers get once it has ended.
+    /// How long one engine command may run and how much of its output is kept.
     timeout_ms: u64,
     max_output: u64,
-    reader_grace: std::time::Duration,
 }
 
 impl Engine for Process {
     fn run(&self, args: &[String]) -> Result<Output, ProviderError> {
-        run_process(
-            Command::new(&self.executable).args(args),
-            &ProcessInput {
-                stdin: None,
-                timeout_ms: self.timeout_ms,
-                max_output: self.max_output,
-            },
-            self.reader_grace,
-        )
+        let mut command = Command::new(&self.executable);
+        command.args(args);
+        let process = Child::spawn(command, false, true, Pump::default())
+            .map_err(|error| start_failure(&self.executable, &error))?
+            .into_process();
+        let timeout =
+            (self.timeout_ms > 0).then(|| std::time::Duration::from_millis(self.timeout_ms));
+        let captured = capture(
+            &*process,
+            timeout,
+            usize::try_from(self.max_output).unwrap_or(usize::MAX),
+        )?;
+        Ok(Output {
+            code: captured.exit.as_ref().and_then(|exit| exit.code),
+            signal: captured.exit.as_ref().and_then(|exit| exit.signal),
+            stdout: Bytes(captured.stdout),
+            stderr: Bytes(captured.stderr),
+            timed_out: captured.exit.is_none(),
+            truncated: captured.truncated,
+        })
     }
 }
 
@@ -86,7 +96,6 @@ impl TryFrom<Settings> for ContainerTheaters {
                 executable: settings.engine(),
                 timeout_ms: settings.engine_timeout_ms(),
                 max_output: settings.engine_output_bytes(),
-                reader_grace: settings.reader_grace(),
             }),
             settings,
         })

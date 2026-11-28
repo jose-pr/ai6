@@ -14,7 +14,7 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use ai6::directorates::q::terminal::ExitInfo;
 
 use crate::{ErrorOutput, Launch};
-use ai6_process_tree::ProcessTree;
+use agentic_host_process::ProcessTree;
 
 /// A started child.
 pub(crate) struct Process(Child);
