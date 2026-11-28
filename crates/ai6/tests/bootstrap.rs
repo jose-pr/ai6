@@ -614,13 +614,21 @@ fn serving_until(command: &mut Command, until: &str) -> String {
 
 /// What a program said as it stopped: its exit code and standard error. A program that goes on
 /// serving past the deadline is killed, and has no exit code to report.
+///
+/// A debug Station spends tens of seconds scanning its provider libraries before it reads its
+/// configuration, and several times that on a machine running other builds, so the deadline is
+/// `AI6_TEST_STOP_DEADLINE_SECS` seconds (default 600): it bounds a hang, never a slow start.
 fn stopped(command: &mut Command) -> (Option<i32>, String) {
     let mut child = command
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    let seconds = std::env::var("AI6_TEST_STOP_DEADLINE_SECS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(600);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
     while child.try_wait().unwrap().is_none() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }

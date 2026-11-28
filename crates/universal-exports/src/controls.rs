@@ -1824,8 +1824,10 @@ pub(crate) mod tests {
         let mut ids = std::collections::BTreeSet::new();
         for request in asked {
             let created = request.await.unwrap().unwrap();
-            assert_eq!(created.status(), StatusCode::ACCEPTED);
-            let created: serde_json::Value = created.json().await.unwrap();
+            let status = created.status();
+            let body = created.text().await.unwrap();
+            assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+            let created: serde_json::Value = serde_json::from_str(&body).unwrap();
             assert!(ai6::is_uid(created["mission_id"].as_str().unwrap()));
             assert!(ids.insert(created["handle"].as_str().unwrap().to_owned()));
         }

@@ -498,8 +498,15 @@ fn the_ssh_transport_works_against_a_real_openssh_server() {
     assert_eq!(text(&out.stdout), "closed\n");
 }
 
+/// Waits for `condition` for `AI6_TEST_WAIT_SECS` seconds (default 300): a program ended by the
+/// transport is reaped by a remote shell that a loaded machine schedules late, so the wait
+/// bounds a hang and says nothing of how fast the kill is.
 fn wait_until(what: &str, condition: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let seconds = std::env::var("AI6_TEST_WAIT_SECS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(300);
+    let deadline = Instant::now() + Duration::from_secs(seconds);
     while !condition() {
         assert!(Instant::now() < deadline, "timed out waiting: {what}");
         std::thread::sleep(Duration::from_millis(100));
