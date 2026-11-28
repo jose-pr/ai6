@@ -13,7 +13,9 @@ exclude = [".*", "*.local.*"]
 [features]
 default = []
 # The Station and the field runner (`ai6::station::runner`), which a Station reaches over HTTP.
-daemon = ["gate", "acp", "dep:coqui-access-kit", "dep:axum", "dep:tokio", "dep:subtle", "dep:futures-util", "dep:sysinfo", "dep:ring", "dep:rustix", "dep:base64", "dep:crypto_box", "guatiao/load"]
+daemon = ["gate", "acp", "host-providers", "dep:coqui-acp-env", "dep:coqui-access-kit", "dep:axum", "dep:tokio", "dep:subtle", "dep:futures-util", "dep:sysinfo", "dep:ring", "dep:rustix", "dep:base64", "dep:crypto_box", "guatiao/load"]
+# The providers a Theater's way in is made from: this machine, ssh, adb, a container, a QEMU guest and WSL (Windows).
+host-providers = ["dep:agentic-host-bohio", "dep:bohio-provider-ssh", "dep:agentic-host-adb", "dep:agentic-host-container", "dep:agentic-host-qemu", "dep:agentic-host-wsl"]
 # The Agent Client Protocol wire (`ai6::directorates::section_00::acp`): the client a Station
 # and the `acp` handler drive agents with, and the agent side serving any AgentHandler.
 acp = ["dep:agent-client-protocol", "dep:coqui-acp", "dep:futures"]
@@ -79,6 +81,15 @@ agentic-peer = { workspace = true, optional = true }
 coqui-transport = { workspace = true, optional = true }
 coqui-transport-web = { workspace = true, optional = true }
 coqui-peer-webcrypto = { workspace = true, optional = true }
+# What a Theater's work acts on: the environment kind and the host kinds, and the run of a command to its end.
+agentic-host.workspace = true
+agentic-host-child.workspace = true
+agentic-host-bohio = { workspace = true, optional = true }
+bohio-provider-ssh = { workspace = true, optional = true }
+agentic-host-adb = { workspace = true, optional = true }
+agentic-host-container = { workspace = true, optional = true }
+agentic-host-qemu = { workspace = true, optional = true }
+coqui-acp-env = { workspace = true, optional = true }
 coqui-acp-api.workspace = true
 coqui-acp-pool.workspace = true
 # Claude Code's and Codex's account providers describe their accounts (`directorates::q`) and renew a sealed login (`station::renewer`).
@@ -136,6 +147,9 @@ ai6-diptel = { path = "../ai6-diptel", optional = true }
 uuid.workspace = true
 zeroize.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+agentic-host-wsl = { workspace = true, optional = true }
+
 [target.'cfg(unix)'.dependencies]
 # O_NOFOLLOW and O_NONBLOCK, to read a checkout's harness configuration without following
 # a link or waiting on a pipe.
@@ -144,6 +158,8 @@ libc = "0.2.170"
 rustix = { version = "1.1.5", features = ["process", "termios"], optional = true }
 
 [dev-dependencies]
+agentic-host = { workspace = true, features = ["contract", "testing"] }
+coqui-acp-env = { workspace = true, features = ["testing"] }
 coqui-acp-history.workspace = true
 coqui-aos = { workspace = true, features = ["test-support"] }
 rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }

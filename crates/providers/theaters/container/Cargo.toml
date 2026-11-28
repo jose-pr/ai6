@@ -15,10 +15,10 @@ crate-type = ["rlib", "cdylib"]
 
 [dependencies]
 ai6 = { path = "../../../ai6", default-features = false }
+agentic-host-child.workspace = true
 serde.workspace = true
 toml.workspace = true
 
 [dev-dependencies]
 ai6 = { path = "../../../ai6", features = ["daemon"] }
-ai6-transport-container = { path = "../../transports/container" }
 serde_json.workspace = true
