@@ -18,7 +18,11 @@ pub fn claude_mcp_config(catalog: &LoadoutCatalog, loadout: &Loadout) -> Result<
                 .first()
                 .is_none_or(|command| command.trim().is_empty())
         {
-            return Err(QError::new(QErrorKind::Schema, None));
+            return Err(QError::new(QErrorKind::Schema, None).because(format!(
+                "mcp server {:?} cannot be handed to Claude Code: it needs a name of up to 64 \
+                 letters, digits, '_' and '-', a command and no deny list",
+                server.name()
+            )));
         }
         entries.insert(
             server.name().to_owned(),

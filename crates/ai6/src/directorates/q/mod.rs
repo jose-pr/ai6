@@ -618,9 +618,10 @@ impl LoadoutCatalog {
 
     /// Returns the exact Agent loadout or a schema error when none is declared.
     pub fn for_agent(&self, agent: &str) -> Result<&Loadout, QError> {
-        self.loadouts
-            .get(agent)
-            .ok_or_else(|| QError::new(QErrorKind::Schema, None))
+        self.loadouts.get(agent).ok_or_else(|| {
+            QError::new(QErrorKind::Schema, None)
+                .because(format!("no [loadout.{agent}] is declared"))
+        })
     }
 
     /// Returns the named sandbox profile, or `None` when the loadout has none.
@@ -634,15 +635,21 @@ impl LoadoutCatalog {
     /// Returns an Agent's declared MCP servers in loadout order.
     pub fn servers_for(&self, loadout: &Loadout) -> Result<Vec<&McpServer>, QError> {
         if self.loadouts.get(&loadout.agent) != Some(loadout) {
-            return Err(QError::new(QErrorKind::Schema, None));
+            return Err(QError::new(QErrorKind::Schema, None).because(format!(
+                "loadout {:?} is not the one this catalog declares",
+                loadout.agent
+            )));
         }
         loadout
             .mcp
             .iter()
             .map(|name| {
-                self.servers
-                    .get(name)
-                    .ok_or_else(|| QError::new(QErrorKind::Schema, None))
+                self.servers.get(name).ok_or_else(|| {
+                    QError::new(QErrorKind::Schema, None).because(format!(
+                        "loadout {:?}: mcp server {name:?} is not defined",
+                        loadout.agent
+                    ))
+                })
             })
             .collect()
     }
@@ -913,7 +920,7 @@ impl RawOverlay {
             );
         }
         for secret in &self.secrets {
-            validate_name(secret, QErrorKind::Schema, None)
+            validate_name(secret, "secret", QErrorKind::Schema, None)
                 .map_err(|_| format!("{key}.secrets: {secret:?} is not a secret name"))?;
         }
         Ok(record.with_secrets(self.secrets).with_private(self.private))
@@ -972,7 +979,10 @@ fn parse_document(
     let document = value
         .try_into::<Document>()
         .map_err(|error: toml::de::Error| {
-            let mut failure = QError::new(QErrorKind::Schema, path.clone());
+            // The toml message can quote the offending value, which may be a secret: say only
+            // that the shape is wrong, at the position given.
+            let mut failure = QError::new(QErrorKind::Schema, path.clone())
+                .because("a key is unknown, missing or of the wrong type for the loadout schema");
             if let Some(span) = error.span() {
                 failure = failure.at(text, span.start);
             }
@@ -1012,14 +1022,37 @@ fn parse_document(
     }
     let mut loadouts = BTreeMap::new();
     for (name, raw) in document.loadout {
-        validate_name(&name, QErrorKind::Schema, path.clone())?;
-        validate_names(&raw.mcp, QErrorKind::Schema, path.clone(), chars)?;
-        validate_names(&raw.secrets, QErrorKind::Schema, path.clone(), chars)?;
+        let loadout_what = format!("loadout {name:?}");
+        validate_name(&name, &loadout_what, QErrorKind::Schema, path.clone())?;
+        validate_names(
+            &raw.mcp,
+            &format!("{loadout_what} mcp"),
+            QErrorKind::Schema,
+            path.clone(),
+            chars,
+        )?;
+        validate_names(
+            &raw.secrets,
+            &format!("{loadout_what} secrets"),
+            QErrorKind::Schema,
+            path.clone(),
+            chars,
+        )?;
         for secret in &raw.secrets {
-            validate_name(secret, QErrorKind::Schema, path.clone())?;
+            validate_name(
+                secret,
+                &format!("{loadout_what} secrets entry"),
+                QErrorKind::Schema,
+                path.clone(),
+            )?;
         }
         if let Some(sandbox) = &raw.sandbox {
-            validate_name(sandbox, QErrorKind::Schema, path.clone())?;
+            validate_name(
+                sandbox,
+                &format!("{loadout_what} sandbox"),
+                QErrorKind::Schema,
+                path.clone(),
+            )?;
         }
         check_overlay_list(&raw.overlays, Some(&overlay_records)).map_err(|reason| {
             QError::new(QErrorKind::Schema, path.clone())
@@ -1040,11 +1073,28 @@ fn parse_document(
 
     let mut sandboxes = BTreeMap::new();
     for (name, raw) in document.sandbox {
-        validate_name(&name, QErrorKind::Schema, path.clone())?;
-        validate_text(&raw.backend, QErrorKind::Schema, path.clone(), chars)?;
-        validate_names(&raw.read_write, QErrorKind::Schema, path.clone(), chars)?;
-        validate_names(&raw.read_only, QErrorKind::Schema, path.clone(), chars)?;
-        validate_names(&raw.network, QErrorKind::Schema, path.clone(), chars)?;
+        let what = format!("sandbox {name:?}");
+        validate_name(&name, &what, QErrorKind::Schema, path.clone())?;
+        validate_text(
+            &raw.backend,
+            &format!("{what} backend"),
+            QErrorKind::Schema,
+            path.clone(),
+            chars,
+        )?;
+        for (field, values) in [
+            ("read_write", &raw.read_write),
+            ("read_only", &raw.read_only),
+            ("network", &raw.network),
+        ] {
+            validate_names(
+                values,
+                &format!("{what} {field}"),
+                QErrorKind::Schema,
+                path.clone(),
+                chars,
+            )?;
+        }
         sandboxes.insert(
             name.clone(),
             SandboxProfile {
@@ -1059,12 +1109,22 @@ fn parse_document(
 
     let mut servers = BTreeMap::new();
     for (name, raw) in document.mcp {
-        validate_name(&name, QErrorKind::Schema, path.clone())?;
+        let what = format!("mcp server {name:?}");
+        validate_name(&name, &what, QErrorKind::Schema, path.clone())?;
         if raw.command.is_empty() {
-            return Err(QError::new(QErrorKind::Schema, path));
+            return Err(QError::new(QErrorKind::Schema, path)
+                .because(format!("{what} has an empty `command`")));
         }
-        for value in raw.command.iter().chain(&raw.deny) {
-            validate_text(value, QErrorKind::Schema, path.clone(), chars)?;
+        for (field, values) in [("command", &raw.command), ("deny", &raw.deny)] {
+            for value in values {
+                validate_text(
+                    value,
+                    &format!("{what} {field} entry"),
+                    QErrorKind::Schema,
+                    path.clone(),
+                    chars,
+                )?;
+            }
         }
         servers.insert(
             name.clone(),
@@ -1082,7 +1142,12 @@ fn parse_document(
             QError::new(QErrorKind::Schema, path.clone())
                 .because(format!("secret_provider {name:?}: {reason}"))
         };
-        validate_name(&name, QErrorKind::Schema, path.clone())?;
+        validate_name(
+            &name,
+            &format!("secret_provider {name:?}"),
+            QErrorKind::Schema,
+            path.clone(),
+        )?;
         if secret_kind::BUILT_IN.contains(&name.as_str()) || name == secret_kind::REGISTRY_PROVIDER
         {
             return Err(refused(
@@ -1113,18 +1178,25 @@ fn parse_document(
 
     let mut secrets = BTreeMap::new();
     for (name, raw) in document.secret {
-        validate_name(&name, QErrorKind::Schema, path.clone())?;
+        validate_name(
+            &name,
+            &format!("secret {name:?}"),
+            QErrorKind::Schema,
+            path.clone(),
+        )?;
         let mut definition = SecretDefinition::new(&name);
         if let Some(env) = raw.env {
             definition.env = env;
-        }
-        if !crate::directorates::q::transport::kit::is_variable_name(&definition.env) {
-            return Err(QError::new(QErrorKind::Schema, path));
         }
         let refused = |reason: String| {
             QError::new(QErrorKind::Schema, path.clone())
                 .because(format!("secret {name:?}: {reason}"))
         };
+        if !crate::directorates::q::transport::kit::is_variable_name(&definition.env) {
+            return Err(refused(
+                "`env` is no environment variable's name".to_owned(),
+            ));
+        }
         if let Some(provider) = raw.provider {
             if provider.trim().is_empty() {
                 return Err(refused("`provider` is empty".to_owned()));
@@ -1165,16 +1237,27 @@ fn parse_document(
             }
             _ => {}
         }
-        validate_names(&raw.kinds, QErrorKind::Schema, path.clone(), chars)?;
+        validate_names(
+            &raw.kinds,
+            &format!("secret {name:?} kinds"),
+            QErrorKind::Schema,
+            path.clone(),
+            chars,
+        )?;
         if (!raw.kinds.is_empty() || !raw.targets.is_empty()) && !raw.green_ink {
-            return Err(QError::new(QErrorKind::Schema, path));
+            return Err(refused(
+                "`kinds` and `targets` apply only to a green ink secret: set `green_ink = true`"
+                    .to_owned(),
+            ));
         }
         if raw
             .targets
             .iter()
             .any(|pattern| pattern.trim().is_empty() || globset::Glob::new(pattern).is_err())
         {
-            return Err(QError::new(QErrorKind::Schema, path));
+            return Err(refused(
+                "`targets` holds an empty pattern or one that is no glob".to_owned(),
+            ));
         }
         definition.green_ink = raw.green_ink;
         definition.kinds = raw.kinds;
@@ -1183,13 +1266,21 @@ fn parse_document(
     }
 
     for loadout in loadouts.values() {
-        if loadout
+        if let Some(name) = loadout
             .sandbox
             .as_ref()
-            .is_some_and(|name| !sandboxes.contains_key(name))
-            || loadout.mcp.iter().any(|name| !servers.contains_key(name))
+            .filter(|name| !sandboxes.contains_key(*name))
         {
-            return Err(QError::new(QErrorKind::Schema, path));
+            return Err(QError::new(QErrorKind::Schema, path).because(format!(
+                "loadout {:?}: sandbox {name:?} is not defined by a [sandbox.<name>]",
+                loadout.agent
+            )));
+        }
+        if let Some(name) = loadout.mcp.iter().find(|name| !servers.contains_key(*name)) {
+            return Err(QError::new(QErrorKind::Schema, path).because(format!(
+                "loadout {:?}: mcp server {name:?} is not defined by an [mcp.<name>]",
+                loadout.agent
+            )));
         }
     }
 
@@ -1267,21 +1358,31 @@ fn refuse_green_ink(
 
 fn validate_names(
     values: &[String],
+    what: &str,
     kind: QErrorKind,
     path: Option<PathBuf>,
     chars: Limit,
 ) -> Result<(), QError> {
     let mut unique = std::collections::BTreeSet::new();
     for value in values {
-        validate_text(value, kind, path.clone(), chars)?;
+        validate_text(value, what, kind, path.clone(), chars)?;
         if !unique.insert(value) {
-            return Err(QError::new(kind, path));
+            return Err(
+                QError::new(kind, path).because(format!("{what} lists {value:?} more than once"))
+            );
         }
     }
     Ok(())
 }
 
-fn validate_name(value: &str, kind: QErrorKind, path: Option<PathBuf>) -> Result<(), QError> {
+/// Refuses a name that is not 1 to 64 of letters, digits, `_`, `.` and `-` starting with a letter or
+/// digit; `what` says whose name it is, so the reason names the table or list at fault.
+fn validate_name(
+    value: &str,
+    what: &str,
+    kind: QErrorKind,
+    path: Option<PathBuf>,
+) -> Result<(), QError> {
     let mut bytes = value.bytes();
     let valid = value.len() <= 64
         && bytes
@@ -1291,24 +1392,32 @@ fn validate_name(value: &str, kind: QErrorKind, path: Option<PathBuf>) -> Result
     if valid {
         Ok(())
     } else {
-        Err(QError::new(kind, path))
+        Err(QError::new(kind, path).because(format!(
+            "{what} is no name: it is 1 to 64 letters, digits, '_', '.' or '-' and starts with a \
+             letter or digit"
+        )))
     }
 }
 
+/// Refuses an empty value, one over `chars` or one with a control character; the reason names
+/// `what` and never echoes the value, which may be a command line.
 fn validate_text(
     value: &str,
+    what: &str,
     kind: QErrorKind,
     path: Option<PathBuf>,
     chars: Limit,
 ) -> Result<(), QError> {
-    if !value.is_empty()
-        && chars.allows(value.chars().count())
-        && !value.chars().any(char::is_control)
-    {
-        Ok(())
+    let reason = if value.is_empty() {
+        "is empty"
+    } else if !chars.allows(value.chars().count()) {
+        "is over the loadout value length setting"
+    } else if value.chars().any(char::is_control) {
+        "has a control character"
     } else {
-        Err(QError::new(kind, path))
-    }
+        return Ok(());
+    };
+    Err(QError::new(kind, path).because(format!("{what} {reason}")))
 }
 
 #[cfg(test)]
@@ -1487,6 +1596,83 @@ deny = ["git push --force"]
             let error = LoadoutCatalog::from_str(input).unwrap_err();
             assert_eq!(error.kind(), QErrorKind::Schema);
         }
+    }
+
+    #[test]
+    fn every_schema_error_names_a_reason_and_never_echoes_a_value() {
+        for (input, reason) in [
+            ("[loadout.007]\nunknown = 'x'", "wrong type"),
+            ("[loadout.007]\nmcp = ['missing']", "mcp server \"missing\""),
+            ("[loadout.007]\nsandbox = 'missing'", "sandbox \"missing\""),
+            ("[loadout.007]\nmcp = ['x', 'x']", "more than once"),
+            (
+                "[loadout.007]\nsecrets = ['bad name']",
+                "secrets entry is no name",
+            ),
+            (
+                "[loadout.'bad name']\nmcp = []",
+                "loadout \"bad name\" is no name",
+            ),
+            ("[loadout.007]\nmcp = ['']", "mcp is empty"),
+            (
+                "[sandbox.s]\nbackend = ''",
+                "sandbox \"s\" backend is empty",
+            ),
+            (
+                "[sandbox.s]\nread_only = [\"a\\u0007b\"]",
+                "control character",
+            ),
+            ("[mcp.m]\ncommand = []", "empty `command`"),
+            (
+                "[mcp.m]\ncommand = ['a']\ndeny = ['']",
+                "deny entry is empty",
+            ),
+            (
+                "[secret.s]\nenv = 'not a variable'",
+                "`env` is no environment",
+            ),
+            ("[secret.s]\nkinds = ['git']", "green_ink = true"),
+            (
+                "[secret.s]\ngreen_ink = true\ntargets = ['[']",
+                "`targets` holds an empty pattern",
+            ),
+            ("[secret.'a b']\nenv = 'X'", "secret \"a b\" is no name"),
+        ] {
+            // A document declares at least one loadout, pool, secret or overlay.
+            let input = if input.starts_with("[loadout") || input.starts_with("[secret") {
+                input.to_owned()
+            } else {
+                format!(
+                    "[loadout.zz]
+{input}"
+                )
+            };
+            let error = LoadoutCatalog::from_str(&input).unwrap_err();
+            assert_eq!(error.kind(), QErrorKind::Schema, "{input}");
+            let said = error
+                .reason()
+                .unwrap_or_else(|| panic!("no reason: {input}"));
+            assert!(said.contains(reason), "{input}: {said}");
+        }
+        let catalog = LoadoutCatalog::from_str(GOOD).unwrap();
+        let error = catalog.for_agent("nobody").unwrap_err();
+        assert!(error.reason().unwrap().contains("nobody"));
+        let foreign = LoadoutCatalog::from_str("[loadout.other]\nenv = { A = 'b' }")
+            .unwrap()
+            .for_agent("other")
+            .unwrap()
+            .clone();
+        assert!(
+            catalog
+                .servers_for(&foreign)
+                .unwrap_err()
+                .reason()
+                .is_some()
+        );
+        // A toml message can quote a secret literal; the reason says only the shape is wrong.
+        let error = LoadoutCatalog::from_str("[loadout.007]\nmcp = 'TOP-SECRET'").unwrap_err();
+        assert!(error.reason().is_some());
+        assert!(!error.to_string().contains("TOP-SECRET"));
     }
 
     #[test]
