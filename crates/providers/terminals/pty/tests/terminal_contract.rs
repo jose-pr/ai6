@@ -502,3 +502,90 @@ fn the_configured_chunk_and_waits_are_observed() {
         PtyConfig::default()
     );
 }
+
+/// The child of [`a_program_that_asks_for_a_signal_when_its_parent_ends_outlives_the_calling_thread`]:
+/// it asks Linux to kill it when the thread that started it ends, as the Grok CLI does.
+#[cfg(target_os = "linux")]
+#[test]
+fn pty_parent_death_child() {
+    if std::env::var_os("AI6_PTY_PDEATHSIG").is_none() {
+        return;
+    }
+    // SAFETY: prctl with PR_SET_PDEATHSIG takes a signal number and touches no memory.
+    assert_eq!(
+        unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) },
+        0
+    );
+    std::thread::sleep(Duration::from_millis(1500));
+    println!("AI6_PTY_STILL_HERE");
+    std::io::stdout().flush().unwrap();
+}
+
+/// A program may ask to be signalled when the thread that started it ends, and a caller's
+/// thread (the AcpFacade's start) can end at once: the program lives as long as its run.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_that_asks_for_a_signal_when_its_parent_ends_outlives_the_calling_thread() {
+    let mut env: BTreeMap<String, String> = std::env::vars().collect();
+    env.insert("AI6_PTY_PDEATHSIG".to_owned(), "1".to_owned());
+    let argv = vec![
+        std::env::current_exe()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned(),
+        "--exact".to_owned(),
+        "pty_parent_death_child".to_owned(),
+        "--nocapture".to_owned(),
+    ];
+    let value = Spec {
+        env: Some(env),
+        ..spec(argv)
+    }
+    .to_value()
+    .unwrap();
+    let run = std::thread::spawn(move || {
+        let run = Pty::default().spawn(&value).unwrap();
+        // The program sets its request within moments; the thread then ends.
+        std::thread::sleep(Duration::from_millis(600));
+        run
+    })
+    .join()
+    .unwrap();
+    let output = read_to_end(&run);
+    assert!(
+        output
+            .windows(18)
+            .any(|window| window == b"AI6_PTY_STILL_HERE"),
+        "{}",
+        String::from_utf8_lossy(&output)
+    );
+}
+
+/// Terminals started at the same moment each start: opening a pty and forking the program that
+/// holds it must not interfere across threads (FreeBSD answered `EPERM` and `EISDIR`).
+#[cfg(unix)]
+#[test]
+fn terminals_started_at_the_same_moment_all_start_and_read() {
+    let threads: Vec<_> = (0..8)
+        .map(|_| {
+            std::thread::spawn(|| {
+                for _ in 0..10 {
+                    let run = start(vec![
+                        "sh".to_owned(),
+                        "-c".to_owned(),
+                        "sleep 0.2; printf AI6_PTY_AT_ONCE".to_owned(),
+                    ]);
+                    let output = read_until(&run, b"AI6_PTY_AT_ONCE");
+                    assert!(
+                        output
+                            .windows(15)
+                            .any(|window| window == b"AI6_PTY_AT_ONCE")
+                    );
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+}

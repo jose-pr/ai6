@@ -133,6 +133,9 @@ impl Terminal for Pty {
     }
 }
 
+/// Held while a terminal is opened and its program started.
+static STARTING: Mutex<()> = Mutex::new(());
+
 struct PtyRun {
     pid: i64,
     chunks: Mutex<Receiver<Vec<u8>>>,
@@ -146,6 +149,8 @@ struct PtyRun {
     child: Mutex<Box<dyn Child + Send + Sync>>,
     tree: ProcessTree,
     exit: Mutex<Option<ExitInfo>>,
+    /// Ends the thread that started the program when the run is dropped.
+    _starter: std::sync::mpsc::Sender<()>,
     /// How long the output must stay quiet after the child has exited, and how long `kill`
     /// waits for it to have gone.
     drain_quiet: Duration,
@@ -159,6 +164,9 @@ impl PtyRun {
             .argv
             .split_first()
             .ok_or_else(|| refuse(Status::GUATIAO_ERR_BAD_VALUE, "argv is empty"))?;
+        // Opening a terminal and forking the program that holds it are one step across the
+        // process: FreeBSD fails either (`EPERM`, `EISDIR`) when two threads do it at once.
+        let starting = lock(&STARTING)?;
         let pair = native_pty_system()
             .openpty(size(spec.rows, spec.cols))
             .map_err(internal)?;
@@ -177,7 +185,21 @@ impl PtyRun {
         if let Some(dir) = &spec.cwd {
             cmd.cwd(dir);
         }
-        let child = pair.slave.spawn_command(cmd).map_err(internal)?;
+        // A program may ask to be signalled when the thread that started it ends (Linux's
+        // PR_SET_PDEATHSIG, which the Grok CLI sets), and the caller's thread can end at any
+        // time, so the start happens on a thread of its own that lasts as long as the run.
+        let (started, start) = channel();
+        let (starter, keep) = channel::<()>();
+        let slave = pair.slave;
+        std::thread::Builder::new()
+            .name("pty-start".to_owned())
+            .spawn(move || {
+                let child = slave.spawn_command(cmd);
+                let _ = started.send(child.map(|child| (child, slave)));
+                let _ = keep.recv();
+            })
+            .map_err(internal)?;
+        let (child, slave) = start.recv().map_err(internal)?.map_err(internal)?;
         let tree = match os::adopt(
             child.process_id(),
             usize::try_from(config.tree_scans).unwrap_or(usize::MAX),
@@ -191,7 +213,8 @@ impl PtyRun {
             }
         };
         // The child owns the slave now; holding it here would keep the pty open past its exit.
-        drop(pair.slave);
+        drop(slave);
+        drop(starting);
         let pid = child.process_id().map(i64::from).unwrap_or(-1);
 
         let mut reader = pair.master.try_clone_reader().map_err(internal)?;
@@ -262,6 +285,7 @@ impl PtyRun {
             child: Mutex::new(child),
             tree,
             exit: Mutex::new(None),
+            _starter: starter,
             drain_quiet: Duration::from_millis(config.drain_quiet_ms),
             kill_wait: Duration::from_millis(config.kill_wait_ms),
         })
