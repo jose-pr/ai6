@@ -414,11 +414,19 @@ async fn m_settles_lost_missions_of_any_operation_and_the_board_shows_them_settl
     let mut operations = audit_actions(&state, "charge:m", "mission.settle");
     operations.sort();
     assert_eq!(operations, [names_of(tag), "OTHER".to_owned()]);
-    // The board M read after settling lists neither.
-    let board = answered(&m_key, "board").pop().unwrap();
+    // The board M reads after the second settle lists neither. Each event's handler reads the board, and
+    // under load the two handlers can interleave, so wait for both reads and judge the one that saw both
+    // settles rather than whichever answered last.
+    headquarters_until(&state, "M reads the board twice", || {
+        answered(&m_key, "board").len() >= 2
+    })
+    .await;
+    let boards = answered(&m_key, "board");
     assert!(
-        !board.contains("k6-a") && !board.contains("k6-b"),
-        "{board}"
+        boards
+            .iter()
+            .any(|board| !board.contains("k6-a") && !board.contains("k6-b")),
+        "{boards:?}"
     );
     for tool in [
         "board",
