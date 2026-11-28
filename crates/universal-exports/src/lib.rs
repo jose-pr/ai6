@@ -794,6 +794,9 @@ pub struct Gateway {
     /// The key that signs the secret requests this gateway leaves for the Stations, and how long
     /// each stays valid in seconds.
     secret_requester: Option<(ai6::directorates::q::sealing::Signer, f64)>,
+    #[cfg(feature = "cli")]
+    /// The roots this gateway verifies scope-key records, Station certificates and answers against.
+    secret_trust: ai6::directorates::q::sealing::Trust,
     access: Option<AccessProviders>,
     roster: Option<Arc<dyn ConfigProvider>>,
     access_admin: Option<Arc<access_admin::LiveAccess>>,
@@ -963,6 +966,8 @@ impl Gateway {
             registry: None,
             #[cfg(feature = "cli")]
             secret_requester: None,
+            #[cfg(feature = "cli")]
+            secret_trust: ai6::directorates::q::sealing::Trust::default(),
             access: None,
             roster: None,
             access_admin: None,
@@ -1013,6 +1018,16 @@ impl Gateway {
         lifetime: f64,
     ) -> Self {
         self.secret_requester = Some((signer, lifetime));
+        self
+    }
+
+    #[cfg(feature = "cli")]
+    /// Verifies the scope-key records it plans from, the Station certificates it seals to and the
+    /// answers it reports against `trust`. The default pins no root, so every secret request is
+    /// refused until one is set.
+    #[must_use]
+    pub fn with_secret_trust(mut self, trust: ai6::directorates::q::sealing::Trust) -> Self {
+        self.secret_trust = trust;
         self
     }
 

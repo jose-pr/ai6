@@ -943,6 +943,21 @@ where
     // Without a key this Station serves everything but logins sealed to it, and says why.
     match logins::open_vault(&sealing_dir, &intake, &station_id) {
         Ok(vault) => {
+            // What the sealing trust gives up is journaled once at start, and named at each check-in.
+            for weakening in vault.weakenings(unix_now()) {
+                let record = AuditRecord {
+                    id: format!("secret-trust-weakened-{}", uuid::Uuid::new_v4().simple()),
+                    actor: station_id.clone(),
+                    action: "secret.trust.weakened".to_owned(),
+                    operation: String::new(),
+                    resource: Some(format!("station:{station_id}")),
+                    target: weakening,
+                    at: unix_now(),
+                };
+                if let Err(error) = intake.record_audit(&record) {
+                    eprintln!("ai6: audit record secret.trust.weakened was not written: {error}");
+                }
+            }
             config.station.credentials.accounts.logins =
                 std::mem::take(&mut config.station.credentials.accounts.logins).with_vault(vault);
         }
@@ -2912,6 +2927,12 @@ fn publish_station_check_in(state: &DaemonState) {
             "tls_weakened".to_owned(),
             serde_json::json!(state.station.tls_weakened),
         );
+    }
+    if let Some(vault) = state.station.credentials.accounts.logins.vault() {
+        let weakened = vault.weakenings(unix_now());
+        if !weakened.is_empty() {
+            info.insert("secrets_weakened".to_owned(), serde_json::json!(weakened));
+        }
     }
     if !state.station.bootstrap_weakened.is_empty() {
         info.insert(

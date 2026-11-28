@@ -13,7 +13,9 @@ use crate::directorates::q::logins::{
     sealed_name,
 };
 use crate::directorates::q::sealing::{
-    MARKS_FILE, Marks, SEALING_KEY_FILE, SealingKey, Signer, TRUST_FILE, TrustFile, Vault,
+    CERTIFICATE_FILE, EPOCH_FILE, EpochStore, MARKS_FILE, Marks, SEALING_KEY_FILE,
+    SIGNING_KEY_FILE, SealingKey, Signer, SigningKey, StationIdentity, TRUST_FILE, TrustFile,
+    Vault,
 };
 use crate::directorates::q::{Account, AccountPool};
 use crate::directorates::registry::accounts::AccountRef;
@@ -58,11 +60,14 @@ impl LoginDesk {
 }
 
 /// Opens this Station's sealing key in `dir`, making it on first use, and publishes its public
-/// half, vouched for by the identity in the same directory where this build has one.
+/// half, vouched for by the identity in the same directory where this build has one. The key it
+/// signs its answers to secret requests with is made beside it, and the certificate an operator
+/// left there is published. What its sealing trust gives up goes to standard error here and to the
+/// check-in and the audit log once the Station serves ([`Vault::weakenings`]).
 ///
 /// # Errors
 ///
-/// When the key cannot be read or made, or the Registry cannot be written.
+/// When a key cannot be read or made, or the Registry cannot be written.
 pub(crate) fn open_vault(
     dir: &Path,
     registry: &Arc<dyn RegistryBackend>,
@@ -70,38 +75,59 @@ pub(crate) fn open_vault(
 ) -> std::io::Result<Arc<Vault>> {
     let key = Arc::new(SealingKey::open_or_create(&dir.join(SEALING_KEY_FILE))?);
     registry.publish_sealing_key(&published(dir, station, &key))?;
+    let answers = Arc::new(SigningKey::open_or_create(&dir.join(SIGNING_KEY_FILE))?);
     let marks = Arc::new(Marks::open(&dir.join(MARKS_FILE))?);
     let trust_file = TrustFile::open(&dir.join(TRUST_FILE))?;
     let trust = trust_file.trust()?;
-    if let Some(weakening) = trust.weakening() {
-        eprintln!("ai6: {weakening}");
-    }
+    let mut weakenings = trust.weakenings();
     let signs = !trust.accepts_unsigned();
+    let now = unix_seconds();
     let mut vault = Vault::new(registry.clone(), station, key)
         .with_marks(marks)
-        .with_trust(trust);
+        .with_trust(trust)
+        .with_identity(StationIdentity::new(
+            answers,
+            Some(dir.join(CERTIFICATE_FILE)),
+        ));
     if signs {
-        // M signs in the Headquarters term the Registry's live lease names, and in none without one.
-        let lease_registry = registry.clone();
-        let term = move || {
-            let lease = lease_registry.headquarters().ok().flatten()?;
-            (lease.expires() > unix_seconds()).then(|| lease.term())
-        };
-        let signer = match &trust_file.signer_file {
-            Some(path) => Some(Signer::from_file(Path::new(path))?.with_term(term)),
+        // M signs in its own epoch, kept beside its key and raised each time a Station takes the
+        // key up; never in a term a Registry writer could set.
+        let (signer, store) = match &trust_file.signer_file {
+            Some(path) => (
+                Some(Signer::from_file(Path::new(path))?),
+                EpochStore::File(dir.join(EPOCH_FILE)),
+            ),
             None => {
-                let opened = vault.open_m_signer(term).map_err(std::io::Error::other)?;
+                let opened = vault.open_m_signer().map_err(std::io::Error::other)?;
                 if opened.is_some() {
-                    eprintln!(
-                        "ai6: M's signing key is held in the Registry, sealed to the Headquarters-eligible \n                         Stations: any of them can sign, and a vault or HSM would not have that weakness"
+                    weakenings.push(
+                        "M's signing key is held in the Registry, sealed to the \
+                         Headquarters-eligible Stations: any of them can sign, and a vault or HSM \
+                         would not have that weakness"
+                            .to_owned(),
                     );
                 }
-                opened
+                (opened, EpochStore::Registry)
             }
         };
         if let Some(signer) = signer {
-            vault = vault.with_signer(signer);
+            match vault.take_up_m_key(signer, &store, now) {
+                Ok(signer) => vault = vault.with_signer(signer),
+                Err(error) => {
+                    eprintln!(
+                        "ai6: M's key was not taken up, so this Station signs nothing: {error}"
+                    );
+                }
+            }
         }
+    }
+    if !vault.trust().accepts_uncertified_stations() {
+        // What others seal to is the certificate in the Registry: one left here goes there.
+        drop(vault.publish_own_certificate(now));
+    }
+    let vault = vault.with_weakenings(weakenings);
+    for weakening in vault.weakenings(now) {
+        eprintln!("ai6: {weakening}");
     }
     // Values an earlier build sealed to each Station separately move under the `global` scope
     // key; a value this Station cannot open stays for one that can.

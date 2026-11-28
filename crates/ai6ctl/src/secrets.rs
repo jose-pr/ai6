@@ -41,7 +41,8 @@ pub(crate) enum SecretCommand {
         /// The Stations a new scope's key is wrapped for, comma separated.
         #[arg(long, value_delimiter = ',')]
         stations: Vec<String>,
-        /// The fingerprint a Station's sealing key must be signed by, as STATION=FINGERPRINT.
+        /// An extra check beside the Station's certificate: the identity fingerprint its published
+        /// sealing key must also be signed by, as STATION=FINGERPRINT.
         #[arg(long = "pin")]
         pins: Vec<String>,
         /// The revision this replaces; refused when the value is at another.
@@ -67,13 +68,15 @@ pub(crate) enum SecretCommand {
         #[command(flatten)]
         wait: Wait,
     },
-    /// Wrap a scope's key for one more Station.
+    /// Wrap a scope's key for one more Station, to the sealing key its certificate names: a
+    /// Station with no valid certificate is refused.
     Grant {
         /// The scope.
         scope: String,
         /// The Station.
         station: String,
-        /// The fingerprint its sealing key must be signed by.
+        /// An extra check beside its certificate: the identity fingerprint its published sealing
+        /// key must also be signed by.
         #[arg(long)]
         pin: Option<String>,
         #[command(flatten)]
@@ -271,6 +274,9 @@ fn print_answer(answered: &Value) -> Result<(), String> {
     match answered["state"].as_str() {
         Some("pending") => {
             println!("pending");
+            if let Some(why) = answered["unverified"].as_str() {
+                println!("unverified\t{}", plain(why));
+            }
             Ok(())
         }
         Some("done") => {

@@ -120,6 +120,9 @@ pub struct ScopeKeyInfo {
     pub stations: BTreeSet<String>,
     /// Whether a rotation is unfinished: some values may still be under the previous key.
     pub rotating: bool,
+    /// Why the record is not M's, when [`list_scopes`] could not verify it: its Stations are
+    /// then not listed, since anyone could have written them.
+    pub refused: Option<String>,
 }
 
 /// A value this Station opened. `Debug` shows everything but the value.
@@ -402,6 +405,7 @@ impl StoredKey {
             key_id: self.id.clone(),
             stations: self.current.keys().cloned().collect(),
             rotating: self.rotating(),
+            refused: None,
         }
     }
 }
@@ -565,12 +569,13 @@ impl Vault {
         Ok(revision)
     }
 
-    /// Makes the scope's key and wraps it for `stations`; the caller need not be one of them.
+    /// Makes the scope's key and wraps it for `stations`, each to the sealing key its certificate
+    /// names; the caller need not be one of them.
     ///
     /// # Errors
     ///
-    /// [`VaultError::NoKey`] or [`VaultError::Unverified`] for a Station, [`VaultError::Sealing`]
-    /// when none is named, [`VaultError::Conflict`] when the scope already has a key.
+    /// [`VaultError::Uncertified`], [`VaultError::NoKey`] or [`VaultError::Unverified`] for a
+    /// Station, [`VaultError::Sealing`] when none is named, [`VaultError::Conflict`] when the scope already has a key.
     pub fn put_scope_key(
         &self,
         scope: &Scope,
@@ -584,7 +589,9 @@ impl Vault {
         let mut current = BTreeMap::new();
         let mut pins = BTreeMap::new();
         for recipient in stations {
-            let public = self.published_key(recipient)?.to_text();
+            let public = self
+                .certified_key(recipient, false, self.trust_time())?
+                .to_text();
             current.insert(recipient.station.clone(), wrap(&public, &key, scope)?);
             if let Some(fingerprint) = &recipient.fingerprint {
                 pins.insert(recipient.station.clone(), fingerprint.clone());
@@ -631,7 +638,9 @@ impl Vault {
         self.finish_rotation(scope, now)?;
         let mut stored = self.load_key(scope)?;
         let key = self.current_key(scope, &stored)?;
-        let public = self.published_key(station)?.to_text();
+        let public = self
+            .certified_key(station, false, self.trust_time())?
+            .to_text();
         stored
             .current
             .insert(station.station.clone(), wrap(&public, &key, scope)?);
@@ -723,15 +732,17 @@ impl Vault {
                 .map(|(station, pin)| (station.clone(), pin.clone()))
                 .collect(),
         };
-        // Wrapped to the key each Station publishes now, checked against its pin as at the grant,
-        // never to the key the record names: a Station that changed its sealing key is wrapped to
-        // the new one only once it verifies, and the record cannot redirect a rotation.
+        // Wrapped to the key each Station's certificate names now, checked against its pin as at the
+        // grant, never to the key the record names: a Station that changed its sealing key is wrapped
+        // to the new one only once it is certified, and the record cannot redirect a rotation.
         for name in remaining.keys() {
             let mut recipient = Recipient::named(name.clone());
             if let Some(pin) = stored.pins.get(name) {
                 recipient = recipient.pinned(pin.clone());
             }
-            let public = self.published_key(&recipient)?.to_text();
+            let public = self
+                .certified_key(&recipient, false, self.trust_time())?
+                .to_text();
             next.current
                 .insert(name.clone(), wrap(&public, &new, scope)?);
             next.previous
@@ -1213,12 +1224,18 @@ pub fn list_values(registry: &dyn RegistryBackend) -> Result<Vec<ValueInfo>, Vau
     Ok(infos)
 }
 
-/// The scope keys `registry` holds, with who they are wrapped for. Opens none.
+/// The scope keys `registry` holds, with who they are wrapped for, as far as `trust` verifies M's
+/// signature at `now`: a record it does not verify is listed with no Stations and why
+/// ([`ScopeKeyInfo::refused`]). Opens none.
 ///
 /// # Errors
 ///
 /// The Registry's, or [`VaultError::Unreadable`].
-pub fn list_scopes(registry: &dyn RegistryBackend) -> Result<Vec<ScopeKeyInfo>, VaultError> {
+pub fn list_scopes(
+    registry: &dyn RegistryBackend,
+    trust: &super::Trust,
+    now: f64,
+) -> Result<Vec<ScopeKeyInfo>, VaultError> {
     let mut infos = Vec::new();
     for stored_name in registry.sealed_revisions()?.into_keys() {
         let Some(text) = stored_name.strip_prefix(KEY_PREFIX) else {
@@ -1228,9 +1245,72 @@ pub fn list_scopes(registry: &dyn RegistryBackend) -> Result<Vec<ScopeKeyInfo>, 
             continue;
         };
         let scope = Scope::parse(text).map_err(|_| VaultError::Unreadable)?;
-        infos.push(StoredKey::parse(&record)?.info(&scope));
+        let mut info = StoredKey::parse(&record)?.info(&scope);
+        if !trust.accepts_unsigned()
+            && let Err(error) = trust.verify_record(
+                &stored_name,
+                scope.as_str(),
+                record.revision,
+                &record.copies,
+                now,
+            )
+        {
+            info.stations.clear();
+            info.refused = Some(error.to_string());
+        }
+        infos.push(info);
     }
     Ok(infos)
+}
+
+/// What `scope`'s key record says once `trust` verifies M's signature on it at `now`, or why it
+/// does not; `Ok(None)` when there is no record.
+pub(super) fn verified_scope(
+    registry: &dyn RegistryBackend,
+    trust: &super::Trust,
+    scope: &Scope,
+    now: f64,
+) -> Result<Option<ScopeKeyInfo>, String> {
+    let label = key_name(scope);
+    let Some(record) = registry
+        .sealed_value(&label)
+        .map_err(|error| error.to_string())?
+    else {
+        return Ok(None);
+    };
+    if !trust.accepts_unsigned() {
+        trust
+            .verify_record(&label, scope.as_str(), record.revision, &record.copies, now)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(Some(
+        StoredKey::parse(&record)
+            .map_err(|error| error.to_string())?
+            .info(scope),
+    ))
+}
+
+/// The Registry state a request about value `name` is asked against: its record's revision,
+/// a tombstone's included.
+pub(super) fn value_basis(
+    registry: &dyn RegistryBackend,
+    name: &str,
+) -> Result<String, VaultError> {
+    Ok(match registry.sealed_value(&value_name(name))? {
+        Some(record) => format!("value:{}", record.revision),
+        None => "value:none".to_owned(),
+    })
+}
+
+/// The Registry state a request about `scope`'s key is asked against: the key's ID.
+pub(super) fn key_basis(
+    registry: &dyn RegistryBackend,
+    scope: &Scope,
+) -> Result<String, VaultError> {
+    Ok(match registry.sealed_value(&key_name(scope))? {
+        Some(record) => format!("key:{}", StoredKey::parse(&record)?.id),
+        None => "key:none".to_owned(),
+    })
 }
 
 /// Now, as Unix seconds.
@@ -1247,3 +1327,6 @@ fn is_gone(record: &SealedRecord) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod attacks;

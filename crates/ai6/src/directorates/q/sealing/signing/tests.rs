@@ -72,6 +72,51 @@ impl Authority {
         let certificate = self.certificate(&self.m, 1, (NOW - 100.0, NOW + 86_400.0));
         Signer::new(self.m.clone(), certificate).with_term(move || Some(term))
     }
+
+    /// A Station that trusts this root, certified by it (Headquarters-eligible) in the Registry.
+    fn station(
+        &self,
+        registry: &Arc<dyn RegistryBackend>,
+        name: &str,
+        signer: Option<Signer>,
+    ) -> Vault {
+        let vault = station(registry, name, self.trust(), signer);
+        certify(registry, vault, &self.root, None, true)
+    }
+}
+
+/// `vault` with a key to sign its answers with, and a certificate for its keys from `issuer` (with
+/// `chain`, M's certificate, when the issuer is not a root) in the Registry.
+fn certify(
+    registry: &Arc<dyn RegistryBackend>,
+    vault: Vault,
+    issuer: &SigningKey,
+    chain: Option<Certificate>,
+    headquarters: bool,
+) -> Vault {
+    let answers = Arc::new(SigningKey::generate());
+    let held = StationCertificate {
+        certificate: Certificate::issue_station(
+            issuer,
+            vault.station(),
+            &vault.key.public_key().to_text(),
+            &answers.public_key(),
+            headquarters,
+            1,
+            (NOW - 10_000.0, NOW + 86_400.0),
+        ),
+        issuer: chain,
+    };
+    crate::directorates::q::sealing::publish_station_certificate(
+        registry.as_ref(),
+        &held,
+        vault.station(),
+        NOW,
+    )
+    .unwrap();
+    vault.with_identity(crate::directorates::q::sealing::StationIdentity::new(
+        answers, None,
+    ))
 }
 
 fn registry(dir: &std::path::Path) -> Arc<dyn RegistryBackend> {
@@ -111,9 +156,9 @@ fn fleet(
     authority: &Authority,
 ) -> (Arc<dyn RegistryBackend>, Vault, Vault, Vault) {
     let registry = registry(dir);
-    let a = station(&registry, "a", authority.trust(), Some(authority.signer(1)));
-    let b = station(&registry, "b", authority.trust(), Some(authority.signer(1)));
-    let c = station(&registry, "c", authority.trust(), None);
+    let a = authority.station(&registry, "a", Some(authority.signer(1)));
+    let b = authority.station(&registry, "b", Some(authority.signer(1)));
+    let c = authority.station(&registry, "c", None);
     a.put_scope_key(&op(), &named(&["a", "b"]), NOW).unwrap();
     a.write_value("forge", &op(), PLANTED, SealedExpect::Absent, NOW)
         .unwrap();
@@ -157,14 +202,10 @@ fn an_unsigned_record_is_refused_by_a_station_that_pins_a_root() {
         none.scope_key_info(&op()),
         Err(VaultError::Unsigned(_))
     ));
-    assert!(none.trust().weakening().unwrap().contains("pins no root"));
-    assert!(
-        Trust::unsigned()
-            .weakening()
-            .unwrap()
-            .contains("accepted unsigned")
-    );
-    assert!(authority.trust().weakening().is_none());
+    assert!(none.trust().weakenings()[0].contains("pins no root"));
+    assert!(Trust::unsigned().weakenings()[0].contains("accepted unsigned"));
+    assert!(Trust::unsigned().weakenings()[1].contains("no certificate"));
+    assert!(authority.trust().weakenings().is_empty());
 }
 
 /// A Station outside the scope forges a rotation, unsigned or signed by
@@ -266,13 +307,18 @@ fn an_expired_m_certificate_is_refused_and_so_is_one_not_yet_valid() {
     let clock = Arc::new(AtomicU64::new(NOW.to_bits()));
     let short = authority.certificate(&authority.m, 1, (NOW - 100.0, NOW + 10.0));
     let signer = Signer::new(authority.m.clone(), short).with_term(|| Some(1));
-    let a = station(&registry, "a", authority.trust(), Some(signer));
+    let a = authority.station(&registry, "a", Some(signer));
     let ticking = clock.clone();
-    let reader = station(&registry, "r", authority.trust(), None)
+    let reader = authority
+        .station(&registry, "r", None)
         .with_clock(move || f64::from_bits(ticking.load(Ordering::SeqCst)));
     a.put_scope_key(&op(), &named(&["a", "r"]), NOW).unwrap();
     assert!(reader.scope_key_info(&op()).unwrap().is_some());
-    clock.store((NOW + 20.0).to_bits(), Ordering::SeqCst);
+    // Past the end, beyond the clock skew allowed.
+    clock.store(
+        (NOW + 10.0 + DEFAULT_CLOCK_SKEW + 1.0).to_bits(),
+        Ordering::SeqCst,
+    );
     let refused = reader.scope_key_info(&op()).unwrap_err();
     assert!(
         matches!(&refused, VaultError::Untrusted(_, why) if why.contains("expired")),
@@ -286,27 +332,18 @@ fn an_expired_m_certificate_is_refused_and_so_is_one_not_yet_valid() {
     );
 }
 
-/// After an election the old Headquarters, still signing in its own term, is refused: by its own
-/// Station before it writes, and by every other Station when its record is planted.
+/// What the epoch enforces, and no more: once a scope's record was signed in a higher epoch, a
+/// signer still in a lower one is refused for that scope, by its own Station before it writes and
+/// by every other Station when its record is planted.
 #[test]
-fn a_former_headquarters_in_a_lower_term_is_refused_after_an_election() {
+fn a_signer_in_a_lower_epoch_is_refused_for_a_scope_signed_in_a_higher_one() {
     let dir = tempfile::tempdir().unwrap();
     let authority = Authority::new();
     let registry = registry(dir.path());
     // The same key and certificate, opened by whichever Station holds the lease.
-    let old = station(
-        &registry,
-        "old",
-        authority.trust(),
-        Some(authority.signer(1)),
-    );
-    let new = station(
-        &registry,
-        "new",
-        authority.trust(),
-        Some(authority.signer(2)),
-    );
-    let reader = station(&registry, "r", authority.trust(), None);
+    let old = authority.station(&registry, "old", Some(authority.signer(1)));
+    let new = authority.station(&registry, "new", Some(authority.signer(2)));
+    let reader = authority.station(&registry, "r", None);
     old.put_scope_key(&op(), &named(&["old", "new", "r"]), NOW)
         .unwrap();
     old.write_value("forge", &op(), PLANTED, SealedExpect::Absent, NOW)
@@ -392,8 +429,8 @@ fn grant(scope: &str, station: &str) -> SecretRequest {
     }
 }
 
-fn failure(registry: &Arc<dyn RegistryBackend>, id: &str) -> String {
-    match status(registry.as_ref(), id).unwrap() {
+fn failure(registry: &Arc<dyn RegistryBackend>, authority: &Authority, id: &str) -> String {
+    match status(registry.as_ref(), &authority.trust(), id, NOW).unwrap() {
         RequestStatus::Failed(why) => why,
         other => panic!("{other:?}"),
     }
@@ -414,6 +451,7 @@ fn a_request_the_requester_signed_is_served_and_one_unsigned_is_refused() {
     let signer = requester(&authority);
     ask(
         registry.as_ref(),
+        &authority.trust(),
         "good",
         &grant("operation:alpha", "c"),
         &named(&["a"]),
@@ -423,6 +461,7 @@ fn a_request_the_requester_signed_is_served_and_one_unsigned_is_refused() {
     .unwrap();
     ask(
         registry.as_ref(),
+        &authority.trust(),
         "bare",
         &grant("operation:alpha", "c"),
         &named(&["a"]),
@@ -434,10 +473,10 @@ fn a_request_the_requester_signed_is_served_and_one_unsigned_is_refused() {
     answered.sort();
     assert_eq!(answered, ["bare", "good"]);
     assert!(matches!(
-        status(registry.as_ref(), "good").unwrap(),
+        status(registry.as_ref(), &authority.trust(), "good", NOW).unwrap(),
         RequestStatus::Done(_)
     ));
-    assert!(failure(&registry, "bare").contains("not signed"));
+    assert!(failure(&registry, &authority, "bare").contains("not signed"));
     // Only the signed one changed anything: c was granted once, by the signed request.
     assert!(c.read_value("forge").is_ok());
 }
@@ -450,6 +489,7 @@ fn a_request_signed_by_an_uncertified_key_or_expired_or_altered_is_refused() {
     let outsider = Authority::new();
     ask(
         registry.as_ref(),
+        &authority.trust(),
         "outsider",
         &grant("operation:alpha", "c"),
         &named(&["a"]),
@@ -459,16 +499,18 @@ fn a_request_signed_by_an_uncertified_key_or_expired_or_altered_is_refused() {
     .unwrap();
     ask(
         registry.as_ref(),
+        &authority.trust(),
         "stale",
         &grant("operation:alpha", "c"),
         &named(&["a"]),
         Some((&requester(&authority), 10.0)),
-        NOW - 100.0,
+        NOW - 1_000.0,
     )
     .unwrap();
     // A signed request whose content was swapped for another after it was signed.
     ask(
         registry.as_ref(),
+        &authority.trust(),
         "swapped",
         &grant("operation:alpha", "b"),
         &named(&["a"]),
@@ -498,9 +540,9 @@ fn a_request_signed_by_an_uncertified_key_or_expired_or_altered_is_refused() {
         )
         .unwrap();
     a.serve_requests(NOW).unwrap();
-    assert!(failure(&registry, "outsider").contains("not signed by a root"));
-    assert!(failure(&registry, "stale").contains("expired"));
-    assert!(failure(&registry, "swapped").contains("does not cover"));
+    assert!(failure(&registry, &authority, "outsider").contains("not signed by a root"));
+    assert!(failure(&registry, &authority, "stale").contains("expired"));
+    assert!(failure(&registry, &authority, "swapped").contains("does not cover"));
     let held = a.scope_key_info(&op()).unwrap().unwrap();
     assert_eq!(
         held.stations,
@@ -517,6 +559,7 @@ fn a_station_that_holds_no_signing_key_leaves_a_key_change_for_one_that_does() {
     let signer = requester(&authority);
     ask(
         registry.as_ref(),
+        &authority.trust(),
         "g",
         &grant("operation:alpha", "c"),
         &named(&["a", "c"]),
@@ -526,12 +569,12 @@ fn a_station_that_holds_no_signing_key_leaves_a_key_change_for_one_that_does() {
     .unwrap();
     assert!(c.serve_requests(NOW).unwrap().is_empty());
     assert_eq!(
-        status(registry.as_ref(), "g").unwrap(),
+        status(registry.as_ref(), &authority.trust(), "g", NOW).unwrap(),
         RequestStatus::Pending
     );
     assert_eq!(a.serve_requests(NOW).unwrap(), ["g"]);
     assert!(matches!(
-        status(registry.as_ref(), "g").unwrap(),
+        status(registry.as_ref(), &authority.trust(), "g", NOW).unwrap(),
         RequestStatus::Done(_)
     ));
 }
@@ -541,27 +584,34 @@ fn m_s_key_sealed_in_the_registry_opens_only_for_the_stations_it_is_sealed_to() 
     let dir = tempfile::tempdir().unwrap();
     let authority = Authority::new();
     let registry = registry(dir.path());
-    let a = station(&registry, "a", authority.trust(), None);
-    let b = station(&registry, "b", authority.trust(), None);
-    let outsider = station(&registry, "x", authority.trust(), None);
+    let a = authority.station(&registry, "a", None);
+    let b = authority.station(&registry, "b", None);
+    let outsider = authority.station(&registry, "x", None);
     let certificate = authority.certificate(&authority.m, 1, (NOW - 100.0, NOW + 86_400.0));
     a.seal_m_key(&authority.m, &certificate, &named(&["a", "b"]), NOW)
         .unwrap();
-    assert!(outsider.open_m_signer(|| Some(1)).unwrap().is_none());
-    let signer = b.open_m_signer(|| Some(7)).unwrap().unwrap();
-    assert_eq!(signer.term().unwrap(), 7);
+    assert!(outsider.open_m_signer().unwrap().is_none());
+    let signer = b.open_m_signer().unwrap().unwrap();
+    // Opened, M's key signs nothing until a Station takes it up, raising M's epoch.
+    assert!(matches!(signer.term(), Err(VaultError::NoTerm)));
+    let signer = b.take_up_m_key(signer, &EpochStore::Registry, NOW).unwrap();
+    assert_eq!(signer.term().unwrap(), 1);
     let b = b.with_signer(signer);
     b.put_scope_key(&op(), &named(&["b"]), NOW).unwrap();
     let held = registry.sealed_value(KEY_RECORD).unwrap().unwrap();
-    assert_eq!(held.copies[SIGNATURE].key, "7");
-    // With no live Headquarters there is no term, and nothing is signed.
-    let no_lease = a
-        .open_m_signer(|| None)
+    assert_eq!(held.copies[SIGNATURE].key, "1");
+    // The next Station to take it up signs in the next epoch.
+    let again = a.open_m_signer().unwrap().unwrap();
+    let again = a.take_up_m_key(again, &EpochStore::Registry, NOW).unwrap();
+    assert_eq!(again.term().unwrap(), 2);
+    // A key not taken up signs nothing.
+    let idle = a
+        .open_m_signer()
         .unwrap()
         .map(|signer| a.with_signer(signer))
         .unwrap();
     assert!(matches!(
-        no_lease.grant_station(&op(), &Recipient::named("a"), NOW),
+        idle.grant_station(&op(), &Recipient::named("a"), NOW),
         Err(VaultError::NotNamed | VaultError::NoTerm)
     ));
 }
@@ -574,8 +624,7 @@ fn trust_files_and_certificates_round_trip_and_a_changed_certificate_is_refused(
     assert_eq!(TrustFile::open(&path).unwrap(), TrustFile::default());
     let file = TrustFile {
         roots: vec![authority.root.public_key().to_text()],
-        unsigned: false,
-        signer_file: None,
+        ..TrustFile::default()
     };
     file.save(&path).unwrap();
     assert_eq!(TrustFile::open(&path).unwrap(), file);
@@ -621,4 +670,51 @@ fn trust_files_and_certificates_round_trip_and_a_changed_certificate_is_refused(
             .unwrap_err()
             .contains("not signed by a root")
     );
+}
+
+/// A certificate M signs with station-sealing makes a Station a Station and nothing more: one that
+/// also claims to sign scope-key records is refused, though M's signature on it holds.
+#[test]
+fn m_cannot_certify_a_station_as_a_signer() {
+    let authority = Authority::new();
+    let m_certificate = Certificate::issue(
+        &authority.root,
+        "m",
+        &authority.m.public_key(),
+        purposes(&[Purpose::ScopeKeyRecords, Purpose::StationSealing]),
+        1,
+        (NOW - 100.0, NOW + 86_400.0),
+    );
+    let answers = SigningKey::generate();
+    let sealing = SealingKey::generate().public_key().to_text();
+    let mut leaf = Certificate::issue_station(
+        &authority.m,
+        "d",
+        &sealing,
+        &answers.public_key(),
+        false,
+        1,
+        (NOW - 1.0, NOW + 86_400.0),
+    );
+    let held = StationCertificate {
+        certificate: leaf.clone(),
+        issuer: Some(m_certificate.clone()),
+    };
+    assert!(
+        authority
+            .trust()
+            .certified_station("d", &held, false, NOW)
+            .is_ok()
+    );
+    leaf.purposes.insert(Purpose::ScopeKeyRecords);
+    leaf.signature = hex(&authority.m.sign(&leaf.message()));
+    let claims = StationCertificate {
+        certificate: leaf,
+        issuer: Some(m_certificate),
+    };
+    let refused = authority
+        .trust()
+        .certified_station("d", &claims, false, NOW)
+        .unwrap_err();
+    assert!(refused.contains("more than M may certify"), "{refused}");
 }

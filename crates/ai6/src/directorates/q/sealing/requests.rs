@@ -11,7 +11,12 @@
 //! takes it first claims `secret-claim/<id>`, and the answer is `secret-result/<id>`, read by
 //! [`status`]. A request is signed by a key a root certified for requests (M's, or the gateway's),
 //! and a Station refuses one that is unsigned, expired, altered or signed by another key before it
-//! acts, unless it was told to accept them unsigned.
+//! acts, unless it was told to accept them unsigned. A request is sealed only to the sealing key a
+//! Station's certificate names, and it names the Registry state it was asked against (the value's
+//! revision, or the scope key's ID): a Station refuses it once that state has moved on, and does not
+//! act twice on one it acted on, so a request put back after it was served is not served again.
+//! The answer is signed with the answering Station's certified key, and [`status`] reports none
+//! that is not, or a grant or revoke M's signed record does not show, as done.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -19,8 +24,10 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
-use super::envelope::{Scope, ScopeKeyInfo};
-use super::{Recipient, Signer, Vault, VaultError, base64_text, from_base64, published_key_of};
+use super::envelope::{Scope, ScopeKeyInfo, key_basis, value_basis, verified_scope};
+use super::signing::Verified;
+use super::stations::certified_key_of;
+use super::{Recipient, Signer, Trust, Vault, VaultError, base64_text, from_base64};
 use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::sealed::{
     SealedCopy, SealedExpect, SealedRecord, SealedWriteError,
@@ -160,6 +167,9 @@ pub struct SecretOutcome {
     /// The scope key's ID now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_id: Option<String>,
+    /// The Station a grant or a revoke was about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub station: Option<String>,
     /// The Stations the scope key is wrapped for now.
     #[serde(default)]
     pub stations: Vec<String>,
@@ -177,6 +187,9 @@ pub enum RequestStatus {
     Done(SecretOutcome),
     /// A Station refused or failed, with its words.
     Failed(String),
+    /// An answer is there that this side cannot trust, with why: no Station has answered for
+    /// certain, and the request stays for one that does.
+    Unverified(String),
 }
 
 fn valid_id(id: &str) -> bool {
@@ -187,16 +200,33 @@ fn valid_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-/// Seals `request` to each of `stations`, each checked against its pin, signs it with `signer`
-/// (valid for `lifetime` seconds from `now`; unsigned when none), and leaves it in the Registry as
-/// `id` for the first of them that takes it. The gateway holds no sealing key and needs none.
+/// The Registry state `request` acts on, as a request names it: the value's revision for a verb
+/// about a value, the scope key's ID for one about a key.
+fn basis(registry: &dyn RegistryBackend, request: &SecretRequest) -> Result<String, VaultError> {
+    match request {
+        SecretRequest::Put { name, .. }
+        | SecretRequest::Rotate { name, .. }
+        | SecretRequest::Remove { name, .. } => value_basis(registry, name),
+        SecretRequest::RotateKey { scope }
+        | SecretRequest::Grant { scope, .. }
+        | SecretRequest::Revoke { scope, .. } => key_basis(registry, &Scope::parse(scope)?),
+    }
+}
+
+/// Seals `request` to each of `stations`, each to the sealing key its certificate names under
+/// `trust` (and checked against its pin), signs it with `signer` (valid for `lifetime` seconds from
+/// `now`; unsigned when none) over the Registry state it is asked against, and leaves it in the
+/// Registry as `id` for the first of them that takes it. The gateway holds no sealing key and needs
+/// none.
 ///
 /// # Errors
 ///
-/// [`VaultError::Sealing`] for no Station or an `id` that is no name, [`VaultError::NoKey`] or
-/// [`VaultError::Unverified`] for a Station, [`VaultError::Conflict`] when `id` is taken.
+/// [`VaultError::Sealing`] for no Station or an `id` that is no name, [`VaultError::Uncertified`],
+/// [`VaultError::NoKey`] or [`VaultError::Unverified`] for a Station, [`VaultError::Conflict`]
+/// when `id` is taken.
 pub fn ask(
     registry: &dyn RegistryBackend,
+    trust: &Trust,
     id: &str,
     request: &SecretRequest,
     stations: &[Recipient],
@@ -209,7 +239,7 @@ pub fn ask(
     let plain = Zeroizing::new(serde_json::to_vec(request).map_err(|_| VaultError::Sealing)?);
     let mut copies = BTreeMap::new();
     for recipient in stations {
-        let public = published_key_of(registry, recipient)?;
+        let (public, _) = certified_key_of(registry, trust, recipient, false, now)?;
         copies.insert(
             recipient.station().to_owned(),
             SealedCopy {
@@ -220,7 +250,8 @@ pub fn ask(
     }
     if let Some((signer, lifetime)) = signer {
         let names: Vec<String> = copies.keys().cloned().collect();
-        copies.extend(signer.sign_request(id, (now, now + lifetime), &plain, &names));
+        let basis = basis(registry, request)?;
+        copies.extend(signer.sign_request(id, (now, now + lifetime), &plain, &names, &basis));
     }
     registry.store_sealed(
         &format!("{REQUEST_PREFIX}{id}"),
@@ -232,38 +263,83 @@ pub fn ask(
     Ok(())
 }
 
-/// Where request `id` stands.
+/// Where request `id` stands, as far as `trust` verifies its answer at `now`: an answer no
+/// certified Station signed, or a grant or revoke M's signed record of the scope does not show, is
+/// [`RequestStatus::Unverified`].
 ///
 /// # Errors
 ///
 /// [`VaultError::NotFound`] for no such request; the Registry's.
-pub fn status(registry: &dyn RegistryBackend, id: &str) -> Result<RequestStatus, VaultError> {
+pub fn status(
+    registry: &dyn RegistryBackend,
+    trust: &Trust,
+    id: &str,
+    now: f64,
+) -> Result<RequestStatus, VaultError> {
     if !valid_id(id) {
         return Err(VaultError::NotFound);
     }
     if let Some(record) = registry.sealed_value(&format!("{RESULT_PREFIX}{id}"))? {
-        let sealed_text = |label: &str| {
-            record
-                .copies
-                .get(label)
-                .and_then(|copy| from_base64(&copy.sealed))
-        };
-        if let Some(bytes) = sealed_text("ok") {
-            return serde_json::from_slice(&bytes)
-                .map(RequestStatus::Done)
-                .map_err(|_| VaultError::Unreadable);
-        }
-        if let Some(bytes) = sealed_text("error") {
-            return Ok(RequestStatus::Failed(
-                String::from_utf8_lossy(&bytes).into_owned(),
-            ));
-        }
-        return Err(VaultError::Unreadable);
+        return Ok(answer_status(registry, trust, id, &record, now));
     }
     registry
         .sealed_value(&format!("{REQUEST_PREFIX}{id}"))?
         .map(|_| RequestStatus::Pending)
         .ok_or(VaultError::NotFound)
+}
+
+/// What the answer `record` to request `id` says, once its signature, and for a grant or a
+/// revoke the scope's signed record, bear it out.
+fn answer_status(
+    registry: &dyn RegistryBackend,
+    trust: &Trust,
+    id: &str,
+    record: &SealedRecord,
+    now: f64,
+) -> RequestStatus {
+    let answer = ["ok", "error"].into_iter().find_map(|label| {
+        let copy = record.copies.get(label)?;
+        Some((label, from_base64(&copy.sealed)?))
+    });
+    let Some((label, body)) = answer else {
+        return RequestStatus::Unverified("the answer holds nothing".to_owned());
+    };
+    if !trust.accepts_unsigned()
+        && let Err(why) = trust.verify_answer(id, &record.copies, label, &body, now)
+    {
+        return RequestStatus::Unverified(why);
+    }
+    if label == "error" {
+        return RequestStatus::Failed(String::from_utf8_lossy(&body).into_owned());
+    }
+    let Ok(done) = serde_json::from_slice::<SecretOutcome>(&body) else {
+        return RequestStatus::Unverified("the answer is not one a Station gives".to_owned());
+    };
+    // A grant or revoke is done only when M's record of the scope says so.
+    let expected = match done.verb.as_str() {
+        "grant" => Some(true),
+        "revoke" => Some(false),
+        _ => None,
+    };
+    if let Some(holds) = expected {
+        let (Some(station), Some(scope)) = (&done.station, &done.scope) else {
+            return RequestStatus::Unverified("the answer names no Station or scope".to_owned());
+        };
+        let Ok(scope) = Scope::parse(scope) else {
+            return RequestStatus::Unverified("the answer names no scope".to_owned());
+        };
+        match verified_scope(registry, trust, &scope, now) {
+            Ok(Some(info)) if info.stations.contains(station) == holds => {}
+            Ok(_) => {
+                return RequestStatus::Unverified(format!(
+                    "M's record of scope {scope} does not show {station} {}",
+                    if holds { "granted" } else { "revoked" }
+                ));
+            }
+            Err(why) => return RequestStatus::Unverified(why),
+        }
+    }
+    RequestStatus::Done(done)
 }
 
 fn plain_copy(label: &str, text: &[u8]) -> BTreeMap<String, SealedCopy> {
@@ -283,18 +359,22 @@ fn outcome(verb: &str, name: Option<&str>, info: &ScopeKeyInfo) -> SecretOutcome
         scope: Some(info.scope.to_string()),
         revision: None,
         key_id: Some(info.key_id.clone()),
+        station: None,
         stations: info.stations.iter().cloned().collect(),
         notes: Vec::new(),
     }
 }
 
 impl Vault {
-    /// Takes up each request addressed to this Station that no Station has taken, does it, and
-    /// answers. Returns the IDs it answered. A request that fails is answered with the failure.
+    /// Takes up each request addressed to this Station that no Station has answered for certain
+    /// and this Station has not acted on, does it, and answers. Returns the IDs it answered. A
+    /// request that fails is answered with the failure; one dated ahead of this Station's clock
+    /// is left for later.
     ///
     /// # Errors
     ///
-    /// The Registry's, when the requests cannot be listed.
+    /// The Registry's, when the requests cannot be listed, and the marks', when this Station cannot
+    /// remember a request it is about to act on.
     pub fn serve_requests(&self, now: f64) -> Result<Vec<String>, VaultError> {
         let mut answered = Vec::new();
         for name in self.registry.sealed_revisions()?.into_keys() {
@@ -307,14 +387,27 @@ impl Vault {
             let Some(copy) = record.copies.get(&self.station) else {
                 continue;
             };
-            let claim = format!("{CLAIM_PREFIX}{id}");
-            let result = format!("{RESULT_PREFIX}{id}");
-            if self.registry.sealed_value(&result)?.is_some() {
+            // A request this Station acted on is not acted on again, whatever became of its answer.
+            if self.marks.served(id) {
                 continue;
             }
-            let opened = self.open_request(id, &record, copy, now);
+            let claim = format!("{CLAIM_PREFIX}{id}");
+            let result = format!("{RESULT_PREFIX}{id}");
+            // An answer anyone could have written does not close a request; a signed one does.
+            if let Some(held) = self.registry.sealed_value(&result)?
+                && !matches!(
+                    answer_status(self.registry.as_ref(), &self.trust, id, &held, now),
+                    RequestStatus::Unverified(_)
+                )
+            {
+                continue;
+            }
+            let opened = match self.open_request(id, &record, copy, now) {
+                Err(VaultError::NotYetValid(_)) => continue,
+                opened => opened,
+            };
             // A change to a scope key record needs M's key: leave it for a Station that holds it.
-            if let Ok(request) = &opened
+            if let Ok((request, _)) = &opened
                 && !self.can_sign()
                 && request.changes_key_record(self)
             {
@@ -331,20 +424,44 @@ impl Vault {
                 Err(SealedWriteError::Conflict { .. }) => continue,
                 Err(error) => return Err(error.into()),
             }
-            let answer = match opened.and_then(|request| self.run_request(&request, now)) {
+            let acted = match opened {
+                Err(error) => Err(error),
+                Ok((request, window)) => {
+                    let until = window.as_ref().map_or_else(
+                        || now + self.trust.request_lifetime_max() + self.trust.clock_skew(),
+                        |verified| verified.expires,
+                    );
+                    let asked = window
+                        .as_ref()
+                        .and_then(|verified| verified.basis.as_deref());
+                    match self.check_basis(id, &request, asked) {
+                        Err(error) => Err(error),
+                        // Remembered before it is done, so a crash midway cannot do it twice.
+                        Ok(()) => match self.marks.serve(id, until, now) {
+                            Err(error) => {
+                                self.registry.remove_sealed(&claim)?;
+                                return Err(error);
+                            }
+                            Ok(false) => Err(VaultError::Untrusted(
+                                format!("{REQUEST_PREFIX}{id}"),
+                                "this Station already acted on it".to_owned(),
+                            )),
+                            Ok(true) => self.run_request(&request, now),
+                        },
+                    }
+                }
+            };
+            let answer = match acted {
                 Ok(done) => (
                     "ok",
                     serde_json::to_vec(&done).map_err(|_| VaultError::Sealing)?,
                 ),
                 Err(error) => ("error", error.to_string().into_bytes()),
             };
-            self.registry.store_sealed(
-                &result,
-                &plain_copy(answer.0, &answer.1),
-                &self.station,
-                SealedExpect::Absent,
-                now,
-            )?;
+            let mut copies = plain_copy(answer.0, &answer.1);
+            copies.extend(self.answer_signature(id, answer.0, &answer.1, now));
+            self.registry
+                .store_sealed(&result, &copies, &self.station, SealedExpect::Any, now)?;
             self.registry.remove_sealed(&name)?;
             self.registry.remove_sealed(&claim)?;
             answered.push(id.to_owned());
@@ -352,18 +469,40 @@ impl Vault {
         Ok(answered)
     }
 
+    /// Refuses request `id` when the Registry state it was asked against (`asked`) has moved on.
+    fn check_basis(
+        &self,
+        id: &str,
+        request: &SecretRequest,
+        asked: Option<&str>,
+    ) -> Result<(), VaultError> {
+        let Some(asked) = asked else {
+            return Ok(());
+        };
+        let held = basis(self.registry.as_ref(), request)?;
+        if asked == held {
+            return Ok(());
+        }
+        Err(VaultError::Untrusted(
+            format!("{REQUEST_PREFIX}{id}"),
+            format!("it was asked against {asked} and the Registry is at {held} now: ask again"),
+        ))
+    }
+
     /// Opens this Station's copy of request `id` and checks its signature before anything of it is
-    /// read.
+    /// read; what the signature says of its window and basis, when this Station checks it.
     fn open_request(
         &self,
         id: &str,
         record: &SealedRecord,
         copy: &SealedCopy,
         now: f64,
-    ) -> Result<SecretRequest, VaultError> {
+    ) -> Result<(SecretRequest, Option<Verified>), VaultError> {
         let sealed = from_base64(&copy.sealed).ok_or(VaultError::Unreadable)?;
         let plain = self.key.open(&sealed).ok_or(VaultError::Unreadable)?;
-        if !self.trust.accepts_unsigned() {
+        let verified = if self.trust.accepts_unsigned() {
+            None
+        } else {
             let verified = self.trust.verify_request(
                 &format!("{REQUEST_PREFIX}{id}"),
                 id,
@@ -372,8 +511,10 @@ impl Vault {
                 now,
             )?;
             self.accept_certificate(&verified.certificate)?;
-        }
-        serde_json::from_slice(&plain).map_err(|_| VaultError::Unreadable)
+            Some(verified)
+        };
+        let request = serde_json::from_slice(&plain).map_err(|_| VaultError::Unreadable)?;
+        Ok((request, verified))
     }
 
     fn run_request(&self, request: &SecretRequest, now: f64) -> Result<SecretOutcome, VaultError> {
@@ -455,11 +596,14 @@ impl Vault {
                     recipient = recipient.pinned(pin);
                 }
                 let info = self.grant_station(&Scope::parse(scope)?, &recipient, now)?;
-                Ok(outcome("grant", None, &info))
+                let mut done = outcome("grant", None, &info);
+                done.station = Some(station.clone());
+                Ok(done)
             }
             SecretRequest::Revoke { scope, station } => {
                 let info = self.revoke_station(&Scope::parse(scope)?, station, now)?;
                 let mut done = outcome("revoke", None, &info);
+                done.station = Some(station.clone());
                 done.notes = vec![format!(
                     "{station} keeps every value of the scope it could open before: replace \
                      the secrets themselves at their source"

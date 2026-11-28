@@ -942,7 +942,7 @@ fn done(
     registry: &Arc<dyn RegistryBackend>,
     id: &str,
 ) -> crate::directorates::q::sealing::SecretOutcome {
-    match status(registry.as_ref(), id).unwrap() {
+    match status(registry.as_ref(), &Trust::unsigned(), id, NOW).unwrap() {
         RequestStatus::Done(done) => done,
         other => panic!("{other:?}"),
     }
@@ -960,6 +960,7 @@ fn one_put_through_a_request_is_read_by_two_stations_and_no_record_holds_the_val
     // The gateway: no vault, no key. It asks both Stations; whichever takes it does it.
     ask(
         registry.as_ref(),
+        &Trust::unsigned(),
         "req-1",
         &put("forge", "operation:alpha", PLANTED, &["a", "b"]),
         &named(&["a", "b"]),
@@ -968,7 +969,7 @@ fn one_put_through_a_request_is_read_by_two_stations_and_no_record_holds_the_val
     )
     .unwrap();
     assert_eq!(
-        status(registry.as_ref(), "req-1").unwrap(),
+        status(registry.as_ref(), &Trust::unsigned(), "req-1", NOW).unwrap(),
         RequestStatus::Pending
     );
     assert_eq!(a.serve_requests(NOW).unwrap(), ["req-1"]);
@@ -1012,9 +1013,18 @@ fn a_revoke_through_a_request_shuts_the_station_out_of_the_next_revision_and_say
     let registry = registry(dir.path());
     let (a, b) = (station(&registry, "a"), station(&registry, "b"));
     let send = |id: &str, request: &SecretRequest, to: &[&str]| {
-        ask(registry.as_ref(), id, request, &named(to), None, NOW).unwrap();
+        ask(
+            registry.as_ref(),
+            &Trust::unsigned(),
+            id,
+            request,
+            &named(to),
+            None,
+            NOW,
+        )
+        .unwrap();
         a.serve_requests(NOW).unwrap();
-        status(registry.as_ref(), id).unwrap()
+        status(registry.as_ref(), &Trust::unsigned(), id, NOW).unwrap()
     };
     send(
         "r1",
@@ -1053,6 +1063,7 @@ fn a_key_rotation_through_a_request_leaves_every_value_readable_by_the_stations_
     let before = a.scope_key_info(&op()).unwrap().unwrap();
     ask(
         registry.as_ref(),
+        &Trust::unsigned(),
         "rk",
         &SecretRequest::RotateKey {
             scope: "operation:alpha".to_owned(),
@@ -1079,6 +1090,7 @@ fn a_request_a_station_cannot_do_is_answered_with_why_and_writes_nothing() {
     // c holds no wrap of the scope key.
     ask(
         registry.as_ref(),
+        &Trust::unsigned(),
         "no-wrap",
         &put("forge", "operation:alpha", PLANTED, &[]),
         &named(&["c"]),
@@ -1087,7 +1099,9 @@ fn a_request_a_station_cannot_do_is_answered_with_why_and_writes_nothing() {
     )
     .unwrap();
     assert_eq!(c.serve_requests(NOW).unwrap(), ["no-wrap"]);
-    let RequestStatus::Failed(why) = status(registry.as_ref(), "no-wrap").unwrap() else {
+    let RequestStatus::Failed(why) =
+        status(registry.as_ref(), &Trust::unsigned(), "no-wrap", NOW).unwrap()
+    else {
         panic!("it should have failed");
     };
     assert!(why.contains("not sealed to this Station"), "{why}");
@@ -1097,6 +1111,7 @@ fn a_request_a_station_cannot_do_is_answered_with_why_and_writes_nothing() {
     assert!(
         ask(
             registry.as_ref(),
+            &Trust::unsigned(),
             "x",
             &put("v", "global", "1", &[]),
             &[],
@@ -1108,6 +1123,7 @@ fn a_request_a_station_cannot_do_is_answered_with_why_and_writes_nothing() {
     assert!(
         ask(
             registry.as_ref(),
+            &Trust::unsigned(),
             "../x",
             &put("v", "global", "1", &[]),
             &named(&["a"]),
@@ -1117,7 +1133,7 @@ fn a_request_a_station_cannot_do_is_answered_with_why_and_writes_nothing() {
         .is_err()
     );
     assert!(matches!(
-        status(registry.as_ref(), "never"),
+        status(registry.as_ref(), &Trust::unsigned(), "never", NOW),
         Err(VaultError::NotFound)
     ));
     let debug = format!("{:?}", put("v", "global", PLANTED, &[]));
@@ -1131,6 +1147,7 @@ fn a_request_is_answered_and_a_value_moves_off_its_per_station_seal_on_every_bac
     let registry: Arc<dyn RegistryBackend> = store.handle();
     ask(
         registry.as_ref(),
+        &Trust::unsigned(),
         "req-1",
         &SecretRequest::Put {
             name: "forge".to_owned(),
@@ -1148,7 +1165,7 @@ fn a_request_is_answered_and_a_value_moves_off_its_per_station_seal_on_every_bac
     .unwrap();
     assert_eq!(a.serve_requests(NOW).unwrap(), ["req-1"]);
     assert!(matches!(
-        status(registry.as_ref(), "req-1").unwrap(),
+        status(registry.as_ref(), &Trust::unsigned(), "req-1", NOW).unwrap(),
         RequestStatus::Done(_)
     ));
     assert!(
@@ -1196,6 +1213,7 @@ fn a_put_that_names_an_operation_and_no_scope_lands_in_the_operation_s_scope() {
     let request = |id: &str, name: &str, scope: Option<&str>, operation: Option<&str>| {
         ask(
             registry.as_ref(),
+            &Trust::unsigned(),
             id,
             &SecretRequest::Put {
                 name: name.to_owned(),

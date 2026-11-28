@@ -304,7 +304,25 @@ async fn run(cli: Cli) -> Result<(), String> {
             Err(_) => ai6::directorates::q::sealing::DEFAULT_REQUEST_LIFETIME,
         };
         gateway = gateway.with_secret_requester(signer, lifetime);
-    } else {
+    }
+    // The roots are a local file the operator writes, never a Registry record, so a Station that
+    // writes the Registry cannot widen what the gateway seals a value to.
+    match std::env::var_os("AI6_EXPORTS_SECRET_TRUST") {
+        Some(path) => {
+            let trust = ai6::directorates::q::sealing::TrustFile::open(std::path::Path::new(&path))
+                .and_then(|file| file.trust())
+                .map_err(|error| format!("AI6_EXPORTS_SECRET_TRUST: {error}"))?;
+            for weakening in trust.weakenings() {
+                eprintln!("universal-exports: secrets: {weakening}");
+            }
+            gateway = gateway.with_secret_trust(trust);
+        }
+        None => eprintln!(
+            "universal-exports: secret requests are refused: set AI6_EXPORTS_SECRET_TRUST to a \
+             trust file (`ai6 secret-trust pin`) naming the root that certifies M and the Stations"
+        ),
+    }
+    if std::env::var_os("AI6_EXPORTS_SECRET_REQUESTER").is_none() {
         eprintln!(
             "universal-exports: secret requests are left unsigned: set AI6_EXPORTS_SECRET_REQUESTER \n             to a certified key, or a Station that pins a root refuses them"
         );

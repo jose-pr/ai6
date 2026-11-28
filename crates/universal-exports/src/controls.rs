@@ -1260,6 +1260,16 @@ pub(crate) mod tests {
         roster: Option<Arc<dyn ai6::ConfigProvider>>,
         unex: Option<ai6::UnexLimits>,
     ) -> Served {
+        served_configured(roles, roster, unex, |gateway| gateway).await
+    }
+
+    /// As [`served_with_unex`], with `configure` applied to the gateway before it serves.
+    pub(crate) async fn served_configured(
+        roles: &str,
+        roster: Option<Arc<dyn ai6::ConfigProvider>>,
+        unex: Option<ai6::UnexLimits>,
+        configure: impl FnOnce(Gateway) -> Gateway,
+    ) -> Served {
         let directory = tempfile::tempdir().unwrap();
         let registry = FileRegistry::open(directory.path());
         for (station, operations) in [("hq", vec![]), ("worker", vec!["G", "L"])] {
@@ -1297,6 +1307,7 @@ pub(crate) mod tests {
             Some(roster) => gateway.with_roster(roster),
             None => gateway,
         };
+        let gateway = configure(gateway);
         for (operation, mission, run) in [("G", "mission-g", "run-g"), ("L", "mission-l", "run-l")]
         {
             gateway

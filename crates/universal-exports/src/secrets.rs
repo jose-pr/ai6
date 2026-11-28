@@ -7,6 +7,12 @@
 //! the request once and is never returned: what the routes show is names, scopes, revisions, key
 //! IDs and Stations.
 //!
+//! The gateway trusts the Registry for none of it: it plans from a scope-key record only once M's
+//! signature on it verifies against the roots it pins (`AI6_EXPORTS_SECRET_TRUST`), seals a
+//! request only to the sealing key a Station's certificate names, and reports a request done only
+//! for an answer a certified Station signed (and, for a grant or a revoke, that M's record bears
+//! out).
+//!
 //! Every route needs `config.manage` (the listing, `config.read`) on `config:secrets`.
 
 use ai6::directorates::q::sealing::{
@@ -54,6 +60,9 @@ struct ScopeRow {
     key_id: String,
     stations: Vec<String>,
     rotating: bool,
+    /// Why M's signature on the record does not verify; its Stations are then not listed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refused: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -70,10 +79,12 @@ pub(crate) async fn list(
 ) -> Result<Json<Listing>, ApiError> {
     require(&gateway, &headers, "config.read").await?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let trust = gateway.secret_trust.clone();
+    let now = unix_timestamp()?;
     let (values, scopes) = tokio::task::spawn_blocking(move || {
         Ok::<_, sealing::VaultError>((
             sealing::list_values(registry.as_ref())?,
-            sealing::list_scopes(registry.as_ref())?,
+            sealing::list_scopes(registry.as_ref(), &trust, now)?,
         ))
     })
     .await
@@ -97,6 +108,7 @@ pub(crate) async fn list(
                 key_id: scope.key_id,
                 stations: scope.stations.into_iter().collect(),
                 rotating: scope.rotating,
+                refused: scope.refused,
             })
             .collect(),
     }))
@@ -107,26 +119,31 @@ struct Accepted {
     id: String,
 }
 
-/// Who is asked, and what the audit says, for `request`.
+/// Who is asked, and what the audit says, for `request`: the Stations M's verified record of the
+/// scope names, never the Station a revoke is about.
 fn plan(
     registry: &dyn ai6::RegistryBackend,
+    trust: &sealing::Trust,
     request: &SecretRequest,
+    now: f64,
 ) -> Result<(Vec<Recipient>, String), String> {
-    let scopes = sealing::list_scopes(registry).map_err(|error| error.to_string())?;
+    let scopes = sealing::list_scopes(registry, trust, now).map_err(|error| error.to_string())?;
     let values = sealing::list_values(registry).map_err(|error| error.to_string())?;
     let holders = |scope: &str| -> Result<Vec<Recipient>, String> {
         let scope = Scope::parse(scope).map_err(|error| error.to_string())?;
-        scopes
+        let held = scopes
             .iter()
             .find(|held| held.scope == scope)
-            .map(|held| {
-                held.stations
-                    .iter()
-                    .cloned()
-                    .map(Recipient::named)
-                    .collect()
-            })
-            .ok_or_else(|| format!("scope {scope} has no key yet"))
+            .ok_or_else(|| format!("scope {scope} has no key yet"))?;
+        if let Some(why) = &held.refused {
+            return Err(format!("scope {scope}'s key record is not M's: {why}"));
+        }
+        Ok(held
+            .stations
+            .iter()
+            .cloned()
+            .map(Recipient::named)
+            .collect())
     };
     match request {
         SecretRequest::Put {
@@ -181,7 +198,15 @@ fn plan(
             Ok((holders(scope)?, format!("grant {scope} {station}")))
         }
         SecretRequest::Revoke { scope, station } => {
-            Ok((holders(scope)?, format!("revoke {scope} {station}")))
+            // The Station being revoked could take the request and leave it undone.
+            let asked: Vec<Recipient> = holders(scope)?
+                .into_iter()
+                .filter(|recipient| recipient.station() != station)
+                .collect();
+            if asked.is_empty() {
+                return Err(format!("no other Station holds scope {scope}'s key"));
+            }
+            Ok((asked, format!("revoke {scope} {station}")))
         }
         SecretRequest::Remove { name, scope } => {
             Ok((holders(scope)?, format!("remove {scope} {name}")))
@@ -203,10 +228,12 @@ pub(crate) async fn request(
     let now = unix_timestamp()?;
     let sent = id.clone();
     let requester = gateway.secret_requester.clone();
+    let trust = gateway.secret_trust.clone();
     let planned = tokio::task::spawn_blocking(move || {
-        let (recipients, target) = plan(registry.as_ref(), &request)?;
+        let (recipients, target) = plan(registry.as_ref(), &trust, &request, now)?;
         sealing::ask(
             registry.as_ref(),
+            &trust,
             &sent,
             &request,
             &recipients,
@@ -237,10 +264,15 @@ pub(crate) struct Answer {
     outcome: Option<SecretOutcome>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+    /// Why an answer that is there is not trusted; the request is still `pending`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unverified: Option<String>,
 }
 
 /// `GET /v1/user/secrets/requests/{id}`: needs `config.read` on `config:secrets`. `pending`,
-/// `done` with what was done, or `failed` with why; 404 for no such request.
+/// `done` with what was done, or `failed` with why; 404 for no such request. An answer no
+/// certified Station signed, or a grant or revoke M's record does not show, leaves it `pending`
+/// with `unverified` saying why.
 pub(crate) async fn answer(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
@@ -248,25 +280,29 @@ pub(crate) async fn answer(
 ) -> Result<Json<Answer>, ApiError> {
     require(&gateway, &headers, "config.read").await?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
-    let status = tokio::task::spawn_blocking(move || sealing::status(registry.as_ref(), &id))
-        .await
-        .map_err(|_| ApiError::internal())?;
+    let trust = gateway.secret_trust.clone();
+    let now = unix_timestamp()?;
+    let status =
+        tokio::task::spawn_blocking(move || sealing::status(registry.as_ref(), &trust, &id, now))
+            .await
+            .map_err(|_| ApiError::internal())?;
+    let answer = |state: &'static str,
+                  outcome: Option<SecretOutcome>,
+                  error: Option<String>,
+                  unverified: Option<String>|
+     -> Result<Json<Answer>, ApiError> {
+        Ok(Json(Answer {
+            state,
+            outcome,
+            error,
+            unverified,
+        }))
+    };
     match status {
-        Ok(RequestStatus::Pending) => Ok(Json(Answer {
-            state: "pending",
-            outcome: None,
-            error: None,
-        })),
-        Ok(RequestStatus::Done(done)) => Ok(Json(Answer {
-            state: "done",
-            outcome: Some(done),
-            error: None,
-        })),
-        Ok(RequestStatus::Failed(why)) => Ok(Json(Answer {
-            state: "failed",
-            outcome: None,
-            error: Some(why),
-        })),
+        Ok(RequestStatus::Pending) => answer("pending", None, None, None),
+        Ok(RequestStatus::Done(done)) => answer("done", Some(done), None, None),
+        Ok(RequestStatus::Failed(why)) => answer("failed", None, Some(why), None),
+        Ok(RequestStatus::Unverified(why)) => answer("pending", None, None, Some(why)),
         Err(sealing::VaultError::NotFound) => Err(ApiError::not_found()),
         Err(_) => Err(ApiError::unavailable()),
     }
@@ -283,7 +319,7 @@ mod tests {
     use axum::http::StatusCode;
     use serde_json::json;
 
-    use crate::controls::tests::{Served, served_with_roster};
+    use crate::controls::tests::{Served, served_configured};
 
     const PLANTED: &str = "planted-secret-0451";
     const ROLES: &str = r#"
@@ -303,6 +339,14 @@ mod tests {
         scope = "config:secrets"
         role = "managers"
     "#;
+
+    /// A gateway that, like its Stations here, takes records, keys and answers unsigned.
+    async fn unsigned() -> Served {
+        served_configured(ROLES, None, None, |gateway| {
+            gateway.with_secret_trust(ai6::directorates::q::sealing::Trust::unsigned())
+        })
+        .await
+    }
 
     fn station(served: &Served, name: &str) -> Vault {
         let registry: Arc<dyn RegistryBackend> =
@@ -368,7 +412,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_put_through_the_gateway_reaches_two_stations_and_no_response_holds_the_value() {
-        let served = served_with_roster(ROLES, None).await;
+        let served = unsigned().await;
         let (a, b) = (station(&served, "a"), station(&served, "b"));
         let id = ask(
             &served,
@@ -414,7 +458,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_revoke_through_the_gateway_says_what_the_station_keeps() {
-        let served = served_with_roster(ROLES, None).await;
+        let served = unsigned().await;
         let (a, b) = (station(&served, "a"), station(&served, "b"));
         let id = ask(
             &served,
@@ -448,7 +492,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_request_is_refused_without_the_action_or_without_a_station_to_ask() {
-        let served = served_with_roster(ROLES, None).await;
+        let served = unsigned().await;
         let _a = station(&served, "a");
         let body =
             json!({"verb": "put", "name": "forge", "scope": "operation:x", "value": PLANTED});
@@ -498,5 +542,196 @@ mod tests {
         )
         .await;
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    }
+
+    mod certified {
+        use std::collections::BTreeSet;
+        use std::sync::Arc;
+
+        use ai6::directorates::q::sealing::{
+            Certificate, Purpose, Recipient, Scope, SealingKey, Signer, SigningKey,
+            StationCertificate, StationIdentity, Trust, Vault, publish_station_certificate,
+        };
+        use ai6::directorates::registry::backend::*;
+        use ai6::directorates::registry::sealed::StationSealingKey;
+        use ai6::directorates::registry::store::FileRegistry;
+        use serde_json::json;
+
+        use super::{PLANTED, ROLES, answer, ask};
+        use crate::controls::tests::{Served, served_configured};
+
+        const NOW: f64 = 1_790_000_000.0;
+
+        struct Authority {
+            root: SigningKey,
+            m: Arc<SigningKey>,
+            gateway: Arc<SigningKey>,
+        }
+
+        impl Authority {
+            fn trust(&self) -> Trust {
+                Trust::strict(vec![self.root.public_key()])
+            }
+
+            fn cert(&self, subject: &str, key: &SigningKey, purposes: &[Purpose]) -> Certificate {
+                Certificate::issue(
+                    &self.root,
+                    subject,
+                    &key.public_key(),
+                    purposes.iter().copied().collect::<BTreeSet<_>>(),
+                    1,
+                    (NOW - 100.0, f64::MAX),
+                )
+            }
+        }
+
+        async fn served(authority: &Authority) -> Served {
+            let requester = Signer::new(
+                authority.gateway.clone(),
+                authority.cert("gateway", &authority.gateway, &[Purpose::SecretRequests]),
+            );
+            let trust = authority.trust();
+            served_configured(ROLES, None, None, move |gateway| {
+                gateway
+                    .with_secret_trust(trust)
+                    .with_secret_requester(requester, 300.0)
+            })
+            .await
+        }
+
+        /// A Station certified by the root, with M's key when `m` is given.
+        fn station(
+            served: &Served,
+            authority: &Authority,
+            name: &str,
+            key: Arc<SealingKey>,
+            m: bool,
+        ) -> Vault {
+            let registry: Arc<dyn RegistryBackend> =
+                Arc::new(FileRegistry::open(served.directory.path()));
+            registry
+                .publish_sealing_key(&StationSealingKey::new(name, key.public_key().to_text()))
+                .unwrap();
+            let answers = Arc::new(SigningKey::generate());
+            let held = StationCertificate {
+                certificate: Certificate::issue_station(
+                    &authority.root,
+                    name,
+                    &key.public_key().to_text(),
+                    &answers.public_key(),
+                    m,
+                    1,
+                    (NOW - 100.0, f64::MAX),
+                ),
+                issuer: None,
+            };
+            publish_station_certificate(registry.as_ref(), &held, name, NOW).unwrap();
+            let vault = Vault::new(registry, name, key)
+                .with_trust(authority.trust())
+                .with_identity(StationIdentity::new(answers, None));
+            if m {
+                let certificate = authority.cert(
+                    "m",
+                    &authority.m,
+                    &[Purpose::ScopeKeyRecords, Purpose::SecretRequests],
+                );
+                vault.with_signer(
+                    Signer::new(authority.m.clone(), certificate).with_term(|| Some(1)),
+                )
+            } else {
+                vault
+            }
+        }
+
+        /// x publishes its sealing key under b's name: the gateway seals a put to b's certified
+        /// key, plans a revoke without the Station it revokes, and reports done only what a
+        /// certified Station signed.
+        #[tokio::test]
+        async fn the_gateway_seals_to_certified_keys_and_reports_only_signed_answers() {
+            let authority = Authority {
+                root: SigningKey::generate(),
+                m: Arc::new(SigningKey::generate()),
+                gateway: Arc::new(SigningKey::generate()),
+            };
+            let served = served(&authority).await;
+            let a = station(
+                &served,
+                &authority,
+                "a",
+                Arc::new(SealingKey::generate()),
+                true,
+            );
+            let b_key = Arc::new(SealingKey::generate());
+            let b = station(&served, &authority, "b", b_key.clone(), false);
+            let x_key = Arc::new(SealingKey::generate());
+            let _x = station(&served, &authority, "x", x_key.clone(), false);
+            let alpha = Scope::operation("alpha").unwrap();
+            a.put_scope_key(&alpha, &[Recipient::named("a"), Recipient::named("b")], NOW)
+                .unwrap();
+            served
+                .registry
+                .publish_sealing_key(&StationSealingKey::new("b", x_key.public_key().to_text()))
+                .unwrap();
+            let id = ask(
+                &served,
+                json!({"verb": "put", "name": "forge", "scope": "operation:alpha",
+                       "value": PLANTED}),
+            )
+            .await;
+            let request = served
+                .registry
+                .sealed_value(&format!("secret-request/{id}"))
+                .unwrap()
+                .unwrap();
+            assert_eq!(request.copies["b"].key, b_key.public_key().to_text());
+            // A request is checked against the clock it was signed at; the Stations here read
+            // the real one.
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs_f64();
+            assert_eq!(a.serve_requests(now).unwrap(), std::slice::from_ref(&id));
+            let done = answer(&served, &id).await;
+            assert_eq!(done["state"], "done", "{done}");
+            assert_eq!(b.read_value("forge").unwrap().value.as_str(), PLANTED);
+            let id = ask(
+                &served,
+                json!({"verb": "revoke", "scope": "operation:alpha", "station": "b"}),
+            )
+            .await;
+            let request = served
+                .registry
+                .sealed_value(&format!("secret-request/{id}"))
+                .unwrap()
+                .unwrap();
+            assert!(
+                !request.copies.contains_key("b"),
+                "b was asked to revoke itself"
+            );
+            // b answers for itself, unsigned: the request is still pending, and says why.
+            served
+                .registry
+                .store_sealed(
+                    &format!("secret-result/{id}"),
+                    &std::collections::BTreeMap::from([(
+                        "ok".to_owned(),
+                        ai6::directorates::registry::sealed::SealedCopy {
+                            key: String::new(),
+                            sealed: "e30=".to_owned(),
+                        },
+                    )]),
+                    "b",
+                    ai6::directorates::registry::sealed::SealedExpect::Absent,
+                    NOW,
+                )
+                .unwrap();
+            let forged = answer(&served, &id).await;
+            assert_eq!(forged["state"], "pending", "{forged}");
+            assert!(forged["unverified"].is_string(), "{forged}");
+            assert_eq!(a.serve_requests(now).unwrap(), std::slice::from_ref(&id));
+            let done = answer(&served, &id).await;
+            assert_eq!(done["state"], "done", "{done}");
+            assert_eq!(done["outcome"]["stations"], json!(["a"]));
+        }
     }
 }

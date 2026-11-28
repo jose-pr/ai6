@@ -18,14 +18,17 @@ mod envelope;
 mod marks;
 mod requests;
 mod signing;
+mod stations;
 
 pub use envelope::{OpenedValue, Scope, ScopeKeyInfo, ValueInfo, list_scopes, list_values};
 pub use marks::{MARKS_FILE, Marks};
 pub use requests::{RequestStatus, SecretOutcome, SecretRequest, ask, status};
 pub use signing::{
-    Certificate, DEFAULT_REQUEST_LIFETIME, PublicKey, Purpose, Signer, SigningKey, TRUST_FILE,
-    Trust, TrustFile,
+    CERTIFICATE_FILE, Certificate, DEFAULT_CLOCK_SKEW, DEFAULT_REQUEST_LIFETIME,
+    DEFAULT_REQUEST_LIFETIME_MAX, EPOCH_FILE, EpochStore, PublicKey, Purpose, SIGNING_KEY_FILE,
+    Signer, SigningKey, StationCertificate, TRUST_FILE, Trust, TrustFile, station_subject,
 };
+pub use stations::{StationIdentity, publish_station_certificate, station_certificate};
 
 use base64::Engine as _;
 use crypto_box::aead::OsRng;
@@ -218,8 +221,13 @@ pub enum VaultError {
     Untrusted(String, String),
     /// This Station holds no key it may sign scope-key records with.
     NoSigner,
-    /// There is no live Headquarters election term to sign in.
+    /// There is no epoch of M to sign in.
     NoTerm,
+    /// A Station has no certificate that vouches for its sealing key, with why.
+    Uncertified(String, String),
+    /// A request is dated ahead of this Station's clock by more than the skew allowed: it may
+    /// hold later.
+    NotYetValid(String),
 }
 
 impl fmt::Display for VaultError {
@@ -264,9 +272,16 @@ impl fmt::Display for VaultError {
             Self::NoSigner => f.write_str(
                 "this Station holds no key M signs scope-key records with, so it cannot change one",
             ),
-            Self::NoTerm => {
-                f.write_str("no Station holds the Headquarters lease, so nothing is signed")
-            }
+            Self::NoTerm => f.write_str("M's key has not been taken up, so nothing is signed"),
+            Self::Uncertified(station, why) => write!(
+                f,
+                "Station {station:?} is not certified: {why}; certify it with \
+                 `ai6 secret-trust certify-station`"
+            ),
+            Self::NotYetValid(label) => write!(
+                f,
+                "{label:?} is dated ahead of this Station's clock; it is left to be taken later"
+            ),
         }
     }
 }
@@ -360,6 +375,8 @@ pub struct Vault {
     marks: Arc<Marks>,
     trust: Arc<Trust>,
     signer: Option<Signer>,
+    identity: Option<Arc<StationIdentity>>,
+    weakened: Vec<String>,
     clock: Option<Arc<dyn Fn() -> f64 + Send + Sync>>,
 }
 
@@ -385,6 +402,8 @@ impl Vault {
             marks: Arc::new(Marks::in_memory()),
             trust: Arc::new(Trust::default()),
             signer: None,
+            identity: None,
+            weakened: Vec::new(),
             clock: None,
         }
     }

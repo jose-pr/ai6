@@ -147,7 +147,7 @@ enum SecretTrustCommand {
         /// The certified public key, `ed25519:HEX`.
         #[arg(long, value_name = "KEY")]
         key: String,
-        /// `scope-key-records` (M) and/or `secret-requests` (M, the gateway).
+        /// `scope-key-records` and `station-sealing` (M), `secret-requests` (M, the gateway).
         #[arg(long = "purpose", required = true)]
         purposes: Vec<String>,
         /// Raised each time the subject's key is replaced.
@@ -156,6 +156,47 @@ enum SecretTrustCommand {
         /// Valid from now for this many days.
         #[arg(long)]
         days: f64,
+    },
+    /// Print this host's Station keys, made on first use: its sealing key and the key it signs its
+    /// answers with, for `certify-station`. Run it on the Station's own host and carry what it
+    /// prints to the certifying host yourself: the Registry's copy is what anyone could write.
+    StationKeys,
+    /// Certify a Station's keys, signed by the root or by M's key certified for
+    /// `station-sealing`: only a Station so certified is wrapped a scope key, sealed a secret
+    /// request or, with `--headquarters`, sealed M's key.
+    CertifyStation {
+        /// The issuing key's file: the root's, or M's.
+        #[arg(long, value_name = "PATH")]
+        issuer: PathBuf,
+        /// M's certificate (the JSON `certify` printed), when the issuer is M's key.
+        #[arg(long, value_name = "PATH")]
+        issuer_certificate: Option<PathBuf>,
+        /// The Station's ID.
+        #[arg(long)]
+        station: String,
+        /// Its sealing key, as `station-keys` printed it.
+        #[arg(long, value_name = "KEY")]
+        sealing_key: String,
+        /// Its answer key, `ed25519:HEX`, as `station-keys` printed it.
+        #[arg(long, value_name = "KEY")]
+        signing_key: String,
+        /// Make it Headquarters-eligible: M's key may be sealed to it.
+        #[arg(long)]
+        headquarters: bool,
+        /// Raised each time the Station's keys are certified again.
+        #[arg(long)]
+        serial: u64,
+        /// Valid from now for this many days.
+        #[arg(long)]
+        days: f64,
+        /// Write the certificate here (`sealing.cert` in the Station's sealing directory), where the
+        /// Station picks it up at start.
+        #[arg(long, value_name = "PATH")]
+        out: Option<PathBuf>,
+        /// Store it in the Registry this host's bootstrap file reaches, where every Station and the
+        /// gateway read it.
+        #[arg(long)]
+        publish: bool,
     },
     /// Write this Station's trust file: the roots it pins, or that it accepts records unsigned.
     Pin {
@@ -169,12 +210,25 @@ enum SecretTrustCommand {
         /// the Station reports at each start).
         #[arg(long, conflicts_with = "roots")]
         unsigned: bool,
+        /// Wrap scope keys and seal requests to a Station's published sealing key when no
+        /// certificate vouches for it (a weakening the Station reports).
+        #[arg(long)]
+        uncertified_stations: bool,
+        /// How far apart two clocks may be, in seconds, when a request's or a certificate's times
+        /// are checked (default 120).
+        #[arg(long, value_name = "SECONDS")]
+        clock_skew: Option<f64>,
+        /// The longest a secret request may stay valid for this Station to act on it, in seconds
+        /// (default 600).
+        #[arg(long, value_name = "SECONDS")]
+        request_lifetime_max: Option<f64>,
         /// A file holding M's key, with its certificate in FILE.cert, which a vault or HSM agent
         /// writes, instead of the key sealed in the Registry.
         #[arg(long, value_name = "PATH")]
         signer_file: Option<String>,
     },
-    /// Seal M's key to the Headquarters-eligible Stations in the Registry, with its certificate.
+    /// Seal M's key to the Headquarters-eligible Stations in the Registry, with its certificate:
+    /// each to the sealing key a certificate with `--headquarters` names, and none without one.
     /// Any of them can sign, which is the weakening a vault or HSM does not have.
     SealKey {
         #[arg(long, value_name = "PATH")]
@@ -1904,7 +1958,8 @@ fn secret_trust_command(
     command: SecretTrustCommand,
 ) -> Result<String, String> {
     use ai6::directorates::q::sealing::{
-        Certificate, Purpose, Recipient, SigningKey, TRUST_FILE, TrustFile,
+        Certificate, Purpose, Recipient, SEALING_KEY_FILE, SIGNING_KEY_FILE, SealingKey,
+        SealingPublicKey, SigningKey, StationCertificate, TRUST_FILE, TrustFile,
     };
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1945,10 +2000,16 @@ fn secret_trust_command(
                 .ok_or("the key is no ed25519:HEX key")?;
             let purposes = purposes
                 .iter()
-                .map(|text| match text.as_str() {
-                    "scope-key-records" => Ok(Purpose::ScopeKeyRecords),
-                    "secret-requests" => Ok(Purpose::SecretRequests),
-                    other => Err(format!("{other:?} is no purpose")),
+                .map(|text| match Purpose::parse(text) {
+                    Some(
+                        purpose @ (Purpose::ScopeKeyRecords
+                        | Purpose::SecretRequests
+                        | Purpose::StationSealing),
+                    ) => Ok(purpose),
+                    _ => Err(format!(
+                        "{text:?} is no purpose here: scope-key-records, secret-requests or \
+                         station-sealing (a Station is certified with certify-station)"
+                    )),
                 })
                 .collect::<Result<_, _>>()?;
             if !(days.is_finite() && days > 0.0) {
@@ -1964,15 +2025,112 @@ fn secret_trust_command(
             );
             Ok(format!("{}\n", certificate.to_json()))
         }
+        SecretTrustCommand::StationKeys => {
+            let located = load_bootstrap(bootstrap)?;
+            let dir = located.identity_dir().map_err(|error| error.to_string())?;
+            let station = station_in(&located, &located.state_dir().map_err(|e| e.to_string())?);
+            let sealing = SealingKey::open_or_create(&dir.join(SEALING_KEY_FILE))
+                .map_err(|e| e.to_string())?;
+            let signing = SigningKey::open_or_create(&dir.join(SIGNING_KEY_FILE))
+                .map_err(|e| e.to_string())?;
+            Ok(format!(
+                "station\t{station}\nsealing-key\t{}\nsigning-key\t{}\n",
+                sealing.public_key().to_text(),
+                signing.public_key().to_text()
+            ))
+        }
+        SecretTrustCommand::CertifyStation {
+            issuer,
+            issuer_certificate,
+            station,
+            sealing_key,
+            signing_key,
+            headquarters,
+            serial,
+            days,
+            out,
+            publish,
+        } => {
+            let issuer = read_key(&issuer)?;
+            let issuer_certificate = issuer_certificate
+                .map(|path| {
+                    let text = std::fs::read_to_string(&path)
+                        .map_err(|e| format!("{}: {e}", path.display()))?;
+                    Certificate::from_json(&text)
+                        .ok_or_else(|| format!("{} holds no certificate", path.display()))
+                })
+                .transpose()?;
+            if let Some(held) = &issuer_certificate {
+                if held.key != issuer.public_key().to_text() {
+                    return Err("the issuer's certificate is for another key".to_owned());
+                }
+                if !held.purposes.contains(&Purpose::StationSealing) {
+                    return Err(
+                        "the issuer's certificate does not allow station-sealing: certify M's key \
+                         with --purpose station-sealing"
+                            .to_owned(),
+                    );
+                }
+            }
+            if SealingPublicKey::parse(&sealing_key).is_none() {
+                return Err("the sealing key is no sealing key".to_owned());
+            }
+            let answers = ai6::directorates::q::sealing::PublicKey::parse(&signing_key)
+                .ok_or("the signing key is no ed25519:HEX key")?;
+            if !(days.is_finite() && days > 0.0) {
+                return Err("--days must be above zero".to_owned());
+            }
+            let held = StationCertificate {
+                certificate: Certificate::issue_station(
+                    &issuer,
+                    &station,
+                    &sealing_key,
+                    &answers,
+                    headquarters,
+                    serial,
+                    (now, now + days * 86_400.0),
+                ),
+                issuer: issuer_certificate,
+            };
+            let mut said = String::new();
+            if let Some(out) = &out {
+                std::fs::write(out, held.to_json())
+                    .map_err(|e| format!("{}: {e}", out.display()))?;
+                said.push_str(&format!("Wrote {}\n", out.display()));
+            }
+            if publish {
+                let located = load_bootstrap(bootstrap)?;
+                let opened = open_station(&located)?;
+                let writer = station_of(&located, &opened);
+                ai6::directorates::q::sealing::publish_station_certificate(
+                    opened.registry.as_ref(),
+                    &held,
+                    &writer,
+                    now,
+                )
+                .map_err(|e| e.to_string())?;
+                said.push_str(&format!("Stored {station}'s certificate in the Registry\n"));
+            }
+            if said.is_empty() {
+                said = format!("{}\n", held.to_json());
+            }
+            Ok(said)
+        }
         SecretTrustCommand::Pin {
             out,
             roots,
             unsigned,
+            uncertified_stations,
+            clock_skew,
+            request_lifetime_max,
             signer_file,
         } => {
             let file = TrustFile {
                 roots,
                 unsigned,
+                uncertified_stations,
+                clock_skew,
+                request_lifetime_max,
                 signer_file,
             };
             file.trust().map_err(|e| e.to_string())?;
@@ -2493,5 +2651,66 @@ mod tests {
             said.contains("stopped while waiting") && said.contains("no route"),
             "{said}"
         );
+    }
+
+    /// `certify-station` certifies the keys it is given under M's key, with M's certificate in the
+    /// chain, and refuses an M certificate that does not allow station-sealing.
+    #[test]
+    fn certify_station_issues_a_station_certificate_under_m_s_key() {
+        use ai6::directorates::q::sealing::{
+            Certificate, Purpose, SealingKey, SigningKey, StationCertificate,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let root = SigningKey::generate();
+        let m = SigningKey::generate();
+        let m_path = dir.path().join("m.key");
+        std::fs::write(&m_path, m.to_text().as_bytes()).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64();
+        let m_certificate = |purposes: &[Purpose]| {
+            let path = dir.path().join(format!("m{}.cert", purposes.len()));
+            let certificate = Certificate::issue(
+                &root,
+                "m",
+                &m.public_key(),
+                purposes.iter().copied().collect(),
+                1,
+                (now - 10.0, now + 86_400.0),
+            );
+            std::fs::write(&path, certificate.to_json()).unwrap();
+            path
+        };
+        let sealing = SealingKey::generate().public_key().to_text();
+        let answers = SigningKey::generate().public_key().to_text();
+        let certify = |issuer_certificate: std::path::PathBuf| {
+            super::secret_trust_command(
+                &super::BootstrapArg { config: None },
+                super::SecretTrustCommand::CertifyStation {
+                    issuer: m_path.clone(),
+                    issuer_certificate: Some(issuer_certificate),
+                    station: "station-a".to_owned(),
+                    sealing_key: sealing.clone(),
+                    signing_key: answers.clone(),
+                    headquarters: true,
+                    serial: 1,
+                    days: 30.0,
+                    out: None,
+                    publish: false,
+                },
+            )
+        };
+        let printed = certify(m_certificate(&[
+            Purpose::ScopeKeyRecords,
+            Purpose::StationSealing,
+        ]))
+        .unwrap();
+        let held = StationCertificate::from_json(printed.trim()).unwrap();
+        assert_eq!(held.station(), Some("station-a"));
+        assert!(held.certificate.purposes.contains(&Purpose::Headquarters));
+        assert_eq!(held.certificate.sealing.as_deref(), Some(sealing.as_str()));
+        let refused = certify(m_certificate(&[Purpose::ScopeKeyRecords])).unwrap_err();
+        assert!(refused.contains("station-sealing"), "{refused}");
     }
 }
