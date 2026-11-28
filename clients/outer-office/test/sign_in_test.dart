@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -112,6 +113,7 @@ const phone = Size(390, 844);
 const smallPhone = Size(320, 480);
 
 void main() {
+  signInFirstFrames();
   for (final (name, size) in [
     ('desktop', desktop),
     ('phone', phone),
@@ -426,4 +428,48 @@ void main() {
 class _Clock {
   DateTime at = DateTime(2026, 10, 31, 12);
   DateTime now() => at;
+}
+
+/// The browser reported `RenderBox was not laid out` on the signed-out page. A mouse already over
+/// the window, the loading of the methods and the wallpaper's measuring all happen in the first
+/// frames, so this steps through them one by one, in every theme, and stops at any framework
+/// error.
+void signInFirstFrames() {
+  for (final themeId in [
+    'night-ops',
+    'black-ops',
+    'dusk',
+    'classic',
+    'light',
+    'red-file',
+  ]) {
+    testWidgets('the first frames of the sign-in page raise no framework error '
+        'with a mouse over it in $themeId', (tester) async {
+      tester.view.physicalSize = desktop;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(700, 450));
+      addTearDown(mouse.removePointer);
+      final api = Api();
+      final board = MissionBoard(
+        apiOrigin: Uri.parse('https://ai6.example'),
+        pollInterval: null,
+        themeId: themeId,
+        client: MockClient(api.handle),
+      );
+      addTearDown(board.dispose);
+      await tester.pumpWidget(
+        OuterOfficeApp(board: board, desktopWindows: false),
+      );
+      for (var frame = 0; frame < 20; frame++) {
+        await mouse.moveTo(Offset(300.0 + frame * 40, 200.0 + frame * 20));
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(tester.takeException(), isNull, reason: 'frame $frame');
+      }
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(SignInPage), findsOneWidget);
+    });
+  }
 }
