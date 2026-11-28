@@ -1808,8 +1808,8 @@ atomically where the source offers `atomic_replace`). `run` writes `stdin`, clos
 `GUATIAO_ERR_NOT_FOUND`.
 
 `host::HostTransport` is the transport over `host::TheaterEnvironment`, which puts a Theater's sources behind
-the shared `environment` kind (`describe`, `spawner` through `ExecSpawner`, `start`, `open_dir`,
-`open_terminal`); `TheaterEnvironment::scoped(cwd, env)` is the host as a Mission sees it. The host's system is
+the shared `environment` kind (`describe`, `spawner`, `start`, `open_dir`,
+`open_terminal`, all through agentic-host's `Composed`); `TheaterEnvironment::scoped(cwd, env)` is the host as a Mission sees it. The host's system is
 `uname -sm` run there (`parse_uname`), or, for ssh, the connection's own. `host::run_command(Command, stdin,
 timeout_ms, max_output)` runs a program of the Station's own machine to its end in a tree of its own, which a
 timeout ends whole. The reverse `forward` is the ssh connection's (`bohio_provider_ssh::Connection`, a login of

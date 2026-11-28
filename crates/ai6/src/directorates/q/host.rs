@@ -14,8 +14,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use agentic_host::environment::State;
-use agentic_host::exec_spawner::ExecSpawner;
+use agentic_host::composed::Composed;
 use agentic_host::files::{WriteOptions, list};
 use agentic_host::path::{Rules, Syntax};
 use agentic_host::{
@@ -29,7 +28,7 @@ use guatiao::{Bytes, Status, ToValue, Value};
 use crate::directorates::q::terminal::{ExitInfo, READ_TIMED_OUT, Spec, TerminalRun};
 use crate::directorates::q::transport::{
     Capabilities, DirEntry, DirListing, FileData, Forward, ForwardSpec, Output, ReadSpec, RunSpec,
-    Transport, WriteSpec, describe, unsupported,
+    Transport, WriteSpec, unsupported,
 };
 
 #[cfg(feature = "host-providers")]
@@ -271,15 +270,32 @@ impl TheaterEnvironment {
             .ok_or_else(|| unsupported("a terminal"))
     }
 
-    fn spawner_over(&self, exec: &Arc<dyn ExecSource>) -> ExecSpawner {
+    /// The machine as the shared `Composed` environment makes of this host's sources: the facts a source cannot
+    /// know (system, shells, working directory) are this host's, the parts are the sources as they describe
+    /// themselves now.
+    fn composed(&self) -> Composed {
         let (os, arch) = self
             .platform()
             .unwrap_or_else(|| ("unknown".to_owned(), "unknown".to_owned()));
-        let mut spawner = ExecSpawner::new(exec.clone(), &os, &arch, self.local);
-        if let Some(terminal) = &self.sources.terminal {
-            spawner = spawner.terminal(terminal.clone());
+        let mut machine = EnvironmentInfo::new(&self.title, os, arch);
+        machine.local = self.local;
+        machine.cwd.clone_from(&self.cwd);
+        machine.shells = if machine.paths == agentic_host::environment::paths::WINDOWS {
+            vec!["powershell".to_owned(), "cmd".to_owned()]
+        } else {
+            vec!["sh".to_owned()]
+        };
+        let mut composed = Composed::new(machine);
+        if let Some(exec) = &self.sources.exec {
+            composed = composed.exec(exec.clone());
         }
-        spawner
+        if let Some(files) = &self.sources.files {
+            composed = composed.files(files.clone());
+        }
+        if let Some(terminal) = &self.sources.terminal {
+            composed = composed.terminal(terminal.clone());
+        }
+        composed
     }
 
     /// The handle on the root a path lies under, and the path below it in the names a directory handle takes.
@@ -355,78 +371,25 @@ pub fn parse_uname(text: &str) -> (Option<String>, Option<String>) {
     (os, arch)
 }
 
-fn part(source: &Result<SourceInfo, ProviderError>, provider: &str) -> SourceInfo {
-    match source {
-        Ok(info) => info.clone(),
-        Err(error) => SourceInfo::new(provider, &[], &[]).unavailable(&describe(error)),
-    }
-}
-
 impl Environment for TheaterEnvironment {
     fn describe(&self) -> Result<EnvironmentInfo, ProviderError> {
-        let provider = self.sources.provider.as_str();
-        let (os, arch) = self
-            .platform()
-            .unwrap_or_else(|| ("unknown".to_owned(), "unknown".to_owned()));
-        let mut info = EnvironmentInfo::new(&self.title, os, arch);
-        info.local = self.local;
-        info.cwd.clone_from(&self.cwd);
-        info.shells = if info.paths == agentic_host::environment::paths::WINDOWS {
-            vec!["powershell".to_owned(), "cmd".to_owned()]
-        } else {
-            vec!["sh".to_owned()]
-        };
-        info.exec = self
-            .sources
-            .exec
-            .as_ref()
-            .map(|source| part(&source.describe(), provider));
-        info.files = self
-            .sources
-            .files
-            .as_ref()
-            .map(|source| part(&source.describe(), provider));
-        info.terminal = self
-            .sources
-            .terminal
-            .as_ref()
-            .map(|source| part(&source.describe(), provider));
-        if info.exec.as_ref().is_some_and(|exec| exec.available)
-            && let Some(exec) = &self.sources.exec
-        {
-            info.spawner = self.spawner_over(exec).describe().ok();
-        }
-        let parts = [&info.exec, &info.files, &info.terminal];
-        let declared = parts.iter().filter_map(|part| part.as_ref()).count();
-        let usable = parts
-            .iter()
-            .filter_map(|part| part.as_ref())
-            .filter(|part| part.available)
-            .count();
-        if declared > 0 && usable == 0 {
-            info.state = State::Down;
-            info.detail = parts
-                .iter()
-                .filter_map(|part| part.as_ref())
-                .find_map(|part| part.reason.clone());
-        }
-        Ok(info)
+        self.composed().describe()
     }
 
     fn spawner(&self) -> Result<Object<dyn ProcessSpawner>, ProviderError> {
-        Ok(self.spawner_over(self.exec()?).into_object())
+        self.composed().spawner()
     }
 
     fn start(&self, request: ExecStart) -> Result<Object<dyn Process>, ProviderError> {
-        self.exec()?.start(request)
+        self.composed().start(request)
     }
 
     fn open_dir(&self, path: &str) -> Result<Object<dyn Directory>, ProviderError> {
-        self.files()?.open_dir(path)
+        self.composed().open_dir(path)
     }
 
     fn open_terminal(&self, request: TerminalOpen) -> Result<Object<dyn Terminal>, ProviderError> {
-        self.terminals()?.open(request)
+        self.composed().open_terminal(request)
     }
 }
 
