@@ -8,6 +8,7 @@ members = [
     "crates/process-tree",
     "crates/providers/agents/*",
     "crates/providers/safehouses/*",
+    "crates/providers/secrets/*",
     "crates/providers/sources/*",
     "crates/providers/terminals/*",
     "crates/providers/theaters/*",
