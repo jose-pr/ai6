@@ -10,6 +10,9 @@ extern crate alloc;
 
 pub use guatiao;
 
+#[cfg(feature = "spawner")]
+#[cfg_attr(docsrs, doc(cfg(feature = "spawner")))]
+pub mod composed;
 #[cfg(feature = "contract")]
 #[cfg_attr(docsrs, doc(cfg(feature = "contract")))]
 pub mod contract;

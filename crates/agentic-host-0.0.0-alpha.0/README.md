@@ -38,7 +38,7 @@ agentic-host = { git = "https://github.com/Boriken-Dev/agentic-host" }
 | --- | --- | --- |
 | `contract` | `agentic_host::contract`: the conformance suite of the exec, files and terminal kinds | off |
 | `emulate` | `agentic_host::emulate::ShellFiles`: files over any exec source through a POSIX shell | off |
-| `spawner` | `agentic_host::exec_spawner::ExecSpawner`: a process spawner over any exec source | off |
+| `spawner` | `agentic_host::exec_spawner::ExecSpawner`: a process spawner over any exec source, and `composed::Composed`: an environment over an exec, a files and a terminal source | off |
 | `testing` | `agentic_host::testing`: an in-memory terminal for tests | off |
 
 ## Quick start
@@ -95,6 +95,7 @@ assert!(!Nowhere.describe()?.available);
 | `contract` | the conformance suite (feature `contract`) |
 | `emulate` | files over exec (feature `emulate`) |
 | `exec_spawner` | a spawner over exec (feature `spawner`) |
+| `composed` | an environment over exec, files and terminal sources (feature `spawner`) |
 | `testing` | in-memory sources (feature `testing`) |
 
 ## Development

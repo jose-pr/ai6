@@ -7,6 +7,8 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 pub mod adapt;
+#[cfg(feature = "local")]
+pub mod local;
 #[cfg(feature = "native")]
 pub mod native;
 #[cfg(feature = "node")]
@@ -19,6 +21,8 @@ pub mod ssh;
 pub use adapt::{ExecBridge, FilesBridge, TerminalBridge};
 pub use agentic_host;
 pub use bohio_api;
+#[cfg(feature = "local")]
+pub use local::{Local, LocalSettings};
 #[cfg(feature = "native")]
 pub use native::{Native, NativeSettings};
 #[cfg(feature = "node")]

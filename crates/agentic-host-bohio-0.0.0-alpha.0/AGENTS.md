@@ -18,14 +18,15 @@ None is on by default.
 | Feature | Module, provider | Kinds | Brings |
 | --- | --- | --- | --- |
 | `native` | `native::Native`, `native` | `host_exec`, `host_files`, `host_terminal` | `bohio` with `default-features = false`: the host library without its node, link and desktop-node code (its `node` feature) |
+| `local` | `local::Local`, `local` | `environment` | `native` and `agentic-host/spawner`: no further dependency |
 | `ssh` | `ssh::Ssh`, `ssh` | `host_exec`, `host_files`, `host_terminal` | `bohio-provider-ssh` (russh over ring, russh-sftp, tokio) |
 | `serial` | `serial::Serial`, `serial` | `host_terminal` | `bohio-provider-serial` (coqui-transport-serial) |
 | `node` | `node::Node`, `bohio` | `environment` | `bohio-client`, `bohio-proto`, `cabuya`, `coqui-peer`, `coqui-transport`, `serde`, `serde_json`, `tracing`; `agentic-host/spawner` |
 
-Imports: the root re-exports `ExecBridge`, `FilesBridge`, `TerminalBridge`, and by feature `Native`/`NativeSettings`,
+Imports: the root re-exports `ExecBridge`, `FilesBridge`, `TerminalBridge`, and by feature `Native`/`NativeSettings`, `Local`/`LocalSettings`,
 `Ssh`/`SshSettings`, `Serial`/`SerialConfig`, `Node`/`NodeSettings`. Each feature module also has `ID` and `library`
 (written by `guatiao::local_providers!`): `registry.register_local("agentic-host-bohio-native", native::library)`, and
-`"agentic-host-bohio-ssh"`, `"agentic-host-bohio-serial"`, `"agentic-host-bohio-node"` the same way. No `cdylib` of the
+`"agentic-host-bohio-local"`, `"agentic-host-bohio-ssh"`, `"agentic-host-bohio-serial"`, `"agentic-host-bohio-node"` the same way. No `cdylib` of the
 bridge is built: a host links it.
 
 ## Adapters (`agentic_host_bohio::adapt`, always)
@@ -67,6 +68,32 @@ shell. The settings that matter here are `read_chunk` (`16384`), `queue_chunks` 
 desktop keys are taken and do nothing. What the sources offer and lack is Bohío's (`describe`).
 A terminal's program or shell is looked for only on `TerminalOpen.path` (the host's own `PATH`, which the host
 passes): with none, it is `not_found`. A listed program is looked for on `ExecStart.path`.
+
+## `local` (`agentic_host_bohio::local`)
+
+```rust
+pub const ID: &str = "local";
+pub struct Local;            // Clone, Debug; Environment; guatiao provider `local`
+impl Local { pub fn new(settings: LocalSettings) -> Result<Self, ProviderError>; }   // = TryFrom<LocalSettings>
+#[non_exhaustive] #[derive(Default)]
+pub struct LocalSettings { pub title: Option<String>, pub native: NativeSettings, pub state_dir: Option<String> }
+```
+
+The computer the host runs on as an `environment`: `native`'s programs, files and terminals composed by
+`agentic_host::composed::Composed`, so a host that wants this machine asks for one provider instead of three sources and a
+hand-written environment. Settings (every key optional): `title` (default `this computer`), `native` (Bohío's table, its
+defaults), `state_dir` (a directory in this system's path syntax where the spawner keeps its private files; default none, and the
+spawner offers no files; empty is `BAD_VALUE`). No limit of its own: the bounds are `native`'s.
+
+- `describe` reads the machine at every call: `os` and `arch` as `std::env::consts` spell them, `paths` `posix` or `windows`,
+  `local: true`, `shells` the ones of `sh`, `bash`, `zsh`, `cmd`, `powershell`, `pwsh` found as executables on `PATH`, in that
+  order (the host's usual one is first: `sh`, `cmd` on a Windows without `sh`), `home` the account's home directory and `cwd`
+  the process's current directory, which is where a program with no `cwd` starts. A fact the system does not give as text is absent.
+- `exec`, `files` and `terminal` are `native`'s `describe`; the spawner says `local`, `terminal`, `kills_escaped` and
+  `ends_with_host` (the tree of a program is ended whole by `native`, which walks the process table and ends the tree when the
+  host dies), and `files` when `state_dir` is set and opens.
+- No `capabilities`: `call` is the kind's default (`UNSUPPORTED`).
+- The terminal finds its shell only on `TerminalOpen.path` (see `native`).
 
 ## `ssh` (`agentic_host_bohio::ssh`)
 
@@ -167,6 +194,8 @@ native, ssh and serial settings are Bohío's and take `bohio_api::Interval`; `No
 - `tests/kinds.rs` (no feature): table hashes, model schemas, shared words and the two values.
 - `tests/native.rs`: the exec, files and terminal suites over `native`, built through a `Registry`; files over its shell
   (`emulate`); an environment and a spawner over it.
+- `tests/local.rs`: the environment suite and the terminal suite over `local` built through a `Registry`, its facts per
+  platform, the spawner with a private directory, a tree ended whole. Run on Linux and Windows.
 - `tests/ssh.rs`: the three suites against a private loopback `sshd` with a host key and a client key made for the test
   (on Windows inside WSL, `AGENTIC_HOST_TEST_WSL_DISTRO`). No `sshd`: skipped, unless `AGENTIC_HOST_TEST_REQUIRE_SSHD` is set.
 - `tests/serial.rs` (Unix): the terminal suite on a `socat` pseudo-terminal that echoes. No `socat`: skipped.

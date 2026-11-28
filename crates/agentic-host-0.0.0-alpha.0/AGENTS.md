@@ -8,7 +8,7 @@ documentation lives with the source at <https://github.com/Boriken-Dev/agentic-h
 | --- | --- | --- |
 | `contract` | `agentic_host::contract`: the conformance suite of the exec, files and terminal kinds | off |
 | `emulate` | `agentic_host::emulate`: `ShellFiles`, a files source over any exec source through a POSIX shell | off |
-| `spawner` | `agentic_host::exec_spawner`: `ExecSpawner`, a `ProcessSpawner` over any exec source | off |
+| `spawner` | `agentic_host::exec_spawner`: `ExecSpawner`, a `ProcessSpawner` over any exec source; `agentic_host::composed`: `Composed`, an `Environment` over exec, files and terminal sources | off |
 | `testing` | `agentic_host::testing`: an in-memory terminal provider for tests | off |
 
 MSRV Rust 1.89. Depends on `guatiao` alone (a git revision, feature `provider`), re-exported as `agentic_host::guatiao`;
@@ -241,6 +241,28 @@ interleaves the two streams as they come, polling in steps of `poll`; `Separate`
 `UNSUPPORTED`. `separate_error` follows the source's `describe`; `terminal` and `files` follow the setters. The file methods resolve
 a path with the spawner's `Rules::for_os(os)` and refuse an absolute one, a `..`, a link and a file with more than one name. A
 `NoticeSink` is `Arc<dyn Fn(&HarnessNotice) + Send + Sync>`; without one a notice is dropped.
+
+## Environment over sources (`agentic_host::composed`, feature `spawner`)
+
+```rust
+impl Composed {
+    pub fn new(machine: EnvironmentInfo) -> Self;                       // the facts a source cannot know
+    pub fn exec(self, Arc<dyn ExecSource>) -> Self;     pub fn files(self, Arc<dyn FilesSource>) -> Self;
+    pub fn terminal(self, Arc<dyn TerminalSource>) -> Self;
+    pub fn state_dir(self, path: impl Into<String>) -> Self;            // the spawner's private directory, opened on the files source
+    pub fn kills_escaped(self, bool) -> Self;  pub fn ends_with_host(self, bool) -> Self;   // default false each
+}
+impl Environment for Composed { /* describe, spawner, start, open_dir, open_terminal; `call` is the kind's default */ }
+```
+
+- `new` keeps the title, `os`, `arch`, `paths`, `shells`, `home`, `cwd`, `local` and `capabilities` of `machine` and clears
+  its parts and state; `describe` fills `exec`, `files`, `terminal` and `spawner` from the sources as they describe themselves
+  now. A part not given, or whose source says `available: false`, is absent and answers `UNSUPPORTED`; the sources' own
+  `GONE` passes through.
+- The spawner is an `ExecSpawner` over the exec source, with the terminal source when it is available and the state
+  directory when one is named. When that directory does not open, `describe` leaves the spawner out and `spawner()` says why.
+- A host that has its own exec, files and terminal sources (an in-process machine, a stand-in) makes its environment
+  with this and never writes the forwarding by hand; `agentic-host-bohio`'s `local` is this over `native`.
 
 ## Testing (`agentic_host::testing`, feature `testing`)
 

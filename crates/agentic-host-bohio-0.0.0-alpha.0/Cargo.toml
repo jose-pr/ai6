@@ -1,5 +1,5 @@
-# agentic-host/crates/agentic-host-bohio at 3ce96bc847288ef66bde9ac50726cf5f0338fdcf, with what it inherits written out.
-test = [{ name = "native", required-features = ["native"] }, { name = "ssh", required-features = ["ssh"] }, { name = "serial", required-features = ["serial"] }, { name = "node", required-features = ["node"] }]
+# agentic-host/crates/agentic-host-bohio at d7d79d70eaae5bde1e41d583e1b0a03400e65d3f, with what it inherits written out.
+test = [{ name = "native", required-features = ["native"] }, { name = "local", required-features = ["local"] }, { name = "ssh", required-features = ["ssh"] }, { name = "serial", required-features = ["serial"] }, { name = "node", required-features = ["node"] }]
 [package]
 name = "agentic-host-bohio"
 description = "Bohío's providers on the agentic-host kinds: this machine, a machine over SSH, a serial console and a Bohío node, one feature each"
@@ -20,6 +20,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 [features]
 native = ["dep:bohio"]
+local = ["native", "agentic-host/spawner"]
 ssh = ["dep:bohio-provider-ssh"]
 serial = ["dep:bohio-provider-serial"]
 node = ["agentic-host/spawner", "dep:bohio-client", "dep:bohio-proto", "dep:cabuya", "dep:coqui-peer", "dep:coqui-transport", "dep:serde", "dep:serde_json", "dep:tracing"]
