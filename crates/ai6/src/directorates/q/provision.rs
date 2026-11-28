@@ -1300,22 +1300,20 @@ mod tests {
     #[test]
     fn the_full_probe_carries_resources() {
         use crate::directorates::q::transport::Transport;
+        use guatiao::Status;
         use guatiao::library::ProviderError;
-        use guatiao::{Status, ToValue, Value};
 
         struct Prints(String);
         impl Transport for Prints {
-            fn capabilities(&self) -> Result<Value, ProviderError> {
+            fn capabilities(&self) -> Result<Capabilities, ProviderError> {
                 Err(ProviderError::new(Status::GUATIAO_ERR_INTERNAL, "unused"))
             }
-            fn run(&self, _spec: &Value) -> Result<Value, ProviderError> {
-                Output {
+            fn run(&self, _spec: &RunSpec) -> Result<Output, ProviderError> {
+                Ok(Output {
                     code: Some(0),
                     stdout: Bytes(self.0.as_bytes().to_vec()),
                     ..Output::default()
-                }
-                .to_value()
-                .map_err(|e| ProviderError::new(Status::GUATIAO_ERR_INTERNAL, &e.to_string()))
+                })
             }
         }
         let client = TransportClient::new(Box::new(Prints(format!("os\tLinux\n{ALPINE_LIMITED}"))));

@@ -27,12 +27,12 @@ use coqui_aos::{
     valid_relative_path,
 };
 
+use crate::directorates::q::host::run_command;
 use crate::directorates::q::overlays::{
     IssuedDigest, IssuedOverlay, OverlayFrom, OverlayRecord, ReadOverlay, issue_overlays,
     read_overlay, skill_description,
 };
 use crate::directorates::q::provision::RequiredProgram;
-use crate::directorates::q::transport::kit::{ProcessInput, run_process};
 use crate::directorates::section_00::agent::{OverlaySkill, RunOverlays};
 use crate::station::limits::OverlayLimits;
 
@@ -517,14 +517,11 @@ impl Git {
             .arg("-C")
             .arg(repository)
             .args(arguments);
-        let output = run_process(
-            &mut command,
-            &ProcessInput {
-                stdin,
-                timeout_ms: u64::try_from(self.timeout.as_millis()).unwrap_or(u64::MAX),
-                max_output,
-            },
-            Duration::from_millis(1000),
+        let output = run_command(
+            command,
+            stdin,
+            u64::try_from(self.timeout.as_millis()).unwrap_or(u64::MAX),
+            max_output,
         )
         .map_err(|error| crate::directorates::q::transport::describe(&error))?;
         if output.timed_out {
@@ -1441,7 +1438,7 @@ impl Prepared {
         );
         if !fit.harness_here {
             text.push_str(
-                "(They are on the Theater: read them with theater_read; theater_run has their \
+                "(They are on the Theater: read them with fs_read; exec has their \
                  environment.)\n",
             );
         }

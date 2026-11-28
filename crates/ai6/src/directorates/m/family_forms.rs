@@ -31,7 +31,7 @@ pub(crate) struct TheaterAccessForm {
 #[map(deny_unknown_fields)]
 pub(crate) struct TransportForm {
     /// The transport that reaches the Theater, from those the Stations report.
-    #[schema(title = "Transport", format = "provider:ai6_transport")]
+    #[schema(title = "Transport", format = "provider:host_exec")]
     provider: String,
     /// That transport's settings.
     #[schema(title = "Transport settings", format = "settings-of:provider")]

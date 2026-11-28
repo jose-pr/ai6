@@ -17,10 +17,11 @@ use guatiao::library::{Object, ProviderError};
 use guatiao::{Bytes, FromValue, Status, ToValue, Value};
 
 use crate::directorates::q::terminal::{ExitInfo, READ_TIMED_OUT, Spec, Terminal, TerminalRun};
-use crate::directorates::q::transport::kit::{is_variable_name, quote};
 use crate::directorates::q::transport::{ReadSpec, RunSpec, TransportClient, describe};
 use crate::station::limits::DetachedLimits;
 use crate::station::reach::ReachWatch;
+use agentic_host::emulate::quote;
+use agentic_host_child::posix::is_name as is_variable_name;
 
 /// Where wrapped harnesses keep their files: relative to the transport's default directory,
 /// the login user's home over SSH.

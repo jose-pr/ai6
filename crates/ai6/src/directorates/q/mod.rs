@@ -8,6 +8,7 @@ mod sandbox;
 mod secrets;
 
 pub mod ephemeral;
+pub mod host;
 #[cfg(feature = "daemon")]
 pub mod login_admin;
 pub mod login_standing;
@@ -207,7 +208,7 @@ impl RunEnv {
     /// Why a name or value cannot be set, ignoring case in `taken` as Windows does.
     fn check(&self, taken: &[String], chars: Limit) -> Result<(), String> {
         for (name, value) in &self.0 {
-            if !transport::kit::is_variable_name(name) {
+            if !agentic_host_child::posix::is_name(name) {
                 return Err(format!("env {name:?} is not a variable name"));
             }
             if value.chars().any(char::is_control) || !chars.allows(value.chars().count()) {
@@ -1192,7 +1193,7 @@ fn parse_document(
             QError::new(QErrorKind::Schema, path.clone())
                 .because(format!("secret {name:?}: {reason}"))
         };
-        if !crate::directorates::q::transport::kit::is_variable_name(&definition.env) {
+        if !agentic_host_child::posix::is_name(&definition.env) {
             return Err(refused(
                 "`env` is no environment variable's name".to_owned(),
             ));
@@ -1227,7 +1228,7 @@ fn parse_document(
         }
         let key = &definition.source.key;
         match provider {
-            "env" if !crate::directorates::q::transport::kit::is_variable_name(key) => {
+            "env" if !agentic_host_child::posix::is_name(key) => {
                 return Err(refused(
                     "`key` of an env secret is an environment variable's name".to_owned(),
                 ));

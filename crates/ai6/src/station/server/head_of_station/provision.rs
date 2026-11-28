@@ -156,8 +156,8 @@ mod tests {
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex};
 
+    use guatiao::Bytes;
     use guatiao::library::ProviderError;
-    use guatiao::{Bytes, FromValue, Status, ToValue, Value};
 
     use super::super::tests::{desk, station};
     use crate::directorates::m::theaters::{SshAccess, Theater, Theaters};
@@ -171,23 +171,16 @@ mod tests {
         installed: Arc<Mutex<BTreeSet<String>>>,
     }
 
-    fn internal(error: impl std::fmt::Display) -> ProviderError {
-        ProviderError::new(Status::GUATIAO_ERR_INTERNAL, &error.to_string())
-    }
-
     impl Transport for ProvisionFake {
-        fn capabilities(&self) -> Result<Value, ProviderError> {
-            Capabilities {
+        fn capabilities(&self) -> Result<Capabilities, ProviderError> {
+            Ok(Capabilities {
                 run: true,
                 os: Some("linux".to_owned()),
                 ..Capabilities::default()
-            }
-            .to_value()
-            .map_err(internal)
+            })
         }
 
-        fn run(&self, spec: &Value) -> Result<Value, ProviderError> {
-            let spec = RunSpec::from_value(spec).map_err(internal)?;
+        fn run(&self, spec: &RunSpec) -> Result<Output, ProviderError> {
             let mut installed = self.installed.lock().unwrap();
             let stdout = match spec.argv.as_slice() {
                 [sh, c, script, _, _dir, names @ ..]
@@ -209,24 +202,20 @@ mod tests {
                     String::new()
                 }
                 [sh, c, command] if sh == "sh" && c == "-c" && command == "install-leaky" => {
-                    return Output {
+                    return Ok(Output {
                         code: Some(1),
                         stderr: Bytes(b"curl: token=SECRET-1234 rejected".to_vec()),
                         ..Output::default()
-                    }
-                    .to_value()
-                    .map_err(internal);
+                    });
                 }
                 // Resource samples and anything else answer nothing in particular.
                 _ => String::new(),
             };
-            Output {
+            Ok(Output {
                 code: Some(0),
                 stdout: Bytes(stdout.into_bytes()),
                 ..Output::default()
-            }
-            .to_value()
-            .map_err(internal)
+            })
         }
     }
 

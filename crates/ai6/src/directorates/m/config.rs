@@ -753,7 +753,7 @@ pub struct StationRuntime {
     #[schema(title = "Ephemeral Theaters")]
     #[map(default)]
     pub theaters: limits::TheaterLimits,
-    /// `[theater_tools]`: the `theater_*` tools of remote-hands Runs.
+    /// `[theater_tools]`: the Theater tools of remote-hands Runs.
     #[schema(title = "Remote-hands tools")]
     #[map(default)]
     pub theater_tools: limits::TheaterToolLimits,

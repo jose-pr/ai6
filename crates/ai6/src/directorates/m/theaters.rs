@@ -61,17 +61,6 @@ pub enum TheaterAccess {
     Ephemeral(EphemeralAccess),
 }
 
-fn settings_map(
-    value: &impl Serialize,
-    what: &str,
-) -> Result<serde_json::Map<String, serde_json::Value>, TheaterError> {
-    match serde_json::to_value(value) {
-        Ok(serde_json::Value::Object(map)) => Ok(map),
-        Ok(_) => Err(TheaterError(format!("{what} settings: not a table"))),
-        Err(error) => Err(TheaterError(format!("{what} settings: {error}"))),
-    }
-}
-
 impl TheaterAccess {
     /// The transport provider that reaches the Theater and its settings. An
     /// ephemeral template has none: the Theaters made from it do.
@@ -79,8 +68,8 @@ impl TheaterAccess {
         &self,
     ) -> Result<(String, serde_json::Map<String, serde_json::Value>), TheaterError> {
         match self {
-            Self::Local => Ok(("local".to_owned(), serde_json::Map::new())),
-            Self::Ssh(ssh) => Ok(("ssh".to_owned(), settings_map(ssh, "transport")?)),
+            Self::Local => Ok(("native".to_owned(), serde_json::Map::new())),
+            Self::Ssh(ssh) => Ok(("ssh".to_owned(), ssh.provider_settings())),
             Self::Transport(access) => Ok((access.provider.clone(), access.config.clone())),
             Self::Ephemeral(_) => Err(TheaterError(
                 "an ephemeral Theater is made per Mission; reach the Theater made from it"
@@ -287,6 +276,41 @@ impl SshAccess {
     pub fn with_connect_timeout_secs(mut self, secs: u64) -> Self {
         self.connect_timeout_secs = Some(secs);
         self
+    }
+
+    /// The settings of the `ssh` provider that carry this access: its own keys, spelled as the provider spells them.
+    /// Trust on first contact is the provider's `tofu` check, and a pinned key wins over it.
+    pub fn provider_settings(&self) -> serde_json::Map<String, serde_json::Value> {
+        use serde_json::{Value, json};
+        let mut settings = serde_json::Map::new();
+        settings.insert("host".to_owned(), json!(self.host));
+        if let Some(user) = &self.user {
+            settings.insert("user".to_owned(), json!(user));
+        }
+        if let Some(port) = self.port {
+            settings.insert("port".to_owned(), json!(port));
+        }
+        if let Some(identity) = &self.identity {
+            settings.insert("identity".to_owned(), json!(identity));
+        }
+        if let Some(key) = &self.host_key {
+            settings.insert("host_key".to_owned(), json!(key));
+        } else if self.trust_on_first_use {
+            settings.insert("host_key_check".to_owned(), Value::from("tofu"));
+        }
+        if let Some(secs) = self.connect_timeout_secs {
+            settings.insert("connect_timeout".to_owned(), json!(secs));
+        }
+        if let Some(millis) = self.exit_grace_ms {
+            settings.insert("exit_grace".to_owned(), json!(format!("{millis}ms")));
+        }
+        if let Some(secs) = self.keepalive_secs {
+            settings.insert("keepalive".to_owned(), json!(secs));
+        }
+        if let Some(max) = self.keepalive_max {
+            settings.insert("keepalive_max".to_owned(), json!(max));
+        }
+        settings
     }
 }
 
@@ -1230,7 +1254,7 @@ agents = "remote-hands"
     }
 
     #[test]
-    fn ssh_access_becomes_the_ssh_transports_settings() {
+    fn ssh_access_becomes_the_ssh_providers_settings() {
         let access = TheaterAccess::Ssh(
             SshAccess::new("h.example")
                 .with_user("ci")
@@ -1239,16 +1263,27 @@ agents = "remote-hands"
         );
         let (provider, settings) = access.transport().unwrap();
         assert_eq!(provider, "ssh");
-        let parsed: SshAccess = serde_json::from_value(settings.into()).unwrap();
-        assert_eq!(TheaterAccess::Ssh(parsed), access);
+        assert_eq!(
+            serde_json::Value::Object(settings),
+            serde_json::json!({
+                "host": "h.example",
+                "user": "ci",
+                "port": 2222,
+                "host_key": format!("sha256:{}", "ab".repeat(32)),
+            })
+        );
         assert_eq!(
             TheaterAccess::Local.transport().unwrap(),
-            ("local".to_owned(), serde_json::Map::new())
+            ("native".to_owned(), serde_json::Map::new())
         );
+        let (_, loose) = TheaterAccess::Ssh(SshAccess::new("h").trusting_on_first_use())
+            .transport()
+            .unwrap();
+        assert_eq!(loose["host_key_check"], "tofu");
     }
 
     #[test]
-    fn ssh_run_bounds_reach_the_ssh_transports_settings() {
+    fn ssh_run_bounds_reach_the_ssh_providers_settings() {
         let access: SshAccess = toml::from_str(
             "host = \"h\"
 exit_grace_ms = 50
@@ -1266,7 +1301,8 @@ keepalive_max = 9
             (Some(50), Some(0), Some(9))
         );
         let (_, settings) = TheaterAccess::Ssh(access).transport().unwrap();
-        assert_eq!(settings["keepalive_secs"], 0);
+        assert_eq!(settings["keepalive"], 0);
+        assert_eq!(settings["exit_grace"], "50ms");
         assert!(SshAccess::new("h").exit_grace_ms.is_none());
     }
 

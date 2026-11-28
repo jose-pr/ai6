@@ -162,8 +162,8 @@ pub use directorates::q::terminal::{
 };
 pub use directorates::q::transport::{
     Capabilities, DEFAULT_MAX_OUTPUT, DEFAULT_READ_LIMIT, DirEntry, DirListing, FileData, Forward,
-    ForwardInfo, ForwardSpec, Output, ReadSpec, RunSpec, Transport, TransportClient,
-    TransportForward, WriteSpec, describe, is_unsupported, unsupported,
+    ForwardHandle, ForwardInfo, ForwardSpec, Output, ReadSpec, RunSpec, Transport, TransportClient,
+    WriteSpec, describe, is_unsupported, unsupported,
 };
 pub use directorates::q::{
     Account, AccountKind, AccountLogin, AccountPool, CLAUDE_LOGIN_FILE, CODEX_LOGIN_FILE,

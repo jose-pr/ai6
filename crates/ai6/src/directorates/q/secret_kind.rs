@@ -511,7 +511,7 @@ pub(crate) fn read_file(dir: Option<&Path>, key: &str) -> Result<Zeroizing<Strin
 
 /// `env`: the variable `key` of this process.
 pub(crate) fn read_env(key: &str) -> Result<Zeroizing<String>, ReadFailure> {
-    if !crate::directorates::q::transport::kit::is_variable_name(key) {
+    if !agentic_host_child::posix::is_name(key) {
         return Err((
             io::ErrorKind::InvalidInput,
             format!("{key:?} is not an environment variable's name"),

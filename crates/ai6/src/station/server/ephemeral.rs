@@ -94,7 +94,9 @@ fn adopt(
             .and_then(|operation| operation.path.as_ref())
             .map(|path| path.to_string_lossy().replace('\\', "/"));
     }
-    let client = state.plugins.theater_transport(&theater.access)?;
+    let client = state
+        .plugins
+        .theater_transport(&theater.id, &theater.access)?;
     state.transports.add_made(
         theater.clone(),
         client,
@@ -277,7 +279,7 @@ pub(super) mod testing {
     use crate::directorates::q::ephemeral::{
         MadeTheater, MadeTheaters, TheaterProvider, TheaterRequest,
     };
-    use crate::directorates::q::transport::{Capabilities, Transport};
+    use crate::directorates::q::transport::Capabilities;
     use crate::station::transports::testing::DirTransport;
 
     fn refuse(error: impl std::fmt::Display) -> ProviderError {
@@ -398,45 +400,15 @@ pub(super) mod testing {
         }
     }
 
-    /// The `mock-dir` transport: a directory standing in for a host.
-    #[derive(Provider)]
-    #[provider(
-        Transport,
-        id = "mock-dir",
-        name = "Mock directory transport",
-        config = RootSettings,
-        crate = crate::guatiao
-    )]
-    pub(crate) struct MockDir(DirTransport);
-
-    impl TryFrom<RootSettings> for MockDir {
-        type Error = ProviderError;
-
-        fn try_from(config: RootSettings) -> Result<Self, Self::Error> {
-            Ok(Self(DirTransport::new(std::path::Path::new(&config.root))))
-        }
-    }
-
-    impl Transport for MockDir {
-        fn capabilities(&self) -> Result<Value, ProviderError> {
-            self.0.capabilities()
-        }
-
-        fn run(&self, spec: &Value) -> Result<Value, ProviderError> {
-            self.0.run(spec)
-        }
-
-        fn read_file(&self, spec: &Value) -> Result<Value, ProviderError> {
-            self.0.read_file(spec)
-        }
-
-        fn write_file(&self, spec: &Value) -> Result<(), ProviderError> {
-            self.0.write_file(spec)
-        }
-
-        fn list_dir(&self, path: &str) -> Result<Value, ProviderError> {
-            self.0.list_dir(path)
-        }
+    /// The `mock-dir` transport: a directory standing in for a host. A Theater that names it is reached
+    /// through [`DirTransport`] at its `root`.
+    pub(crate) fn mock_dir() -> crate::station::plugins::StandIn {
+        std::sync::Arc::new(|config| {
+            let settings = RootSettings::from_value(config).map_err(|error| error.to_string())?;
+            Ok(Box::new(
+                DirTransport::new(std::path::Path::new(&settings.root)).with_memory_environment(),
+            ))
+        })
     }
 }
 

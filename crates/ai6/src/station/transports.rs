@@ -139,7 +139,9 @@ impl Transports {
                     None,
                 ));
             } else {
-                let client = plugins.theater_transport(&theater.access).map(Arc::new);
+                let client = plugins
+                    .theater_transport(&theater.id, &theater.access)
+                    .map(Arc::new);
                 transports.insert(Entry::new(theater, client, None, None));
             }
         }
@@ -374,7 +376,7 @@ impl Entry {
             && own_host
         {
             // The Station opens terminals on its own host with its Terminal provider.
-            capabilities.terminal |= terminal_available;
+            capabilities.terminal = terminal_available;
             capabilities
                 .os
                 .get_or_insert_with(|| std::env::consts::OS.to_owned());
@@ -569,31 +571,28 @@ impl Entry {
 
 #[cfg(test)]
 mod tests {
+    use guatiao::Status;
     use guatiao::library::ProviderError;
-    use guatiao::{Status, ToValue, Value};
 
     use super::*;
     use crate::directorates::m::theaters::SshAccess;
+    use crate::directorates::q::transport::RunSpec;
     use crate::directorates::q::transport::Transport;
 
     struct Fixed(Capabilities, Option<&'static str>);
 
     impl Transport for Fixed {
-        fn capabilities(&self) -> Result<Value, ProviderError> {
-            self.0
-                .to_value()
-                .map_err(|e| ProviderError::new(Status::GUATIAO_ERR_INTERNAL, &e.to_string()))
+        fn capabilities(&self) -> Result<Capabilities, ProviderError> {
+            Ok(self.0.clone())
         }
 
-        fn probe(&self) -> Result<Value, ProviderError> {
+        fn probe(&self) -> Result<Capabilities, ProviderError> {
             match self.1 {
                 Some(error) => Err(ProviderError::new(Status::GUATIAO_ERR_INTERNAL, error)),
                 None => {
                     let mut probed = self.0.clone();
                     probed.os = Some("linux".to_owned());
-                    probed.to_value().map_err(|e| {
-                        ProviderError::new(Status::GUATIAO_ERR_INTERNAL, &e.to_string())
-                    })
+                    Ok(probed)
                 }
             }
         }
@@ -645,11 +644,11 @@ mod tests {
     }
 
     #[test]
-    fn the_own_host_is_usable_without_a_local_transport_and_gets_the_stations_terminal() {
+    fn the_own_host_runs_and_reads_through_the_native_provider_and_gets_the_stations_terminal() {
         let transports = Transports::build(&Theaters::default(), &Plugins::scan(&[]));
         let local = transports.summary("local", true).unwrap();
         let capabilities = local.capabilities.unwrap();
-        assert!(capabilities.terminal && capabilities.files && !capabilities.run);
+        assert!(capabilities.terminal && capabilities.files && capabilities.run);
         assert_eq!(capabilities.os.as_deref(), Some(std::env::consts::OS));
         assert!(local.unavailable.is_none());
         let without = transports.summary("local", false).unwrap();
@@ -660,23 +659,22 @@ mod tests {
     struct Answers(&'static str);
 
     impl Transport for Answers {
-        fn capabilities(&self) -> Result<Value, ProviderError> {
-            Capabilities {
+        fn capabilities(&self) -> Result<Capabilities, ProviderError> {
+            Ok(Capabilities {
                 run: true,
                 ..Capabilities::default()
-            }
-            .to_value()
-            .map_err(|e| ProviderError::new(Status::GUATIAO_ERR_INTERNAL, &e.to_string()))
+            })
         }
 
-        fn run(&self, _spec: &Value) -> Result<Value, ProviderError> {
-            crate::directorates::q::transport::Output {
+        fn run(
+            &self,
+            _spec: &RunSpec,
+        ) -> Result<crate::directorates::q::transport::Output, ProviderError> {
+            Ok(crate::directorates::q::transport::Output {
                 code: Some(0),
                 stdout: guatiao::Bytes(self.0.as_bytes().to_vec()),
                 ..Default::default()
-            }
-            .to_value()
-            .map_err(|e| ProviderError::new(Status::GUATIAO_ERR_INTERNAL, &e.to_string()))
+            })
         }
     }
 
@@ -898,12 +896,19 @@ mod tests {
     #[test]
     fn a_remote_theater_without_its_provider_is_kept_with_the_reason() {
         let mut theaters = Theaters::default();
-        theaters.insert(ssh_theater()).unwrap();
+        theaters
+            .insert(Theater::new(
+                "box",
+                TheaterAccess::Transport(crate::directorates::m::theaters::TransportAccess::new(
+                    "nonesuch",
+                )),
+            ))
+            .unwrap();
         let transports = Transports::build(&theaters, &Plugins::scan(&[]));
         let summary = transports.summary("box", true).unwrap();
         assert_eq!(
             summary.unavailable.as_deref(),
-            Some("no provider `ssh` is loaded")
+            Some("no provider `nonesuch` is loaded")
         );
         assert!(transports.client("box").is_err());
         assert!(transports.client("absent").is_err());
@@ -920,19 +925,68 @@ pub(crate) mod testing {
     use std::sync::{Arc, Mutex};
 
     use guatiao::library::ProviderError;
-    use guatiao::{Bytes, FromValue, Status, ToValue, Value};
+    use guatiao::{Bytes, Status};
+    #[cfg(unix)]
+    use guatiao::{ToValue, Value};
 
     use crate::directorates::q::transport::{
         Capabilities, DirEntry, DirListing, FileData, Output, ReadSpec, RunSpec, Transport,
         WriteSpec,
     };
     #[cfg(unix)]
-    use crate::directorates::q::transport::{ForwardInfo, ForwardSpec, TransportForward};
+    use crate::directorates::q::transport::{Forward, ForwardHandle, ForwardInfo, ForwardSpec};
+
+    /// `cd <cwd> && exec env <K=V>... <argv>...`, for a host that reads one command string with a POSIX shell.
+    #[cfg(unix)]
+    fn command_line(
+        argv: &[String],
+        cwd: Option<&str>,
+        env: Option<&std::collections::BTreeMap<String, String>>,
+    ) -> Result<String, String> {
+        use agentic_host::emulate::quote;
+        if argv.is_empty() {
+            return Err("argv is empty".to_owned());
+        }
+        let mut line = String::new();
+        if let Some(cwd) = cwd {
+            line.push_str(&format!("cd {} && ", quote(cwd)));
+        }
+        line.push_str("exec ");
+        if let Some(env) = env.filter(|env| !env.is_empty()) {
+            line.push_str("env");
+            for (name, value) in env {
+                if !agentic_host_child::posix::is_name(name) {
+                    return Err(format!("{name:?} is not an environment variable name"));
+                }
+                line.push(' ');
+                line.push_str(&quote(&format!("{name}={value}")));
+            }
+            line.push(' ');
+        }
+        let words: Vec<String> = argv.iter().map(|word| quote(word)).collect();
+        line.push_str(&words.join(" "));
+        Ok(line)
+    }
+    /// The in-memory host of the transport at `root`: its files start at `/work`.
+    pub(crate) fn memory_of(root: &Path) -> Arc<coqui_acp_env::testing::MemoryEnvironment> {
+        static HOSTS: std::sync::LazyLock<
+            Mutex<
+                std::collections::BTreeMap<PathBuf, Arc<coqui_acp_env::testing::MemoryEnvironment>>,
+            >,
+        > = std::sync::LazyLock::new(Mutex::default);
+        HOSTS
+            .lock()
+            .unwrap()
+            .entry(root.to_path_buf())
+            .or_insert_with(|| Arc::new(coqui_acp_env::testing::MemoryEnvironment::new()))
+            .clone()
+    }
 
     pub(crate) struct DirTransport {
         root: PathBuf,
         files: bool,
         runs: Arc<Mutex<Vec<RunSpec>>>,
+        environment: Option<Arc<dyn agentic_host::Environment>>,
     }
 
     impl DirTransport {
@@ -941,17 +995,24 @@ pub(crate) mod testing {
                 root: root.to_path_buf(),
                 files: true,
                 runs: Arc::new(Mutex::new(Vec::new())),
+                environment: None,
             }
         }
 
-        pub(crate) fn without_files(mut self) -> Self {
-            self.files = false;
-            self
+        /// An in-memory host for an agent's tools to act on, the same one for every transport at `root`; read what the
+        /// tools did with [`memory_of`].
+        pub(crate) fn with_memory_environment(self) -> Self {
+            let memory = memory_of(&self.root);
+            self.with_environment(memory)
         }
 
-        /// The commands run so far.
-        pub(crate) fn runs(&self) -> Arc<Mutex<Vec<RunSpec>>> {
-            self.runs.clone()
+        /// The environment an agent's tools act on when this host is asked for one.
+        pub(crate) fn with_environment(
+            mut self,
+            environment: Arc<dyn agentic_host::Environment>,
+        ) -> Self {
+            self.environment = Some(environment);
+            self
         }
 
         pub(crate) fn capabilities_model(&self) -> Capabilities {
@@ -968,6 +1029,7 @@ pub(crate) mod testing {
         }
     }
 
+    #[cfg(unix)]
     fn internal(error: impl std::fmt::Display) -> ProviderError {
         ProviderError::new(Status::GUATIAO_ERR_INTERNAL, &error.to_string())
     }
@@ -982,25 +1044,21 @@ pub(crate) mod testing {
     }
 
     impl Transport for DirTransport {
-        fn capabilities(&self) -> Result<Value, ProviderError> {
-            self.capabilities_model().to_value().map_err(internal)
+        fn capabilities(&self) -> Result<Capabilities, ProviderError> {
+            Ok(self.capabilities_model())
         }
 
-        fn run(&self, spec: &Value) -> Result<Value, ProviderError> {
-            let spec = RunSpec::from_value(spec).map_err(internal)?;
+        fn run(&self, spec: &RunSpec) -> Result<Output, ProviderError> {
             let stdout = format!("ran {}", spec.argv.join(" "));
-            self.runs.lock().unwrap().push(spec);
-            Output {
+            self.runs.lock().unwrap().push(spec.clone());
+            Ok(Output {
                 code: Some(0),
                 stdout: Bytes(stdout.into_bytes()),
                 ..Output::default()
-            }
-            .to_value()
-            .map_err(internal)
+            })
         }
 
-        fn read_file(&self, spec: &Value) -> Result<Value, ProviderError> {
-            let spec = ReadSpec::from_value(spec).map_err(internal)?;
+        fn read_file(&self, spec: &ReadSpec) -> Result<FileData, ProviderError> {
             let bytes = std::fs::read(self.path(&spec.path)).map_err(|e| io(&e))?;
             let start = usize::try_from(spec.offset)
                 .unwrap_or(usize::MAX)
@@ -1008,16 +1066,13 @@ pub(crate) mod testing {
             let end = start
                 .saturating_add(usize::try_from(spec.limit).unwrap_or(usize::MAX))
                 .min(bytes.len());
-            FileData {
+            Ok(FileData {
                 data: Bytes(bytes[start..end].to_vec()),
                 size: bytes.len() as u64,
-            }
-            .to_value()
-            .map_err(internal)
+            })
         }
 
-        fn write_file(&self, spec: &Value) -> Result<(), ProviderError> {
-            let spec = WriteSpec::from_value(spec).map_err(internal)?;
+        fn write_file(&self, spec: &WriteSpec) -> Result<(), ProviderError> {
             let path = self.path(&spec.path);
             if spec.create_dirs
                 && let Some(parent) = path.parent()
@@ -1037,7 +1092,11 @@ pub(crate) mod testing {
             }
         }
 
-        fn list_dir(&self, path: &str) -> Result<Value, ProviderError> {
+        fn environment(&self) -> Option<Arc<dyn agentic_host::Environment>> {
+            self.environment.clone()
+        }
+
+        fn list_dir(&self, path: &str) -> Result<DirListing, ProviderError> {
             let mut entries = Vec::new();
             for entry in std::fs::read_dir(self.path(path)).map_err(|e| io(&e))? {
                 let entry = entry.map_err(|e| io(&e))?;
@@ -1049,7 +1108,7 @@ pub(crate) mod testing {
                 });
             }
             entries.sort_by(|a, b| a.name.cmp(&b.name));
-            DirListing { entries }.to_value().map_err(internal)
+            Ok(DirListing { entries })
         }
     }
 
@@ -1181,31 +1240,27 @@ pub(crate) mod testing {
 
     #[cfg(unix)]
     impl Transport for ShellTransport {
-        fn capabilities(&self) -> Result<Value, ProviderError> {
-            Capabilities {
+        fn capabilities(&self) -> Result<Capabilities, ProviderError> {
+            Ok(Capabilities {
                 terminal: true,
                 run: true,
                 files: true,
                 forward: self.forward,
                 os: Some(std::env::consts::OS.to_owned()),
                 ..Capabilities::default()
-            }
-            .to_value()
-            .map_err(internal)
+            })
         }
 
         /// `ai6 runner connect` on this host, as the command would relay it: only that program.
         fn open_terminal(
             &self,
-            spec: &Value,
+            spec: &crate::directorates::q::terminal::Spec,
         ) -> Result<
             guatiao::library::Object<dyn crate::directorates::q::terminal::TerminalRun>,
             ProviderError,
         > {
             use crate::directorates::q::terminal::TerminalRun as _;
             self.check()?;
-            let spec =
-                crate::directorates::q::terminal::Spec::from_value(spec).map_err(internal)?;
             if spec.argv.get(..3)
                 != Some(&["ai6".to_owned(), "runner".to_owned(), "connect".to_owned()])
             {
@@ -1234,15 +1289,10 @@ pub(crate) mod testing {
             .into_object())
         }
 
-        fn run(&self, spec: &Value) -> Result<Value, ProviderError> {
+        fn run(&self, spec: &RunSpec) -> Result<Output, ProviderError> {
             self.check()?;
-            let spec = RunSpec::from_value(spec).map_err(internal)?;
-            let line = crate::directorates::q::transport::kit::command_line(
-                &spec.argv,
-                spec.cwd.as_deref(),
-                spec.env.as_ref(),
-            )
-            .map_err(internal)?;
+            let line = command_line(&spec.argv, spec.cwd.as_deref(), spec.env.as_ref())
+                .map_err(internal)?;
             let mut command = std::process::Command::new("sh");
             // The host's own home, with its `bin` first on the PATH as a login shell has it.
             let path = std::env::var("PATH").unwrap_or_default();
@@ -1253,24 +1303,16 @@ pub(crate) mod testing {
                 .env("HOME", &self.home)
                 .env("PATH", format!("{}/bin:{path}", self.home.display()))
                 .env_remove("SSH_AUTH_SOCK");
-            crate::directorates::q::transport::kit::run_process(
-                &mut command,
-                &crate::directorates::q::transport::kit::ProcessInput {
-                    stdin: spec.stdin.as_ref().map(|stdin| stdin.0.as_slice()),
-                    timeout_ms: spec.timeout_ms,
-                    max_output: spec.max_output,
-                },
-                std::time::Duration::from_millis(
-                    crate::directorates::q::transport::kit::DEFAULT_READER_GRACE_MS,
-                ),
-            )?
-            .to_value()
-            .map_err(internal)
+            crate::directorates::q::host::run_command(
+                command,
+                spec.stdin.as_ref().map(|stdin| stdin.0.as_slice()),
+                spec.timeout_ms,
+                spec.max_output,
+            )
         }
 
-        fn read_file(&self, spec: &Value) -> Result<Value, ProviderError> {
+        fn read_file(&self, spec: &ReadSpec) -> Result<FileData, ProviderError> {
             self.check()?;
-            let spec = ReadSpec::from_value(spec).map_err(internal)?;
             let bytes = std::fs::read(self.path(&spec.path)).map_err(|e| io(&e))?;
             let start = usize::try_from(spec.offset)
                 .unwrap_or(usize::MAX)
@@ -1278,18 +1320,14 @@ pub(crate) mod testing {
             let end = start
                 .saturating_add(usize::try_from(spec.limit).unwrap_or(usize::MAX))
                 .min(bytes.len());
-            FileData {
+            Ok(FileData {
                 data: Bytes(bytes[start..end].to_vec()),
                 size: bytes.len() as u64,
-            }
-            .to_value()
-            .map_err(internal)
+            })
         }
 
-        fn write_file(&self, spec: &Value) -> Result<(), ProviderError> {
+        fn write_file(&self, spec: &WriteSpec) -> Result<(), ProviderError> {
             self.check()?;
-            let spec =
-                crate::directorates::q::transport::WriteSpec::from_value(spec).map_err(internal)?;
             let path = self.path(&spec.path);
             if spec.create_dirs
                 && let Some(parent) = path.parent()
@@ -1299,15 +1337,11 @@ pub(crate) mod testing {
             std::fs::write(path, &spec.data.0).map_err(|e| io(&e))
         }
 
-        fn forward(
-            &self,
-            spec: &Value,
-        ) -> Result<guatiao::library::Object<dyn TransportForward>, ProviderError> {
+        fn forward(&self, spec: &ForwardSpec) -> Result<Forward, ProviderError> {
             self.check()?;
             if !self.forward {
                 return Err(crate::directorates::q::transport::unsupported("forward"));
             }
-            let spec = ForwardSpec::from_value(spec).map_err(internal)?;
             let listener =
                 std::net::TcpListener::bind(("127.0.0.1", spec.remote_port)).map_err(|e| io(&e))?;
             listener.set_nonblocking(true).map_err(|e| io(&e))?;
@@ -1334,38 +1368,33 @@ pub(crate) mod testing {
             });
             self.forwards
                 .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-            Ok(LocalForward {
-                info: ForwardInfo {
+            Ok(Forward::new(
+                ForwardInfo {
                     remote_host: "127.0.0.1".to_owned(),
                     remote_port: port,
                 },
-                open,
-                listening: Mutex::new(Some(listening)),
-            }
-            .into_object())
+                Box::new(LocalForward {
+                    open,
+                    listening: Mutex::new(Some(listening)),
+                }),
+            ))
         }
     }
 
     #[cfg(unix)]
     struct LocalForward {
-        info: ForwardInfo,
         open: Arc<std::sync::atomic::AtomicBool>,
         listening: Mutex<Option<std::thread::JoinHandle<()>>>,
     }
 
     #[cfg(unix)]
-    impl TransportForward for LocalForward {
-        fn info(&self) -> Result<Value, ProviderError> {
-            self.info.to_value().map_err(internal)
-        }
-
+    impl ForwardHandle for LocalForward {
         /// Returns once the port is free again, as a host's forward does.
-        fn close(&self) -> Result<(), ProviderError> {
+        fn close(&self) {
             self.open.store(false, std::sync::atomic::Ordering::Release);
             if let Some(listening) = self.listening.lock().unwrap().take() {
                 let _ = listening.join();
             }
-            Ok(())
         }
     }
 

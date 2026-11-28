@@ -801,13 +801,13 @@ fn a_provider_format_names_the_kind_its_library_declares() {
     use crate::directorates::q::safehouse::SafeHouseProvider;
     use crate::directorates::q::secret_kind::SecretProvider;
     use crate::directorates::q::terminal::Terminal;
-    use crate::directorates::q::transport::Transport;
     use crate::directorates::section_00::agent::AgentHandler;
+    use agentic_host::ExecSource;
 
     for (kind, declared) in [
         ("ai6_agent_handler", <dyn AgentHandler>::NAME),
         ("ai6_safehouse", <dyn SafeHouseProvider>::NAME),
-        ("ai6_transport", <dyn Transport>::NAME),
+        ("host_exec", <dyn ExecSource>::NAME),
         ("ai6_theater_provider", <dyn TheaterProvider>::NAME),
         ("ai6_secret", <dyn SecretProvider>::NAME),
         ("ai6_terminal", <dyn Terminal>::NAME),

@@ -64,7 +64,7 @@ pub struct StationLimits {
     pub audit: AuditLimits,
     /// `[theaters]`: ephemeral Theaters.
     pub theaters: TheaterLimits,
-    /// `[theater_tools]`: the `theater_*` tools of remote-hands Runs.
+    /// `[theater_tools]`: the Theater tools of remote-hands Runs.
     pub theater_tools: TheaterToolLimits,
     /// `[head_of_station]`: what the Station's charge reads and tidies.
     pub head_of_station: HeadOfStationLimits,
@@ -1420,15 +1420,15 @@ impl Default for TheaterLimits {
 #[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
 #[map(deny_unknown_fields)]
 pub struct TheaterToolLimits {
-    /// Bytes of each stream of a command's output `theater_run` returns.
-    #[schema(title = "Output `theater_run` returns", format = "bytes")]
+    /// Bytes of each stream of a command's output the Theater tool `exec` returns.
+    #[schema(title = "Output `exec` returns", format = "bytes")]
     #[map(default = TheaterToolLimits::default().output_bytes)]
     pub output_bytes: Limit,
-    /// Bytes `theater_read` returns.
-    #[schema(title = "What `theater_read` returns", format = "bytes")]
+    /// Bytes `fs_read` returns.
+    #[schema(title = "What `fs_read` returns", format = "bytes")]
     #[map(default = TheaterToolLimits::default().read_bytes)]
     pub read_bytes: Limit,
-    /// Seconds a `theater_run` command may take unless it asks for another.
+    /// Seconds a command of the Theater tool `exec` may take.
     #[schema(title = "A command may take")]
     #[map(default = TheaterToolLimits::default().timeout)]
     pub timeout: Seconds,

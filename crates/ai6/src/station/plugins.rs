@@ -31,15 +31,19 @@ use crate::directorates::m::access::{
     Accounts, Authenticator, Authorizer, Directory, KIND_PREFIX, SignInPolicy,
 };
 use crate::directorates::q::ephemeral::TheaterProvider;
+#[cfg(feature = "host-providers")]
+use crate::directorates::q::host::ssh::SshReach;
+use crate::directorates::q::host::{HostTransport, Reach, Sources, TheaterEnvironment};
 use crate::directorates::q::safehouse::SafeHouseProvider;
 use crate::directorates::q::secret_kind::SecretProvider;
 use crate::directorates::q::terminal::{
     HarnessStdio, Terminal, TerminalOffer, TerminalRefusal, choose_terminal,
 };
-use crate::directorates::q::transport::Transport;
+use crate::directorates::q::transport::TransportClient;
 use crate::directorates::registry::sources::Source;
 use crate::directorates::registry::tracker::Tracker;
 use crate::directorates::section_00::agent::AgentHandler;
+use agentic_host::{ExecSource, FilesSource, TerminalSource};
 
 /// A loaded provider visible to the daemon.
 #[derive(Debug, Clone, Serialize)]
@@ -256,6 +260,14 @@ impl fmt::Display for PluginBuildError {
 
 impl core::error::Error for PluginBuildError {}
 
+/// What builds a test's transport from a Theater's settings.
+#[cfg(test)]
+pub(crate) type StandIn = Arc<
+    dyn Fn(&Value) -> Result<Box<dyn crate::directorates::q::transport::Transport>, String>
+        + Send
+        + Sync,
+>;
+
 /// The process-lifetime host for loaded AgentHandler, Terminal, Transport, SafeHouseProvider,
 /// Source and secret provider libraries, and the built-in secret providers.
 pub struct Plugins {
@@ -265,6 +277,9 @@ pub struct Plugins {
     defaults: BTreeMap<String, Value>,
     /// A shared lock on each verified copy the registry mapped, kept as long as the mapping.
     _held_copies: ManuallyDrop<Vec<File>>,
+    /// Transports a test stands in for a provider with, by the provider ID a Theater names.
+    #[cfg(test)]
+    stand_ins: std::sync::Mutex<BTreeMap<String, StandIn>>,
 }
 
 impl Plugins {
@@ -394,6 +409,8 @@ impl Plugins {
             summary,
             defaults: BTreeMap::new(),
             _held_copies: ManuallyDrop::new(held_copies),
+            #[cfg(test)]
+            stand_ins: std::sync::Mutex::default(),
         }
     }
 
@@ -425,6 +442,8 @@ impl Plugins {
             summary: PluginScanSummary::default(),
             defaults: BTreeMap::new(),
             _held_copies: ManuallyDrop::new(Vec::new()),
+            #[cfg(test)]
+            stand_ins: std::sync::Mutex::default(),
         }
     }
 
@@ -496,9 +515,9 @@ impl Plugins {
         providers(&self.registry, <dyn SafeHouseProvider>::NAME)
     }
 
-    /// Returns the transport providers and their reported availability.
+    /// Returns the transport providers, the ones that run programs, and their reported availability.
     pub fn transports(&self) -> Vec<ProviderInfo> {
-        providers(&self.registry, <dyn Transport>::NAME)
+        providers(&self.registry, <dyn ExecSource>::NAME)
     }
 
     /// Returns the Theater providers (ephemeral Theaters) and their reported availability.
@@ -693,23 +712,75 @@ impl Plugins {
         self.build::<dyn SafeHouseProvider>(provider, config)
     }
 
-    /// Constructs a Transport from its provider ID and optional Guatiao config.
-    pub fn transport(
+    /// Builds the commands, files and terminals provider `provider` offers, each as the kind the provider declares it
+    /// as; a kind it does not declare is left out. Building never contacts the host.
+    ///
+    /// # Errors
+    ///
+    /// The provider is not loaded, is unavailable, or refuses `config`.
+    pub fn transport_sources(
         &self,
         provider: &str,
         config: Option<&Value>,
-    ) -> Result<Box<dyn Transport>, PluginBuildError> {
-        self.build::<dyn Transport>(provider, config)
+    ) -> Result<Sources, PluginBuildError> {
+        fn kind<K: ?Sized + Kind>(
+            plugins: &Plugins,
+            provider: &str,
+            config: Option<&Value>,
+        ) -> Result<Option<Arc<K>>, PluginBuildError>
+        where
+            Box<K>: From<Instance<K>>,
+        {
+            match plugins.build::<K>(provider, config) {
+                Ok(source) => Ok(Some(Arc::from(source))),
+                Err(PluginBuildError::WrongKind { .. }) => Ok(None),
+                Err(error) => Err(error),
+            }
+        }
+        let sources = Sources {
+            provider: provider.to_owned(),
+            exec: kind::<dyn ExecSource>(self, provider, config)?,
+            files: kind::<dyn FilesSource>(self, provider, config)?,
+            terminal: kind::<dyn TerminalSource>(self, provider, config)?,
+        };
+        if sources.exec.is_none() && sources.files.is_none() && sources.terminal.is_none() {
+            return Err(PluginBuildError::WrongKind {
+                provider: provider.to_owned(),
+            });
+        }
+        Ok(sources)
     }
 
-    /// Builds the transport a Theater's access settings name. Building never contacts the host.
+    /// Answers every Theater that names provider `id` with the transport `make` builds from its settings.
+    #[cfg(test)]
+    pub(crate) fn with_stand_in(self, id: &str, make: StandIn) -> Self {
+        self.stand_ins
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id.to_owned(), make);
+        self
+    }
+
+    /// Builds the transport a Theater's access settings name: its programs, files and terminals from the provider, and
+    /// the reverse forward of an ssh login. Building never contacts the host.
     pub fn theater_transport(
         &self,
+        id: &str,
         access: &crate::directorates::m::theaters::TheaterAccess,
     ) -> Result<crate::directorates::q::transport::TransportClient, String> {
         use crate::directorates::m::theaters::TheaterAccess;
-        use crate::directorates::q::transport::TransportClient;
         let (provider, settings) = access.transport().map_err(|error| error.to_string())?;
+        #[cfg(test)]
+        if let Some(make) = self
+            .stand_ins
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&provider)
+            .cloned()
+        {
+            let config = crate::provider_settings::settings_value(&settings)?;
+            return make(&config).map(TransportClient::new);
+        }
         let config = match access {
             TheaterAccess::Local => None,
             _ => Some(self.checked(
@@ -717,9 +788,27 @@ impl Plugins {
                 crate::provider_settings::settings_value(&settings),
             )?),
         };
-        self.transport(&provider, config.as_ref())
-            .map(TransportClient::new)
-            .map_err(|error| error.to_string())
+        let local = matches!(access, TheaterAccess::Local) || provider == "native";
+        let sources = self
+            .transport_sources(&provider, config.as_ref())
+            .map_err(|error| error.to_string())?;
+        let mut environment = TheaterEnvironment::new(id, sources, local);
+        let mut reach: Option<Arc<dyn Reach>> = None;
+        #[cfg(feature = "host-providers")]
+        if provider == "ssh"
+            && let Some(config) = &config
+        {
+            let settings = bohio_provider_ssh::SshSettings::from_value(config)
+                .map_err(|error| format!("provider {provider:?}: {error}"))?;
+            let ssh = SshReach::new(&settings)
+                .map_err(|error| format!("provider {provider:?}: {error}"))?;
+            environment = environment.with_platform_probe(ssh.platform_probe());
+            reach = Some(Arc::new(ssh));
+        }
+        Ok(TransportClient::new(Box::new(HostTransport::new(
+            Arc::new(environment),
+            reach,
+        ))))
     }
 
     /// `settings` as the configuration of `provider`, once the provider's schema has accepted every
@@ -926,6 +1015,32 @@ fn register_builtins(registry: &mut Registry) {
             crate::directorates::q::secret_kind::testing::library,
         )
         .expect("the fake secret provider registers");
+    #[cfg(feature = "host-providers")]
+    register_host_providers(registry);
+}
+
+/// Registers the providers a Theater's way in is made of: this machine, ssh, adb, a container, a QEMU guest and,
+/// on Windows, WSL. A library that offers one of their IDs does not take it.
+#[cfg(feature = "host-providers")]
+fn register_host_providers(registry: &mut Registry) {
+    macro_rules! register {
+        ($($id:literal => $library:path),+ $(,)?) => {
+            $(
+                if let Err(error) = registry.register_local($id, $library) {
+                    eprintln!("ai6: the built-in provider {} did not register: {error}", $id);
+                }
+            )+
+        };
+    }
+    register!(
+        "agentic-host-bohio-native" => agentic_host_bohio::native::library,
+        "agentic-host-bohio-ssh" => agentic_host_bohio::ssh::library,
+        "agentic-host-adb" => agentic_host_adb::library,
+        "agentic-host-container" => agentic_host_container::library,
+        "agentic-host-qemu" => agentic_host_qemu::library,
+    );
+    #[cfg(windows)]
+    register!("agentic-host-wsl" => agentic_host_wsl::library);
 }
 
 /// The filter a scan applies to what a library declares: one of AI6's own kinds.
@@ -937,7 +1052,9 @@ fn declares_ai6_kind(declared: &Declared) -> Result<(), String> {
                 "ai6_agent_handler"
                     | "ai6_terminal"
                     | "ai6_safehouse"
-                    | "ai6_transport"
+                    | "host_exec"
+                    | "host_files"
+                    | "host_terminal"
                     | "ai6_theater_provider"
                     | "ai6_source"
                     | "ai6_tracker"
@@ -1757,8 +1874,8 @@ tty = false
             Err(PluginBuildError::NotFound { provider }) if provider == "worktree"
         ));
         assert!(matches!(
-            plugins.transport("ssh", None),
-            Err(PluginBuildError::NotFound { provider }) if provider == "ssh"
+            plugins.transport_sources("nonesuch", None),
+            Err(PluginBuildError::NotFound { provider }) if provider == "nonesuch"
         ));
         assert!(matches!(
             plugins.source("github", None),

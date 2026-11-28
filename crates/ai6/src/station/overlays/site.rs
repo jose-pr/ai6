@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use guatiao::Bytes;
 
-use crate::directorates::q::transport::kit::{ProcessInput, run_process};
+use crate::directorates::q::host::run_command;
 use crate::directorates::q::transport::{Output, RunSpec, TransportClient, WriteSpec, describe};
 use crate::directorates::section_00::programs;
 use coqui_aos::{Digest, Settings, StdFs, tree_digest, valid_relative_path};
@@ -745,15 +745,9 @@ fn find_here(names: &[&str], path: &str) -> BTreeMap<String, Found> {
         if lower.ends_with(".cmd") || lower.ends_with(".bat") {
             continue;
         }
-        let output = run_process(
-            Command::new(&program).arg("--version"),
-            &ProcessInput {
-                stdin: None,
-                timeout_ms: 30_000,
-                max_output: 64 * 1024,
-            },
-            Duration::from_secs(1),
-        );
+        let mut version = Command::new(&program);
+        version.arg("--version");
+        let output = run_command(version, None, 30_000, 64 * 1024);
         // A stub that cannot run (Windows' store alias for Python) is not the program.
         let Ok(output) = output else { continue };
         if output.code != Some(0) {
@@ -826,16 +820,13 @@ fn run_here(step: &Step<'_>) -> Result<Finished, String> {
         command.current_dir(cwd);
     }
     let started = Instant::now();
-    let output = run_process(
-        &mut command,
-        &ProcessInput {
-            stdin: None,
-            timeout_ms: step.limit.map_or(0, |limit| {
-                millis(limit.saturating_add(Duration::from_secs(30)))
-            }),
-            max_output: step.max_output,
-        },
-        Duration::from_secs(1),
+    let output = run_command(
+        command,
+        None,
+        step.limit.map_or(0, |limit| {
+            millis(limit.saturating_add(Duration::from_secs(30)))
+        }),
+        step.max_output,
     )
     .map_err(|error| describe(&error))?;
     Ok(finished(output, step.limit, started.elapsed()))

@@ -557,7 +557,7 @@ impl AccountPool {
             }
             match account.variable(&self.handler) {
                 None if account.kind == AccountKind::HarnessLogin => {}
-                Some(variable) if super::transport::kit::is_variable_name(&variable) => {}
+                Some(variable) if agentic_host_child::posix::is_name(&variable) => {}
                 Some(variable) => {
                     return Err(at(&format!("{variable:?} is not a variable name")));
                 }
@@ -597,7 +597,7 @@ impl AccountPool {
             if let Some(name) = account
                 .renew_env
                 .keys()
-                .find(|name| !super::transport::kit::is_variable_name(name))
+                .find(|name| !agentic_host_child::posix::is_name(name))
             {
                 return Err(at(&format!("{name:?} is not a variable name")));
             }

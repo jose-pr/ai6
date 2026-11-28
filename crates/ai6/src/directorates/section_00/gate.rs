@@ -7,7 +7,7 @@
 //! `AI6_CABLE_MCP_TOKEN` in the harness environment), so a gate works wherever the harness
 //! runs. Claude Code and the Antigravity CLI run `ai6 green-ink gate` as a `PreToolUse` hook; the
 //! Codex handler calls [`gate`] for each command approval the app-server asks for; the Station's
-//! `theater_run` tool applies [`decide`] itself. Best effort only: a command that hides its
+//! `exec` Theater tool applies [`decide`] itself. Best effort only: a command that hides its
 //! arguments is not seen, so the guarantee is the credential, which Q leases only against an
 //! approval.
 //!

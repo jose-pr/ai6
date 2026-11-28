@@ -943,7 +943,7 @@ fn in_a_container_a_helper_reaches_its_commands_and_code_with_no_python_waits() 
             ),
     );
     let loaded = crate::station::plugins::Plugins::scan(&[PathBuf::from(plugins)]);
-    let client = Arc::new(loaded.theater_transport(&access).unwrap());
+    let client = Arc::new(loaded.theater_transport("scratch", &access).unwrap());
 
     let case = Case::new();
     let source = tempfile::tempdir().unwrap();
