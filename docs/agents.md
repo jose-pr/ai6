@@ -1326,6 +1326,16 @@ route, and both together are refused, as are two routes with the same handler, m
 those names tell routes apart. With `extends`, what a record sets replaces the other form of what it
 extends.
 
+To spread an Agent over several models of one handler, list them in `models` instead:
+`handler = "claude"` with `models = ["opus", "sonnet"]` is one route per model, with the Agent's
+`effort`, `handler_settings` and `pool`. A Run takes the model whose account has the most quota
+left, as `balance` says, and a quota window that names models counts only for those. One model is
+the plain `model`; `models` needs a `handler` and is refused beside routes.
+
+Agents of equal `priority` share Missions the same way: the one whose next Run's account has the
+most quota left is placed first, and Agents with the same quota take turns, the one used longest
+ago first. `[placement] spread = false` in the `station` record leaves them in codename order.
+
 Identity stays the Agent's: its codename, roles, clearance, tags and Cables do not change with the
 route. Routes of one Agent are meant to be one model. AI6 does not check that, as it does not check
 a model at all; an Agent that needs another model's behaviour is another Agent.

@@ -171,6 +171,8 @@ mod tests {
             priority: 0,
             roles: Vec::new(),
             tags: Vec::new(),
+            used_permille: None,
+            last_used_ms: None,
         }];
         policy
     }

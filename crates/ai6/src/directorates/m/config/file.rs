@@ -1046,4 +1046,66 @@ env = \"DAVE_KEY\"
             "another Station is not affected"
         );
     }
+
+    #[test]
+    fn a_stations_ops_base_roots_relative_operation_paths_for_that_station_only() {
+        let root = tempfile::tempdir().unwrap();
+        let elsewhere = root.path().join("absolute");
+        write(
+            root.path(),
+            "operations.toml",
+            &format!(
+                "[operation.G]
+path = \"ops/g\"
+workspace = {{ source = \"src/g\" }}
+                 [operation.H]
+path = {:?}
+",
+                elsewhere.to_string_lossy()
+            ),
+        );
+        let base = root.path().join("outstation");
+        write(
+            &root.path().join("stations").join("win"),
+            "station.toml",
+            &format!(
+                "[ops]
+base = {:?}
+",
+                base.to_string_lossy()
+            ),
+        );
+        let provider = FileProvider::new(root.path());
+        let paths = |station: &str| {
+            let roster = provider.load(station).unwrap().roster;
+            let g = roster.operation("G").unwrap().clone();
+            (
+                g.path.unwrap(),
+                g.workspace.source.unwrap(),
+                roster.operation("H").unwrap().path.clone().unwrap(),
+            )
+        };
+        let (path, source, absolute) = paths("win");
+        assert_eq!(path, base.join("ops/g"));
+        assert_eq!(source, base.join("src/g"));
+        assert_eq!(absolute, elsewhere, "an absolute path is kept as written");
+        let (path, source, _) = paths("other");
+        assert_eq!(path, std::path::Path::new("ops/g"));
+        assert_eq!(source, std::path::Path::new("src/g"));
+
+        write(
+            &root.path().join("stations").join("win"),
+            "station.toml",
+            "[ops]
+base = \" \"
+",
+        );
+        assert!(
+            provider
+                .load("win")
+                .unwrap_err()
+                .to_string()
+                .contains("ops.base")
+        );
+    }
 }

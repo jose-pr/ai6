@@ -382,6 +382,8 @@ mod tests {
             priority,
             roles: roles.iter().map(|role| (*role).to_owned()).collect(),
             tags: Vec::new(),
+            used_permille: None,
+            last_used_ms: None,
         }
     }
 

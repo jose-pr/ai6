@@ -777,6 +777,14 @@ pub struct StationRuntime {
     #[schema(title = "Refused calls")]
     #[map(default)]
     pub denials: limits::DenialLimits,
+    /// `[placement]`: how Agents of equal priority share Missions.
+    #[schema(title = "Sharing Missions between Agents")]
+    #[map(default)]
+    pub placement: limits::PlacementLimits,
+    /// `[ops]`: where this Station keeps Operations.
+    #[schema(title = "Where this Station keeps Operations")]
+    #[map(default)]
+    pub ops: StationOps,
     /// Bytes of a terminal line the watchdog holds before it counts as a line. Default: 4096.
     #[schema(title = "Longest partial terminal line", format = "bytes")]
     pub partial_line_bytes: Option<Limit>,
@@ -785,6 +793,21 @@ pub struct StationRuntime {
     #[schema(title = "Provider configurations")]
     #[map(with = guatiao_serde::adapt::object, default)]
     pub providers: BTreeMap<String, serde_json::Value>,
+}
+
+/// `[ops]` of the `station` record: where one Station keeps the Operations it carries.
+#[non_exhaustive]
+#[derive(
+    Debug, Clone, Default, PartialEq, guatiao::ToValue, guatiao::FromValue, guatiao::Schema,
+)]
+#[map(deny_unknown_fields)]
+pub struct StationOps {
+    /// The directory this Station reads an Operation's relative `path`, `config` and
+    /// `workspace.source` from, so one Operation record serves Stations whose file systems differ
+    /// (a Windows outstation, a Linux server). An absolute path is kept as written. Default: none,
+    /// and a relative path is the Station's working directory's.
+    #[schema(title = "Operations directory")]
+    pub base: Option<String>,
 }
 
 impl StationRuntime {
@@ -831,6 +854,14 @@ impl StationRuntime {
         {
             return Err("station.labels: keys and values must be non-empty".to_owned());
         }
+        if self
+            .ops
+            .base
+            .as_deref()
+            .is_some_and(|base| base.trim().is_empty())
+        {
+            return Err("station.ops.base: a directory, or leave it out".to_owned());
+        }
         self.limits().validate()
     }
 
@@ -863,6 +894,7 @@ impl StationRuntime {
             probes: self.probes.clone(),
             attach: self.attach.clone(),
             denials: self.denials.clone(),
+            placement: self.placement.clone(),
             providers: self.providers.clone(),
         }
     }
@@ -2318,7 +2350,7 @@ pub(crate) fn assemble(
         .into_iter()
         .next()
         .map(|(_, definition)| definition);
-    let roster = roster_from_definitions(
+    let mut roster = roster_from_definitions(
         RosterDefinitions {
             operations: family(ConfigRecord::Operation),
             agents: family(ConfigRecord::Agent),
@@ -2417,6 +2449,9 @@ pub(crate) fn assemble(
         }
         None => StationRuntime::default(),
     };
+    if let Some(base) = station.ops.base.as_deref() {
+        roster.rebase_operations(Path::new(base));
+    }
     let tls = family(ConfigRecord::Tls)
         .into_iter()
         .next()

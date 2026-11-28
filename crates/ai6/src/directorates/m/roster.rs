@@ -1721,6 +1721,29 @@ impl Roster {
         Ok(agents.into_values().collect())
     }
 
+    /// Reads every Operation's relative `path`, `config` and `workspace.source` from `base`
+    /// instead of the working directory, as one Station's `[ops] base` says. A path with a root
+    /// or a drive is kept as written.
+    pub fn rebase_operations(&mut self, base: &Path) {
+        let rebase = |path: &mut PathBuf| {
+            if !path.is_absolute() && !path.has_root() {
+                *path = base.join(&*path);
+            }
+        };
+        for operation in self.operations.values_mut() {
+            for path in [
+                operation.path.as_mut(),
+                operation.config.as_mut(),
+                operation.workspace.source.as_mut(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                rebase(path);
+            }
+        }
+    }
+
     /// Lists registered Operations in stable codename order.
     pub fn operations(&self) -> impl Iterator<Item = &Operation> {
         self.operations.values()
@@ -2683,6 +2706,12 @@ pub(crate) struct AgentDefinition {
     /// The model it asks for; the harness's default when empty.
     #[schema(title = "Model", section = "harness", format = "used:model")]
     model: Option<String>,
+    /// Several models it may run on, by the one handler: each Run takes the model whose account
+    /// has the most quota left (see `balance`). One model is the same as `model`. Give it or
+    /// `route`, not both; it needs a `handler`.
+    #[schema(title = "Models", section = "harness", format = "used:model", advanced)]
+    #[map(default)]
+    models: Vec<String>,
     /// How hard the model thinks, in the harness's own words, such as high.
     #[schema(
         title = "Reasoning effort",
@@ -3129,7 +3158,7 @@ fn resolve_agent(
             "Agent {id:?} gives both `handler` and routes: give one or the other"
         )));
     }
-    let agent = Agent {
+    let mut agent = Agent {
         id,
         description: if definition.description.is_empty() {
             base.as_ref()
@@ -3237,11 +3266,56 @@ fn resolve_agent(
             .or_else(|| base.as_ref().map(|agent| agent.wakes_per_hour))
             .unwrap_or(DEFAULT_WAKES_PER_HOUR),
     };
+    expand_models(&mut agent, &definition.models, !definition.route.is_empty())?;
     validate_clearance(&agent.clearance)?;
     validate_retire_on(&agent)?;
     validate_routes(&agent)?;
     seen.remove(&agent.id);
     Ok(agent)
+}
+
+/// Turns an Agent's `models` into what the Station already balances: one model is its `model`;
+/// several are one route each through its handler, so a Run takes the model whose account has the
+/// most quota left, as `balance` says. What a route leaves out comes from the Agent.
+fn expand_models(
+    agent: &mut Agent,
+    models: &[String],
+    has_routes: bool,
+) -> Result<(), RosterError> {
+    if models.is_empty() {
+        return Ok(());
+    }
+    if has_routes {
+        return Err(error(format!(
+            "Agent {:?} gives both `models` and routes: give one or the other",
+            agent.id
+        )));
+    }
+    if models.iter().any(|model| model.trim().is_empty()) {
+        return Err(error(format!(
+            "Agent {:?}: `models` has an empty name",
+            agent.id
+        )));
+    }
+    let Some(handler) = agent.handler.take() else {
+        return Err(error(format!(
+            "Agent {:?} gives `models` with no `handler` to run them",
+            agent.id
+        )));
+    };
+    if let [only] = models {
+        agent.handler = Some(handler);
+        agent.model = Some(only.clone());
+        return Ok(());
+    }
+    agent.routes = models
+        .iter()
+        .map(|model| AgentRoute {
+            model: Some(model.clone()),
+            ..AgentRoute::new(handler.clone())
+        })
+        .collect();
+    Ok(())
 }
 
 /// Refuses an Agent with both a `handler` and routes, a route with no handler, or a route's `env`
@@ -3565,6 +3639,81 @@ effort = "low"
         let moved = roster.agent(None, "moved").unwrap();
         assert_eq!(moved.handler, None, "its routes replace the handler");
         assert_eq!(moved.route_list()[0].handler, "codex");
+    }
+
+    #[test]
+    fn an_agents_models_are_one_route_each_through_its_handler() {
+        let agent = routed_roster(
+            "[agent.x]
+handler = \"claude\"
+effort = \"high\"
+pool = \"team\"
+             models = [\"opus\", \"sonnet\"]
+",
+        )
+        .unwrap()
+        .agent(None, "x")
+        .unwrap();
+        assert!(agent.is_routed());
+        assert_eq!(agent.handler, None, "the routes carry the handler");
+        let routes = agent.route_list();
+        let models: Vec<_> = routes.iter().map(|route| route.model.as_deref()).collect();
+        assert_eq!(models, [Some("opus"), Some("sonnet")]);
+        for route in &routes {
+            assert_eq!(route.handler, "claude");
+            assert_eq!(route.effort.as_deref(), Some("high"));
+            assert_eq!(route.pool.as_deref(), Some("team"));
+        }
+
+        let one = routed_roster(
+            "[agent.x]
+handler = \"claude\"
+models = [\"opus\"]
+",
+        )
+        .unwrap()
+        .agent(None, "x")
+        .unwrap();
+        assert!(!one.is_routed(), "one model is the plain `model`");
+        assert_eq!(one.handler.as_deref(), Some("claude"));
+        assert_eq!(one.model.as_deref(), Some("opus"));
+    }
+
+    #[test]
+    fn models_need_a_handler_and_do_not_mix_with_routes_or_repeat() {
+        for (text, wanted) in [
+            (
+                "[agent.x]
+models = [\"a\", \"b\"]
+",
+                "no `handler`",
+            ),
+            (
+                "[agent.x]
+handler = \"h\"
+models = [\"a\", \"\"]
+",
+                "empty name",
+            ),
+            (
+                "[agent.x]
+handler = \"h\"
+models = [\"a\", \"a\"]
+",
+                "twice",
+            ),
+            (
+                "[agent.x]
+models = [\"a\"]
+[[agent.x.route]]
+handler = \"h\"
+",
+                "both `models` and routes",
+            ),
+        ] {
+            let reason = routed_roster(text).unwrap_err().to_string();
+            assert!(reason.contains(wanted), "{text}: {reason}");
+        }
     }
 
     #[test]

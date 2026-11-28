@@ -38,6 +38,12 @@ Theater. `stations` optionally lists the Stations allowed to run the Operation's
 empty or absent allows every Station. A Mission can narrow that list but never widen it.
 See [Placement](stations.md#placement) for the full set of checks.
 
+One Operation record serves Stations whose file systems differ when its `path` is relative and
+each Station says where it keeps Operations: `[ops] base = "D:/ai6/ops"` in that Station's own
+`station` record. The Station reads the Operation's relative `path`, `config` and
+`workspace.source` from there (`path = "guatiao"` is `D:/ai6/ops/guatiao`); an absolute path is
+kept as written, and a Station with no `base` reads a relative path from its working directory.
+
 ## Workspace
 
 `workspace` says where a Mission's Agent works. A **safe-house provider** makes the

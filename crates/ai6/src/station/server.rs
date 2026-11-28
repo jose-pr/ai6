@@ -3732,6 +3732,9 @@ fn placement_of(
     unavailable.extend(agents::retired_agents(state, operation_id));
     let posted = &mut policy.agents;
     posted.retain(|agent| !unavailable.contains(&agent.id));
+    if state.station.limits().placement.spread {
+        routes::spread_facts(state, operation_id, posted);
+    }
     let records = state
         .intake
         .stations(Duration::MAX)

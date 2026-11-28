@@ -76,6 +76,8 @@ pub struct StationLimits {
     pub attach: AttachLimits,
     /// `[denials]`: the calls a harness refused.
     pub denials: DenialLimits,
+    /// `[placement]`: how Agents of equal priority share Missions.
+    pub placement: PlacementLimits,
     /// `[providers.<id>]`: the Guatiao configuration a Station hands provider `<id>` when it
     /// builds it with none of its own (handlers, terminals and safe houses).
     pub providers: BTreeMap<String, serde_json::Value>,
@@ -1551,6 +1553,25 @@ impl Default for DenialLimits {
                 .map(str::to_owned)
                 .to_vec(),
         }
+    }
+}
+
+/// `[placement]`.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(deny_unknown_fields)]
+pub struct PlacementLimits {
+    /// Whether Agents of equal priority share Missions: the one whose accounts have the most
+    /// quota left goes first, and Agents with the same quota take turns, the one used longest ago
+    /// first. Off, equal Agents keep the order of their codenames, as priority alone leaves them.
+    #[schema(title = "Spread Missions over equal Agents")]
+    #[map(default = PlacementLimits::default().spread)]
+    pub spread: bool,
+}
+
+impl Default for PlacementLimits {
+    fn default() -> Self {
+        Self { spread: true }
     }
 }
 

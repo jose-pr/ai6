@@ -399,6 +399,21 @@ impl AccountState {
             .unwrap_or(unknown)
     }
 
+    /// The use of its most used window that counts for `model` at `now`: a window that names
+    /// other models only does not. With no model named, every window counts, as in
+    /// [`AccountState::highest_use`].
+    pub fn highest_use_for(&self, model: Option<&str>, now: f64, unknown: u16) -> u16 {
+        self.windows
+            .iter()
+            .filter(|window| {
+                window.models.is_empty()
+                    || model.is_none_or(|model| window.models.iter().any(|named| named == model))
+            })
+            .map(|window| window.use_at(now, unknown))
+            .max()
+            .unwrap_or(unknown)
+    }
+
     /// Tokens used on the UTC day containing `now`.
     pub fn tokens_on_day(&self, now: i64) -> u64 {
         self.daily_tokens

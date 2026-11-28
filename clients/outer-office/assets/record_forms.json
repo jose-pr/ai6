@@ -2014,6 +2014,18 @@
           "description": "The model it asks for; the harness's default when empty.",
           "x-section": "harness"
         },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "format": "used:model",
+          "title": "Models",
+          "description": "Several models it may run on, by the one handler: each Run takes the model whose account has the most quota left (see `balance`). One model is the same as `model`. Give it or `route`, not both; it needs a `handler`.",
+          "x-section": "harness",
+          "x-advanced": true,
+          "default": []
+        },
         "effort": {
           "type": [
             "string",
@@ -11912,6 +11924,40 @@
               "Write"
             ]
           }
+        },
+        "placement": {
+          "type": "object",
+          "properties": {
+            "spread": {
+              "type": "boolean",
+              "title": "Spread Missions over equal Agents",
+              "description": "Whether Agents of equal priority share Missions: the one whose accounts have the most quota left goes first, and Agents with the same quota take turns, the one used longest ago first. Off, equal Agents keep the order of their codenames, as priority alone leaves them.",
+              "default": true
+            }
+          },
+          "additionalProperties": false,
+          "title": "Sharing Missions between Agents",
+          "description": "`[placement]`: how Agents of equal priority share Missions.",
+          "default": {
+            "spread": true
+          }
+        },
+        "ops": {
+          "type": "object",
+          "properties": {
+            "base": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "title": "Operations directory",
+              "description": "The directory this Station reads an Operation's relative `path`, `config` and `workspace.source` from, so one Operation record serves Stations whose file systems differ (a Windows outstation, a Linux server). An absolute path is kept as written. Default: none, and a relative path is the Station's working directory's."
+            }
+          },
+          "additionalProperties": false,
+          "title": "Where this Station keeps Operations",
+          "description": "`[ops]`: where this Station keeps Operations.",
+          "default": {}
         },
         "partial_line_bytes": {
           "anyOf": [

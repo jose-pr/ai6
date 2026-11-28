@@ -180,6 +180,7 @@ fn full_example(record: ConfigRecord) -> Value {
             "extends": "base",
             "handler": "claude",
             "model": "opus",
+            "models": ["opus", "sonnet"],
             "effort": "high",
             "handler_settings": {"command": "agent", "args": ["--acp"], "request_timeout_ms": 5},
             "route": [{

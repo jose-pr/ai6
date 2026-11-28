@@ -1952,6 +1952,86 @@ secret = "env-alpha"
         );
     }
 
+    /// Agent `models` are routes of one handler, so the one whose model's quota window has room
+    /// takes the Run, not the one listed first.
+    #[tokio::test]
+    async fn a_models_set_goes_to_the_model_whose_own_quota_window_has_room() {
+        let root = tempfile::tempdir().unwrap();
+        let agents = "[agent.007]
+handler = \"mock-pooled\"
+pool = \"one\"
+                      models = [\"name-one\", \"name-two\"]
+";
+        let (state, _now) = routed_state(root.path(), "", agents, ROUTE_POOLS);
+        state
+            .intake
+            .report_quota(
+                &AccountRef::new("one", "a"),
+                &[
+                    QuotaWindow::new("weekly_one", START as f64)
+                        .used_permille(900)
+                        .models(vec!["name-one".to_owned()]),
+                    QuotaWindow::new("five_hour", START as f64).used_permille(100),
+                ],
+            )
+            .unwrap();
+        run(&state, "models-1").await;
+        let launch = launch_of(&state, "models-1");
+        assert_eq!(
+            launch.model.as_deref(),
+            Some("name-two"),
+            "name-one's own window is nearly spent"
+        );
+    }
+
+    const SPREAD_AGENTS: &str = "[agent.alpha]
+handler = \"mock-pooled\"
+pool = \"one\"
+                                 [agent.beta]
+handler = \"mock-pooled\"
+pool = \"two\"
+";
+
+    fn best_agent(state: &DaemonState) -> String {
+        publish_station_check_in(state);
+        let (placed, _) = super::super::placement_of(
+            state,
+            "G",
+            &crate::directorates::m::placement::PlacementRequest::default(),
+            &[],
+        )
+        .unwrap();
+        placed.choices[0].agent.clone()
+    }
+
+    /// Agents of equal priority take Missions in turn of quota: the one whose account has more
+    /// left first, and with `[placement] spread` off, by codename as before.
+    #[test]
+    fn equal_agents_are_placed_by_the_quota_left_and_spread_off_keeps_the_codename_order() {
+        let root = tempfile::tempdir().unwrap();
+        let (spreading, _now) = routed_state(root.path(), "", SPREAD_AGENTS, ROUTE_POOLS);
+        report_use(&spreading, "one", "a", 800);
+        report_use(&spreading, "two", "b", 100);
+        assert_eq!(
+            best_agent(&spreading),
+            "beta",
+            "beta's account has more left"
+        );
+        report_use(&spreading, "two", "b", 900);
+        assert_eq!(best_agent(&spreading), "alpha");
+        report_use(&spreading, "two", "b", 100);
+
+        let mut limits = spreading.station.limits().clone();
+        limits.placement.spread = false;
+        let mut off = spreading;
+        off.station = off.station.clone().with_limits(limits);
+        assert_eq!(
+            best_agent(&off),
+            "alpha",
+            "codename order when not spreading"
+        );
+    }
+
     #[tokio::test]
     async fn headroom_sends_work_to_the_route_whose_best_account_has_most_left() {
         let root = tempfile::tempdir().unwrap();

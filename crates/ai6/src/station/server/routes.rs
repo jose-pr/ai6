@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 use super::DaemonState;
 use super::accounts;
 use crate::bounds::Limit;
+use crate::directorates::m::placement::AgentFacts;
 use crate::directorates::m::roster::{Agent, AgentRoute, RouteRef};
 use crate::directorates::q::{Account, AccountKind, AccountPool, RouteStanding, choose_route};
 use crate::directorates::registry::accounts::AccountState;
@@ -232,7 +233,7 @@ fn standing_of(
         used_permille: best
             .as_ref()
             .filter(|row| !row.windows.is_empty())
-            .map(|row| row.highest_use(now, unknown_use)),
+            .map(|row| row.highest_use_for(route.model.as_deref(), now, unknown_use)),
         active: best.as_ref().map_or(0, |row| row.live_claims(now).count()),
         last_used: best.as_ref().and_then(|row| row.last_used),
         priority: route.priority,
@@ -282,6 +283,32 @@ fn pick(state: &DaemonState, agent: &Agent, survey: &Survey) -> Option<OnRoute> 
     let unknown_use = state.station.limits().accounts.unknown_use_permille;
     let chosen = choose_route(agent.balance.strategy(), &standings, unknown_use)?;
     Some(survey.open[chosen].0.clone())
+}
+
+/// Fills in what placement compares among Agents of equal priority: how much quota the account
+/// of each Agent's next Run has used (the one its `balance` would pick) and when that account last
+/// took a Run. An Agent no route of which has room is left as it is, and so is judged as before.
+pub(super) fn spread_facts(state: &DaemonState, operation: &str, agents: &mut [AgentFacts]) {
+    let unknown_use = state.station.limits().accounts.unknown_use_permille;
+    let place = Place {
+        refuses: &|_| None,
+        clearance: None,
+        review: false,
+    };
+    for facts in agents {
+        let Ok(agent) = state.roster.agent(Some(operation), &facts.id) else {
+            continue;
+        };
+        let found = survey(state, Some(operation), &agent, &place);
+        let standings: Vec<RouteStanding> =
+            found.open.iter().map(|(_, standing)| *standing).collect();
+        let Some(chosen) = choose_route(agent.balance.strategy(), &standings, unknown_use) else {
+            continue;
+        };
+        let standing = standings[chosen];
+        facts.used_permille = Some(standing.used_permille.unwrap_or(unknown_use));
+        facts.last_used_ms = standing.last_used.map(|at| (at * 1000.0) as u64);
+    }
 }
 
 /// Reads the usage of every account the routes of `agent` draw on, before a route is chosen: the

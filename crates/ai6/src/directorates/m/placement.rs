@@ -119,6 +119,14 @@ pub struct AgentFacts {
     /// Tags the Agent carries.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Thousandths of quota used on the account its next Run would draw from; none when the
+    /// Station reported none, or does not spread Missions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_permille: Option<u16>,
+    /// When that account last took a Run, as Unix milliseconds; none when it never has, or the
+    /// Station does not spread Missions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_used_ms: Option<u64>,
 }
 
 impl From<&Agent> for AgentFacts {
@@ -139,6 +147,8 @@ impl From<&Agent> for AgentFacts {
             priority: agent.priority,
             roles: agent.roles.clone(),
             tags: agent.tags.clone(),
+            used_permille: None,
+            last_used_ms: None,
         }
     }
 }
@@ -734,7 +744,15 @@ fn candidate_agents<'a>(
             None => candidates.push(agent),
         }
     }
-    candidates.sort_by(|a, b| b.priority.cmp(&a.priority).then_with(|| a.id.cmp(&b.id)));
+    // Among equal priority: the most quota left, then the one that waited longest. Facts the
+    // Station left out compare equal, which leaves the order of codenames.
+    candidates.sort_by(|a, b| {
+        b.priority
+            .cmp(&a.priority)
+            .then_with(|| a.used_permille.cmp(&b.used_permille))
+            .then_with(|| a.last_used_ms.cmp(&b.last_used_ms))
+            .then_with(|| a.id.cmp(&b.id))
+    });
     candidates
 }
 
@@ -1130,6 +1148,8 @@ mod tests {
             priority,
             roles: vec!["case-officer".to_owned()],
             tags: Vec::new(),
+            used_permille: None,
+            last_used_ms: None,
         }
     }
 
@@ -2099,5 +2119,42 @@ mod tests {
             ["it is at capacity (2 of 2 Missions)"],
             "Runs it reported running fill it even without leases"
         );
+    }
+
+    #[test]
+    fn agents_of_equal_priority_go_by_quota_left_then_the_one_that_waited_longest() {
+        let mut policy = OperationPolicy::new("G");
+        let spread = |id: &str, used: Option<u16>, last: Option<u64>| AgentFacts {
+            used_permille: used,
+            last_used_ms: last,
+            ..agent(id, "claude", 5)
+        };
+        policy.agents = vec![
+            spread("a", Some(800), Some(1)),
+            spread("b", Some(100), Some(9)),
+            spread("c", Some(100), Some(3)),
+            AgentFacts {
+                priority: 6,
+                ..spread("d", Some(999), Some(1))
+            },
+        ];
+        let order = |policy: &OperationPolicy| -> Vec<String> {
+            place(policy, &PlacementRequest::default(), &[station("a", 0)])
+                .choices
+                .into_iter()
+                .map(|choice| choice.agent)
+                .collect()
+        };
+        assert_eq!(
+            order(&policy),
+            ["d", "c", "b", "a"],
+            "priority first, then the least used, then the longest wait"
+        );
+        // A Station that does not spread leaves the facts out: codename order, as before.
+        for facts in &mut policy.agents {
+            facts.used_permille = None;
+            facts.last_used_ms = None;
+        }
+        assert_eq!(order(&policy), ["d", "a", "b", "c"]);
     }
 }
