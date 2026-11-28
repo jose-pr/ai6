@@ -161,10 +161,11 @@ in the first two rows (`--tools`), so anything else is not there to call.
 `PowerShell` is allowed but only there when Claude Code has it on: set
 `CLAUDE_CODE_USE_POWERSHELL_TOOL=1` in the Agent's `env`. [Green ink](missions.md#green-ink) stays
 the check on commands: its hook decides each `Bash` and `PowerShell` call of a gated Run, under
-the same list. In remote-hands mode Claude's own shell and file tools are neither offered nor
-allowed, whatever the settings say, so that nothing lands on the Station; at `desk` it is also
-denied `theater_run`, a command, and `theater_write`, which takes any path on the Theater, so it
-reads the Theater with `theater_read` and `theater_list`. Answer-only Runs and
+the same list. In remote-hands mode Claude's own file tools are neither offered nor
+allowed, whatever the settings say, so that nothing lands on the Station, and its shell is the take-over's: a
+hook of a plugin the Station writes runs each command on the Theater (without the plugin the shell is off too). At
+`desk` it is also denied `exec`, a command, and the Theater's writing tools (`fs_write`, `edit`, `apply_patch`),
+which take any path on the Theater, so it reads the Theater with `fs_read` and `fs_list`. Answer-only Runs and
 [Moneypenny](assistant.md) have lists of their own, which this does not change.
 
 **What this does not give.** `Bash` runs as the Theater's OS user. On a local Theater that is the
@@ -591,7 +592,7 @@ as `desk`.
 
 | Handler | `desk` | `field` and `00` |
 | --- | --- | --- |
-| `claude` | Reading and searching, editing inside the working directory and AI6's MCP servers; no `Bash` or `PowerShell` ([the list](#what-a-claude-code-mission-may-call)). On a remote Theater, `theater_read` and `theater_list`, and no `theater_run` or `theater_write` | The whole list, with green ink on each command |
+| `claude` | Reading and searching, editing inside the working directory and AI6's MCP servers; no `Bash` or `PowerShell` ([the list](#what-a-claude-code-mission-may-call)). On a remote Theater, `fs_read` and `fs_list`, and no `exec`, `fs_write`, `edit` or `apply_patch` | The whole list, with green ink on each command |
 | `codex` | File changes inside the working directory and AI6's MCP servers, and no command. Codex reads through commands, so such a Run can read no file: it has its prompt and its project's `AGENTS.md`. It starts only after the [tool check](#codex-tool-check) finds no command tool. On a remote Theater, as `claude` | Codex's own tools, with green ink on each command and file changes inside the working directory |
 | `acp` | Refused, at start and resume, because AI6 does not choose an external agent's tools; `unconfined_desk = true` in its `handler_settings` starts it with whatever tools the agent has, [reported as a weakening](acp.md#permissions-and-restricted-modes) | The agent's own tools, with green ink on each command |
 
@@ -685,7 +686,7 @@ input to a running command is declined. So is a request read from a line the ter
 rebuilt (one ConPTY broke, or with a control other than colour inside it) and one whose
 command no `item/started` announced earlier under the same item id: its command may not be
 what Codex asked; each is logged and recorded as a `declined` event. In remote-hands mode the Station checks every
-`theater_run` command itself. The hook is the `ai6` program hosting the handler unless the
+command of the Theater's tools, and of Codex's exec-server, itself. The hook is the `ai6` program hosting the handler unless the
 Agent's roster environment names another in `AI6_GREEN_INK_GATE` (reported as a weakening; a
 start or resume request cannot set it), and it is given the Run's Cable URL in its own
 arguments. The Station sets `AI6_GREEN_INK_TIMEOUT` and `AI6_GREEN_INK_NESTING` in the

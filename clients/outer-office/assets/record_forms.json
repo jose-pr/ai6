@@ -6357,7 +6357,7 @@
               "properties": {
                 "provider": {
                   "type": "string",
-                  "format": "provider:ai6_transport",
+                  "format": "provider:host_exec",
                   "title": "Transport",
                   "description": "The transport that reaches the Theater, from those the Stations report."
                 },
@@ -11392,8 +11392,8 @@
                 }
               ],
               "format": "bytes",
-              "title": "Output `theater_run` returns",
-              "description": "Bytes of each stream of a command's output `theater_run` returns.",
+              "title": "Output `exec` returns",
+              "description": "Bytes of each stream of a command's output the Theater tool `exec` returns.",
               "default": 262144
             },
             "read_bytes": {
@@ -11413,8 +11413,8 @@
                 }
               ],
               "format": "bytes",
-              "title": "What `theater_read` returns",
-              "description": "Bytes `theater_read` returns.",
+              "title": "What `fs_read` returns",
+              "description": "Bytes `fs_read` returns.",
               "default": 262144
             },
             "timeout": {
@@ -11422,7 +11422,7 @@
               "minimum": 0,
               "format": "seconds",
               "title": "A command may take",
-              "description": "Seconds a `theater_run` command may take unless it asks for another.",
+              "description": "Seconds a command of the Theater tool `exec` may take.",
               "default": 120.0
             },
             "max_timeout": {
@@ -11458,7 +11458,7 @@
           },
           "additionalProperties": false,
           "title": "Remote-hands tools",
-          "description": "`[theater_tools]`: the `theater_*` tools of remote-hands Runs.",
+          "description": "`[theater_tools]`: the Theater tools of remote-hands Runs.",
           "default": {
             "output_bytes": 262144,
             "read_bytes": 262144,

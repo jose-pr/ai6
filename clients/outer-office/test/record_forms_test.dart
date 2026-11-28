@@ -144,7 +144,7 @@ const _reported = <String, Object?>{
     {
       'id': 'ssh',
       'name': 'SSH',
-      'kinds': ['ai6_transport'],
+      'kinds': ['host_exec'],
       'hosts': ['station-a'],
       'schema': {
         'type': 'object',
@@ -160,7 +160,7 @@ const _reported = <String, Object?>{
     {
       'id': 'qemu',
       'name': 'QEMU',
-      'kinds': ['ai6_transport'],
+      'kinds': ['host_exec'],
       'hosts': ['station-a'],
       'schema': {
         'type': 'object',

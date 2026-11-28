@@ -638,7 +638,7 @@ Two things hold a step an Agent takes without green ink.
 The **harness gate** turns a run into a request. Before Claude Code runs a shell
 command (a `PreToolUse` hook running `ai6 green-ink gate`), whenever Codex asks to run one
 (a gated Codex thread asks before every command it does not consider a safe read), and before
-the Station's own `theater_run` runs a command on a remote-hands Theater, AI6 names the
+the Station's own `exec` tool, or Codex's exec-server, runs a command on a remote-hands Theater, AI6 names the
 governed steps in it and asks the repository the command acts on what its refs and push
 settings mean:
 

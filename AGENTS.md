@@ -11,10 +11,9 @@ One Cargo workspace (`Cargo.toml`, one `Cargo.lock`).
 | --- | --- |
 | `crates/ai6/` | The Station daemon, the field runner and AI6 contracts: `ai6::directorates::{m,registry,q,section_00,medical}` decide, `ai6::station` runs; `ai6` command (`ai6 serve`, `ai6 runner`) |
 | `crates/universal-exports/` | Universal Exports: the authenticated public API gateway, Moneypenny's conversations and tools (`src/moneypenny/`), and the `universal-exports` command |
-| `crates/process-tree/` | `ai6-process-tree`: a program's process tree, killed whole, shared by the pipe and pty terminals and the Codex sandbox probe |
 | `crates/ai6-diptel/` | The DipTel wire contract (lifecycle and terminal frames), native and wasm |
 | `crates/ai6ctl/` | The operator command: reads, and cancels, retries, resumes and interrupts Missions |
-| `crates/providers/{agents,terminals,transports,theaters,safehouses,secrets,sources}/` | Guatiao providers: Claude, Codex, Antigravity CLI and `acp` (any Agent Client Protocol agent) handlers, the `pty` terminal, the `local`, `ssh`, `adb`, `container` and `qemu` transports, the `ephemeral-container` Theater provider, the `git` and `copy` safe houses, the `system` store (Windows Credential Manager, the Linux Secret Service) and `bitwarden` secret providers, GitHub, GitLab and Jira Sources |
+| `crates/providers/{agents,terminals,theaters,safehouses,secrets,sources}/` | Guatiao providers: Claude, Codex, Antigravity CLI and `acp` (any Agent Client Protocol agent) handlers, the `pty` and `pipe` terminals, the `ephemeral-container` Theater provider, the `git` and `copy` safe houses, the `system` store (Windows Credential Manager, the Linux Secret Service) and `bitwarden` secret providers, GitHub, GitLab and Jira Sources. A Theater's way in (this machine, ssh, adb, a container, a QEMU guest, WSL) is not a crate here: `agentic-host` provides it and `ai6` links it |
 | `clients/outer-office/` | Outer Office (short name OO), the Flutter Linux, Windows and web operator app; Moneypenny is the AI assistant inside it |
 | `examples/config/` | A runnable Operation and Agent roster |
 | `docs/`, `mkdocs.yml` | Narrative guides; the Rust API reference is published under `/rust/` |
@@ -82,6 +81,7 @@ file names; asked for without them, they fail. Their fixtures are recorded and s
   a person's sign-in session, MCP's `Mcp-Session-Id`); a Run is never called a Session.
 - Directorates are modules of the `ai6` crate. Providers live under `crates/providers/` and
   carry their own Guatiao entry point; do not add forwarding-only crates.
+- How a Station runs commands, reads files and opens terminals on a Theater is `agentic-host` (its `native`, `ssh`, `adb`, `container`, `qemu` and `wsl` providers, linked into `ai6`), and the tools, Codex's native environment and the take-over of Claude Code's shell are `coqui-acp-env`: AI6 keeps Theater records, placement, `ai6 theater provision`, the green ink policy and the `ephemeral-container` Theater provider. Do not copy exec, file or tool code back; a gap goes to those crates.
 - Access kinds, the role authorizer, the access providers and Station mutual TLS are the shared
   `coqui-access`, `coqui-roles`, `coqui-peer` and `coqui-peer-tls` crates: `coqui-peer` and
   `coqui-peer-tls` at an exact crates.io version (`coqui-peer` patched to the git revision agentic-peer uses, so one copy builds), `coqui-access` and `coqui-roles` (unpublished)

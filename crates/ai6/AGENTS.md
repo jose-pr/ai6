@@ -1757,30 +1757,34 @@ transport's default directory); without `provision.runner` the Station's own exe
 used only when the Theater reports the Station's `os` and `arch`. The `ai6 theater
 provision THEATER [--check] [--config PATH] [--plugin-path P]...` command prints one line
 per step and exits 1 when a step failed, or with `--check` when one would change.
-`Plugins::theater_transport(&TheaterAccess)` builds the `TransportClient` it uses.
+`Plugins::theater_transport(id, &TheaterAccess)` builds the `TransportClient` it uses.
 
-## Transports (`ai6::directorates::q::transport`)
+## Transports (`ai6::directorates::q::transport`, `::host`)
 
-How a Station reaches a Theater, as a Guatiao kind (`ai6_transport`; the forward handle is the
-object kind `ai6_transport_forward`). Slot order is the ABI: `capabilities` is required and
-every other operation is an appended slot with a default body that answers
-`GUATIAO_ERR_UNSUPPORTED`, so a transport implements only what it can do. Calls block.
+How a Station reaches a Theater. A transport is made of `agentic-host` sources, not of AI6 code:
+the Theater's `access` names a provider (`native` for the Station's own machine, `ssh`, `adb`,
+`container`, `qemu`, and `wsl` on Windows; `agentic-host-bohio`, `-adb`, `-container`, `-qemu`,
+`-wsl`) and its settings, and the Station builds the provider's `host_exec`, `host_files` and
+`host_terminal` sources from it (`Plugins::transport_sources`, `Plugins::theater_transport(id,
+&TheaterAccess)`). The providers are linked in (feature `host-providers`, part of `daemon`) and
+registered as built-ins; a library that declares the host kinds can offer one more. `ai6` holds
+no exec or file code of its own. Calls block.
 
 ```rust
-pub trait Transport: Send + Sync {
-    fn capabilities(&self) -> Result<Value, ProviderError>;           // Capabilities; never contacts the host
-    fn probe(&self) -> Result<Value, ProviderError>;                   // contacts the host; default = capabilities
-    fn open_terminal(&self, spec: &Value) -> Result<Object<dyn TerminalRun>, ProviderError>; // terminal::Spec
-    fn run(&self, spec: &Value) -> Result<Value, ProviderError>;       // RunSpec -> Output
-    fn read_file(&self, spec: &Value) -> Result<Value, ProviderError>; // ReadSpec -> FileData
-    fn write_file(&self, spec: &Value) -> Result<(), ProviderError>;   // WriteSpec
-    fn list_dir(&self, path: &str) -> Result<Value, ProviderError>;    // DirListing, sorted by name
-    fn forward(&self, spec: &Value) -> Result<Object<dyn TransportForward>, ProviderError>; // ForwardSpec
+pub trait Transport: Send + Sync {          // a plain Rust trait; only the host kinds cross a library
+    fn capabilities(&self) -> Result<Capabilities, ProviderError>;   // never contacts the host
+    fn probe(&self) -> Result<Capabilities, ProviderError>;          // contacts it; default = capabilities
+    fn open_terminal(&self, spec: &terminal::Spec) -> Result<Object<dyn TerminalRun>, ProviderError>;
+    fn run(&self, spec: &RunSpec) -> Result<Output, ProviderError>;
+    fn read_file(&self, spec: &ReadSpec) -> Result<FileData, ProviderError>;
+    fn write_file(&self, spec: &WriteSpec) -> Result<(), ProviderError>;
+    fn list_dir(&self, path: &str) -> Result<DirListing, ProviderError>;   // sorted by name
+    fn forward(&self, spec: &ForwardSpec) -> Result<Forward, ProviderError>;
+    fn environment(&self) -> Option<Arc<dyn agentic_host::Environment>>;   // what an agent's tools act on
+    fn environment_in(&self, cwd: Option<&str>, env: &BTreeMap<String, String>) -> Option<Arc<dyn Environment>>;
 }
-pub trait TransportForward: Send + Sync { fn info(&self) -> Result<Value, ProviderError>; fn close(&self) -> Result<(), ProviderError>; }
 pub struct Capabilities { pub terminal: bool, pub run: bool, pub files: bool, pub forward: bool,
     pub os: Option<String>, pub arch: Option<String>, pub notes: Vec<String> }
-// A transport provider declares its own settings type as its Guatiao `config`; unknown keys are refused.
 pub struct RunSpec { pub argv: Vec<String>, pub cwd: Option<String>, pub env: Option<BTreeMap<String, String>>,
     pub stdin: Option<Bytes>, pub timeout_ms: u64 /* 0 waits */, pub max_output: u64 /* per stream; DEFAULT_MAX_OUTPUT */ }
 pub struct Output { pub code: Option<i64>, pub signal: Option<i64>, pub stdout: Bytes, pub stderr: Bytes,
@@ -1791,66 +1795,48 @@ pub struct WriteSpec { pub path: String, pub data: Bytes, pub append: bool, pub 
 pub struct DirEntry { pub name: String, pub kind: String /* file | dir | link | other */, pub size: u64 }
 pub struct ForwardSpec { pub remote_host: String /* 127.0.0.1 */, pub remote_port: u16 /* 0: host chooses */, pub target: String /* host:port on the Station */ }
 pub struct ForwardInfo { pub remote_host: String, pub remote_port: u16 }
-pub struct TransportClient;  // typed wrapper: new(Box<dyn Transport>), capabilities, probe, open_terminal, run, read_file, write_file, list_dir, forward
+pub struct Forward;  // info(), close(); closed when dropped
+pub struct TransportClient;  // new(Box<dyn Transport>), capabilities, probe, open_terminal, run, read_file, write_file, list_dir, forward, environment, environment_in
 pub fn unsupported(what: &str) -> ProviderError;  pub fn is_unsupported(&ProviderError) -> bool;
 pub fn describe(&ProviderError) -> String;         // the provider's own words
-pub mod contract { pub struct Host<'a> { pub shell: &'a [&'a str], pub expand: fn(&str) -> String, pub scratch: &'a str }
-    pub fn check(transport: Box<dyn Transport>, host: &Host<'_>); }   // the suite every transport passes
 ```
 
-A model grows by fields that default; the floor hashes of both kinds are pinned in a test. A
-missing file or directory is `GUATIAO_ERR_NOT_FOUND`. `contract::check` runs a transport
-against its own `Capabilities`: what it claims works, what it does not claim answers
-`GUATIAO_ERR_UNSUPPORTED`.
+Paths on a Theater are absolute and in its own syntax (POSIX, or a drive on Windows): a relative path is
+refused. A file is read and written through directory handles of the files source (`write_file` replaces
+atomically where the source offers `atomic_replace`). `run` writes `stdin`, closes it, reads both streams to
+`max_output` bytes each and ends the program's whole tree at `timeout_ms`. A missing file is
+`GUATIAO_ERR_NOT_FOUND`.
 
-Providers, each with its own API header: `ai6-transport-local` (`run`, `files`),
-`ai6-transport-ssh` (`terminal`, `run`, `files`, `forward`), `ai6-transport-adb` (`run`,
-`files`, `forward`), `ai6-transport-container` (`run`, `files`) and `ai6-transport-qemu`
-(`run`, `files`). `Plugins::transports()` and `Plugins::transport(provider, config)` find and
-build them.
-
-### Kit (`ai6::directorates::q::transport::kit`)
-
-What the providers share, for a host reached through a command:
-
-```rust
-pub fn quote(word: &str) -> String;                      // one POSIX-shell word
-pub fn command_line(argv: &[String], cwd: Option<&str>, env: Option<&BTreeMap<String, String>>)
-    -> Result<String, String>;                           // cd 'cwd' && exec env 'K=V' 'argv0' 'arg'…
-pub fn is_variable_name(name: &str) -> bool;
-pub struct ProcessInput<'a> { pub stdin: Option<&'a [u8]>, pub timeout_ms: u64, pub max_output: u64 }
-pub fn run_process(command: &mut Command, input: &ProcessInput<'_>, reader_grace: Duration)
-    -> Result<Output, ProviderError>;
-pub const DEFAULT_READER_GRACE_MS: u64 = 1_000;   // a transport's `reader_grace_ms` default
-pub fn io_error(error: &io::Error, what: &str) -> ProviderError;   // NotFound -> GUATIAO_ERR_NOT_FOUND
-pub trait Shell { fn sh(&self, script: &str, stdin: Option<&[u8]>, max_output: u64) -> Result<Output, ProviderError>; }
-pub fn read_file(shell: &dyn Shell, spec: &ReadSpec) -> Result<FileData, ProviderError>;
-pub fn write_file(shell: &dyn Shell, spec: &WriteSpec) -> Result<(), ProviderError>;
-pub fn list_dir(shell: &dyn Shell, path: &str) -> Result<DirListing, ProviderError>;
-pub const EXIT_NOT_FOUND: i64 = 44;
-```
-
-`run_process` kills a process at its timeout (not its descendants), keeps at most
-`max_output` bytes of each stream and gives the output readers `reader_grace` to finish once the
-program has ended. The file functions are POSIX `sh` scripts over `Shell`
-(`wc`, `tail`, `head`, `cat`, `mkdir`, `printf`): a script that exits `EXIT_NOT_FOUND` is
-`GUATIAO_ERR_NOT_FOUND`, and a name holding a tab or a newline is not listed correctly.
+`host::HostTransport` is the transport over `host::TheaterEnvironment`, which puts a Theater's sources behind
+the shared `environment` kind (`describe`, `spawner` through `ExecSpawner`, `start`, `open_dir`,
+`open_terminal`); `TheaterEnvironment::scoped(cwd, env)` is the host as a Mission sees it. The host's system is
+`uname -sm` run there (`parse_uname`), or, for ssh, the connection's own. `host::run_command(Command, stdin,
+timeout_ms, max_output)` runs a program of the Station's own machine to its end in a tree of its own, which a
+timeout ends whole. The reverse `forward` is the ssh connection's (`bohio_provider_ssh::Connection`, a login of
+its own beside the sources'; not with `client = "openssh"`). An ssh Theater's `SshAccess` keys become the
+provider's own (`SshAccess::provider_settings`: `trust_on_first_use` is `host_key_check = "tofu"`).
 
 ### Remote-hands tools
 
-When a Mission is placed in remote-hands mode, the Station starts a per-Run MCP endpoint
-(feature `cables-mcp`, `127.0.0.1`, bearer token) with `theater_run`, `theater_read`,
-`theater_write` and `theater_list`, and puts `AI6_THEATER_MCP_URL` and `AI6_THEATER_MCP_TOKEN`
-in the handler's environment. A handler that sees both is in remote-hands mode: it must switch
-off its own shell and file tools and register that server (the Claude and Codex handlers do).
-It also puts `AI6_THEATER_MCP_TIMEOUT_MS`, the longest a tool call can take (`[theater_tools]
-max_timeout` plus a 30 s margin, at most `i32::MAX`, which an unlimited `max_timeout` gets): a handler
-sets its harness's MCP tool timeout to it, since the defaults (60 s, 180 s) end a long `theater_run`.
-`theater_run` passes every command (`command`, or `argv` quoted into one line) through the
-green ink gate before running it (`decide` over `classify`, the Theater's repository read with
-`git` over the same transport, the Station's `check_approval` answers): a held command returns
-`{"error": "Green ink: …"}` naming the `kind` and `target` for `request_approval`, and nothing
-runs.
+When a Mission is placed in remote-hands mode, the Station opens the Theater's environment for the Run
+(`TransportClient::environment_in(root, overlay env)`) and serves it three ways, `theater_mcp::Hands`:
+
+- the tools, always: a per-Run MCP endpoint (feature `cables-mcp`, `127.0.0.1`, bearer token) of
+  `coqui-acp-env`'s tools (`exec`, `fs_read`, `fs_write`, `edit`, `apply_patch`, `fs_list`; no terminals), with
+  `AI6_THEATER_MCP_URL`, `AI6_THEATER_MCP_TOKEN` and `AI6_THEATER_MCP_TIMEOUT_MS` (the longest call: `[theater_tools]
+  max_timeout` plus 30 s, at most `i32::MAX`) in the handler's environment. A handler that sees them is in
+  remote-hands mode: it switches off its own file tools and registers that server;
+- Codex's own backend: an exec-server (`coqui_acp_codex::environment::ExecServer`, loopback WebSocket behind a
+  bearer) the Codex handler registers with `environment/add`, so every tool Codex has acts on the Theater
+  (`AI6_THEATER_EXEC_URL`, `_TOKEN`, `_ID`, `_CWD`);
+- the take-over of Claude Code's shell: a plugin whose `PreToolUse` hook runs each shell command in the Theater
+  through `ai6 hook-forward` (`coqui_acp_env::intercept`), named by `AI6_THEATER_PLUGIN_DIR`.
+
+A Run at `desk` or `read` clearance, a review and a plan stage get the tools only. Every command passes the green ink
+gate first, as the environment's `CallPolicy` (`decide` over `classify`, the Theater's repository read with `git`
+over the same transport, the Station's `check_approval` answers): the `exec` tool is judged whole, program and
+arguments, a shell command of the take-over as the line it is, a Codex command as the text it starts. A held command
+answers an error naming the `kind` and `target` for `request_approval`, and nothing runs. Terminals are refused.
 
 ## Placement (`ai6::directorates::m::placement`)
 

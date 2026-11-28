@@ -884,7 +884,7 @@ and keeps each provider's digest.
   Station); `gateway` in place of the Station answers the gateway's own (`config.read` on
   `config:unex`). `GET /v1/user/providers` answers every provider the person may read, once each,
   with the hosts that have it and the IDs whose schema is not the same on every host; `?kind=` limits
-  it to one Guatiao kind (`ai6_agent_handler`, `ai6_transport`, `ai6_safehouse`, ...).
+  it to one Guatiao kind (`ai6_agent_handler`, `host_exec`, `ai6_safehouse`, ...).
 - Outer Office draws a field whose schema `format` is `provider:<kind>` as a choice of the providers
   reported for that kind (open to typing only while no host reports any). The field beside it whose
   format is `settings-of:<field>` is drawn from the chosen provider's own schema and form, and
@@ -1563,9 +1563,9 @@ a Run. `unpinned = true` is a weakening, named each time such an overlay is issu
 <!-- schema:record.station.theater_tools:begin -->
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `output_bytes` | 256 KiB | **Output `theater_run` returns.** Bytes of each stream of a command's output `theater_run` returns. |
-| `read_bytes` | 256 KiB | **What `theater_read` returns.** Bytes `theater_read` returns. |
-| `timeout` | 120 | **A command may take.** Seconds a `theater_run` command may take unless it asks for another. |
+| `output_bytes` | 256 KiB | **Output `exec` returns.** Bytes of each stream of a command's output the Theater tool `exec` returns. |
+| `read_bytes` | 256 KiB | **What `fs_read` returns.** Bytes `fs_read` returns. |
+| `timeout` | 120 | **A command may take.** Seconds a command of the Theater tool `exec` may take. |
 | `max_timeout` | 3,600 | **Longest a command may ask for.** The longest a command may ask for, in seconds. |
 | `git_timeout` | 30 | **A git command may take.** Seconds each git command the tools run for green ink may take. |
 <!-- schema:record.station.theater_tools:end -->

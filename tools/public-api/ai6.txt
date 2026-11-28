@@ -2747,6 +2747,7 @@ pub ai6::directorates::m::theaters::SshAccess::trust_on_first_use: bool
 pub ai6::directorates::m::theaters::SshAccess::user: core::option::Option<alloc::string::String>
 impl ai6::directorates::m::theaters::SshAccess
 pub fn ai6::directorates::m::theaters::SshAccess::new(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::m::theaters::SshAccess::provider_settings(&self) -> serde_json::map::Map<alloc::string::String, serde_json::value::Value>
 pub fn ai6::directorates::m::theaters::SshAccess::trusting_on_first_use(self) -> Self
 pub fn ai6::directorates::m::theaters::SshAccess::with_connect_timeout_secs(self, u64) -> Self
 pub fn ai6::directorates::m::theaters::SshAccess::with_host_key(self, impl core::convert::Into<alloc::string::String>) -> Self
@@ -3269,6 +3270,60 @@ pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::ephemeral
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::ephemeral::TheaterProvider>::destroy(&self, &str) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::ephemeral::TheaterProvider>::list(&self, &str) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::ephemeral::TheaterProvider>::list_in(&self, &str, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub mod ai6::directorates::q::host
+pub mod ai6::directorates::q::host::ssh
+pub struct ai6::directorates::q::host::ssh::SshReach
+impl ai6::directorates::q::host::ssh::SshReach
+pub fn ai6::directorates::q::host::ssh::SshReach::new(&bohio_provider_ssh::settings::SshSettings) -> core::result::Result<Self, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::ssh::SshReach::platform_probe(&self) -> ai6::directorates::q::host::PlatformProbe
+impl ai6::directorates::q::host::Reach for ai6::directorates::q::host::ssh::SshReach
+pub fn ai6::directorates::q::host::ssh::SshReach::forward(&self, &ai6::directorates::q::transport::ForwardSpec) -> core::result::Result<ai6::directorates::q::transport::Forward, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::ssh::SshReach::forwards(&self) -> bool
+pub fn ai6::directorates::q::host::ssh::SshReach::trusted_key_note(&self) -> core::option::Option<alloc::string::String>
+pub struct ai6::directorates::q::host::HostTransport
+impl ai6::directorates::q::host::HostTransport
+pub fn ai6::directorates::q::host::HostTransport::new(alloc::sync::Arc<ai6::directorates::q::host::TheaterEnvironment>, core::option::Option<alloc::sync::Arc<dyn ai6::directorates::q::host::Reach>>) -> Self
+impl ai6::directorates::q::transport::Transport for ai6::directorates::q::host::HostTransport
+pub fn ai6::directorates::q::host::HostTransport::capabilities(&self) -> core::result::Result<ai6::directorates::q::transport::Capabilities, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::HostTransport::environment(&self) -> core::option::Option<alloc::sync::Arc<dyn agentic_host::environment::Environment>>
+pub fn ai6::directorates::q::host::HostTransport::environment_in(&self, core::option::Option<&str>, &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::option::Option<alloc::sync::Arc<dyn agentic_host::environment::Environment>>
+pub fn ai6::directorates::q::host::HostTransport::forward(&self, &ai6::directorates::q::transport::ForwardSpec) -> core::result::Result<ai6::directorates::q::transport::Forward, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::HostTransport::list_dir(&self, &str) -> core::result::Result<ai6::directorates::q::transport::DirListing, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::HostTransport::open_terminal(&self, &ai6::directorates::q::terminal::Spec) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::HostTransport::probe(&self) -> core::result::Result<ai6::directorates::q::transport::Capabilities, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::HostTransport::read_file(&self, &ai6::directorates::q::transport::ReadSpec) -> core::result::Result<ai6::directorates::q::transport::FileData, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::HostTransport::run(&self, &ai6::directorates::q::transport::RunSpec) -> core::result::Result<ai6::directorates::q::transport::Output, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::HostTransport::write_file(&self, &ai6::directorates::q::transport::WriteSpec) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+pub struct ai6::directorates::q::host::Sources
+pub ai6::directorates::q::host::Sources::exec: core::option::Option<alloc::sync::Arc<dyn agentic_host::exec::ExecSource>>
+pub ai6::directorates::q::host::Sources::files: core::option::Option<alloc::sync::Arc<dyn agentic_host::files::FilesSource>>
+pub ai6::directorates::q::host::Sources::provider: alloc::string::String
+pub ai6::directorates::q::host::Sources::terminal: core::option::Option<alloc::sync::Arc<dyn agentic_host::terminal::TerminalSource>>
+pub struct ai6::directorates::q::host::TheaterEnvironment
+impl ai6::directorates::q::host::TheaterEnvironment
+pub fn ai6::directorates::q::host::TheaterEnvironment::new(impl core::convert::Into<alloc::string::String>, ai6::directorates::q::host::Sources, bool) -> Self
+pub fn ai6::directorates::q::host::TheaterEnvironment::platform(&self) -> core::option::Option<(alloc::string::String, alloc::string::String)>
+pub fn ai6::directorates::q::host::TheaterEnvironment::scoped(&self, core::option::Option<&str>, &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> Self
+pub fn ai6::directorates::q::host::TheaterEnvironment::with_platform_probe(self, ai6::directorates::q::host::PlatformProbe) -> Self
+impl agentic_host::environment::Environment for ai6::directorates::q::host::TheaterEnvironment
+pub fn ai6::directorates::q::host::TheaterEnvironment::describe(&self) -> core::result::Result<agentic_host::environment::EnvironmentInfo, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::TheaterEnvironment::open_dir(&self, &str) -> core::result::Result<guatiao::library::kind::object::Object<dyn agentic_host::files::Directory>, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::TheaterEnvironment::open_terminal(&self, agentic_host::model::TerminalOpen) -> core::result::Result<guatiao::library::kind::object::Object<dyn agentic_host::terminal::Terminal>, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::TheaterEnvironment::spawner(&self) -> core::result::Result<guatiao::library::kind::object::Object<dyn agentic_host::spawner::ProcessSpawner>, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::TheaterEnvironment::start(&self, agentic_host::model::ExecStart) -> core::result::Result<guatiao::library::kind::object::Object<dyn agentic_host::exec::Process>, guatiao::library::kind::ProviderError>
+impl core::fmt::Debug for ai6::directorates::q::host::TheaterEnvironment
+pub fn ai6::directorates::q::host::TheaterEnvironment::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub trait ai6::directorates::q::host::Reach: core::marker::Send + core::marker::Sync
+pub fn ai6::directorates::q::host::Reach::forward(&self, &ai6::directorates::q::transport::ForwardSpec) -> core::result::Result<ai6::directorates::q::transport::Forward, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::Reach::forwards(&self) -> bool
+pub fn ai6::directorates::q::host::Reach::trusted_key_note(&self) -> core::option::Option<alloc::string::String>
+impl ai6::directorates::q::host::Reach for ai6::directorates::q::host::ssh::SshReach
+pub fn ai6::directorates::q::host::ssh::SshReach::forward(&self, &ai6::directorates::q::transport::ForwardSpec) -> core::result::Result<ai6::directorates::q::transport::Forward, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::ssh::SshReach::forwards(&self) -> bool
+pub fn ai6::directorates::q::host::ssh::SshReach::trusted_key_note(&self) -> core::option::Option<alloc::string::String>
+pub fn ai6::directorates::q::host::parse_uname(&str) -> (core::option::Option<alloc::string::String>, core::option::Option<alloc::string::String>)
+pub fn ai6::directorates::q::host::run_command(std::process::Command, core::option::Option<&[u8]>, u64, u64) -> core::result::Result<ai6::directorates::q::transport::Output, guatiao::library::kind::ProviderError>
+pub type ai6::directorates::q::host::PlatformProbe = alloc::boxed::Box<(dyn core::ops::function::Fn() -> core::result::Result<(core::option::Option<alloc::string::String>, core::option::Option<alloc::string::String>), guatiao::library::kind::ProviderError> + core::marker::Send + core::marker::Sync)>
 pub mod ai6::directorates::q::login_admin
 pub enum ai6::directorates::q::login_admin::AdminError
 pub ai6::directorates::q::login_admin::AdminError::Audit(core::io::error::Error)
@@ -4259,29 +4314,6 @@ pub fn ai6::directorates::q::terminal::choose_terminal(ai6::directorates::q::ter
 pub fn ai6::directorates::q::terminal::exit_code_text(i64) -> alloc::string::String
 pub fn ai6::directorates::q::terminal::strip_controls(&[u8], ai6::bounds::Limit) -> alloc::vec::Vec<u8>
 pub mod ai6::directorates::q::transport
-pub mod ai6::directorates::q::transport::contract
-pub struct ai6::directorates::q::transport::contract::Host<'a>
-pub ai6::directorates::q::transport::contract::Host::expand: fn(&str) -> alloc::string::String
-pub ai6::directorates::q::transport::contract::Host::scratch: &'a str
-pub ai6::directorates::q::transport::contract::Host::shell: &'a [&'a str]
-pub fn ai6::directorates::q::transport::contract::check(alloc::boxed::Box<dyn ai6::directorates::q::transport::Transport>, &ai6::directorates::q::transport::contract::Host<'_>)
-pub mod ai6::directorates::q::transport::kit
-pub struct ai6::directorates::q::transport::kit::ProcessInput<'a>
-pub ai6::directorates::q::transport::kit::ProcessInput::max_output: u64
-pub ai6::directorates::q::transport::kit::ProcessInput::stdin: core::option::Option<&'a [u8]>
-pub ai6::directorates::q::transport::kit::ProcessInput::timeout_ms: u64
-pub const ai6::directorates::q::transport::kit::DEFAULT_READER_GRACE_MS: u64
-pub const ai6::directorates::q::transport::kit::EXIT_NOT_FOUND: i64
-pub trait ai6::directorates::q::transport::kit::Shell
-pub fn ai6::directorates::q::transport::kit::Shell::sh(&self, &str, core::option::Option<&[u8]>, u64) -> core::result::Result<ai6::directorates::q::transport::Output, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::transport::kit::command_line(&[alloc::string::String], core::option::Option<&str>, core::option::Option<&alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>>) -> core::result::Result<alloc::string::String, alloc::string::String>
-pub fn ai6::directorates::q::transport::kit::io_error(&core::io::error::Error, &str) -> guatiao::library::kind::ProviderError
-pub fn ai6::directorates::q::transport::kit::is_variable_name(&str) -> bool
-pub fn ai6::directorates::q::transport::kit::list_dir(&dyn ai6::directorates::q::transport::kit::Shell, &str) -> core::result::Result<ai6::directorates::q::transport::DirListing, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::transport::kit::quote(&str) -> alloc::string::String
-pub fn ai6::directorates::q::transport::kit::read_file(&dyn ai6::directorates::q::transport::kit::Shell, &ai6::directorates::q::transport::ReadSpec) -> core::result::Result<ai6::directorates::q::transport::FileData, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::transport::kit::run_process(&mut std::process::Command, &ai6::directorates::q::transport::kit::ProcessInput<'_>, core::time::Duration) -> core::result::Result<ai6::directorates::q::transport::Output, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::transport::kit::write_file(&dyn ai6::directorates::q::transport::kit::Shell, &ai6::directorates::q::transport::WriteSpec) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 pub struct ai6::directorates::q::transport::Capabilities
 pub ai6::directorates::q::transport::Capabilities::arch: core::option::Option<alloc::string::String>
 pub ai6::directorates::q::transport::Capabilities::files: bool
@@ -4303,6 +4335,9 @@ pub struct ai6::directorates::q::transport::Forward
 impl ai6::directorates::q::transport::Forward
 pub fn ai6::directorates::q::transport::Forward::close(&self) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::transport::Forward::info(&self) -> &ai6::directorates::q::transport::ForwardInfo
+pub fn ai6::directorates::q::transport::Forward::new(ai6::directorates::q::transport::ForwardInfo, alloc::boxed::Box<dyn ai6::directorates::q::transport::ForwardHandle>) -> Self
+impl core::ops::drop::Drop for ai6::directorates::q::transport::Forward
+pub fn ai6::directorates::q::transport::Forward::drop(&mut self)
 pub struct ai6::directorates::q::transport::ForwardInfo
 pub ai6::directorates::q::transport::ForwardInfo::remote_host: alloc::string::String
 pub ai6::directorates::q::transport::ForwardInfo::remote_port: u16
@@ -4333,6 +4368,8 @@ pub fn ai6::directorates::q::transport::RunSpec::default() -> Self
 pub struct ai6::directorates::q::transport::TransportClient
 impl ai6::directorates::q::transport::TransportClient
 pub fn ai6::directorates::q::transport::TransportClient::capabilities(&self) -> core::result::Result<ai6::directorates::q::transport::Capabilities, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::transport::TransportClient::environment(&self) -> core::option::Option<alloc::sync::Arc<dyn agentic_host::environment::Environment>>
+pub fn ai6::directorates::q::transport::TransportClient::environment_in(&self, core::option::Option<&str>, &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::option::Option<alloc::sync::Arc<dyn agentic_host::environment::Environment>>
 pub fn ai6::directorates::q::transport::TransportClient::forward(&self, &ai6::directorates::q::transport::ForwardSpec) -> core::result::Result<ai6::directorates::q::transport::Forward, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::transport::TransportClient::list_dir(&self, &str) -> core::result::Result<ai6::directorates::q::transport::DirListing, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::transport::TransportClient::new(alloc::boxed::Box<dyn ai6::directorates::q::transport::Transport>) -> Self
@@ -4348,58 +4385,30 @@ pub ai6::directorates::q::transport::WriteSpec::data: guatiao::value::convert::B
 pub ai6::directorates::q::transport::WriteSpec::path: alloc::string::String
 pub const ai6::directorates::q::transport::DEFAULT_MAX_OUTPUT: u64
 pub const ai6::directorates::q::transport::DEFAULT_READ_LIMIT: u64
+pub trait ai6::directorates::q::transport::ForwardHandle: core::marker::Send + core::marker::Sync
+pub fn ai6::directorates::q::transport::ForwardHandle::close(&self)
 pub trait ai6::directorates::q::transport::Transport: core::marker::Send + core::marker::Sync
-pub fn ai6::directorates::q::transport::Transport::capabilities(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::transport::Transport::capabilities_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::transport::Transport::forward(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::transport::TransportForward>, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::transport::Transport::list_dir(&self, &str) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::transport::Transport::list_dir_in(&self, &str, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::transport::Transport::open_terminal(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::transport::Transport::probe(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::transport::Transport::probe_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::transport::Transport::read_file(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::transport::Transport::read_file_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::transport::Transport::run(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::transport::Transport::run_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::transport::Transport::write_file(&self, &guatiao::value::value::Value) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-impl ai6::directorates::q::transport::Transport for guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::capabilities(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::capabilities_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::forward(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::transport::TransportForward>, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::list_dir(&self, &str) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::list_dir_in(&self, &str, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::open_terminal(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::probe(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::probe_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::read_file(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::read_file_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::run(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::run_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::write_file(&self, &guatiao::value::value::Value) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-impl ai6::directorates::q::transport::Transport for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::capabilities(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::capabilities_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::forward(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::transport::TransportForward>, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::list_dir(&self, &str) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::list_dir_in(&self, &str, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::open_terminal(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::probe(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::probe_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::read_file(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::read_file_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::run(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::run_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::write_file(&self, &guatiao::value::value::Value) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-pub trait ai6::directorates::q::transport::TransportForward: core::marker::Send + core::marker::Sync
-pub fn ai6::directorates::q::transport::TransportForward::close(&self) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::transport::TransportForward::info(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::transport::TransportForward::info_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::transport::TransportForward::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6::directorates::q::transport::TransportForward> where Self: core::marker::Sized + core::marker::Send + 'static
-impl ai6::directorates::q::transport::TransportForward for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::TransportForward>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::TransportForward>::close(&self) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::TransportForward>::info(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::TransportForward>::info_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::TransportForward>::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6::directorates::q::transport::TransportForward> where Self: core::marker::Sized + core::marker::Send + 'static
+pub fn ai6::directorates::q::transport::Transport::capabilities(&self) -> core::result::Result<ai6::directorates::q::transport::Capabilities, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::transport::Transport::environment(&self) -> core::option::Option<alloc::sync::Arc<dyn agentic_host::environment::Environment>>
+pub fn ai6::directorates::q::transport::Transport::environment_in(&self, core::option::Option<&str>, &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::option::Option<alloc::sync::Arc<dyn agentic_host::environment::Environment>>
+pub fn ai6::directorates::q::transport::Transport::forward(&self, &ai6::directorates::q::transport::ForwardSpec) -> core::result::Result<ai6::directorates::q::transport::Forward, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::transport::Transport::list_dir(&self, &str) -> core::result::Result<ai6::directorates::q::transport::DirListing, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::transport::Transport::open_terminal(&self, &ai6::directorates::q::terminal::Spec) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::transport::Transport::probe(&self) -> core::result::Result<ai6::directorates::q::transport::Capabilities, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::transport::Transport::read_file(&self, &ai6::directorates::q::transport::ReadSpec) -> core::result::Result<ai6::directorates::q::transport::FileData, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::transport::Transport::run(&self, &ai6::directorates::q::transport::RunSpec) -> core::result::Result<ai6::directorates::q::transport::Output, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::transport::Transport::write_file(&self, &ai6::directorates::q::transport::WriteSpec) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+impl ai6::directorates::q::transport::Transport for ai6::directorates::q::host::HostTransport
+pub fn ai6::directorates::q::host::HostTransport::capabilities(&self) -> core::result::Result<ai6::directorates::q::transport::Capabilities, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::HostTransport::environment(&self) -> core::option::Option<alloc::sync::Arc<dyn agentic_host::environment::Environment>>
+pub fn ai6::directorates::q::host::HostTransport::environment_in(&self, core::option::Option<&str>, &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::option::Option<alloc::sync::Arc<dyn agentic_host::environment::Environment>>
+pub fn ai6::directorates::q::host::HostTransport::forward(&self, &ai6::directorates::q::transport::ForwardSpec) -> core::result::Result<ai6::directorates::q::transport::Forward, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::HostTransport::list_dir(&self, &str) -> core::result::Result<ai6::directorates::q::transport::DirListing, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::HostTransport::open_terminal(&self, &ai6::directorates::q::terminal::Spec) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::HostTransport::probe(&self) -> core::result::Result<ai6::directorates::q::transport::Capabilities, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::HostTransport::read_file(&self, &ai6::directorates::q::transport::ReadSpec) -> core::result::Result<ai6::directorates::q::transport::FileData, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::HostTransport::run(&self, &ai6::directorates::q::transport::RunSpec) -> core::result::Result<ai6::directorates::q::transport::Output, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::HostTransport::write_file(&self, &ai6::directorates::q::transport::WriteSpec) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::transport::describe(&guatiao::library::kind::ProviderError) -> alloc::string::String
 pub fn ai6::directorates::q::transport::is_unsupported(&guatiao::library::kind::ProviderError) -> bool
 pub fn ai6::directorates::q::transport::unsupported(&str) -> guatiao::library::kind::ProviderError
@@ -5809,7 +5818,6 @@ pub fn ai6::directorates::registry::backend::MissionIssueStore::queue_outbox(&se
 pub fn ai6::directorates::registry::backend::MissionIssueStore::record_created_issues(&self, &str, &[alloc::string::String], &[alloc::string::String]) -> core::io::error::Result<ai6::directorates::registry::mission_issues::IssueProposal>
 pub fn ai6::directorates::registry::backend::MissionIssueStore::resolve_held_outbox(&self, &str, bool, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::mission_issues::OutboxEntry>>
 pub fn ai6::directorates::registry::backend::MissionIssueStore::sending_outbox(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::mission_issues::OutboxEntry>>
-pub fn ai6::directorates::registry::backend::MissionIssueStore::set_issue_branch(&self, &str, core::option::Option<&str>) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::backend::MissionIssueStore::set_issue_cursor(&self, &str, &str, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::backend::MissionIssueStore::set_issue_snapshot(&self, &str, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::mission_issues::IssueSnapshot) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::backend::MissionIssueStore::set_issue_status(&self, &str, &str, &str, core::option::Option<&str>, core::option::Option<&str>) -> core::io::error::Result<()>
@@ -5842,7 +5850,6 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::queue_outbox(&self, &ai6::
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_created_issues(&self, &str, &[alloc::string::String], &[alloc::string::String]) -> core::io::error::Result<ai6::directorates::registry::mission_issues::IssueProposal>
 pub fn ai6::directorates::registry::sql::SqlRegistry::resolve_held_outbox(&self, &str, bool, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::mission_issues::OutboxEntry>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::sending_outbox(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::mission_issues::OutboxEntry>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::set_issue_branch(&self, &str, core::option::Option<&str>) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_issue_cursor(&self, &str, &str, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_issue_snapshot(&self, &str, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::mission_issues::IssueSnapshot) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_issue_status(&self, &str, &str, &str, core::option::Option<&str>, core::option::Option<&str>) -> core::io::error::Result<()>
@@ -5875,7 +5882,6 @@ pub fn ai6::directorates::registry::store::FileRegistry::queue_outbox(&self, &ai
 pub fn ai6::directorates::registry::store::FileRegistry::record_created_issues(&self, &str, &[alloc::string::String], &[alloc::string::String]) -> core::io::error::Result<ai6::directorates::registry::mission_issues::IssueProposal>
 pub fn ai6::directorates::registry::store::FileRegistry::resolve_held_outbox(&self, &str, bool, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::mission_issues::OutboxEntry>>
 pub fn ai6::directorates::registry::store::FileRegistry::sending_outbox(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::mission_issues::OutboxEntry>>
-pub fn ai6::directorates::registry::store::FileRegistry::set_issue_branch(&self, &str, core::option::Option<&str>) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::set_issue_cursor(&self, &str, &str, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::set_issue_snapshot(&self, &str, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::mission_issues::IssueSnapshot) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::set_issue_status(&self, &str, &str, &str, core::option::Option<&str>, core::option::Option<&str>) -> core::io::error::Result<()>
@@ -6044,7 +6050,6 @@ pub fn ai6::directorates::registry::store::FileRegistry::store_sealed(&self, &st
 pub trait ai6::directorates::registry::backend::SleeperStore
 pub fn ai6::directorates::registry::backend::SleeperStore::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::backend::SleeperStore::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
-pub fn ai6::directorates::registry::backend::SleeperStore::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::backend::SleeperStore::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::backend::SleeperStore::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::backend::SleeperStore::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
@@ -6052,7 +6057,6 @@ pub fn ai6::directorates::registry::backend::SleeperStore::sleeper_authorization
 impl ai6::directorates::registry::sleepers::SleeperStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
-pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
@@ -6060,7 +6064,6 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::sleeper_authorization(&sel
 impl ai6::directorates::registry::sleepers::SleeperStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
-pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::store::FileRegistry::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
@@ -7267,7 +7270,6 @@ pub ai6::directorates::registry::mission_issues::ReplyState::Delivered
 pub ai6::directorates::registry::mission_issues::ReplyState::Ignored
 pub ai6::directorates::registry::mission_issues::ReplyState::Pending
 pub struct ai6::directorates::registry::mission_issues::IssueLink
-pub ai6::directorates::registry::mission_issues::IssueLink::branch: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::mission_issues::IssueLink::item: alloc::string::String
 pub ai6::directorates::registry::mission_issues::IssueLink::linked_at: f64
 pub ai6::directorates::registry::mission_issues::IssueLink::linked_by: alloc::string::String
@@ -7390,7 +7392,6 @@ pub fn ai6::directorates::registry::mission_issues::MissionIssueStore::queue_out
 pub fn ai6::directorates::registry::mission_issues::MissionIssueStore::record_created_issues(&self, &str, &[alloc::string::String], &[alloc::string::String]) -> core::io::error::Result<ai6::directorates::registry::mission_issues::IssueProposal>
 pub fn ai6::directorates::registry::mission_issues::MissionIssueStore::resolve_held_outbox(&self, &str, bool, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::mission_issues::OutboxEntry>>
 pub fn ai6::directorates::registry::mission_issues::MissionIssueStore::sending_outbox(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::mission_issues::OutboxEntry>>
-pub fn ai6::directorates::registry::mission_issues::MissionIssueStore::set_issue_branch(&self, &str, core::option::Option<&str>) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::mission_issues::MissionIssueStore::set_issue_cursor(&self, &str, &str, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::mission_issues::MissionIssueStore::set_issue_snapshot(&self, &str, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::mission_issues::IssueSnapshot) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::mission_issues::MissionIssueStore::set_issue_status(&self, &str, &str, &str, core::option::Option<&str>, core::option::Option<&str>) -> core::io::error::Result<()>
@@ -7423,7 +7424,6 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::queue_outbox(&self, &ai6::
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_created_issues(&self, &str, &[alloc::string::String], &[alloc::string::String]) -> core::io::error::Result<ai6::directorates::registry::mission_issues::IssueProposal>
 pub fn ai6::directorates::registry::sql::SqlRegistry::resolve_held_outbox(&self, &str, bool, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::mission_issues::OutboxEntry>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::sending_outbox(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::mission_issues::OutboxEntry>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::set_issue_branch(&self, &str, core::option::Option<&str>) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_issue_cursor(&self, &str, &str, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_issue_snapshot(&self, &str, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::mission_issues::IssueSnapshot) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_issue_status(&self, &str, &str, &str, core::option::Option<&str>, core::option::Option<&str>) -> core::io::error::Result<()>
@@ -7456,7 +7456,6 @@ pub fn ai6::directorates::registry::store::FileRegistry::queue_outbox(&self, &ai
 pub fn ai6::directorates::registry::store::FileRegistry::record_created_issues(&self, &str, &[alloc::string::String], &[alloc::string::String]) -> core::io::error::Result<ai6::directorates::registry::mission_issues::IssueProposal>
 pub fn ai6::directorates::registry::store::FileRegistry::resolve_held_outbox(&self, &str, bool, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::mission_issues::OutboxEntry>>
 pub fn ai6::directorates::registry::store::FileRegistry::sending_outbox(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::mission_issues::OutboxEntry>>
-pub fn ai6::directorates::registry::store::FileRegistry::set_issue_branch(&self, &str, core::option::Option<&str>) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::set_issue_cursor(&self, &str, &str, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::set_issue_snapshot(&self, &str, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::mission_issues::IssueSnapshot) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::set_issue_status(&self, &str, &str, &str, core::option::Option<&str>, core::option::Option<&str>) -> core::io::error::Result<()>
@@ -8190,14 +8189,8 @@ pub struct ai6::directorates::registry::sleepers::CronError(_)
 impl core::error::Error for ai6::directorates::registry::sleepers::CronError
 impl core::fmt::Display for ai6::directorates::registry::sleepers::CronError
 pub fn ai6::directorates::registry::sleepers::CronError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct ai6::directorates::registry::sleepers::EventTrigger
-pub ai6::directorates::registry::sleepers::EventTrigger::event: alloc::string::String
-pub ai6::directorates::registry::sleepers::EventTrigger::source: alloc::string::String
-impl ai6::directorates::registry::sleepers::EventTrigger
-pub fn ai6::directorates::registry::sleepers::EventTrigger::parse(&str) -> core::result::Result<Self, alloc::string::String>
 pub struct ai6::directorates::registry::sleepers::Sleeper
 pub ai6::directorates::registry::sleepers::Sleeper::agent: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::sleepers::Sleeper::on: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::sleepers::Sleeper::priority: i64
 pub ai6::directorates::registry::sleepers::Sleeper::prompt: alloc::string::String
 pub ai6::directorates::registry::sleepers::Sleeper::resume: bool
@@ -8210,9 +8203,7 @@ impl ai6::directorates::registry::sleepers::Sleeper
 pub fn ai6::directorates::registry::sleepers::Sleeper::due_window(&self, i64, i64, &ai6::directorates::registry::limits::SleeperLimits) -> core::option::Option<i64>
 pub fn ai6::directorates::registry::sleepers::Sleeper::fingerprint(&self) -> alloc::string::String
 pub fn ai6::directorates::registry::sleepers::Sleeper::latest_window(&self, i64, &ai6::directorates::registry::limits::SleeperLimits) -> core::option::Option<i64>
-pub fn ai6::directorates::registry::sleepers::Sleeper::trigger(&self) -> core::option::Option<ai6::directorates::registry::sleepers::EventTrigger>
 pub fn ai6::directorates::registry::sleepers::Sleeper::validate(&self) -> core::result::Result<(), alloc::string::String>
-pub fn ai6::directorates::registry::sleepers::Sleeper::when(&self) -> &str
 pub fn ai6::directorates::registry::sleepers::Sleeper::window_before(&self, i64, &ai6::directorates::registry::limits::SleeperLimits) -> core::option::Option<i64>
 pub struct ai6::directorates::registry::sleepers::SleeperAuthorization
 pub ai6::directorates::registry::sleepers::SleeperAuthorization::at: i64
@@ -8220,13 +8211,6 @@ pub ai6::directorates::registry::sleepers::SleeperAuthorization::authorized_by: 
 pub ai6::directorates::registry::sleepers::SleeperAuthorization::disabled: bool
 pub ai6::directorates::registry::sleepers::SleeperAuthorization::fingerprint: alloc::string::String
 pub ai6::directorates::registry::sleepers::SleeperAuthorization::mark: core::option::Option<ai6::directorates::registry::sleepers::SleeperMark>
-pub struct ai6::directorates::registry::sleepers::SleeperEvent
-pub ai6::directorates::registry::sleepers::SleeperEvent::event: alloc::string::String
-pub ai6::directorates::registry::sleepers::SleeperEvent::instance: alloc::string::String
-pub ai6::directorates::registry::sleepers::SleeperEvent::item: alloc::string::String
-pub ai6::directorates::registry::sleepers::SleeperEvent::revision: alloc::string::String
-impl ai6::directorates::registry::sleepers::SleeperEvent
-pub fn ai6::directorates::registry::sleepers::SleeperEvent::label(&self) -> alloc::string::String
 pub struct ai6::directorates::registry::sleepers::SleeperMark
 pub ai6::directorates::registry::sleepers::SleeperMark::settled: bool
 pub ai6::directorates::registry::sleepers::SleeperMark::since: i64
@@ -8238,7 +8222,6 @@ pub const ai6::directorates::registry::sleepers::SLEEPER_BRIEF_SOURCE: &str
 pub trait ai6::directorates::registry::sleepers::SleeperStore
 pub fn ai6::directorates::registry::sleepers::SleeperStore::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sleepers::SleeperStore::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
-pub fn ai6::directorates::registry::sleepers::SleeperStore::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::sleepers::SleeperStore::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sleepers::SleeperStore::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sleepers::SleeperStore::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
@@ -8246,7 +8229,6 @@ pub fn ai6::directorates::registry::sleepers::SleeperStore::sleeper_authorizatio
 impl ai6::directorates::registry::sleepers::SleeperStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
-pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
@@ -8254,7 +8236,6 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::sleeper_authorization(&sel
 impl ai6::directorates::registry::sleepers::SleeperStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
-pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::store::FileRegistry::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
@@ -8322,7 +8303,6 @@ pub ai6::directorates::registry::sources::SourceItem::author: core::option::Opti
 pub ai6::directorates::registry::sources::SourceItem::body: alloc::string::String
 pub ai6::directorates::registry::sources::SourceItem::code: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::sources::SourceItem::code_tag: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::sources::SourceItem::event: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::sources::SourceItem::id: alloc::string::String
 pub ai6::directorates::registry::sources::SourceItem::labels: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::registry::sources::SourceItem::title: alloc::string::String
@@ -8506,7 +8486,6 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::queue_outbox(&self, &ai6::
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_created_issues(&self, &str, &[alloc::string::String], &[alloc::string::String]) -> core::io::error::Result<ai6::directorates::registry::mission_issues::IssueProposal>
 pub fn ai6::directorates::registry::sql::SqlRegistry::resolve_held_outbox(&self, &str, bool, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::mission_issues::OutboxEntry>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::sending_outbox(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::mission_issues::OutboxEntry>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::set_issue_branch(&self, &str, core::option::Option<&str>) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_issue_cursor(&self, &str, &str, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_issue_snapshot(&self, &str, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::mission_issues::IssueSnapshot) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_issue_status(&self, &str, &str, &str, core::option::Option<&str>, core::option::Option<&str>) -> core::io::error::Result<()>
@@ -8565,7 +8544,6 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::store_sealed(&self, &str, 
 impl ai6::directorates::registry::sleepers::SleeperStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
-pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
@@ -8838,7 +8816,6 @@ pub fn ai6::directorates::registry::store::FileRegistry::queue_outbox(&self, &ai
 pub fn ai6::directorates::registry::store::FileRegistry::record_created_issues(&self, &str, &[alloc::string::String], &[alloc::string::String]) -> core::io::error::Result<ai6::directorates::registry::mission_issues::IssueProposal>
 pub fn ai6::directorates::registry::store::FileRegistry::resolve_held_outbox(&self, &str, bool, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::mission_issues::OutboxEntry>>
 pub fn ai6::directorates::registry::store::FileRegistry::sending_outbox(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::mission_issues::OutboxEntry>>
-pub fn ai6::directorates::registry::store::FileRegistry::set_issue_branch(&self, &str, core::option::Option<&str>) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::set_issue_cursor(&self, &str, &str, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::set_issue_snapshot(&self, &str, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::mission_issues::IssueSnapshot) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::set_issue_status(&self, &str, &str, &str, core::option::Option<&str>, core::option::Option<&str>) -> core::io::error::Result<()>
@@ -8897,7 +8874,6 @@ pub fn ai6::directorates::registry::store::FileRegistry::store_sealed(&self, &st
 impl ai6::directorates::registry::sleepers::SleeperStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
-pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::store::FileRegistry::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
@@ -9363,14 +9339,12 @@ pub ai6::directorates::registry::tracker::TrackerUpdate::remove_assignees: alloc
 pub ai6::directorates::registry::tracker::TrackerUpdate::remove_labels: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::registry::tracker::TrackerUpdate::state: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::tracker::TrackerUpdate::transition: core::option::Option<alloc::string::String>
-pub const ai6::directorates::registry::tracker::REVIEW_REPLY_PREFIX: &str
 pub trait ai6::directorates::registry::tracker::Tracker: core::marker::Send + core::marker::Sync
 pub fn ai6::directorates::registry::tracker::Tracker::capabilities(&self, core::option::Option<alloc::string::String>) -> core::result::Result<ai6::directorates::registry::tracker::TrackerCapabilities, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::registry::tracker::Tracker::create(&self, ai6::directorates::registry::tracker::IssueSpec) -> core::result::Result<ai6::directorates::registry::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::registry::tracker::Tracker::issue(&self, alloc::string::String) -> core::result::Result<ai6::directorates::registry::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::registry::tracker::Tracker::link(&self, ai6::directorates::registry::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::registry::tracker::Tracker::post(&self, ai6::directorates::registry::tracker::TrackerPost) -> core::result::Result<ai6::directorates::registry::tracker::PostedComment, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::registry::tracker::Tracker::pull_for_branch(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::registry::tracker::Tracker::replies(&self, ai6::directorates::registry::tracker::ReplyPoll) -> core::result::Result<ai6::directorates::registry::tracker::ReplyBatch, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::registry::tracker::Tracker::update(&self, ai6::directorates::registry::tracker::TrackerUpdate) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 impl ai6::directorates::registry::tracker::Tracker for guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>
@@ -9379,7 +9353,6 @@ pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::issue(&self, alloc::string::String) -> core::result::Result<ai6::directorates::registry::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::link(&self, ai6::directorates::registry::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::post(&self, ai6::directorates::registry::tracker::TrackerPost) -> core::result::Result<ai6::directorates::registry::tracker::PostedComment, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::pull_for_branch(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::replies(&self, ai6::directorates::registry::tracker::ReplyPoll) -> core::result::Result<ai6::directorates::registry::tracker::ReplyBatch, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::update(&self, ai6::directorates::registry::tracker::TrackerUpdate) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 impl ai6::directorates::registry::tracker::Tracker for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>
@@ -9388,7 +9361,6 @@ pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tr
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::issue(&self, alloc::string::String) -> core::result::Result<ai6::directorates::registry::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::link(&self, ai6::directorates::registry::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::post(&self, ai6::directorates::registry::tracker::TrackerPost) -> core::result::Result<ai6::directorates::registry::tracker::PostedComment, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::pull_for_branch(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::replies(&self, ai6::directorates::registry::tracker::ReplyPoll) -> core::result::Result<ai6::directorates::registry::tracker::ReplyBatch, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::update(&self, ai6::directorates::registry::tracker::TrackerUpdate) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::registry::tracker::settings_from_table<T: guatiao::value::convert::FromValue>(toml::table::Table) -> core::result::Result<T, alloc::string::String>
@@ -10596,11 +10568,11 @@ pub fn ai6::station::plugins::Plugins::terminals(&self) -> alloc::vec::Vec<ai6::
 pub fn ai6::station::plugins::Plugins::theater_provider(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::q::ephemeral::TheaterProvider>, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::theater_provider_with(&self, &str, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::q::ephemeral::TheaterProvider>, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::theater_providers(&self) -> alloc::vec::Vec<ai6::station::plugins::ProviderInfo>
-pub fn ai6::station::plugins::Plugins::theater_transport(&self, &ai6::directorates::m::theaters::TheaterAccess) -> core::result::Result<ai6::directorates::q::transport::TransportClient, alloc::string::String>
+pub fn ai6::station::plugins::Plugins::theater_transport(&self, &str, &ai6::directorates::m::theaters::TheaterAccess) -> core::result::Result<ai6::directorates::q::transport::TransportClient, alloc::string::String>
 pub fn ai6::station::plugins::Plugins::tracker(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::registry::tracker::Tracker>, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::tracker_with(&self, &str, &toml::table::Table) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::registry::tracker::Tracker>, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::trackers(&self) -> alloc::vec::Vec<ai6::station::plugins::ProviderInfo>
-pub fn ai6::station::plugins::Plugins::transport(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::q::transport::Transport>, ai6::station::plugins::PluginBuildError>
+pub fn ai6::station::plugins::Plugins::transport_sources(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<ai6::directorates::q::host::Sources, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::transports(&self) -> alloc::vec::Vec<ai6::station::plugins::ProviderInfo>
 pub fn ai6::station::plugins::Plugins::with_provider_configs(self, alloc::collections::btree::map::BTreeMap<alloc::string::String, guatiao::value::value::Value>) -> Self
 pub struct ai6::station::plugins::ProviderInfo
@@ -12892,11 +12864,6 @@ pub fn ai6::directorates::m::theaters::EphemeralAccess::keeping_failed(self, usi
 pub fn ai6::directorates::m::theaters::EphemeralAccess::new(impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::m::theaters::EphemeralAccess::settings(&self) -> &serde_json::map::Map<alloc::string::String, serde_json::value::Value>
 pub fn ai6::directorates::m::theaters::EphemeralAccess::with_setting(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<serde_json::value::Value>) -> Self
-pub struct ai6::EventTrigger
-pub ai6::EventTrigger::event: alloc::string::String
-pub ai6::EventTrigger::source: alloc::string::String
-impl ai6::directorates::registry::sleepers::EventTrigger
-pub fn ai6::directorates::registry::sleepers::EventTrigger::parse(&str) -> core::result::Result<Self, alloc::string::String>
 #[non_exhaustive] pub struct ai6::Evidence
 pub ai6::Evidence::at: f64
 pub ai6::Evidence::deliverable: ai6::directorates::m::deliverables::Deliverable
@@ -13096,7 +13063,6 @@ pub fn ai6::directorates::registry::store::FileRegistry::queue_outbox(&self, &ai
 pub fn ai6::directorates::registry::store::FileRegistry::record_created_issues(&self, &str, &[alloc::string::String], &[alloc::string::String]) -> core::io::error::Result<ai6::directorates::registry::mission_issues::IssueProposal>
 pub fn ai6::directorates::registry::store::FileRegistry::resolve_held_outbox(&self, &str, bool, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::mission_issues::OutboxEntry>>
 pub fn ai6::directorates::registry::store::FileRegistry::sending_outbox(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::mission_issues::OutboxEntry>>
-pub fn ai6::directorates::registry::store::FileRegistry::set_issue_branch(&self, &str, core::option::Option<&str>) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::set_issue_cursor(&self, &str, &str, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::set_issue_snapshot(&self, &str, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::mission_issues::IssueSnapshot) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::set_issue_status(&self, &str, &str, &str, core::option::Option<&str>, core::option::Option<&str>) -> core::io::error::Result<()>
@@ -13155,7 +13121,6 @@ pub fn ai6::directorates::registry::store::FileRegistry::store_sealed(&self, &st
 impl ai6::directorates::registry::sleepers::SleeperStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
-pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::store::FileRegistry::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
@@ -13274,6 +13239,9 @@ pub struct ai6::Forward
 impl ai6::directorates::q::transport::Forward
 pub fn ai6::directorates::q::transport::Forward::close(&self) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::transport::Forward::info(&self) -> &ai6::directorates::q::transport::ForwardInfo
+pub fn ai6::directorates::q::transport::Forward::new(ai6::directorates::q::transport::ForwardInfo, alloc::boxed::Box<dyn ai6::directorates::q::transport::ForwardHandle>) -> Self
+impl core::ops::drop::Drop for ai6::directorates::q::transport::Forward
+pub fn ai6::directorates::q::transport::Forward::drop(&mut self)
 pub struct ai6::ForwardInfo
 pub ai6::ForwardInfo::remote_host: alloc::string::String
 pub ai6::ForwardInfo::remote_port: u16
@@ -14786,7 +14754,6 @@ pub fn ai6::directorates::m::assistant::SkillEntry::pin(&self) -> core::option::
 pub fn ai6::directorates::m::assistant::SkillEntry::pinned(self, coqui_peer::id::PeerId) -> Self
 pub struct ai6::Sleeper
 pub ai6::Sleeper::agent: core::option::Option<alloc::string::String>
-pub ai6::Sleeper::on: core::option::Option<alloc::string::String>
 pub ai6::Sleeper::priority: i64
 pub ai6::Sleeper::prompt: alloc::string::String
 pub ai6::Sleeper::resume: bool
@@ -14799,9 +14766,7 @@ impl ai6::directorates::registry::sleepers::Sleeper
 pub fn ai6::directorates::registry::sleepers::Sleeper::due_window(&self, i64, i64, &ai6::directorates::registry::limits::SleeperLimits) -> core::option::Option<i64>
 pub fn ai6::directorates::registry::sleepers::Sleeper::fingerprint(&self) -> alloc::string::String
 pub fn ai6::directorates::registry::sleepers::Sleeper::latest_window(&self, i64, &ai6::directorates::registry::limits::SleeperLimits) -> core::option::Option<i64>
-pub fn ai6::directorates::registry::sleepers::Sleeper::trigger(&self) -> core::option::Option<ai6::directorates::registry::sleepers::EventTrigger>
 pub fn ai6::directorates::registry::sleepers::Sleeper::validate(&self) -> core::result::Result<(), alloc::string::String>
-pub fn ai6::directorates::registry::sleepers::Sleeper::when(&self) -> &str
 pub fn ai6::directorates::registry::sleepers::Sleeper::window_before(&self, i64, &ai6::directorates::registry::limits::SleeperLimits) -> core::option::Option<i64>
 pub struct ai6::SleeperAuthorization
 pub ai6::SleeperAuthorization::at: i64
@@ -14809,13 +14774,6 @@ pub ai6::SleeperAuthorization::authorized_by: alloc::string::String
 pub ai6::SleeperAuthorization::disabled: bool
 pub ai6::SleeperAuthorization::fingerprint: alloc::string::String
 pub ai6::SleeperAuthorization::mark: core::option::Option<ai6::directorates::registry::sleepers::SleeperMark>
-pub struct ai6::SleeperEvent
-pub ai6::SleeperEvent::event: alloc::string::String
-pub ai6::SleeperEvent::instance: alloc::string::String
-pub ai6::SleeperEvent::item: alloc::string::String
-pub ai6::SleeperEvent::revision: alloc::string::String
-impl ai6::directorates::registry::sleepers::SleeperEvent
-pub fn ai6::directorates::registry::sleepers::SleeperEvent::label(&self) -> alloc::string::String
 #[non_exhaustive] pub struct ai6::SleeperLimits
 pub ai6::SleeperLimits::catch_up: core::option::Option<ai6::bounds::TimeLimit>
 pub ai6::SleeperLimits::lookback_days: u32
@@ -14842,7 +14800,6 @@ pub ai6::SourceItem::author: core::option::Option<alloc::string::String>
 pub ai6::SourceItem::body: alloc::string::String
 pub ai6::SourceItem::code: core::option::Option<alloc::string::String>
 pub ai6::SourceItem::code_tag: core::option::Option<alloc::string::String>
-pub ai6::SourceItem::event: core::option::Option<alloc::string::String>
 pub ai6::SourceItem::id: alloc::string::String
 pub ai6::SourceItem::labels: alloc::vec::Vec<alloc::string::String>
 pub ai6::SourceItem::title: alloc::string::String
@@ -15055,7 +15012,6 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::queue_outbox(&self, &ai6::
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_created_issues(&self, &str, &[alloc::string::String], &[alloc::string::String]) -> core::io::error::Result<ai6::directorates::registry::mission_issues::IssueProposal>
 pub fn ai6::directorates::registry::sql::SqlRegistry::resolve_held_outbox(&self, &str, bool, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::mission_issues::OutboxEntry>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::sending_outbox(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::mission_issues::OutboxEntry>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::set_issue_branch(&self, &str, core::option::Option<&str>) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_issue_cursor(&self, &str, &str, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_issue_snapshot(&self, &str, &str, &str, core::option::Option<&str>, &ai6::directorates::registry::mission_issues::IssueSnapshot) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_issue_status(&self, &str, &str, &str, core::option::Option<&str>, core::option::Option<&str>) -> core::io::error::Result<()>
@@ -15114,7 +15070,6 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::store_sealed(&self, &str, 
 impl ai6::directorates::registry::sleepers::SleeperStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
-pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
@@ -15219,6 +15174,7 @@ pub ai6::SshAccess::trust_on_first_use: bool
 pub ai6::SshAccess::user: core::option::Option<alloc::string::String>
 impl ai6::directorates::m::theaters::SshAccess
 pub fn ai6::directorates::m::theaters::SshAccess::new(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::m::theaters::SshAccess::provider_settings(&self) -> serde_json::map::Map<alloc::string::String, serde_json::value::Value>
 pub fn ai6::directorates::m::theaters::SshAccess::trusting_on_first_use(self) -> Self
 pub fn ai6::directorates::m::theaters::SshAccess::with_connect_timeout_secs(self, u64) -> Self
 pub fn ai6::directorates::m::theaters::SshAccess::with_host_key(self, impl core::convert::Into<alloc::string::String>) -> Self
@@ -15578,6 +15534,8 @@ pub fn ai6::directorates::m::theaters::TransportAccess::with_setting(self, impl 
 pub struct ai6::TransportClient
 impl ai6::directorates::q::transport::TransportClient
 pub fn ai6::directorates::q::transport::TransportClient::capabilities(&self) -> core::result::Result<ai6::directorates::q::transport::Capabilities, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::transport::TransportClient::environment(&self) -> core::option::Option<alloc::sync::Arc<dyn agentic_host::environment::Environment>>
+pub fn ai6::directorates::q::transport::TransportClient::environment_in(&self, core::option::Option<&str>, &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::option::Option<alloc::sync::Arc<dyn agentic_host::environment::Environment>>
 pub fn ai6::directorates::q::transport::TransportClient::forward(&self, &ai6::directorates::q::transport::ForwardSpec) -> core::result::Result<ai6::directorates::q::transport::Forward, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::transport::TransportClient::list_dir(&self, &str) -> core::result::Result<ai6::directorates::q::transport::DirListing, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::transport::TransportClient::new(alloc::boxed::Box<dyn ai6::directorates::q::transport::Transport>) -> Self
@@ -15928,7 +15886,6 @@ pub const ai6::READ_TIMED_OUT: i64
 pub const ai6::RESERVED_ROLES: [&str; 4]
 pub const ai6::REVIEW: &str
 pub const ai6::REVIEW_DATA_KEY: &str
-pub const ai6::REVIEW_REPLY_PREFIX: &str
 pub const ai6::REVIEW_SOURCE: &str
 pub const ai6::SAFE_HOUSE_DELETE: &str
 pub const ai6::SCOPE_KINDS: [&str; 5]
@@ -16415,6 +16372,8 @@ pub fn ai6::directorates::registry::store::FileRegistry::control(&self, &str) ->
 pub fn ai6::directorates::registry::store::FileRegistry::forget_controls(&self, f64) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::open_controls(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::controls::ControlRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::put_control(&self, &ai6::directorates::registry::controls::ControlRecord) -> core::io::error::Result<()>
+pub trait ai6::ForwardHandle: core::marker::Send + core::marker::Sync
+pub fn ai6::ForwardHandle::close(&self)
 pub trait ai6::HoldStore
 pub fn ai6::HoldStore::holds(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::holds::RosterHold>>
 pub fn ai6::HoldStore::lift_hold(&self, &str, &str, core::option::Option<&ai6::directorates::m::roster::RouteRef>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::holds::RosterHold>>
@@ -16675,7 +16634,6 @@ pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_ki
 pub trait ai6::SleeperStore
 pub fn ai6::SleeperStore::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::SleeperStore::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
-pub fn ai6::SleeperStore::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::SleeperStore::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::SleeperStore::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::SleeperStore::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
@@ -16683,7 +16641,6 @@ pub fn ai6::SleeperStore::sleeper_authorization(&self, &str, &str) -> core::io::
 impl ai6::directorates::registry::sleepers::SleeperStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
-pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
@@ -16691,7 +16648,6 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::sleeper_authorization(&sel
 impl ai6::directorates::registry::sleepers::SleeperStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
-pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::store::FileRegistry::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
@@ -16816,7 +16772,6 @@ pub fn ai6::Tracker::create(&self, ai6::directorates::registry::tracker::IssueSp
 pub fn ai6::Tracker::issue(&self, alloc::string::String) -> core::result::Result<ai6::directorates::registry::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
 pub fn ai6::Tracker::link(&self, ai6::directorates::registry::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 pub fn ai6::Tracker::post(&self, ai6::directorates::registry::tracker::TrackerPost) -> core::result::Result<ai6::directorates::registry::tracker::PostedComment, guatiao::library::kind::ProviderError>
-pub fn ai6::Tracker::pull_for_branch(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::Tracker::replies(&self, ai6::directorates::registry::tracker::ReplyPoll) -> core::result::Result<ai6::directorates::registry::tracker::ReplyBatch, guatiao::library::kind::ProviderError>
 pub fn ai6::Tracker::update(&self, ai6::directorates::registry::tracker::TrackerUpdate) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 impl ai6::directorates::registry::tracker::Tracker for guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>
@@ -16825,7 +16780,6 @@ pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::issue(&self, alloc::string::String) -> core::result::Result<ai6::directorates::registry::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::link(&self, ai6::directorates::registry::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::post(&self, ai6::directorates::registry::tracker::TrackerPost) -> core::result::Result<ai6::directorates::registry::tracker::PostedComment, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::pull_for_branch(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::replies(&self, ai6::directorates::registry::tracker::ReplyPoll) -> core::result::Result<ai6::directorates::registry::tracker::ReplyBatch, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::update(&self, ai6::directorates::registry::tracker::TrackerUpdate) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 impl ai6::directorates::registry::tracker::Tracker for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>
@@ -16834,61 +16788,30 @@ pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tr
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::issue(&self, alloc::string::String) -> core::result::Result<ai6::directorates::registry::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::link(&self, ai6::directorates::registry::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::post(&self, ai6::directorates::registry::tracker::TrackerPost) -> core::result::Result<ai6::directorates::registry::tracker::PostedComment, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::pull_for_branch(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::replies(&self, ai6::directorates::registry::tracker::ReplyPoll) -> core::result::Result<ai6::directorates::registry::tracker::ReplyBatch, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::update(&self, ai6::directorates::registry::tracker::TrackerUpdate) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 pub trait ai6::Transport: core::marker::Send + core::marker::Sync
-pub fn ai6::Transport::capabilities(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::Transport::capabilities_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::Transport::forward(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::transport::TransportForward>, guatiao::library::kind::ProviderError>
-pub fn ai6::Transport::list_dir(&self, &str) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::Transport::list_dir_in(&self, &str, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::Transport::open_terminal(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
-pub fn ai6::Transport::probe(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::Transport::probe_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::Transport::read_file(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::Transport::read_file_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::Transport::run(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::Transport::run_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::Transport::write_file(&self, &guatiao::value::value::Value) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-impl ai6::directorates::q::transport::Transport for guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::capabilities(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::capabilities_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::forward(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::transport::TransportForward>, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::list_dir(&self, &str) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::list_dir_in(&self, &str, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::open_terminal(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::probe(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::probe_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::read_file(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::read_file_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::run(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::run_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::transport::Transport>::write_file(&self, &guatiao::value::value::Value) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-impl ai6::directorates::q::transport::Transport for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::capabilities(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::capabilities_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::forward(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::transport::TransportForward>, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::list_dir(&self, &str) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::list_dir_in(&self, &str, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::open_terminal(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::probe(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::probe_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::read_file(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::read_file_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::run(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::run_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::Transport>::write_file(&self, &guatiao::value::value::Value) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-pub trait ai6::TransportForward: core::marker::Send + core::marker::Sync
-pub fn ai6::TransportForward::close(&self) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-pub fn ai6::TransportForward::info(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::TransportForward::info_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::TransportForward::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6::directorates::q::transport::TransportForward> where Self: core::marker::Sized + core::marker::Send + 'static
-impl ai6::directorates::q::transport::TransportForward for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::TransportForward>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::TransportForward>::close(&self) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::TransportForward>::info(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::TransportForward>::info_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::transport::TransportForward>::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6::directorates::q::transport::TransportForward> where Self: core::marker::Sized + core::marker::Send + 'static
+pub fn ai6::Transport::capabilities(&self) -> core::result::Result<ai6::directorates::q::transport::Capabilities, guatiao::library::kind::ProviderError>
+pub fn ai6::Transport::environment(&self) -> core::option::Option<alloc::sync::Arc<dyn agentic_host::environment::Environment>>
+pub fn ai6::Transport::environment_in(&self, core::option::Option<&str>, &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::option::Option<alloc::sync::Arc<dyn agentic_host::environment::Environment>>
+pub fn ai6::Transport::forward(&self, &ai6::directorates::q::transport::ForwardSpec) -> core::result::Result<ai6::directorates::q::transport::Forward, guatiao::library::kind::ProviderError>
+pub fn ai6::Transport::list_dir(&self, &str) -> core::result::Result<ai6::directorates::q::transport::DirListing, guatiao::library::kind::ProviderError>
+pub fn ai6::Transport::open_terminal(&self, &ai6::directorates::q::terminal::Spec) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
+pub fn ai6::Transport::probe(&self) -> core::result::Result<ai6::directorates::q::transport::Capabilities, guatiao::library::kind::ProviderError>
+pub fn ai6::Transport::read_file(&self, &ai6::directorates::q::transport::ReadSpec) -> core::result::Result<ai6::directorates::q::transport::FileData, guatiao::library::kind::ProviderError>
+pub fn ai6::Transport::run(&self, &ai6::directorates::q::transport::RunSpec) -> core::result::Result<ai6::directorates::q::transport::Output, guatiao::library::kind::ProviderError>
+pub fn ai6::Transport::write_file(&self, &ai6::directorates::q::transport::WriteSpec) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+impl ai6::directorates::q::transport::Transport for ai6::directorates::q::host::HostTransport
+pub fn ai6::directorates::q::host::HostTransport::capabilities(&self) -> core::result::Result<ai6::directorates::q::transport::Capabilities, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::HostTransport::environment(&self) -> core::option::Option<alloc::sync::Arc<dyn agentic_host::environment::Environment>>
+pub fn ai6::directorates::q::host::HostTransport::environment_in(&self, core::option::Option<&str>, &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::option::Option<alloc::sync::Arc<dyn agentic_host::environment::Environment>>
+pub fn ai6::directorates::q::host::HostTransport::forward(&self, &ai6::directorates::q::transport::ForwardSpec) -> core::result::Result<ai6::directorates::q::transport::Forward, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::HostTransport::list_dir(&self, &str) -> core::result::Result<ai6::directorates::q::transport::DirListing, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::HostTransport::open_terminal(&self, &ai6::directorates::q::terminal::Spec) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::HostTransport::probe(&self) -> core::result::Result<ai6::directorates::q::transport::Capabilities, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::HostTransport::read_file(&self, &ai6::directorates::q::transport::ReadSpec) -> core::result::Result<ai6::directorates::q::transport::FileData, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::HostTransport::run(&self, &ai6::directorates::q::transport::RunSpec) -> core::result::Result<ai6::directorates::q::transport::Output, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::HostTransport::write_file(&self, &ai6::directorates::q::transport::WriteSpec) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 pub trait ai6::UsageStore
 pub fn ai6::UsageStore::mission_usage(&self, core::option::Option<&str>, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::medical::usage::MissionUsage>>
 pub fn ai6::UsageStore::operation_cost_on_day(&self, core::option::Option<&str>, i64) -> core::io::error::Result<u64>

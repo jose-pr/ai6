@@ -5,9 +5,10 @@ and files the agent harness uses. A Station is the node that places and supervis
 Run; the Theater is the place it works. They are separate on purpose, the way a
 Kubernetes node is separate from the container runtime it drives.
 
-A Station reaches a Theater through a **transport**: the way in. `local` is the Station's own
-machine, `ssh` is an SSH server, and other transports (a container, a VM, an Android device)
-are providers that declare what they can do. A Theater is whatever its transport reaches.
+A Station reaches a Theater through a **transport**: the way in. The Station's own machine, an SSH
+server, a container, a QEMU guest, an Android device and a WSL distribution are each a provider of
+the shared `agentic-host` crates, linked into `ai6`, that declares what it can do. A Theater is
+whatever its transport reaches.
 
 ## Declaring Theaters
 
@@ -133,8 +134,9 @@ access = { ssh = { host = "build.example.net", user = "ci", port = 22,
 `user` defaults to the Station's user, `port` to 22 and `identity` to the first of
 `~/.ssh/id_ed25519`, `id_ecdsa` and `id_rsa` that exists. **A key is never in configuration**:
 only the path of an unencrypted private key file is, and a passphrase-protected key is
-refused. The SSH client is built into the `ssh` transport provider (`russh`), so nothing
-depends on an installed `ssh` or on `ControlMaster`, and it behaves the same on every OS. The
+refused. The SSH client is built into the `ssh` provider (`russh`), so nothing
+depends on an installed `ssh` or on `ControlMaster`, and it behaves the same on every OS. A host key
+nobody pinned is checked against `~/.ssh/known_hosts`. The
 remote side must have a POSIX shell.
 
 Three more optional keys bound a connection: `exit_grace_ms` (default 1000) is how long output and
@@ -171,19 +173,18 @@ Theater's declared facts (`GET /v1/stations`, and the Theater's tooltip in Outer
 
 | Transport | Capabilities |
 | --- | --- |
-| `local` | `run`, `files`; the Station adds `terminal` from its Terminal provider |
-| `ssh` | `terminal` (a pty), `run`, `files` (SFTP), `forward` (reverse); `os` and `arch` from a probe |
-| `adb` | `run`, `files`, `forward` (`adb reverse` to the Station's loopback); an Android device, so `agents = "remote-hands"` |
+| `native` | `run`, `files`, `terminal`; the Station's own machine (the `local` Theater) |
+| `ssh` | `terminal` (a pty), `run`, `files` (SFTP), `forward` (reverse); `os` and `arch` from the connection |
+| `adb` | `run`, `files`; an Android device, so `agents = "remote-hands"` |
 | `container` | `run`, `files`; a running Docker or Podman container, files need a POSIX `sh` in it |
 | `qemu` | `run`, `files`; a QEMU guest through its guest agent, files need a POSIX `sh` in the guest |
+| `wsl` | `run`, `files`; a WSL distribution, on a Windows Station |
 
-The `adb`, `container` and `qemu` transports are configured with
+The `adb`, `container`, `qemu` and `wsl` transports are configured with
 `access = { transport = { provider = "adb", config = { serial = "emulator-5554" } } }` (and
-`{ container = "build", engine = "podman" }`, `{ address = "127.0.0.1:4555" }`); each
-provider's API header lists its settings. Besides what names the target, `adb` and `container` take
-`reader_grace_ms` (default 1000, how long the output readers get once a command has ended), and the
-Station's own host (the `local` transport) takes it from `[providers.local]` of the `station`
-record.
+`{ container = "build", engine = "podman" }`, `{ address = "127.0.0.1:4555" }`, `{ distribution = "…" }`); each
+provider's API header (in the agentic-host repository) lists its settings, and the Station's own host
+takes `[providers.native]` of the `station` record. Paths on a Theater are absolute.
 
 A Theater that has not answered yet is probed in the background, so a dead host never delays
 a check-in; until it answers the Theater is listed as unreachable with the reason, and
@@ -209,26 +210,36 @@ placement rules it out.
 out with the missing capability named. Placement previews show the mode of each choice.
 
 In remote-hands mode the Station starts the harness in a scratch directory under its state
-directory (`remote-hands/<mission>`, not removed), switches off the harness's own shell and
-file tools (Claude Code's `--disallowedTools`; Codex's `features.shell_tool = false`, and a
-read-only sandbox that asks nothing, which refuses its patches), and gives it four tools on a per-Run authenticated MCP endpoint, bound to the
-Mission:
+directory (`remote-hands/<mission>`, not removed) and gives it the Theater's environment, in the way its
+harness takes best:
+
+- **Codex** works through its own environment backend: the Station serves an exec-server over the Theater
+  and Codex registers it (`environment/add`), so every tool Codex has, a later one too, acts on the Theater.
+- **Claude Code** keeps its shell, and a hook of a plugin the Station writes runs each command on the Theater
+  and refuses its file tools; the file tools are the MCP tools below. A hook that cannot run refuses the call.
+- **Any other harness**, and a Run at `desk` or `read` clearance, gets the tools only: its own shell and file
+  tools are switched off (Claude Code's `--disallowedTools`; Codex's `features.shell_tool = false`, and a
+  read-only sandbox that asks nothing, which refuses its patches).
+
+The tools are on a per-Run authenticated MCP endpoint, bound to the Mission:
 
 | Tool | Does |
 | --- | --- |
-| `theater_run` | Run a command (`command` for `sh -c`, or `argv`); returns exit code, stdout and stderr. |
-| `theater_read` | Read part of a UTF-8 file. |
-| `theater_write` | Write or append a UTF-8 file, optionally creating directories. |
-| `theater_list` | List a directory. |
+| `exec` | Run a program (`program`, `args`, `cwd`); returns its output and exit status. |
+| `fs_read` | Read a UTF-8 file, from a line, up to a limit. |
+| `fs_write` | Write a UTF-8 file, replacing it. |
+| `edit` | Replace a string in a file; its other bytes stay as they are. |
+| `apply_patch` | Apply a patch of added and updated files. |
+| `fs_list` | List a directory. |
 
-A tool call may take as long as `[theater_tools] max_timeout` (a command asks for less with
-`timeout_secs`); the Station tells the harness's MCP client to wait that long and 30 s more.
+Every command passes the green ink gate first, in each way. A tool call may take as long as
+`[theater_tools] max_timeout`; the Station tells the harness's MCP client to wait that long and 30 s more.
 
 Relative paths are resolved against the Mission's working directory on the Theater: the
 Operation's `path` when the Operation is bound to this Theater (its checkout is there), else
 the Theater's `workdir`. An Operation with a `path` that is not bound to a Theater is placed
-on a remote-hands Theater only if that Theater has a `workdir`. A file tool on a transport
-without `files` answers that it is unavailable and points at `theater_run`.
+on a remote-hands Theater only if that Theater has a `workdir`. A Theater without `files` offers no file
+tools and the harness is pointed at `exec`.
 
 ## Ephemeral Theaters
 
@@ -249,8 +260,8 @@ install = { git = "dnf install -y git" }
 ```
 
 - `provider` is a Theater provider (kind `ai6_theater_provider`); `ephemeral-container`
-  (`ai6-theater-container`) makes a Docker or Podman container from `image` and needs the
-  `container` transport loaded beside it. `config` is the provider's own settings.
+  (`ai6-theater-container`) makes a Docker or Podman container from `image`; the Station reaches it
+  through its built-in `container` transport. `config` is the provider's own settings.
 - An Operation binds to the template by its ID (`theater = "scratch"`). When the Mission first
   starts, the Station has the provider make `scratch-<mission>`, reaches it through the
   transport the provider names, fits it out as `requires` and `provision` say (the same
@@ -407,7 +418,7 @@ login `PATH`, so the overlay's `bin/` goes before it rather than in place of it.
 - **Text.** An overlay with only text needs nothing else there. An overlay with code waits for what it
   needs, as [Code in an overlay](agents.md#code-in-an-overlay) says.
 - **Remote hands.** The harness is on the Station and has no file or shell tool, so the overlays go to
-  the Theater, its context names them there, `theater_read` reads them, and `theater_run`'s commands
+  the Theater, its context names them there, `fs_read` reads them, and `exec`'s commands
   get their environment. Skills are routing lines. `desk` keeps both tools from running anything.
 - **Records.** Which digest was last prepared on a Theater is kept on the Station, per Theater, under its
   state directory. An ephemeral Theater is a new one each time, so its overlays are placed and prepared
@@ -439,8 +450,8 @@ to ask why.
   history or cover check; it works in the directory it is given.
 - A Station-provided egress proxy (`egress = "station"`) is recorded and requires `forward`,
   but no proxy is started yet.
-- A terminal over the `adb`, `container` and `qemu` transports, and a QEMU guest agent that
-  can end a process it started (a timeout leaves it running in the guest).
+- A terminal over the `adb`, `container` and `qemu` transports, and a container or QEMU guest that
+  can end a process it started (a timeout ends the client, and a program in the guest may keep running).
 - Ephemeral virtual machines: only containers have a Theater provider. Destroying a kept
   Theater early is not yet a step an operator approves in green ink; the sweep's bounds
   remove it.
