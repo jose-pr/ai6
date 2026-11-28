@@ -2096,6 +2096,8 @@ impl ai6::AgentSession for ClaudeRun {
     /// Ends Claude Code. The caller may remove the working directory next, which it holds until
     /// it has exited, so this waits for that.
     fn close(&self) -> Result<(), ProviderError> {
+        // The exit this causes is no failure, and the Station's log does not say it is one.
+        self.shared.ended_reported.store(true, Ordering::Release);
         if let Some(session) = &self.session {
             session.close();
         }
@@ -2377,6 +2379,31 @@ fn refuse(status: Status, error: impl std::fmt::Display) -> ProviderError {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_harness_the_station_closed_is_not_reported_as_having_exited() {
+        let shared = Arc::new(Shared::new(None, None, Arc::new(Link::default())));
+        let run = ClaudeRun {
+            session: None,
+            shared: Arc::clone(&shared),
+            _private: None,
+        };
+        run.close().unwrap();
+        shared.ended("Claude Code exited with code 1 before completing the session");
+        assert!(
+            run.next_event(0).unwrap().is_none(),
+            "the exit the close caused is no failed event"
+        );
+        // One that ends by itself still is reported.
+        let alone = Arc::new(Shared::new(None, None, Arc::new(Link::default())));
+        let run = ClaudeRun {
+            session: None,
+            shared: Arc::clone(&alone),
+            _private: None,
+        };
+        alone.ended("Claude Code exited with code 1 before completing the session");
+        assert_eq!(run.next_event(0).unwrap().unwrap().kind, "failed");
+    }
+
     use super::*;
     use ai6::LimitKind;
     use ai6::directorates::q::terminal::{
