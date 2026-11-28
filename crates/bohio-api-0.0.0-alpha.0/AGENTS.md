@@ -1,0 +1,145 @@
+# `bohio-api` — API header
+
+Header-file-style reference for the `bohio-api` crate: every public item with its signature, contract and gotchas, so the
+crate can be used without reading its source. It ships inside the package and is self-contained. Development documentation lives
+with the source at <https://github.com/Boriken-Dev/bohio>.
+
+| Feature | Adds | Default |
+| --- | --- | --- |
+| `testing` | `bohio_api::testing`: in-memory sources for tests | off |
+
+MSRV Rust 1.89. Depends on `guatiao` (a git revision, feature `provider`), re-exported as `bohio_api::guatiao`.
+`#![forbid(unsafe_code)]`: guatiao's macros generate the C shims safely. Version `0.0.0-alpha.0`, not published.
+
+Imports: the root holds the six source traits (`TerminalSource`, `DesktopSource`, `PowerSource`, `MediaSource`, `ExecSource`,
+`FilesSource`), the object kinds (`Terminal`, `DesktopSession`, `BlockReader`, `Process`, `Directory`, `DirReader`, `File`), the models, `unsupported(msg)` and `unavailable(msg)` (the two
+`ProviderError`s a provider answers most), and `Interval(pub Duration)`, the type of a provider setting that is a length of time: a number of
+seconds (`5`) or text with a unit (`500ms`, `30s`, `5m`, `1h`), `Interval::parse`, `.text()`, `.get()`, `from_secs`, `from_millis`. Modules: `terminal`, `desktop`, `power`, `media`, `exec`, `files`, `interval`, `model`, `vocab`, `contract`,
+`testing` (feature).
+
+## Kinds
+
+Every method takes `&self` and answers `Result<_, ProviderError>`. A defaulted method is optional and answers `unsupported`.
+A kind grows only by appending defaulted methods; each kind's `FLOOR_HASH` is pinned by `tests/kinds.rs`.
+
+```rust
+#[guatiao::kind(name = "bohio_terminal")]          pub trait TerminalSource: Send + Sync { fn describe(&self) -> Result<SourceInfo, _>; fn open(&self, TerminalOpen) -> Result<Object<dyn Terminal>, _>; }
+#[guatiao::kind(object, name = "bohio_terminal_session")]
+pub trait Terminal: Send + Sync {
+    fn read(&self, dst: &mut [u8], wait_ms: u64) -> Result<i64, _>;   // bytes; 0 = none in time; -1 = ended for good
+    fn write(&self, data: &[u8]) -> Result<u64, _>;
+    fn kill(&self) -> Result<TerminalExit, _>;                        // ends the program and its tree; a console only lets go
+    fn exit(&self) -> Result<Option<TerminalExit>, _>;                // None while it runs
+    fn pid(&self) -> Result<Option<u64>, _> { Ok(None) }
+    fn resize(&self, cols: u16, rows: u16) -> Result<(), _> { unsupported }
+    fn signal(&self, name: &str) -> Result<Delivery, _> { unsupported }
+}
+#[guatiao::kind(name = "bohio_desktop")]           pub trait DesktopSource: Send + Sync { fn describe(..); fn open(&self) -> Result<Object<dyn DesktopSession>, _>; }
+#[guatiao::kind(object, name = "bohio_desktop_session")]
+pub trait DesktopSession: Send + Sync {
+    fn state(&self) -> Result<StateModel, _>;
+    fn frame_size(&self, display: &str, region: Option<RectModel>) -> Result<FrameHeader, _>;
+    fn capture(&self, display: &str, region: Option<RectModel>, dst: &mut [u8]) -> Result<FrameHeader, _>;   // RGB into the caller's buffer, once
+    fn input(&self, events: Vec<InputModel>) -> Result<u64, _> { unsupported }
+    fn cursor(&self) -> Result<Option<InputModel>, _> { Ok(None) }
+    fn clipboard_text(&self) -> Result<String, _> { unsupported }
+    fn set_clipboard_text(&self, text: &str) -> Result<(), _> { unsupported }
+}
+#[guatiao::kind(name = "bohio_power")]             pub trait PowerSource: Send + Sync { fn describe(..); fn state(&self) -> Result<PowerState, _>; fn act(&self, action: &str) -> Result<PowerState, _>; }
+#[guatiao::kind(name = "bohio_media")]
+pub trait MediaSource: Send + Sync {
+    fn describe(..); fn status(&self) -> Result<Vec<MediaSlot>, _>; fn eject(&self, slot: &str) -> Result<MediaSlot, _>;
+    fn insert_url(&self, slot: &str, url: &str) -> Result<MediaSlot, _> { unsupported }
+    fn insert_reader(&self, slot: &str, name: &str, reader: Object<dyn BlockReader>) -> Result<MediaSlot, _> { unsupported }
+}
+#[guatiao::kind(object, name = "bohio_block_reader")] pub trait BlockReader: Send + Sync { fn size(&self) -> Result<u64, _>; fn read_at(&self, offset: u64, dst: &mut [u8]) -> Result<u64, _>; }
+```
+
+```rust
+#[guatiao::kind(name = "bohio_exec")]
+pub trait ExecSource: Send + Sync { fn describe(..); fn start(&self, request: ExecStart) -> Result<Object<dyn Process>, _>; }
+#[guatiao::kind(object, name = "bohio_exec_process")]
+pub trait Process: Send + Sync {
+    fn read(&self, stream: u8, dst: &mut [u8], wait_ms: u64) -> Result<i64, _>;   // exec::STDOUT (1) or exec::STDERR (2); bytes; 0 = none in time; -1 = that stream ended
+    fn write(&self, data: &[u8]) -> Result<u64, _>;                               // standard input
+    fn close_input(&self) -> Result<(), _>;
+    fn wait(&self, wait_ms: u64) -> Result<Option<TerminalExit>, _>;              // None while it runs
+    fn kill(&self) -> Result<TerminalExit, _>;                                    // ends the program and its tree; answers the same when repeated
+    fn pid(&self) -> Result<Option<u64>, _> { Ok(None) }
+    fn signal(&self, name: &str) -> Result<Delivery, _> { unsupported }
+}
+```
+
+`ExecSource::start` errors carry a `files::word` at the start of the message (`not_found: ...`, `denied: ...`, `io: ...`) so the host maps
+a missing program and a refused one apart. The kinds of files (`bohio_files`, `bohio_directory`, `bohio_dir_reader`, `bohio_file`) are in `bohio_api::files`.
+
+A provider's status maps to the wire error a peer sees: `UNSUPPORTED` is `unsupported`, `NOT_FOUND` `not_found`, `BAD_VALUE`
+`bad_request`, `BUSY` `busy`, `GONE` `unavailable`, `INTERNAL` `io`.
+
+## Files kind (`bohio_api::files`)
+
+```rust
+#[guatiao::kind(name = "bohio_files")]   pub trait FilesSource: Send + Sync { fn describe(..); fn open_dir(&self, path: &str) -> Result<Object<dyn Directory>, _>;
+    fn rename_across(&self, from_root: &str, from: &str, to_root: &str, to: &str, overwrite: bool) -> Result<(), _> { unsupported } }
+#[guatiao::kind(object, name = "bohio_directory")]
+pub trait Directory: Send + Sync {   // a `relative` name is below the handle (`.` is it); a `confined` source refuses one that leaves it
+    fn open_dir(&self, relative: &str) -> Result<Object<dyn Directory>, _>;
+    fn stat(&self, relative: &str, follow: bool) -> Result<FileStat, _>;
+    fn read_dir(&self, relative: &str) -> Result<Object<dyn DirReader>, _>;
+    fn open_file(&self, relative: &str, options: OpenModel) -> Result<Object<dyn File>, _>;
+    fn create_dir(&self, relative: &str, mode: Option<u32>, parents: bool) -> Result<(), _>;
+    fn remove_dir(&self, relative: &str) -> Result<(), _>;  fn remove_dir_all(..);  fn remove_file(..);        // a file or a link
+    fn rename(&self, from: &str, to: &str, overwrite: bool) -> Result<(), _>;                                 // both below this handle
+    fn hard_link(&self, from: &str, to: &str) -> Result<(), _> { unsupported }
+    fn symlink(&self, target: &str, link: &str, to_directory: bool) -> Result<(), _>;  fn read_link(&self, relative: &str) -> Result<String, _>;
+    fn set_times(&self, relative: &str, accessed: Option<TimeModel>, modified: Option<TimeModel>) -> Result<(), _>;
+    fn set_mode(&self, relative: &str, mode: u32) -> Result<(), _>;  fn set_readonly(&self, relative: &str, readonly: bool) -> Result<(), _>;
+    fn statvfs(&self, relative: &str) -> Result<VfsStat, _> { unsupported }
+}
+#[guatiao::kind(object, name = "bohio_dir_reader")]  pub trait DirReader: Send + Sync { fn next(&self, max: u64) -> Result<Vec<DirEntryModel>, _>; }  // empty = the end
+#[guatiao::kind(object, name = "bohio_file")]
+pub trait File: Send + Sync { fn read_at(&self, offset: u64, dst: &mut [u8]) -> Result<u64, _>; fn write_at(&self, offset: u64, data: &[u8]) -> Result<u64, _>;
+    fn set_len(&self, len: u64) -> Result<(), _>; fn sync(&self) -> Result<(), _>; fn stat(&self) -> Result<FileStat, _>;
+    fn set_modified(&self, time: TimeModel) -> Result<(), _>; fn set_mode(&self, mode: u32) -> Result<(), _>; }
+```
+
+A failure starts its message with a word (`files::word`: `not_found`, `denied`, `outside_root`, `exists`, `not_a_directory`, `is_a_directory`,
+`not_empty`, `invalid`, `unsupported`, `io`, `crosses_devices`): `files::failure(word, text)` makes one, `files::failure_kind` reads it,
+`files::io_error` and `files::failure_of` turn it into and from a `std::io::Error` so a host and a source agree on what each word means.
+`OpenModel { read, write, create, create_new, truncate, append, mode }` (`append`: every write goes to the end, whatever its offset);
+`FileStat { kind, size, modified, accessed, created, mode, readonly, attributes, device, inode, links, owner /* Option<u64>: the user id on Unix, from the SFTP attributes for ssh */ }` (`kind` is `file`, `dir`,
+`symlink` or `other`, `vocab::file_kind`); `DirEntryModel { name, stat, unnamed }` (`stat` is absent when the listing does not carry it;
+`unnamed` says the name is not text and the host skips it); `TimeModel { secs, nanos }`; `VfsStat`. Offers and lacks (`vocab::files`):
+`read`, `write`, `confined`, `symlink`, `hard_link`, `set_times`, `set_mode`, `set_readonly`, `statvfs`, `atomic_replace`, `sync`,
+`list_stats`, `posix_paths`. `contract::files(&dyn FilesSource, root, &ContractSettings)` works inside an empty directory the caller made.
+
+## Models (`bohio_api::model`)
+
+All derive guatiao's `ToValue`, `FromValue` and `Schema`; an `Option` field is optional on the wire and a model grows by such fields.
+`SourceInfo { provider, offers, lacks, available, reason }` (`SourceInfo::new(provider, offers, lacks)`, `.unavailable(reason)`,
+`.lacks(word)`); `TerminalOpen { program: Option<ProgramSpec>, cwd, clear_env, env: Vec<EnvVar>, path, cols, rows }` (Default 80x24);
+`ProgramSpec { kind, argv, listed }`; `TerminalExit { code, signal }` (`signal` is the numbering of the machine the program ran on, or `model::UNNAMED_SIGNAL`, `-1`, when a signal ended it and the source cannot say which); `Delivery { delivered, ended, message }`;
+`StateModel { user, active, locked, displays: Vec<DisplayModel> }`; `DisplayModel`; `RectModel`; `FrameHeader { width, height }` (`len()` is
+`width * height * 3`); `InputModel` (a flat event: `kind` is `move`, `button`, `scroll`, `key` or `text`); `PowerState { state, done }`;
+`MediaSlot { slot, inserted, image, size }`; `ExecStart { argv, shell, script, cwd, clear_env, env, stdin, path, listed, on_host_death, reset_signals /* Option<bool>, absent true: SIGINT, SIGQUIT and SIGHUP start at their default action */ }` (`argv` or
+`shell` and `script`; `listed`: `argv[0]` is the one found at that name on `path`). Vocabularies are text, as `bohio_api::vocab` names them: a word a host does not know is carried, never refused. `vocab::signal` has the signal words `signal` takes (`interrupt`, `terminate`, `hangup`, `quit`, `user1`, `user2`, `kill`; `ALL`). `bohio-api.kinds.json` types each slot's `value` as `value`, and its `models` object holds the schema of every model a `value` carries (`SourceInfo`, `TerminalOpen`, `ExecStart`, `FileStat`, ...), so a provider in another language reads the fields from it; a test pins it.
+
+## Contract suite (`bohio_api::contract`)
+
+`terminal(&dyn TerminalSource, TerminalOpen, &ContractSettings)`, `desktop`, `power`, `media`, `exec(&dyn ExecSource, &ExecStart, &ContractSettings)` (the
+request is a program that prints and ends by itself; a missing program is `NOT_FOUND` at start or a failing exit): panic with a message naming what the source got wrong.
+They check `describe` against behaviour: what a source offers it does (a terminal takes `terminal_input` whole, delivers `interrupt` when it offers
+`signals` and produces `terminal_output` when one is expected; a desktop takes a pointer move and round-trips clipboard text; a files source that
+offers `symlink` takes one; a media source answers `eject` of an unknown slot `not_found`), what it `lacks` it answers `unsupported` (`resize`,
+`signals`, `write`, `input`, `clipboard`, `symlink`, `insert_url`, `eject`, a power action; a console lacking `programs` refuses a program), a missing
+display, name or slot is the `not_found` status, `read` returns within its wait plus `slack`, and nothing panics on an argument that is wrong but possible.
+`ContractSettings` is `Copy` and every field has a default: `slack` (2 s), `read_wait` (100 ms), `exec_slacks` (5: an exec program's deadline in
+slacks), `listing_reads` (100000) and `listing_page` (16) for `files`, `terminal_input` (`echo bohio\n`), `terminal_output` (`None`: only that a read
+answers), `terminal_output_wait` (10 s) and `power_actions` (empty: the suite takes no power action; a source over a test system lists them, the
+in-memory fakes take every one). A desktop run takes real input and sets the clipboard (putting it back), so point it at a desktop a test owns.
+
+## Testing (`bohio_api::testing`, feature `testing`)
+
+`library` (register with `Registry::register_local("bohio-api-testing", testing::library)`) holds providers `fake_terminal`, `fake_desktop`,
+`fake_power` and `fake_media`, each configured with the name of an in-memory link a test reaches with `terminal_link(name)`, `desktop_link`,
+`power_link` and `media_link` to play the far end.

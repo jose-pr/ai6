@@ -1,0 +1,41 @@
+# bohio/crates/bohio-api at 7e6d0a0a7b4785aa6bb40684dc8054cbdb545574, with what it inherits written out.
+test = [{ name = "contract", required-features = ["testing"] }]
+[package]
+name = "bohio-api"
+description = "The provider kinds of Bohío: how a node reaches a terminal, a desktop, power, virtual media, programs and files, as guatiao kinds"
+version = "0.0.0-alpha.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MPL-2.0"
+repository = "https://github.com/Boriken-Dev/bohio"
+readme = "README.md"
+keywords = ["bohio", "providers", "plugins", "guatiao"]
+categories = ["network-programming"]
+exclude = [".*", "*.local.*"]
+publish = false
+[package.metadata]
+[package.metadata.docs]
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+[features]
+testing = []
+[dependencies]
+[dependencies.guatiao]
+git = "https://github.com/Boriken-Dev/guatiao"
+rev = "1cf0f67f0354d18fbc5684a9a36177afbb20a0fa"
+features = ["provider"]
+[dev-dependencies]
+[dev-dependencies.guatiao]
+git = "https://github.com/Boriken-Dev/guatiao"
+rev = "1cf0f67f0354d18fbc5684a9a36177afbb20a0fa"
+features = ["provider", "load"]
+[dev-dependencies.guatiao-serde]
+git = "https://github.com/Boriken-Dev/guatiao"
+rev = "1cf0f67f0354d18fbc5684a9a36177afbb20a0fa"
+default-features = false
+features = ["json"]
+[lints]
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"

@@ -1,0 +1,323 @@
+# bohio/crates/bohio at 7e6d0a0a7b4785aa6bb40684dc8054cbdb545574, with what it inherits written out.
+bin = [{ name = "bohio", path = "src/main.rs", required-features = ["cli"], doc = false }]
+test = [{ name = "gui", required-features = ["gui"] }, { name = "gui_presence", required-features = ["gui"] }, { name = "gui_helper", required-features = ["gui"] }, { name = "gui_stream", required-features = ["gui"] }, { name = "cli", required-features = ["cli"] }, { name = "embed", required-features = ["cli"] }, { name = "link", required-features = ["cli"] }, { name = "transports", required-features = ["cli"] }, { name = "windows", required-features = ["cli"] }, { name = "pairing", required-features = ["cli"] }, { name = "tools_gui", required-features = ["gui"] }, { name = "mcp", required-features = ["cli"] }, { name = "console", required-features = ["cli"] }, { name = "power_media", required-features = ["cli"] }, { name = "plugins", required-features = ["cli"] }, { name = "ssh", required-features = ["cli", "ssh"] }, { name = "gui_helper_exec", required-features = ["gui", "cli"] }]
+[package]
+name = "bohio"
+description = "Bohío: a remote host runtime serving filesystem, process and shell operations to proven peers"
+version = "0.0.0-alpha.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MPL-2.0"
+repository = "https://github.com/Boriken-Dev/bohio"
+readme = "README.md"
+keywords = ["remote", "host", "exec", "shell", "filesystem"]
+categories = ["command-line-utilities", "network-programming"]
+exclude = [".*", "*.local.*"]
+publish = false
+[package.metadata]
+[package.metadata.docs]
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+[features]
+default = ["cli", "serial", "ssh", "zstd", "gui"]
+node = ["guatiao/load", "dep:guatiao-source-remote", "dep:bohio-client", "dep:bohio-transfer", "dep:coqui-transport", "dep:cabuya", "dep:coqui-peer", "dep:coqui-transport-pipe", "dep:coqui-transport-web", "dep:coqui-peer-tls", "dep:rustls", "dep:toml", "dep:toml_edit", "dep:anycfg", "dep:globset", "dep:regex", "dep:sysinfo", "dep:getrandom", "dep:x509-parser", "dep:serde_json", "dep:xxhash-rust"]
+zstd = ["node", "bohio-transfer/zstd", "bohio-client/zstd"]
+zstdmt = ["zstd", "bohio-transfer/zstdmt"]
+serial = ["node", "dep:bohio-provider-serial"]
+ssh = ["node", "dep:bohio-provider-ssh"]
+cli = ["node", "dep:clap", "dep:tracing-subscriber", "dep:crossterm", "dep:ctrlc", "dep:windows-service", "notify"]
+gui = ["node", "dep:image", "dep:image-webp", "bohio-transfer/screen", "bohio-client/screen"]
+gui-wayland = ["gui", "dep:ashpd", "dep:pipewire", "dep:pollster"]
+notify = ["node", "dep:notify-rust"]
+[dependencies]
+[dependencies.bohio-api]
+path = "crates/bohio-api"
+[dependencies.bohio-x11]
+path = "crates/bohio-x11"
+features = ["logind"]
+[dependencies.bohio-provider-serial]
+path = "providers/terminal/serial"
+optional = true
+[dependencies.bohio-provider-ssh]
+path = "providers/ssh"
+optional = true
+[dependencies.guatiao]
+git = "https://github.com/Boriken-Dev/guatiao"
+rev = "1cf0f67f0354d18fbc5684a9a36177afbb20a0fa"
+features = ["provider"]
+[dependencies.guatiao-source-remote]
+git = "https://github.com/Boriken-Dev/guatiao"
+rev = "1cf0f67f0354d18fbc5684a9a36177afbb20a0fa"
+default-features = false
+optional = true
+[dependencies.bohio-proto]
+path = "crates/bohio-proto"
+[dependencies.bohio-client]
+path = "crates/bohio-client"
+optional = true
+[dependencies.bohio-transfer]
+path = "crates/bohio-transfer"
+default-features = false
+optional = true
+[dependencies.coqui-transport]
+git = "https://github.com/Boriken-Dev/coqui-transport"
+rev = "2601da58de9cac8f635060e4746864e9b238c6c5"
+default-features = false
+features = ["process"]
+optional = true
+[dependencies.cabuya]
+git = "https://github.com/Boriken-Dev/cabuya"
+rev = "5fb2a34cb2b3fb5b289b6958c145a5f124ff5879"
+features = ["sealed", "forward"]
+optional = true
+[dependencies.coqui-peer]
+git = "https://github.com/Boriken-Dev/coqui-peer"
+rev = "be72492c89a5a657deb8027aee3c6db27ac14b2f"
+optional = true
+[dependencies.coqui-transport-pipe]
+git = "https://github.com/Boriken-Dev/coqui-transport-pipe"
+rev = "08f0e4d27cb714557a926f57e67bfff8dee18c5f"
+features = ["channel"]
+optional = true
+[dependencies.coqui-transport-web]
+git = "https://github.com/Boriken-Dev/coqui-transport-web"
+rev = "51ec0f127dbba5100ea709d36724e49c4829c351"
+features = ["websocket", "webtransport"]
+optional = true
+[dependencies.coqui-peer-tls]
+git = "https://github.com/Boriken-Dev/coqui-peer-tls"
+rev = "124f700c3d5ce8c335e838aacd2d1d1b42947214"
+features = ["generate", "platform-roots"]
+optional = true
+[dependencies.rustls]
+version = "0.23"
+default-features = false
+features = ["std", "ring", "tls12"]
+optional = true
+[dependencies.serde]
+version = "1"
+default-features = false
+features = ["derive", "std"]
+[dependencies.toml]
+version = "1"
+default-features = false
+features = ["parse", "display", "serde", "std"]
+optional = true
+[dependencies.toml_edit]
+version = "0.25"
+default-features = false
+features = ["parse", "display"]
+optional = true
+[dependencies.anycfg]
+git = "https://github.com/jose-pr/anycfg-rs"
+rev = "bf71f7097a550037972a0651e8bd35747b8dcd11"
+optional = true
+[dependencies.portable-pty]
+version = "0.9"
+[dependencies.cap-std]
+version = "4"
+[dependencies.cap-fs-ext]
+version = "4"
+[dependencies.thiserror]
+version = "2"
+[dependencies.globset]
+version = "0.4"
+default-features = false
+optional = true
+[dependencies.regex]
+version = "1.13"
+default-features = false
+features = ["std", "unicode", "perf"]
+optional = true
+[dependencies.sysinfo]
+version = "0.37"
+default-features = false
+features = ["system", "disk"]
+optional = true
+[dependencies.getrandom]
+version = "0.4"
+optional = true
+[dependencies.x509-parser]
+version = "0.18"
+default-features = false
+optional = true
+[dependencies.tracing]
+version = "0.1"
+default-features = false
+features = ["std"]
+[dependencies.clap]
+version = "4"
+default-features = false
+features = ["std", "derive", "help", "usage", "error-context", "env"]
+optional = true
+[dependencies.tracing-subscriber]
+version = "0.3"
+default-features = false
+features = ["std", "fmt", "env-filter", "ansi"]
+optional = true
+[dependencies.serde_json]
+version = "1"
+optional = true
+[dependencies.crossterm]
+version = "0.29"
+default-features = false
+features = ["windows"]
+optional = true
+[dependencies.ctrlc]
+version = "3.5"
+default-features = false
+optional = true
+[dependencies.image]
+version = "0.25"
+default-features = false
+features = ["png", "jpeg"]
+optional = true
+[dependencies.image-webp]
+version = "0.2"
+optional = true
+[dependencies.notify-rust]
+version = "4.19"
+default-features = false
+features = ["z"]
+optional = true
+[dependencies.xxhash-rust]
+version = "0.8"
+default-features = false
+features = ["xxh3", "xxh64"]
+optional = true
+[target]
+[target."cfg(unix)"]
+[target."cfg(unix)".dependencies]
+[target."cfg(unix)".dependencies.rustix]
+version = "1"
+default-features = false
+features = ["std", "process", "pipe", "fs", "net", "event"]
+[target."cfg(unix)".dependencies.libc]
+version = "0.2"
+[target."cfg(target_os = \"linux\")"]
+[target."cfg(target_os = \"linux\")".dependencies]
+[target."cfg(target_os = \"linux\")".dependencies.x11rb]
+version = "0.13"
+default-features = false
+features = ["randr", "xtest"]
+[target."cfg(target_os = \"linux\")".dependencies.xkeysym]
+version = "0.2"
+[target."cfg(target_os = \"linux\")".dependencies.zbus]
+version = "6"
+default-features = false
+features = ["proxy", "default-rt"]
+[target."cfg(target_os = \"linux\")".dependencies.ashpd]
+version = "0.14"
+default-features = false
+features = ["async-io", "screencast", "remote_desktop", "pipewire"]
+optional = true
+[target."cfg(target_os = \"linux\")".dependencies.pipewire]
+version = "0.10"
+optional = true
+[target."cfg(target_os = \"linux\")".dependencies.pollster]
+version = "1"
+optional = true
+[target."cfg(target_os = \"macos\")"]
+[target."cfg(target_os = \"macos\")".dependencies]
+[target."cfg(target_os = \"macos\")".dependencies.objc2]
+version = "0.6"
+[target."cfg(target_os = \"macos\")".dependencies.block2]
+version = "0.6"
+[target."cfg(target_os = \"macos\")".dependencies.objc2-foundation]
+version = "0.3"
+default-features = false
+features = ["std", "NSArray", "NSError", "NSString", "NSObject"]
+[target."cfg(target_os = \"macos\")".dependencies.objc2-core-foundation]
+version = "0.3"
+default-features = false
+features = ["std", "CFBase", "CFDictionary", "CFNumber", "CFString", "CFData"]
+[target."cfg(target_os = \"macos\")".dependencies.objc2-core-graphics]
+version = "0.3"
+default-features = false
+features = ["std", "libc", "CGDirectDisplay", "CGDisplayConfiguration", "CGError", "CGEvent", "CGImage", "CGDataProvider", "CGSession", "CGWindow"]
+[target."cfg(target_os = \"macos\")".dependencies.objc2-screen-capture-kit]
+version = "0.3"
+default-features = false
+features = ["std", "block2", "SCScreenshotManager", "SCShareableContent", "SCStream", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media"]
+[target."cfg(target_os = \"macos\")".dependencies.enigo]
+version = "0.6"
+default-features = false
+[target."cfg(target_os = \"macos\")".dependencies.arboard]
+version = "3.7"
+default-features = false
+[target."cfg(windows)"]
+[target."cfg(windows)".dependencies]
+[target."cfg(windows)".dependencies.win32job]
+version = "2.0.3"
+[target."cfg(windows)".dependencies.windows-sys]
+version = "0.61"
+default-features = false
+features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_Threading"]
+[target."cfg(windows)".dependencies.windows]
+version = "0.62"
+default-features = false
+features = ["Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_RemoteDesktop", "Win32_System_StationsAndDesktops", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"]
+[target."cfg(windows)".dependencies.windows-service]
+version = "0.8"
+optional = true
+[target."cfg(not(target_env = \"musl\"))"]
+[target."cfg(not(target_env = \"musl\"))".dev-dependencies]
+[target."cfg(not(target_env = \"musl\"))".dev-dependencies.bohio-provider-serial-plugin]
+path = "providers/terminal/serial/plugin"
+[target."cfg(not(target_env = \"musl\"))".dev-dependencies.bohio-provider-ssh-plugin]
+path = "providers/ssh/plugin"
+[target."cfg(not(target_env = \"musl\"))".dev-dependencies.bohio-test-plugin-other]
+path = "tests/plugin_other"
+[target."cfg(not(target_env = \"musl\"))".dev-dependencies.bohio-test-plugin-echo]
+path = "tests/plugin_echo"
+[target."cfg(not(target_env = \"musl\"))".dev-dependencies.bohio-test-plugin-exec]
+path = "tests/plugin_exec"
+[dev-dependencies]
+[dev-dependencies.tracing-subscriber]
+version = "0.3"
+default-features = false
+features = ["std", "fmt", "env-filter", "ansi"]
+[dev-dependencies.bohio-api]
+path = "crates/bohio-api"
+features = ["testing"]
+[dev-dependencies.ctrlc]
+version = "3.5"
+default-features = false
+[dev-dependencies.tempfile]
+version = "3"
+[dev-dependencies.russh]
+version = "0.65"
+default-features = false
+features = ["ring", "rsa"]
+[dev-dependencies.tokio]
+version = "1"
+default-features = false
+features = ["rt-multi-thread", "net", "io-util", "sync", "time", "process"]
+[dev-dependencies.rand]
+version = "0.10"
+default-features = false
+features = ["std", "std_rng", "thread_rng"]
+[dev-dependencies.bohio-provider-ssh]
+path = "providers/ssh"
+[dev-dependencies.russh-sftp]
+version = "4"
+[dev-dependencies.rcgen]
+version = "0.14"
+default-features = false
+features = ["crypto", "pem", "ring"]
+[dev-dependencies.time]
+version = "0.3"
+default-features = false
+features = ["std"]
+[dev-dependencies.sha2]
+version = "0.11"
+default-features = false
+[dev-dependencies.image]
+version = "0.25"
+default-features = false
+features = ["png", "jpeg", "webp"]
+[lints]
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "deny"

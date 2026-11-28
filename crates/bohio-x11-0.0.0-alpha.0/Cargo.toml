@@ -1,0 +1,41 @@
+# bohio/crates/bohio-x11 at 7e6d0a0a7b4785aa6bb40684dc8054cbdb545574, with what it inherits written out.
+[package]
+name = "bohio-x11"
+description = "The desktop a Bohío host serves: the desktop trait, an X11 backend that runs over any stream, and a desktop as a provider source"
+version = "0.0.0-alpha.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MPL-2.0"
+repository = "https://github.com/Boriken-Dev/bohio"
+readme = "README.md"
+keywords = ["bohio", "x11", "desktop", "remote-desktop"]
+categories = ["network-programming"]
+exclude = [".*", "*.local.*"]
+publish = false
+[features]
+logind = ["dep:zbus"]
+[dependencies]
+[dependencies.bohio-api]
+path = "crates/bohio-api"
+[dependencies.bohio-proto]
+path = "crates/bohio-proto"
+[dependencies.thiserror]
+version = "2"
+[dependencies.x11rb]
+version = "0.13"
+default-features = false
+features = ["randr", "xtest"]
+[dependencies.xkeysym]
+version = "0.2"
+[target]
+[target."cfg(target_os = \"linux\")"]
+[target."cfg(target_os = \"linux\")".dependencies]
+[target."cfg(target_os = \"linux\")".dependencies.zbus]
+version = "6"
+default-features = false
+features = ["proxy", "default-rt"]
+optional = true
+[lints]
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"

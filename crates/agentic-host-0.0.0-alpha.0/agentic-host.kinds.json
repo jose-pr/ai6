@@ -1,0 +1,2566 @@
+{
+  "kinds": [
+    {
+      "name": "host_terminal",
+      "floor_hash": 4168119332,
+      "object": false,
+      "doc": "A source of terminals.",
+      "slots": [
+        {
+          "name": "describe",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What this source is and can do now; asked at every `info`, never cached by the host.\n\n# Errors\n\nOnly a source that cannot even describe itself."
+        },
+        {
+          "name": "open",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "host_terminal_session"
+          },
+          "doc": "Opens a terminal. The host has already decided the grant: the request holds what the source needs and nothing\nan agent may not ask.\n\n# Errors\n\n`NOT_FOUND` (the program), `BAD_VALUE` (a request the source cannot serve, as a program for a console),\n`GONE` (the source is unavailable), `BUSY`."
+        }
+      ]
+    },
+    {
+      "name": "host_terminal_session",
+      "floor_hash": 1879845119,
+      "object": true,
+      "doc": "One open terminal. Every method takes `&self`: the host reads on one thread and writes on another.",
+      "slots": [
+        {
+          "name": "read",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "dst",
+              "type": "bytes_mut"
+            },
+            {
+              "name": "wait_ms",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "i64"
+          },
+          "doc": "Reads output into `dst`, waiting up to `wait_ms` for some. Answers the bytes read; `0` when none came in\ntime; `-1` when the terminal has ended and nothing more will come.\n\n# Errors\n\n`GONE` when the device went away."
+        },
+        {
+          "name": "write",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "data",
+              "type": "bytes"
+            }
+          ],
+          "answer": {
+            "type": "u64"
+          },
+          "doc": "Types `data` at the terminal. Answers the bytes taken, all of them unless the terminal has ended.\n\n# Errors\n\n`GONE` when the device went away."
+        },
+        {
+          "name": "kill",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Ends the terminal's program and everything it started and closes the terminal. A console that starts no\nprogram has nothing to end and only lets go of its attach. Answers how the program ended.\n\n# Errors\n\nAnything the source cannot end."
+        },
+        {
+          "name": "exit",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "How the program ended, `None` while it runs. A source with no program never ends it by itself.\n\n# Errors\n\n`GONE` when the device went away."
+        },
+        {
+          "name": "pid",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The program's process id on the host, when it has one.\n\n# Errors\n\nNever, by default."
+        },
+        {
+          "name": "resize",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "cols",
+              "type": "u16"
+            },
+            {
+              "name": "rows",
+              "type": "u16"
+            }
+          ],
+          "doc": "Changes the terminal's size to `cols` columns by `rows` rows: columns first, the other way round from\n[`crate::spawner::TerminalSize::new`], which takes rows first.\n\n# Errors\n\n`UNSUPPORTED` when the source has no size (it lacks `resize`)."
+        },
+        {
+          "name": "signal",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "name",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Delivers a signal by name (`interrupt`, `terminate`, `kill`, `hangup`, `quit`, `user1`, `user2`).\n\n# Errors\n\n`UNSUPPORTED` when the source has no program to signal (it lacks `signals`)."
+        }
+      ]
+    },
+    {
+      "name": "host_exec",
+      "floor_hash": 3687812134,
+      "object": false,
+      "doc": "A source of processes.",
+      "slots": [
+        {
+          "name": "describe",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What this source is and can do now; asked at every `info`, never cached by the host.\n\n# Errors\n\nOnly a source that cannot even describe itself."
+        },
+        {
+          "name": "start",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "host_exec_process"
+          },
+          "doc": "Starts a program in a tree of its own. The host has already decided the grant.\n\n# Errors\n\n`NOT_FOUND` (the program or the working directory), `BAD_VALUE` (a request the source cannot serve), `GONE`\n(the source is unavailable), `BUSY` (the source is running as many programs as it may)."
+        }
+      ]
+    },
+    {
+      "name": "host_exec_process",
+      "floor_hash": 3762830037,
+      "object": true,
+      "doc": "One running program. Every method takes `&self`: the host reads both outputs, writes the input and watches the\nexit from threads of its own.",
+      "slots": [
+        {
+          "name": "read",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "stream",
+              "type": "u8"
+            },
+            {
+              "name": "dst",
+              "type": "bytes_mut"
+            },
+            {
+              "name": "wait_ms",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "i64"
+          },
+          "doc": "Reads `stream` ([`STDOUT`] or [`STDERR`]) into `dst`, waiting up to `wait_ms` for some. Answers the bytes\nread; `0` ([`READ_NONE`]) when none came in time; `-1` ([`READ_ENDED`]) when that stream has ended and nothing more will come. A source that\nmerges the two answers everything on [`STDOUT`] and ends [`STDERR`] at once.\n\n# Errors\n\n`GONE` when the source went away."
+        },
+        {
+          "name": "write",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "data",
+              "type": "bytes"
+            }
+          ],
+          "answer": {
+            "type": "u64"
+          },
+          "doc": "Writes `data` to standard input. Answers the bytes taken, all of them unless the input has been closed.\n\n# Errors\n\n`GONE` when the input is closed or the source went away."
+        },
+        {
+          "name": "close_input",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "doc": "Ends standard input.\n\n# Errors\n\n`GONE` when the source went away."
+        },
+        {
+          "name": "wait",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "wait_ms",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "How the program ended, waiting up to `wait_ms` for it; `None` while it runs.\n\n# Errors\n\n`GONE` when the source went away."
+        },
+        {
+          "name": "kill",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Ends the program and everything it started, and answers how it ended. Calling it again answers the same.\n\n# Errors\n\nAnything the source cannot end."
+        },
+        {
+          "name": "pid",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The program's process id where it runs, when there is one.\n\n# Errors\n\nNever, by default."
+        },
+        {
+          "name": "signal",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "name",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Delivers a signal by name (`interrupt`, `terminate`, `kill`, `hangup`, `quit`, `user1`, `user2`).\n\n# Errors\n\n`UNSUPPORTED` when the source cannot signal (it lacks `signals`)."
+        }
+      ]
+    },
+    {
+      "name": "host_files",
+      "floor_hash": 3433662462,
+      "object": false,
+      "doc": "A source of directory trees.",
+      "slots": [
+        {
+          "name": "describe",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What this source is and can do now; asked at every `info`, never cached by the host.\n\n# Errors\n\nOnly a source that cannot even describe itself."
+        },
+        {
+          "name": "open_dir",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "path",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "host_directory"
+          },
+          "doc": "Opens the directory `path` (absolute, in the source's own syntax) as the handle names below it are resolved\nagainst.\n\n# Errors\n\nA [`failure`] (`not_found`, `denied`, `not_a_directory`...), or `GONE` when the source is unavailable."
+        },
+        {
+          "name": "rename_across",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "from_root",
+              "type": "str"
+            },
+            {
+              "name": "from",
+              "type": "str"
+            },
+            {
+              "name": "to_root",
+              "type": "str"
+            },
+            {
+              "name": "to",
+              "type": "str"
+            },
+            {
+              "name": "overwrite",
+              "type": "bool"
+            }
+          ],
+          "doc": "Renames `from` below the directory `from_root` to `to` below `to_root`, two directories of this source, in\none step. Only a source whose directories can share a file system (the local one) offers it.\n\n# Errors\n\nA [`failure`] (`crosses_devices`, `unsupported`)."
+        }
+      ]
+    },
+    {
+      "name": "host_directory",
+      "floor_hash": 4168229759,
+      "object": true,
+      "doc": "One open directory. A `relative` name is below it, with `.` for the directory itself; a `confined` source refuses\none that leaves it.",
+      "slots": [
+        {
+          "name": "open_dir",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "host_directory"
+          },
+          "doc": "A handle for the directory `relative`.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "stat",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            },
+            {
+              "name": "follow",
+              "type": "bool"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The attributes of `relative`; a symbolic link is followed only when `follow`.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "read_dir",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "host_dir_reader"
+          },
+          "doc": "Starts listing the directory `relative`.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "open_file",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            },
+            {
+              "name": "options",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "host_file"
+          },
+          "doc": "Opens the file `relative` as `options` say.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "create_dir",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            },
+            {
+              "name": "mode",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "parents",
+              "type": "bool"
+            }
+          ],
+          "doc": "Makes the directory `relative`, with `mode` where the system has modes. With `parents` the missing\ndirectories above it are made too and one that exists is not a failure.\n\n# Errors\n\nA [`failure`] (`exists`, `not_found` for a missing parent)."
+        },
+        {
+          "name": "remove_dir",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            }
+          ],
+          "doc": "Removes the empty directory `relative`.\n\n# Errors\n\nA [`failure`] (`not_empty`)."
+        },
+        {
+          "name": "remove_dir_all",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            }
+          ],
+          "doc": "Removes the directory `relative` and everything in it, without following a link.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "remove_file",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            }
+          ],
+          "doc": "Removes the file or symbolic link `relative`.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "rename",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "from",
+              "type": "str"
+            },
+            {
+              "name": "to",
+              "type": "str"
+            },
+            {
+              "name": "overwrite",
+              "type": "bool"
+            }
+          ],
+          "doc": "Renames `from` to `to`, both below this directory. With `overwrite` an existing `to` is replaced in one\nstep; without it an existing `to` is `exists`.\n\n# Errors\n\nA [`failure`] (`exists`; `unsupported` when `overwrite` cannot be done in one step and the source lacks\n`atomic_replace`)."
+        },
+        {
+          "name": "hard_link",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "from",
+              "type": "str"
+            },
+            {
+              "name": "to",
+              "type": "str"
+            }
+          ],
+          "doc": "Makes `to` another name of the file `from`.\n\n# Errors\n\nA [`failure`] (`unsupported` for a source that lacks `hard_link`)."
+        },
+        {
+          "name": "symlink",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "target",
+              "type": "str"
+            },
+            {
+              "name": "link",
+              "type": "str"
+            },
+            {
+              "name": "to_directory",
+              "type": "bool"
+            }
+          ],
+          "doc": "Makes the symbolic link `link` to `target` (text, as the link holds it); `to_directory` says a Windows link\nis to a directory.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "read_link",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "text"
+          },
+          "doc": "The text of the symbolic link `relative`.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "set_times",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            },
+            {
+              "name": "accessed",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "modified",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "Sets the times of `relative`; an absent one is left alone.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "set_mode",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            },
+            {
+              "name": "mode",
+              "type": "u32"
+            }
+          ],
+          "doc": "Sets the permission bits of `relative`.\n\n# Errors\n\nA [`failure`] (`unsupported` where the system has no modes)."
+        },
+        {
+          "name": "set_readonly",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            },
+            {
+              "name": "readonly",
+              "type": "bool"
+            }
+          ],
+          "doc": "Sets or clears the read-only attribute of `relative`.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "statvfs",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "relative",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The space of the file system `relative` is on.\n\n# Errors\n\n`UNSUPPORTED` when the source cannot tell (it lacks `statvfs`)."
+        }
+      ]
+    },
+    {
+      "name": "host_dir_reader",
+      "floor_hash": 3339468807,
+      "object": true,
+      "doc": "A listing in progress.",
+      "slots": [
+        {
+          "name": "next",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "max",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The next entries, at most `max` of them, in no order. An empty answer is the end.\n\n# Errors\n\nA [`failure`]."
+        }
+      ]
+    },
+    {
+      "name": "host_file",
+      "floor_hash": 316669372,
+      "object": true,
+      "doc": "An open file. Reads and writes carry their offset, so one handle serves threads that read different places.",
+      "slots": [
+        {
+          "name": "read_at",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "offset",
+              "type": "u64"
+            },
+            {
+              "name": "dst",
+              "type": "bytes_mut"
+            }
+          ],
+          "answer": {
+            "type": "u64"
+          },
+          "doc": "Reads at `offset` into `dst` and answers the bytes read; fewer than `dst` only at the end, `0` at it.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "write_at",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "offset",
+              "type": "u64"
+            },
+            {
+              "name": "data",
+              "type": "bytes"
+            }
+          ],
+          "answer": {
+            "type": "u64"
+          },
+          "doc": "Writes `data` at `offset` and answers the bytes written, all of them unless the file system is full.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "set_len",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "len",
+              "type": "u64"
+            }
+          ],
+          "doc": "Sets the file's length, cutting it or extending it with zeros.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "sync",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "doc": "Waits until what was written is on the medium, when the source can say so.\n\n# Errors\n\nA [`failure`]; `unsupported` for a source that lacks `sync`."
+        },
+        {
+          "name": "stat",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The file's attributes.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "set_modified",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "time",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "Sets the file's modification time.\n\n# Errors\n\nA [`failure`]."
+        },
+        {
+          "name": "set_mode",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "mode",
+              "type": "u32"
+            }
+          ],
+          "doc": "Sets the file's permission bits.\n\n# Errors\n\nA [`failure`] (`unsupported` where the system has no modes)."
+        }
+      ]
+    },
+    {
+      "name": "environment",
+      "floor_hash": 543336198,
+      "object": false,
+      "doc": "A place an agent works. One instance is one configuration of one provider (an address, a key to expect, the\nfolders it grants).\n\nA part the environment does not have answers `UNSUPPORTED` and is absent from [`EnvironmentInfo`]; the host asks\nonly for what it describes. One that cannot be reached answers `GONE` ([`crate::unavailable`]).\n\nEvery slot takes `&self`, so the host may call it from several threads at once.",
+      "slots": [
+        {
+          "name": "describe",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What it is and what it offers now.\n\n# Errors\n\nOnly an environment that cannot even describe itself; one that is down says so in its [`State`]."
+        },
+        {
+          "name": "spawner",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "object",
+            "kind": "process_spawner"
+          },
+          "doc": "The spawner a harness, an agent or a shell is started through. Its programs run in this environment; the\nhost destroys it when it has no more to start.\n\n# Errors\n\n`UNSUPPORTED` for an environment that runs no programs, `GONE` when it cannot be reached."
+        },
+        {
+          "name": "start",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "host_exec_process"
+          },
+          "doc": "Starts a program there, as an exec source does.\n\n# Errors\n\nAs [`crate::ExecSource::start`]; `UNSUPPORTED` when [`EnvironmentInfo::exec`] is absent."
+        },
+        {
+          "name": "open_dir",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "path",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "host_directory"
+          },
+          "doc": "Opens the directory `path`, in the environment's own syntax, as a files source does.\n\n# Errors\n\nAs [`crate::FilesSource::open_dir`]; `UNSUPPORTED` when [`EnvironmentInfo::files`] is absent."
+        },
+        {
+          "name": "open_terminal",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "host_terminal_session"
+          },
+          "doc": "Opens a terminal there, as a terminal source does.\n\n# Errors\n\nAs [`crate::TerminalSource::open`]; `UNSUPPORTED` when [`EnvironmentInfo::terminal`] is absent."
+        },
+        {
+          "name": "call",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "A capability the host maps to nothing, by its name. Asked only of a name the environment declared.\n\n# Errors\n\n`UNSUPPORTED` for a name it does not have, or anything the capability answers."
+        }
+      ]
+    },
+    {
+      "name": "process_spawner",
+      "floor_hash": 4038904472,
+      "object": true,
+      "doc": "Starts programs where the host chooses: on this machine, on another over SSH, in a container or\na virtual machine. The host implements it and hands one to whatever starts programs for it (a\nharness provider's `start`, an environment's caller); that one owns it from then on, starts its\nprograms through it, or never calls it, and destroys it when it is done.\n\nEvery slot takes `&self`, so a provider may call it from several threads at once.",
+      "slots": [
+        {
+          "name": "describe",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Where its programs run and what it can give them; the same on every call."
+        },
+        {
+          "name": "spawn",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "spec",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "spawned_process"
+          },
+          "doc": "Starts `spec` and hands over the process. Refuses `GUATIAO_ERR_UNSUPPORTED` a spec asking\nwhat [`describe`](Self::describe) says it cannot give, `GUATIAO_ERR_NOT_FOUND` a program\nthat is not there, `GUATIAO_ERR_BAD_VALUE` a spec it cannot read."
+        },
+        {
+          "name": "write_file",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "path",
+              "type": "str"
+            },
+            {
+              "name": "bytes",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "private",
+              "type": "bool"
+            }
+          ],
+          "doc": "Writes `bytes` to the file `path` in the private directory the host granted this spawner (an\naccount's `state_dir`, or a login's), making directories on the way and replacing a file\nthere; `private` makes it readable by its owner alone where the system has such a notion.\n\n**The host resolves every path** against that directory and never trusts the provider's:\n`path` is relative, and an absolute path, a `..` part, or a link leading out of the directory\nis `GUATIAO_ERR_NOT_FOUND`, as is any call on a spawner with no such directory. A file\nwith another name for the same data (a hard link) is `GUATIAO_ERR_NOT_FOUND` too, where the\nsystem lets the host see it. `private` is honoured where the file is made: on Unix the file\nis created owner-only (mode 0600) before it holds a byte; on Windows the granted\ndirectory's ACL is the guard. A spawner that cannot give files says `files` false in [`describe`](Self::describe) and refuses all four\nfile methods `GUATIAO_ERR_UNSUPPORTED`."
+        },
+        {
+          "name": "read_file",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "path",
+              "type": "str"
+            },
+            {
+              "name": "max_bytes",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The content of the file `path`, whole. `GUATIAO_ERR_NOT_FOUND` for a file that is not there\nor a path [`write_file`](Self::write_file) refuses; `GUATIAO_ERR_BAD_VALUE` for one longer\nthan `max_bytes`, or a file that is not a regular file `GUATIAO_ERR_NOT_FOUND`."
+        },
+        {
+          "name": "file_info",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "path",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "How long the file `path` is and when it last changed; `None` when it is not there.\n`GUATIAO_ERR_NOT_FOUND` for a path [`write_file`](Self::write_file) refuses."
+        },
+        {
+          "name": "remove_file",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "path",
+              "type": "str"
+            }
+          ],
+          "doc": "Removes the file `path`; removing a file that is not there is no error.\n`GUATIAO_ERR_NOT_FOUND` for a path [`write_file`](Self::write_file) refuses."
+        },
+        {
+          "name": "notice",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "notice",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "Tells the host something about the connection this spawner serves that is no message of the\nclient's: the harness exited, gave a notice (a version it was not tested with), or a part of\nthe provider's own plumbing failed. The host logs it. Called from a thread of the provider's,\nat any time while the connection runs, and never with client text or a value of the\nenvironment or the credentials; a spawner that has no use for it returns `Ok`, and the\nprovider ignores a failure."
+        }
+      ]
+    },
+    {
+      "name": "spawned_process",
+      "floor_hash": 3306532587,
+      "object": true,
+      "doc": "One program a spawner started, and everything it starts in turn.\n\nEvery slot takes `&self`, so one thread may write or kill while another waits in `read`.\nDestroying it kills the whole tree, as [`kill`](Self::kill) does.",
+      "slots": [
+        {
+          "name": "write",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "bytes",
+              "type": "bytes"
+            }
+          ],
+          "doc": "Writes all of `bytes` to its standard input (its terminal's, with a terminal).\n`GUATIAO_ERR_GONE` once the input is closed or the process has ended."
+        },
+        {
+          "name": "close_input",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "doc": "Closes its standard input: the program reads the end. Closing it twice is no error."
+        },
+        {
+          "name": "read",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "dst",
+              "type": "bytes_mut"
+            },
+            {
+              "name": "timeout_ms",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "i64"
+          },
+          "doc": "Copies standard output (a terminal's whole output, with one) into `dst`: the byte count;\n`0` once no more can ever come; [`READ_TIMED_OUT`] after `timeout_ms` with nothing (`0`\npolls); [`READ_LINK_DOWN`] while the link is down. Never skips or repeats a byte, a link\nthat dropped and came back included."
+        },
+        {
+          "name": "read_error",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "dst",
+              "type": "bytes_mut"
+            },
+            {
+              "name": "timeout_ms",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "i64"
+          },
+          "doc": "The same for standard error, when the spec kept it [`ErrorOutput::Separate`]; `0` at once\notherwise."
+        },
+        {
+          "name": "resize",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "size",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "Resizes its terminal. `GUATIAO_ERR_UNSUPPORTED` for a process started without one."
+        },
+        {
+          "name": "wait",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "timeout_ms",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Waits up to `timeout_ms` (`0` polls) for it to end, and answers how it stands."
+        },
+        {
+          "name": "kill",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "doc": "Ends it and every process it started: its process group or job, and those that left it\nwhen [`SpawnerInfo::kills_escaped`] says so. Killing an ended process is no error."
+        },
+        {
+          "name": "link",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Whether the link to where it runs is up, and how often it has dropped."
+        }
+      ]
+    }
+  ],
+  "models": {
+    "SourceInfo": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "description": "The provider's id."
+        },
+        "offers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What this source can do, in its kind's vocabulary ([`crate::vocab`]).",
+          "default": []
+        },
+        "lacks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What this source cannot do, in the kind's vocabulary: the limits a caller should know before it asks.",
+          "default": []
+        },
+        "available": {
+          "type": "boolean",
+          "description": "Whether the source can be used now.",
+          "default": false
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why it cannot, when `available` is false."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "provider"
+      ]
+    },
+    "EnvVar": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The variable."
+        },
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "writeOnly": true,
+          "x-sensitive": true,
+          "description": "Its new value; absent removes it."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "ProgramSpec": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A shell kind (`\"sh\"`, `\"bash\"`, `\"powershell\"`, `\"cmd\"`...) the source finds itself; empty when `argv` names the program."
+        },
+        "argv": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The program and its arguments.",
+          "default": []
+        },
+        "listed": {
+          "type": "boolean",
+          "description": "The grant lists programs: the program is the one found at that name on `path`, never what the request's environment would find.",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "TerminalOpen": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "program": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "kind": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "A shell kind (`\"sh\"`, `\"bash\"`, `\"powershell\"`, `\"cmd\"`...) the source finds itself; empty when `argv` names the program."
+            },
+            "argv": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The program and its arguments.",
+              "default": []
+            },
+            "listed": {
+              "type": "boolean",
+              "description": "The grant lists programs: the program is the one found at that name on `path`, never what the request's environment would find.",
+              "default": false
+            }
+          },
+          "additionalProperties": false,
+          "description": "The program to start. A console source starts none and refuses a request that names one."
+        },
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The working directory."
+        },
+        "clear_env": {
+          "type": "boolean",
+          "description": "Start from an empty environment.",
+          "default": false
+        },
+        "env": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "The variable."
+              },
+              "value": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "writeOnly": true,
+                "x-sensitive": true,
+                "description": "Its new value; absent removes it."
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ]
+          },
+          "description": "Changes to the environment, in order.",
+          "default": []
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The host's own `PATH`, where a program without a directory is looked for."
+        },
+        "on_host_death": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What happens to the program's tree if the host dies without ending it: `kill`, `term` or `leave`. Absent is `kill`."
+        },
+        "cols": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "Columns."
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "Rows."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "cols",
+        "rows"
+      ]
+    },
+    "TerminalExit": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": -9223372036854775808,
+          "maximum": 9223372036854775807,
+          "description": "The exit code, when the source knows one."
+        },
+        "signal": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": -9223372036854775808,
+          "maximum": 9223372036854775807,
+          "description": "The signal number that ended it, when one did: the numbering of the machine the program ran on, or [`UNNAMED_SIGNAL`] when the source knows a signal ended it and not which."
+        }
+      },
+      "additionalProperties": false
+    },
+    "Delivery": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "delivered": {
+          "type": "boolean",
+          "description": "The signal reached the program.",
+          "default": false
+        },
+        "ended": {
+          "type": "boolean",
+          "description": "Delivering it meant ending the program.",
+          "default": false
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Something a person should know: why it was not delivered, or what was done instead."
+        }
+      },
+      "additionalProperties": false
+    },
+    "ExecStart": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "argv": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The program and its arguments, never run through a shell. Empty when `script` is set.",
+          "default": []
+        },
+        "shell": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A shell kind (`sh`, `bash`, `zsh`, `powershell`, `pwsh`, `cmd`) that runs `script`; the source finds the shell."
+        },
+        "script": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The script `shell` runs."
+        },
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The working directory, in the source's own syntax."
+        },
+        "clear_env": {
+          "type": "boolean",
+          "description": "Start from an empty environment.",
+          "default": false
+        },
+        "env": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "The variable."
+              },
+              "value": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "writeOnly": true,
+                "x-sensitive": true,
+                "description": "Its new value; absent removes it."
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ]
+          },
+          "description": "Changes to the environment, in order.",
+          "default": []
+        },
+        "stdin": {
+          "type": "boolean",
+          "description": "Whether standard input is a pipe; otherwise it is empty.",
+          "default": false
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The host's own `PATH`, where a listed program is looked for."
+        },
+        "listed": {
+          "type": "boolean",
+          "description": "The grant lists programs: `argv[0]` is the one found at that name on `path`, never what the request's environment would find.",
+          "default": false
+        },
+        "on_host_death": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What happens to the program's tree if the host dies without ending it: `kill`, `term` or `leave`. Absent is `kill`."
+        },
+        "reset_signals": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether the program starts with SIGINT, SIGQUIT and SIGHUP at their default action instead of what the host inherited (Unix; a host started with `&` or `nohup` has them ignored, and its programs would never see an `interrupt`). Absent is `true`."
+        }
+      },
+      "additionalProperties": false
+    },
+    "TimeModel": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "secs": {
+          "type": "integer",
+          "minimum": -9223372036854775808,
+          "maximum": 9223372036854775807,
+          "description": "Whole seconds."
+        },
+        "nanos": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Nanoseconds after `secs`, below one billion."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "secs",
+        "nanos"
+      ]
+    },
+    "FileStat": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "`file`, `dir`, `symlink` or `other` ([`crate::vocab::file_kind`])."
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "Size in bytes.",
+          "default": 0
+        },
+        "modified": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "secs": {
+              "type": "integer",
+              "minimum": -9223372036854775808,
+              "maximum": 9223372036854775807,
+              "description": "Whole seconds."
+            },
+            "nanos": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "description": "Nanoseconds after `secs`, below one billion."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "secs",
+            "nanos"
+          ],
+          "description": "Last modified."
+        },
+        "accessed": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "secs": {
+              "type": "integer",
+              "minimum": -9223372036854775808,
+              "maximum": 9223372036854775807,
+              "description": "Whole seconds."
+            },
+            "nanos": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "description": "Nanoseconds after `secs`, below one billion."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "secs",
+            "nanos"
+          ],
+          "description": "Last accessed."
+        },
+        "created": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "secs": {
+              "type": "integer",
+              "minimum": -9223372036854775808,
+              "maximum": 9223372036854775807,
+              "description": "Whole seconds."
+            },
+            "nanos": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "description": "Nanoseconds after `secs`, below one billion."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "secs",
+            "nanos"
+          ],
+          "description": "Created."
+        },
+        "mode": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Permission bits."
+        },
+        "readonly": {
+          "type": "boolean",
+          "description": "The read-only attribute.",
+          "default": false
+        },
+        "attributes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Windows file attributes."
+        },
+        "device": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "The device the file is on."
+        },
+        "inode": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "The file's number on it."
+        },
+        "links": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "Names the file has."
+        },
+        "owner": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "The account that owns the file, as the system numbers it (a user id on Unix); absent where the system has none."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ]
+    },
+    "DirEntryModel": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The name, without a directory."
+        },
+        "stat": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "description": "`file`, `dir`, `symlink` or `other` ([`crate::vocab::file_kind`])."
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "description": "Size in bytes.",
+              "default": 0
+            },
+            "modified": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "secs": {
+                  "type": "integer",
+                  "minimum": -9223372036854775808,
+                  "maximum": 9223372036854775807,
+                  "description": "Whole seconds."
+                },
+                "nanos": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295,
+                  "description": "Nanoseconds after `secs`, below one billion."
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "secs",
+                "nanos"
+              ],
+              "description": "Last modified."
+            },
+            "accessed": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "secs": {
+                  "type": "integer",
+                  "minimum": -9223372036854775808,
+                  "maximum": 9223372036854775807,
+                  "description": "Whole seconds."
+                },
+                "nanos": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295,
+                  "description": "Nanoseconds after `secs`, below one billion."
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "secs",
+                "nanos"
+              ],
+              "description": "Last accessed."
+            },
+            "created": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "secs": {
+                  "type": "integer",
+                  "minimum": -9223372036854775808,
+                  "maximum": 9223372036854775807,
+                  "description": "Whole seconds."
+                },
+                "nanos": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295,
+                  "description": "Nanoseconds after `secs`, below one billion."
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "secs",
+                "nanos"
+              ],
+              "description": "Created."
+            },
+            "mode": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 4294967295,
+              "description": "Permission bits."
+            },
+            "readonly": {
+              "type": "boolean",
+              "description": "The read-only attribute.",
+              "default": false
+            },
+            "attributes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 4294967295,
+              "description": "Windows file attributes."
+            },
+            "device": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "description": "The device the file is on."
+            },
+            "inode": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "description": "The file's number on it."
+            },
+            "links": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "description": "Names the file has."
+            },
+            "owner": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "description": "The account that owns the file, as the system numbers it (a user id on Unix); absent where the system has none."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "description": "What the entry is (a link is not followed), when the listing carried it; absent, the host asks."
+        },
+        "unnamed": {
+          "type": "boolean",
+          "description": "The name is not text: `name` is a lossy rendering the host cannot use to reach the entry, and it skips it.",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "OpenModel": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "read": {
+          "type": "boolean",
+          "description": "Read.",
+          "default": false
+        },
+        "write": {
+          "type": "boolean",
+          "description": "Write.",
+          "default": false
+        },
+        "create": {
+          "type": "boolean",
+          "description": "Make the file when it is not there.",
+          "default": false
+        },
+        "create_new": {
+          "type": "boolean",
+          "description": "Make the file and fail with `exists` when it is there.",
+          "default": false
+        },
+        "truncate": {
+          "type": "boolean",
+          "description": "Cut the file to nothing.",
+          "default": false
+        },
+        "append": {
+          "type": "boolean",
+          "description": "Every write goes to the end of the file, whatever offset it names.",
+          "default": false
+        },
+        "mode": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 4294967295,
+          "description": "Permission bits of a file made, where the system has them."
+        }
+      },
+      "additionalProperties": false
+    },
+    "VfsStat": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "block_size": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "Bytes in a block."
+        },
+        "blocks": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "Blocks."
+        },
+        "blocks_free": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "Free blocks."
+        },
+        "blocks_avail": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "Free blocks for an unprivileged account."
+        },
+        "files": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "Files the system can hold, when it counts them."
+        },
+        "files_free": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "Files it can still make."
+        },
+        "name_max": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "The longest name, when known."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "block_size",
+        "blocks",
+        "blocks_free",
+        "blocks_avail"
+      ]
+    },
+    "Capability": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Its name: a word of lower-case letters, digits, `_` and `.`, 1 to 64."
+        },
+        "facts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "What the environment says of this capability, by name.",
+          "default": {}
+        },
+        "help": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A line for people, and for the agent, on what the capability does here."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "State": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "string",
+      "enum": [
+        "ready",
+        "waiting",
+        "down"
+      ],
+      "x-enum-labels": {
+        "ready": "It answers and takes what it is asked.",
+        "waiting": "It answers, and waits for someone to approve this host there: [`EnvironmentInfo::detail`] says how.",
+        "down": "It cannot be reached: [`EnvironmentInfo::detail`] says why."
+      },
+      "properties": {}
+    },
+    "EnvironmentInfo": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Its name for people."
+        },
+        "os": {
+          "type": "string",
+          "description": "The operating system its programs run on, spelled as Rust's `std::env::consts::OS` spells it (`windows`, `linux`, `macos`, `android`)."
+        },
+        "arch": {
+          "type": "string",
+          "description": "Its processor, spelled as `std::env::consts::ARCH` spells it."
+        },
+        "paths": {
+          "type": "string",
+          "description": "How its paths are written: [`paths::POSIX`] or [`paths::WINDOWS`]; another word is carried as it is."
+        },
+        "shells": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The shell kinds its programs can be run through (`sh`, `bash`, `powershell`, `cmd`...), the usual one first.",
+          "default": []
+        },
+        "home": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The home directory of the account its programs run as, in its own syntax, when known."
+        },
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The directory its programs start in when a request names none, when known."
+        },
+        "local": {
+          "type": "boolean",
+          "description": "Whether it shares the host's own files and paths, so that a folder the host names is the same folder there.",
+          "default": false
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "ready",
+            "waiting",
+            "down"
+          ],
+          "x-enum-labels": {
+            "ready": "It answers and takes what it is asked.",
+            "waiting": "It answers, and waits for someone to approve this host there: [`EnvironmentInfo::detail`] says how.",
+            "down": "It cannot be reached: [`EnvironmentInfo::detail`] says why."
+          },
+          "description": "Whether it can be used now.",
+          "default": "ready"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "For [`State::Waiting`] and [`State::Down`]: what to do or what failed, in words for the person."
+        },
+        "spawner": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "os": {
+              "type": "string",
+              "description": "The operating system they run on, spelled as Rust's `std::env::consts::OS` spells it (`windows`, `linux`, `macos`, `android`): which rules their paths follow."
+            },
+            "arch": {
+              "type": "string",
+              "description": "Their processor, spelled as `std::env::consts::ARCH` spells it."
+            },
+            "local": {
+              "type": "boolean",
+              "description": "Whether they run on the host's own machine, sharing its files and paths."
+            },
+            "terminal": {
+              "type": "boolean",
+              "description": "Whether a spec may ask for a terminal.",
+              "default": false
+            },
+            "separate_error": {
+              "type": "boolean",
+              "description": "Whether a spec may keep standard error apart from standard output.",
+              "default": false
+            },
+            "survives_link_loss": {
+              "type": "boolean",
+              "description": "Whether a process keeps running while the link to it is down, its output kept for when it comes back.",
+              "default": false
+            },
+            "kills_escaped": {
+              "type": "boolean",
+              "description": "Whether [`SpawnedProcess::kill`] also reaches the processes that left the program's process group or session; when not, those escape it.",
+              "default": false
+            },
+            "ends_with_host": {
+              "type": "boolean",
+              "description": "Whether a process's tree ends when the host dies without killing it (its group or job, at least); when not, it outlives the host.",
+              "default": false
+            },
+            "files": {
+              "type": "boolean",
+              "description": "Whether it serves the file methods in a private directory. A transport without files says `false`, and a provider whose account kind needs a directory refuses that kind.",
+              "default": false
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "os",
+            "arch",
+            "local"
+          ],
+          "description": "Where a harness, an agent or a shell it starts through [`Environment::spawner`] runs and what it can give them; absent when it hands out no spawner. A host gates a terminal, an `exec` tool and shell routing on this."
+        },
+        "exec": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "provider": {
+              "type": "string",
+              "description": "The provider's id."
+            },
+            "offers": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "What this source can do, in its kind's vocabulary ([`crate::vocab`]).",
+              "default": []
+            },
+            "lacks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "What this source cannot do, in the kind's vocabulary: the limits a caller should know before it asks.",
+              "default": []
+            },
+            "available": {
+              "type": "boolean",
+              "description": "Whether the source can be used now.",
+              "default": false
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Why it cannot, when `available` is false."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "provider"
+          ],
+          "description": "What its programs can do ([`Environment::start`]), in the exec vocabulary; absent when it runs none."
+        },
+        "files": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "provider": {
+              "type": "string",
+              "description": "The provider's id."
+            },
+            "offers": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "What this source can do, in its kind's vocabulary ([`crate::vocab`]).",
+              "default": []
+            },
+            "lacks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "What this source cannot do, in the kind's vocabulary: the limits a caller should know before it asks.",
+              "default": []
+            },
+            "available": {
+              "type": "boolean",
+              "description": "Whether the source can be used now.",
+              "default": false
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Why it cannot, when `available` is false."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "provider"
+          ],
+          "description": "What its files can do ([`Environment::open_dir`]), in the files vocabulary; absent when it serves none."
+        },
+        "terminal": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "provider": {
+              "type": "string",
+              "description": "The provider's id."
+            },
+            "offers": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "What this source can do, in its kind's vocabulary ([`crate::vocab`]).",
+              "default": []
+            },
+            "lacks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "What this source cannot do, in the kind's vocabulary: the limits a caller should know before it asks.",
+              "default": []
+            },
+            "available": {
+              "type": "boolean",
+              "description": "Whether the source can be used now.",
+              "default": false
+            },
+            "reason": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Why it cannot, when `available` is false."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "provider"
+          ],
+          "description": "What its terminals can do ([`Environment::open_terminal`]), in the terminal vocabulary; absent when it opens none."
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Its name: a word of lower-case letters, digits, `_` and `.`, 1 to 64."
+              },
+              "facts": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "What the environment says of this capability, by name.",
+                "default": {}
+              },
+              "help": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "A line for people, and for the agent, on what the capability does here."
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ]
+          },
+          "description": "What else it offers, each name once, reached through [`Environment::call`].",
+          "default": []
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "os",
+        "arch",
+        "paths"
+      ]
+    },
+    "Call": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "capability": {
+          "type": "string",
+          "description": "The capability's name, one the environment declared."
+        },
+        "arguments": {
+          "type": "string",
+          "description": "The arguments, a JSON object as text; `{}` when the capability takes none."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "capability",
+        "arguments"
+      ]
+    },
+    "CallAnswer": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "The answer as text: what the agent reads, usually JSON."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "text"
+      ]
+    },
+    "SpawnerInfo": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "os": {
+          "type": "string",
+          "description": "The operating system they run on, spelled as Rust's `std::env::consts::OS` spells it (`windows`, `linux`, `macos`, `android`): which rules their paths follow."
+        },
+        "arch": {
+          "type": "string",
+          "description": "Their processor, spelled as `std::env::consts::ARCH` spells it."
+        },
+        "local": {
+          "type": "boolean",
+          "description": "Whether they run on the host's own machine, sharing its files and paths."
+        },
+        "terminal": {
+          "type": "boolean",
+          "description": "Whether a spec may ask for a terminal.",
+          "default": false
+        },
+        "separate_error": {
+          "type": "boolean",
+          "description": "Whether a spec may keep standard error apart from standard output.",
+          "default": false
+        },
+        "survives_link_loss": {
+          "type": "boolean",
+          "description": "Whether a process keeps running while the link to it is down, its output kept for when it comes back.",
+          "default": false
+        },
+        "kills_escaped": {
+          "type": "boolean",
+          "description": "Whether [`SpawnedProcess::kill`] also reaches the processes that left the program's process group or session; when not, those escape it.",
+          "default": false
+        },
+        "ends_with_host": {
+          "type": "boolean",
+          "description": "Whether a process's tree ends when the host dies without killing it (its group or job, at least); when not, it outlives the host.",
+          "default": false
+        },
+        "files": {
+          "type": "boolean",
+          "description": "Whether it serves the file methods in a private directory. A transport without files says `false`, and a provider whose account kind needs a directory refuses that kind.",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "os",
+        "arch",
+        "local"
+      ]
+    },
+    "SpawnSpec": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "program": {
+          "type": "string",
+          "description": "The program: a path, or a name looked up on the `PATH` where it runs, the spec's own `PATH` when its environment sets one."
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Its arguments, one element each, never re-split by a shell.",
+          "default": []
+        },
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Its working directory, by the rules of where it runs; the spawner's choice when absent."
+        },
+        "environment": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "writeOnly": true,
+          "x-sensitive": true,
+          "description": "Variables set over the spawner's own environment, or over none with `clear_environment`.",
+          "default": {}
+        },
+        "clear_environment": {
+          "type": "boolean",
+          "description": "Starts from no variables at all rather than the spawner's own.",
+          "default": false
+        },
+        "remove_environment": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Variables taken out of the spawner's own environment before `environment` is set.",
+          "default": []
+        },
+        "terminal": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "rows": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535,
+              "description": "Rows."
+            },
+            "cols": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535,
+              "description": "Columns."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "rows",
+            "cols"
+          ],
+          "description": "A terminal of this size for its input and output, standard error included; plain pipes when absent."
+        },
+        "error_output": {
+          "type": "string",
+          "enum": [
+            "separate",
+            "merged",
+            "discarded"
+          ],
+          "x-enum-labels": {
+            "separate": "Its own stream, read with [`SpawnedProcess::read_error`]: standard output then carries only what the program wrote there, as a JSON-lines harness needs.",
+            "merged": "Into standard output.",
+            "discarded": "Nowhere."
+          },
+          "description": "Where standard error goes, with pipes.",
+          "default": "separate"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "program"
+      ]
+    },
+    "ErrorOutput": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "string",
+      "enum": [
+        "separate",
+        "merged",
+        "discarded"
+      ],
+      "x-enum-labels": {
+        "separate": "Its own stream, read with [`SpawnedProcess::read_error`]: standard output then carries only what the program wrote there, as a JSON-lines harness needs.",
+        "merged": "Into standard output.",
+        "discarded": "Nowhere."
+      },
+      "properties": {}
+    },
+    "TerminalSize": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "rows": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "Rows."
+        },
+        "cols": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "Columns."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "rows",
+        "cols"
+      ]
+    },
+    "ProcessExit": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "running": {
+          "type": "boolean",
+          "description": "Whether it still runs; neither `code` nor `signal` is set while it does."
+        },
+        "code": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": -9223372036854775808,
+          "maximum": 9223372036854775807,
+          "description": "Its exit code, when it exited by itself."
+        },
+        "signal": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": -9223372036854775808,
+          "maximum": 9223372036854775807,
+          "description": "The signal that ended it, on Unix."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "running"
+      ]
+    },
+    "LinkState": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "up": {
+          "type": "boolean",
+          "description": "Whether it is up now. A local process's link is always up."
+        },
+        "drops": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "How many times it has gone down since the process started: a reader that sees the count grow knows its output paused."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "up",
+        "drops"
+      ]
+    },
+    "FileInfo": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "len": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "Its length in bytes."
+        },
+        "modified_ms": {
+          "type": "integer",
+          "minimum": -9223372036854775808,
+          "maximum": 9223372036854775807,
+          "description": "When it last changed, in milliseconds since the Unix epoch."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "len",
+        "modified_ms"
+      ]
+    },
+    "NoticeKind": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "string",
+      "enum": [
+        "exited",
+        "notice",
+        "fault"
+      ],
+      "x-enum-labels": {
+        "exited": "The harness ended mid-session; the text says how, and never what it last wrote.",
+        "notice": "The harness gave a notice, such as a version it was not tested with.",
+        "fault": "A part of the provider's own plumbing failed, such as a permission answer that could not reach the harness."
+      },
+      "properties": {}
+    },
+    "HarnessNotice": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "exited",
+            "notice",
+            "fault"
+          ],
+          "x-enum-labels": {
+            "exited": "The harness ended mid-session; the text says how, and never what it last wrote.",
+            "notice": "The harness gave a notice, such as a version it was not tested with.",
+            "fault": "A part of the provider's own plumbing failed, such as a permission answer that could not reach the harness."
+          },
+          "description": "What it is about."
+        },
+        "text": {
+          "type": "string",
+          "description": "What happened, in one line, for people."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "text"
+      ]
+    }
+  }
+}

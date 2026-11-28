@@ -1,0 +1,404 @@
+//! Provider libraries mapped into the node at start (`[providers] paths`).
+//!
+//! A library is a file that exports guatiao's entry symbol and declares the Bohío kinds it serves. Mapping one runs its code
+//! as the node's own account, so each candidate is read as data first ([`probe`]): a file that is not a library, or declares
+//! no Bohío kind, is never mapped. Loading goes through guatiao's [`Registry::load_file`], which holds no `unsafe` of ours:
+//! nothing here needs it. One library failing loads nothing from it and leaves the others to load.
+//!
+//! Every check is a default the operator may weaken: a library or its directory that another account may write is refused
+//! while `[providers] check_access` holds, and loaded with a `non-default:` line in the log and the report when it does not.
+
+#![forbid(unsafe_code)]
+
+use std::fmt::Write as _;
+use std::fs::File;
+use std::path::{Path, PathBuf};
+
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+use bohio_api::guatiao::library::foreign::Settings;
+use bohio_api::guatiao::library::{Dlopen, Kind, Loading, Registry, probe};
+use bohio_proto::hash::Algorithm;
+use bohio_transfer::hash::digest_reader;
+
+use crate::config::{DlopenChoice, ProvidersConfig};
+use crate::ownership;
+
+/// The source kinds of `bohio-api`, named by the kinds themselves: a library that declares none of them is not a
+/// Bohío provider library.
+const KINDS: [&str; 6] = [
+    <dyn bohio_api::TerminalSource as Kind>::NAME,
+    <dyn bohio_api::DesktopSource as Kind>::NAME,
+    <dyn bohio_api::PowerSource as Kind>::NAME,
+    <dyn bohio_api::MediaSource as Kind>::NAME,
+    <dyn bohio_api::ExecSource as Kind>::NAME,
+    <dyn bohio_api::FilesSource as Kind>::NAME,
+];
+
+/// What became of one library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LibraryState {
+    /// Mapped; its providers are registered.
+    Loaded,
+    /// Passed over, which is an answer and not a fault: not a library, no Bohío kind, already loaded.
+    Skipped,
+    /// Could not be loaded (refused by the owner check, missing, or the loader's own failure).
+    Failed,
+}
+
+impl LibraryState {
+    /// The word the log and `bohio providers` use.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Loaded => "loaded",
+            Self::Skipped => "skipped",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// One library of `[providers] paths`, as the start found it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Library {
+    /// The file, or the configured path that named nothing.
+    pub path: PathBuf,
+    /// What became of it.
+    pub state: LibraryState,
+    /// Why, or what it offers.
+    pub detail: String,
+    /// `sha256:` and the digest of the file's bytes, when it was read.
+    pub digest: Option<String>,
+}
+
+/// What loading `[providers] paths` did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    /// `[providers] check_access`: `false` is the non-default choice.
+    pub check_access: bool,
+    /// One entry for each configured path that is a file or names nothing, and for each library file of a directory.
+    pub libraries: Vec<Library>,
+    /// One entry for each `[[providers.program]]`, as it is when the report is asked for.
+    pub programs: Vec<super::Program>,
+}
+
+impl Default for Report {
+    fn default() -> Self {
+        Self {
+            check_access: true,
+            libraries: Vec::new(),
+            programs: Vec::new(),
+        }
+    }
+}
+
+/// Tells the registry which loader maps a library and how the foreign one starts, and logs each weakened choice.
+///
+/// The foreign loader (the system's own `ld.so` and glibc, started inside the process) is what a statically linked Linux
+/// build on x86_64 or aarch64 loads libraries with. The process starts it once, with the settings of the first registry that
+/// needs it, and one foreign C library takes signal 33.
+fn apply_loader(registry: &mut Registry, config: &ProvidersConfig) {
+    registry.set_dlopen(match config.dlopen {
+        DlopenChoice::Auto => Dlopen::Auto,
+        DlopenChoice::System => Dlopen::System,
+        DlopenChoice::Foreign => Dlopen::Foreign,
+    });
+    if config.dlopen != DlopenChoice::Auto {
+        tracing::warn!(
+            "non-default: [providers] dlopen is {}: the loader a library is mapped with is not the one this build would choose",
+            config.dlopen.name()
+        );
+    }
+    if let Some(path) = &config.ld_so {
+        tracing::warn!(
+            "non-default: [providers] ld_so names {}: the foreign loader maps and enters that file, so whoever can write it chooses the code this node runs",
+            path.display()
+        );
+    }
+    if config.allow_reserved_signal_handlers {
+        tracing::warn!(
+            "non-default: [providers] allow_reserved_signal_handlers is true: the foreign loader starts even when this node handles signal 32 or 33, and may replace that handler"
+        );
+    }
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    {
+        let mut settings = Settings::default();
+        settings.ld_so.clone_from(&config.ld_so);
+        settings.allow_reserved_signal_handlers = config.allow_reserved_signal_handlers;
+        registry.set_foreign_settings(settings);
+    }
+}
+
+/// Loads what `config` names into `registry` and reports each library. A library to run in a process of its own is checked
+/// and read as data here, and comes back in the second answer (its place in the report, and its file) for the host to start.
+pub(super) fn load(
+    registry: &mut Registry,
+    config: &ProvidersConfig,
+) -> (Report, Vec<super::programs::Hosted>) {
+    let mut report = Report {
+        check_access: config.check_access,
+        libraries: Vec::new(),
+        programs: Vec::new(),
+    };
+    let mut hosted = Vec::new();
+    if config.paths.is_empty() && config.isolated.is_empty() {
+        return (report, hosted);
+    }
+    if !config.check_access {
+        tracing::warn!(
+            "non-default: [providers] check_access is false: who owns and who may write a provider library and its directory is not checked: whoever can write there chooses the code this node runs"
+        );
+    }
+    let mut checked = ownership::Checked::new();
+    let mut map_here = !config.paths.is_empty() && !config.isolate;
+    if map_here {
+        // The linker the foreign loader enters runs as the node as much as a library does: it is checked as one, by the
+        // one absolute path that is then handed to the loader.
+        let mut config = config.clone();
+        if let Some(ld_so) = config.ld_so.take() {
+            let ld_so = std::path::absolute(&ld_so).unwrap_or(ld_so);
+            let problems = if config.check_access {
+                ownership::library_problems(&ld_so, &mut checked)
+            } else {
+                Vec::new()
+            };
+            if problems.is_empty() {
+                config.ld_so = Some(ld_so);
+            } else {
+                let texts: Vec<String> = problems.into_iter().map(|problem| problem.text).collect();
+                let library = Library {
+                    path: ld_so,
+                    state: LibraryState::Failed,
+                    detail: format!(
+                        "`[providers] ld_so` is refused, so no library is mapped into this node: {}",
+                        texts.join("; ")
+                    ),
+                    digest: None,
+                };
+                log(&library);
+                report.libraries.push(library);
+                map_here = false;
+            }
+        }
+        if map_here {
+            apply_loader(registry, &config);
+        }
+    }
+    let named = config
+        .paths
+        .iter()
+        .filter(|_| map_here || config.isolate)
+        .map(|path| (path, config.isolate))
+        .chain(config.isolated.iter().map(|path| (path, true)));
+    for (path, isolate) in named {
+        for candidate in candidates(path, &mut report) {
+            let (library, run_apart) = load_one(
+                registry,
+                &candidate,
+                config.check_access,
+                &mut checked,
+                isolate,
+            );
+            if run_apart {
+                hosted.push(super::programs::Hosted {
+                    index: report.libraries.len(),
+                    file: candidate,
+                });
+            } else {
+                log(&library);
+            }
+            report.libraries.push(library);
+        }
+    }
+    (report, hosted)
+}
+
+/// The library files `path` names: itself, or the files of a directory that look like libraries, by name. A path that
+/// is neither is a failed entry of `report` and names no candidate.
+fn candidates(path: &Path, report: &mut Report) -> Vec<PathBuf> {
+    let failed = |report: &mut Report, why: String| {
+        let library = Library {
+            path: path.to_owned(),
+            state: LibraryState::Failed,
+            detail: why,
+            digest: None,
+        };
+        log(&library);
+        report.libraries.push(library);
+        Vec::new()
+    };
+    if path.is_dir() {
+        match std::fs::read_dir(path) {
+            Ok(entries) => {
+                let mut files: Vec<PathBuf> = entries
+                    .filter_map(Result::ok)
+                    .map(|entry| entry.path())
+                    .filter(|file| file.is_file() && has_library_extension(file))
+                    .collect();
+                files.sort();
+                files
+            }
+            Err(error) => failed(report, format!("the directory cannot be listed: {error}")),
+        }
+    } else if path.is_file() {
+        vec![path.to_owned()]
+    } else {
+        failed(report, "names no file or directory".to_owned())
+    }
+}
+
+fn has_library_extension(file: &Path) -> bool {
+    let wanted = if cfg!(windows) {
+        "dll"
+    } else if cfg!(target_os = "macos") {
+        "dylib"
+    } else {
+        "so"
+    };
+    file.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(wanted))
+}
+
+fn load_one(
+    registry: &mut Registry,
+    file: &Path,
+    check_access: bool,
+    checked: &mut ownership::Checked,
+    isolate: bool,
+) -> (Library, bool) {
+    let mut library = Library {
+        path: file.to_owned(),
+        state: LibraryState::Skipped,
+        detail: String::new(),
+        digest: None,
+    };
+    // With the check off nothing is asked of the file system: the operator chose to trust the place.
+    if check_access {
+        let problems = ownership::library_problems(file, checked);
+        if !problems.is_empty() {
+            let texts: Vec<String> = problems.into_iter().map(|problem| problem.text).collect();
+            library.state = LibraryState::Failed;
+            library.detail = format!("refused: {}", texts.join("; "));
+            return (library, false);
+        }
+    }
+    let probed = match probe(file) {
+        Ok(probed) => probed,
+        Err(error) => {
+            library.detail = format!("could not be read as a library file: {error}");
+            return (library, false);
+        }
+    };
+    if !probed.entry {
+        library.detail = "not a guatiao library".to_owned();
+        library.digest = digest_of(file);
+        return (library, false);
+    }
+    if !probed.declared.kinds().any(|kind| KINDS.contains(&kind)) {
+        let declared: Vec<&str> = probed.declared.kinds().collect();
+        library.detail = if declared.is_empty() {
+            "declares no kind, so it is not mapped".to_owned()
+        } else {
+            format!(
+                "declares no Bohío kind (it declares {}), so it is not mapped",
+                declared.join(", ")
+            )
+        };
+        library.digest = digest_of(file);
+        return (library, false);
+    }
+    if isolate {
+        // Not mapped here: the host starts and the report is filled from what it answers.
+        library.state = LibraryState::Loaded;
+        library.detail = "to be run in a process of its own".to_owned();
+        library.digest = digest_of(file);
+        return (library, true);
+    }
+    match registry.load_file(file) {
+        Ok(Loading::Loaded(loaded)) => {
+            library.state = LibraryState::Loaded;
+            let mut detail = format!(
+                "{} {}: {} provider{}",
+                loaded.id,
+                loaded.version,
+                loaded.providers,
+                if loaded.providers == 1 { "" } else { "s" }
+            );
+            for skipped in &loaded.skipped {
+                let _ = write!(detail, "; {skipped}");
+            }
+            library.detail = detail;
+            let (digest, why) = vouched(loaded.digest());
+            library.digest = digest;
+            if let Some(why) = why {
+                let _ = write!(library.detail, "; {why}");
+            }
+        }
+        Ok(Loading::Skipped(why)) => {
+            library.detail = why.to_string();
+            library.digest = digest_of(file);
+        }
+        Err(error) => {
+            library.state = LibraryState::Failed;
+            library.detail = format!(
+                "{error}; `[providers] isolate = true` runs it in a process of its own, which needs neither this node's loader nor its C library"
+            );
+            library.digest = digest_of(file);
+        }
+    }
+    (library, false)
+}
+
+/// The digest the loader vouches for, or none and why: the file at the path now is not shown as the one that was mapped.
+fn vouched(answer: Result<Option<String>, std::io::Error>) -> (Option<String>, Option<String>) {
+    match answer {
+        Ok(digest) => (digest, None),
+        Err(error) => (None, Some(format!("digest not vouched for: {error}"))),
+    }
+}
+
+/// `sha256:` and the digest of the file, or `None` when it cannot be read.
+fn digest_of(file: &Path) -> Option<String> {
+    let mut reader = File::open(file).ok()?;
+    let (digests, _) = digest_reader(&mut reader, &[Algorithm::Sha256], 64 * 1024).ok()?;
+    digests
+        .get(&Algorithm::Sha256)
+        .map(|hex| format!("sha256:{hex}"))
+}
+
+fn log(library: &Library) {
+    let digest = library.digest.as_deref().unwrap_or("no digest");
+    let line = format!(
+        "provider library {}: {}: {} ({digest})",
+        library.path.display(),
+        library.state.name(),
+        library.detail
+    );
+    match library.state {
+        LibraryState::Loaded | LibraryState::Skipped => tracing::info!("{line}"),
+        LibraryState::Failed => tracing::warn!("{line}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::vouched;
+
+    #[test]
+    fn a_digest_the_loader_cannot_vouch_for_is_not_replaced_by_the_file_as_it_is_now() {
+        let changed = std::io::Error::other("the file changed since it was loaded");
+        let (digest, why) = vouched(Err(changed));
+        assert_eq!(digest, None);
+        assert!(why.is_some_and(|why| why.contains("not vouched for") && why.contains("changed")),);
+        assert_eq!(
+            vouched(Ok(Some("sha256:ab".to_owned()))),
+            (Some("sha256:ab".to_owned()), None)
+        );
+        assert_eq!(vouched(Ok(None)), (None, None));
+    }
+}

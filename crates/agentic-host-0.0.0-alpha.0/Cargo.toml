@@ -1,0 +1,51 @@
+# agentic-host/crates/agentic-host at 3ce96bc847288ef66bde9ac50726cf5f0338fdcf, with what it inherits written out.
+test = [{ name = "contract", required-features = ["contract", "testing"] }]
+[package]
+name = "agentic-host"
+description = "Where an agent's work runs: the host_exec, host_files and host_terminal kinds, the environment and process spawner kinds, path rules and a conformance suite, as guatiao kinds"
+version = "0.0.0-alpha.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MPL-2.0"
+repository = "https://github.com/Boriken-Dev/agentic-host"
+readme = "README.md"
+keywords = ["agent", "exec", "files", "plugins", "guatiao"]
+categories = ["os", "filesystem"]
+exclude = [".*", "*.local.*"]
+publish = false
+[package.metadata]
+[package.metadata.docs]
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+[features]
+contract = []
+emulate = []
+spawner = []
+testing = []
+[dependencies]
+[dependencies.guatiao]
+git = "https://github.com/Boriken-Dev/guatiao"
+rev = "1cf0f67f0354d18fbc5684a9a36177afbb20a0fa"
+default-features = false
+features = ["provider"]
+[dev-dependencies]
+[dev-dependencies.guatiao]
+git = "https://github.com/Boriken-Dev/guatiao"
+rev = "1cf0f67f0354d18fbc5684a9a36177afbb20a0fa"
+default-features = false
+features = ["provider", "load"]
+[dev-dependencies.guatiao-serde]
+git = "https://github.com/Boriken-Dev/guatiao"
+rev = "1cf0f67f0354d18fbc5684a9a36177afbb20a0fa"
+default-features = false
+features = ["json"]
+[lints]
+[lints.rust]
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unsafe_code = "forbid"
+[lints.clippy]
+std_instead_of_core = "warn"
+std_instead_of_alloc = "warn"
+alloc_instead_of_core = "warn"

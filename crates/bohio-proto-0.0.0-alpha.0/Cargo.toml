@@ -1,0 +1,40 @@
+# bohio/crates/bohio-proto at 7e6d0a0a7b4785aa6bb40684dc8054cbdb545574, with what it inherits written out.
+[package]
+name = "bohio-proto"
+description = "The Bohío wire protocol: message types and their CBOR codec, with no I/O"
+version = "0.0.0-alpha.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MPL-2.0"
+repository = "https://github.com/Boriken-Dev/bohio"
+readme = "README.md"
+keywords = ["bohio", "protocol", "cbor", "remote-host"]
+categories = ["network-programming", "encoding"]
+exclude = [".*", "*.local.*"]
+publish = false
+[package.metadata]
+[package.metadata.docs]
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+[dependencies]
+[dependencies.serde]
+version = "1"
+default-features = false
+features = ["derive", "std"]
+[dependencies.ciborium]
+version = "0.2"
+default-features = false
+[dependencies.thiserror]
+version = "2"
+[dev-dependencies]
+[dev-dependencies.proptest]
+version = "1"
+default-features = false
+features = ["std"]
+[dev-dependencies.serde_json]
+version = "1"
+[lints]
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"

@@ -1,0 +1,57 @@
+# bohio/providers/ssh at 7e6d0a0a7b4785aa6bb40684dc8054cbdb545574, with what it inherits written out.
+[package]
+name = "bohio-provider-ssh"
+description = "A Bohío provider for a machine reached over SSH: its terminal, its processes and, over SFTP, its files"
+version = "0.0.0-alpha.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MPL-2.0"
+repository = "https://github.com/Boriken-Dev/bohio"
+readme = "README.md"
+keywords = ["bohio", "ssh", "sftp", "provider"]
+categories = ["network-programming"]
+exclude = [".*", "*.local.*"]
+publish = false
+[dependencies]
+[dependencies.bohio-api]
+path = "crates/bohio-api"
+[dependencies.bohio-x11]
+path = "crates/bohio-x11"
+[dependencies.getrandom]
+version = "0.4"
+[dependencies.x11rb]
+version = "0.13"
+default-features = false
+features = ["randr", "xtest"]
+[dependencies.russh]
+version = "0.65"
+default-features = false
+features = ["ring", "rsa"]
+[dependencies.russh-sftp]
+version = "4"
+[dependencies.tokio]
+version = "1"
+default-features = false
+features = ["rt-multi-thread", "net", "io-util", "sync", "time", "process", "io-util"]
+[dependencies.tracing]
+version = "0.1"
+default-features = false
+features = ["std"]
+[dev-dependencies]
+[dev-dependencies.bohio-api]
+path = "crates/bohio-api"
+features = ["testing"]
+[dev-dependencies.tempfile]
+version = "3"
+[dev-dependencies.rand]
+version = "0.10"
+default-features = false
+features = ["std", "std_rng", "thread_rng"]
+[dev-dependencies.tokio]
+version = "1"
+default-features = false
+features = ["rt-multi-thread", "net", "io-util", "sync", "time", "process"]
+[lints]
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"

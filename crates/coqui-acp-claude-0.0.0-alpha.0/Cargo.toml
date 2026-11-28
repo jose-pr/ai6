@@ -1,4 +1,4 @@
-# coqui-acp/crates/coqui-acp-claude at 51ac1036ba7bc2116d0ab5bda7b76a86bb02ed1b, with what it inherits written out.
+# coqui-acp/crates/coqui-acp-claude at 034fafc514cb6dfa2738d4250879156ec7ffbd8d, with what it inherits written out.
 example = [{ name = "claude_provider", crate-type = ["cdylib"] }]
 [package]
 name = "coqui-acp-claude"
@@ -29,6 +29,8 @@ features = ["derive", "env"]
 [dependencies.coqui-acp-api]
 path = "../coqui-acp-api"
 features = ["reader"]
+[dependencies.coqui-acp-env]
+path = "../coqui-acp-env"
 [dependencies.coqui-acp-harness]
 path = "../coqui-acp-harness"
 features = ["kind", "keyring"]
@@ -44,6 +46,9 @@ features = ["v4"]
 [dev-dependencies]
 [dev-dependencies.coqui-acp]
 path = "../coqui-acp"
+[dev-dependencies.coqui-acp-env]
+path = "../coqui-acp-env"
+features = ["testing"]
 [dev-dependencies.coqui-acp-api]
 path = "../coqui-acp-api"
 features = ["contract"]

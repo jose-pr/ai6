@@ -1,0 +1,60 @@
+# coqui-acp/crates/coqui-acp-env at 034fafc514cb6dfa2738d4250879156ec7ffbd8d, with what it inherits written out.
+test = [{ name = "served", required-features = ["testing"] }, { name = "tools", required-features = ["testing"] }, { name = "layer", required-features = ["testing"] }, { name = "intercept", required-features = ["testing"] }]
+[package]
+name = "coqui-acp-env"
+description = "Where an Agent Client Protocol agent's work acts: an agentic-host environment served as the client's fs and terminal methods, as MCP tools, and by taking over the agent's own tools"
+version = "0.0.0-alpha.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MPL-2.0"
+repository = "https://github.com/Boriken-Dev/coqui-acp"
+homepage = "https://boriken-dev.github.io/coqui-acp/"
+readme = "README.md"
+keywords = ["acp", "agent", "environment", "mcp"]
+categories = ["development-tools"]
+exclude = [".*", "*.local.*"]
+publish = false
+[package.metadata]
+[package.metadata.docs]
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+[features]
+testing = []
+[dependencies]
+getrandom = "0.4"
+[dependencies.agentic-host]
+git = "https://github.com/Boriken-Dev/agentic-host"
+rev = "3ce96bc847288ef66bde9ac50726cf5f0338fdcf"
+[dependencies.coqui-transport]
+git = "https://github.com/Boriken-Dev/coqui-transport"
+rev = "2601da58de9cac8f635060e4746864e9b238c6c5"
+default-features = false
+[dependencies.serde_json]
+version = "1"
+[dependencies.tracing]
+version = "0.1"
+default-features = false
+features = ["std"]
+[dependencies.sha2]
+version = "0.11"
+default-features = false
+[dependencies.data-encoding]
+version = "2"
+default-features = false
+features = ["alloc"]
+[target]
+[target."cfg(unix)"]
+[target."cfg(unix)".dependencies]
+[target."cfg(unix)".dependencies.rustix]
+version = "1.1"
+default-features = false
+features = ["std", "process"]
+[lints]
+[lints.rust]
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+[lints.clippy]
+std_instead_of_core = "warn"
+std_instead_of_alloc = "warn"
+alloc_instead_of_core = "warn"

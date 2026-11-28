@@ -1,0 +1,30 @@
+# agentic-host/crates/agentic-host-child at 3ce96bc847288ef66bde9ac50726cf5f0338fdcf, with what it inherits written out.
+[package]
+name = "agentic-host-child"
+description = "A program started on this machine as a host_exec process or a host_terminal session, for the providers that drive a command-line client (adb, docker, wsl.exe)"
+version = "0.0.0-alpha.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MPL-2.0"
+repository = "https://github.com/Boriken-Dev/agentic-host"
+readme = "README.md"
+keywords = ["agent", "exec", "process", "guatiao"]
+categories = ["os"]
+exclude = [".*", "*.local.*"]
+publish = false
+[package.metadata]
+[package.metadata.docs]
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+[dependencies]
+[dependencies.agentic-host]
+path = "crates/agentic-host"
+features = ["emulate"]
+[dependencies.agentic-host-process]
+path = "crates/agentic-host-process"
+[lints]
+[lints.rust]
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unsafe_code = "forbid"
