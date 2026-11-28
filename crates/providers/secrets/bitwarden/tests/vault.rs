@@ -45,9 +45,11 @@ struct FakeBw {
 
 impl FakeBw {
     fn new(server: Option<&str>, logged_in: bool) -> Arc<Self> {
-        let mut vault = Vault::default();
-        vault.server = server.map(str::to_owned);
-        vault.logged_in = logged_in;
+        let mut vault = Vault {
+            server: server.map(str::to_owned),
+            logged_in,
+            ..Vault::default()
+        };
         vault.valid_sessions.insert(SESSION.to_owned());
         Arc::new(Self {
             vault: Mutex::new(vault),
