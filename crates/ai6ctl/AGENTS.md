@@ -87,6 +87,10 @@ origin leaves the public roots alone.
   Station holding the account to read its usage from its provider now (a reading made a moment ago is reused), and prints the
   account's row and a `usage:` line (`read`, `reading from Ns ago`, `not read: why`, or that no Station has answered yet);
   403 names `pool.read`, 404 an account not declared for the Operation.
+- `ai6ctl pools --assistant` gets `/v1/user/assistant/pools`, the board of accounts no Operation draws
+  from (Moneypenny's routes), printed as `pools` is; `ai6ctl pools clear-limit <POOL> <ACCOUNT>
+  --assistant` posts `/v1/user/assistant/pools/{pool}/{account}/clear-limit`. 403 names `config.read` or
+  `config.manage` on `config:assistant`; 404 an account an Operation declares.
 - `ai6ctl pools clear-limit <POOL> <ACCOUNT> --operation <OPERATION_ID>` posts
   `.../pools/{pool}/{account}/clear-limit` and prints `pool/account: limit cleared`; 403 names
   `pool.manage`, 404 an account not declared for the Operation.

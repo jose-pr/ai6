@@ -2227,6 +2227,11 @@ impl Gateway {
                 "/v1/user/operations/{operation_id}/timeline",
                 get(timeline::operation_timeline),
             )
+            .route("/v1/user/assistant/pools", get(pools::assistant_pools))
+            .route(
+                "/v1/user/assistant/pools/{pool}/{account}/clear-limit",
+                post(pools::clear_assistant_limit),
+            )
             .route(
                 "/v1/user/operations/{operation_id}/pools",
                 get(pools::operation_pools),

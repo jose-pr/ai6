@@ -375,6 +375,11 @@ enum Command {
         /// AI6 Operation ID.
         #[arg(long, global = true)]
         operation: Option<String>,
+        /// Show, or with `clear-limit` lift the limit of, the accounts no Operation draws from:
+        /// the ones Moneypenny's routes use (needs config.read, or config.manage to lift, on
+        /// config:assistant).
+        #[arg(long, global = true, conflicts_with = "operation")]
+        assistant: bool,
         #[command(subcommand)]
         command: Option<PoolCommand>,
     },
@@ -2670,9 +2675,48 @@ async fn run() -> Result<(), String> {
             });
             print_runs(selected);
         }
-        Command::Pools { operation, command } => {
+        Command::Pools {
+            operation,
+            assistant,
+            command,
+        } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
-            let operation = operation.ok_or("pass --operation")?;
+            if assistant {
+                let mut url = server.clone();
+                let segments: Vec<String> = match &command {
+                    None => vec!["pools".to_owned()],
+                    Some(PoolCommand::ClearLimit { pool, account }) => {
+                        vec![
+                            "pools".to_owned(),
+                            pool.clone(),
+                            account.clone(),
+                            "clear-limit".to_owned(),
+                        ]
+                    }
+                    Some(_) => return Err("--assistant lists accounts and clears limits".into()),
+                };
+                url.path_segments_mut()
+                    .map_err(|_| "Universal Exports URL cannot contain path segments")?
+                    .extend(["v1", "user", "assistant"])
+                    .extend(&segments);
+                match command {
+                    Some(PoolCommand::ClearLimit { pool, account }) => {
+                        let request = client.post(url).bearer_auth(&token);
+                        pool_change(
+                            request,
+                            &format!("{}/{}: limit cleared", plain(&pool), plain(&account)),
+                        )
+                        .await?;
+                    }
+                    _ => {
+                        let request = client.get(url).bearer_auth(&token);
+                        let board: PoolBoard = send(request, "config.read", "pool board").await?;
+                        print_pools(&board, unix_now());
+                    }
+                }
+                return Ok(());
+            }
+            let operation = operation.ok_or("pass --operation or --assistant")?;
             match command {
                 None => {
                     let request = operation_request(

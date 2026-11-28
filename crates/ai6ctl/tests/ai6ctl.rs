@@ -710,6 +710,65 @@ async fn pools_lists_an_operations_accounts_and_their_quota() {
 }
 
 #[tokio::test]
+async fn pools_assistant_shows_and_lifts_the_limit_of_an_account_no_operation_draws_from() {
+    use ai6::directorates::registry::backend::*;
+
+    let (server, shutdown, token, directory) = start_gateway().await;
+    let registry = FileRegistry::open(directory.path());
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64()
+        .floor();
+    let hers = ai6::AccountRef::new("route-0123", "login");
+    registry.limit_account(&hers, now + 600.0).unwrap();
+
+    let printed = lines(
+        &ai6ctl(
+            server.clone(),
+            Some(token.clone()),
+            &["pools", "--assistant"],
+        )
+        .await,
+    );
+    assert_eq!(printed.len(), 2, "{printed:?}");
+    assert!(printed[1].starts_with("route-0123	login	"), "{printed:?}");
+    assert!(
+        printed[1].contains(&format!("{:.0}", now + 600.0)),
+        "{printed:?}"
+    );
+    let cleared = lines(
+        &ai6ctl(
+            server.clone(),
+            Some(token.clone()),
+            &["pools", "clear-limit", "route-0123", "login", "--assistant"],
+        )
+        .await,
+    );
+    assert_eq!(cleared, ["route-0123/login: limit cleared"]);
+    assert_eq!(
+        registry
+            .accounts()
+            .unwrap()
+            .into_iter()
+            .find(|state| state.account == hers)
+            .unwrap()
+            .limited_until,
+        None
+    );
+    let after = lines(
+        &ai6ctl(
+            server.clone(),
+            Some(token.clone()),
+            &["pools", "--assistant"],
+        )
+        .await,
+    );
+    assert_eq!(after.len(), 1, "nothing limited is left to show");
+    let _ = shutdown.send(());
+}
+
+#[tokio::test]
 async fn pools_usage_asks_a_station_and_prints_the_account_and_how_it_went() {
     use ai6::directorates::registry::backend::*;
 

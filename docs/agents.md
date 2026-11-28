@@ -1081,7 +1081,10 @@ a person approved.
 - **Limits**: a limited account is skipped until its reset, but never longer than eight days
   (the `station` record's `[accounts] limit_horizon`), whatever the provider reports. An operator
   with `pool.manage` lifts a limit early with `ai6ctl pools clear-limit POOL ACCOUNT
-  --operation <id>` (audited as `pool.limit.clear`).
+  --operation <id>` (audited as `pool.limit.clear`). Moneypenny belongs to no Operation, so her
+  routes' accounts show in `ai6ctl pools --assistant` (`config.read` on `config:assistant`) while
+  they are limited or hold a quota window, and `ai6ctl pools clear-limit POOL ACCOUNT --assistant`
+  lifts one (`config.manage`, audited).
 - **Weakenings**, logged at start: a `config-dir` account hands the harness a login kept on
   disk; a Codex login kind writes its login to a `CODEX_HOME` under the Station's state
   directory (mode `0700` on Unix; on Windows it keeps the access list it inherits, logged as

@@ -15,8 +15,8 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::{
-    ApiError, Gateway, GatewayError, authorize_operation_action, bearer, resolve_user,
-    unix_timestamp,
+    ApiError, Gateway, GatewayError, authorize_operation_action, authorize_resource_action, bearer,
+    resolve_user, unix_timestamp,
 };
 
 /// One quota window as the board shows it.
@@ -216,17 +216,40 @@ fn board_account(state: AccountState, operation: &str, now: f64) -> Option<Board
     if !profile.operations.iter().any(|id| id == operation) {
         return None;
     }
+    Some(entry(state, Some(profile), Some(operation), now))
+}
+
+/// The entry for an account no Operation draws from, which only Moneypenny's routes (and
+/// anything else that belongs to no Operation) use: shown while it is limited or has a quota
+/// window to show.
+fn assistant_account(state: AccountState, now: f64) -> Option<BoardAccount> {
+    let profile = state.profile();
+    if profile.as_ref().is_some_and(|p| !p.operations.is_empty()) {
+        return None;
+    }
+    let limited = state.limited_until.is_some_and(|until| until > now);
+    if !limited && state.windows.is_empty() {
+        return None;
+    }
+    Some(entry(state, profile, None, now))
+}
+
+/// `state` as an entry, its own Runs being those of `operation` (none: of no Operation).
+fn entry(
+    state: AccountState,
+    profile: Option<ai6::AccountProfile>,
+    operation: Option<&str>,
+    now: f64,
+) -> BoardAccount {
+    let sealed = profile.as_ref().is_some_and(|p| p.sealed_login);
+    let (handler, kind) = profile
+        .as_ref()
+        .map_or_else(Default::default, |p| (p.handler.clone(), p.kind.clone()));
     let (own, others): (Vec<_>, Vec<_>) = state
         .live_claims(now)
-        .partition(|claim| claim.operation.as_deref() == Some(operation));
-    let login = board_login(
-        state.login.as_ref(),
-        profile.sealed_login,
-        &state.account,
-        &profile.handler,
-        now,
-    );
-    Some(BoardAccount {
+        .partition(|claim| claim.operation.as_deref() == operation);
+    let login = board_login(state.login.as_ref(), sealed, &state.account, &handler, now);
+    BoardAccount {
         login,
         usage_read: state.usage_request.as_ref().map(|ask| BoardUsageRead {
             requested_at: ask.at,
@@ -259,12 +282,97 @@ fn board_account(state: AccountState, operation: &str, now: f64) -> Option<Board
         last_used: state.last_used,
         pool: state.account.pool,
         account: state.account.account,
-        handler: profile.handler,
-        kind: profile.kind,
-        priority: profile.priority,
-        max_concurrent: profile.max_concurrent,
-        labels: profile.labels,
+        handler,
+        kind,
+        priority: profile.as_ref().map_or(0, |p| p.priority),
+        max_concurrent: profile.as_ref().and_then(|p| p.max_concurrent),
+        labels: profile.map(|p| p.labels).unwrap_or_default(),
+    }
+}
+
+/// The resource Moneypenny's own configuration is held under.
+const ASSISTANT_RESOURCE: &str = "config:assistant";
+
+/// `GET /v1/user/assistant/pools`: the accounts no Operation draws from, which Moneypenny's
+/// routes use, with their limits and quota windows. Needs `config.read` on `config:assistant`.
+pub(crate) async fn assistant_pools(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+) -> Result<Json<PoolBoard>, ApiError> {
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    authorize_resource_action(
+        &gateway,
+        person,
+        ASSISTANT_RESOURCE.to_owned(),
+        "config.read",
+    )
+    .await?;
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let now = unix_timestamp()?;
+    let states = tokio::task::spawn_blocking(move || registry.accounts())
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|_| ApiError::internal())?;
+    Ok(Json(PoolBoard {
+        accounts: states
+            .into_iter()
+            .filter_map(|state| assistant_account(state, now))
+            .collect(),
+        operation_id: String::new(),
+    }))
+}
+
+/// `POST /v1/user/assistant/pools/{pool}/{account}/clear-limit`: lifts the provider limit of an
+/// account no Operation draws from. Needs `config.manage` on `config:assistant`; audited
+/// (`pool.limit.clear`, target `pool/account`).
+pub(crate) async fn clear_assistant_limit(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path((pool, account)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    let account = AccountRef::new(pool, account);
+    authorize_resource_action(
+        &gateway,
+        person.clone(),
+        ASSISTANT_RESOURCE.to_owned(),
+        "config.manage",
+    )
+    .await?;
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let target = account.clone();
+    tokio::task::spawn_blocking(move || {
+        let belongs_to_none = registry
+            .accounts()
+            .map_err(|_| ApiError::internal())?
+            .into_iter()
+            .find(|state| state.account == target)
+            .is_some_and(|state| state.profile().is_none_or(|p| p.operations.is_empty()));
+        if !belongs_to_none {
+            return Err(ApiError::from(GatewayError::NotFound));
+        }
+        registry
+            .clear_account_limit(&target)
+            .map(|_| ())
+            .map_err(|_| ApiError::bad_request())
     })
+    .await
+    .map_err(|_| ApiError::internal())??;
+    let audit = AuditRecord {
+        id: Uuid::new_v4().to_string(),
+        actor: crate::actor_of(&person),
+        action: "pool.limit.clear".to_owned(),
+        operation: String::new(),
+        resource: Some(ASSISTANT_RESOURCE.to_owned()),
+        target: account.to_string(),
+        at: unix_timestamp()?,
+    };
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    tokio::task::spawn_blocking(move || registry.record_audit(&audit))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|_| ApiError::internal())?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// `GET /v1/user/operations/{operation_id}/pools`: needs `pool.read` on the Operation.
