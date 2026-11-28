@@ -1,4 +1,4 @@
-# agentic-peer/crates/agentic-peer at 19414c27507dfd35d10552159463b5b7cea11c39, with what it inherits written out.
+# agentic-peer/crates/agentic-peer at be5c766ef5ca2b5baeb20df3ce254f973d744456, with what it inherits written out.
 [package]
 name = "agentic-peer"
 description = "What an agent needs around a proven link: a home for the identity, finding a peer, the browser companion, MCP offered to a program"

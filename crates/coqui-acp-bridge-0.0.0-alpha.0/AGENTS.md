@@ -1,6 +1,6 @@
 # `coqui-acp-bridge` — API header
 
-Header-file-style reference for the `coqui-acp-bridge` crate: the commands it offers as library modules, and its small library, so it can be used without reading the source. It ships inside the package and is self-contained. Development documentation lives with the source at <https://github.com/Boriken-Dev/coqui-acp>.
+Header-file-style reference for the `coqui-acp-bridge` crate: the commands it offers as library modules, and its small library, so it can be used without reading the source. It ships inside the package and is self-contained. Development documentation lives with the source at <https://github.com/Boriken-Dev/agentic-peer>.
 
 No Cargo features. MSRV Rust 1.89. Version `0.0.0-alpha.0`, not published. It depends on `coqui-transport` (its `Channel` and `Failure` are what `relay` and `Arrival::serve` take) and `coqui-transport-web` (the WebSocket and WebTransport drivers), `coqui-peer`, `cabuya` (features `sealed` and `forward`; it brings `coqui-peer-noise`), `agentic-peer`, `coqui-peer-webcrypto`, `coqui-peer-tls`, `coqui-net-acl`, `clap`, `rustls`, `mdns-sd`, `serde_json` and `url`, with `rustix` on Unix and `win32job` on Windows for ending an agent and what it started.
 

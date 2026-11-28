@@ -13,7 +13,7 @@ use cabuya::Error;
 use cabuya::auth::{Identity, Method};
 
 /// Overrides the whole directory, for a second identity on one account, and for tests.
-pub const HOME_ENV: &str = "COQUI_AGENTIC_PEER_HOME";
+pub const HOME_ENV: &str = "AGENTIC_PEER_HOME";
 /// The file in the home holding the method a program naming none proves by: `noise` or `webcrypto`.
 pub const METHOD_FILE: &str = "method";
 
@@ -23,7 +23,7 @@ fn var(name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// This user's directory: `$COQUI_AGENTIC_PEER_HOME`, or `coqui-agentic-peer` under `%LOCALAPPDATA%`, `$XDG_CONFIG_HOME` or
+/// This user's directory: `$AGENTIC_PEER_HOME`, or `agentic-peer` under `%LOCALAPPDATA%`, `$XDG_CONFIG_HOME` or
 /// `~/.config`, the first that is set.
 #[must_use]
 pub fn dir() -> Option<PathBuf> {
@@ -31,7 +31,7 @@ pub fn dir() -> Option<PathBuf> {
         let base = var("LOCALAPPDATA")
             .or_else(|| var("XDG_CONFIG_HOME"))
             .or_else(|| var("HOME").map(|home| home.join(".config")))?;
-        Some(base.join("coqui-agentic-peer"))
+        Some(base.join("agentic-peer"))
     })
 }
 

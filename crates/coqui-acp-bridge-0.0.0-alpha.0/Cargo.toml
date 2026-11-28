@@ -1,4 +1,4 @@
-# coqui-acp/crates/coqui-acp-bridge at 171e08ec92af4044377bcae77e9fb6aa391ca499, with what it inherits written out.
+# agentic-peer/crates/coqui-acp-bridge at be5c766ef5ca2b5baeb20df3ce254f973d744456, with what it inherits written out.
 [package]
 name = "coqui-acp-bridge"
 description = "Put a stdio Agent Client Protocol agent on the network, under a proven peer identity"
@@ -6,8 +6,8 @@ version = "0.0.0-alpha.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MPL-2.0"
-repository = "https://github.com/Boriken-Dev/coqui-acp"
-homepage = "https://boriken-dev.github.io/coqui-acp/"
+repository = "https://github.com/Boriken-Dev/agentic-peer"
+homepage = "https://boriken-dev.github.io/agentic-peer/"
 readme = "README.md"
 keywords = ["acp", "agent", "bridge", "websocket", "webtransport"]
 categories = ["network-programming"]
@@ -23,8 +23,7 @@ git = "https://github.com/Boriken-Dev/cabuya"
 rev = "5fb2a34cb2b3fb5b289b6958c145a5f124ff5879"
 features = ["sealed", "forward"]
 [dependencies.agentic-peer]
-git = "https://github.com/Boriken-Dev/agentic-peer"
-rev = "19414c27507dfd35d10552159463b5b7cea11c39"
+path = "../agentic-peer"
 [dependencies.coqui-peer]
 git = "https://github.com/Boriken-Dev/coqui-peer"
 rev = "be72492c89a5a657deb8027aee3c6db27ac14b2f"

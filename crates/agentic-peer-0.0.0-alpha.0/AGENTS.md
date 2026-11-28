@@ -25,8 +25,8 @@ pub enum ShimError { Setting(&'static str), Io(io::Error) }  // non_exhaustive
 ## `agentic_peer::home`
 
 ```rust
-pub const HOME_ENV: &str = "COQUI_AGENTIC_PEER_HOME";
-pub fn dir() -> Option<PathBuf>                        // $COQUI_AGENTIC_PEER_HOME, or coqui-agentic-peer under %LOCALAPPDATA%, $XDG_CONFIG_HOME or ~/.config
+pub const HOME_ENV: &str = "AGENTIC_PEER_HOME";
+pub fn dir() -> Option<PathBuf>                        // $AGENTIC_PEER_HOME, or agentic-peer under %LOCALAPPDATA%, $XDG_CONFIG_HOME or ~/.config
 pub const fn identity_file(method: Method) -> &'static str          // "identity" (WebCrypto), "identity-noise" (Noise)
 pub const METHOD_FILE: &str = "method";                             // the home's chosen method, one line: noise or webcrypto
 pub fn chosen_method() -> Result<Option<Method>, Error>

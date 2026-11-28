@@ -1,10 +1,10 @@
 # coqui-acp-bridge
 
-[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/Boriken-Dev/coqui-acp/blob/main/LICENSE)
-[![CI](https://img.shields.io/github/actions/workflow/status/Boriken-Dev/coqui-acp/test.yml)](https://github.com/Boriken-Dev/coqui-acp/actions/workflows/test.yml)
+[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/Boriken-Dev/agentic-peer/blob/main/LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/Boriken-Dev/agentic-peer/test.yml)](https://github.com/Boriken-Dev/agentic-peer/actions/workflows/test.yml)
 
 **Put a stdio [Agent Client Protocol](https://agentclientprotocol.com) agent on the network, under a proven peer identity.** No byte reaches the agent until the peer is proven. The
-bridge passes complete messages and reads none of them, so what the agent may do stays with the agent. Documentation: <https://boriken-dev.github.io/coqui-acp/>.
+bridge passes complete messages and reads none of them, so what the agent may do stays with the agent. Documentation: <https://boriken-dev.github.io/agentic-peer/>.
 
 ## Features
 
@@ -87,4 +87,4 @@ The suite runs once per method, `COQUI_ACP_TEST_METHOD` naming it (the default m
 
 ## License
 
-MPL-2.0; see [LICENSE](https://github.com/Boriken-Dev/coqui-acp/blob/main/LICENSE).
+MPL-2.0; see [LICENSE](https://github.com/Boriken-Dev/agentic-peer/blob/main/LICENSE).
