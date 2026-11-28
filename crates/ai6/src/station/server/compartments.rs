@@ -113,7 +113,7 @@ impl CompartmentDesk {
         let Some(compartment) =
             compiled.field_allows(&principal, CompartmentAction::MissionPropose, &resource)
         else {
-            let _ = audit(
+            audit_refused(
                 &state,
                 reader,
                 PROPOSE_ACTION,
@@ -188,7 +188,7 @@ impl CompartmentDesk {
             missions.push(mission_status(state.intake.as_ref(), &filed));
         }
         let Some(through) = through else {
-            let _ = audit(
+            audit_refused(
                 &state,
                 reader,
                 READ_ACTION,
@@ -272,7 +272,7 @@ impl CompartmentDesk {
                 Ok((state, compiled, filed, allowing))
             }
             _ => {
-                let _ = audit(
+                audit_refused(
                     &state,
                     reader,
                     READ_ACTION,
@@ -389,6 +389,48 @@ fn audit(
                 "ai6: a compartment read was refused, its audit record was not written: {error}"
             );
         })
+}
+
+/// Writes a refused crossing, best effort, at most once per `[registry.limits.runs]`
+/// `refused_audit_window` for each caller (Agent, Operation and Mission): a Run looping on
+/// what it may not read would otherwise fill the audit log. The refusals the window held back
+/// are counted into the next record, so none goes unrecorded.
+fn audit_refused(state: &DaemonState, reader: &Reader, action: &str, resource: &str, target: &str) {
+    let window = state
+        .intake
+        .limits()
+        .runs
+        .refused_audit_window
+        .0
+        .as_secs_f64();
+    let now = state.clock.now() as f64;
+    let key = format!(
+        "{}|{}|{}|{}|{}",
+        state.station_id,
+        reader.agent,
+        reader.operation,
+        reader.mission.as_deref().unwrap_or_default(),
+        action
+    );
+    let held = {
+        let Ok(mut seen) = state.vetting.refusals.lock() else {
+            return;
+        };
+        seen.retain(|_, (at, held)| *held > 0 || now - *at < window);
+        let entry = seen.entry(key).or_insert((f64::NEG_INFINITY, 0));
+        if now - entry.0 < window {
+            entry.1 += 1;
+            return;
+        }
+        let held = entry.1;
+        *entry = (now, 0);
+        held
+    };
+    let target = match held {
+        0 => target.to_owned(),
+        held => format!("{target} (and {held} more refused since the last record)"),
+    };
+    let _ = audit(state, reader, action, resource, &target);
 }
 
 /// `text` on one line within `bytes`: an audit record holds no controls and has a bound.

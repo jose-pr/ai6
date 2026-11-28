@@ -78,6 +78,9 @@ pub(super) struct VettingDesk {
     passed: Mutex<BTreeMap<String, String>>,
     /// When rate holds were last looked at for expiry, as Unix seconds.
     swept_at: Mutex<f64>,
+    /// Per caller of a compartment call, when its refusals were last audited and how many were
+    /// refused since without a record (see `compartments::audit_refused`).
+    pub(super) refusals: Mutex<BTreeMap<String, (f64, u64)>>,
 }
 
 /// What intake does with a brief once vetting has looked at it.

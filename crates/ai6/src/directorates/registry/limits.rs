@@ -1089,6 +1089,11 @@ pub struct RunLimits {
     #[schema(title = "Longest prompt excerpt")]
     #[map(default = RunLimits::default().prompt_excerpt_chars)]
     pub prompt_excerpt_chars: Limit,
+    /// Seconds between the audit records of one Run's refused compartment calls; the calls
+    /// refused in between are counted into the next record. `0` writes every one.
+    #[schema(title = "Audit a Run's refused compartment calls every")]
+    #[map(default = RunLimits::default().refused_audit_window)]
+    pub refused_audit_window: Seconds,
 }
 
 impl Default for RunLimits {
@@ -1110,6 +1115,7 @@ impl Default for RunLimits {
             evidence_detail_chars: Limit::at(300),
             start_entries: Limit::at(32),
             prompt_excerpt_chars: Limit::at(200),
+            refused_audit_window: Seconds::new(60),
         }
     }
 }

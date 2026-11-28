@@ -301,12 +301,47 @@ fn a_refused_mission_answers_as_one_that_does_not_exist_and_is_not_marked() {
     );
     assert!(!reader.exposure.is_exposed());
     let refused = audits(&state);
-    assert!(refused.len() >= 4);
+    assert_eq!(refused.len(), 1, "one record a window for one caller");
+    assert!(refused[0].target.ends_with("refused"));
+}
+
+#[test]
+fn refusals_in_a_window_are_counted_into_the_next_record_and_none_goes_unrecorded() {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    let root = tempfile::tempdir().unwrap();
+    let mut state = station(root.path());
+    let now = Arc::new(AtomicI64::new(1_000_000));
+    let clock = now.clone();
+    state.clock = super::super::Clock(Arc::new(move || clock.load(Ordering::SeqCst)));
+    filed(&state, "B-1", "B", true);
+    let looper = Reader {
+        mission: Some("looper-1".to_owned()),
+        ..reader("007")
+    };
+    for _ in 0..5 {
+        assert_eq!(
+            desk(&state).mission_products(&looper, "B-1").unwrap_err(),
+            UNKNOWN_MISSION
+        );
+    }
+    assert_eq!(audits(&state).len(), 1, "five refusals, one record");
+    let window = state.intake.limits().runs.refused_audit_window.0.as_secs() as i64;
+    now.fetch_add(window + 1, Ordering::SeqCst);
+    desk(&state).mission_products(&looper, "B-1").unwrap_err();
+    let records = audits(&state);
+    assert_eq!(records.len(), 2);
     assert!(
-        refused
+        records
             .iter()
-            .all(|record| record.target.ends_with("refused"))
+            .any(|record| record.target.contains("4 more refused")),
+        "{records:?}"
     );
+    let other = Reader {
+        mission: Some("looper-2".to_owned()),
+        ..reader("007")
+    };
+    desk(&state).mission_products(&other, "B-1").unwrap_err();
+    assert_eq!(audits(&state).len(), 3, "each caller has its own window");
 }
 
 #[test]
