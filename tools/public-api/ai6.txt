@@ -3643,13 +3643,23 @@ pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::info_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6::directorates::q::safehouse::SafeHouseRun> where Self: core::marker::Sized + core::marker::Send + 'static
 pub mod ai6::directorates::q::sealing
+pub enum ai6::directorates::q::sealing::EpochStore
+pub ai6::directorates::q::sealing::EpochStore::File(std::path::PathBuf)
+pub ai6::directorates::q::sealing::EpochStore::Registry
 pub enum ai6::directorates::q::sealing::Purpose
+pub ai6::directorates::q::sealing::Purpose::Headquarters
 pub ai6::directorates::q::sealing::Purpose::ScopeKeyRecords
+pub ai6::directorates::q::sealing::Purpose::SecretAnswers
 pub ai6::directorates::q::sealing::Purpose::SecretRequests
+pub ai6::directorates::q::sealing::Purpose::StationSealing
+impl ai6::directorates::q::sealing::Purpose
+pub fn ai6::directorates::q::sealing::Purpose::as_str(self) -> &'static str
+pub fn ai6::directorates::q::sealing::Purpose::parse(&str) -> core::option::Option<Self>
 pub enum ai6::directorates::q::sealing::RequestStatus
 pub ai6::directorates::q::sealing::RequestStatus::Done(ai6::directorates::q::sealing::SecretOutcome)
 pub ai6::directorates::q::sealing::RequestStatus::Failed(alloc::string::String)
 pub ai6::directorates::q::sealing::RequestStatus::Pending
+pub ai6::directorates::q::sealing::RequestStatus::Unverified(alloc::string::String)
 pub enum ai6::directorates::q::sealing::SecretRequest
 pub ai6::directorates::q::sealing::SecretRequest::Grant
 pub ai6::directorates::q::sealing::SecretRequest::Grant::pin: core::option::Option<alloc::string::String>
@@ -3690,12 +3700,14 @@ pub ai6::directorates::q::sealing::VaultError::NoSigner
 pub ai6::directorates::q::sealing::VaultError::NoTerm
 pub ai6::directorates::q::sealing::VaultError::NotFound
 pub ai6::directorates::q::sealing::VaultError::NotNamed
+pub ai6::directorates::q::sealing::VaultError::NotYetValid(alloc::string::String)
 pub ai6::directorates::q::sealing::VaultError::Refused(alloc::string::String)
 pub ai6::directorates::q::sealing::VaultError::Registry(core::io::error::Error)
 pub ai6::directorates::q::sealing::VaultError::Rollback(alloc::string::String)
 pub ai6::directorates::q::sealing::VaultError::Rotating(alloc::string::String)
 pub ai6::directorates::q::sealing::VaultError::Sealing
 pub ai6::directorates::q::sealing::VaultError::Stale
+pub ai6::directorates::q::sealing::VaultError::Uncertified(alloc::string::String, alloc::string::String)
 pub ai6::directorates::q::sealing::VaultError::Unreadable
 pub ai6::directorates::q::sealing::VaultError::Unsigned(alloc::string::String)
 pub ai6::directorates::q::sealing::VaultError::Untrusted(alloc::string::String, alloc::string::String)
@@ -3718,12 +3730,14 @@ pub ai6::directorates::q::sealing::Certificate::key: alloc::string::String
 pub ai6::directorates::q::sealing::Certificate::not_after: f64
 pub ai6::directorates::q::sealing::Certificate::not_before: f64
 pub ai6::directorates::q::sealing::Certificate::purposes: alloc::collections::btree::set::BTreeSet<ai6::directorates::q::sealing::Purpose>
+pub ai6::directorates::q::sealing::Certificate::sealing: core::option::Option<alloc::string::String>
 pub ai6::directorates::q::sealing::Certificate::serial: u64
 pub ai6::directorates::q::sealing::Certificate::signature: alloc::string::String
 pub ai6::directorates::q::sealing::Certificate::subject: alloc::string::String
 impl ai6::directorates::q::sealing::Certificate
 pub fn ai6::directorates::q::sealing::Certificate::from_json(&str) -> core::option::Option<Self>
 pub fn ai6::directorates::q::sealing::Certificate::issue(&ai6::directorates::q::sealing::SigningKey, &str, &ai6::directorates::q::sealing::PublicKey, alloc::collections::btree::set::BTreeSet<ai6::directorates::q::sealing::Purpose>, u64, (f64, f64)) -> Self
+pub fn ai6::directorates::q::sealing::Certificate::issue_station(&ai6::directorates::q::sealing::SigningKey, &str, &str, &ai6::directorates::q::sealing::PublicKey, bool, u64, (f64, f64)) -> Self
 pub fn ai6::directorates::q::sealing::Certificate::to_json(&self) -> alloc::string::String
 pub struct ai6::directorates::q::sealing::Marks
 impl ai6::directorates::q::sealing::Marks
@@ -3788,6 +3802,7 @@ impl core::fmt::Display for ai6::directorates::q::sealing::Scope
 pub fn ai6::directorates::q::sealing::Scope::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ai6::directorates::q::sealing::ScopeKeyInfo
 pub ai6::directorates::q::sealing::ScopeKeyInfo::key_id: alloc::string::String
+pub ai6::directorates::q::sealing::ScopeKeyInfo::refused: core::option::Option<alloc::string::String>
 pub ai6::directorates::q::sealing::ScopeKeyInfo::revision: u64
 pub ai6::directorates::q::sealing::ScopeKeyInfo::rotating: bool
 pub ai6::directorates::q::sealing::ScopeKeyInfo::scope: ai6::directorates::q::sealing::Scope
@@ -3811,14 +3826,16 @@ pub ai6::directorates::q::sealing::SecretOutcome::name: core::option::Option<all
 pub ai6::directorates::q::sealing::SecretOutcome::notes: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::q::sealing::SecretOutcome::revision: core::option::Option<u64>
 pub ai6::directorates::q::sealing::SecretOutcome::scope: core::option::Option<alloc::string::String>
+pub ai6::directorates::q::sealing::SecretOutcome::station: core::option::Option<alloc::string::String>
 pub ai6::directorates::q::sealing::SecretOutcome::stations: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::q::sealing::SecretOutcome::verb: alloc::string::String
 pub struct ai6::directorates::q::sealing::Signer
 impl ai6::directorates::q::sealing::Signer
-pub fn ai6::directorates::q::sealing::Signer::from_file(&std::path::Path) -> core::io::error::Result<Self>
-impl ai6::directorates::q::sealing::Signer
+pub fn ai6::directorates::q::sealing::Signer::certificate(&self) -> &ai6::directorates::q::sealing::Certificate
 pub fn ai6::directorates::q::sealing::Signer::new(alloc::sync::Arc<ai6::directorates::q::sealing::SigningKey>, ai6::directorates::q::sealing::Certificate) -> Self
 pub fn ai6::directorates::q::sealing::Signer::with_term(self, impl core::ops::function::Fn() -> core::option::Option<u64> + core::marker::Send + core::marker::Sync + 'static) -> Self
+impl ai6::directorates::q::sealing::Signer
+pub fn ai6::directorates::q::sealing::Signer::from_file(&std::path::Path) -> core::io::error::Result<Self>
 impl core::fmt::Debug for ai6::directorates::q::sealing::Signer
 pub fn ai6::directorates::q::sealing::Signer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ai6::directorates::q::sealing::SigningKey
@@ -3826,19 +3843,44 @@ impl ai6::directorates::q::sealing::SigningKey
 pub fn ai6::directorates::q::sealing::SigningKey::from_pkcs8(&[u8]) -> core::option::Option<Self>
 pub fn ai6::directorates::q::sealing::SigningKey::from_text(&str) -> core::option::Option<Self>
 pub fn ai6::directorates::q::sealing::SigningKey::generate() -> Self
+pub fn ai6::directorates::q::sealing::SigningKey::open_or_create(&std::path::Path) -> core::io::error::Result<Self>
 pub fn ai6::directorates::q::sealing::SigningKey::public_key(&self) -> ai6::directorates::q::sealing::PublicKey
 pub fn ai6::directorates::q::sealing::SigningKey::to_text(&self) -> zeroize::Zeroizing<alloc::string::String>
 impl core::fmt::Debug for ai6::directorates::q::sealing::SigningKey
 pub fn ai6::directorates::q::sealing::SigningKey::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ai6::directorates::q::sealing::StationCertificate
+pub ai6::directorates::q::sealing::StationCertificate::certificate: ai6::directorates::q::sealing::Certificate
+pub ai6::directorates::q::sealing::StationCertificate::issuer: core::option::Option<ai6::directorates::q::sealing::Certificate>
+impl ai6::directorates::q::sealing::StationCertificate
+pub fn ai6::directorates::q::sealing::StationCertificate::from_json(&str) -> core::option::Option<Self>
+pub fn ai6::directorates::q::sealing::StationCertificate::station(&self) -> core::option::Option<&str>
+pub fn ai6::directorates::q::sealing::StationCertificate::to_json(&self) -> alloc::string::String
+pub struct ai6::directorates::q::sealing::StationIdentity
+impl ai6::directorates::q::sealing::StationIdentity
+pub fn ai6::directorates::q::sealing::StationIdentity::key(&self) -> &ai6::directorates::q::sealing::SigningKey
+pub fn ai6::directorates::q::sealing::StationIdentity::new(alloc::sync::Arc<ai6::directorates::q::sealing::SigningKey>, core::option::Option<std::path::PathBuf>) -> Self
+impl core::fmt::Debug for ai6::directorates::q::sealing::StationIdentity
+pub fn ai6::directorates::q::sealing::StationIdentity::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ai6::directorates::q::sealing::Trust
 impl ai6::directorates::q::sealing::Trust
+pub fn ai6::directorates::q::sealing::Trust::accepts_uncertified_stations(&self) -> bool
 pub fn ai6::directorates::q::sealing::Trust::accepts_unsigned(&self) -> bool
+pub fn ai6::directorates::q::sealing::Trust::clock_skew(&self) -> f64
+pub fn ai6::directorates::q::sealing::Trust::request_lifetime_max(&self) -> f64
 pub fn ai6::directorates::q::sealing::Trust::strict(alloc::vec::Vec<ai6::directorates::q::sealing::PublicKey>) -> Self
 pub fn ai6::directorates::q::sealing::Trust::unsigned() -> Self
-pub fn ai6::directorates::q::sealing::Trust::weakening(&self) -> core::option::Option<alloc::string::String>
+pub fn ai6::directorates::q::sealing::Trust::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
+pub fn ai6::directorates::q::sealing::Trust::with_clock_skew(self, f64) -> Self
+pub fn ai6::directorates::q::sealing::Trust::with_request_lifetime_max(self, f64) -> Self
+pub fn ai6::directorates::q::sealing::Trust::with_uncertified_stations(self) -> Self
+impl core::default::Default for ai6::directorates::q::sealing::Trust
+pub fn ai6::directorates::q::sealing::Trust::default() -> Self
 pub struct ai6::directorates::q::sealing::TrustFile
+pub ai6::directorates::q::sealing::TrustFile::clock_skew: core::option::Option<f64>
+pub ai6::directorates::q::sealing::TrustFile::request_lifetime_max: core::option::Option<f64>
 pub ai6::directorates::q::sealing::TrustFile::roots: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::q::sealing::TrustFile::signer_file: core::option::Option<alloc::string::String>
+pub ai6::directorates::q::sealing::TrustFile::uncertified_stations: bool
 pub ai6::directorates::q::sealing::TrustFile::unsigned: bool
 impl ai6::directorates::q::sealing::TrustFile
 pub fn ai6::directorates::q::sealing::TrustFile::open(&std::path::Path) -> core::io::error::Result<Self>
@@ -3882,21 +3924,36 @@ pub fn ai6::directorates::q::sealing::Vault::value_info(&self, &str) -> core::re
 pub fn ai6::directorates::q::sealing::Vault::value_infos(&self) -> core::result::Result<alloc::vec::Vec<ai6::directorates::q::sealing::ValueInfo>, ai6::directorates::q::sealing::VaultError>
 pub fn ai6::directorates::q::sealing::Vault::write_value(&self, &str, &ai6::directorates::q::sealing::Scope, &str, ai6::directorates::registry::sealed::SealedExpect, f64) -> core::result::Result<u64, ai6::directorates::q::sealing::VaultError>
 impl ai6::directorates::q::sealing::Vault
-pub fn ai6::directorates::q::sealing::Vault::open_m_signer(&self, impl core::ops::function::Fn() -> core::option::Option<u64> + core::marker::Send + core::marker::Sync + 'static) -> core::result::Result<core::option::Option<ai6::directorates::q::sealing::Signer>, ai6::directorates::q::sealing::VaultError>
+pub fn ai6::directorates::q::sealing::Vault::open_m_signer(&self) -> core::result::Result<core::option::Option<ai6::directorates::q::sealing::Signer>, ai6::directorates::q::sealing::VaultError>
 pub fn ai6::directorates::q::sealing::Vault::seal_m_key(&self, &ai6::directorates::q::sealing::SigningKey, &ai6::directorates::q::sealing::Certificate, &[ai6::directorates::q::sealing::Recipient], f64) -> core::result::Result<(), ai6::directorates::q::sealing::VaultError>
+pub fn ai6::directorates::q::sealing::Vault::take_up_m_key(&self, ai6::directorates::q::sealing::Signer, &ai6::directorates::q::sealing::EpochStore, f64) -> core::result::Result<ai6::directorates::q::sealing::Signer, ai6::directorates::q::sealing::VaultError>
+impl ai6::directorates::q::sealing::Vault
+pub fn ai6::directorates::q::sealing::Vault::own_certificate(&self, f64) -> core::result::Result<ai6::directorates::q::sealing::StationCertificate, alloc::string::String>
+pub fn ai6::directorates::q::sealing::Vault::publish_own_certificate(&self, f64) -> core::result::Result<ai6::directorates::q::sealing::StationCertificate, alloc::string::String>
+pub fn ai6::directorates::q::sealing::Vault::weakenings(&self, f64) -> alloc::vec::Vec<alloc::string::String>
+pub fn ai6::directorates::q::sealing::Vault::with_identity(self, ai6::directorates::q::sealing::StationIdentity) -> Self
+pub fn ai6::directorates::q::sealing::Vault::with_weakenings(self, alloc::vec::Vec<alloc::string::String>) -> Self
 impl ai6::directorates::q::sealing::Vault
 pub fn ai6::directorates::q::sealing::Vault::serve_requests(&self, f64) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, ai6::directorates::q::sealing::VaultError>
 impl core::fmt::Debug for ai6::directorates::q::sealing::Vault
 pub fn ai6::directorates::q::sealing::Vault::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub const ai6::directorates::q::sealing::CERTIFICATE_FILE: &str
+pub const ai6::directorates::q::sealing::DEFAULT_CLOCK_SKEW: f64
 pub const ai6::directorates::q::sealing::DEFAULT_REQUEST_LIFETIME: f64
+pub const ai6::directorates::q::sealing::DEFAULT_REQUEST_LIFETIME_MAX: f64
+pub const ai6::directorates::q::sealing::EPOCH_FILE: &str
 pub const ai6::directorates::q::sealing::MARKS_FILE: &str
 pub const ai6::directorates::q::sealing::REGISTRY_PROVIDER: &str
 pub const ai6::directorates::q::sealing::SEALING_KEY_FILE: &str
+pub const ai6::directorates::q::sealing::SIGNING_KEY_FILE: &str
 pub const ai6::directorates::q::sealing::TRUST_FILE: &str
-pub fn ai6::directorates::q::sealing::ask(&dyn ai6::directorates::registry::backend::RegistryBackend, &str, &ai6::directorates::q::sealing::SecretRequest, &[ai6::directorates::q::sealing::Recipient], core::option::Option<(&ai6::directorates::q::sealing::Signer, f64)>, f64) -> core::result::Result<(), ai6::directorates::q::sealing::VaultError>
-pub fn ai6::directorates::q::sealing::list_scopes(&dyn ai6::directorates::registry::backend::RegistryBackend) -> core::result::Result<alloc::vec::Vec<ai6::directorates::q::sealing::ScopeKeyInfo>, ai6::directorates::q::sealing::VaultError>
+pub fn ai6::directorates::q::sealing::ask(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::q::sealing::Trust, &str, &ai6::directorates::q::sealing::SecretRequest, &[ai6::directorates::q::sealing::Recipient], core::option::Option<(&ai6::directorates::q::sealing::Signer, f64)>, f64) -> core::result::Result<(), ai6::directorates::q::sealing::VaultError>
+pub fn ai6::directorates::q::sealing::list_scopes(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::q::sealing::Trust, f64) -> core::result::Result<alloc::vec::Vec<ai6::directorates::q::sealing::ScopeKeyInfo>, ai6::directorates::q::sealing::VaultError>
 pub fn ai6::directorates::q::sealing::list_values(&dyn ai6::directorates::registry::backend::RegistryBackend) -> core::result::Result<alloc::vec::Vec<ai6::directorates::q::sealing::ValueInfo>, ai6::directorates::q::sealing::VaultError>
-pub fn ai6::directorates::q::sealing::status(&dyn ai6::directorates::registry::backend::RegistryBackend, &str) -> core::result::Result<ai6::directorates::q::sealing::RequestStatus, ai6::directorates::q::sealing::VaultError>
+pub fn ai6::directorates::q::sealing::publish_station_certificate(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::q::sealing::StationCertificate, &str, f64) -> core::result::Result<(), ai6::directorates::q::sealing::VaultError>
+pub fn ai6::directorates::q::sealing::station_certificate(&dyn ai6::directorates::registry::backend::RegistryBackend, &str) -> core::result::Result<core::option::Option<ai6::directorates::q::sealing::StationCertificate>, ai6::directorates::q::sealing::VaultError>
+pub fn ai6::directorates::q::sealing::station_subject(&str) -> alloc::string::String
+pub fn ai6::directorates::q::sealing::status(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::q::sealing::Trust, &str, f64) -> core::result::Result<ai6::directorates::q::sealing::RequestStatus, ai6::directorates::q::sealing::VaultError>
 pub type ai6::directorates::q::sealing::ReadGuard = alloc::sync::Arc<(dyn core::ops::function::Fn(&ai6::directorates::q::sealing::Scope) -> core::result::Result<(), alloc::string::String> + core::marker::Send + core::marker::Sync)>
 pub mod ai6::directorates::q::secret_kind
 pub mod ai6::directorates::q::secret_kind::builtin
