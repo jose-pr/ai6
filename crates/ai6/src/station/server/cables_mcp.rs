@@ -33,10 +33,12 @@ mod oversight_tools;
 mod quota_tools;
 mod report_tools;
 mod resource_tools;
+mod triage_tools;
 
 pub(super) use self::quota_tools::QuotaDesk;
 use super::charges::decide::DecisionDesk;
 use super::charges::keep::AreaDesk;
+use super::charges::triage::TriageDesk;
 use super::compartments::CompartmentDesk;
 use super::green_ink::{Asked, Checked, Desk};
 use super::head_of_station;
@@ -87,6 +89,7 @@ pub(super) struct Endpoint {
     resource_desk: Arc<OnceLock<ResourceDesk>>,
     quota_desk: Arc<OnceLock<QuotaDesk>>,
     area_desk: Arc<OnceLock<AreaDesk>>,
+    triage_desk: Arc<OnceLock<TriageDesk>>,
 }
 
 impl Endpoint {
@@ -126,6 +129,7 @@ impl Endpoint {
         let resource_desk = Arc::new(OnceLock::new());
         let quota_desk = Arc::new(OnceLock::new());
         let area_desk = Arc::new(OnceLock::new());
+        let triage_desk = Arc::new(OnceLock::new());
         let token = Uuid::new_v4().to_string();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
@@ -146,6 +150,7 @@ impl Endpoint {
                 let resource_desk = resource_desk.clone();
                 let quota_desk = quota_desk.clone();
                 let area_desk = area_desk.clone();
+                let triage_desk = triage_desk.clone();
                 let identity = identity.clone();
                 move || {
                     Ok(CableTools::new(
@@ -166,6 +171,7 @@ impl Endpoint {
                         resource_desk.clone(),
                         quota_desk.clone(),
                         area_desk.clone(),
+                        triage_desk.clone(),
                     ))
                 }
             },
@@ -198,6 +204,7 @@ impl Endpoint {
             resource_desk,
             quota_desk,
             area_desk,
+            triage_desk,
         })
     }
 
@@ -206,6 +213,12 @@ impl Endpoint {
     /// harness connects.
     pub(super) fn open_area_tools(&self, desk: AreaDesk) {
         let _ = self.area_desk.set(desk);
+    }
+
+    /// Holds the Run to a triage Agent's tools: it reads the charge's area and decides a wake, and
+    /// every other tool is refused. Open it before the harness connects.
+    pub(super) fn open_triage_tools(&self, desk: TriageDesk) {
+        let _ = self.triage_desk.set(desk);
     }
 
     /// Lets the Run read its own account's quota; without it `check_quota` does not exist for
@@ -1778,6 +1791,7 @@ struct CableTools {
     resource_desk: Arc<OnceLock<ResourceDesk>>,
     quota_desk: Arc<OnceLock<QuotaDesk>>,
     area_desk: Arc<OnceLock<AreaDesk>>,
+    triage_desk: Arc<OnceLock<TriageDesk>>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -1801,6 +1815,7 @@ impl CableTools {
         resource_desk: Arc<OnceLock<ResourceDesk>>,
         quota_desk: Arc<OnceLock<QuotaDesk>>,
         area_desk: Arc<OnceLock<AreaDesk>>,
+        triage_desk: Arc<OnceLock<TriageDesk>>,
     ) -> Self {
         // The Station's own tools exist only for the Station's charge, and the issue tools
         // only where the Station opened them.
@@ -1824,7 +1839,32 @@ impl CableTools {
                 resource_desk,
                 quota_desk,
                 area_desk,
+                triage_desk,
                 tool_router: Self::plan_router(),
+            };
+        }
+        // A triage Agent reads and decides: nothing but its own tools exist for the Run.
+        if triage_desk.get().is_some() {
+            return Self {
+                relay,
+                identity,
+                principal,
+                intake,
+                allow_mission_proposals,
+                exposure,
+                green_ink,
+                issue_desk,
+                compartment_desk,
+                report_desk,
+                mission_role,
+                station,
+                plan,
+                decision_desk,
+                resource_desk,
+                quota_desk,
+                area_desk,
+                triage_desk,
+                tool_router: Self::triage_router(),
             };
         }
         let mut tool_router = Self::tool_router();
@@ -1884,6 +1924,7 @@ impl CableTools {
             resource_desk,
             quota_desk,
             area_desk,
+            triage_desk,
             tool_router,
         }
     }
@@ -1903,6 +1944,24 @@ impl ServerHandler for CableTools {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_instructions(INSTRUCTIONS)
+    }
+
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
+        // A triage Agent's endpoint answers any tool it lacks with why, rather than as unknown.
+        if self.triage_desk.get().is_some() && !self.tool_router.has_route(&request.name) {
+            return Ok(
+                rmcp::model::CallToolResult::error(vec![rmcp::model::ContentBlock::text(
+                    triage_tools::REFUSED,
+                )])
+                .into(),
+            );
+        }
+        let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+        self.tool_router.call(call).await
     }
 
     async fn list_tools(

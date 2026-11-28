@@ -1349,6 +1349,17 @@ impl Roster {
                     "charge {scope:?}: its Agent {agent:?} is not on the roster"
                 )));
             };
+            // Its triage Agent only reads, so it holds no clearance in particular.
+            if let Some(triage) = &charge.settings.triage
+                && !roster.contains_key(triage)
+                && !roster
+                    .values()
+                    .any(|entry| entry.aliases().iter().any(|alias| alias == triage))
+            {
+                return Err(error(format!(
+                    "charge {scope:?}: its triage Agent {triage:?} is not on the roster"
+                )));
+            }
             // An Operation's charge is its 00 Agent in charge: it decides whether the Operation's
             // Missions are done.
             if charge.scope.operation().is_some() && entry.clearance() != "00" {

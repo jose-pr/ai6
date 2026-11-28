@@ -10,6 +10,9 @@
 //! whose poll is frozen. Every round it takes the Cables waiting for the charge, and wakes it when
 //! `wake_every` has passed with nothing else.
 //!
+//! A charge may name a `triage` Agent that takes each wake first, in a Run of its own, and either
+//! settles it or escalates it to the charge's own Agent ([`triage`]).
+//!
 //! Each wake is one turn, given the waiting events as its input, those carrying outside text
 //! marked untrusted. Turns are counted per hour on the charge's record, so a storm of events waits
 //! (and past `max_waiting_events`, is cut) rather than spending turns. The harness is kept
@@ -29,6 +32,7 @@ pub(super) mod decide;
 pub(super) mod keep;
 #[cfg(feature = "cables-mcp")]
 pub(super) mod oversight;
+pub(super) mod triage;
 mod turn;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -128,7 +132,8 @@ impl ChargeDesk {
 struct ChargeEvent {
     /// `verifying`, `cable`, `health`, `stuck`, `control`, `request` (an Operation's ask of a
     /// Station), `resources` (a Station's answer), `reports` (the open Reports to assess), `retry`
-    /// (its last turn failed) or `timer`.
+    /// (its last turn failed), `triage` (the triage Agent's reason for waking the charge's own Agent)
+    /// or `timer`.
     kind: &'static str,
     /// When the Station saw it, as Unix seconds.
     at: f64,
@@ -204,6 +209,17 @@ pub(super) struct Live {
     /// The logbook has said the hour's turns are spent.
     quota_noted: AtomicBool,
     harness: Mutex<Option<turn::Harnessed>>,
+    /// The triage Agent's harness, kept between its turns like the charge's own.
+    triage_harness: Mutex<Option<turn::Harnessed>>,
+    /// When its triage turns of the last hour began; counted apart from `turns`.
+    triage_turns: Mutex<Vec<f64>>,
+    /// The triage turn under way, which its tools decide.
+    triaging: Mutex<triage::Triaging>,
+    /// Why triage escalated a wake the charge's own Agent has not yet taken, for want of room in
+    /// its hour: the next wake goes straight to the charge's Agent with this note.
+    escalated: Mutex<Option<String>>,
+    /// The logbook has said the hour's triage turns are spent.
+    triage_quota_noted: AtomicBool,
     /// Where the people attached to its Run are served.
     room: Arc<attach::Room>,
     /// How people reach its Run; the hub closes the room only while this still drives it.
@@ -219,6 +235,9 @@ pub(super) struct Live {
     exposure: ExposureGate,
     #[cfg(feature = "cables-mcp")]
     endpoint: Mutex<Option<super::cables_mcp::Endpoint>>,
+    /// The triage Agent's tools, started with its first turn.
+    #[cfg(feature = "cables-mcp")]
+    triage_endpoint: Mutex<Option<super::cables_mcp::Endpoint>>,
 }
 
 impl Live {
@@ -241,6 +260,37 @@ impl Live {
             .settings
             .max_turns_per_hour
             .allows(turns + 1)
+    }
+
+    /// Whether a triage turn begun at `now` fits the hour's triage quota.
+    fn has_triage_room(&self, now: f64) -> bool {
+        let turns = self.triage_turns.lock().map_or(0, |turns| {
+            turns
+                .iter()
+                .filter(|at| **at > now - TURN_WINDOW_SECS)
+                .count()
+        });
+        self.settings()
+            .settings
+            .triage_turns_per_hour
+            .allows(turns + 1)
+    }
+
+    /// The harness of the Agent in `seat`.
+    fn harness_of(&self, seat: turn::Seat) -> &Mutex<Option<turn::Harnessed>> {
+        match seat {
+            turn::Seat::Charge => &self.harness,
+            turn::Seat::Triage => &self.triage_harness,
+        }
+    }
+
+    /// The tool endpoint of the Agent in `seat`.
+    #[cfg(feature = "cables-mcp")]
+    fn endpoint_of(&self, seat: turn::Seat) -> &Mutex<Option<super::cables_mcp::Endpoint>> {
+        match seat {
+            turn::Seat::Charge => &self.endpoint,
+            turn::Seat::Triage => &self.triage_endpoint,
+        }
     }
 
     /// Adds `event` unless the same one waits already, dropping the oldest past the bound.
@@ -431,6 +481,15 @@ async fn post(state: &DaemonState, charge: Charge) {
         }
         turns.retain(|at| *at > since);
     }
+    if let Ok(mut turns) = live.triage_turns.lock() {
+        let since = unix_now() - TURN_WINDOW_SECS;
+        for at in &record.triage.turns {
+            if !turns.iter().any(|kept| (kept - at).abs() < 1e-3) {
+                turns.push(*at);
+            }
+        }
+        turns.retain(|at| *at > since);
+    }
     if let Ok(mut told) = live.told.lock() {
         told.retain(|key| !record.seen.contains(key));
     }
@@ -508,10 +567,17 @@ async fn open(state: &DaemonState, charge: &Charge, record: &ChargeRecord) -> Ar
             last_wake: Mutex::new(record.last_wake),
             quota_noted: AtomicBool::new(false),
             harness: Mutex::new(None),
+            triage_harness: Mutex::new(None),
+            triage_turns: Mutex::new(record.triage.turns.clone()),
+            triaging: Mutex::default(),
+            escalated: Mutex::new(None),
+            triage_quota_noted: AtomicBool::new(false),
             principal: Mutex::new(principal.clone()),
             exposure: exposure.clone(),
             #[cfg(feature = "cables-mcp")]
             endpoint: Mutex::new(None),
+            #[cfg(feature = "cables-mcp")]
+            triage_endpoint: Mutex::new(None),
         }
     });
     #[cfg(feature = "cables-mcp")]
@@ -631,8 +697,13 @@ async fn stop(state: &DaemonState, live: &Arc<Live>, why: &str) {
     let _ = tokio::task::spawn_blocking(move || {
         turn::close(&closing);
         super::credentials::release(&releasing, &closing.key);
+        super::credentials::release(&releasing, &turn::Seat::Triage.key(&closing));
         #[cfg(feature = "cables-mcp")]
         if let Ok(mut endpoint) = closing.endpoint.lock() {
+            endpoint.take();
+        }
+        #[cfg(feature = "cables-mcp")]
+        if let Ok(mut endpoint) = closing.triage_endpoint.lock() {
             endpoint.take();
         }
     })
@@ -915,7 +986,15 @@ async fn wake(state: &DaemonState, live: &Arc<Live>) {
         return;
     }
     let charge = live.settings();
-    let room = live.has_room(now);
+    // With a triage Agent, the wake is the triage Agent's first, unless triage already sent it on
+    // and only the charge's own Agent's hour kept it waiting.
+    let escalated = live.escalated.lock().is_ok_and(|note| note.is_some());
+    let triaged = triage_active(&charge) && !escalated;
+    let room = if triaged {
+        live.has_triage_room(now)
+    } else {
+        live.has_room(now)
+    };
     let principal = live
         .principal
         .lock()
@@ -1007,17 +1086,24 @@ async fn wake(state: &DaemonState, live: &Arc<Live>) {
         }
     }
     if !room {
-        if !live.quota_noted.swap(true, Ordering::AcqRel) {
+        let noted = if triaged {
+            &live.triage_quota_noted
+        } else {
+            &live.quota_noted
+        };
+        if !noted.swap(true, Ordering::AcqRel) {
             let waiting = live.waiting.lock().map_or(0, |waiting| waiting.len());
+            let (whose, setting) = if triaged {
+                ("the hour's triage turns", "triage_turns_per_hour")
+            } else {
+                ("the hour's turns", "max_turns_per_hour")
+            };
             write_log(
                 state,
                 live,
                 ChargeLogEntry::new(
                     "quota",
-                    format!(
-                        "the hour's turns are spent; {waiting} events wait for room \
-                         (max_turns_per_hour)"
-                    ),
+                    format!("{whose} are spent; {waiting} events wait for room ({setting})"),
                     now,
                 ),
             )
@@ -1026,6 +1112,7 @@ async fn wake(state: &DaemonState, live: &Arc<Live>) {
         return;
     }
     live.quota_noted.store(false, Ordering::Release);
+    live.triage_quota_noted.store(false, Ordering::Release);
     // A person's turn may have begun since the check above: the events wait for it.
     if live
         .busy
@@ -1062,7 +1149,12 @@ async fn wake(state: &DaemonState, live: &Arc<Live>) {
     if let Ok(mut told) = live.told.lock() {
         told.extend(events.iter().filter_map(|event| event.key.clone()));
     }
-    if let Ok(mut turns) = live.turns.lock() {
+    let counted = if triaged {
+        &live.triage_turns
+    } else {
+        &live.turns
+    };
+    if let Ok(mut turns) = counted.lock() {
         turns.push(now);
     }
     // A turn that only a person's "run now" woke leaves the timer where it was, unless the
@@ -1074,7 +1166,7 @@ async fn wake(state: &DaemonState, live: &Arc<Live>) {
     }
     let (state, live) = (state.clone(), live.clone());
     tokio::spawn(async move {
-        run_turn(&state, &live, events, now).await;
+        run_wake(&state, &live, events, now, triaged).await;
         live.busy.store(false, Ordering::Release);
         drain_prompts(&state, &live).await;
     });
@@ -1140,8 +1232,74 @@ fn render(scope: &ChargeScope, events: &[ChargeEvent]) -> String {
     text
 }
 
+/// Whether `charge`'s wakes go to a triage Agent first: it names one and its tools can run.
+fn triage_active(charge: &Charge) -> bool {
+    cfg!(feature = "cables-mcp") && charge.settings.triage.is_some()
+}
+
+/// One wake of `live` with `events`: the triage Agent's look first when `triaged`, then, unless
+/// triage settled it, a turn of the charge's own Agent.
+async fn run_wake(
+    state: &DaemonState,
+    live: &Arc<Live>,
+    mut events: Vec<ChargeEvent>,
+    now: f64,
+    triaged: bool,
+) {
+    // What triage said last time, when the charge's own Agent had no room for it then.
+    let mut escalation = live.escalated.lock().ok().and_then(|mut note| note.take());
+    let mut now = now;
+    if triaged {
+        match triage::first_look(state, live, &events, now).await {
+            triage::Looked::Settled => return,
+            triage::Looked::Escalate(why) => {
+                now = unix_now();
+                if !live.has_room(now) {
+                    // The wake waits for room in the charge's hour, with triage's word.
+                    if let Ok(mut waiting) = live.waiting.lock() {
+                        for event in events.into_iter().rev() {
+                            if event.kind != "reports" {
+                                waiting.push_front(event);
+                            }
+                        }
+                    }
+                    if let Ok(mut note) = live.escalated.lock() {
+                        *note = Some(why);
+                    }
+                    return;
+                }
+                if let Ok(mut turns) = live.turns.lock() {
+                    turns.push(now);
+                }
+                escalation = Some(why);
+            }
+        }
+    }
+    if let Some(why) = &escalation {
+        events.insert(
+            0,
+            ChargeEvent::new(
+                "triage",
+                // Triage read untrusted text to write it.
+                true,
+                serde_json::json!({
+                    "agent": live.settings().settings.triage,
+                    "why": why,
+                }),
+            ),
+        );
+    }
+    run_turn(state, live, events, now, escalation).await;
+}
+
 /// One turn of `live` with `events`, begun at `now`, and what it leaves on the charge's record.
-async fn run_turn(state: &DaemonState, live: &Arc<Live>, events: Vec<ChargeEvent>, now: f64) {
+async fn run_turn(
+    state: &DaemonState,
+    live: &Arc<Live>,
+    events: Vec<ChargeEvent>,
+    now: f64,
+    escalation: Option<String>,
+) {
     let state = &state.current();
     let scope = live.scope.to_string();
     let intake = state.intake.clone();
@@ -1160,13 +1318,21 @@ async fn run_turn(state: &DaemonState, live: &Arc<Live>, events: Vec<ChargeEvent
     };
     // A person asking for a turn now reads this to learn one is already under way.
     let _ = write(state, live, ChargeUpdate::default().running(now)).await;
+    let agent = live.settings().settings.agent;
     let prompt = render(&live.scope, &events);
     live.room.publish_prompt("station", &prompt);
     live.room.turn(true, "station");
     let (taking, live_for_turn, charge) = (state.clone(), live.clone(), live.settings());
     let previous = record.clone();
     let outcome = tokio::task::spawn_blocking(move || {
-        turn::take(&taking, &live_for_turn, &charge, &prompt, &previous)
+        turn::take(
+            &taking,
+            &live_for_turn,
+            &charge,
+            &prompt,
+            &previous,
+            turn::Seat::Charge,
+        )
     })
     .await
     .unwrap_or_else(|_| turn::Outcome::refused("the turn's thread failed".to_owned()));
@@ -1185,15 +1351,18 @@ async fn run_turn(state: &DaemonState, live: &Arc<Live>, events: Vec<ChargeEvent
         ));
     }
     if !outcome.ran {
-        update = update.log(ChargeLogEntry::new(
-            "turn-refused",
-            format!(
-                "woke for {} but took no turn: {}",
-                kinds.join(", "),
-                outcome.ended
-            ),
-            now,
-        ));
+        update = update.log(
+            ChargeLogEntry::new(
+                "turn-refused",
+                format!(
+                    "woke for {} but took no turn: {}",
+                    kinds.join(", "),
+                    outcome.ended
+                ),
+                now,
+            )
+            .by(&agent),
+        );
         if let Ok(mut retry) = live.retry_at.lock() {
             *retry = now
                 + state
@@ -1206,31 +1375,42 @@ async fn run_turn(state: &DaemonState, live: &Arc<Live>, events: Vec<ChargeEvent
         }
         if let Ok(mut waiting) = live.waiting.lock() {
             for event in events.into_iter().rev() {
-                // The Reports duty is worked out afresh for the turn that does run.
-                if event.kind != "reports" {
+                // The Reports duty is worked out afresh for the turn that does run, and what triage
+                // said is kept below.
+                if !matches!(event.kind, "reports" | "triage") {
                     waiting.push_front(event);
                 }
             }
+        }
+        // What triage said is given to the next turn that does run, which triage does not look at
+        // again.
+        if let Some(why) = escalation
+            && let Ok(mut note) = live.escalated.lock()
+        {
+            *note = Some(why);
         }
         note_turn(state, live, true, &outcome.ended);
         let _ = write(state, live, update.turn_ended(true)).await;
         return;
     }
-    update = update.log(ChargeLogEntry::new(
-        "turn",
-        format!(
-            "woke for {}; the turn ended {}{}{}",
-            kinds.join(", "),
-            outcome.ended,
-            if outcome.said.is_empty() {
-                ""
-            } else {
-                ". It said: "
-            },
-            outcome.said
-        ),
-        now,
-    ));
+    update = update.log(
+        ChargeLogEntry::new(
+            "turn",
+            format!(
+                "woke for {}; the turn ended {}{}{}",
+                kinds.join(", "),
+                outcome.ended,
+                if outcome.said.is_empty() {
+                    ""
+                } else {
+                    ". It said: "
+                },
+                outcome.said
+            ),
+            now,
+        )
+        .by(&agent),
+    );
     let failed = outcome.failed();
     if let Some((handler, run)) = outcome.run {
         update = update.run(handler, run);
@@ -1395,7 +1575,14 @@ async fn person_turn(state: &DaemonState, live: &Arc<Live>, prompt: PersonPrompt
     let (taking, live_for_turn, charge) = (state.clone(), live.clone(), live.settings());
     let (text, previous) = (prompt.text.clone(), record.clone());
     let outcome = tokio::task::spawn_blocking(move || {
-        turn::take(&taking, &live_for_turn, &charge, &text, &previous)
+        turn::take(
+            &taking,
+            &live_for_turn,
+            &charge,
+            &text,
+            &previous,
+            turn::Seat::Charge,
+        )
     })
     .await
     .unwrap_or_else(|_| turn::Outcome::refused("the turn's thread failed".to_owned()));

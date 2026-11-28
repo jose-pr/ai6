@@ -83,11 +83,15 @@ pub struct ChargeLogEntry {
     /// When it was written, as Unix seconds.
     pub at: f64,
     /// What it records: `turn`, `turn-refused` (a wake whose turn did not run), `started`,
-    /// `resumed`, `fresh`, `quota`, `station`, `agent`.
+    /// `resumed`, `fresh`, `quota`, `station`, `agent`, `triage` (a wake the
+    /// triage Agent took first).
     pub kind: String,
     /// What happened, in a line or a few. A turn's quotes what the charge said, which may quote
     /// untrusted input.
     pub text: String,
+    /// The Agent that took the turn the entry records, when it records one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 impl ChargeLogEntry {
@@ -97,7 +101,15 @@ impl ChargeLogEntry {
             at,
             kind: kind.into(),
             text: text.into(),
+            agent: None,
         }
+    }
+
+    /// The entry as the turn of `agent`.
+    #[must_use]
+    pub fn by(mut self, agent: impl Into<String>) -> Self {
+        self.agent = Some(agent.into());
+        self
     }
 }
 
@@ -183,6 +195,38 @@ pub struct ChargeRecord {
     /// lease is live.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub running_since: Option<f64>,
+    /// The triage Agent's own Run and turns, when the charge has one.
+    #[serde(default, skip_serializing_if = "ChargeTriage::is_blank")]
+    pub triage: ChargeTriage,
+}
+
+/// What the Registry keeps of a charge's triage Agent: its Run, beside the charge's own.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChargeTriage {
+    /// The Agent whose Run this is; another Agent's Run is not resumed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// The Run it resumes, once a harness has issued one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_id: Option<String>,
+    /// The handler that issued it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handler: Option<String>,
+    /// Tokens its conversation held at its last turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_tokens: Option<u64>,
+    /// When each of its turns in the last hour began, oldest first; counted apart from the
+    /// charge's own [`ChargeRecord::turns`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turns: Vec<f64>,
+}
+
+impl ChargeTriage {
+    fn is_blank(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 fn is_zero(count: &u32) -> bool {
@@ -193,6 +237,11 @@ impl ChargeRecord {
     /// The turns it began after `since` (Unix seconds).
     pub fn turns_since(&self, since: f64) -> usize {
         self.turns.iter().filter(|at| **at > since).count()
+    }
+
+    /// The triage Agent's turns it began after `since` (Unix seconds).
+    pub fn triage_turns_since(&self, since: f64) -> usize {
+        self.triage.turns.iter().filter(|at| **at > since).count()
     }
 }
 
@@ -222,6 +271,12 @@ pub struct ChargeUpdate {
     /// Clears [`ChargeRecord::running_since`] without a turn having ended: a Station that finds
     /// it set with no turn under way.
     pub idle: bool,
+    /// The triage Agent, the handler that issued its Run and the Run.
+    pub triage_run: Option<(String, String, String)>,
+    /// When a triage turn began: counted towards the triage Agent's hour.
+    pub triage_turn_at: Option<f64>,
+    /// The size of the triage conversation after the turn, in tokens.
+    pub triage_context_tokens: Option<u64>,
 }
 
 impl ChargeUpdate {
@@ -267,6 +322,25 @@ impl ChargeUpdate {
     #[must_use]
     pub fn turn_ended(mut self, failed: bool) -> Self {
         self.turn_failed = Some(failed);
+        self
+    }
+
+    /// Records the triage Run `run` of `agent`, issued by `handler`.
+    #[must_use]
+    pub fn triage_run(
+        mut self,
+        agent: impl Into<String>,
+        handler: impl Into<String>,
+        run: impl Into<String>,
+    ) -> Self {
+        self.triage_run = Some((agent.into(), handler.into(), run.into()));
+        self
+    }
+
+    /// Records a triage turn begun at `at`, which counts against the triage Agent's hour.
+    #[must_use]
+    pub fn triage_turn(mut self, at: f64) -> Self {
+        self.triage_turn_at = Some(at);
         self
     }
 
@@ -498,6 +572,7 @@ pub(super) fn claim(
             controls: Vec::new(),
             failed_turns: 0,
             running_since: None,
+            triage: ChargeTriage::default(),
         });
     };
     let mut log = Vec::new();
@@ -571,6 +646,24 @@ pub(super) fn apply(
     if let Some(tokens) = update.context_tokens {
         record.context_tokens = Some(tokens);
     }
+    if let Some((agent, handler, run)) = update.triage_run {
+        if run.is_empty() || run.len() > 512 || run.contains(char::is_control) {
+            return Err(invalid_input("a charge's triage provider ID is invalid").into());
+        }
+        record.triage.agent = Some(agent);
+        record.triage.handler = Some(handler);
+        record.triage.provider_id = Some(run);
+    }
+    if let Some(at) = update.triage_turn_at {
+        record.triage.turns.push(at);
+    }
+    if let Some(tokens) = update.triage_context_tokens {
+        record.triage.context_tokens = Some(tokens);
+    }
+    record
+        .triage
+        .turns
+        .retain(|at| *at > now - TURN_WINDOW_SECS);
     record.turns.retain(|at| *at > now - TURN_WINDOW_SECS);
     if update.idle || update.turn_failed.is_some() {
         record.running_since = None;
@@ -834,9 +927,45 @@ mod tests {
         a_control_waits_until_the_holder_takes_it,
         failed_turns_are_counted_and_an_acknowledgement_or_a_good_turn_clears_them,
         a_wake_now_waits_once_and_is_refused_while_a_turn_runs,
+        the_triage_agents_run_turns_and_logbook_lines_are_kept_apart_from_the_charges,
     );
 
     const LONG: Duration = Duration::from_secs(600);
+
+    fn the_triage_agents_run_turns_and_logbook_lines_are_kept_apart_from_the_charges(
+        store: &dyn Store,
+    ) {
+        let registry = store.handle();
+        registry
+            .claim_charge("operation:G", "00", "station-a", LONG)
+            .unwrap();
+        let now = unix_time().unwrap();
+        let written = registry
+            .update_charge(
+                "operation:G",
+                "station-a",
+                1,
+                None,
+                ChargeUpdate::default()
+                    .woke(now, false)
+                    .triage_turn(now)
+                    .triage_run("cheap", "mock", "triage-run-1")
+                    .log(ChargeLogEntry::new("triage", "settled it", now).by("cheap")),
+            )
+            .unwrap();
+        assert_eq!(written.triage.agent.as_deref(), Some("cheap"));
+        assert_eq!(written.triage.provider_id.as_deref(), Some("triage-run-1"));
+        assert_eq!(written.triage.turns, [now]);
+        assert!(
+            written.turns.is_empty(),
+            "the charge's own hour is untouched"
+        );
+        assert!(written.provider_id.is_none(), "so is its own Run");
+        let kept = registry.charge("operation:G").unwrap().unwrap();
+        assert_eq!(kept, written, "read back as written");
+        assert_eq!(kept.logbook[0].agent.as_deref(), Some("cheap"));
+        assert_eq!(kept.triage_turns_since(now - 1.0), 1);
+    }
 
     fn a_charge_is_claimed_renewed_and_taken_over_only_once_its_lease_lapses(store: &dyn Store) {
         let registry = store.handle();

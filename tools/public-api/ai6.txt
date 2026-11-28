@@ -925,6 +925,10 @@ pub ai6::directorates::m::charges::ChargeDefinition::stuck_charge_after: ai6::bo
 pub ai6::directorates::m::charges::ChargeDefinition::stuck_queued_after: ai6::bounds::TimeLimit
 pub ai6::directorates::m::charges::ChargeDefinition::stuck_run_lost_after: ai6::bounds::TimeLimit
 pub ai6::directorates::m::charges::ChargeDefinition::stuck_verifying_after: ai6::bounds::TimeLimit
+pub ai6::directorates::m::charges::ChargeDefinition::triage: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::charges::ChargeDefinition::triage_settles_events: bool
+pub ai6::directorates::m::charges::ChargeDefinition::triage_turn_timeout: ai6::bounds::TimeLimit
+pub ai6::directorates::m::charges::ChargeDefinition::triage_turns_per_hour: ai6::bounds::Limit
 pub ai6::directorates::m::charges::ChargeDefinition::turn_timeout: ai6::bounds::TimeLimit
 pub ai6::directorates::m::charges::ChargeDefinition::wake_every: ai6::bounds::TimeLimit
 pub ai6::directorates::m::charges::ChargeDefinition::wake_every_idle: ai6::bounds::TimeLimit
@@ -935,6 +939,7 @@ pub fn ai6::directorates::m::charges::ChargeDefinition::cable_operation<'a>(&'a 
 pub fn ai6::directorates::m::charges::ChargeDefinition::lease(self, core::time::Duration) -> Self
 pub fn ai6::directorates::m::charges::ChargeDefinition::max_turns_per_hour(self, ai6::bounds::Limit) -> Self
 pub fn ai6::directorates::m::charges::ChargeDefinition::new(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::m::charges::ChargeDefinition::triage(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::m::charges::ChargeDefinition::validate(&self, &ai6::directorates::m::charges::ChargeScope) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::directorates::m::charges::ChargeDefinition::wake_every(self, ai6::bounds::TimeLimit) -> Self
 pub const ai6::directorates::m::charges::M_SCOPE: &str
@@ -6539,10 +6544,12 @@ pub ai6::directorates::registry::charges::ChargeLimits::seen: ai6::bounds::Limit
 impl core::default::Default for ai6::directorates::registry::charges::ChargeLimits
 pub fn ai6::directorates::registry::charges::ChargeLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::directorates::registry::charges::ChargeLogEntry
+pub ai6::directorates::registry::charges::ChargeLogEntry::agent: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::charges::ChargeLogEntry::at: f64
 pub ai6::directorates::registry::charges::ChargeLogEntry::kind: alloc::string::String
 pub ai6::directorates::registry::charges::ChargeLogEntry::text: alloc::string::String
 impl ai6::directorates::registry::charges::ChargeLogEntry
+pub fn ai6::directorates::registry::charges::ChargeLogEntry::by(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::charges::ChargeLogEntry::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, f64) -> Self
 #[non_exhaustive] pub struct ai6::directorates::registry::charges::ChargeRecord
 pub ai6::directorates::registry::charges::ChargeRecord::agent: alloc::string::String
@@ -6560,9 +6567,17 @@ pub ai6::directorates::registry::charges::ChargeRecord::running_since: core::opt
 pub ai6::directorates::registry::charges::ChargeRecord::scope: alloc::string::String
 pub ai6::directorates::registry::charges::ChargeRecord::seen: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::registry::charges::ChargeRecord::station: alloc::string::String
+pub ai6::directorates::registry::charges::ChargeRecord::triage: ai6::directorates::registry::charges::ChargeTriage
 pub ai6::directorates::registry::charges::ChargeRecord::turns: alloc::vec::Vec<f64>
 impl ai6::directorates::registry::charges::ChargeRecord
+pub fn ai6::directorates::registry::charges::ChargeRecord::triage_turns_since(&self, f64) -> usize
 pub fn ai6::directorates::registry::charges::ChargeRecord::turns_since(&self, f64) -> usize
+#[non_exhaustive] pub struct ai6::directorates::registry::charges::ChargeTriage
+pub ai6::directorates::registry::charges::ChargeTriage::agent: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::charges::ChargeTriage::context_tokens: core::option::Option<u64>
+pub ai6::directorates::registry::charges::ChargeTriage::handler: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::charges::ChargeTriage::provider_id: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::charges::ChargeTriage::turns: alloc::vec::Vec<f64>
 #[non_exhaustive] pub struct ai6::directorates::registry::charges::ChargeUpdate
 pub ai6::directorates::registry::charges::ChargeUpdate::context_tokens: core::option::Option<u64>
 pub ai6::directorates::registry::charges::ChargeUpdate::idle: bool
@@ -6572,6 +6587,9 @@ pub ai6::directorates::registry::charges::ChargeUpdate::run: core::option::Optio
 pub ai6::directorates::registry::charges::ChargeUpdate::running_since: core::option::Option<f64>
 pub ai6::directorates::registry::charges::ChargeUpdate::seen: core::option::Option<alloc::vec::Vec<alloc::string::String>>
 pub ai6::directorates::registry::charges::ChargeUpdate::taken_controls: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::registry::charges::ChargeUpdate::triage_context_tokens: core::option::Option<u64>
+pub ai6::directorates::registry::charges::ChargeUpdate::triage_run: core::option::Option<(alloc::string::String, alloc::string::String, alloc::string::String)>
+pub ai6::directorates::registry::charges::ChargeUpdate::triage_turn_at: core::option::Option<f64>
 pub ai6::directorates::registry::charges::ChargeUpdate::turn_at: core::option::Option<f64>
 pub ai6::directorates::registry::charges::ChargeUpdate::turn_failed: core::option::Option<bool>
 impl ai6::directorates::registry::charges::ChargeUpdate
@@ -6582,6 +6600,8 @@ pub fn ai6::directorates::registry::charges::ChargeUpdate::run(self, impl core::
 pub fn ai6::directorates::registry::charges::ChargeUpdate::running(self, f64) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::seen(self, alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::took_controls(self, alloc::vec::Vec<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::charges::ChargeUpdate::triage_run(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::charges::ChargeUpdate::triage_turn(self, f64) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::turn_ended(self, bool) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::woke(self, f64, bool) -> Self
 pub const ai6::directorates::registry::charges::TURN_WINDOW_SECS: f64
@@ -12517,6 +12537,10 @@ pub ai6::ChargeDefinition::stuck_charge_after: ai6::bounds::TimeLimit
 pub ai6::ChargeDefinition::stuck_queued_after: ai6::bounds::TimeLimit
 pub ai6::ChargeDefinition::stuck_run_lost_after: ai6::bounds::TimeLimit
 pub ai6::ChargeDefinition::stuck_verifying_after: ai6::bounds::TimeLimit
+pub ai6::ChargeDefinition::triage: core::option::Option<alloc::string::String>
+pub ai6::ChargeDefinition::triage_settles_events: bool
+pub ai6::ChargeDefinition::triage_turn_timeout: ai6::bounds::TimeLimit
+pub ai6::ChargeDefinition::triage_turns_per_hour: ai6::bounds::Limit
 pub ai6::ChargeDefinition::turn_timeout: ai6::bounds::TimeLimit
 pub ai6::ChargeDefinition::wake_every: ai6::bounds::TimeLimit
 pub ai6::ChargeDefinition::wake_every_idle: ai6::bounds::TimeLimit
@@ -12527,6 +12551,7 @@ pub fn ai6::directorates::m::charges::ChargeDefinition::cable_operation<'a>(&'a 
 pub fn ai6::directorates::m::charges::ChargeDefinition::lease(self, core::time::Duration) -> Self
 pub fn ai6::directorates::m::charges::ChargeDefinition::max_turns_per_hour(self, ai6::bounds::Limit) -> Self
 pub fn ai6::directorates::m::charges::ChargeDefinition::new(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::m::charges::ChargeDefinition::triage(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::m::charges::ChargeDefinition::validate(&self, &ai6::directorates::m::charges::ChargeScope) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::directorates::m::charges::ChargeDefinition::wake_every(self, ai6::bounds::TimeLimit) -> Self
 pub struct ai6::CheckpointFile

@@ -102,6 +102,11 @@ pub struct ChargeDefinition {
     /// account run the charge's Run.
     #[schema(title = "Agent")]
     pub agent: String,
+    /// A second, cheap Agent that takes every wake first, in a Run of its own, with read-only tools
+    /// over the charge's area and two decisions: it settles the wake, or escalates it to the
+    /// charge's own Agent. It never acts. Without one, the charge's Agent takes every wake.
+    #[schema(title = "Triage Agent")]
+    pub triage: Option<String>,
     /// For M's or a Station's charge, the Operation its Cables are sent and received in, under
     /// that Operation's Cable grants; without one, no Cable wakes it. An Operation's charge is in
     /// its own Operation, which this may only repeat.
@@ -128,6 +133,22 @@ pub struct ChargeDefinition {
     #[schema(title = "Turns an hour")]
     #[map(default = ChargeDefinition::DEFAULTS.max_turns_per_hour)]
     pub max_turns_per_hour: Limit,
+    /// Turns the triage Agent takes in any hour, each wake one turn; past it, events wait for the
+    /// hour to make room. Counted apart from `max_turns_per_hour`, which only the charge's own
+    /// Agent's turns count against.
+    #[schema(title = "Triage turns an hour")]
+    #[map(default = ChargeDefinition::DEFAULTS.triage_turns_per_hour)]
+    pub triage_turns_per_hour: Limit,
+    /// Seconds one triage turn may run before the Station interrupts it.
+    #[schema(title = "Longest triage turn")]
+    #[map(default = ChargeDefinition::DEFAULTS.triage_turn_timeout)]
+    pub triage_turn_timeout: TimeLimit,
+    /// Whether triage may settle a wake that carries anything besides a timer. By default only a
+    /// wake of a timer alone can end at triage; every other event (a stuck Mission, a Cable, a
+    /// control, a Report to assess) always reaches the charge's own Agent.
+    #[schema(title = "Triage may settle any wake")]
+    #[map(default = ChargeDefinition::DEFAULTS.triage_settles_events)]
+    pub triage_settles_events: bool,
     /// Events one turn is given; the rest wait for the next turn.
     #[schema(title = "Events one turn is given")]
     #[map(default = ChargeDefinition::DEFAULTS.max_events_per_turn)]
@@ -206,11 +227,15 @@ impl ChargeDefinition {
     /// The settings a charge has unless its table says otherwise, its Agent unnamed.
     pub const DEFAULTS: Self = Self {
         agent: String::new(),
+        triage: None,
         operation: None,
         wake_every: TimeLimit::secs(3_600),
         wake_every_idle: TimeLimit::UNBOUNDED,
         wake_restarts_timer: false,
         max_turns_per_hour: Limit::at(30),
+        triage_turns_per_hour: Limit::at(30),
+        triage_turn_timeout: TimeLimit::secs(300),
+        triage_settles_events: false,
         max_events_per_turn: Limit::at(50),
         max_waiting_events: Limit::at(500),
         turn_timeout: TimeLimit::secs(1_800),
@@ -249,6 +274,13 @@ impl ChargeDefinition {
         self
     }
 
+    /// Names the Agent that takes every wake first.
+    #[must_use]
+    pub fn triage(mut self, agent: impl Into<String>) -> Self {
+        self.triage = Some(agent.into());
+        self
+    }
+
     /// Sets how long its Station holds it without renewing.
     #[must_use]
     pub fn lease(mut self, lease: Duration) -> Self {
@@ -271,6 +303,13 @@ impl ChargeDefinition {
     pub fn validate(&self, scope: &ChargeScope) -> Result<(), String> {
         if self.agent.trim().is_empty() {
             return Err("names no agent".to_owned());
+        }
+        if self
+            .triage
+            .as_deref()
+            .is_some_and(|agent| agent.trim().is_empty())
+        {
+            return Err("names a blank triage agent".to_owned());
         }
         if let (Some(own), Some(named)) = (scope.operation(), self.operation.as_deref())
             && own != named

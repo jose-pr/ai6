@@ -12,6 +12,8 @@ mod keep;
 mod sources;
 #[cfg(feature = "cables-mcp")]
 mod station;
+#[cfg(feature = "cables-mcp")]
+mod triage;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;

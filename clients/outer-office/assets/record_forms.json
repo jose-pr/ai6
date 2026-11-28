@@ -5838,6 +5838,14 @@
           "title": "Agent",
           "description": "The Agent that keeps the charge, by codename: its handler, model, effort, route and pool account run the charge's Run."
         },
+        "triage": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "title": "Triage Agent",
+          "description": "A second, cheap Agent that takes every wake first, in a Run of its own, with read-only tools over the charge's area and two decisions: it settles the wake, or escalates it to the charge's own Agent. It never acts. Without one, the charge's Agent takes every wake."
+        },
         "operation": {
           "type": [
             "string",
@@ -5916,6 +5924,54 @@
           "title": "Turns an hour",
           "description": "Turns the charge takes in any hour, each wake one turn; past it, events wait for the hour to make room.",
           "default": 30
+        },
+        "triage_turns_per_hour": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "string",
+              "enum": [
+                "none"
+              ],
+              "x-enum-labels": {
+                "none": "No limit"
+              }
+            }
+          ],
+          "title": "Triage turns an hour",
+          "description": "Turns the triage Agent takes in any hour, each wake one turn; past it, events wait for the hour to make room. Counted apart from `max_turns_per_hour`, which only the charge's own Agent's turns count against.",
+          "default": 30
+        },
+        "triage_turn_timeout": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "none"
+              ],
+              "x-enum-labels": {
+                "none": "No limit"
+              }
+            }
+          ],
+          "format": "seconds",
+          "title": "Longest triage turn",
+          "description": "Seconds one triage turn may run before the Station interrupts it.",
+          "default": 300.0
+        },
+        "triage_settles_events": {
+          "type": "boolean",
+          "title": "Triage may settle any wake",
+          "description": "Whether triage may settle a wake that carries anything besides a timer. By default only a wake of a timer alone can end at triage; every other event (a stuck Mission, a Cable, a control, a Report to assess) always reaches the charge's own Agent.",
+          "default": false
         },
         "max_events_per_turn": {
           "anyOf": [

@@ -14,7 +14,7 @@ use crate::directorates::registry::runs::RunStatus;
 /// A Run of Mission `mission` of `operation` on `station`, left as the Registry would find it
 /// after `how`: `lost` (its lease lapsed and it was lost), `verifying` (ended, awaiting a verdict),
 /// `working` (under a live lease) or `blocked` (under a live lease).
-fn seed(
+pub(super) fn seed(
     state: &DaemonState,
     operation: &str,
     station: &str,
@@ -328,7 +328,7 @@ use crate::station::server::head_of_station::tests::{lease_mission, start};
 
 /// A Mission of `operation` whose Station went dark: a claimed brief with a lapsed lease and a
 /// lost Run. Answers the Mission's key.
-fn seed_dark(state: &DaemonState, operation: &str, id: &str) -> String {
+pub(super) fn seed_dark(state: &DaemonState, operation: &str, id: &str) -> String {
     let brief: crate::directorates::registry::store::Brief = serde_json::from_value(json!({
         "title": "work", "id": id, "source": "test", "operation": operation,
     }))
