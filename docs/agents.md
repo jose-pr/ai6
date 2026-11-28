@@ -889,13 +889,27 @@ secret put NAME --scope S --stations a,b` (the value on standard input, never an
 request (`POST /v1/user/secrets/requests`, `config.manage` on `config:secrets`) that the gateway seals to
 the Stations holding the scope's key and leaves in the Registry; the first to take it does it with its own key
 and answers (`GET /v1/user/secrets/requests/ID`; `ai6ctl` waits `--wait` seconds, 30 by default).
-`ai6ctl secret list` shows names, scopes, revisions, key IDs and Stations, never a value. When no listed
-Station has published a sealing key the request is refused, naming that. `revoke` says what the Station keeps.
+`ai6ctl secret list` shows names, scopes, revisions, key IDs and Stations, never a value. `revoke` says what the
+Station keeps, and the Station being revoked is never asked to do it.
 A request is signed by a key the root certified for requests (M's, or the gateway's, which reads
 `AI6_EXPORTS_SECRET_REQUESTER`, a file holding its key and `FILE.cert`; `AI6_EXPORTS_SECRET_REQUEST_LIFETIME`
-sets how many seconds a request stays valid, 3600 by default). A Station refuses a request that is unsigned,
-expired, altered after it was signed or signed by another key, and answers why; a gateway without a key leaves
-them unsigned, which only a Station set to accept that acts on.
+sets how many seconds a request stays valid, 300 by default). A Station refuses a request that is unsigned,
+expired, valid longer than its `request_lifetime_max` (600 seconds by default), altered after it was signed or
+signed by another key, and answers why; one dated ahead of its clock by more than its `clock_skew` (120 seconds
+by default, which applies to certificates too) is left for later. A gateway without a key leaves requests
+unsigned, which only a Station set to accept that acts on.
+
+The gateway trusts none of this to the Registry. `AI6_EXPORTS_SECRET_TRUST` names a trust file like a
+Station's (`ai6 secret-trust pin`); without it every request is refused. The gateway plans from a scope key
+record only once M's signature on it verifies, and seals a request only to the sealing key a Station's
+certificate names (see below), so a Station that publishes its own key under another's name opens nothing; a
+listing shows no Stations for a record M did not sign, with why (`refused`). A request names the Registry
+state it was asked against, the value's revision or the scope key's ID: a Station refuses it once that has
+moved on (ask again), and remembers each request it acted on in `sealing.marks` until its window ends, so one
+put back after it was served is not served again. The answer is signed with the answering Station's certified
+key; the gateway reports a request done only for such an answer and, for a grant or a revoke, only when M's
+record of the scope shows it. Any other answer leaves it `pending` with `unverified` saying why, and a Station
+asked still takes it.
 
 Outer Office does the same on the Roster page, under the Secrets kind: a "Secret values" section lists
 names, scopes and revisions, and a person with `config.manage` on `config:secrets` writes a value
@@ -910,8 +924,8 @@ scope key record and each value, and the key IDs a scope has retired. A record o
 put back that was replaced, is refused as a rollback; a removed value leaves a tombstone, so its
 revisions never start again. Restoring the Registry from a backup makes every Station refuse until its
 marks file is removed. A `pins` field (Station to certificate fingerprint) is kept in the key record
-and checked each time the key is wrapped again: a rotation wraps to the key a Station publishes now,
-only after it verifies, and a wrap whose public key is not the opening Station's own is refused. A
+and checked each time the key is wrapped again: a rotation wraps to the key the Station's certificate
+names now, only after it verifies, and a wrap whose public key is not the opening Station's own is refused. A
 write that overlaps a rotation is encrypted again under the new key before it returns; a rotation that
 cannot be finished (this Station holds no wrap of the previous key) is an error, and nothing starts over it.
 ring keeps its own copy of the scope key for the length of one call and offers no way to wipe it. See
@@ -922,25 +936,55 @@ Run, an Operation's for a Run of that Operation, and a compartment's only for a 
 each read, with nothing remembered, and refused when the compartments cannot be read); the crossing is written to the audit
 log (`compartment.secret`) before the value is opened, and a failed write refuses the read. A reader that is not a Run (a
 listing) opens `global` values only. A new secret that names an Operation (`ai6ctl secret put NAME --operation ID`, the
-provider's `operation` field) and no scope is that Operation's. Removing a value needs a wrap of its scope's key, so a Station
-outside the scope cannot clear a name to write its own under another scope.
+provider's `operation` field) and no scope is that Operation's. Removing a value through a Vault needs a wrap of its scope's key, so a
+Station outside the scope cannot clear a name that way to write its own under another scope (a direct Registry write
+still can: see below).
 
 **Who may write a scope key record.** M signs each one (and each rotation step) with Ed25519: the signature covers the
-scope, the Headquarters election term, the Registry revision, the key ID and every wrap, and a Station refuses a record
-that is unsigned, expired, below the newest (term, revision) it accepted, signed for another revision, or signed by a key
-no pinned root certified. A person keeps a root key where no Station runs (`ai6 secret-trust keygen`), certifies M's key
-and the gateway's (`ai6 secret-trust certify --subject m --purpose scope-key-records --purpose secret-requests --serial 1
---days 90`), and pins the root on each Station (`ai6 secret-trust pin --out sealing.trust --root ed25519:HEX`). The trust
-file is the Station's own, never a Registry record, so a Registry writer cannot weaken it; `--unsigned` is the reported
-weakening that accepts everything unsigned and signs nothing, and a Station with no root refuses every record and says so at
-start. M's key is held in a file a vault or HSM agent writes (`signer_file` in the trust file, its certificate in
-`FILE.cert`), or, as the fallback the Station reports at each start, sealed in the Registry to the Headquarters-eligible
-Stations (`ai6 secret-trust seal-key`), any of which can then sign. A Station signs in the term of the live Headquarters
-lease and not at all without one; when Headquarters moves, the new one opens the same key, so the pinned root and the
-certificate stay and only the term rises, and a former Headquarters still signing in its old term is refused. To replace
-M's key, certify the next one at a higher serial and run `ai6 secret-trust resign`: a Station that saw the higher serial
-refuses the old key from then on, even before its certificate expires. A Station that holds no key M signs with leaves a
-request that changes a scope key record for one that does.
+scope, M's epoch, the Registry revision, the key ID and every wrap, and a Station refuses a record that is unsigned,
+expired, below the newest (epoch, revision) it accepted, signed for another revision, or signed by a key no pinned root
+certified. A person keeps a root key where no Station runs (`ai6 secret-trust keygen`), certifies M's key and the
+gateway's (`ai6 secret-trust certify --subject m --purpose scope-key-records --purpose secret-requests --purpose
+station-sealing --serial 1 --days 90`), and pins the root on each Station (`ai6 secret-trust pin --out sealing.trust
+--root ed25519:HEX`). The trust file is the Station's own, never a Registry record, so a Registry writer cannot weaken
+it; `--unsigned` is the reported weakening that accepts everything unsigned and signs nothing, and a Station with no root
+refuses every record and says so. M's key is held in a file a vault or HSM agent writes (`signer_file` in the trust
+file, its certificate in `FILE.cert`), or, as the fallback the Station reports, sealed in the Registry to the
+Headquarters-eligible Stations (`ai6 secret-trust seal-key`), any of which can then sign. To replace M's key, certify the
+next one at a higher serial and run `ai6 secret-trust resign`: a Station that saw the higher serial refuses the old key
+from then on, even before its certificate expires. A Station that holds no key M signs with leaves a request that changes
+a scope key record for one that does.
+
+**M's epoch.** M signs in an epoch of its own, kept signed by M beside its key (sealed in the Registry with it, or in
+`sealing.epoch` beside a signer file) and raised each time a Station takes the key up, to one above both what is kept
+and the highest epoch that Station accepted; a Station then signs in that epoch or a higher one it accepts later. A
+Registry writer cannot raise it (only M's key signs it) and cannot push it below what a Station accepted, and the
+Headquarters lease, which every Station can write, plays no part. What this enforces is narrow: once a scope's record was
+signed in a higher epoch, a Station refuses one signed in a lower epoch for that scope, and a signer still in the lower
+epoch is stopped by its own Station before it writes. A former Headquarters that reads the scope's newer record first
+signs in that epoch itself, so two signers of one Registry are kept apart by the Registry's revision check, not by the
+epoch.
+
+**Station certificates.** A Station's published sealing key says nothing of whose it is, since every Station writes the
+Registry. A scope key is wrapped, a gateway request sealed and M's key sealed only to the key a Station certificate
+names: the root, or M's key certified for `station-sealing`, signs the Station's ID, its sealing key and the key it signs
+its answers with (`sealing.sign`, beside its sealing key), with a serial and a validity period; M's certificate travels
+with one M issued, and M can make a Station nothing more than a Station. On the Station's own host, `ai6 secret-trust
+station-keys` prints both keys; carry them to the certifying host by hand (the Registry's copy is what anyone could
+write), and run `ai6 secret-trust certify-station --issuer m.key --issuer-certificate m.cert --station ID --sealing-key
+KEY --signing-key ed25519:HEX --serial 1 --days 90`, with `--headquarters` for a Station M's key may be sealed to, then
+`--publish` to store it in the Registry or `--out` to leave it in the Station's sealing directory as `sealing.cert`, which
+the Station publishes itself at start. A grant to a Station with no valid certificate is refused, naming what to run; a
+`pins` entry is an extra check beside it. A Station accepts a higher serial of a Station's certificate from then on, as it
+does M's. `uncertified_stations` in the trust file (`ai6 secret-trust pin --uncertified-stations`) is the reported
+weakening that wraps to a published key with no certificate, as before. What a Station's trust gives up is named at each
+check-in (`secrets_weakened`), journaled once at start (`secret.trust.weakened`) and printed to standard error.
+
+**What a Registry writer can still do.** Value records and the request, claim and answer records are not signed, so a
+Station that writes the Registry can delete or tombstone a value, or remove a request before it is served: every reader
+then gets "not found" and nothing of the value is read or changed. This is availability, not secrecy, and it is the limit
+of a Registry every Station writes directly; keep the Registry's own credentials per Station and revoke a Station's there
+too.
 
 Others load from `[station.plugins]` like any provider, under the same checks. A provider may lease
 (a vault whose leases expire): the Station then asks for a lease of the lease's time and revokes it
