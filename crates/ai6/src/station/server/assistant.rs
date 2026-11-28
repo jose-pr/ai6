@@ -933,6 +933,7 @@ impl Desk {
         // else the harness started with changed, restarts it rather than reach it warm.
         let reach = self.capped_reach(job)?;
         let started = self.started_under(job, &reach);
+        let mut lead = Vec::new();
         loop {
             // A message that comes while the turn's message moves to another route follows it.
             self.wait_moved(&job.conversation_id).await;
@@ -956,7 +957,7 @@ impl Desk {
                         .lock()
                         .map_err(|_| "assistant lock failed".to_owned())? = Instant::now();
                     let text = self.message_for(job, &flags.handler).await?;
-                    return tokio::task::spawn_blocking(move || {
+                    let sent = tokio::task::spawn_blocking(move || {
                         // Noted before the harness can read the message.
                         if let Some(workspace) = &workspace {
                             let mut workspace = workspace
@@ -966,14 +967,30 @@ impl Desk {
                                 workspace.begin_turn();
                             }
                         }
-                        run.read()
-                            .map_err(|_| "assistant Run lock failed".to_owned())?
-                            .send_message(AgentMessage { text })
-                            .map_err(|error| error.to_string())
+                        Ok::<_, String>(
+                            run.read()
+                                .map_err(|_| "assistant Run lock failed".to_owned())?
+                                .send_message(AgentMessage { text })
+                                .map_err(|error| error.to_string()),
+                        )
                     })
                     .await
-                    .map_err(|error| error.to_string())?
-                    .map(|()| None);
+                    .map_err(|error| error.to_string())??;
+                    let Err(error) = sent else {
+                        return Ok(None);
+                    };
+                    // A harness that died between turns is found out by the send that fails:
+                    // the message goes to a resumed one, and the person is told why.
+                    (self.log)(&format!(
+                        "assistant conversation {}: the harness is gone ({error}); resuming",
+                        conversation_digest(&job.conversation_id)
+                    ));
+                    lead = vec![format!(
+                        "Moneypenny's harness had stopped between messages ({error}); she \
+                         resumed it for this one."
+                    )];
+                    self.close(&job.conversation_id);
+                    break;
                 }
                 // Its token is about to expire, or what it started under changed: the harness
                 // starts again.
@@ -993,9 +1010,7 @@ impl Desk {
             return Err("the conversation's previous harness is still closing".to_owned());
         }
         self.outbox.release_closed(&job.conversation_id);
-        self.begin(job, Vec::new(), Vec::new(), None)
-            .await
-            .map(|()| None)
+        self.begin(job, Vec::new(), lead, None).await.map(|()| None)
     }
 
     /// What `handler`'s harness is sent for the job: its message, or, with images, the message
@@ -1177,7 +1192,7 @@ impl Desk {
         let installed = match installed {
             Ok(installed) => installed,
             Err(reason) => {
-                remove_area(&area, retry);
+                remove_area(&area, retry, false);
                 return Err(reason);
             }
         };
@@ -1185,7 +1200,7 @@ impl Desk {
             match self.workspace(job, &area, &installed.names).await {
                 Ok(prepared) => prepared,
                 Err(reason) => {
-                    remove_area(&area, retry);
+                    remove_area(&area, retry, false);
                     return Err(reason);
                 }
             };
@@ -1206,7 +1221,7 @@ impl Desk {
         let reach = match self.capped_reach(job) {
             Ok(reach) => reach,
             Err(reason) => {
-                remove_area(&area, retry);
+                remove_area(&area, retry, false);
                 return Err(reason);
             }
         };
@@ -1235,7 +1250,7 @@ impl Desk {
             site,
             &mut environment,
         ) {
-            remove_area(&area, retry);
+            remove_area(&area, retry, false);
             return Err(reason);
         }
         let mut issued = Issued {
@@ -1250,7 +1265,7 @@ impl Desk {
         // of the harness, and each conversation keeps its own. The sandbox denies reading it.
         if let Some(config) = config_dir(Path::new(&area)) {
             if let Err(error) = std::fs::create_dir_all(&config) {
-                remove_area(&area, retry);
+                remove_area(&area, retry, false);
                 return Err(format!(
                     "assistant configuration directory not made: {error}"
                 ));
@@ -1266,7 +1281,7 @@ impl Desk {
         // files under `CLAUDE_CODE_TMPDIR`, so both point here.
         if let Some(temp) = temp_dir(Path::new(&area)) {
             if let Err(error) = std::fs::create_dir_all(&temp) {
-                remove_area(&area, retry);
+                remove_area(&area, retry, false);
                 return Err(format!("assistant temporary directory not made: {error}"));
             }
             let temp = temp.to_string_lossy().into_owned();
@@ -1290,7 +1305,7 @@ impl Desk {
         {
             Ok(cables) => cables,
             Err(reason) => {
-                remove_area(&area, retry);
+                remove_area(&area, retry, false);
                 return Err(reason);
             }
         };
@@ -1402,7 +1417,7 @@ impl Desk {
         let (run, fallback) = match started {
             Ok(started) => started,
             Err(error) => {
-                remove_area(&area, retry);
+                remove_area(&area, retry, false);
                 *failing = on.as_ref().map(|on| on.route.reference());
                 return Err(format!("the assistant harness did not start: {error}"));
             }
@@ -2304,7 +2319,13 @@ impl Pump {
         }
         // Before its directory goes: the harness may keep its record there.
         self.file_context(run_id.as_ref());
-        remove_area(&self.area, self.remove_retry);
+        // A conversation the desk remembers keeps its configuration directory, which holds the
+        // transcript its next message resumes from, until the desk forgets the conversation.
+        let keep_config = self
+            .known
+            .lock()
+            .is_ok_and(|known| known.contains_key(&self.conversation_id));
+        remove_area(&self.area, self.remove_retry, keep_config);
         // Before it leaves `live`: a message waiting for this harness to go then finds this report.
         // A conversation whose message moves on is not closed.
         if self.moving.is_none() {
@@ -2653,6 +2674,12 @@ impl Pump {
                     && let Some(first) = known.keys().next().cloned()
                 {
                     known.remove(&first);
+                    // Its transcript can no longer be resumed from, so it goes too.
+                    if let Some(root) = Path::new(&self.area).parent()
+                        && let Some(config) = config_dir(&root.join(conversation_digest(&first)))
+                    {
+                        remove_tree(&config, self.remove_retry);
+                    }
                 }
                 if !room.allows(known.len() + 1) {
                     return;
@@ -2925,8 +2952,10 @@ fn config_dir(area: &Path) -> Option<PathBuf> {
 }
 
 /// Removes a conversation's directory [`Desk::area`] made, its context file and its git
-/// directories, and nothing else, each tried again for up to `retry`.
-fn remove_area(path: &str, retry: Duration) {
+/// directories, and nothing else, each tried again for up to `retry`. The Claude Code
+/// configuration directory stays when `keep_config` is set: it holds the transcript a resume
+/// reads.
+fn remove_area(path: &str, retry: Duration, keep_config: bool) {
     let path = Path::new(path);
     let root = path.parent();
     let made_here = root.and_then(Path::parent) == Some(std::env::temp_dir().as_path())
@@ -2947,7 +2976,7 @@ fn remove_area(path: &str, retry: Duration) {
     if let Some(repos) = repos_dir(path) {
         remove_tree(&repos, retry);
     }
-    if let Some(config) = config_dir(path) {
+    if !keep_config && let Some(config) = config_dir(path) {
         remove_tree(&config, retry);
     }
     if let Some(temp) = temp_dir(path) {
@@ -3421,6 +3450,9 @@ mod tests {
         Refused,
         /// Exits, as its handler reports it.
         Dies,
+        /// Answers the message it starts with and is gone for the next, whose send fails, as a harness
+        /// killed between turns is.
+        Gone,
         /// Ends the turn at a full context window, as a conversation grown too long does.
         Fills,
         /// Fills the window for the first message only, compacts when asked to, and then
@@ -3631,7 +3663,7 @@ mod tests {
         fn answer(&self, message: &str) {
             let mut events = self.events.lock().unwrap();
             match self.script {
-                Script::Answers | Script::ReadsLong => {
+                Script::Answers | Script::ReadsLong | Script::Gone => {
                     events.push_back(event("system", Some("init")));
                     events.push_back(event(EVENT_TEXT, Some(&format!("answer: {message}"))));
                     events.push_back(event("completed", Some(&format!("answer: {message}"))));
@@ -3739,6 +3771,12 @@ mod tests {
         fn send_message(&self, message: AgentMessage) -> Result<(), ProviderError> {
             if let Some(command) = SessionCommand::parse(&message.text).unwrap() {
                 return self.command(&command);
+            }
+            if self.script == Script::Gone {
+                return Err(ProviderError::new(
+                    guatiao::Status::GUATIAO_ERR_UNSUPPORTED,
+                    "Internal error: the ACP connection is closed",
+                ));
             }
             self.asked
                 .lock()
@@ -5333,6 +5371,27 @@ secret = "gateway-key"
     }
 
     #[tokio::test]
+    async fn an_idle_close_keeps_the_configuration_directory_a_resume_reads() {
+        let fixture = fixture(true, Duration::from_millis(50));
+        fixture.desk.handle(job("c-k", "first")).await;
+        until(|| kinds(&fixture, "c-k").contains(&EVENT_CLOSED.to_owned())).await;
+        let start = fixture.asked.lock().unwrap().starts[0].clone();
+        let config = PathBuf::from(&start.environment["CLAUDE_CONFIG_DIR"]);
+        assert!(config.is_dir(), "the transcript a resume reads is kept");
+        assert!(
+            !Path::new(&start.working_directory).exists(),
+            "the rest goes"
+        );
+        fixture.desk.handle(job("c-k", "second")).await;
+        until(|| fixture.asked.lock().unwrap().resumes.len() == 1).await;
+        let asked = fixture.asked.lock().unwrap();
+        assert_eq!(
+            asked.resumes[0].environment["CLAUDE_CONFIG_DIR"],
+            start.environment["CLAUDE_CONFIG_DIR"]
+        );
+    }
+
+    #[tokio::test]
     async fn each_conversation_has_its_own_directory() {
         let fixture = fixture(true, IDLE);
         fixture.desk.handle(job("c-a", "one")).await;
@@ -6021,6 +6080,41 @@ event_bytes = 7
     }
 
     #[tokio::test]
+    async fn a_harness_found_dead_between_turns_is_resumed_for_the_message() {
+        let fixture = scripted(true, IDLE, Script::Gone, Script::Answers);
+        fixture.desk.handle(job("c-gone", "first")).await;
+        until(|| kinds(&fixture, "c-gone").contains(&EVENT_COMPLETED.to_owned())).await;
+        fixture.desk.handle(job("c-gone", "second")).await;
+        until(|| {
+            kinds(&fixture, "c-gone")
+                .iter()
+                .filter(|kind| *kind == EVENT_COMPLETED)
+                .count()
+                == 2
+        })
+        .await;
+        assert!(
+            !kinds(&fixture, "c-gone").contains(&EVENT_REJECTED.to_owned()),
+            "the message is not lost to the dead connection"
+        );
+        let notice = text_of(&fixture, "c-gone", EVENT_NOTICE).expect("the person is told");
+        assert!(notice.contains("stopped between messages"), "{notice}");
+        let asked = fixture.asked.lock().unwrap();
+        assert_eq!(asked.resumes.len(), 1);
+        assert_eq!(asked.resumes[0].message.as_deref(), Some("second"));
+        drop(asked);
+        assert!(
+            fixture
+                .logged
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|line| line.contains("the harness is gone")),
+        );
+        fixture.desk.close_all();
+    }
+
+    #[tokio::test]
     async fn a_busy_harness_that_writes_nothing_is_closed_and_the_conversation_told() {
         let fixture = scripted(
             true,
@@ -6579,7 +6673,7 @@ event_bytes = 7
             .current_dir(&area)
             .spawn()
             .unwrap();
-        remove_area(&area.to_string_lossy(), Duration::from_secs(2));
+        remove_area(&area.to_string_lossy(), Duration::from_secs(2), false);
         assert!(!area.exists());
         holder.wait().unwrap();
         let path = root.path.clone();

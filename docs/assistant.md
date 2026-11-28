@@ -30,7 +30,10 @@ Station takes each conversation's messages in order and different conversations'
 time, so one whose repositories are slow to clone holds up no one else. The Station keeps
 one harness per conversation, so a follow-up reaches it at once; after ten idle minutes
 (`[assistant.desk] idle`) it
-closes, and the next message resumes the same Run. A harness that exits or
+closes, and the next message resumes the same Run: a closed harness leaves her Claude Code
+configuration directory (the transcript a resume reads) in place until the Station forgets the
+conversation (`[assistant.desk] known`) or stops. A harness found dead when a message reaches it
+is resumed for that message, and the conversation says so. A harness that exits or
 fails is closed at once and the conversation shows why, with the harness's exit status and
 its last words; so is one that writes nothing for ten minutes while answering. A Run that
 cannot be resumed is noted in the Station's log, and the conversation starts afresh with a
@@ -120,7 +123,7 @@ An assistant Run is not a Mission: it has no Operation, and never appears on the
 it reaches Agents only through [Cables](#cables), for the person. It works in a directory of
 its own, the same one each time its conversation's harness starts on that Station, because
 Claude Code resumes a Run only from the directory that recorded it; the directory is
-removed when the harness closes. With [personal repositories](#her-workspace) the
+removed when the harness closes, apart from that configuration directory. With [personal repositories](#her-workspace) the
 directory is her workspace. A
 harness that starts afresh is given her instructions and a recap of the conversation; a
 resumed one only her instructions, which Claude Code uses once the prompt it recorded with
