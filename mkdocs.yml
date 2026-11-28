@@ -78,6 +78,8 @@ nav:
           - ai6-theater-container: https://jose-pr.github.io/ai6/rust/ai6_theater_container/index.html
           - ai6-safehouse-git: https://jose-pr.github.io/ai6/rust/ai6_safehouse_git/index.html
           - ai6-safehouse-copy: https://jose-pr.github.io/ai6/rust/ai6_safehouse_copy/index.html
+          - ai6-secret-system: https://jose-pr.github.io/ai6/rust/ai6_secret_system/index.html
+          - ai6-secret-bitwarden: https://jose-pr.github.io/ai6/rust/ai6_secret_bitwarden/index.html
           - ai6-source-github: https://jose-pr.github.io/ai6/rust/ai6_source_github/index.html
           - ai6-source-gitlab: https://jose-pr.github.io/ai6/rust/ai6_source_gitlab/index.html
           - ai6-source-jira: https://jose-pr.github.io/ai6/rust/ai6_source_jira/index.html

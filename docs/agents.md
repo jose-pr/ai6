@@ -986,6 +986,61 @@ then gets "not found" and nothing of the value is read or changed. This is avail
 of a Registry every Station writes directly; keep the Registry's own credentials per Station and revoke a Station's there
 too.
 
+Two providers that read from a store the person already uses ship as libraries beside the Station
+(`ai6-secret-system`, `ai6-secret-bitwarden`; build them with `cargo build -p ai6-secret-system -p
+ai6-secret-bitwarden` and list the libraries under `[station.plugins]`):
+
+| Provider | `key` | Further field | Settings (the instance) |
+| --- | --- | --- | --- |
+| `system` | the entry's name | none | `service` (default `ai6`; the namespace entries live under), `program` (Linux: the `secret-tool` program), `timeout_secs` (default 30) |
+| `bitwarden` | the item's name or ID | `field`: `password` (default), `username`, `notes`, `uri`, `totp` or `custom:NAME` | `program` (default `bw`), `server`, `allow_http`, `data_dir`, `session` or `password`, `client_id` and `client_secret`, `timeout_secs` (default 60) |
+
+- **`system`** is Windows Credential Manager (a generic credential `<service>/<key>`, the value as
+  UTF-16) and, on Linux, the Secret Service through libsecret's `secret-tool` (attributes `service`
+  and `account`; the value goes in and out on the program's standard input and output). It also
+  stores, so Outer Office's masked box can keep a value there. Reproduced: Windows 11 (Credential
+  Manager) and Linux with a stand-in `secret-tool`; the Secret Service itself has been
+  reproduced only where a person's run of the live test (below) says so. macOS's Keychain is not
+  implemented, and the provider refuses to build on any other platform. It keeps no revision.
+- **`bitwarden`** reads one field of one item of a Bitwarden or Vaultwarden vault through the
+  `bw` command line, which decrypts on the Station's host. An instance sets `session` (the key
+  `bw unlock --raw` prints) or `password` (the master password, to unlock with), and with
+  `client_id` and `client_secret` logs the CLI in first when it is not. The three secrets are
+  [secret references](#secret-providers) the Station reads when it builds the instance, held in memory,
+  and reach `bw` in its environment (`BW_SESSION`, `BW_PASSWORD`, `BW_CLIENTSECRET`), never in an
+  argument; a `BW_*` credential in the Station's own environment is not passed on. A session
+  from an unlock is kept and replaced once when it lapses. `data_dir` gives the CLI a state
+  directory of its own, which a provider that logs in needs so it never logs out a CLI a person
+  uses; `server` points that CLI at a Vaultwarden and is refused when the CLI is logged in to
+  another. A server address is `https`; `allow_http = true` accepts `http`, the weakening for a
+  lab. It reads, and does not store or lease. A stale read follows the CLI's own vault copy: run
+  `bw sync` where it is out of date.
+
+```toml
+[secret_provider.vault]
+provider = "bitwarden"
+server = "https://vault.example"
+data_dir = "/var/lib/ai6/bw"
+client_id = "user.00000000-0000-0000-0000-000000000000"
+client_secret = { provider = "file", key = "bw-client-secret" }
+password = { provider = "file", key = "bw-master" }
+
+[secret_provider.local]
+provider = "system"
+service = "ai6"
+
+[secret.forge]
+provider = "vault"
+key = "forge token"
+field = "password"
+env = "GH_TOKEN"
+
+[secret.signing]
+provider = "local"
+key = "signing key"
+env = "SIGNING_KEY"
+```
+
 Others load from `[station.plugins]` like any provider, under the same checks. A provider may lease
 (a vault whose leases expire): the Station then asks for a lease of the lease's time and revokes it
 when the lease ends; a provider that does not lease is read.

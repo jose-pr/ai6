@@ -27,6 +27,8 @@ $packages = @(
     'ai6-theater-container',
     'ai6-safehouse-git',
     'ai6-safehouse-copy',
+    'ai6-secret-system',
+    'ai6-secret-bitwarden',
     'ai6-source-github',
     'ai6-source-gitlab',
     'ai6-source-jira'

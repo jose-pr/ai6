@@ -14,7 +14,7 @@ One Cargo workspace (`Cargo.toml`, one `Cargo.lock`).
 | `crates/process-tree/` | `ai6-process-tree`: a program's process tree, killed whole, shared by the pipe and pty terminals and the Codex sandbox probe |
 | `crates/ai6-diptel/` | The DipTel wire contract (lifecycle and terminal frames), native and wasm |
 | `crates/ai6ctl/` | The operator command: reads, and cancels, retries, resumes and interrupts Missions |
-| `crates/providers/{agents,terminals,transports,theaters,safehouses,sources}/` | Guatiao providers: Claude, Codex, Antigravity CLI and `acp` (any Agent Client Protocol agent) handlers, the `pty` terminal, the `local`, `ssh`, `adb`, `container` and `qemu` transports, the `ephemeral-container` Theater provider, the `git` and `copy` safe houses, GitHub, GitLab and Jira Sources |
+| `crates/providers/{agents,terminals,transports,theaters,safehouses,secrets,sources}/` | Guatiao providers: Claude, Codex, Antigravity CLI and `acp` (any Agent Client Protocol agent) handlers, the `pty` terminal, the `local`, `ssh`, `adb`, `container` and `qemu` transports, the `ephemeral-container` Theater provider, the `git` and `copy` safe houses, the `system` store (Windows Credential Manager, the Linux Secret Service) and `bitwarden` secret providers, GitHub, GitLab and Jira Sources |
 | `clients/outer-office/` | Outer Office (short name OO), the Flutter Linux, Windows and web operator app; Moneypenny is the AI assistant inside it |
 | `examples/config/` | A runnable Operation and Agent roster |
 | `docs/`, `mkdocs.yml` | Narrative guides; the Rust API reference is published under `/rust/` |
