@@ -2969,12 +2969,14 @@ pub fn ai6::directorates::m::vetting::Vetting::pass() -> Self
 pub fn ai6::directorates::m::vetting::Vetting::summary(&self) -> alloc::string::String
 pub fn ai6::directorates::m::vetting::Vetting::within(self, &ai6::station::limits::VettingLimits) -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::vetting::VettingContext
+pub ai6::directorates::m::vetting::VettingContext::allowed_hidden: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::m::vetting::VettingContext::cleared: alloc::collections::btree::set::BTreeSet<ai6::directorates::m::vetting::FindingKind>
 pub ai6::directorates::m::vetting::VettingContext::day_limit_micro_usd: core::option::Option<u64>
 pub ai6::directorates::m::vetting::VettingContext::day_spend_micro_usd: core::option::Option<u64>
 pub ai6::directorates::m::vetting::VettingContext::limits: ai6::station::limits::VettingLimits
 pub ai6::directorates::m::vetting::VettingContext::passed_from_source_last_hour: u32
 pub ai6::directorates::m::vetting::VettingContext::passed_last_hour: u32
+pub ai6::directorates::m::vetting::VettingContext::templates: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::m::vetting::VettingContext::untrusted: bool
 pub ai6::directorates::m::vetting::VettingContext::work: alloc::vec::Vec<ai6::directorates::m::vetting::KnownWork>
 pub struct ai6::directorates::m::vetting::VettingDefinition
@@ -8274,12 +8276,15 @@ pub ai6::directorates::registry::sources::SourcePoll::cursor: core::option::Opti
 pub const ai6::directorates::registry::sources::SOURCE_BRIEF_PREFIX: &str
 pub trait ai6::directorates::registry::sources::Source: core::marker::Send + core::marker::Sync
 pub fn ai6::directorates::registry::sources::Source::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::registry::sources::Source::issue_templates(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::registry::sources::Source::poll(&self, ai6::directorates::registry::sources::SourcePoll) -> core::result::Result<ai6::directorates::registry::sources::SourceBatch, guatiao::library::kind::ProviderError>
 impl ai6::directorates::registry::sources::Source for guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::sources::Source>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::sources::Source>::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::sources::Source>::issue_templates(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::sources::Source>::poll(&self, ai6::directorates::registry::sources::SourcePoll) -> core::result::Result<ai6::directorates::registry::sources::SourceBatch, guatiao::library::kind::ProviderError>
 impl ai6::directorates::registry::sources::Source for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::sources::Source>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::sources::Source>::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::sources::Source>::issue_templates(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::sources::Source>::poll(&self, ai6::directorates::registry::sources::SourcePoll) -> core::result::Result<ai6::directorates::registry::sources::SourceBatch, guatiao::library::kind::ProviderError>
 pub trait ai6::directorates::registry::sources::SourceStore
 pub fn ai6::directorates::registry::sources::SourceStore::ingest_source_item(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
@@ -10432,6 +10437,7 @@ pub ai6::station::limits::VettingLimits::proposal_settle: ai6::bounds::Seconds
 pub ai6::station::limits::VettingLimits::proposals: ai6::bounds::Limit
 pub ai6::station::limits::VettingLimits::rate_window: ai6::bounds::Seconds
 pub ai6::station::limits::VettingLimits::review_work: ai6::bounds::Limit
+pub ai6::station::limits::VettingLimits::template_age: ai6::bounds::Seconds
 impl core::default::Default for ai6::station::limits::VettingLimits
 pub fn ai6::station::limits::VettingLimits::default() -> Self
 pub mod ai6::station::plugins
@@ -15624,12 +15630,14 @@ pub fn ai6::directorates::m::vetting::Vetting::pass() -> Self
 pub fn ai6::directorates::m::vetting::Vetting::summary(&self) -> alloc::string::String
 pub fn ai6::directorates::m::vetting::Vetting::within(self, &ai6::station::limits::VettingLimits) -> Self
 #[non_exhaustive] pub struct ai6::VettingContext
+pub ai6::VettingContext::allowed_hidden: alloc::vec::Vec<alloc::string::String>
 pub ai6::VettingContext::cleared: alloc::collections::btree::set::BTreeSet<ai6::directorates::m::vetting::FindingKind>
 pub ai6::VettingContext::day_limit_micro_usd: core::option::Option<u64>
 pub ai6::VettingContext::day_spend_micro_usd: core::option::Option<u64>
 pub ai6::VettingContext::limits: ai6::station::limits::VettingLimits
 pub ai6::VettingContext::passed_from_source_last_hour: u32
 pub ai6::VettingContext::passed_last_hour: u32
+pub ai6::VettingContext::templates: alloc::vec::Vec<alloc::string::String>
 pub ai6::VettingContext::untrusted: bool
 pub ai6::VettingContext::work: alloc::vec::Vec<ai6::directorates::m::vetting::KnownWork>
 pub struct ai6::VettingDefinition
@@ -16585,12 +16593,15 @@ pub fn ai6::directorates::registry::store::FileRegistry::set_sleeper_disabled(&s
 pub fn ai6::directorates::registry::store::FileRegistry::sleeper_authorization(&self, &str, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::sleepers::SleeperAuthorization>>
 pub trait ai6::Source: core::marker::Send + core::marker::Sync
 pub fn ai6::Source::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn ai6::Source::issue_templates(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::Source::poll(&self, ai6::directorates::registry::sources::SourcePoll) -> core::result::Result<ai6::directorates::registry::sources::SourceBatch, guatiao::library::kind::ProviderError>
 impl ai6::directorates::registry::sources::Source for guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::sources::Source>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::sources::Source>::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::sources::Source>::issue_templates(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::sources::Source>::poll(&self, ai6::directorates::registry::sources::SourcePoll) -> core::result::Result<ai6::directorates::registry::sources::SourceBatch, guatiao::library::kind::ProviderError>
 impl ai6::directorates::registry::sources::Source for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::sources::Source>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::sources::Source>::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::sources::Source>::issue_templates(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::sources::Source>::poll(&self, ai6::directorates::registry::sources::SourcePoll) -> core::result::Result<ai6::directorates::registry::sources::SourceBatch, guatiao::library::kind::ProviderError>
 pub trait ai6::SourceStore
 pub fn ai6::SourceStore::ingest_source_item(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>

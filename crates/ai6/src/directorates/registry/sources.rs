@@ -84,6 +84,13 @@ pub trait Source: Send + Sync {
     fn board_url(&self) -> Result<Option<String>, ProviderError> {
         Ok(None)
     }
+
+    /// The text of the project's issue templates, read through the tracker: a hidden comment an
+    /// item carries from one of them is the template's own, and vetting does not hold it.
+    /// Empty when the provider has no templates or the project has none.
+    fn issue_templates(&self) -> Result<Vec<String>, ProviderError> {
+        Ok(Vec::new())
+    }
 }
 
 /// What happened to one item when it was offered to the Registry.
@@ -782,7 +789,7 @@ mod tests {
     // A changed required signature affects every built source provider.
     #[test]
     fn floor_hashes_are_pinned() {
-        assert_eq!(SourceVtable::FLOOR_HASH, 2685550442);
+        assert_eq!(SourceVtable::FLOOR_HASH, 1962417369);
     }
 
     fn an_item_becomes_one_brief_and_changes_update_it(store: &dyn Store) {

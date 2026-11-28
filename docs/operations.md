@@ -225,6 +225,7 @@ lists its own (`reply_authors` and `labels` on all three, `reply_min_access` on 
 | `priority_map` | none | **Priority map.** The priority a mirrored issue takes here, by the priority it has where it comes from. |
 | `reopen` | `label` | **Reopen a settled item on.** What queues an item whose Mission settled again, as the Mission's next run. |
 | `comments` | none | **Status comments.** Which comments AI6 writes on this instance's issues; unset, the Operation's `updates` decides. |
+| `allowed_hidden` | none | **Hidden comments to allow.** Regular expressions for hidden HTML comments in this instance's issues that vetting does not hold, beside the ones its issue templates carry. A pattern matches the comment's text as written. |
 <!-- schema:record.source:end -->
 
 `status_labels` and `status_transitions` name a label or a workflow transition for `working`,
@@ -424,7 +425,7 @@ max_proposal_reviews_per_run_per_hour = 5  # 0 is no limit
 | `budget` | `true` | Hold briefs while the Operation's day spend is at `operation_cost_usd_per_day` |
 | `screening` | `untrusted` | Which briefs are screened for invisible Unicode, forged fence lines and manipulation phrases |
 | `phrases` | none | Phrases screened for beside the built-in patterns, matched ignoring case, punctuation and spacing |
-| `html_comments` | `true` | Screening also holds a brief whose text outside its quoted item carries HTML comments, which render as nothing |
+| `html_comments` | `true` | Screening also holds a brief whose text outside its quoted item carries HTML comments, which render as nothing. A comment the Source's own issue templates carry (GitHub `.github/ISSUE_TEMPLATE/*.md` and `ISSUE_TEMPLATE.md`, GitLab `.gitlab/issue_templates/*.md`, read through the Source and remembered for the Station's `[vetting] template_age`) or one that matches the instance's `allowed_hidden` (a list of regular expressions under `[operation.ID.sources.NAME]`) passes; any other comment still holds the brief |
 | `rate_hold_hours` | `24` | How long a brief held only for a rate limit stays held before it returns to the queue to be vetted again |
 | `review` | `untrusted` | Which briefs a qualified `chief-of-staff` Agent reviews before they are placed |
 | `max_proposal_reviews_per_hour` | `20` | Mission proposal reviews queued per rolling hour; the next proposal is held |

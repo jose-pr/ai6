@@ -1362,6 +1362,7 @@ provider applied before it was a key; the provider's API header lists them with 
 | `proposal_settle` | 30 | **A proposal waits before it is promoted.** Seconds a proposal waits before M promotes it on its own. |
 | `expiry_sweep` | 60 | **Look at rate holds every.** Seconds between looks at rate holds for expiry. |
 | `answer_tail_bytes` | 16 KiB | **Review answer searched.** Bytes at the end of a review's answer searched for its verdict; the answer ends the message. |
+| `template_age` | 3,600 | **Remember issue templates for.** Seconds a Source's issue templates, read through it, are remembered before they are read again; 0 reads them for every brief that needs them. |
 <!-- schema:record.station.vetting:end -->
 
 `[review]`: reviews of Missions' plans and output ([Review](review.md)).

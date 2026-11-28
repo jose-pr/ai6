@@ -616,7 +616,66 @@ impl Gitlab {
     }
 }
 
+impl Gitlab {
+    /// The text of one file of the project at its default branch, `None` when it has none
+    /// there.
+    fn repository_file(&self, path: &str) -> Result<Option<String>, ProviderError> {
+        let url = format!(
+            "{}/repository/files/{}/raw",
+            self.project_url(),
+            encode_segment(path)
+        );
+        let response = self.send("GET", &url, &[("ref", "HEAD".to_owned())], None)?;
+        if response.status().as_u16() == 404 {
+            return Ok(None);
+        }
+        self.check(&response)?;
+        response
+            .into_body()
+            .read_to_string()
+            .map(Some)
+            .map_err(|e| failure(&format!("could not read {path}: {e}")))
+    }
+
+    /// The Markdown files directly under `directory`, by path; none when it does not exist.
+    fn markdown_files(&self, directory: &str) -> Result<Vec<String>, ProviderError> {
+        let url = format!("{}/repository/tree", self.project_url());
+        let mut files = Vec::new();
+        for page in 1_u32.. {
+            let query = [
+                ("path", directory.to_owned()),
+                ("per_page", "100".to_owned()),
+                ("page", page.to_string()),
+            ];
+            let response = self.send("GET", &url, &query, None)?;
+            if response.status().as_u16() == 404 {
+                break;
+            }
+            self.check(&response)?;
+            let listing = read_json(response)?;
+            let entries = listing.as_array().map_or(&[][..], Vec::as_slice);
+            files.extend(entries.iter().filter_map(|entry| {
+                let path = entry.get("path")?.as_str()?;
+                let blob = entry.get("type")?.as_str()? == "blob";
+                (blob && path.to_ascii_lowercase().ends_with(".md")).then(|| path.to_owned())
+            }));
+            if entries.len() < 100 {
+                break;
+            }
+        }
+        Ok(files)
+    }
+}
+
 impl Source for Gitlab {
+    fn issue_templates(&self) -> Result<Vec<String>, ProviderError> {
+        let mut templates = Vec::new();
+        for path in self.markdown_files(".gitlab/issue_templates")? {
+            templates.extend(self.repository_file(&path)?);
+        }
+        Ok(templates)
+    }
+
     fn poll(&self, request: SourcePoll) -> Result<SourceBatch, ProviderError> {
         let since = request.cursor.as_deref().map(|cursor| {
             settled_cursor(cursor, self.settings.settling_secs).unwrap_or_else(|| cursor.to_owned())

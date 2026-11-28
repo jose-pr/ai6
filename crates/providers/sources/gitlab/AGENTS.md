@@ -22,6 +22,7 @@ impl TryFrom<Settings> for Gitlab { /* same validation; BAD_VALUE on refusal */ 
 impl ai6::Source for Gitlab {
     fn poll(&self, request: SourcePoll) -> Result<SourceBatch, ProviderError>;
     fn board_url(&self) -> Result<Option<String>, ProviderError>;   // no request; see Settings `board_url`
+    fn issue_templates(&self) -> Result<Vec<String>, ProviderError>; // text of .gitlab/issue_templates/*.md; none found is empty
 }
 impl ai6::Tracker for Gitlab {
     fn capabilities(&self, item: Option<String>) -> Result<TrackerCapabilities, ProviderError>;

@@ -34,6 +34,10 @@ pub const PROVIDER_ID: &str = "github";
 /// with a sunset of 2028-03-10; this one answers the same fields less the singular `assignee`.
 const API_VERSION: &str = "2026-03-10";
 
+/// The `Accept` of the API's JSON, and of a file's own text.
+const JSON_ACCEPT: &str = "application/vnd.github+json";
+const RAW_ACCEPT: &str = "application/vnd.github.raw+json";
+
 /// What marks a comment the provider posted, whoever the token turns out to be.
 const MARKER_PREFIX: &str = "<!-- ai6:";
 
@@ -222,6 +226,18 @@ impl Github {
         query: &[(&str, String)],
         body: Option<&serde_json::Value>,
     ) -> Result<ureq::http::Response<ureq::Body>, ProviderError> {
+        self.send_as(JSON_ACCEPT, method, url, query, body)
+    }
+
+    /// [`Github::send`] asking for the representation `accept` names.
+    fn send_as(
+        &self,
+        accept: &str,
+        method: &str,
+        url: &str,
+        query: &[(&str, String)],
+        body: Option<&serde_json::Value>,
+    ) -> Result<ureq::http::Response<ureq::Body>, ProviderError> {
         let mut url = Url::parse(url).map_err(|e| failure(&format!("bad address: {e}")))?;
         for (key, value) in query {
             url.query_pairs_mut().append_pair(key, value);
@@ -229,7 +245,7 @@ impl Github {
         let mut request = ureq::http::Request::builder()
             .method(method)
             .uri(url.as_str())
-            .header("Accept", "application/vnd.github+json")
+            .header("Accept", accept)
             .header("X-GitHub-Api-Version", API_VERSION)
             .header("User-Agent", "ai6-source-github");
         match self.token() {
@@ -511,7 +527,48 @@ impl Github {
     }
 }
 
+impl Github {
+    /// A file or directory of the repository by its path, `None` when the repository has none
+    /// there. `raw` asks for a file's text, not the listing's JSON.
+    fn contents(&self, path: &str, raw: bool) -> Result<Option<String>, ProviderError> {
+        let url = self.endpoint(&format!("/repos/{}/contents/{path}", self.settings.repo));
+        let accept = if raw { RAW_ACCEPT } else { JSON_ACCEPT };
+        let response = self.send_as(accept, "GET", &url, &[], None)?;
+        if response.status().as_u16() == 404 {
+            return Ok(None);
+        }
+        self.check(&response)?;
+        response
+            .into_body()
+            .read_to_string()
+            .map(Some)
+            .map_err(|e| failure(&format!("could not read {path}: {e}")))
+    }
+}
+
 impl Source for Github {
+    fn issue_templates(&self) -> Result<Vec<String>, ProviderError> {
+        let mut templates = Vec::new();
+        if let Some(listing) = self.contents(".github/ISSUE_TEMPLATE", false)? {
+            let listing: serde_json::Value =
+                serde_json::from_str(&listing).map_err(|e| failure(&e.to_string()))?;
+            let files = listing
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| {
+                    let path = entry.get("path")?.as_str()?;
+                    let file = entry.get("type")?.as_str()? == "file";
+                    (file && path.to_ascii_lowercase().ends_with(".md")).then_some(path)
+                });
+            for path in files {
+                templates.extend(self.contents(path, true)?);
+            }
+        }
+        templates.extend(self.contents(".github/ISSUE_TEMPLATE.md", true)?);
+        Ok(templates)
+    }
+
     fn poll(&self, request: SourcePoll) -> Result<SourceBatch, ProviderError> {
         let since = request.cursor.as_deref().map(|cursor| {
             settled_cursor(cursor, self.settings.settling_secs).unwrap_or_else(|| cursor.to_owned())

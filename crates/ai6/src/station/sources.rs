@@ -102,6 +102,12 @@ pub(crate) struct InstanceKeys {
     /// decides.
     #[schema(title = "Status comments")]
     pub comments: Option<StatusComments>,
+    /// Regular expressions for hidden HTML comments in this instance's issues that vetting does
+    /// not hold, beside the ones its issue templates carry. A pattern matches the comment's
+    /// text as written.
+    #[schema(title = "Hidden comments to allow")]
+    #[map(default)]
+    pub allowed_hidden: Vec<String>,
 }
 
 /// Which of its own comments AI6 writes on one instance's issues. A claim comment is the
@@ -156,7 +162,7 @@ pub(crate) fn instance_comments(operation: &Operation, name: &str) -> Option<Sta
 }
 
 impl InstanceKeys {
-    const NAMES: [&str; 8] = [
+    const NAMES: [&str; 9] = [
         "status_labels",
         "status_transitions",
         "agent_labels",
@@ -165,6 +171,7 @@ impl InstanceKeys {
         "reopen",
         "decisions",
         "comments",
+        "allowed_hidden",
     ];
 }
 
@@ -276,6 +283,8 @@ pub(crate) struct SourceSetup {
     pub decisions: Decisions,
     /// Which status comments are written here; `None` leaves it to the Operation's `updates`.
     pub comments: Option<StatusComments>,
+    /// Patterns of hidden comments vetting lets through on this instance's issues.
+    pub allowed_hidden: Vec<String>,
 }
 
 impl SourceSetup {
@@ -296,6 +305,7 @@ impl SourceSetup {
             reopen: Reopen::default(),
             decisions: Decisions::default(),
             comments: None,
+            allowed_hidden: Vec::new(),
         }
     }
 
@@ -417,6 +427,7 @@ pub(crate) fn source_setups(
                 reopen: keys.reopen,
                 decisions: keys.decisions,
                 comments: keys.comments,
+                allowed_hidden: keys.allowed_hidden,
             })
         })
         .collect()

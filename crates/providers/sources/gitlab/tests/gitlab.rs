@@ -1047,3 +1047,48 @@ fn a_read_only_token_cannot_comment_and_a_credential_that_names_no_scopes_can() 
         assert_eq!(capabilities.create, writes);
     }
 }
+
+#[test]
+fn the_project_s_issue_templates_are_read_as_text() {
+    let tree = r#"[
+        {"name":"bug.md","path":".gitlab/issue_templates/bug.md","type":"blob"},
+        {"name":"notes.txt","path":".gitlab/issue_templates/notes.txt","type":"blob"},
+        {"name":"more","path":".gitlab/issue_templates/more","type":"tree"}
+    ]"#;
+    let fake = serve(|_| {
+        vec![
+            canned(200, tree),
+            canned(200, "<!-- Describe the bug -->\n## Steps"),
+        ]
+    });
+    let templates = provider(&fake.base, "").issue_templates().unwrap();
+    assert_eq!(templates, ["<!-- Describe the bug -->\n## Steps"]);
+    let requests = fake.requests.lock().unwrap();
+    assert!(
+        requests[0]
+            .target
+            .starts_with("/api/v4/projects/o%2Fr/repository/tree?path=.gitlab%2Fissue_templates"),
+        "{}",
+        requests[0].target
+    );
+    assert!(
+        requests[1].target.starts_with(
+            "/api/v4/projects/o%2Fr/repository/files/.gitlab%2Fissue_templates%2Fbug.md/raw?ref=HEAD"
+        ),
+        "{}",
+        requests[1].target
+    );
+}
+
+#[test]
+fn a_project_with_no_templates_has_none_and_a_refused_token_is_an_error() {
+    let fake = serve(|_| vec![replay(NOT_FOUND, &[])]);
+    assert!(
+        provider(&fake.base, "")
+            .issue_templates()
+            .unwrap()
+            .is_empty()
+    );
+    let fake = serve(|_| vec![replay(BAD_TOKEN, &[])]);
+    assert!(provider(&fake.base, "").issue_templates().is_err());
+}

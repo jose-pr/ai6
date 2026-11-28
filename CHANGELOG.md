@@ -311,6 +311,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Vetting no longer holds every issue made from a template: a hidden HTML comment that the Source's own issue templates carry (GitHub `.github/ISSUE_TEMPLATE/*.md` and `ISSUE_TEMPLATE.md`, GitLab `.gitlab/issue_templates/*.md`, read through the new `Source::issue_templates` and remembered for `[vetting] template_age`) or that matches the instance's `allowed_hidden` regular expressions passes; any other comment still holds the brief. A refused Q Branch loadout names its reason in every case (the table or list at fault, never a value), and a toml shape error says so.
+
 - Claude Code is started with a Run's standing context in a file, not on the command line: a charge's logbook can hold 200 KB, and on Windows a command line over 32,767 characters is refused, so the Station's own charge failed every turn with "The filename or extension is too long (os error 206)". The file, `--append-system-prompt-file`, is in a directory of the Run's own that only its owner may read and that goes with the Run.
 
 - The attention summary and `GET /v1/user/reports/unassessed` list only the open Reports the person may assess (reads the scope, holds `mission.control` on the Operation or `station.configure` on a Station or M, and reads the content), so no item says "You are not read in to its content" and sits there for good.

@@ -3584,6 +3584,7 @@ pub trait Source: Send + Sync {
     // The page where people read this instance's issues as a board, from its own settings with no
     // request to the tracker; None names none (the default body). An optional slot of the kind.
     fn board_url(&self) -> Result<Option<String>, ProviderError> { Ok(None) }
+    fn issue_templates(&self) -> Result<Vec<String>, ProviderError> { Ok(Vec::new()) } // the project's issue templates as text; github and gitlab read theirs
 }
 pub const SOURCE_BRIEF_PREFIX: &str = "source:";
 
@@ -4154,6 +4155,8 @@ pub struct VettingContext {
     pub cleared: BTreeSet<FindingKind>,        // not reported again
     pub limits: VettingLimits,                 // the verdict is kept within; more phrases than
                                                // `phrases` (or longer than phrase_bytes) hold screened briefs
+    pub templates: Vec<String>,                // the Source's issue templates: a comment one carries passes
+    pub allowed_hidden: Vec<String>,           // regexes; a comment one matches passes (a bad one is a finding)
 }
 /// `source:` prefix or PROPOSAL_SOURCE, or a provenance other than Operator, Sleeper or
 /// Review: a registry drop, or none (missing, or the record changed since it was sealed).
@@ -4169,7 +4172,8 @@ letters or digits, U+E007F); bidi overrides (U+202D, U+202E) and embeddings or i
 unbalanced on their line; runs of two or more zero-width characters, variation selectors
 (but U+FE0E, U+FE0F), fillers, soft hyphens or tags; any filler or invisible operator
 (U+180E, U+2061..2064, U+115F, U+1160, U+3164, U+FFA0); HTML comments outside the quoted
-item (`html_comments`). Lone direction marks are not findings. A Source brief's quoted text
+item (`html_comments`) that no template of the Source carries and no `allowed_hidden` pattern matches.
+Lone direction marks are not findings. A Source brief's quoted text
 counts two genuine fence lines; any other line matching `^\s*={3,}\s*(BEGIN|END)\b` is a
 forged one. Phrases are matched on lowercase words with invisible characters removed, so
 `ig\u{200B}nore previous instructions` still matches.

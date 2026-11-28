@@ -843,3 +843,44 @@ fn an_archived_repository_takes_no_comments() {
     });
     assert!(!provider(&fake.base, "").capabilities(None).unwrap().comment);
 }
+
+#[test]
+fn the_repository_s_issue_templates_are_read_as_text() {
+    let listing = r#"[
+        {"name":"bug.md","path":".github/ISSUE_TEMPLATE/bug.md","type":"file"},
+        {"name":"config.yml","path":".github/ISSUE_TEMPLATE/config.yml","type":"file"},
+        {"name":"more","path":".github/ISSUE_TEMPLATE/more","type":"dir"}
+    ]"#;
+    let fake = serve(|_| {
+        vec![
+            canned(200, listing),
+            canned(200, "<!-- Describe the bug -->\n## Steps"),
+            canned(404, NOT_FOUND),
+        ]
+    });
+    let templates = provider(&fake.base, "").issue_templates().unwrap();
+    assert_eq!(templates, ["<!-- Describe the bug -->\n## Steps"]);
+    let requests = fake.requests.lock().unwrap();
+    let targets: Vec<_> = requests.iter().map(|r| r.target.as_str()).collect();
+    assert_eq!(
+        targets,
+        [
+            "/repos/o/r/contents/.github/ISSUE_TEMPLATE",
+            "/repos/o/r/contents/.github/ISSUE_TEMPLATE/bug.md",
+            "/repos/o/r/contents/.github/ISSUE_TEMPLATE.md",
+        ]
+    );
+}
+
+#[test]
+fn a_repository_with_no_templates_has_none_and_a_refused_token_is_an_error() {
+    let fake = serve(|_| vec![canned(404, NOT_FOUND), canned(404, NOT_FOUND)]);
+    assert!(
+        provider(&fake.base, "")
+            .issue_templates()
+            .unwrap()
+            .is_empty()
+    );
+    let fake = serve(|_| vec![canned(401, BAD_CREDENTIALS)]);
+    assert!(provider(&fake.base, "").issue_templates().is_err());
+}

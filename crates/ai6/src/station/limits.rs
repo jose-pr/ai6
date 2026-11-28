@@ -570,6 +570,11 @@ pub struct VettingLimits {
     #[schema(title = "Review answer searched", format = "bytes")]
     #[map(default = VettingLimits::default().answer_tail_bytes)]
     pub answer_tail_bytes: Limit,
+    /// Seconds a Source's issue templates, read through it, are remembered before they are read
+    /// again; 0 reads them for every brief that needs them.
+    #[schema(title = "Remember issue templates for")]
+    #[map(default = VettingLimits::default().template_age)]
+    pub template_age: Seconds,
 }
 
 impl Default for VettingLimits {
@@ -586,6 +591,7 @@ impl Default for VettingLimits {
             proposal_settle: Seconds::new(30),
             expiry_sweep: Seconds::new(60),
             answer_tail_bytes: Limit::at(16 * KIB),
+            template_age: Seconds::new(3_600),
         }
     }
 }
