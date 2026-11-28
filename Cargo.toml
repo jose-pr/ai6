@@ -111,33 +111,33 @@ agent-client-protocol = { version = "3.6", default-features = false }
 futures = { version = "0.3", default-features = false, features = ["std", "async-await", "executor"] }
 # The ACP client above the SDK: connect, resume and turn state, permission deciding, line transports.
 # Pinned by revision until a release.
-coqui-acp = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "171e08ec92af4044377bcae77e9fb6aa391ca499" }
+coqui-acp = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "51ac1036ba7bc2116d0ab5bda7b76a86bb02ed1b" }
 # The agent run kind a handler returns and its events, shared with every project hosting agent
 # providers. Same revision as coqui-acp, and on the same Guatiao revision as above.
-coqui-acp-provider = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "171e08ec92af4044377bcae77e9fb6aa391ca499" }
+coqui-acp-provider = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "51ac1036ba7bc2116d0ab5bda7b76a86bb02ed1b" }
 # The usage model (buckets, limits, spend) and the words that read a failed turn as a limit; the same
 # revision as coqui-acp.
-coqui-acp-api = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "171e08ec92af4044377bcae77e9fb6aa391ca499" }
+coqui-acp-api = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "51ac1036ba7bc2116d0ab5bda7b76a86bb02ed1b" }
 # Which account or route takes a Run: the order, the room checks and the tie-break. Same revision as coqui-acp.
-coqui-acp-pool = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "171e08ec92af4044377bcae77e9fb6aa391ca499" }
+coqui-acp-pool = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "51ac1036ba7bc2116d0ab5bda7b76a86bb02ed1b" }
 # The exported history a session carries between accounts; the revision of coqui-acp.
-coqui-acp-history = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "171e08ec92af4044377bcae77e9fb6aa391ca499" }
+coqui-acp-history = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "51ac1036ba7bc2116d0ab5bda7b76a86bb02ed1b" }
 # The Antigravity quota reader (`antigravity`) and the usage tracker that merges readings; same revision.
-coqui-acp-harness = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "171e08ec92af4044377bcae77e9fb6aa391ca499", default-features = false }
+coqui-acp-harness = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "51ac1036ba7bc2116d0ab5bda7b76a86bb02ed1b", default-features = false }
 # Codex's app-server driver: the session a Codex Run is, and the read of an account's rate limits with no thread and no turn.
-coqui-acp-codex = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "171e08ec92af4044377bcae77e9fb6aa391ca499" }
+coqui-acp-codex = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "51ac1036ba7bc2116d0ab5bda7b76a86bb02ed1b" }
 # Claude Code's stream-json driver: the session a Claude Code Run is. Same revision as coqui-acp.
-coqui-acp-claude = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "171e08ec92af4044377bcae77e9fb6aa391ca499" }
+coqui-acp-claude = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "51ac1036ba7bc2116d0ab5bda7b76a86bb02ed1b" }
 # The relay of `ai6 theater dial`: passes an agent's stdio lines over a proven link, and starts and ends the agent.
-# Same revision as coqui-acp, and on the agentic-peer revision below.
-coqui-acp-bridge = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "171e08ec92af4044377bcae77e9fb6aa391ca499" }
+# Same revision as agentic-peer below.
+coqui-acp-bridge = { git = "https://github.com/Boriken-Dev/agentic-peer", rev = "be5c766ef5ca2b5baeb20df3ce254f973d744456" }
 # A2A 1.0 over a proven cabuya link, for Liaison. The three move together: coqui-a2a
 # names the link crate and its transport crate at these revisions.
 coqui-a2a = { git = "https://github.com/Boriken-Dev/coqui-a2a", rev = "0019bcb300783f33d9261ba9e9842c4e9acf2b3e" }
 # The proof, the pairing, the streams, the peers and the service loop of a link: what `agentic-peer` held until it moved them
 # here. The revision coqui-a2a and coqui-acp-bridge build with, so one copy builds.
 cabuya = { git = "https://github.com/Boriken-Dev/cabuya", rev = "5fb2a34cb2b3fb5b289b6958c145a5f124ff5879", features = ["sealed"] }
-agentic-peer = { git = "https://github.com/Boriken-Dev/agentic-peer", rev = "19414c27507dfd35d10552159463b5b7cea11c39" }
+agentic-peer = { git = "https://github.com/Boriken-Dev/agentic-peer", rev = "be5c766ef5ca2b5baeb20df3ce254f973d744456" }
 coqui-transport-web = { git = "https://github.com/Boriken-Dev/coqui-transport-web", rev = "51ec0f127dbba5100ea709d36724e49c4829c351", features = ["websocket"] }
 # The proof key types and the link transport the loopback command names; the revisions agentic-peer and
 # coqui-a2a build with, so one copy of each builds.

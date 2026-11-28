@@ -352,6 +352,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The gateway serves a brief, a green ink request, a held brief, a Mission's reviews, a charge's report and a
 ### Changed
 
+- `coqui-acp-bridge` comes from `agentic-peer` (the relay of `ai6 theater dial`), and the other `coqui-acp` crates are at the revision that no longer carries it. The home of the peer identity and trust store the relay and `ai6 theater dial` use is `AGENTIC_PEER_HOME` (was `COQUI_AGENTIC_PEER_HOME`) and its default directory `agentic-peer` (was `coqui-agentic-peer`), with no fallback: move an existing directory and rename the variable by hand.
+
 - Which account of a pool, or which route of an Agent, takes a Run is decided by `coqui-acp-pool`: AI6 keeps the pool
   records, the claims and limits in the Registry, the scoping to Operations and the reads of each window, and hands the
   crate the state of one choice. `headroom`, `round_robin` (the least recently used, from state the Stations share) and
