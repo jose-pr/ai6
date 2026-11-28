@@ -113,7 +113,7 @@ class OoWallpaper {
   ];
 }
 
-/// The opacity of the `surface` panel that holds text over art (`OoHero`, `OoBackdrop`).
+/// The opacity of the `surface` panel that holds text over art (`OoBackdrop`).
 const ooArtPanelOpacity = 0.92;
 
 /// The colours of one Outer Office theme, read with [OoTokens.of].
@@ -161,7 +161,7 @@ class OoTokens extends ThemeExtension<OoTokens> {
   /// touches its first), stay apart for people with red-green colour blindness too.
   final List<Color> series;
 
-  /// The art of the Overview hero, painted only by `OoHero`; null when it is turned off.
+  /// The art of the Overview's background map, painted only by `OoMapBackground`; null when it is turned off.
   final OoArt? hero;
 
   /// How [hero] is redrawn in this theme's colours ([heroMatrix]).

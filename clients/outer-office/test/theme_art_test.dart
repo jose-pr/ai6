@@ -130,7 +130,7 @@ void main() {
     expect(distance(redraw(70), t.muted), lessThan(1));
   });
 
-  testWidgets('a hero whose art is missing keeps its panel on the surface', (
+  testWidgets('a map whose art is missing leaves the page and its content', (
     tester,
   ) async {
     final tokens = OoTokens(
@@ -151,7 +151,7 @@ void main() {
       MaterialApp(
         theme: ooTheme(OoThemeId.light).copyWith(extensions: [tokens]),
         home: const Scaffold(
-          body: OoHero(height: 200, child: Text('Command overview')),
+          body: OoMapBackground(child: Text('Command overview')),
         ),
       ),
     );
@@ -162,12 +162,6 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('Command overview'), findsOneWidget);
     expect(find.byType(ColorFiltered), findsNothing);
-    expect(
-      tester
-          .widgetList<ColoredBox>(find.byType(ColoredBox))
-          .map((box) => box.color),
-      contains(tokens.surface),
-    );
   });
 
   group('the hero files', () {
@@ -273,7 +267,7 @@ void main() {
       expect(OoArt.decodeWidth(file, const Size(9000, 100)), 3840);
     });
 
-    testWidgets('the hero decodes under ResizeImage at its box', (
+    testWidgets('the map decodes under ResizeImage at its band', (
       tester,
     ) async {
       tester.view.devicePixelRatio = 1;
@@ -282,11 +276,11 @@ void main() {
         MaterialApp(
           theme: ooTheme(OoThemeId.light),
           home: const Scaffold(
-            body: Center(
-              child: SizedBox(
-                width: 500,
-                height: 300,
-                child: OoHero(height: null, child: Text('Command overview')),
+            body: SizedBox(
+              width: 500,
+              child: OoMapBackground(
+                minBandHeight: 300,
+                child: Text('Command overview'),
               ),
             ),
           ),
@@ -296,15 +290,15 @@ void main() {
       expect(image, isA<ResizeImage>());
       final resized = image as ResizeImage;
       expect(resized.imageProvider, isA<AssetImage>());
-      // 298 high inside its border, at 940x278, needs 1009 px across; the 1536 file covers it.
+      // A 300 px band, at 940x278, needs 1015 px across; the 1536 file covers it.
       expect(
         (resized.imageProvider as AssetImage).assetName,
         'assets/heroes/paper-1536.jpg',
       );
-      expect(resized.width, 1009);
+      expect(resized.width, 1015);
     });
 
-    testWidgets('wallpaper off and high contrast draw no hero', (tester) async {
+    testWidgets('wallpaper off and high contrast draw no map', (tester) async {
       for (final tokens in [
         OoThemeId.nightOps.tokens.copyWith(clearBackdrop: true),
         OoThemeId.nightOps.tokens.highContrast(),
@@ -312,9 +306,7 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: ooTheme(OoThemeId.nightOps).copyWith(extensions: [tokens]),
-            home: const Scaffold(
-              body: Column(children: [OoHero(height: 100, child: Text('a'))]),
-            ),
+            home: const Scaffold(body: OoMapBackground(child: Text('a'))),
           ),
         );
         await tester.runAsync(

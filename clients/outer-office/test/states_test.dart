@@ -266,6 +266,12 @@ Future<void> refresh(WidgetTester tester, MissionBoard board) async {
   await tester.pumpAndSettle();
 }
 
+/// A list's own search field on the Overview, not a field that takes the keyboard for a page.
+bool _overviewSearch(Widget widget) {
+  final key = widget.key;
+  return key is ValueKey && '${key.value}'.startsWith('overview-search-');
+}
+
 void main() {
   testWidgets('a refresh failing after a good one keeps the Runs and says '
       'when they were read', (tester) async {
@@ -484,9 +490,15 @@ void main() {
     final board = await signedIn(Gateway());
     await openAt(tester, board, '/');
     final field = find.byWidgetPredicate(
-      (widget) => widget is TextField || widget is flutter.TextField,
+      (widget) =>
+          (widget is TextField || widget is flutter.TextField) &&
+          !_overviewSearch(widget),
     );
-    expect(field, findsNothing, reason: 'Overview has no field of its own');
+    expect(
+      field,
+      findsNothing,
+      reason: "Overview has only its lists' search fields",
+    );
     await tester.tap(find.byTooltip('Ask Moneypenny (Ctrl+Alt+I)'));
     await tester.pumpAndSettle();
     expect(field, findsOneWidget, reason: "Moneypenny's composer");
@@ -516,7 +528,9 @@ void main() {
     await tester.tap(find.byTooltip('Ask Moneypenny (Ctrl+Alt+I)'));
     await tester.pumpAndSettle();
     final field = find.byWidgetPredicate(
-      (widget) => widget is TextField || widget is flutter.TextField,
+      (widget) =>
+          (widget is TextField || widget is flutter.TextField) &&
+          !_overviewSearch(widget),
     );
     await tester.tap(field);
     await tester.pump();

@@ -84,12 +84,14 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
 - Stations, with tabs for every Station's Theaters, each Station's settings (its Mission
   capacity and resource limits: the free memory and CPU past which it takes no new
   Missions; 0 MiB and 100% turn them off) and a placement preview.
-- Overview, the page Outer Office opens on: a short banner with the theme's hero art
-  across the top; counts of Operations, Stations online and dark, active Missions and
-  waiting Runs; recent activity from the Operations' timelines (with `audit.read`);
-  Upcoming, the Missions waiting to run (queued Missions oldest first, then held briefs,
-  each labelled); the person's Operations (each with the share of its Missions done) beside
-  them, or above them on a narrow window; and what needs
+- Overview, the page Outer Office opens on, with the theme's map as its background: four
+  columns (two on a medium window, one on a phone), each a count that opens its page with
+  the list behind it under it, scrolling inside its own panel so the page does not grow:
+  Operations (every Operation the person can see, each with the share of its Missions done,
+  searchable and filterable by status), Stations (every Station, searchable, online or
+  dark), active Missions with Upcoming (queued Missions oldest first, then held briefs, each
+  labelled), and waiting Runs with recent activity from the Operations' timelines (with
+  `audit.read`); below them what needs
   attention (blocked Runs, green ink requests waiting where the person has
   `approval.decide`, briefs vetting holds and Mission proposals waiting where the person has
   `mission.create`, dark Stations), each saying what, where and when and linking to its page

@@ -236,11 +236,13 @@ void main() {
   });
 
   for (final (name, size, columns, tallest) in [
-    ('desktop', const Size(1280, 800), 3, 130.0),
+    ('desktop', const Size(1280, 800), 4, 130.0),
     ('phone', const Size(390, 844), 1, 140.0),
   ]) {
     testWidgets('the Overview at $name width has no Moneypenny card, a short '
-        'banner and the Operations panel in the freed space', (tester) async {
+        'heading, the map behind the panels and each list under its tile', (
+      tester,
+    ) async {
       await atSize(tester, size);
       final board = signedIn(FakeChannel());
       addTearDown(board.dispose);
@@ -261,24 +263,46 @@ void main() {
         find.widgetWithText(ActionChip, 'Summarise the board'),
         findsNothing,
       );
-      expect(find.byType(TextField), findsNothing);
+      // Only the lists' own search fields: no question box.
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is TextField &&
+              !(widget.decoration?.hintText ?? '').startsWith('Search '),
+        ),
+        findsNothing,
+      );
 
-      final hero = tester.getRect(find.byType(OoHero));
-      expect(hero.height, lessThanOrEqualTo(tallest), reason: '$name banner');
-      expect(hero.width, greaterThan(size.width * 0.7), reason: 'full width');
+      final heading = tester.getRect(
+        find.ancestor(
+          of: find.text('Command overview'),
+          matching: find.byType(Card),
+        ),
+      );
+      expect(
+        heading.height,
+        lessThanOrEqualTo(tallest),
+        reason: '$name heading',
+      );
+      expect(find.byType(OoMapBackground), findsOneWidget);
 
-      final operations = tester.getRect(find.text('OPERATIONS'));
-      final activity = tester.getRect(find.text('RECENT ACTIVITY'));
-      expect(operations.top, greaterThan(hero.bottom));
-      if (columns == 3) {
-        expect(operations.left, greaterThan(activity.left));
-        expect(
-          operations.top,
-          closeTo(activity.top, 6),
-          reason: 'third column',
-        );
+      Rect tile(String label) => tester.getRect(
+        find.ancestor(of: find.text(label), matching: find.byType(Card)).first,
+      );
+      final operations = tile('Operations');
+      final stations = tile('Stations');
+      final panel = tester.getRect(find.text('Search Operations'));
+      expect(
+        panel.top,
+        greaterThan(operations.bottom),
+        reason: 'under its tile',
+      );
+      expect(operations.top, greaterThan(heading.bottom));
+      if (columns == 4) {
+        expect(stations.top, operations.top, reason: 'one row of tiles');
+        expect(stations.left, greaterThan(operations.right - 1));
       } else {
-        expect(operations.top, lessThan(activity.top));
+        expect(stations.top, greaterThan(operations.bottom));
       }
       expect(tester.takeException(), isNull);
     });

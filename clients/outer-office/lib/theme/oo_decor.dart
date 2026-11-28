@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'oo_art.dart';
@@ -148,77 +150,83 @@ class OoPanel extends StatelessWidget {
   );
 }
 
-/// The theme's hero art ([OoTokens.hero]) at [height], decorative only: [child] sits on a
-/// `surface` panel at [ooArtPanelOpacity] over its lower left corner. Without art
-/// (wallpaper off, high contrast) only the panel is shown.
+/// The theme's hero art ([OoTokens.hero]) as the background of [child], decorative only: it
+/// fills the top of the page at the art's own shape (a phone gets [minBandHeight]) and fades
+/// into the page's colour, so panels float over it and nothing the page holds stretches it.
+/// Without art (wallpaper off, high contrast) [child] is shown alone.
 ///
 /// Nothing is plotted on the art: AI6 knows no Station geography.
-class OoHero extends StatelessWidget {
-  const OoHero({required this.child, this.height = 260, super.key});
+class OoMapBackground extends StatelessWidget {
+  const OoMapBackground({
+    required this.child,
+    this.minBandHeight = 220,
+    super.key,
+  });
 
   final Widget child;
 
-  /// The least height; null to take the height it is given.
-  final double? height;
+  /// The least height of the art, so a narrow window still shows a map and not a strip.
+  final double minBandHeight;
 
   @override
   Widget build(BuildContext context) {
     final tokens = OoTokens.of(context);
-    final panel = DecoratedBox(
-      decoration: BoxDecoration(
-        color: tokens.surface.withValues(alpha: ooArtPanelOpacity),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: tokens.border),
-      ),
-      child: child,
-    );
     final art = tokens.decorated ? tokens.hero : null;
-    if (art == null) return Card(child: panel);
-    Widget image = LayoutBuilder(
+    if (art == null) return child;
+    return LayoutBuilder(
       builder: (context, box) {
-        final physical = box.biggest * MediaQuery.devicePixelRatioOf(context);
+        final first = art.files.first;
+        final band = math.max(
+          minBandHeight,
+          box.maxWidth * first.height / first.width,
+        );
+        final physical =
+            Size(box.maxWidth, band) * MediaQuery.devicePixelRatioOf(context);
         final file = art.pick(physical);
-        return Image(
-          // Decoded at the box, not the file: a wide picture would cost a phone 17 MB.
+        Widget image = Image(
+          // Decoded at the band, not the file: a wide picture would cost a phone 17 MB.
           image: ResizeImage(
             AssetImage(file.asset),
             width: OoArt.decodeWidth(file, physical),
           ),
           fit: BoxFit.cover,
+          width: box.maxWidth,
+          height: band,
           excludeFromSemantics: true,
           gaplessPlayback: true,
-          // Art that fails to load leaves the plain surface; the panel still shows.
-          errorBuilder: (context, error, stack) =>
-              ColoredBox(color: tokens.surface),
+          // Art that fails to load leaves the plain page; the panels still show.
+          errorBuilder: (context, error, stack) => const SizedBox.shrink(),
+        );
+        if (tokens.heroMatrix case final matrix?) {
+          image = ColorFiltered(
+            colorFilter: ColorFilter.matrix(matrix),
+            child: image,
+          );
+        }
+        return Stack(
+          children: [
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: band,
+              child: ExcludeSemantics(
+                child: ShaderMask(
+                  blendMode: BlendMode.dstIn,
+                  shaderCallback: (rect) => const LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0xFFFFFFFF), Color(0x00FFFFFF)],
+                    stops: [0.45, 1],
+                  ).createShader(rect),
+                  child: image,
+                ),
+              ),
+            ),
+            child,
+          ],
         );
       },
-    );
-    if (tokens.heroMatrix case final matrix?) {
-      image = ColorFiltered(
-        colorFilter: ColorFilter.matrix(matrix),
-        child: image,
-      );
-    }
-    final full = height;
-    return Container(
-      // At least [height]: large text grows the panel, and the hero with it.
-      constraints: full == null
-          ? null
-          : BoxConstraints(minWidth: double.infinity, minHeight: full),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: tokens.border),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Stack(
-        alignment: Alignment.bottomLeft,
-        children: [
-          // Positioned, so the art adds nothing to the hero's intrinsic height: beside
-          // another panel the hero takes that panel's height whatever the art's shape.
-          Positioned.fill(child: image),
-          Padding(padding: const EdgeInsets.all(12), child: panel),
-        ],
-      ),
     );
   }
 }

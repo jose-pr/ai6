@@ -33,6 +33,8 @@ class OoAttention {
     required this.condition,
     required this.scope,
     required this.checkedAt,
+    this.kind = '',
+    this.subject,
     this.detail,
     this.at,
     this.editor,
@@ -60,6 +62,13 @@ class OoAttention {
 
   /// Where a change to what a Station refused is reviewed: the record editor on its records.
   final OoRoute? editor;
+
+  /// The gateway's kind of item: `station_dark`, `held_brief`, `blocked_run` and so on.
+  final String kind;
+
+  /// What the item is about, as its ID says after the kind: a Station, or an Operation and a
+  /// held brief's key as `G:key`.
+  final String? subject;
 }
 
 /// The sources the attention list is read from; it says "nothing" only when it is live.
@@ -123,6 +132,10 @@ List<OoAttention> attentionItems(MissionBoard board, OoTokens tokens) {
         detail: entry.detail == null ? null : revealInvisible(entry.detail!),
         at: entry.since,
         editor: entry.editor,
+        kind: entry.kind,
+        subject: entry.id.contains(':')
+            ? entry.id.substring(entry.id.indexOf(':') + 1)
+            : null,
       ),
   ];
 }

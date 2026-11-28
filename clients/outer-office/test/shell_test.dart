@@ -50,15 +50,17 @@ void main() {
   ) async {
     await demoAt(tester, const Size(1400, 900));
     expect(find.text('Command overview'), findsOneWidget);
+    // The held brief is one row of Upcoming, not also a line of the attention list.
+    expect(find.text('Resolve github item org/repo#7'), findsOneWidget);
     expect(
       find.text(
         'Brief "Resolve github item org/repo#7" is held for review in '
         'Operation G',
       ),
-      findsOneWidget,
+      findsNothing,
     );
-    await tester.ensureVisible(find.text('Open Briefings').first);
-    await tester.tap(find.text('Open Briefings').first);
+    await tester.ensureVisible(find.text('Review'));
+    await tester.tap(find.text('Review'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Held briefs'));
     await tester.pumpAndSettle();
@@ -119,21 +121,22 @@ void main() {
     await demoAt(tester, const Size(1400, 900));
     await openPage(tester, 'Overview');
     expect(find.text('Command overview'), findsOneWidget);
-    // The theme's hero art heads Overview; the wallpaper is only for empty pages.
-    expect(find.byType(OoHero), findsOneWidget);
+    // The theme's map is Overview's background; the wallpaper is only for empty pages.
+    expect(find.byType(OoMapBackground), findsOneWidget);
     expect(find.byType(OoBackdrop), findsNothing);
     expect(find.text('2 online · 0 dark'), findsNothing);
     expect(find.text('1 online · 1 dark'), findsOneWidget);
     expect(find.text('of 3 Runs'), findsOneWidget);
-    expect(
-      find.text('Station station-remote-02 has gone dark'),
-      findsOneWidget,
-    );
+    // A dark Station is shown once, in the Stations list under its tile, not again as an
+    // attention item.
+    expect(find.text('Station station-remote-02 has gone dark'), findsNothing);
+    expect(find.text('station-remote-02'), findsOneWidget);
+    expect(find.text('dark'), findsOneWidget);
     // The past refusal is listed too, muted and labelled, with its own Station link.
     expect(find.text('Historical, no longer current'), findsOneWidget);
     expect(find.text('PAST CONDITIONS'), findsOneWidget);
-    await tester.ensureVisible(find.text('Open Stations').first);
-    await tester.tap(find.text('Open Stations').first);
+    await tester.ensureVisible(find.text('station-remote-02'));
+    await tester.tap(find.text('station-remote-02'));
     await tester.pumpAndSettle();
     expect(find.text('station-remote-02'), findsOneWidget);
   });

@@ -1518,14 +1518,8 @@ void main() {
     // Signing in opens Overview, which lists the brief vetting holds.
     expect(find.text('Overview'), findsOneWidget);
     expect(find.text('Command overview'), findsOneWidget);
-    expect(
-      find.text(
-        'Brief "Fix the<U+200B> login page" is held for review in Operation '
-        'operation-alpha',
-      ),
-      findsOneWidget,
-    );
-    expect(find.text('Open Briefings'), findsOneWidget);
+    expect(find.text('Fix the<U+200B> login page'), findsOneWidget);
+    expect(find.text('Review'), findsOneWidget);
     await openPage(tester, 'Missions');
     expect(find.text('Missions'), findsOneWidget);
     expect(find.text('claude-session-123'), findsOneWidget);
