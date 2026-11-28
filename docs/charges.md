@@ -48,6 +48,8 @@ audited with the revision it moved to. TOML below is the form `ai6ctl get` write
 agent = "M-00"          # the Agent that keeps it: its handler, model, effort, route and pool
 wake_every = 3600       # seconds; "none" wakes it only on events
 max_turns_per_hour = 30
+triage = "cheap-agent"   # optional: an Agent that looks at each wake first, read-only
+triage_turns_per_hour = 30
 
 [charge."station:hq-1"]
 agent = "chief"
@@ -63,11 +65,15 @@ allow `00` as well, or the Agent cannot serve it.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `agent` | none | **Agent.** The Agent that keeps the charge, by codename: its handler, model, effort, route and pool account run the charge's Run. |
+| `triage` | none | **Triage Agent.** A second, cheap Agent that takes every wake first, in a Run of its own, with read-only tools over the charge's area and two decisions: it settles the wake, or escalates it to the charge's own Agent. It never acts. Without one, the charge's Agent takes every wake. |
 | `operation` | none | **Cables in Operation.** For M's or a Station's charge, the Operation its Cables are sent and received in, under that Operation's Cable grants; without one, no Cable wakes it. An Operation's charge is in its own Operation, which this may only repeat. |
 | `wake_every` | 3,600 | **Woken at least every.** Seconds after its last wake that the charge is woken with nothing else to tell it, while its area has open work (a Mission that is not over, a Report not yet assessed, a request waiting); `none` wakes it only on events. |
 | `wake_every_idle` | none | **Woken at least every, when idle.** As `wake_every`, while its area has no open work; `none` takes no timer turn then. Events still wake the charge. |
 | `wake_restarts_timer` | `false` | **A wake by a person restarts the timer.** Whether a turn that only a person's "run now" woke restarts the timer: with `false`, the next timer turn falls due as if the person had not asked. |
 | `max_turns_per_hour` | 30 | **Turns an hour.** Turns the charge takes in any hour, each wake one turn; past it, events wait for the hour to make room. |
+| `triage_turns_per_hour` | 30 | **Triage turns an hour.** Turns the triage Agent takes in any hour, each wake one turn; past it, events wait for the hour to make room. Counted apart from `max_turns_per_hour`, which only the charge's own Agent's turns count against. |
+| `triage_turn_timeout` | 300 | **Longest triage turn.** Seconds one triage turn may run before the Station interrupts it. |
+| `triage_settles_events` | `false` | **Triage may settle any wake.** Whether triage may settle a wake that carries anything besides a timer. By default only a wake of a timer alone can end at triage; every other event (a stuck Mission, a Cable, a control, a Report to assess) always reaches the charge's own Agent. |
 | `max_events_per_turn` | 50 | **Events one turn is given.** Events one turn is given; the rest wait for the next turn. |
 | `max_waiting_events` | 500 | **Events waiting.** Events waiting for a turn; past it the oldest are dropped, and the charge's logbook says how many. |
 | `turn_timeout` | 1,800 | **Longest turn.** Seconds one turn may run before the Station interrupts it. |
@@ -233,6 +239,35 @@ A turn that only a person's ask woke leaves the timer where it was: the next tim
 on the charge's record restarts it from the person's turn instead. The logbook still says the charge
 woke, and the turn counts against `max_turns_per_hour`.
 
+### Triage
+
+A charge may name a second, cheaper Agent in `triage` (a small model, for example) that takes every
+wake before the charge's own Agent does. It runs in a Run of its own, kept like the charge's: its
+harness stays up between wakes, the record keeps its Run and resumes it after a restart or a
+takeover, and it is compacted by the same `[harness]` settings. Its tools are read-only, and it
+decides each wake with exactly one call:
+
+| Tool | What it does |
+| --- | --- |
+| `board`, `mission_detail`, `charge_detail` | The Missions of the area by state and what is stuck, one Mission's state (never the Operation's text), a charge's record and latest logbook lines (M's triage reads any charge's, another its own). |
+| `station_report` | A Station's charge only: the Station's state. |
+| `settle_wake(summary)` | Ends the wake. The logbook gets a `triage` line naming the Agent and the summary; the charge's own Agent takes no turn. |
+| `escalate(reason)` | Wakes the charge's own Agent with the same events plus a `triage` event carrying the reason. Written from untrusted events, the reason is untrusted too. |
+
+Triage reads and never acts: its endpoint has no other tool, and a call to one (a settle, retry,
+cancel, Cable or notice) is refused with the reason. Anything that needs an act always reaches the
+charge's own Agent, and the Station enforces it: `settle_wake` is refused when the wake carries any
+event besides `timer` (a stuck Mission, a Cable, a control, a Report to assess, a `retry`), unless
+`triage_settles_events` is `true` on the record. A triage turn that cannot start, fails, or ends with
+no decision escalates, and the logbook says why: a charge is never left unwoken by a failed first
+look. Each triage Agent must be on the roster, and an Operation must allow it.
+
+The two Agents' hours are separate: `triage_turns_per_hour` counts triage turns and
+`max_turns_per_hour` only the charge's own Agent's. When triage escalates and the charge's own hour
+is spent, the wake waits for room with triage's reason and is not triaged again. `triage_turn_timeout`
+(300 seconds) interrupts a triage turn that runs long. Every logbook entry of a turn (`turn`, `triage`,
+`started`, `resumed`, compaction) names the Agent that took it. Without `triage`, nothing changes.
+
 ### A failed turn
 
 A turn that ends `failed`, or that no harness takes, is counted on the charge's record (`failed_turns`). With nothing else due, the Station wakes the charge **once** more by itself, after the Registry's retry backoff (`[scheduler] retry_backoff`), with a `retry` event, even when the area is idle and `wake_every_idle` is `none`; a retry that fails is not followed by another until something wakes the charge, and a turn that ends well clears the count. Each failed turn writes a line to the Station's journal naming the charge, how many turns failed in a row and how the last one ended (never a secret). Once `failing_after` turns have failed in a row (3 by default; `0` flags the first, `none` never), the Station running the charge reports itself `degraded` with a `charge` entry naming its scope, which `ai6ctl stations` and the Stations view show; a turn that ends well or an acknowledgement clears it.
@@ -349,6 +384,9 @@ A charge's tools are its scope's, and their rules are Station code:
   ([below](#deciding-missions)), the read-only tools of [Reading the Operation](#reading-the-operation),
   and `request_resources` to ask a Station for what the Operation
   needs to run ([Stations](stations.md#what-an-operation-asks-of-a-station)).
+- **A triage Agent's tools**, on the Run of a charge's [triage Agent](#triage) alone: `board`,
+  `mission_detail`, `charge_detail`, `station_report` (a Station's charge), `settle_wake` and
+  `escalate`. None of the others exists for it.
 - **M's decision tools**, on M's charge: `mission_detail`, `deliverable_probe`, `verify_mission` and
   `redispatch` for a Mission of any Operation, and **`raise_flag`** ([below](#m-and-the-board)).
 
