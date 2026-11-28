@@ -3399,7 +3399,7 @@
               "format": "bytes",
               "title": "Standing context and recap",
               "description": "Bytes of a job's standing context and recap together; a recap stays under half.",
-              "default": 24576
+              "default": 32768
             },
             "event_bytes": {
               "anyOf": [
@@ -3716,7 +3716,7 @@
           "default": {
             "cable_grants": 64,
             "message_bytes": 32768,
-            "context_bytes": 24576,
+            "context_bytes": 32768,
             "event_bytes": 65536,
             "events": 64,
             "change_bytes": 65536,
@@ -15213,6 +15213,14 @@
                   "title": "Longest prompt excerpt",
                   "description": "Characters kept of the prompt a start gave; its whole length and digest are kept too.",
                   "default": 200
+                },
+                "refused_audit_window": {
+                  "type": "number",
+                  "minimum": 0,
+                  "format": "seconds",
+                  "title": "Audit a Run's refused compartment calls every",
+                  "description": "Seconds between the audit records of one Run's refused compartment calls; the calls refused in between are counted into the next record. `0` writes every one.",
+                  "default": 60.0
                 }
               },
               "additionalProperties": false,
@@ -15234,7 +15242,8 @@
                 "evidence_entries": 64,
                 "evidence_detail_chars": 300,
                 "start_entries": 32,
-                "prompt_excerpt_chars": 200
+                "prompt_excerpt_chars": 200,
+                "refused_audit_window": 60.0
               }
             },
             "sleepers": {
@@ -16024,7 +16033,8 @@
               "evidence_entries": 64,
               "evidence_detail_chars": 300,
               "start_entries": 32,
-              "prompt_excerpt_chars": 200
+              "prompt_excerpt_chars": 200,
+              "refused_audit_window": 60.0
             },
             "sleepers": {
               "prompt_bytes": 16384,

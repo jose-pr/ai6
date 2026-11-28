@@ -104,7 +104,7 @@ impl Default for AssistantLimits {
         Self {
             cable_grants: Limit::at(64),
             message_bytes: Limit::at(32 * KIB),
-            context_bytes: Limit::at(24 * KIB),
+            context_bytes: Limit::at(32 * KIB),
             event_bytes: Limit::at(64 * KIB),
             events: Limit::at(64),
             change_bytes: Limit::at(64 * KIB),

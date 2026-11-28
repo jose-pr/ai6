@@ -90,7 +90,9 @@ mod tests {
     fn the_starting_context_fits_a_job_and_every_guide_is_there() {
         let size: usize = context().iter().map(String::len).sum();
         let context = ai6::AssistantLimits::default().context_bytes.or_max();
-        assert!(size < context / 2, "{size}");
+        // Her standing context stays within seven eighths of the half of the budget it may use,
+        // so a few more lines of the field dictionary do not fail a job, nor cut into her recap.
+        assert!(size * 8 <= context / 2 * 7, "{size} of {}", context / 2);
         for (topic, text) in GUIDES {
             assert!(text.starts_with('#') || text.contains("\n#"), "{topic}");
         }

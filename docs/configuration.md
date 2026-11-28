@@ -519,6 +519,7 @@ it.
 | `evidence_detail_chars` | 300 | **Longest probe finding.** Characters kept of a probe finding's detail. |
 | `start_entries` | 32 | **Starts per Run.** Starts kept on one Run; the oldest go first. |
 | `prompt_excerpt_chars` | 200 | **Longest prompt excerpt.** Characters kept of the prompt a start gave; its whole length and digest are kept too. |
+| `refused_audit_window` | 60 | **Audit a Run's refused compartment calls every.** Seconds between the audit records of one Run's refused compartment calls; the calls refused in between are counted into the next record. `0` writes every one. |
 <!-- schema:record.registry.limits.runs:end -->
 
 `[registry.limits.sleepers]`
@@ -1659,7 +1660,7 @@ Universal Exports when it starts.
 | --- | --- | --- |
 | `cable_grants` | 64 | **Operations with Cables in one job.** Operations one job grants Cable actions in. |
 | `message_bytes` | 32 KiB | **Longest message.** Bytes of one job's message; Universal Exports refuses a person's longer message. |
-| `context_bytes` | 24 KiB | **Standing context and recap.** Bytes of a job's standing context and recap together; a recap stays under half. |
+| `context_bytes` | 32 KiB | **Standing context and recap.** Bytes of a job's standing context and recap together; a recap stays under half. |
 | `event_bytes` | 64 KiB | **Longest reported event.** Bytes of one reported event's text; longer text is cut. |
 | `events` | 64 | Events in one report. |
 | `change_bytes` | 64 KiB | **File content in one commit.** Bytes of file content in one commit. |
