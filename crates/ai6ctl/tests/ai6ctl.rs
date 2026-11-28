@@ -256,7 +256,7 @@ async fn health_stations_missions_and_run_commands_use_the_public_gateway() {
         String::from_utf8_lossy(&missions.stderr)
     );
     let missions = String::from_utf8(missions.stdout).unwrap();
-    assert!(missions.contains("STATION\tMISSION\tRUNS"));
+    assert!(missions.contains("OPERATION\tMISSION\tRUNS"));
     assert!(missions.contains("station-01\tmission-007\t1"));
 
     let mission = ai6ctl(
@@ -1583,7 +1583,7 @@ async fn operations_prints_the_tree_shows_an_effective_policy_and_missions_take_
     assert_eq!(
         subtree,
         [
-            "STATION\tMISSION\tRUNS\tNAME\tUID",
+            "OPERATION\tMISSION\tRUNS\tNAME\tUID",
             "SOUTH\tm-south\t1\t-\tm-south"
         ]
     );
@@ -1595,7 +1595,7 @@ async fn operations_prints_the_tree_shows_an_effective_policy_and_missions_take_
         )
         .await,
     );
-    assert_eq!(own, ["STATION\tMISSION\tRUNS\tNAME\tUID"]);
+    assert_eq!(own, ["OPERATION\tMISSION\tRUNS\tNAME\tUID"]);
     let _ = shutdown.send(());
 }
 
@@ -1824,7 +1824,7 @@ async fn a_mission_is_found_by_any_handle_it_had_and_renamed_through_the_gateway
         );
         let shown = String::from_utf8(shown.stdout).unwrap();
         assert!(
-            shown.contains("STATION\tMISSION\tRUNS\tNAME\tUID"),
+            shown.contains("OPERATION\tMISSION\tRUNS\tNAME\tUID"),
             "{shown}"
         );
         assert!(

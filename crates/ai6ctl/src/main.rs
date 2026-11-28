@@ -5043,7 +5043,7 @@ fn print_effective(effective: &EffectiveOperation) {
 }
 
 fn print_missions(missions: impl IntoIterator<Item = BoardMission>) {
-    println!("STATION\tMISSION\tRUNS\tNAME\tUID");
+    println!("OPERATION\tMISSION\tRUNS\tNAME\tUID");
     for mission in missions {
         println!(
             "{}\t{}\t{}\t{}\t{}",
@@ -5078,7 +5078,7 @@ fn print_starts(run: &BoardMissionRun) {
 }
 
 fn print_mission(mission: &BoardMission) {
-    println!("STATION\tMISSION\tRUNS\tNAME\tUID");
+    println!("OPERATION\tMISSION\tRUNS\tNAME\tUID");
     println!(
         "{}\t{}\t{}\t{}\t{}",
         plain(&mission.operation_id),
