@@ -2905,9 +2905,9 @@ impl Report { pub fn new(id, scope, kind, severity, title, text, filer, at) -> S
     pub fn validate(&self, &ReportLimits) -> io::Result<()>; } // InvalidInput: bounds, a tearline
     // compartment not the Report's, credibility 1 with no Report or Evidence link. The lists are
     // ReportSettings::check, not the Registry's
-#[non_exhaustive] #[derive(Default)] pub struct ReportFilter { pub scope, pub state, pub kind, pub mission, pub source, pub limit,
+#[non_exhaustive] #[derive(Default)] pub struct ReportFilter { pub scope, pub state, pub kind, pub mission, pub source, pub limit, pub skip,
     pub priorities: Vec<String> /* the default list */ } // all(), in_scope, about_mission, from_source(key), in_state, of_kind,
-    // at_most, ordered_by(priorities): pass the deployment's ReportSettings::priorities
+    // at_most, skipping(n) /* the page after the first n */, ordered_by(priorities): pass the deployment's ReportSettings::priorities
 #[non_exhaustive] pub enum Reliability { A, B, C, D, E, F }   // Ord: A first; as_str, FromStr
 #[non_exhaustive] pub struct ReportSource { pub key, pub reliability: Reliability, pub rated: f64,
     pub counted: u32, pub confirmed: u32 } // new(key): F; the tally `assessments::rate` keeps
@@ -2925,6 +2925,9 @@ pub trait ReportStore {  // part of RegistryBackend; reports/SCOPE/ID.json, repo
         // reliability (no record: F), then oldest first; cut to `page` after ordering
     fn change_report(&self, id, ReportChange<'_>) -> io::Result<Report>; // atomic; keeps ID, scope,
         // filer and `created` (InvalidInput otherwise); NotFound
+    fn change_report_rated(&self, id, ReportChange<'_>, SourceRating<'_>) -> io::Result<Report>;
+        // change_report plus, in the same transaction where the Registry has one, the change
+        // `rating(&Report, &mut ReportSource) -> bool` makes to the changed Report's source
     fn report_source(&self, key) -> io::Result<ReportSource>; // F when nobody rated it
     fn put_report_source(&self, &ReportSource) -> io::Result<()>;
     fn report_clearances(&self) -> io::Result<Vec<ReportClearance>>; // by subject; report-clearances/,
@@ -5742,7 +5745,7 @@ pub fn mission_settled(store, mission_uid, now, &ReportSettings) -> io::Result<V
     // closes Reports assessed `mission` whose Missions have all settled (brief done: mission_done; failed and
     // not lost: mission_failed) and `decision` Reports whose request was signed (approved/rejected; an
     // expired one reopens the Report); each closing is audited `report.close` and counted by `rate`
-pub fn rate(store, &Report, outcome, &ReportSettings, at) -> io::Result<()>; // tally by rating_counts/rating_confirms; rated once rating_min_reports counted
+pub fn rate(&mut ReportSource, outcome, &ReportSettings, at) -> bool; // tally by rating_counts/rating_confirms; rated once rating_min_reports counted
 pub fn reliability_of(confirmed: u32, counted: u32, bands: &[u8]) -> Reliability;
 pub struct SourceStanding { pub source: ReportSource, pub behind: Vec<Report> } // closed Reports from the source
 pub fn standing(store, key) -> io::Result<SourceStanding>;

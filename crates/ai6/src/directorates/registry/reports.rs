@@ -994,6 +994,8 @@ pub struct ReportFilter {
     pub source: Option<String>,
     /// At most this many; the Registry's `page` bounds it anyway.
     pub limit: Option<usize>,
+    /// This many are passed over first, in the order below: the next page of a listing.
+    pub skip: usize,
     /// The deployment's priorities, most urgent first; a Report with another or none comes
     /// after them.
     pub priorities: Vec<String>,
@@ -1008,6 +1010,7 @@ impl Default for ReportFilter {
             mission: None,
             source: None,
             limit: None,
+            skip: 0,
             priorities: ReportSettings::default().priorities,
         }
     }
@@ -1017,6 +1020,13 @@ impl ReportFilter {
     /// Every Report, up to the Registry's page, ordered by the default priorities.
     pub fn all() -> Self {
         Self::default()
+    }
+
+    /// Passes over the first `skip` Reports of the order, to read the page after them.
+    #[must_use]
+    pub fn skipping(mut self, skip: usize) -> Self {
+        self.skip = skip;
+        self
     }
 
     /// Ordered by `priorities`, most urgent first.
@@ -1310,6 +1320,10 @@ impl ReportClearance {
 /// A change to a stored Report, applied where the store holds it.
 pub type ReportChange<'a> = &'a mut dyn FnMut(&mut Report) -> io::Result<()>;
 
+/// What a change to a Report does to its source's record, given the changed Report: `true` stores
+/// the record as changed.
+pub type SourceRating<'a> = &'a mut dyn FnMut(&Report, &mut ReportSource) -> bool;
+
 /// Reports: what was observed, per scope.
 pub trait ReportStore {
     /// Stores a new Report. An Agent's filing is counted against `per_run` and
@@ -1345,6 +1359,22 @@ pub trait ReportStore {
     /// `NotFound` for no such Report; what `change` returns; `InvalidInput` for a result out of
     /// bounds or one that changed what may not change; I/O errors otherwise.
     fn change_report(&self, id: &str, change: ReportChange<'_>) -> io::Result<Report>;
+
+    /// [`change_report`](Self::change_report), and in the same transaction the change `rating`
+    /// makes to the record of the changed Report's source: a Registry that can, stores both or
+    /// neither. `rating` runs only once `change` has succeeded, and its record is checked before
+    /// anything is stored.
+    ///
+    /// # Errors
+    ///
+    /// As [`change_report`](Self::change_report), and `InvalidInput` for a source record out of
+    /// bounds.
+    fn change_report_rated(
+        &self,
+        id: &str,
+        change: ReportChange<'_>,
+        rating: SourceRating<'_>,
+    ) -> io::Result<Report>;
 
     /// The record of the source `key`: reliability `F` when nobody has rated it.
     ///
@@ -1600,11 +1630,21 @@ impl ReportStore for FileRegistry {
             .collect();
         let sources = self.read_sources()?;
         order_reports(&filter.priorities, &sources, &mut found);
+        found.drain(..filter.skip.min(found.len()));
         found.truncate(filter.page(&self.current_limits().reports));
         Ok(found)
     }
 
     fn change_report(&self, id: &str, change: ReportChange<'_>) -> io::Result<Report> {
+        self.change_report_rated(id, change, &mut |_, _| false)
+    }
+
+    fn change_report_rated(
+        &self,
+        id: &str,
+        change: ReportChange<'_>,
+        rating: SourceRating<'_>,
+    ) -> io::Result<Report> {
         validate_registry_key(id)?;
         let limits = &self.current_limits().reports;
         let _lock = self.lock()?;
@@ -1619,7 +1659,28 @@ impl ReportStore for FileRegistry {
             let held = Held::of(in_scope.iter().map(|(_, other)| other));
             check_room(limits, &changed, held, None)?;
         }
+        let key = changed.filer.source_key();
+        let mut source = self
+            .read_sources()?
+            .into_iter()
+            .find(|source| source.key == key)
+            .unwrap_or_else(|| ReportSource::new(&key));
+        let rated = rating(&changed, &mut source);
+        let source_bytes = if rated {
+            source.validate(limits)?;
+            Some(serde_json::to_vec(&source).map_err(io::Error::other)?)
+        } else {
+            None
+        };
         self.write_atomic(&path, &report_bytes(&changed, limits)?)?;
+        if let Some(bytes) = source_bytes {
+            let directory = self.report_sources_root();
+            fs::create_dir_all(&directory)?;
+            self.write_atomic(
+                &directory.join(format!("{}.json", station_key(&source.key))),
+                &bytes,
+            )?;
+        }
         Ok(changed)
     }
 
@@ -1703,6 +1764,7 @@ mod tests {
         the_listing_takes_priority_deadline_credibility_reliability_then_age,
         credibility_one_needs_a_corroborating_link,
         a_new_source_is_f_until_rated,
+        a_report_and_its_sources_tally_are_stored_together_or_not_at_all,
         a_change_keeps_what_was_filed_and_stays_in_bounds,
         an_agents_storm_is_refused_per_run_and_per_scope,
         closed_reports_go_after_their_age_and_the_count_is_bounded,
@@ -1956,6 +2018,53 @@ mod tests {
             registry.report_source("").unwrap_err().kind(),
             io::ErrorKind::InvalidInput
         );
+    }
+
+    fn a_report_and_its_sources_tally_are_stored_together_or_not_at_all(store: &dyn Store) {
+        let registry = store.handle();
+        let filer = agent("s1", "G-1");
+        let key = filer.source_key();
+        registry
+            .file_report(&report("tally", operation("G"), filer, 10.0))
+            .unwrap();
+        // A tally that cannot be stored keeps the change from being stored too.
+        let refused = registry
+            .change_report_rated(
+                "tally",
+                &mut |report| {
+                    report.updated = 20.0;
+                    Ok(())
+                },
+                &mut |_, source| {
+                    source.rated = f64::NAN;
+                    true
+                },
+            )
+            .unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(registry.report("tally").unwrap().unwrap().updated, 10.0);
+        assert_eq!(registry.report_source(&key).unwrap().counted, 0);
+        // Both are stored together otherwise.
+        let changed = registry
+            .change_report_rated(
+                "tally",
+                &mut |report| {
+                    report.updated = 20.0;
+                    Ok(())
+                },
+                &mut |_, source| {
+                    source.counted += 1;
+                    true
+                },
+            )
+            .unwrap();
+        assert_eq!(changed.updated, 20.0);
+        assert_eq!(registry.report_source(&key).unwrap().counted, 1);
+        // A rating that declines leaves the record as it was.
+        registry
+            .change_report_rated("tally", &mut |_| Ok(()), &mut |_, _| false)
+            .unwrap();
+        assert_eq!(registry.report_source(&key).unwrap().counted, 1);
     }
 
     fn a_change_keeps_what_was_filed_and_stays_in_bounds(store: &dyn Store) {

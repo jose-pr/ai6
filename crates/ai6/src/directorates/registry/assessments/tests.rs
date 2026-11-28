@@ -20,6 +20,7 @@ backend_tests!(
     a_duplicate_links_both_reports_and_a_crossing_is_checked,
     an_assessment_sets_credibility_priority_and_judgement,
     a_sources_reliability_follows_the_rule_in_the_settings,
+    the_sweep_reads_every_page_of_assessed_reports,
 );
 
 const CHARGE: &str = "charge:operation:G";
@@ -869,4 +870,39 @@ fn a_handling_mark_lets_a_report_go_as_far_as_it_says() {
         settings.permits(&report, "tracker").is_err(),
         "an unknown crossing is refused"
     );
+}
+
+fn the_sweep_reads_every_page_of_assessed_reports(store: &dyn Store) {
+    let mut limits = crate::directorates::registry::limits::RegistryLimits::default();
+    limits.reports.page = crate::bounds::Limit::at(2);
+    let registry: Arc<dyn TestRegistry> = store.handle_with(limits);
+    let store = registry.as_ref();
+    let settings = ReportSettings::default();
+    // Three Reports with time left come first in the listing, and fill its page of two; the two
+    // behind them are due.
+    for (id, priority, until) in [
+        ("p-1", "normal", 5_000.0),
+        ("p-2", "normal", 5_000.0),
+        ("p-3", "normal", 5_000.0),
+        ("p-4", "low", 150.0),
+        ("p-5", "low", 150.0),
+    ] {
+        filed(store, id);
+        let mut assessment = Assessment::new(
+            id,
+            Verdict::Later {
+                until: Some(until),
+                condition: None,
+            },
+            "not yet",
+            CHARGE,
+            120.0,
+        );
+        assessment.priority = Some(priority);
+        assess(store, &assessment, &Context::within(&settings, &reads_g)).unwrap();
+    }
+    let swept = sweep(store, 1_000.0, &settings).unwrap();
+    let mut reopened: Vec<&str> = swept.reopened.iter().map(|r| r.id.as_str()).collect();
+    reopened.sort_unstable();
+    assert_eq!(reopened, ["p-4", "p-5"], "the Reports past the first page");
 }

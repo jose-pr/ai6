@@ -8,7 +8,8 @@ use super::{SqlRegistry, from_json, to_json};
 use crate::directorates::registry::knowledge::{Held, check_room, index_words};
 use crate::directorates::registry::reports::{
     KNOWN_KINDS, Report, ReportChange, ReportClearance, ReportFilter, ReportSource, ReportState,
-    ReportStore, apply_change, check_rate, closed_before, parse_report, report_bytes, window_start,
+    ReportStore, SourceRating, apply_change, check_rate, closed_before, parse_report, report_bytes,
+    window_start,
 };
 use crate::directorates::registry::store::{invalid_data, validate_registry_key};
 
@@ -231,12 +232,14 @@ impl ReportStore for SqlRegistry {
                 .unwrap_or(i64::MAX)
                 .into(),
         );
+        params.push(i64::try_from(filter.skip).unwrap_or(i64::MAX).into());
         let sql = format!(
             "SELECT r.record FROM ai6_reports r \
              LEFT JOIN ai6_report_sources s ON s.source_key = r.source_key \
              {filtered}ORDER BY {priority}, COALESCE(r.deadline, 1e300), \
              COALESCE(r.credibility, 7), COALESCE(s.reliability, 'F'), r.created, r.id \
-             LIMIT ${}",
+             LIMIT ${} OFFSET ${}",
+            params.len() - 1,
             params.len()
         );
         let rows = self.read(|tx| tx.query(&sql, &params))?;
@@ -250,6 +253,15 @@ impl ReportStore for SqlRegistry {
     }
 
     fn change_report(&self, id: &str, change: ReportChange<'_>) -> io::Result<Report> {
+        self.change_report_rated(id, change, &mut |_, _| false)
+    }
+
+    fn change_report_rated(
+        &self,
+        id: &str,
+        change: ReportChange<'_>,
+        rating: SourceRating<'_>,
+    ) -> io::Result<Report> {
         validate_registry_key(id)?;
         let limits = &self.current_limits().reports;
         self.write(|tx, revision| {
@@ -262,9 +274,39 @@ impl ReportStore for SqlRegistry {
                 let held = known_held(tx, &stored.scope.to_string())?;
                 check_room(limits, &changed, held, None)?;
             }
+            let key = changed.filer.source_key();
+            let mut source = tx
+                .query_opt(
+                    "SELECT record FROM ai6_report_sources WHERE source_key = $1",
+                    &[key.as_str().into()],
+                )?
+                .map(|row| from_json::<ReportSource>(&row.text(0)?, "report source"))
+                .transpose()?
+                .filter(|source| source.key == key)
+                .unwrap_or_else(|| ReportSource::new(&key));
+            let rated = rating(&changed, &mut source);
+            if rated {
+                source.validate(limits)?;
+            }
             let text =
                 String::from_utf8(report_bytes(&changed, limits)?).map_err(io::Error::other)?;
             put(self, tx, &changed, text, revision)?;
+            if rated {
+                tx.execute(
+                    "DELETE FROM ai6_report_sources WHERE source_key = $1",
+                    &[source.key.as_str().into()],
+                )?;
+                tx.execute(
+                    "INSERT INTO ai6_report_sources (source_key, reliability, record, revision) \
+                     VALUES ($1, $2, $3, $4)",
+                    &[
+                        source.key.as_str().into(),
+                        source.reliability.as_str().into(),
+                        to_json(&source)?.into(),
+                        revision.into(),
+                    ],
+                )?;
+            }
             Ok(changed)
         })
     }

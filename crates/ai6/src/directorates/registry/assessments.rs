@@ -814,83 +814,88 @@ pub fn assess(
             Ok(())
         })?;
     }
-    let mut outcome: Option<&'static str> = None;
-    let report = store.change_report(&stored.id, &mut |report| {
-        if report.state != ReportState::Open {
-            return Err(invalid("this report was assessed meanwhile"));
-        }
-        let mut assessment = ReportAssessment::new(word, a.by, a.at);
-        assessment.comment = Some(a.reason.to_owned());
-        assessment.judgement = a.judgement;
-        assessment.role = a.role.map(str::to_owned);
-        report.updated = a.at.max(report.created);
-        if let Some(credibility) = a.credibility {
-            report.credibility = Some(credibility);
-        }
-        if let Some(priority) = a.priority {
-            report.priority = Some(priority.to_owned());
-        }
-        if let Some(link) = &tie
-            && !report.links.contains(link)
-        {
-            report.links.push(link.clone());
-        }
-        let mut close = |report: &mut Report, kind: &'static str, note: String| {
-            outcome = Some(kind);
-            report.state = ReportState::Closed;
-            report.resolution = Some(resolution(a.by, a.at, kind, note));
-        };
-        match &a.verdict {
-            Verdict::Mission { .. } | Verdict::Decision { .. } => {
-                report.state = ReportState::Assessed;
-                if let Verdict::Decision { question } = &a.verdict {
-                    assessment.waits_for = Some(question.clone());
+    let outcome: std::cell::Cell<Option<&'static str>> = std::cell::Cell::new(None);
+    let report = store.change_report_rated(
+        &stored.id,
+        &mut |report| {
+            if report.state != ReportState::Open {
+                return Err(invalid("this report was assessed meanwhile"));
+            }
+            let mut assessment = ReportAssessment::new(word, a.by, a.at);
+            assessment.comment = Some(a.reason.to_owned());
+            assessment.judgement = a.judgement;
+            assessment.role = a.role.map(str::to_owned);
+            report.updated = a.at.max(report.created);
+            if let Some(credibility) = a.credibility {
+                report.credibility = Some(credibility);
+            }
+            if let Some(priority) = a.priority {
+                report.priority = Some(priority.to_owned());
+            }
+            if let Some(link) = &tie
+                && !report.links.contains(link)
+            {
+                report.links.push(link.clone());
+            }
+            let close = |report: &mut Report, kind: &'static str, note: String| {
+                outcome.set(Some(kind));
+                report.state = ReportState::Closed;
+                report.resolution = Some(resolution(a.by, a.at, kind, note));
+            };
+            match &a.verdict {
+                Verdict::Mission { .. } | Verdict::Decision { .. } => {
+                    report.state = ReportState::Assessed;
+                    if let Verdict::Decision { question } = &a.verdict {
+                        assessment.waits_for = Some(question.clone());
+                    }
                 }
-            }
-            Verdict::Awaiting {
-                question,
-                of,
-                until,
-                ..
-            } => {
-                report.state = ReportState::Assessed;
-                report.deadline = Some(*until);
-                assessment.until = Some(*until);
-                assessment.waits_for = Some(match of {
-                    Some(of) => format!("{question} (asked of {of})"),
-                    None => question.clone(),
-                });
-            }
-            Verdict::Later { until, condition } => {
-                report.state = ReportState::Assessed;
-                if let Some(until) = until {
+                Verdict::Awaiting {
+                    question,
+                    of,
+                    until,
+                    ..
+                } => {
+                    report.state = ReportState::Assessed;
                     report.deadline = Some(*until);
+                    assessment.until = Some(*until);
+                    assessment.waits_for = Some(match of {
+                        Some(of) => format!("{question} (asked of {of})"),
+                        None => question.clone(),
+                    });
                 }
-                assessment.until = *until;
-                assessment.waits_for = condition.clone();
+                Verdict::Later { until, condition } => {
+                    report.state = ReportState::Assessed;
+                    if let Some(until) = until {
+                        report.deadline = Some(*until);
+                    }
+                    assessment.until = *until;
+                    assessment.waits_for = condition.clone();
+                }
+                Verdict::Duplicate { of } => {
+                    close(report, "duplicate", format!("duplicate of {}", of.trim()));
+                }
+                Verdict::Related { to } => {
+                    close(report, "related", format!("related to {}", to.trim()));
+                }
+                Verdict::NoAction => close(report, "no_action", a.reason.to_owned()),
+                Verdict::Accepted if applied => {
+                    close(report, "accepted", a.reason.to_owned());
+                }
+                Verdict::Accepted => {
+                    report.state = ReportState::Standing;
+                    report.updated_by = Some(a.by.to_owned());
+                }
             }
-            Verdict::Duplicate { of } => {
-                close(report, "duplicate", format!("duplicate of {}", of.trim()));
-            }
-            Verdict::Related { to } => {
-                close(report, "related", format!("related to {}", to.trim()));
-            }
-            Verdict::NoAction => close(report, "no_action", a.reason.to_owned()),
-            Verdict::Accepted if applied => {
-                close(report, "accepted", a.reason.to_owned());
-            }
-            Verdict::Accepted => {
-                report.state = ReportState::Standing;
-                report.updated_by = Some(a.by.to_owned());
-            }
-        }
-        report.assessment = Some(assessment);
-        Ok(())
-    })?;
+            report.assessment = Some(assessment);
+            Ok(())
+        },
+        &mut |_, source| {
+            outcome
+                .get()
+                .is_some_and(|outcome| rate(source, outcome, cx.settings, a.at))
+        },
+    )?;
     timeline(store, &report.scope, word, a.by, a.at);
-    if let Some(outcome) = outcome {
-        rate(store, &report, outcome, cx.settings, a.at)?;
-    }
     Ok(report)
 }
 
@@ -1002,24 +1007,13 @@ fn decision_request(
     }
 }
 
-/// Counts the closing of `report` toward its source, by the deployment's rule, and re-rates the
-/// source when its tally reaches the number of Reports the rule asks for. An outcome the rule
-/// does not count leaves the source as it was.
-///
-/// # Errors
-///
-/// An error from the Registry.
-pub fn rate(
-    store: &dyn RegistryBackend,
-    report: &Report,
-    outcome: &str,
-    settings: &ReportSettings,
-    at: f64,
-) -> io::Result<()> {
+/// Counts the closing of a Report with `outcome` toward its `source`, by the deployment's rule,
+/// and re-rates the source when its tally reaches the number of Reports the rule asks for.
+/// `false`, leaving the source as it was, for an outcome the rule does not count.
+pub fn rate(source: &mut ReportSource, outcome: &str, settings: &ReportSettings, at: f64) -> bool {
     if !settings.rating_counts.iter().any(|each| each == outcome) {
-        return Ok(());
+        return false;
     }
-    let mut source = store.report_source(&report.filer.source_key())?;
     source.counted = source.counted.saturating_add(1);
     if settings.rating_confirms.iter().any(|each| each == outcome) {
         source.confirmed = source.confirmed.saturating_add(1);
@@ -1029,7 +1023,7 @@ pub fn rate(
             reliability_of(source.confirmed, source.counted, &settings.rating_bands);
         source.rated = at;
     }
-    store.put_report_source(&source)
+    true
 }
 
 /// The reliability `confirmed` of `counted` earns: the first letter among `A` to `D` whose band
@@ -1209,54 +1203,80 @@ pub fn sweep_matching(
     settings: &ReportSettings,
 ) -> io::Result<Swept> {
     let mut swept = Swept::default();
-    for report in store.reports(&filter.in_state(ReportState::Assessed))? {
-        let Some(assessment) = &report.assessment else {
-            continue;
-        };
-        match assessment.verdict.as_str() {
-            "mission" => {
-                if let Some((outcome, note)) = mission_ended(store, &report)? {
-                    swept.closed.extend(close(
-                        store,
-                        &report,
-                        "mission",
-                        (outcome, note),
-                        now,
-                        settings,
-                    )?);
-                }
-            }
-            "decision" => match decision_state(store, &report, now)? {
-                Some(Signed::Closed(outcome, note)) => {
-                    swept.closed.extend(close(
-                        store,
-                        &report,
-                        "decision",
-                        (outcome, note),
-                        now,
-                        settings,
-                    )?);
-                }
-                Some(Signed::Unsigned) => {
-                    swept.reopened.extend(reopen_if_assessed(
-                        store,
-                        &report,
-                        "request expired unsigned",
-                        now,
-                    )?);
-                }
-                None => {}
-            },
-            _ => {
-                if let Some(why) = due(&report, now) {
-                    swept
-                        .reopened
-                        .extend(reopen_if_assessed(store, &report, why, now)?);
-                }
+    let filter = filter.in_state(ReportState::Assessed);
+    // The Registry answers a page at a time: each page is read after the Reports of the earlier
+    // ones that stayed assessed (the ones closed or reopened no longer match).
+    let mut staying = 0;
+    loop {
+        let page = store.reports(&filter.clone().skipping(staying))?;
+        if page.is_empty() {
+            break;
+        }
+        for report in &page {
+            let before = (swept.closed.len(), swept.reopened.len());
+            sweep_one(store, report, now, settings, &mut swept)?;
+            if before == (swept.closed.len(), swept.reopened.len()) {
+                staying += 1;
             }
         }
     }
     Ok(swept)
+}
+
+/// Closes or reopens one assessed `report` if what it waits for has happened.
+fn sweep_one(
+    store: &dyn RegistryBackend,
+    report: &Report,
+    now: f64,
+    settings: &ReportSettings,
+    swept: &mut Swept,
+) -> io::Result<()> {
+    let Some(assessment) = &report.assessment else {
+        return Ok(());
+    };
+    match assessment.verdict.as_str() {
+        "mission" => {
+            if let Some((outcome, note)) = mission_ended(store, report)? {
+                swept.closed.extend(close(
+                    store,
+                    report,
+                    "mission",
+                    (outcome, note),
+                    now,
+                    settings,
+                )?);
+            }
+        }
+        "decision" => match decision_state(store, report, now)? {
+            Some(Signed::Closed(outcome, note)) => {
+                swept.closed.extend(close(
+                    store,
+                    report,
+                    "decision",
+                    (outcome, note),
+                    now,
+                    settings,
+                )?);
+            }
+            Some(Signed::Unsigned) => {
+                swept.reopened.extend(reopen_if_assessed(
+                    store,
+                    report,
+                    "request expired unsigned",
+                    now,
+                )?);
+            }
+            None => {}
+        },
+        _ => {
+            if let Some(why) = due(report, now) {
+                swept
+                    .reopened
+                    .extend(reopen_if_assessed(store, report, why, now)?);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Closes the Reports assessed `mission` that name the Mission `mission_id` once it has settled:
@@ -1371,26 +1391,30 @@ fn close(
         format!("{} {outcome}", report.id),
         at,
     )?;
-    let mut applied = false;
-    let closed = store.change_report(&report.id, &mut |report| {
-        let still = report.state == ReportState::Assessed
-            && report
-                .assessment
-                .as_ref()
-                .is_some_and(|assessment| assessment.verdict == verdict);
-        if still {
-            applied = true;
-            report.state = ReportState::Closed;
-            report.resolution = Some(resolution(BY, at, outcome, note.clone()));
-            report.updated = at.max(report.created);
-        }
-        Ok(())
-    })?;
-    if !applied {
+    let applied = std::cell::Cell::new(false);
+    // The tally and the closing are stored together, so a crash cannot drop one from the other.
+    let closed = store.change_report_rated(
+        &report.id,
+        &mut |report| {
+            let still = report.state == ReportState::Assessed
+                && report
+                    .assessment
+                    .as_ref()
+                    .is_some_and(|assessment| assessment.verdict == verdict);
+            if still {
+                applied.set(true);
+                report.state = ReportState::Closed;
+                report.resolution = Some(resolution(BY, at, outcome, note.clone()));
+                report.updated = at.max(report.created);
+            }
+            Ok(())
+        },
+        &mut |_, source| applied.get() && rate(source, outcome, settings, at),
+    )?;
+    if !applied.get() {
         return Ok(None);
     }
     timeline(store, &closed.scope, "closed", BY, at);
-    rate(store, &closed, outcome, settings, at)?;
     Ok(Some(closed))
 }
 
