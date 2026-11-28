@@ -7005,6 +7005,7 @@ pub ai6::directorates::registry::limits::RunLimits::recent_event_chars: ai6::bou
 pub ai6::directorates::registry::limits::RunLimits::recent_events: ai6::bounds::Limit
 pub ai6::directorates::registry::limits::RunLimits::record_bytes: ai6::bounds::Limit
 pub ai6::directorates::registry::limits::RunLimits::records: ai6::bounds::Limit
+pub ai6::directorates::registry::limits::RunLimits::refused_audit_window: ai6::bounds::Seconds
 pub ai6::directorates::registry::limits::RunLimits::start_entries: ai6::bounds::Limit
 pub ai6::directorates::registry::limits::RunLimits::verdict_note_bytes: ai6::bounds::Limit
 impl core::default::Default for ai6::directorates::registry::limits::RunLimits
@@ -14257,6 +14258,7 @@ pub ai6::RunLimits::recent_event_chars: ai6::bounds::Limit
 pub ai6::RunLimits::recent_events: ai6::bounds::Limit
 pub ai6::RunLimits::record_bytes: ai6::bounds::Limit
 pub ai6::RunLimits::records: ai6::bounds::Limit
+pub ai6::RunLimits::refused_audit_window: ai6::bounds::Seconds
 pub ai6::RunLimits::start_entries: ai6::bounds::Limit
 pub ai6::RunLimits::verdict_note_bytes: ai6::bounds::Limit
 impl core::default::Default for ai6::directorates::registry::limits::RunLimits
