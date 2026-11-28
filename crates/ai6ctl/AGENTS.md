@@ -370,8 +370,12 @@ signed by the token's person and audited with the step, never the Agent's reason
 - `ai6ctl class-authorizations list --operation <ID>` (`approval.class`) and
   `ai6ctl class-authorizations revoke <ID> --operation <ID>` print
   `CLASS\tKINDS\tTARGET\tAGENTS\tROLES\tCLEARANCE\tUSES\tEXPIRES_UNIX\tSTATE`; `USES` is
-  `uses/max` or `uses`, `STATE` `live`, `used up`, `expired` or `revoked`. Granting one is
-  API only (`POST .../class-authorizations`).
+  `uses/max` or `uses`, `STATE` `live`, `used up`, `expired` or `revoked`.
+  `ai6ctl class-authorizations grant <OPERATION> <CLASS>... --target <PATTERN> --expires-in
+  <SECONDS> [--agent <ID>]... [--role <ID>]... [--proposed-role <ID>]... [--clearance-min <LEVEL>]
+  [--max-uses <N>]` (`POST .../class-authorizations`) signs one as the caller, audits it as
+  `class_authorization.created` and prints the new row; the expiry is required, and the gateway
+  refuses one with neither an Agent nor a role, or beyond `green_ink_max_grant`.
 
 ### Held briefs
 

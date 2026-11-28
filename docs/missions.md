@@ -587,8 +587,13 @@ ai6ctl green-ink approve "$REQUEST_ID" --operation G --expires-in 1800 --note "m
 ai6ctl green-ink reject "$REQUEST_ID" --operation G --reason "not before the audit"
 ai6ctl green-ink revoke "$REQUEST_ID" --operation G --reason "wrong branch"
 ai6ctl class-authorizations list --operation G
+ai6ctl class-authorizations grant G push --target 'origin:refs/heads/ai6/*' --agent 007 --expires-in 86400 --max-uses 20
 ai6ctl class-authorizations revoke "$CLASS_ID" --operation G
 ```
+
+`grant` signs as the caller like `approve` does, always with an expiry (`--expires-in`, at most the
+gateway's `green_ink_max_grant`), and needs an `--agent` or a `--role` (`*` for any Agent); it is
+audited as `class_authorization.created`.
 
 Every change is audited with the step it concerns (`REQUEST_ID KIND TARGET`, or a class
 authorisation's `ID KINDS PATTERN`), never the Agent's reason:

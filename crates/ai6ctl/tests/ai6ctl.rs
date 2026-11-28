@@ -1362,6 +1362,84 @@ async fn green_ink_is_listed_signed_refused_and_revoked_and_class_authorisations
     let _ = shutdown.send(());
 }
 
+#[tokio::test]
+async fn a_class_authorisation_is_granted_from_ai6ctl_signed_and_audited() {
+    let (server, shutdown, token, directory) = start_gateway().await;
+    let registry = FileRegistry::open(directory.path());
+    let run = |args: &'static [&'static str]| ai6ctl(server.clone(), Some(token.clone()), args);
+
+    let granted = lines(
+        &run(&[
+            "class-authorizations",
+            "grant",
+            "operation-01",
+            "push",
+            "--target",
+            "origin:refs/heads/ai6/*",
+            "--expires-in",
+            "600",
+            "--agent",
+            "007",
+            "--max-uses",
+            "2",
+        ])
+        .await,
+    );
+    assert_eq!(granted.len(), 2, "{granted:?}");
+    assert!(
+        granted[1].contains("\tpush\torigin:refs/heads/ai6/*\t007\t-\tfield\t0/2\t")
+            && granted[1].ends_with("\tlive"),
+        "{granted:?}"
+    );
+
+    let stored = registry.class_authorizations("operation-01").unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].signer, "viewer-007");
+    assert!(granted[1].starts_with(&stored[0].id));
+    let audit = registry.audit_records().unwrap();
+    assert!(
+        audit
+            .iter()
+            .any(|record| record.action == "class_authorization.created"
+                && record.actor == "viewer-007"
+                && record.target == format!("{} push origin:refs/heads/ai6/*", stored[0].id)),
+        "{audit:?}"
+    );
+
+    // No expiry, or one the gateway refuses, grants nothing.
+    let no_expiry = run(&[
+        "class-authorizations",
+        "grant",
+        "operation-01",
+        "push",
+        "--target",
+        "*",
+    ])
+    .await;
+    assert_eq!(no_expiry.status.code(), Some(2));
+    let none_covered = run(&[
+        "class-authorizations",
+        "grant",
+        "operation-01",
+        "push",
+        "--target",
+        "*",
+        "--expires-in",
+        "60",
+    ])
+    .await;
+    assert_eq!(
+        none_covered.status.code(),
+        Some(1),
+        "no Agent or role named"
+    );
+    assert_eq!(
+        registry.class_authorizations("operation-01").unwrap().len(),
+        1
+    );
+    let _ = shutdown.send(());
+}
+
 /// A loopback stand-in that answers `GET /health` with `{}`, and the URL it is reached at.
 async fn health_stand_in() -> (String, oneshot::Sender<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

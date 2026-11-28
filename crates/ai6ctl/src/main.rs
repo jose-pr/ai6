@@ -308,7 +308,7 @@ enum Command {
         #[command(subcommand)]
         command: GreenInkCommand,
     },
-    /// List or revoke class authorisations, standing approvals of a kind of step (needs
+    /// List, grant or revoke class authorisations, standing approvals of a kind of step (needs
     /// approval.class on the Operation).
     ClassAuthorizations {
         #[command(subcommand)]
@@ -566,6 +566,37 @@ enum ClassCommand {
         /// AI6 Operation ID.
         #[arg(long)]
         operation: String,
+    },
+    /// Grant a class authorisation, signed by the caller and audited: Agents may take steps of
+    /// the given classes on matching targets without a request each time. It always expires, so
+    /// `--expires-in` is required; the Operation's grant limit bounds it.
+    Grant {
+        /// AI6 Operation ID.
+        operation: String,
+        /// The step classes it covers (for example `push`); one or more.
+        #[arg(required = true)]
+        classes: Vec<String>,
+        /// Which targets it covers, as a pattern (for example `origin:refs/heads/ai6/*`).
+        #[arg(long)]
+        target: String,
+        /// Seconds it lasts.
+        #[arg(long)]
+        expires_in: u64,
+        /// An Agent it covers; repeat for several.
+        #[arg(long = "agent")]
+        agents: Vec<String>,
+        /// A role it covers; repeat for several.
+        #[arg(long = "role")]
+        roles: Vec<String>,
+        /// For class `proposal`: a role a proposed Mission may ask for besides its parent's own.
+        #[arg(long = "proposed-role")]
+        proposed_roles: Vec<String>,
+        /// The lowest clearance that may use it (`field` when omitted).
+        #[arg(long)]
+        clearance_min: Option<String>,
+        /// How many times it may be used (unlimited when omitted).
+        #[arg(long)]
+        max_uses: Option<u32>,
     },
     /// Revoke a class authorisation.
     Revoke {
@@ -3385,6 +3416,41 @@ async fn class_authorizations(
                 &[&operation, "class-authorizations"],
             )?;
             send(request, PERMISSION, "class authorisation list").await?
+        }
+        ClassCommand::Grant {
+            operation,
+            classes,
+            target,
+            expires_in,
+            agents,
+            roles,
+            proposed_roles,
+            clearance_min,
+            max_uses,
+        } => {
+            let mut body = serde_json::json!({
+                "kinds": classes,
+                "target_pattern": target,
+                "agents": agents,
+                "roles": roles,
+                "proposed_roles": proposed_roles,
+                "expires_in_secs": expires_in,
+            });
+            if let Some(clearance) = clearance_min {
+                body["clearance_min"] = clearance.into();
+            }
+            if let Some(uses) = max_uses {
+                body["max_uses"] = uses.into();
+            }
+            let request = operation_request(
+                client,
+                server,
+                token,
+                Method::POST,
+                &[&operation, "class-authorizations"],
+            )?
+            .json(&body);
+            vec![send(request, PERMISSION, "class authorisation").await?]
         }
         ClassCommand::Revoke { id, operation } => {
             let request = operation_request(

@@ -97,6 +97,7 @@ ai6ctl held-briefs release source_jira--OPS-12 --operation G
 | `green-ink reject <REQUEST_ID> --operation <ID> [--reason <TEXT>]` | Refuses a waiting step; the Agent is told the reason |
 | `green-ink revoke <REQUEST_ID> --operation <ID> [--reason <TEXT>]` | Withdraws an approval before it expires |
 | `class-authorizations list\|revoke [<ID>] --operation <ID>` | Standing approvals of a kind of step (`approval.class`) |
+| `class-authorizations grant <OPERATION> <CLASS>... --target <PATTERN> --expires-in <SECONDS>` | Grant one (`--agent`, `--role`, `--clearance-min`, `--max-uses`) |
 | `mission issues <MISSION> --operation <ID>` | The issues a Mission is linked to and what it posted, without their text (`mission.read`) |
 | `issues link\|unlink\|accept\|comment\|update <TRACKER:ITEM> --mission <ID> --operation <ID>` | Link, unlink or accept an issue (`issue.link`), comment (`issue.comment`), change labels, state or assignees (`issue.update`) |
 | `issues create <TRACKER> --operation <ID> --title <TEXT>` | Create an issue, optionally `--parent` and `--mission` (`issue.create`) |
