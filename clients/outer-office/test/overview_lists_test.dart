@@ -244,6 +244,35 @@ void main() {
         expect(find.byType(OoMapBackground), findsOneWidget);
         expect(find.text('Command overview'), findsOneWidget);
       });
+
+      testWidgets('the map is the page background and keeps its shape', (
+        tester,
+      ) async {
+        // The art's band, which the panels float over; it is the page's width and does not
+        // stretch or shrink with what the panels hold.
+        Future<Rect> band(MissionBoard board) async {
+          await _open(tester, board, size);
+          final map = find.descendant(
+            of: find.byType(OoMapBackground),
+            matching: find.byType(ShaderMask),
+          );
+          expect(map, findsOneWidget);
+          return tester.getRect(map);
+        }
+
+        final few = await band(_board(operations: 2, stations: 2));
+        final many = await band(_board(operations: 40, stations: 30, held: 12));
+        expect(many, few);
+        expect(few.left, 0);
+        expect(few.top, 0);
+        expect(few.width, size.width);
+        expect(few.height, lessThan(size.height));
+        // The heading is drawn over the map, not beside it.
+        expect(
+          tester.getRect(find.text('Command overview')).top,
+          lessThan(few.bottom),
+        );
+      });
     });
   }
 }
