@@ -1577,7 +1577,7 @@ impl FileRegistry {
         {
             return Err(invalid_data("filed brief exceeds the size limit"));
         }
-        let brief = if state == "held" {
+        let mut brief = if state == "held" {
             serde_json::from_slice::<super::vetting::HeldBrief>(&bytes)
                 .map_err(|error| invalid_data(error.to_string()))?
                 .brief
@@ -1586,6 +1586,9 @@ impl FileRegistry {
                 .map_err(|error| invalid_data(error.to_string()))?
         };
         brief.validate()?;
+        if matches!(state, "done" | "failed") {
+            self.attach_spent_provenance(state, &mut brief);
+        }
         let outcome = match fs::read(self.root.join(state).join(format!("{key}.outcome.json"))) {
             Ok(bytes) => serde_json::from_slice(&bytes).ok(),
             Err(_) => None,

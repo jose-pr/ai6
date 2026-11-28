@@ -1103,6 +1103,8 @@ where
         vetting: Default::default(),
         models: Default::default(),
         usage_reads: Default::default(),
+        failed_routes: Default::default(),
+        capacity_seen: Default::default(),
         charges: Default::default(),
         #[cfg(feature = "publisher")]
         publisher,
@@ -1800,6 +1802,10 @@ struct DaemonState {
     models: Arc<models::ModelBoard>,
     /// The readings of pool accounts' usage this Station keeps, and the one it is making of each.
     usage_reads: Arc<usage_reads::UsageReads>,
+    /// Routes whose start failed for a queued Mission.
+    failed_routes: Arc<routes::Failed>,
+    /// The capacity this Station's settings last gave, kept for a round whose read fails.
+    capacity_seen: Arc<Mutex<Option<usize>>>,
     /// The charges this Station runs.
     charges: Arc<charges::ChargeDesk>,
     /// The people attached to this Station's live Runs.
@@ -1812,15 +1818,25 @@ impl DaemonState {
         self.station.limits().scheduler.lease.0
     }
 
+    /// How many Missions this Station runs at once: its Registry settings, else the default. A
+    /// read that fails keeps what the last one gave, so one lost connection refuses nothing.
     fn mission_capacity(&self) -> usize {
-        match self.intake.station_settings(&self.station_id) {
-            Ok(Some(settings)) => settings.max_concurrent_missions(),
-            Ok(None) => self.max_concurrent_missions,
+        let read = match self.intake.station_settings(&self.station_id) {
+            Ok(Some(settings)) => Ok(settings.max_concurrent_missions()),
+            Ok(None) => Ok(self.max_concurrent_missions),
+            Err(error) => Err(error),
+        };
+        let mut seen = self
+            .capacity_seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match read {
+            Ok(capacity) => *seen = Some(capacity),
             Err(error) => {
-                eprintln!("ai6: Station settings unavailable; refusing new Missions: {error}");
-                0
+                eprintln!("ai6: Station settings unavailable; keeping the last capacity: {error}")
             }
         }
+        seen.unwrap_or(self.max_concurrent_missions)
     }
 
     /// When this Station and its Theaters take no new Missions: its Registry settings, else
@@ -3563,10 +3579,22 @@ fn has_assignment_capacity(state: &DaemonState, operation_id: &str, agent_id: &s
     let Ok(leases) = state.intake.leases() else {
         return false;
     };
+    // A Mission waiting for a person (a review, a hold) has no harness running: it takes no place.
+    let waiting = waiting_everywhere(state);
     let active_mission_ids = active_missions
         .iter()
         .map(|mission| mission.mission_id.as_str())
         .collect::<BTreeSet<_>>();
+    let leases: Vec<Lease> = leases
+        .into_iter()
+        .filter(|lease| {
+            !lease
+                .meta()
+                .get("mission_id")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|mission_id| waiting.contains(mission_id))
+        })
+        .collect();
     let station_leases = leases
         .iter()
         .filter(|lease| {
@@ -3741,6 +3769,28 @@ fn station_load(state: &DaemonState, leases: &[Lease], record: &StationRecord) -
                 .is_none_or(|mission_id| !waiting.contains(mission_id))
         })
         .count()
+}
+
+/// The Missions waiting for a person with no harness running, on this Station and on every other
+/// Station's last check-in.
+fn waiting_everywhere(state: &DaemonState) -> BTreeSet<String> {
+    let mut waiting = waiting_missions(state).unwrap_or_default();
+    for record in state.intake.stations(Duration::MAX).unwrap_or_default() {
+        if record.station() == state.station_id {
+            continue;
+        }
+        waiting.extend(
+            record
+                .info()
+                .get("waiting_missions")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_owned),
+        );
+    }
+    waiting
 }
 
 /// This Station's Missions that wait for a person with no harness running: verifying, held, or
@@ -4572,6 +4622,7 @@ fn forget_start_failures(state: &DaemonState, gone: impl Fn(&str) -> bool) {
     if let Ok(mut reasons) = START_REASONS.lock() {
         reasons.retain(|(daemon, mission), _| *daemon != daemon_key(state) || !gone(mission));
     }
+    state.failed_routes.retain(|mission| !gone(mission));
 }
 
 /// Why a queued Mission's brief no longer calls for it on this Station, from the Registry:
@@ -5420,7 +5471,13 @@ async fn start_mission(
             clearance: (!hosted_by_runner).then_some(clearance),
             review,
         };
-        match routes::choose(&state, mission.operation_id.as_deref(), &agent, &place) {
+        match routes::choose_for_start(
+            &state,
+            mission.operation_id.as_deref(),
+            &agent,
+            &place,
+            &mission_id,
+        ) {
             Ok(on) => {
                 if mission.waiting.is_some() {
                     agents::note_waiting(&state, &mission, None);
@@ -5440,6 +5497,9 @@ async fn start_mission(
         None => agent,
     };
     let _reservation = reserve_mission_start(&state, &mission, &agent)?;
+    let mut trying = on_route
+        .as_ref()
+        .map(|on| routes::Trying::new(&state, &mission_id, on));
     let handler_provider = agent
         .handler
         .clone()
@@ -6392,6 +6452,9 @@ async fn start_mission(
         telemetry.publish_lifecycle("working");
     }
     spawn_event_pump(state.clone(), mission_id, run);
+    if let Some(trying) = &mut trying {
+        trying.started();
+    }
     Ok((
         StatusCode::ACCEPTED,
         Json(StartedMission {
@@ -8387,6 +8450,9 @@ fn apply_event_state(
 /// Queues the status a Mission's new state owes its linked issues (the outbox is sent by the
 /// Headquarters Station).
 fn queue_issue_status(state: &DaemonState, mission_id: &str, mission_state: MissionState) {
+    if matches!(mission_state, MissionState::Done | MissionState::Failed) {
+        report_rerun_source_mission(state, mission_id, mission_state);
+    }
     let (reason, branch) = state
         .missions
         .lock()
@@ -8411,6 +8477,32 @@ fn queue_issue_status(state: &DaemonState, mission_id: &str, mission_state: Miss
         branch.as_deref(),
         state.clock.now() as f64,
     );
+}
+
+/// Tells a source's issue how a retried Mission ended: its brief is already filed, so nothing
+/// else queues a report for the second ending.
+fn report_rerun_source_mission(state: &DaemonState, mission_id: &str, ended: MissionState) {
+    let Some(mission) = state
+        .missions
+        .lock()
+        .ok()
+        .and_then(|missions| missions.get(mission_id).cloned())
+    else {
+        return;
+    };
+    if let Err(error) = crate::station::sources::report_rerun(
+        state.intake.as_ref(),
+        &state.roster,
+        &state.station.limits().sources,
+        mission_id,
+        terminal_outcome(state, mission_id, &mission),
+        ended == MissionState::Done,
+        state.clock.now() as f64,
+    ) {
+        eprintln!(
+            "ai6: the retried Mission {mission_id:?} was not reported to its source: {error}"
+        );
+    }
 }
 
 /// The Missions whose Run this process took up again from a runner, by daemon and Mission.
@@ -9877,6 +9969,8 @@ queue = 1
             vetting: Default::default(),
             models: Default::default(),
             usage_reads: Default::default(),
+            failed_routes: Default::default(),
+            capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
         };
@@ -10046,6 +10140,8 @@ queue = 1
             vetting: Default::default(),
             models: Default::default(),
             usage_reads: Default::default(),
+            failed_routes: Default::default(),
+            capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
         };
@@ -11245,6 +11341,8 @@ queue = 1
             vetting: Default::default(),
             models: Default::default(),
             usage_reads: Default::default(),
+            failed_routes: Default::default(),
+            capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
         }
@@ -11280,6 +11378,40 @@ queue = 1
             assert_eq!(error.0, StatusCode::CONFLICT, "{name} capacity");
             drop(reservation);
         }
+    }
+
+    /// A Mission blocked at the review gate has no harness running, so its lease holds no
+    /// Operation or Agent place: its reviewers can start when `max_concurrent` is 1.
+    #[test]
+    fn a_blocked_author_with_no_run_leaves_its_operation_and_agent_place_free() {
+        let root = tempfile::tempdir().unwrap();
+        let state = capacity_test_state(root.path(), 1, 1);
+        let key = queue_brief(&state, "mission-1", Some("007"));
+        let meta = BTreeMap::from([
+            ("mission_id".to_owned(), serde_json::json!("mission-1")),
+            ("operation".to_owned(), serde_json::json!("G")),
+            ("agent".to_owned(), serde_json::json!("007")),
+        ]);
+        state
+            .intake
+            .claim_with_lease(Some(&key), "test", state.mission_lease(), meta)
+            .unwrap()
+            .expect("the brief is claimed");
+        assert!(
+            !has_assignment_capacity(&state, "G", "007"),
+            "a queued Mission's lease holds the place"
+        );
+        {
+            let mut missions = state.missions.lock().unwrap();
+            missions
+                .transition("mission-1", MissionState::Working)
+                .unwrap();
+            missions.block_for("mission-1", "review-output").unwrap();
+        }
+        assert!(
+            has_assignment_capacity(&state, "G", "007"),
+            "a blocked author with its Run closed waits for its reviewers, not for a place"
+        );
     }
 
     #[test]
@@ -11324,6 +11456,33 @@ queue = 1
         let first_reservation = reserve_mission_start(&state, &first, &agent).unwrap();
         let second_reservation = reserve_mission_start(&state, &second, &agent).unwrap();
         drop((first_reservation, second_reservation));
+    }
+
+    #[test]
+    fn a_settings_read_that_fails_keeps_the_last_capacity() {
+        let root = tempfile::tempdir().unwrap();
+        let state = capacity_test_state(root.path(), 4, 4);
+        let settings =
+            crate::directorates::registry::store::StationSettings::try_new("test", 2).unwrap();
+        state
+            .intake
+            .set_station_settings("test", &settings)
+            .unwrap();
+        assert_eq!(state.mission_capacity(), 2);
+        // The record becomes unreadable, as a lost connection leaves a database one.
+        let record = fs::read_dir(root.path().join("registry").join("station-settings"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        fs::write(record, "{").unwrap();
+        assert!(state.intake.station_settings("test").is_err());
+        assert_eq!(
+            state.mission_capacity(),
+            2,
+            "one failed read does not refuse every Mission"
+        );
     }
 
     async fn start_first_mission(state: &DaemonState) {
@@ -11959,6 +12118,8 @@ queue = 1
             vetting: Default::default(),
             models: Default::default(),
             usage_reads: Default::default(),
+            failed_routes: Default::default(),
+            capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
         };
@@ -12092,6 +12253,8 @@ queue = 1
             vetting: Default::default(),
             models: Default::default(),
             usage_reads: Default::default(),
+            failed_routes: Default::default(),
+            capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
         };
@@ -12328,6 +12491,8 @@ queue = 1
             vetting: Default::default(),
             models: Default::default(),
             usage_reads: Default::default(),
+            failed_routes: Default::default(),
+            capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
         };
@@ -12472,6 +12637,8 @@ queue = 1
             vetting: Default::default(),
             models: Default::default(),
             usage_reads: Default::default(),
+            failed_routes: Default::default(),
+            capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
         };
@@ -12532,6 +12699,8 @@ queue = 1
             vetting: Default::default(),
             models: Default::default(),
             usage_reads: Default::default(),
+            failed_routes: Default::default(),
+            capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
         }
@@ -12821,6 +12990,8 @@ theater = \"other-box\"
             vetting: Default::default(),
             models: Default::default(),
             usage_reads: Default::default(),
+            failed_routes: Default::default(),
+            capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
         };
@@ -12942,6 +13113,8 @@ theater = \"other-box\"
             vetting: Default::default(),
             models: Default::default(),
             usage_reads: Default::default(),
+            failed_routes: Default::default(),
+            capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
         };
@@ -13171,6 +13344,8 @@ theater = \"other-box\"
             vetting: Default::default(),
             models: Default::default(),
             usage_reads: Default::default(),
+            failed_routes: Default::default(),
+            capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
         };
@@ -13279,6 +13454,8 @@ theater = \"other-box\"
             vetting: Default::default(),
             models: Default::default(),
             usage_reads: Default::default(),
+            failed_routes: Default::default(),
+            capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
         };
@@ -13471,6 +13648,8 @@ theater = \"other-box\"
             vetting: Default::default(),
             models: Default::default(),
             usage_reads: Default::default(),
+            failed_routes: Default::default(),
+            capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
         };
@@ -13997,6 +14176,8 @@ theater = \"other-box\"
             vetting: Default::default(),
             models: Default::default(),
             usage_reads: Default::default(),
+            failed_routes: Default::default(),
+            capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
         };

@@ -1223,6 +1223,41 @@ pub(crate) fn report_finished(
     queued
 }
 
+/// Queues the report of a source Mission that ended again after its brief was filed: a retry
+/// runs past the filed brief, so nothing else would tell the issue how it ended this time.
+/// A Mission whose brief is not a filed source brief has nothing to report here.
+///
+/// # Errors
+///
+/// Why the report could not be queued.
+pub(crate) fn report_rerun(
+    registry: &dyn RegistryBackend,
+    roster: &Roster,
+    limits: &SourceLimits,
+    mission_id: &str,
+    outcome: serde_json::Value,
+    ok: bool,
+    now: f64,
+) -> Result<(), String> {
+    let Some(filed) = registry
+        .filed_brief(mission_id)
+        .map_err(|error| error.to_string())?
+    else {
+        return Ok(());
+    };
+    if !matches!(filed.state.as_str(), "done" | "failed")
+        || !filed.brief.source.starts_with(crate::SOURCE_BRIEF_PREFIX)
+    {
+        return Ok(());
+    }
+    let finished = FinishedSourceBrief {
+        brief: filed.brief,
+        outcome,
+        ok,
+    };
+    queue_one(registry, roster, limits, &finished, now)
+}
+
 fn queue_one(
     registry: &dyn RegistryBackend,
     roster: &Roster,
@@ -2016,7 +2051,7 @@ mod tests {
 
     use super::*;
     use crate::directorates::registry::mission_issues::{
-        OutboxEntry, OutboxKind, OutboxState, ReplyState,
+        OutboxEntry, OutboxKind, OutboxSettle, OutboxState, ReplyState,
     };
     use crate::directorates::registry::sources::{SourceBatch, SourceItem};
     use crate::directorates::registry::store::FileRegistry;
@@ -3463,6 +3498,57 @@ Branch: `agent/br-1`"
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_source_mission_retried_to_its_end_again_reports_to_the_issue_a_second_time() {
+        let plugins = plugins();
+        let (_dir, roster) = roster_with("overt", "{ fake = { ids = [\"rr-1\"] } }");
+        let state = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(state.path());
+        let desk = SourceDesk::new("station-a", SourceLimits::default());
+        desk.run(&plugins, &roster, &registry);
+        let mission = uid(&registry, "G-fake-rr-1");
+        finish_all(
+            &registry,
+            true,
+            serde_json::json!({ "state": "done", "mission_id": "G-fake-rr-1" }),
+        );
+        *desk.next_report.lock().unwrap() = Instant::now();
+        report_finished(&registry, &roster, &SourceLimits::default(), 5.0);
+        let reports = |registry: &FileRegistry| {
+            registry
+                .outbox_entries(None)
+                .unwrap()
+                .into_iter()
+                .filter(|entry| entry.kind == OutboxKind::Report)
+                .count()
+        };
+        assert_eq!(reports(&registry), 1);
+        // The first report reached the issue, so the second is a comment of its own.
+        let first = registry.outbox_entries(None).unwrap().remove(0);
+        registry
+            .begin_outbox_send(&first.id, 1, 6.0)
+            .unwrap()
+            .unwrap();
+        registry
+            .settle_outbox(
+                &first.id,
+                1,
+                OutboxSettle::Posted(serde_json::from_value(serde_json::json!({})).unwrap()),
+            )
+            .unwrap();
+        report_rerun(
+            &registry,
+            &roster,
+            &SourceLimits::default(),
+            &mission,
+            serde_json::json!({ "state": "done", "mission_id": "G-fake-rr-1" }),
+            true,
+            9.0,
+        )
+        .unwrap();
+        assert_eq!(reports(&registry), 2, "the retry's ending is reported too");
     }
 
     #[test]

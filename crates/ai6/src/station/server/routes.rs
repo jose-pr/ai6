@@ -8,6 +8,7 @@
 //! that hands over nothing, so a limit on it is seen by every Station.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use sha2::{Digest, Sha256};
 
@@ -314,6 +315,113 @@ pub(super) fn choose(
 ) -> Result<OnRoute, String> {
     let found = survey(state, operation, agent, place);
     pick(state, agent, &found).ok_or_else(|| none_open(agent, &found))
+}
+
+/// The routes whose start failed for a queued Mission, so its next try takes another. A failure
+/// is not a quota: nothing expires, and once every route that has room has failed the memory is
+/// dropped and the routes are tried again.
+#[derive(Debug, Default)]
+pub(super) struct Failed(Mutex<BTreeMap<String, Vec<RouteRef>>>);
+
+impl Failed {
+    fn of(&self, mission: &str) -> Vec<RouteRef> {
+        self.0
+            .lock()
+            .ok()
+            .and_then(|failed| failed.get(mission).cloned())
+            .unwrap_or_default()
+    }
+
+    fn note(&self, mission: &str, route: RouteRef) {
+        if let Ok(mut failed) = self.0.lock() {
+            let routes = failed.entry(mission.to_owned()).or_default();
+            if !routes.contains(&route) {
+                routes.push(route);
+            }
+        }
+    }
+
+    /// Keeps only the Missions `keep` names.
+    pub(super) fn retain(&self, keep: impl Fn(&str) -> bool) {
+        if let Ok(mut failed) = self.0.lock() {
+            failed.retain(|mission, _| keep(mission));
+        }
+    }
+
+    fn forget(&self, mission: &str) {
+        if let Ok(mut failed) = self.0.lock() {
+            failed.remove(mission);
+        }
+    }
+}
+
+/// A route a Mission's start is trying: dropped before [`Trying::started`], it is remembered as
+/// failed for that Mission.
+pub(super) struct Trying {
+    failed: Arc<Failed>,
+    mission: String,
+    route: RouteRef,
+    armed: bool,
+}
+
+impl Trying {
+    /// Starts trying `on` for `mission`.
+    pub(super) fn new(state: &DaemonState, mission: &str, on: &OnRoute) -> Self {
+        Self {
+            failed: state.failed_routes.clone(),
+            mission: mission.to_owned(),
+            route: on.route.reference(),
+            armed: true,
+        }
+    }
+
+    /// The start worked: nothing is remembered against any route of the Mission.
+    pub(super) fn started(&mut self) {
+        self.armed = false;
+        self.failed.forget(&self.mission);
+    }
+}
+
+impl Drop for Trying {
+    fn drop(&mut self) {
+        if self.armed {
+            self.failed.note(&self.mission, self.route.clone());
+        }
+    }
+}
+
+/// [`choose`] for a Mission's start: routes whose start failed earlier are passed over while
+/// another has room; when none does, they are tried again.
+///
+/// # Errors
+///
+/// Why no route has room, naming each and why.
+pub(super) fn choose_for_start(
+    state: &DaemonState,
+    operation: Option<&str>,
+    agent: &Agent,
+    place: &Place<'_>,
+    mission: &str,
+) -> Result<OnRoute, String> {
+    let failed = state.failed_routes.of(mission);
+    if !failed.is_empty() {
+        let refuses = |route: &AgentRoute| {
+            failed
+                .contains(&route.reference())
+                .then(|| "its start failed earlier".to_owned())
+                .or_else(|| (place.refuses)(route))
+        };
+        let avoiding = Place {
+            refuses: &refuses,
+            clearance: place.clearance,
+            review: place.review,
+        };
+        if let Ok(on) = choose(state, operation, agent, &avoiding) {
+            return Ok(on);
+        }
+        state.failed_routes.forget(mission);
+    }
+    choose(state, operation, agent, place)
 }
 
 /// The route a conversation of the routed `agent` runs on at `place`: `earlier`, the route it last

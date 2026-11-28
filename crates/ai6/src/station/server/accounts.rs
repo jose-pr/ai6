@@ -2347,6 +2347,42 @@ priority = 1
     }
 
     #[test]
+    fn a_route_whose_start_failed_is_passed_over_until_every_route_has_failed() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, _now) = routed_state(root.path(), "", TRAINING_ROUTES, ROUTE_POOLS);
+        let agent = state.roster.agent(Some("G"), "007").unwrap();
+        let place = routes::Place {
+            refuses: &|_| None,
+            clearance: None,
+            review: false,
+        };
+        let pick = || {
+            routes::choose_for_start(&state, Some("G"), &agent, &place, "m-1")
+                .unwrap()
+                .route
+                .model
+        };
+        assert_eq!(pick(), Some("free".to_owned()));
+        // A start that fails on the first route is remembered; the next try takes the other.
+        drop(routes::Trying::new(
+            &state,
+            "m-1",
+            &routes::choose(&state, Some("G"), &agent, &place).unwrap(),
+        ));
+        assert_eq!(pick(), Some("paid".to_owned()));
+        // With the other failed too, the routes are tried again from the best.
+        drop(routes::Trying::new(
+            &state,
+            "m-1",
+            &routes::choose_for_start(&state, Some("G"), &agent, &place, "m-1").unwrap(),
+        ));
+        assert_eq!(pick(), Some("free".to_owned()));
+        // Another Mission is not held back by it.
+        let other = routes::choose_for_start(&state, Some("G"), &agent, &place, "m-2").unwrap();
+        assert_eq!(other.route.model, Some("free".to_owned()));
+    }
+
+    #[test]
     fn a_route_that_trains_on_its_input_is_refused_for_a_private_operation_and_a_private_overlay() {
         let root = tempfile::tempdir().unwrap();
         let free = Some("free".to_owned());

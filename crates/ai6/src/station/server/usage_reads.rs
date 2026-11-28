@@ -868,6 +868,8 @@ mod tests {
             station_id: "other".to_owned(),
             missions: Arc::new(Mutex::new(Default::default())),
             usage_reads: Default::default(),
+            failed_routes: Default::default(),
+            capacity_seen: Default::default(),
             ..state.clone()
         };
         let others = counting(&other, room_for_model_a());
