@@ -17,7 +17,8 @@ use crate::directorates::registry::quarantine::{
     Quarantine, QuarantineStore, add_incident, quarantine_report, validate_quarantine,
 };
 use crate::directorates::registry::sleepers::{
-    Fire, Sleeper, SleeperAuthorization, SleeperMark, SleeperStore, fire_round,
+    Fire, Sleeper, SleeperAuthorization, SleeperEvent, SleeperMark, SleeperStore, fire_event_round,
+    fire_round,
 };
 use crate::directorates::registry::store::{
     AccessTokenStore, AgentRoleStore, AuditRecord, AuditStore, CableStore, cable_error,
@@ -1020,6 +1021,17 @@ impl SleeperStore for SqlRegistry {
         received_by: &str,
     ) -> io::Result<Fire> {
         fire_round(self, (operation, name, sleeper), window, received_by)
+    }
+
+    fn fire_sleeper_event(
+        &self,
+        operation: &str,
+        name: &str,
+        sleeper: &Sleeper,
+        event: &SleeperEvent,
+        received_by: &str,
+    ) -> io::Result<Fire> {
+        fire_event_round(self, (operation, name, sleeper), event, received_by)
     }
 }
 

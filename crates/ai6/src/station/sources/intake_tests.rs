@@ -47,6 +47,7 @@ fn item(id: &str, body: &str) -> SourceItem {
         updated: "2026-01-01T00:00:00Z".to_owned(),
         code: None,
         code_tag: None,
+        event: None,
     }
 }
 
@@ -115,6 +116,7 @@ fn a_new_item_is_a_report_the_charge_is_told_of_and_no_brief_exists() {
         mode: SourceIntake::Charge,
         notify: Some(&notify),
         role: None,
+        events: &[],
     };
     let source = Items::of(vec![item("o/r#1", "It fails.")]);
 
@@ -152,6 +154,7 @@ fn a_changed_item_reaches_the_charge_again_and_an_unchanged_one_does_not() {
         mode: SourceIntake::Charge,
         notify: Some(&notify),
         role: None,
+        events: &[],
     };
     let source = Items::of(vec![item("o/r#1", "It fails.")]);
     poll(&registry, &source, &intake);
@@ -224,6 +227,7 @@ fn an_assessed_item_queues_with_the_assessments_role_else_the_operations_intake_
         mode: SourceIntake::Charge,
         notify: None,
         role: Some("analyst"),
+        events: &[],
     };
     let source = Items::of(vec![item("o/r#1", "Named."), item("o/r#2", "Not named.")]);
     poll(&registry, &source, &intake);
@@ -259,6 +263,7 @@ fn an_assessed_item_queues_with_the_assessments_role_else_the_operations_intake_
         mode: SourceIntake::Charge,
         notify: None,
         role: Some("someone-else"),
+        events: &[],
     };
     poll(&registry, &source, &other);
     assert_eq!(queued_role(&registry, "o/r#1").as_deref(), Some("reviewer"));
@@ -336,6 +341,7 @@ fn a_mission_decision_is_queued_by_the_desk_and_tied_to_its_report() {
         mode: SourceIntake::Charge,
         notify: Some(&notify),
         role: None,
+        events: &[],
     };
     let source = Items::of(vec![item("o/r#1", "It fails.")]);
     poll(&registry, &source, &intake);
@@ -431,6 +437,7 @@ fn a_deferred_item_is_told_to_the_charge_again_when_it_is_due() {
         mode: SourceIntake::Charge,
         notify: Some(&notify),
         role: None,
+        events: &[],
     };
     let source = Items::of(vec![item("o/r#1", "After the release.")]);
     poll(&registry, &source, &intake);

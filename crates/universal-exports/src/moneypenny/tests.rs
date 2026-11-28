@@ -6651,6 +6651,7 @@ fn linked_issue(served: &Served) {
             status_comment: None,
             phase: None,
             snapshot: None,
+            branch: None,
         })
         .unwrap();
 }

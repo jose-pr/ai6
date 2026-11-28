@@ -468,6 +468,7 @@ fn item_report(registry: &dyn RegistryBackend, id: &str) -> String {
         updated: "2026-01-01T00:00:00Z".to_owned(),
         code: None,
         code_tag: None,
+        event: None,
     };
     ai6::directorates::registry::source_items::offer(registry, "G", "github", &item, 100.0)
         .unwrap()

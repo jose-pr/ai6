@@ -1318,6 +1318,7 @@ impl Jira {
             updated: fields.get("updated")?.as_str()?.to_owned(),
             code: Some(key.to_owned()),
             code_tag: None,
+            event: None,
         })
     }
 }

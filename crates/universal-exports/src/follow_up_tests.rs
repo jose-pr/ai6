@@ -56,6 +56,7 @@ fn polled_ticket(served: &Served) {
         updated: "2026-11-05T00:00:00Z".to_owned(),
         code: Some("31".to_owned()),
         code_tag: Some("gh".to_owned()),
+        event: None,
     };
     served
         .registry

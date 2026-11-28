@@ -1913,7 +1913,9 @@ fn sleeper_command(bootstrap: &BootstrapArg, command: SleeperCommand) -> Result<
                     };
                     output.push_str(&format!(
                         "{} {name}  [{}]  {}  {state}\n",
-                        operation.id, sleeper.schedule, sleeper.title
+                        operation.id,
+                        sleeper.when(),
+                        sleeper.title
                     ));
                 }
             }
@@ -1935,7 +1937,8 @@ fn sleeper_command(bootstrap: &BootstrapArg, command: SleeperCommand) -> Result<
                 .map_err(|e| e.to_string())?;
             Ok(format!(
                 "Authorized sleeper {name} of Operation {operation}: [{}] {}\n",
-                sleeper.schedule, sleeper.title
+                sleeper.when(),
+                sleeper.title
             ))
         }
         SleeperCommand::Revoke { operation, name } => {

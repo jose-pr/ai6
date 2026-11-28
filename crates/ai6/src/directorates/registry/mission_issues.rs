@@ -76,6 +76,10 @@ pub struct IssueLink {
     /// What the issue said when it was last read.
     #[serde(default)]
     pub snapshot: Option<IssueSnapshot>,
+    /// The Mission's Git branch, once its safe house has one, so the Headquarters Station can
+    /// look for the pull request that has it as its head.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
 }
 
 /// What a linked issue said when it was last read. All of it is untrusted text.
@@ -512,6 +516,15 @@ pub trait MissionIssueStore {
         url: Option<&str>,
         snapshot: &IssueSnapshot,
     ) -> io::Result<()>;
+
+    /// Records the Mission's Git branch on each of its links, as the Station holding the
+    /// Mission knows it, and `None` once the Mission ends; the Headquarters Station looks for
+    /// the pull request of each branch it finds.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the Registry cannot be written.
+    fn set_issue_branch(&self, mission_id: &str, branch: Option<&str>) -> io::Result<()>;
 
     /// Queues a write. An entry that names an item needs an active link on the Mission in
     /// the entry's Operation and tracker; one that names none (a `create`) does not. When
@@ -1033,6 +1046,7 @@ pub(super) fn link_issue_in(
             held.linked_by = link.linked_by.clone();
             held.linked_at = link.linked_at;
             held.snapshot = link.snapshot.clone().or_else(|| held.snapshot.take());
+            held.branch = link.branch.clone().or_else(|| held.branch.take());
             held.clone()
         }
         None => {
@@ -1134,6 +1148,26 @@ pub(super) fn set_snapshot_in(
         held.url = Some(url.to_owned());
     }
     tables.put_links(mission, &links)
+}
+
+pub(super) fn set_branch_in(
+    tables: &mut dyn IssueTables,
+    mission: &str,
+    branch: Option<&str>,
+) -> io::Result<()> {
+    let mut links = tables.links(mission)?;
+    let mut changed = false;
+    for held in links
+        .iter_mut()
+        .filter(|held| held.branch.as_deref() != branch)
+    {
+        held.branch = branch.map(str::to_owned);
+        changed = true;
+    }
+    if changed {
+        tables.put_links(mission, &links)?;
+    }
+    Ok(())
 }
 
 pub(super) fn queue_in(
@@ -1630,6 +1664,11 @@ impl MissionIssueStore for FileRegistry {
         )
     }
 
+    fn set_issue_branch(&self, mission_id: &str, branch: Option<&str>) -> io::Result<()> {
+        let _lock = self.lock()?;
+        set_branch_in(&mut FileTables(self), mission_id, branch)
+    }
+
     fn mark_proposal_told(&self, id: &str) -> io::Result<bool> {
         let _lock = self.lock()?;
         mark_told_in(&mut FileTables(self), id)
@@ -1776,6 +1815,7 @@ mod tests {
             status_comment: None,
             phase: None,
             snapshot: None,
+            branch: None,
         }
     }
 

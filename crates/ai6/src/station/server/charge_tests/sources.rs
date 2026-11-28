@@ -39,6 +39,7 @@ fn item(id: &str, body: &str) -> SourceItem {
         updated: "2026-01-01T00:00:00Z".to_owned(),
         code: None,
         code_tag: None,
+        event: None,
     }
 }
 
@@ -59,6 +60,7 @@ fn poll(state: &DaemonState, tag: &str, source: &Items) -> PollSummary {
             mode: SourceIntake::Charge,
             notify: notify.as_deref(),
             role: None,
+            events: &[],
         },
     )
     .unwrap()

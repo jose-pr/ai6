@@ -556,6 +556,7 @@ fn replies_mark_permitted_authors_and_the_tokens_own_comments() {
                 200,
                 r#"{"number": 12, "title": "T", "user": {"login": "reporter"}, "updated_at": "t"}"#,
             ),
+            canned(200, "[]"),
         ]
     });
     let batch = provider(&fake.base, "")
@@ -601,15 +602,7 @@ fn listed_reply_authors_may_answer_and_no_items_read_nothing() {
     let comment = r#"[{"id": 7, "issue_url": "https://api.github.com/repos/o/r/issues/12",
         "user": {"login": "Reviewer"}, "author_association": "CONTRIBUTOR", "body": "ok",
         "created_at": "t", "updated_at": "2026-10-06T00:00:00Z"}]"#;
-    let fake = serve(|_| {
-        vec![
-            canned(200, comment),
-            canned(
-                200,
-                r#"{"number": 12, "title": "T", "user": {"login": "reporter"}, "updated_at": "t"}"#,
-            ),
-        ]
-    });
+    let fake = serve(|_| vec![canned(200, comment), canned(200, "[]")]);
     let github = provider(&fake.base, "reply_authors = [\"reviewer\"]");
     let batch = github
         .replies(ReplyPoll {
@@ -627,6 +620,125 @@ fn listed_reply_authors_may_answer_and_no_items_read_nothing() {
         .unwrap();
     assert!(none.replies.is_empty());
     assert_eq!(none.cursor.as_deref(), Some("c"));
+}
+
+/// A review comment as `GET /repos/{repo}/pulls/comments` lists it.
+fn review_comment(id: u64, pull: u64, login: &str, association: &str, at: &str) -> String {
+    format!(
+        r#"{{"id": {id}, "pull_request_url": "https://api.github.com/repos/o/r/pulls/{pull}",
+        "user": {{"login": "{login}"}}, "author_association": "{association}",
+        "path": "src/lib.rs", "line": 7, "body": "Rename this {id}.",
+        "created_at": "{at}", "updated_at": "{at}"}}"#
+    )
+}
+
+#[test]
+fn review_comments_of_a_wanted_pull_request_are_replies_with_their_place() {
+    let reviews = format!(
+        "[{}, {}, {}]",
+        review_comment(31, 12, "maint", "MEMBER", "2026-10-05T11:00:00Z"),
+        review_comment(32, 12, "stranger", "NONE", "2026-10-05T11:01:00Z"),
+        review_comment(33, 99, "maint", "OWNER", "2026-10-05T11:02:00Z"),
+    );
+    let fake = serve(|_| {
+        vec![
+            canned(200, "[]"),
+            canned(200, &reviews),
+            canned(
+                200,
+                r#"{"number": 12, "title": "T", "user": {"login": "reporter"}, "updated_at": "t"}"#,
+            ),
+        ]
+    });
+    let batch = provider(&fake.base, "")
+        .replies(ReplyPoll {
+            items: vec!["o/r#12".to_owned()],
+            since: Some("2026-10-05T09:00:00Z".to_owned()),
+        })
+        .unwrap();
+    let summary: Vec<(&str, bool, bool)> = batch
+        .replies
+        .iter()
+        .map(|reply| (reply.id.as_str(), reply.permitted, reply.own))
+        .collect();
+    assert_eq!(
+        summary,
+        [("review:31", true, false), ("review:32", false, false)],
+        "another pull request's comment is skipped, and the ID cannot collide with a conversation's"
+    );
+    assert_eq!(batch.replies[0].item, "o/r#12");
+    assert_eq!(batch.replies[0].body, "On src/lib.rs:7:\nRename this 31.");
+    assert_eq!(batch.cursor.as_deref(), Some("2026-10-05T11:02:00Z"));
+    let requests = fake.requests.lock().unwrap();
+    assert!(
+        requests[1].target.starts_with("/repos/o/r/pulls/comments?"),
+        "{}",
+        requests[1].target
+    );
+}
+
+#[test]
+fn the_tokens_own_review_comments_are_skipped_unless_that_is_weakened() {
+    let reviews = format!(
+        "[{}]",
+        review_comment(41, 12, "bot", "MEMBER", "2026-10-05T11:00:00Z")
+    );
+    let answers = |_: &str| {
+        vec![
+            canned(200, "[]"),
+            canned(200, &reviews),
+            canned(200, r#"{"login": "Bot"}"#),
+        ]
+    };
+    let poll = ReplyPoll {
+        items: vec!["o/r#12".to_owned()],
+        since: None,
+    };
+    let fake = serve(answers);
+    let batch = provider(&fake.base, "").replies(poll.clone()).unwrap();
+    assert!(batch.replies[0].own, "written by the token's own login");
+    assert_eq!(fake.requests.lock().unwrap()[2].target, "/user");
+
+    let fake = serve(|_| vec![canned(200, "[]"), canned(200, &reviews)]);
+    let github = provider(&fake.base, "ignore_own_review_comments = false");
+    assert!(!github.replies(poll.clone()).unwrap().replies[0].own);
+    assert_eq!(
+        fake.requests.lock().unwrap().len(),
+        2,
+        "the login is not asked for when nothing is skipped by it"
+    );
+
+    let fake = serve(|_| vec![canned(200, "[]")]);
+    let github = provider(&fake.base, "review_comments = false");
+    assert!(github.replies(poll).unwrap().replies.is_empty());
+    assert_eq!(fake.requests.lock().unwrap().len(), 1, "no review listing");
+}
+
+#[test]
+fn the_pull_request_of_a_branch_is_found_by_its_head() {
+    let fake = serve(|_| {
+        vec![
+            canned(200, r#"[{"number": 14, "title": "T", "state": "open"}]"#),
+            canned(200, "[]"),
+        ]
+    });
+    let github = provider(&fake.base, "");
+    assert_eq!(
+        github
+            .pull_for_branch("G/rv-1".to_owned())
+            .unwrap()
+            .as_deref(),
+        Some("o/r#14")
+    );
+    assert_eq!(github.pull_for_branch("G/none".to_owned()).unwrap(), None);
+    let requests = fake.requests.lock().unwrap();
+    assert!(requests[0].target.starts_with("/repos/o/r/pulls?"));
+    assert!(
+        requests[0].target.contains("head=o%3AG%2Frv-1"),
+        "{}",
+        requests[0].target
+    );
+    assert!(requests[0].target.contains("state=open"));
 }
 
 #[test]

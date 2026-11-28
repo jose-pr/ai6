@@ -9,8 +9,8 @@ use crate::directorates::registry::mission_issues::{
     IssueLink, IssueProposal, IssueQuestion, IssueReply, IssueSnapshot, IssueTables, LinkState,
     MissionIssueStore, OutboxEntry, OutboxSettle, OutboxState, QuestionState, ReplyState, adopt_in,
     ask_in, begin_in, decide_proposal_in, due_in, link_issue_in, mark_reply_in, mark_told_in,
-    propose_in, queue_in, record_created_in, resolve_held_in, set_snapshot_in, set_status_in,
-    settle_in, settle_question_in, store_reply_in, unlink_in,
+    propose_in, queue_in, record_created_in, resolve_held_in, set_branch_in, set_snapshot_in,
+    set_status_in, settle_in, settle_question_in, store_reply_in, unlink_in,
 };
 
 /// The two tables, inside one transaction at `revision`.
@@ -272,6 +272,12 @@ impl MissionIssueStore for SqlRegistry {
                 snapshot,
                 &self.current_limits().issues,
             )
+        })
+    }
+
+    fn set_issue_branch(&self, mission_id: &str, branch: Option<&str>) -> io::Result<()> {
+        self.write(|tx, revision| {
+            set_branch_in(&mut SqlTables { tx, revision }, mission_id, branch)
         })
     }
 

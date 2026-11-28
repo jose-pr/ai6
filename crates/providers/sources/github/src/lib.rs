@@ -38,6 +38,9 @@ const API_VERSION: &str = "2026-03-10";
 const JSON_ACCEPT: &str = "application/vnd.github+json";
 const RAW_ACCEPT: &str = "application/vnd.github.raw+json";
 
+// What starts the ID of a review comment, whose numbers are not the conversation comments'.
+use ai6::REVIEW_REPLY_PREFIX as REVIEW_ID_PREFIX;
+
 /// What marks a comment the provider posted, whoever the token turns out to be.
 const MARKER_PREFIX: &str = "<!-- ai6:";
 
@@ -100,6 +103,16 @@ pub struct Settings {
     #[schema(title = "Associations that may answer")]
     #[map(default = ["OWNER", "MEMBER", "COLLABORATOR"].map(str::to_owned).to_vec())]
     reply_associations: Vec<String>,
+    /// Read the line comments of pull requests' reviews as replies, and find a pull request by
+    /// its head branch. Off, only the conversation's comments are read.
+    #[schema(title = "Read review comments")]
+    #[map(default = true)]
+    review_comments: bool,
+    /// Skip review comments written by the token's own login, taking them for the Agent's own.
+    /// Off, the token's review comments count when its login may answer.
+    #[schema(title = "Skip the token's own review comments")]
+    #[map(default = true)]
+    ignore_own_review_comments: bool,
     /// How long, in seconds, the repository's labels and settings are remembered.
     #[schema(title = "Remember the repository for", format = "seconds")]
     #[map(default = 600)]
@@ -126,6 +139,8 @@ pub struct Github {
     agent: ureq::Agent,
     /// The repository-level capabilities and when they were read.
     capabilities: Mutex<Option<(Instant, TrackerCapabilities)>>,
+    /// The token's own login, once asked for: `Some(None)` when GitHub gave none.
+    login: Mutex<Option<Option<String>>>,
 }
 
 impl Github {
@@ -186,6 +201,7 @@ impl Github {
             api,
             agent,
             capabilities: Mutex::new(None),
+            login: Mutex::new(None),
         })
     }
 
@@ -447,6 +463,20 @@ impl Github {
         Ok(capabilities)
     }
 
+    /// The login the token belongs to, read once; `None` when GitHub does not say.
+    fn token_login(&self) -> Option<String> {
+        let mut known = self.login.lock().ok()?;
+        known
+            .get_or_insert_with(|| {
+                self.get_json(&self.endpoint("/user"), &[])
+                    .ok()?
+                    .get("login")?
+                    .as_str()
+                    .map(str::to_owned)
+            })
+            .clone()
+    }
+
     /// The issue behind `number`, for the author rule of repliers.
     fn author_of(&self, number: u64) -> Option<String> {
         self.get_json(&self.issue_url(number), &[])
@@ -638,83 +668,141 @@ impl Tracker for Github {
                 cursor: request.since,
             });
         }
-        let mut query = vec![
-            ("sort", "updated".to_owned()),
-            ("direction", "asc".to_owned()),
-            ("per_page", self.settings.page_size.to_string()),
-        ];
-        if let Some(since) = &request.since {
-            query.push(("since", since.clone()));
-        }
-        let mut url = self.endpoint(&format!("/repos/{}/issues/comments", self.settings.repo));
-        let mut first = true;
         let mut replies = Vec::new();
         let mut cursor = request.since.clone();
         let mut issue_authors: BTreeMap<u64, Option<String>> = BTreeMap::new();
-        for _ in 0..self.settings.max_pages {
-            let mut response = self.get(&url, if first { &query } else { &[] })?;
-            first = false;
-            let next = next_link(response.headers().get("link").and_then(|v| v.to_str().ok()))
-                .filter(|next| same_origin(next, &self.api));
-            let page: Vec<serde_json::Value> = response
-                .body_mut()
-                .read_json()
-                .map_err(|e| failure(&format!("unreadable response: {e}")))?;
-            for comment in &page {
-                let text = |key: &str| comment.get(key).and_then(serde_json::Value::as_str);
-                if let Some(updated) = text("updated_at")
-                    && cursor.as_deref().is_none_or(|current| updated > current)
-                {
-                    cursor = Some(updated.to_owned());
-                }
-                let Some(number) = text("issue_url").and_then(trailing_number) else {
-                    continue;
-                };
-                if !wanted.contains(&number) {
-                    continue;
-                }
-                let login = comment
-                    .pointer("/user/login")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let association = text("author_association").unwrap_or_default();
-                let permitted = self
-                    .settings
-                    .reply_associations
-                    .iter()
-                    .any(|allowed| allowed.eq_ignore_ascii_case(association))
-                    || self
+        // Comments on the conversation, then the line comments of pull requests' reviews.
+        let feeds = [(false, "issues/comments"), (true, "pulls/comments")];
+        for (review, path) in feeds {
+            if review && !self.settings.review_comments {
+                continue;
+            }
+            let mut query = vec![
+                ("sort", "updated".to_owned()),
+                ("direction", "asc".to_owned()),
+                ("per_page", self.settings.page_size.to_string()),
+            ];
+            if let Some(since) = &request.since {
+                query.push(("since", since.clone()));
+            }
+            let mut url = self.endpoint(&format!("/repos/{}/{path}", self.settings.repo));
+            let mut first = true;
+            for _ in 0..self.settings.max_pages {
+                let mut response = self.get(&url, if first { &query } else { &[] })?;
+                first = false;
+                let next = next_link(response.headers().get("link").and_then(|v| v.to_str().ok()))
+                    .filter(|next| same_origin(next, &self.api));
+                let page: Vec<serde_json::Value> = response
+                    .body_mut()
+                    .read_json()
+                    .map_err(|e| failure(&format!("unreadable response: {e}")))?;
+                for comment in &page {
+                    let text = |key: &str| comment.get(key).and_then(serde_json::Value::as_str);
+                    if let Some(updated) = text("updated_at")
+                        && cursor.as_deref().is_none_or(|current| updated > current)
+                    {
+                        cursor = Some(updated.to_owned());
+                    }
+                    let parent = if review {
+                        "pull_request_url"
+                    } else {
+                        "issue_url"
+                    };
+                    let Some(number) = text(parent).and_then(trailing_number) else {
+                        continue;
+                    };
+                    if !wanted.contains(&number) {
+                        continue;
+                    }
+                    let login = comment
+                        .pointer("/user/login")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default();
+                    let association = text("author_association").unwrap_or_default();
+                    let permitted = self
                         .settings
-                        .reply_authors
+                        .reply_associations
                         .iter()
-                        .any(|allowed| allowed.eq_ignore_ascii_case(login))
-                    || issue_authors
-                        .entry(number)
-                        .or_insert_with(|| self.author_of(number))
-                        .as_deref()
-                        .is_some_and(|author| author.eq_ignore_ascii_case(login));
-                replies.push(Reply {
-                    id: comment
+                        .any(|allowed| allowed.eq_ignore_ascii_case(association))
+                        || self
+                            .settings
+                            .reply_authors
+                            .iter()
+                            .any(|allowed| allowed.eq_ignore_ascii_case(login))
+                        || issue_authors
+                            .entry(number)
+                            .or_insert_with(|| self.author_of(number))
+                            .as_deref()
+                            .is_some_and(|author| author.eq_ignore_ascii_case(login));
+                    let id = comment
                         .get("id")
                         .and_then(serde_json::Value::as_u64)
                         .map(|id| id.to_string())
-                        .unwrap_or_default(),
-                    item: format!("{}#{number}", self.settings.repo),
-                    author_id: login.to_owned(),
-                    author: login.to_owned(),
-                    permitted,
-                    // By the marker alone: the token may be a person's, whose replies count.
-                    own: text("body").is_some_and(|body| body.contains(MARKER_PREFIX)),
-                    body: text("body").unwrap_or_default().to_owned(),
-                    created: text("created_at").unwrap_or_default().to_owned(),
-                });
-            }
-            match next {
-                Some(next) => url = next,
-                None => break,
+                        .unwrap_or_default();
+                    // By the marker alone: the token may be a person's, whose replies count. A
+                    // review comment has no marker, so the token's own are skipped by default.
+                    let marked = text("body").is_some_and(|body| body.contains(MARKER_PREFIX));
+                    let own = marked
+                        || (review
+                            && self.settings.ignore_own_review_comments
+                            && self
+                                .token_login()
+                                .is_some_and(|me| me.eq_ignore_ascii_case(login)));
+                    let mut body = text("body").unwrap_or_default().to_owned();
+                    if review && let Some(file) = text("path") {
+                        let line = comment
+                            .get("line")
+                            .or_else(|| comment.get("original_line"))
+                            .and_then(serde_json::Value::as_u64);
+                        let place = match line {
+                            Some(line) => format!("{file}:{line}"),
+                            None => file.to_owned(),
+                        };
+                        body = format!("On {place}:\n{body}");
+                    }
+                    replies.push(Reply {
+                        id: if review {
+                            format!("{REVIEW_ID_PREFIX}{id}")
+                        } else {
+                            id
+                        },
+                        item: format!("{}#{number}", self.settings.repo),
+                        author_id: login.to_owned(),
+                        author: login.to_owned(),
+                        permitted,
+                        own,
+                        body,
+                        created: text("created_at").unwrap_or_default().to_owned(),
+                    });
+                }
+                match next {
+                    Some(next) => url = next,
+                    None => break,
+                }
             }
         }
+        replies.sort_by(|a, b| a.created.cmp(&b.created));
         Ok(ReplyBatch { replies, cursor })
+    }
+
+    fn pull_for_branch(&self, branch: String) -> Result<Option<String>, ProviderError> {
+        if !self.settings.review_comments || branch.trim().is_empty() {
+            return Ok(None);
+        }
+        let owner = self.settings.repo.split('/').next().unwrap_or_default();
+        let found = self.get_json(
+            &self.endpoint(&format!("/repos/{}/pulls", self.settings.repo)),
+            &[
+                ("head", format!("{owner}:{branch}")),
+                ("state", "open".to_owned()),
+                ("per_page", "1".to_owned()),
+            ],
+        )?;
+        Ok(found
+            .as_array()
+            .and_then(|pulls| pulls.first())
+            .and_then(|pull| pull.get("number")?.as_u64())
+            .map(|number| format!("{}#{number}", self.settings.repo)))
     }
 
     fn post(&self, post: TrackerPost) -> Result<PostedComment, ProviderError> {
@@ -1014,6 +1102,7 @@ fn item_of(repo: &str, issue: &serde_json::Value) -> Option<SourceItem> {
         updated: text("updated_at")?.to_owned(),
         code: Some(number.to_string()),
         code_tag: Some("gh".to_owned()),
+        event: None,
     })
 }
 

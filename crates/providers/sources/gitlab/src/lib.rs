@@ -1113,6 +1113,7 @@ fn item_of(project: &str, issue: &serde_json::Value) -> Option<SourceItem> {
         updated: text("updated_at")?.to_owned(),
         code: Some(iid.to_string()),
         code_tag: Some("gl".to_owned()),
+        event: None,
     })
 }
 

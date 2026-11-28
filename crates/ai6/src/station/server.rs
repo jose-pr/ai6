@@ -8490,6 +8490,17 @@ fn queue_issue_status(state: &DaemonState, mission_id: &str, mission_state: Miss
             Some((mission.blocked_reason.clone(), branch))
         })
         .unwrap_or_default();
+    // A Mission that ended has no review left to hear, so its pull request is no longer sought.
+    let live = !matches!(
+        mission_state,
+        MissionState::Done | MissionState::Failed | MissionState::Blown | MissionState::Abandoned
+    );
+    if let Err(error) = state
+        .intake
+        .set_issue_branch(mission_id, branch.as_deref().filter(|_| live))
+    {
+        eprintln!("ai6: the branch of Mission {mission_id:?} was not recorded: {error}");
+    }
     let Some(phase) = crate::station::issues::phase_of(mission_state, reason.as_deref()) else {
         return;
     };
@@ -14411,6 +14422,7 @@ theater = \"other-box\"
             updated: "2026-10-26T00:00:00Z".to_owned(),
             code: None,
             code_tag: None,
+            event: None,
         };
         let mut brief = crate::source_brief("G", "github", &item, &Default::default());
         brief.provenance = Some(
@@ -14546,6 +14558,7 @@ theater = \"other-box\"
             updated: "2026-10-26T00:00:00Z".to_owned(),
             code: None,
             code_tag: None,
+            event: None,
         };
         let mut brief = crate::source_brief("G", "github", &item, &Default::default());
         brief.provenance = Some(

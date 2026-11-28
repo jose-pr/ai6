@@ -293,6 +293,7 @@ mod tests {
             stations: Vec::new(),
             standing: false,
             resume: false,
+            on: None,
         }
     }
 

@@ -1466,6 +1466,7 @@ mod tests {
                 updated: "2026-10-26T00:00:00Z".to_owned(),
                 code: None,
                 code_tag: None,
+                event: None,
             },
             &Default::default(),
         )
@@ -1791,6 +1792,7 @@ mod tests {
             stations: Vec::new(),
             standing: false,
             resume: false,
+            on: None,
         };
         let window = |name: &str, at: i64| {
             let mut brief = sleeper_brief("G", name, &nightly, at);

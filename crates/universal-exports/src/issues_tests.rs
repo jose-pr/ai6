@@ -67,6 +67,7 @@ fn link(served: &Served, item: &str, state: LinkState) {
             status_comment: None,
             phase: None,
             snapshot: None,
+            branch: None,
         })
         .unwrap();
 }

@@ -201,6 +201,7 @@ fn a_product_read_returns_the_product_and_marks_the_run() {
             status_comment: None,
             phase: None,
             snapshot: None,
+            branch: None,
         })
         .unwrap();
     let mut report = OutboxEntry::new("B", "B-1", "gh", "o/r#1", OutboxKind::Report, "m", 1.0);

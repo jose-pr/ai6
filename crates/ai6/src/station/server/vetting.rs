@@ -1679,6 +1679,7 @@ mod tests {
             updated: "2026-10-26T00:00:00Z".to_owned(),
             code: None,
             code_tag: None,
+            event: None,
         }
     }
 
@@ -1851,6 +1852,7 @@ mod tests {
             stations: Vec::new(),
             standing: false,
             resume: false,
+            on: None,
         };
         let mut placed = Vec::new();
         for window in [1_792_897_200, 1_792_983_600] {

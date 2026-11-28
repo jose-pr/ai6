@@ -1740,7 +1740,16 @@
               "schedule": {
                 "type": "string",
                 "title": "Schedule",
-                "description": "When it runs, as five cron fields in UTC: minute, hour, day of month, month, day of week."
+                "description": "When it runs, as five cron fields in UTC: minute, hour, day of month, month, day of week. Empty for an order that runs on an event (`on`).",
+                "default": ""
+              },
+              "on": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "title": "Event",
+                "description": "The event that runs it instead of a schedule: `source:PROVIDER:EVENT`, where PROVIDER is a provider ID or the name of a source of the Operation and EVENT is what the provider calls the event (`source:github:check_failed`). A Source item that reports the event fires the Sleeper instead of becoming a Report of its own. Editing it withdraws the authorization, as editing the schedule does."
               },
               "title": {
                 "type": "string",
@@ -1804,7 +1813,6 @@
             },
             "additionalProperties": false,
             "required": [
-              "schedule",
               "title"
             ]
           },
@@ -1946,6 +1954,9 @@
             "fields": {
               "schedule": {
                 "placeholder": "0 6 * * 1"
+              },
+              "on": {
+                "placeholder": "source:github:check_failed"
               },
               "prompt": {
                 "widget": "textarea"

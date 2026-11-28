@@ -97,6 +97,7 @@ impl Source for Three {
                     updated: String::new(),
                     code: None,
                     code_tag: None,
+                    event: None,
                 })
                 .collect(),
             cursor: Some("advanced".to_owned()),

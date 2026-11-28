@@ -23,7 +23,9 @@ use crate::directorates::registry::mission_issues::{
     IssueLink, IssueSnapshot, LinkRelation, LinkState,
 };
 use crate::directorates::registry::reports::{Report, ReportFiler, ReportLink};
-use crate::directorates::registry::sleepers::{Fire, Sleeper, SleeperMark, window_label};
+use crate::directorates::registry::sleepers::{
+    Fire, Sleeper, SleeperEvent, SleeperMark, window_label,
+};
 use crate::directorates::registry::source_items::{self, Offered};
 use crate::directorates::registry::sources::{
     FinishedSourceBrief, Ingest, IntakeRoles, Source, SourcePoll, reportable,
@@ -254,6 +256,8 @@ pub(crate) struct PollSummary {
     pub skipped: usize,
     /// Settled items queued again as their Mission's next run.
     pub reopened: usize,
+    /// Items that reported an event a Sleeper waits for.
+    pub fired: usize,
 }
 
 /// A tracker instance as configured for one Operation.
@@ -464,6 +468,134 @@ pub(crate) struct Intake<'a> {
     pub notify: Option<&'a Notifier<'a>>,
     /// The Operation's `intake_role`: the role of an item nothing else names a role for.
     pub role: Option<&'a str>,
+    /// The Operation's Sleepers that wait for an event a Source reports.
+    pub events: &'a [EventOrder<'a>],
+}
+
+/// A Sleeper that waits for an event a Source item reports.
+pub(crate) struct EventOrder<'a> {
+    /// The Sleeper's name.
+    pub name: &'a str,
+    /// Its definition.
+    pub sleeper: &'a Sleeper,
+    /// The event it waits for, in the provider's words.
+    pub event: String,
+    /// The Operation's sources whose items it hears: those its `on` names by instance name or
+    /// provider ID.
+    pub sources: Vec<String>,
+}
+
+/// The Sleepers of `operation` that wait for an event, with the sources among `setups` each
+/// hears.
+pub(crate) fn event_orders<'a>(
+    operation: &'a crate::directorates::m::roster::Operation,
+    setups: &[&SourceSetup],
+) -> Vec<EventOrder<'a>> {
+    operation
+        .sleepers
+        .iter()
+        .filter_map(|(name, sleeper)| {
+            let trigger = sleeper.trigger()?;
+            let sources = setups
+                .iter()
+                .filter(|setup| setup.name == trigger.source || setup.provider == trigger.source)
+                .map(|setup| setup.name.clone())
+                .collect();
+            Some(EventOrder {
+                name,
+                sleeper,
+                event: trigger.event,
+                sources,
+            })
+        })
+        .collect()
+}
+
+/// Offers an item that reports `event` to the Sleepers waiting for it, and says whether any
+/// does: the item is then theirs and nothing else is made of it.
+///
+/// An order without an approval of its current definition, or stopped by an operator, does not
+/// fire; the event is put on the timeline as skipped, as a scheduled window that passes would
+/// be, and is not kept for later.
+fn fire_event_sleepers(
+    registry: &dyn RegistryBackend,
+    station: &str,
+    (operation, instance): (&str, &str),
+    item: &crate::directorates::registry::sources::SourceItem,
+    orders: &[EventOrder<'_>],
+) -> bool {
+    let Some(event) = &item.event else {
+        return false;
+    };
+    let mut heard = false;
+    let now = unix_seconds() as f64;
+    for order in orders
+        .iter()
+        .filter(|order| order.event == *event && order.sources.iter().any(|s| s == instance))
+    {
+        heard = true;
+        let fired = SleeperEvent {
+            instance: instance.to_owned(),
+            event: event.clone(),
+            item: item.id.clone(),
+            revision: item.updated.clone(),
+        };
+        let tell = |action: &str, why: Option<&str>| {
+            let mut entry = TimelineEvent::new("sleeper", action, operation, now)
+                .detail("sleeper", order.name)
+                .detail("window", fired.label())
+                .detail("event", format!("{instance}:{event}"))
+                .detail("item", item.id.clone());
+            if let Some(why) = why {
+                entry = entry.detail("why", why);
+            }
+            if let Err(error) = registry.record_event(&entry) {
+                eprintln!(
+                    "ai6: sleeper {} of Operation {operation}: timeline event not written: {error}",
+                    order.name
+                );
+            }
+        };
+        let approval = match registry.sleeper_authorization(operation, order.name) {
+            Ok(approval) => approval,
+            Err(error) => {
+                eprintln!(
+                    "ai6: sleeper {} of Operation {operation}: {error}",
+                    order.name
+                );
+                continue;
+            }
+        };
+        let why = match &approval {
+            Some(approval) if approval.disabled => Some(DISABLED),
+            Some(approval) if approval.fingerprint == order.sleeper.fingerprint() => None,
+            _ => Some(NOT_AUTHORIZED),
+        };
+        if let Some(why) = why {
+            eprintln!(
+                "ai6: sleeper {} of Operation {operation} did not fire on {event} of {:?}: {why}",
+                order.name, item.id
+            );
+            tell("skipped", Some(why));
+            continue;
+        }
+        match registry.fire_sleeper_event(operation, order.name, order.sleeper, &fired, station) {
+            Ok(Fire::Queued) => {
+                eprintln!(
+                    "ai6: sleeper {} of Operation {operation} queued a brief on {event} of {:?}",
+                    order.name, item.id
+                );
+                tell("fired", None);
+            }
+            Ok(Fire::AlreadyFired) => {}
+            Ok(Fire::InFlight) => tell("skipped", Some(IN_FLIGHT)),
+            Err(error) => eprintln!(
+                "ai6: sleeper {} of Operation {operation}: {error}",
+                order.name
+            ),
+        }
+    }
+    heard
 }
 
 impl Intake<'_> {
@@ -474,6 +606,7 @@ impl Intake<'_> {
             mode: SourceIntake::Direct,
             notify: None,
             role: None,
+            events: &[],
         }
     }
 
@@ -484,6 +617,7 @@ impl Intake<'_> {
             mode: SourceIntake::Charge,
             notify: None,
             role: None,
+            events: &[],
         }
     }
 }
@@ -580,6 +714,10 @@ pub(crate) fn poll_source(
             item.code_tag = Some(provider.to_owned());
         }
         let item = &item;
+        if fire_event_sleepers(registry, station, ids, item, intake.events) {
+            summary.fired += 1;
+            continue;
+        }
         if intake.mode == SourceIntake::Direct {
             let roles = IntakeRoles::new(None, intake.role);
             queue_item(registry, station, ids, item, reopening, roles, &mut summary);
@@ -1351,6 +1489,7 @@ pub(crate) fn source_link(
         status_comment: None,
         phase: None,
         snapshot: None,
+        branch: None,
     }
 }
 
@@ -1881,12 +2020,14 @@ impl SourceDesk {
                 .map(|setup| setup.provider.clone())
                 .collect();
             let notify = self.notify_for(roster, operation);
+            let polled: Vec<&SourceSetup> = setups.iter().flatten().collect();
+            let orders = event_orders(operation, &polled);
             let intake = Intake {
                 mode: operation.intake,
                 notify: notify.as_deref(),
                 role: operation.intake_role.as_deref(),
+                events: &orders,
             };
-            let polled: Vec<&SourceSetup> = setups.iter().flatten().collect();
             if intake.mode == SourceIntake::Charge && !polled.is_empty() {
                 settle_items(registry, &self.station, &operation.id, &polled, &intake);
             }
@@ -1939,16 +2080,18 @@ impl SourceDesk {
                             + summary.queued
                             + summary.updated
                             + summary.reopened
+                            + summary.fired
                             > 0 =>
                     {
                         eprintln!(
-                            "ai6: source {} for Operation {}: {} reported, {} queued, {} updated,                              {} reopened",
+                            "ai6: source {} for Operation {}: {} reported, {} queued, {} updated,                              {} reopened, {} fired a Sleeper",
                             setup.name,
                             operation.id,
                             summary.reported,
                             summary.queued,
                             summary.updated,
-                            summary.reopened
+                            summary.reopened,
+                            summary.fired
                         );
                     }
                     Ok(_) => {}
@@ -2081,6 +2224,8 @@ mod tests {
     static POSTED: Mutex<Vec<(String, String, Option<String>)>> = Mutex::new(Vec::new());
     /// Comments the fake tracker lists as written by AI6's own identity, for the failover check.
     static OWN_REPLIES: Mutex<Vec<crate::Reply>> = Mutex::new(Vec::new());
+    /// The pull request the fake tracker finds for a branch, as (branch, item).
+    static PULLS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
     static COMMENT_IDS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
     /// Every update the fake tracker was asked to make.
     static UPDATED: Mutex<Vec<TrackerUpdate>> = Mutex::new(Vec::new());
@@ -2137,6 +2282,7 @@ mod tests {
                         updated: format!("2026-01-0{next}T00:00:00Z"),
                         code: None,
                         code_tag: None,
+                        event: None,
                     })
                     .collect(),
                 cursor: Some(next.to_string()),
@@ -2159,6 +2305,15 @@ mod tests {
 
         fn issue(&self, _item: String) -> Result<crate::TrackerIssue, ProviderError> {
             Err(ProviderError::new(Status::GUATIAO_ERR_UNSUPPORTED, "fake"))
+        }
+
+        fn pull_for_branch(&self, branch: String) -> Result<Option<String>, ProviderError> {
+            Ok(PULLS
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|(head, _)| *head == branch)
+                .map(|(_, item)| item.clone()))
         }
 
         fn replies(&self, request: crate::ReplyPoll) -> Result<crate::ReplyBatch, ProviderError> {
@@ -2327,6 +2482,7 @@ bogus = true
                         updated: "2026-01-01T00:00:00Z".to_owned(),
                         code: Some(self.0.to_owned()),
                         code_tag: self.1.map(str::to_owned),
+                        event: None,
                     }],
                     cursor: None,
                 })
@@ -2386,6 +2542,7 @@ bogus = true
                         updated: "2026-01-01T00:00:00Z".to_owned(),
                         code: None,
                         code_tag: None,
+                        event: None,
                     }],
                     cursor: Some("2026-01-01T00:00:00Z".to_owned()),
                 })
@@ -3138,6 +3295,7 @@ title = \"Update dependencies\"
             updated: "t".to_owned(),
             code: None,
             code_tag: None,
+            event: None,
         };
         FinishedSourceBrief {
             brief: crate::source_brief("G", "github", &item, &Default::default()),
@@ -3169,6 +3327,7 @@ title = \"Update dependencies\"
                     updated: "u".to_owned(),
                     code: None,
                     code_tag: None,
+                    event: None,
                 },
                 &Default::default(),
             ),
@@ -3803,6 +3962,93 @@ Branch: `agent/br-1`"
     }
 
     #[test]
+    fn review_comments_of_a_missions_pull_request_are_stored_and_others_are_ignored() {
+        let plugins = plugins();
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("operations.toml"),
+            "[operation.G]\nintake = \"direct\"\nclearance = \"field\"\ncover = \"covert\"\n\
+             cover_identity = { name = \"Station Bot\", email = \"bot@example.invalid\" }\n\
+             sources = { fake = { ids = [\"rv-1\"] } }\n",
+        )
+        .unwrap();
+        let roster = Roster::load(dir.path()).unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(state.path());
+        registry.elect("station-a", crate::DEFAULT_LEASE).unwrap();
+        SourceDesk::new("station-a", SourceLimits::default()).run(&plugins, &roster, &registry);
+        let mission = uid(&registry, "G-fake-rv-1");
+        let review = |id: &str, item: &str, author: &str| crate::Reply {
+            id: format!("{}{id}", crate::REVIEW_REPLY_PREFIX),
+            item: item.to_owned(),
+            author_id: author.to_owned(),
+            author: author.to_owned(),
+            permitted: true,
+            own: false,
+            body: format!("text of {id}"),
+            created: "2099-10-05T10:00:00Z".to_owned(),
+        };
+        PULLS
+            .lock()
+            .unwrap()
+            .push(("G/rv-1".to_owned(), "rv-pr-9".to_owned()));
+        OWN_REPLIES.lock().unwrap().extend([
+            review("a1", "rv-pr-9", "reviewer"),
+            review("a2", "rv-pr-9", "Station Bot"),
+            review("a3", "rv-pr-77", "reviewer"),
+        ]);
+        let build =
+            |provider: &str, settings: &toml::Table| build_tracker(&plugins, provider, settings);
+
+        // Until the Mission has a branch there is no pull request to look for.
+        assert_eq!(
+            poll_replies(&registry, &roster, &build, "station-a", 5.0),
+            0
+        );
+        assert_eq!(registry.issue_links(&mission).unwrap().len(), 1);
+
+        registry.set_issue_branch(&mission, Some("G/rv-1")).unwrap();
+        assert_eq!(
+            poll_replies(&registry, &roster, &build, "station-a", 6.0),
+            1
+        );
+        let links = registry.issue_links(&mission).unwrap();
+        let pull = links.iter().find(|link| link.item == "rv-pr-9").unwrap();
+        assert_eq!(
+            (pull.relation, pull.linked_by.as_str(), pull.state),
+            (LinkRelation::Related, "m", LinkState::Active)
+        );
+        let stored = registry.issue_replies(&mission).unwrap();
+        let ids: Vec<&str> = stored.iter().map(|reply| reply.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["review:a1"],
+            "the Agent's own name and an unrelated pull request are not heard"
+        );
+        assert_eq!(stored[0].state, ReplyState::Pending);
+
+        // The pull request is looked for once, and a Mission that ended has none sought.
+        assert_eq!(
+            poll_replies(&registry, &roster, &build, "station-a", 7.0),
+            0
+        );
+        assert_eq!(registry.issue_links(&mission).unwrap().len(), 2);
+        registry.set_issue_branch(&mission, None).unwrap();
+        assert!(
+            registry
+                .issue_links(&mission)
+                .unwrap()
+                .iter()
+                .all(|link| link.branch.is_none())
+        );
+        PULLS.lock().unwrap().retain(|(head, _)| head != "G/rv-1");
+        OWN_REPLIES
+            .lock()
+            .unwrap()
+            .retain(|reply| !reply.item.starts_with("rv-"));
+    }
+
+    #[test]
     fn replies_from_permitted_authors_are_stored_once_others_ignored_and_own_skipped() {
         let plugins = plugins();
         let (_dir, roster) = roster_with("covert", "{ fake = { ids = [\"rp-1\"] } }");
@@ -3938,6 +4184,7 @@ mod reopen_tests {
                 updated: format!("2026-11-05T00:00:{:02}Z", *self.polls.lock().unwrap()),
                 code: Some("7".to_owned()),
                 code_tag: Some("gh".to_owned()),
+                event: None,
             }
         }
     }
@@ -4223,3 +4470,6 @@ mod reopen_tests {
 
 #[cfg(test)]
 mod intake_tests;
+
+#[cfg(test)]
+mod event_tests;

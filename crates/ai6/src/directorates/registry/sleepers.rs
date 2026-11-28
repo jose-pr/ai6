@@ -1,10 +1,11 @@
-//! Sleepers: standing orders that queue a brief on a schedule.
+//! Sleepers: standing orders that queue a brief on a schedule or when a Source reports an event.
 //!
 //! An Operation lists them under `sleepers.<name>` in `operations.toml`. A sleeper fires
 //! only after an operator authorizes its exact definition, and it fires once per scheduled
 //! window: the brief's key is derived from the window, so any Station that evaluates the
 //! same window, before or after a Headquarters failover, submits the same key and the
-//! Registry accepts it once.
+//! Registry accepts it once. An event Sleeper's key is derived from the event's item and the
+//! revision of it the Source saw, so it fires once per event in the same way.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -44,9 +45,21 @@ pub const SLEEPER_BRIEF_SOURCE: &str = "sleeper";
 #[map(deny_unknown_fields)]
 pub struct Sleeper {
     /// When it runs, as five cron fields in UTC: minute, hour, day of month, month, day of week.
+    /// Empty for an order that runs on an event (`on`).
+    #[serde(default)]
     #[schema(title = "Schedule")]
+    #[map(default)]
     #[form(placeholder = "0 6 * * 1")]
     pub schedule: String,
+    /// The event that runs it instead of a schedule: `source:PROVIDER:EVENT`, where PROVIDER
+    /// is a provider ID or the name of a source of the Operation and EVENT is what the
+    /// provider calls the event (`source:github:check_failed`). A Source item that reports
+    /// the event fires the Sleeper instead of becoming a Report of its own. Editing it
+    /// withdraws the authorization, as editing the schedule does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(title = "Event")]
+    #[form(placeholder = "source:github:check_failed")]
+    pub on: Option<String>,
     /// What each brief it queues is called.
     #[schema(title = "Brief title")]
     pub title: String,
@@ -104,10 +117,18 @@ impl Sleeper {
     ///
     /// # Errors
     ///
-    /// Returns a message for a bad cron expression, an empty title, a `stations` entry that is
-    /// not a Station ID, or `resume` without `standing`.
+    /// Returns a message for a bad cron expression or event, both or neither of them, an empty
+    /// title, a `stations` entry that is not a Station ID, or `resume` without `standing`.
     pub fn validate(&self) -> Result<(), String> {
-        Cron::parse(&self.schedule).map_err(|e| format!("schedule: {e}"))?;
+        match (&self.on, self.schedule.trim().is_empty()) {
+            (Some(on), true) => {
+                EventTrigger::parse(on).map_err(|e| format!("on: {e}"))?;
+            }
+            (Some(_), false) => return Err("set a schedule or an event (on), not both".to_owned()),
+            (None, _) => {
+                Cron::parse(&self.schedule).map_err(|e| format!("schedule: {e}"))?;
+            }
+        }
         if self.title.trim().is_empty() {
             return Err("title must not be empty".to_owned());
         }
@@ -131,6 +152,16 @@ impl Sleeper {
         hex_digest(&Sha256::digest(
             serde_json::to_vec(self).unwrap_or_default(),
         ))
+    }
+
+    /// What starts it, as written: the event, or the schedule of an order with none.
+    pub fn when(&self) -> &str {
+        self.on.as_deref().unwrap_or(&self.schedule)
+    }
+
+    /// The event this order waits for, when it runs on one.
+    pub fn trigger(&self) -> Option<EventTrigger> {
+        EventTrigger::parse(self.on.as_deref()?).ok()
     }
 
     /// The latest scheduled minute (Unix seconds) at or before `now` that may still fire: after
@@ -166,6 +197,65 @@ impl Sleeper {
         } else {
             Err(format!("prompt is over {} bytes", limits.prompt_bytes))
         }
+    }
+}
+
+/// The event an order waits for, as `on` spells it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventTrigger {
+    /// A provider ID or the name of a source of the Operation.
+    pub source: String,
+    /// What the provider calls the event.
+    pub event: String,
+}
+
+impl EventTrigger {
+    /// Reads `source:PROVIDER:EVENT`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the text is not three parts, the first of them `source`, with
+    /// the other two made of letters, digits, `-`, `_` and `.`.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let part_ok = |part: &str| {
+            !part.is_empty()
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        };
+        match text.split(':').collect::<Vec<_>>().as_slice() {
+            ["source", source, event] if part_ok(source) && part_ok(event) => Ok(Self {
+                source: (*source).to_owned(),
+                event: (*event).to_owned(),
+            }),
+            _ => Err(format!("{text:?} is not source:PROVIDER:EVENT")),
+        }
+    }
+}
+
+/// One firing of an event order: the Source item that reported the event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SleeperEvent {
+    /// The source of the Operation that polled it.
+    pub instance: String,
+    /// What the provider calls the event.
+    pub event: String,
+    /// The item's ID at the provider.
+    pub item: String,
+    /// The item's last change as the provider spells it: a new revision of the item is a new
+    /// event, and the same one polled again is not.
+    pub revision: String,
+}
+
+impl SleeperEvent {
+    /// The label that stands for this event where a scheduled window's would stand: it names
+    /// the brief and its Mission, so the same event offered again finds them.
+    pub fn label(&self) -> String {
+        let digest = Sha256::digest(
+            serde_json::to_vec(&(&self.instance, &self.event, &self.item, &self.revision))
+                .unwrap_or_default(),
+        );
+        format!("event-{}", &hex_digest(&digest)[..16])
     }
 }
 
@@ -403,9 +493,40 @@ pub fn window_label(window: i64) -> String {
 
 /// Builds the brief a sleeper queues for one window.
 pub fn sleeper_brief(operation: &str, name: &str, sleeper: &Sleeper, window: i64) -> Brief {
-    let label = window_label(window);
+    labelled_brief(operation, name, sleeper, &window_label(window), None)
+}
+
+/// Builds the brief a sleeper queues for the window or event `label` names. An event's brief
+/// names the item and the event, both cut to one line, and quotes none of the item's own words.
+fn labelled_brief(
+    operation: &str,
+    name: &str,
+    sleeper: &Sleeper,
+    label: &str,
+    event: Option<&SleeperEvent>,
+) -> Brief {
+    let label = label.to_owned();
     let mut data = BTreeMap::new();
     let mut origin = serde_json::json!({ "operation": operation, "name": name, "window": label });
+    let mut body = sleeper.prompt.clone();
+    if let Some(event) = event {
+        let one_line = |text: &str| -> String {
+            text.chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .collect()
+        };
+        origin["event"] = serde_json::json!({
+            "source": event.instance,
+            "event": event.event,
+            "item": event.item,
+        });
+        body.push_str(&format!(
+            "\n\nThis run was started by the event {} that source {} reported for {}.",
+            one_line(&event.event),
+            one_line(&event.instance),
+            one_line(&event.item)
+        ));
+    }
     let id = format!(
         "{}.{}.{label}",
         safe_component(operation),
@@ -420,7 +541,7 @@ pub fn sleeper_brief(operation: &str, name: &str, sleeper: &Sleeper, window: i64
     data.insert("sleeper".to_owned(), origin);
     Brief {
         title: sleeper.title.clone(),
-        body: sleeper.prompt.clone(),
+        body,
         id,
         mission_id: None,
         handle: None,
@@ -524,6 +645,21 @@ pub trait SleeperStore {
         window: i64,
         received_by: &str,
     ) -> io::Result<Fire>;
+
+    /// Queues the brief for `event` as [`fire_sleeper`](Self::fire_sleeper) does for a window:
+    /// unless it already exists in any Registry state.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid brief or Registry I/O failures.
+    fn fire_sleeper_event(
+        &self,
+        operation: &str,
+        name: &str,
+        sleeper: &Sleeper,
+        event: &SleeperEvent,
+        received_by: &str,
+    ) -> io::Result<Fire>;
 }
 
 /// Where one window of a sleeper enters: its own Mission, or for a standing Sleeper the one
@@ -532,12 +668,12 @@ pub(super) fn round_entry(
     operation: &str,
     name: &str,
     sleeper: &Sleeper,
-    window: i64,
+    label: &str,
 ) -> MissionEntry {
     if sleeper.standing {
         MissionEntry::standing(operation, name)
     } else {
-        MissionEntry::sleeper(operation, name, &window_label(window))
+        MissionEntry::sleeper(operation, name, label)
     }
 }
 
@@ -549,12 +685,32 @@ pub fn window_of(brief: &Brief) -> Option<&str> {
 /// Queues one window of a sleeper in `registry`, as [`SleeperStore::fire_sleeper`] says.
 pub(super) fn fire_round<R: BriefStore + ?Sized>(
     registry: &R,
-    (operation, name, sleeper): (&str, &str, &Sleeper),
+    ids: (&str, &str, &Sleeper),
     window: i64,
     received_by: &str,
 ) -> io::Result<Fire> {
-    let brief = fired_brief(operation, name, sleeper, window, received_by);
-    let entry = round_entry(operation, name, sleeper, window);
+    fire_labelled(registry, ids, &window_label(window), None, received_by)
+}
+
+/// Queues one event of a sleeper in `registry`, as [`SleeperStore::fire_sleeper_event`] says.
+pub(super) fn fire_event_round<R: BriefStore + ?Sized>(
+    registry: &R,
+    ids: (&str, &str, &Sleeper),
+    event: &SleeperEvent,
+    received_by: &str,
+) -> io::Result<Fire> {
+    fire_labelled(registry, ids, &event.label(), Some(event), received_by)
+}
+
+fn fire_labelled<R: BriefStore + ?Sized>(
+    registry: &R,
+    (operation, name, sleeper): (&str, &str, &Sleeper),
+    label: &str,
+    event: Option<&SleeperEvent>,
+    received_by: &str,
+) -> io::Result<Fire> {
+    let brief = fired_brief(operation, name, sleeper, label, event, received_by);
+    let entry = round_entry(operation, name, sleeper, label);
     let enter = || match registry.enter_brief(&brief, &entry) {
         Ok(queued) => confirm_queued(registry, &queued).map(|()| Fire::Queued),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(Fire::AlreadyFired),
@@ -563,8 +719,7 @@ pub(super) fn fire_round<R: BriefStore + ?Sized>(
     if !sleeper.standing {
         return enter();
     }
-    let label = window_label(window);
-    let this_window = |filed: &Brief| window_of(filed) == Some(label.as_str());
+    let this_window = |filed: &Brief| window_of(filed) == Some(label);
     match registry.reenter_brief(&brief, &entry, &|filed| !this_window(filed))? {
         Reentry::Queued(queued) => confirm_queued(registry, &queued).map(|()| Fire::Queued),
         Reentry::Unchanged(filed)
@@ -603,10 +758,11 @@ pub(super) fn fired_brief(
     operation: &str,
     name: &str,
     sleeper: &Sleeper,
-    window: i64,
+    label: &str,
+    event: Option<&SleeperEvent>,
     received_by: &str,
 ) -> Brief {
-    let mut brief = sleeper_brief(operation, name, sleeper, window);
+    let mut brief = labelled_brief(operation, name, sleeper, label, event);
     if let Some(origin) = brief.data.get_mut("sleeper") {
         origin["definition"] = serde_json::json!(sleeper.fingerprint());
     }
@@ -724,6 +880,17 @@ impl SleeperStore for FileRegistry {
     ) -> io::Result<Fire> {
         fire_round(self, (operation, name, sleeper), window, received_by)
     }
+
+    fn fire_sleeper_event(
+        &self,
+        operation: &str,
+        name: &str,
+        sleeper: &Sleeper,
+        event: &SleeperEvent,
+        received_by: &str,
+    ) -> io::Result<Fire> {
+        fire_event_round(self, (operation, name, sleeper), event, received_by)
+    }
 }
 
 #[cfg(test)]
@@ -751,10 +918,62 @@ pub(super) mod tests {
         a_standing_sleeper_past_the_run_limit_still_requeues_a_lapse,
         a_requeued_standing_run_is_waiting_to_be_claimed_and_a_failed_brief_is_refused,
         a_mark_lives_on_its_approval,
+        an_event_fires_once_per_revision_and_a_standing_order_runs_each_in_turn,
     );
 
     /// 2026-10-25T10:00:00Z
     const NOW: i64 = 1_792_922_400;
+
+    fn an_event_fires_once_per_revision_and_a_standing_order_runs_each_in_turn(store: &dyn Store) {
+        let registry = store.handle();
+        let order = Sleeper {
+            schedule: String::new(),
+            on: Some("source:github:check_failed".to_owned()),
+            ..nightly()
+        };
+        let event = |revision: &str| SleeperEvent {
+            instance: "gh".to_owned(),
+            event: "check_failed".to_owned(),
+            item: "o/r#5".to_owned(),
+            revision: revision.to_owned(),
+        };
+        let fire = |sleeper: &Sleeper, revision: &str, by: &str| {
+            registry
+                .fire_sleeper_event("G", "ci", sleeper, &event(revision), by)
+                .unwrap()
+        };
+        assert_eq!(fire(&order, "r1", "hq"), Fire::Queued);
+        assert_eq!(
+            fire(&order, "r1", "hq-2"),
+            Fire::AlreadyFired,
+            "another Station offering the same event"
+        );
+        assert_eq!(fire(&order, "r2", "hq"), Fire::Queued, "a new revision");
+        let queued = registry.list_new().unwrap();
+        assert_eq!(queued.len(), 2);
+        let first = queued
+            .iter()
+            .find(|brief| window_of(brief) == Some(event("r1").label().as_str()))
+            .expect("the event stands where a window would");
+        assert_eq!(first.source, SLEEPER_BRIEF_SOURCE);
+        assert_eq!(
+            first.data["sleeper"]["event"]["item"],
+            serde_json::json!("o/r#5")
+        );
+        assert_eq!(
+            first.provenance.as_ref().unwrap().principal.as_deref(),
+            Some("ci")
+        );
+
+        // A standing order has one Mission, each event a run of it, one at a time.
+        let standing = Sleeper {
+            standing: true,
+            ..order
+        };
+        assert_eq!(fire(&standing, "s1", "hq"), Fire::Queued);
+        assert_eq!(fire(&standing, "s2", "hq"), Fire::InFlight);
+        assert_eq!(fire(&standing, "s1", "hq"), Fire::AlreadyFired);
+    }
 
     fn a_mark_lives_on_its_approval(store: &dyn Store) {
         let registry = store.handle();
@@ -1099,6 +1318,7 @@ pub(super) mod tests {
             stations: Vec::new(),
             standing: false,
             resume: false,
+            on: None,
         }
     }
 

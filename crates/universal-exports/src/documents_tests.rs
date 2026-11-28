@@ -213,6 +213,7 @@ impl Fixture {
                     state: Some("open".to_owned()),
                     ..IssueSnapshot::default()
                 }),
+                branch: None,
             })
             .unwrap();
     }
@@ -477,6 +478,7 @@ async fn a_mission_reference_lists_its_linked_issues_and_its_operations_boards()
             status_comment: None,
             phase: None,
             snapshot: None,
+            branch: None,
         })
         .unwrap();
     fixture

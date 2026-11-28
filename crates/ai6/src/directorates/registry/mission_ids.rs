@@ -704,6 +704,7 @@ mod tests {
             updated: "2026-11-02T00:00:00Z".to_owned(),
             code: code.map(str::to_owned),
             code_tag: tag.map(str::to_owned),
+            event: None,
         }
     }
 

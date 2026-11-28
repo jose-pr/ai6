@@ -200,6 +200,7 @@ updates = \"all\"
             status_comment: None,
             phase: None,
             snapshot: None,
+            branch: None,
         })
         .unwrap();
     let done_statuses = |state: &DaemonState| {

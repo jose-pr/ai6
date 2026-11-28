@@ -112,6 +112,11 @@ pub struct ReplyPoll {
     pub since: Option<String>,
 }
 
+/// What starts the ID of a reply that is a pull request's review comment, which GitHub numbers
+/// apart from the conversation's comments. Such a reply is read as review text (source
+/// `review`), not as a comment on the issue.
+pub const REVIEW_REPLY_PREFIX: &str = "review:";
+
 /// One comment on an issue.
 #[derive(ToValue, FromValue, Schema, Debug, Clone, Default, PartialEq, Eq)]
 #[map(crate = ::guatiao)]
@@ -238,6 +243,13 @@ pub trait Tracker: Send + Sync {
 
     /// Lists the comments made after `request.since` on the issues it names.
     fn replies(&self, request: ReplyPoll) -> Result<ReplyBatch, ProviderError>;
+
+    /// The open pull request whose head is `branch` in this instance's repository, as its
+    /// item ID; `None` when there is none or the instance has no pull requests.
+    fn pull_for_branch(&self, branch: String) -> Result<Option<String>, ProviderError> {
+        let _ = branch;
+        Ok(None)
+    }
 
     /// Posts a comment, or edits the one `post.edit` names.
     fn post(&self, post: TrackerPost) -> Result<PostedComment, ProviderError>;
@@ -388,6 +400,6 @@ mod tests {
     // A changed required signature affects every built tracker provider.
     #[test]
     fn floor_hashes_are_pinned() {
-        assert_eq!(TrackerVtable::FLOOR_HASH, 1899884072);
+        assert_eq!(TrackerVtable::FLOOR_HASH, 11669220);
     }
 }

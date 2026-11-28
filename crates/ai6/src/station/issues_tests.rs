@@ -538,6 +538,7 @@ fn a_mission_created_with_its_issue_enters_numbered_by_it_and_linked_to_it() {
         updated: "2026-11-05T00:00:00Z".to_owned(),
         code: Some("101".to_owned()),
         code_tag: Some("gh".to_owned()),
+        event: None,
     };
     assert_eq!(
         world

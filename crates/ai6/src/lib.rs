@@ -236,7 +236,8 @@ pub use directorates::registry::runs::{
     RunError, RunHistory, RunLaunch, RunRecord, RunResult, RunStart, RunStatus, RunUpdate,
 };
 pub use directorates::registry::sleepers::{
-    Cron, CronError, Fire, SLEEPER_BRIEF_SOURCE, Sleeper, SleeperAuthorization, SleeperMark,
+    Cron, CronError, EventTrigger, Fire, SLEEPER_BRIEF_SOURCE, Sleeper, SleeperAuthorization,
+    SleeperEvent, SleeperMark,
 };
 pub use directorates::registry::sources::{
     FinishedSourceBrief, Ingest, IntakeRoles, SOURCE_BRIEF_PREFIX, Source, SourceBatch, SourceItem,
@@ -250,8 +251,8 @@ pub use directorates::registry::store::{
 };
 pub use directorates::registry::timeline::TimelineEvent;
 pub use directorates::registry::tracker::{
-    IssueSpec, PostedComment, Reply, ReplyBatch, ReplyPoll, SourceBoard, SourceRead,
-    SourceReadAnswer, SourceReadComment, SourceReadItem, Tracker, TrackerCapabilities,
+    IssueSpec, PostedComment, REVIEW_REPLY_PREFIX, Reply, ReplyBatch, ReplyPoll, SourceBoard,
+    SourceRead, SourceReadAnswer, SourceReadComment, SourceReadItem, Tracker, TrackerCapabilities,
     TrackerIssue, TrackerLink, TrackerPost, TrackerUpdate, settings_from_table,
 };
 pub use directorates::registry::vetting::{Clearance, HeldBrief};

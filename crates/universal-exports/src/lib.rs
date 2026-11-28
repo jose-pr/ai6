@@ -3207,6 +3207,7 @@ async fn create_user_mission(
         status_comment: None,
         phase: None,
         snapshot: None,
+        branch: None,
     });
     tokio::task::spawn_blocking(move || {
         registry.submit_brief(&brief)?;

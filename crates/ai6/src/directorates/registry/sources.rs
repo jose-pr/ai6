@@ -51,6 +51,10 @@ pub struct SourceItem {
     /// `63`); `None` for one that does (Jira's `AI6-64`). The Station replaces it with the
     /// instance's name when the provider has several instances in the Operation.
     pub code_tag: Option<String>,
+    /// The event the item reports, in the provider's words (`check_failed`), when it is one.
+    /// An item that reports an event an authorized Sleeper waits for fires that Sleeper and
+    /// is not a Report of its own. Set only by the provider, never from the item's text.
+    pub event: Option<String>,
 }
 
 /// A request for the items that changed since a cursor.
@@ -670,6 +674,7 @@ mod tests {
             updated: "2026-11-02T00:00:00Z".to_owned(),
             code: None,
             code_tag: None,
+            event: None,
         };
         let brief = source_brief("G", "gh", &item, &SourceLimits::default());
         assert!(brief.tags.is_empty(), "{:?}", brief.tags);
@@ -693,6 +698,7 @@ mod tests {
             updated: "2026-11-02T00:00:00Z".to_owned(),
             code: None,
             code_tag: None,
+            event: None,
         };
         let brief = source_brief("G", "gh", &item, &SourceLimits::default());
         assert_eq!(
@@ -749,6 +755,7 @@ mod tests {
             updated: updated.to_owned(),
             code: None,
             code_tag: None,
+            event: None,
         }
     }
 

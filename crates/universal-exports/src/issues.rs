@@ -508,6 +508,7 @@ pub(crate) async fn link(
         status_comment: None,
         phase: None,
         snapshot: None,
+        branch: None,
     };
     let entry = resolve_and_link(&registry, link, &person, at).await?;
     record(

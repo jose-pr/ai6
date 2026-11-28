@@ -313,6 +313,7 @@ pub(crate) fn poll_replies(
     if lease.station() != station {
         return 0;
     }
+    link_review_pulls(registry, roster, build, now);
     let Ok(links) = registry.active_issue_links() else {
         return 0;
     };
@@ -321,6 +322,10 @@ pub(crate) fn poll_replies(
         let Ok(setups) = setups_of(operation) else {
             continue;
         };
+        let cover = operation
+            .cover_identity
+            .as_ref()
+            .map(|identity| identity.name.as_str());
         for setup in setups {
             // A settled item's comments are read only where a comment reopens it.
             let reopens = setup.reopen == Reopen::Comment;
@@ -369,7 +374,11 @@ pub(crate) fn poll_replies(
                     continue;
                 }
             };
-            for reply in batch.replies.into_iter().filter(|reply| !reply.own) {
+            for reply in batch
+                .replies
+                .into_iter()
+                .filter(|reply| !reply.own && !by_cover_identity(reply, cover))
+            {
                 for link in watched.iter().filter(|link| {
                     link.item == reply.item
                         && unix_of(&reply.created).is_none_or(|made| made >= link.linked_at)
@@ -462,6 +471,113 @@ pub(crate) fn poll_replies(
     stored
 }
 
+/// Who links the pull request of a Mission's branch.
+const REVIEW_LINKER: &str = "m";
+
+/// Whether a review comment was written under the Operation's cover identity, which is the
+/// Agent's own name on its commits and so never a reviewer's.
+fn by_cover_identity(reply: &crate::Reply, cover: Option<&str>) -> bool {
+    reply.id.starts_with(crate::REVIEW_REPLY_PREFIX)
+        && cover.is_some_and(|name| {
+            name.eq_ignore_ascii_case(&reply.author) || name.eq_ignore_ascii_case(&reply.author_id)
+        })
+}
+
+/// Links each unsettled Mission whose branch is known to the open pull request that has the
+/// branch as its head, as a `related` issue, so the review comments on it reach the Mission
+/// through the same path as an issue's replies. The pull request is found by the branch, which
+/// is AI6's own name, so nothing about it is stored. Only the Headquarters Station calls it.
+fn link_review_pulls(
+    registry: &dyn RegistryBackend,
+    roster: &Roster,
+    build: &TrackerBuilder<'_>,
+    now: f64,
+) {
+    let Ok(links) = registry.active_issue_links() else {
+        return;
+    };
+    let mut missions: BTreeMap<&str, Vec<&IssueLink>> = BTreeMap::new();
+    for link in &links {
+        missions.entry(&link.mission_id).or_default().push(link);
+    }
+    let mut trackers: BTreeMap<(String, String), Option<Box<dyn Tracker>>> = BTreeMap::new();
+    for (mission, held) in missions {
+        let Some(branch) = held.iter().find_map(|link| link.branch.as_deref()) else {
+            continue;
+        };
+        if held.iter().all(|link| settled(link)) {
+            continue;
+        }
+        let operation = &held[0].operation;
+        let Ok(operation) = roster.operation(operation) else {
+            continue;
+        };
+        let Ok(setups) = setups_of(operation) else {
+            continue;
+        };
+        for setup in setups {
+            let found = held.iter().any(|link| {
+                link.tracker == setup.name
+                    && link.relation == LinkRelation::Related
+                    && link.linked_by == REVIEW_LINKER
+            });
+            if found {
+                continue;
+            }
+            let tracker = trackers
+                .entry((operation.id.clone(), setup.name.clone()))
+                .or_insert_with(|| build(&setup.provider, &setup.settings).ok());
+            let Some(tracker) = tracker else {
+                continue;
+            };
+            let item = match tracker.pull_for_branch(branch.to_owned()) {
+                Ok(Some(item)) => item,
+                Ok(None) => continue,
+                Err(error) => {
+                    eprintln!(
+                        "ai6: pull request of {mission:?} on {} not looked for: {error}",
+                        setup.name
+                    );
+                    continue;
+                }
+            };
+            // The pull request may be what the Mission came from, or one a person linked.
+            if held
+                .iter()
+                .any(|link| link.tracker == setup.name && link.item == item)
+            {
+                continue;
+            }
+            let link = IssueLink {
+                operation: operation.id.clone(),
+                mission_id: mission.to_owned(),
+                tracker: setup.name.clone(),
+                item,
+                url: None,
+                relation: LinkRelation::Related,
+                state: LinkState::Active,
+                linked_by: REVIEW_LINKER.to_owned(),
+                linked_at: now,
+                status_comment: None,
+                phase: None,
+                snapshot: None,
+                branch: Some(branch.to_owned()),
+            };
+            match registry.link_issue(&link) {
+                Ok(stored) => {
+                    let event =
+                        TimelineEvent::new(TIMELINE_KIND, "review_linked", &operation.id, now)
+                            .mission(mission.to_owned())
+                            .detail("tracker", setup.name.clone())
+                            .detail("item", stored.item.clone());
+                    let _ = registry.record_event(&event);
+                }
+                Err(error) => eprintln!("ai6: pull request {} not linked: {error}", link.name()),
+            }
+        }
+    }
+}
+
 /// Whether a link's Mission settled: its report was written on the issue.
 fn settled(link: &IssueLink) -> bool {
     matches!(link.phase.as_deref(), Some("done" | "failed"))
@@ -497,6 +613,7 @@ fn reopen_on_comments(
         updated: issue.updated,
         code: issue.code,
         code_tag: issue.code_tag,
+        event: None,
     };
     let why = format!("{} new comment(s)", comments.len());
     if crate::station::sources::reopen_item(
@@ -1210,6 +1327,7 @@ fn after_created(
             labels: spec.labels.clone(),
             priority: spec.priority.clone(),
         }),
+        branch: None,
     };
     if let Err(error) = registry.link_issue(&link) {
         eprintln!("ai6: created issue {} not linked: {error}", link.name());
@@ -1278,6 +1396,7 @@ fn enter_created_mission(
         status_comment: None,
         phase: None,
         snapshot: None,
+        branch: None,
     };
     if let Err(error) = registry.link_issue(&link) {
         eprintln!("ai6: created issue {} not linked: {error}", link.name());

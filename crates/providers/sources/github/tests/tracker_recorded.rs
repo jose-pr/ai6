@@ -89,7 +89,7 @@ fn a_recorded_post_and_edit_give_the_comment_and_its_address() {
 
 #[test]
 fn a_recorded_comment_with_a_marker_is_ai6s_own_and_moves_the_cursor() {
-    let fake = serve(|_| vec![canned(200, COMMENTS_SINCE)]);
+    let fake = serve(|_| vec![canned(200, COMMENTS_SINCE), canned(200, "[]")]);
     let batch = provider(&fake.base)
         .replies(ReplyPoll {
             items: vec!["o/r#4".to_owned()],

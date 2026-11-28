@@ -89,6 +89,7 @@ async fn working_mission(served: &Served) -> String {
             status_comment: None,
             phase: None,
             snapshot: None,
+            branch: None,
         })
         .unwrap();
     served

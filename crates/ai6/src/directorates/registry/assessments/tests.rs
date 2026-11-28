@@ -95,6 +95,7 @@ fn mission(store: &dyn RegistryBackend, n: u32) -> String {
         updated: "2026-01-01T00:00:00Z".to_owned(),
         code: None,
         code_tag: None,
+        event: None,
     };
     store
         .ingest_source_item("G", "github", &item, "station-a")
@@ -221,6 +222,7 @@ fn a_report_assessed_mission_closes_when_its_mission_settles(store: &dyn Store) 
         updated: "2026-01-01T00:00:00Z".to_owned(),
         code: None,
         code_tag: None,
+        event: None,
     };
     store
         .ingest_source_item("H", "github", &item, "station-a")

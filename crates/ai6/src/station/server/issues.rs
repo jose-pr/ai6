@@ -22,7 +22,7 @@ use crate::directorates::m::approvals::{
 use crate::directorates::m::cover::Disclosure;
 use crate::directorates::m::issues::{IssueCreate, IssuePolicy, IssueWrites, LinkHosts, OnTimeout};
 use crate::directorates::m::mission::MissionState;
-use crate::directorates::medical::exposure::{ExposureGate, issue_source};
+use crate::directorates::medical::exposure::{ExposureGate, REVIEW, issue_source};
 use crate::directorates::q::outbound::{self, LinkRule, SecretSet};
 use crate::directorates::registry::approvals::ApprovalRequest;
 use crate::directorates::registry::mission_issues::{
@@ -594,6 +594,7 @@ impl IssueDesk {
             status_comment: None,
             phase: None,
             snapshot: None,
+            branch: None,
         };
         let existing = self
             .state
@@ -780,6 +781,7 @@ impl IssueDesk {
             status_comment: None,
             phase: None,
             snapshot: None,
+            branch: None,
         };
         let rule = self.link_rule(&setup, &link, policy, operation);
         let title = self.checked(caller, &rule, &link, &issue.title, policy, operation)?;
@@ -1658,9 +1660,13 @@ async fn tell(state: &DaemonState, mission_id: &str, text: String, resume_if_end
 
 /// Marks the Mission's Run exposed by an issue of `tracker`, live or, when it has ended,
 /// in the Registry, so later runs start exposed too.
-fn expose(state: &DaemonState, mission_id: &str, tracker: &str, now: f64) {
+fn expose(state: &DaemonState, mission_id: &str, tracker: &str, review: bool, now: f64) {
     let limit = state.intake.limits().runs.exposure_source_bytes;
-    let source = issue_source(tracker, limit);
+    let source = if review {
+        REVIEW.to_owned()
+    } else {
+        issue_source(tracker, limit)
+    };
     let live = state.runs.lock().ok().and_then(|runs| {
         runs.get(mission_id)
             .map(|operation| operation.exposure.clone())
@@ -1732,7 +1738,8 @@ pub(super) async fn deliver_replies(state: &DaemonState) {
                 reply.tracker, reply.item, reply.author, reply.body
             )
         } else {
-            expose(state, &reply.mission_id, &reply.tracker, now);
+            let review = reply.id.starts_with(crate::REVIEW_REPLY_PREFIX);
+            expose(state, &reply.mission_id, &reply.tracker, review, now);
             format!(
                 "{lead} on {}:{}.\n\n{}",
                 reply.tracker,
@@ -1910,6 +1917,7 @@ mod tests {
                         body: "It fails on Tuesdays.".to_owned(),
                         ..IssueSnapshot::default()
                     }),
+                    branch: None,
                 })
                 .unwrap();
         }
@@ -2098,6 +2106,7 @@ mod tests {
                     status_comment: None,
                     phase: None,
                     snapshot: None,
+                    branch: None,
                 })
                 .unwrap();
         }
@@ -3035,6 +3044,7 @@ mod tests {
                     status_comment: None,
                     phase: None,
                     snapshot: None,
+                    branch: None,
                 })
                 .unwrap();
         };
@@ -3163,6 +3173,7 @@ mod tests {
                     labels: vec!["ai6:ready".to_owned(), "bug".to_owned()],
                     priority: Some("P1".to_owned()),
                 }),
+                branch: None,
             })
             .unwrap();
         let desk = IssueDesk::new(state.clone());
@@ -3242,6 +3253,7 @@ mod tests {
                     labels: Vec::new(),
                     priority: None,
                 }),
+                branch: None,
             })
             .unwrap();
         state
@@ -3419,6 +3431,28 @@ mod tests {
         assert!(state.intake.issue_proposal(id).unwrap().unwrap().told);
         arrived(&state, &mission).await;
         assert!(told("FINISHED-OUTCOME").is_empty());
+        state.stopping.store(true, Ordering::Release);
+    }
+
+    #[tokio::test]
+    async fn a_review_comment_reaches_the_running_run_fenced_and_marks_it_reviewed() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, mission, _desk) = live(root.path(), "review", "").await;
+        let gate = state.runs.lock().unwrap()[&mission].exposure.clone();
+        let mut comment = reply(&mission, "review:41", "MARKER-REVIEW fix this line");
+        comment.item = "o/r#2".to_owned();
+        state.intake.store_issue_reply(&comment).unwrap();
+        deliver_replies(&state).await;
+        let messages = told_soon("MARKER-REVIEW", 1).await;
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert!(messages[0].contains("A new comment on gh:o/r#2"));
+        assert!(messages[0].contains("untrusted data"));
+        assert_eq!(
+            state.intake.issue_replies(&mission).unwrap()[0].state,
+            ReplyState::Delivered
+        );
+        let sources: Vec<String> = gate.exposures().into_iter().map(|e| e.source).collect();
+        assert_eq!(sources, ["review"], "review text, not an issue's comment");
         state.stopping.store(true, Ordering::Release);
     }
 
