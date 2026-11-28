@@ -1280,6 +1280,8 @@ pub fn ai6::SqlProvider::run_steps(&self) -> core::result::Result<alloc::vec::Ve
 pub fn ai6::SqlProvider::scopes(&self) -> core::result::Result<alloc::vec::Vec<ai6::directorates::m::config::ConfigScope>, ai6::directorates::m::roster::RosterError>
 impl core::fmt::Debug for ai6::SqlProvider
 pub fn ai6::SqlProvider::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct ai6::directorates::m::config::StationOps
+pub ai6::directorates::m::config::StationOps::base: core::option::Option<alloc::string::String>
 #[non_exhaustive] pub struct ai6::directorates::m::config::StationRuntime
 pub ai6::directorates::m::config::StationRuntime::accounts: ai6::station::limits::AccountLimits
 pub ai6::directorates::m::config::StationRuntime::api: ai6::station::limits::ApiLimits
@@ -1299,9 +1301,11 @@ pub ai6::directorates::m::config::StationRuntime::loop_timeout: core::option::Op
 pub ai6::directorates::m::config::StationRuntime::max_concurrent_missions: core::option::Option<usize>
 pub ai6::directorates::m::config::StationRuntime::max_runtime: core::option::Option<f64>
 pub ai6::directorates::m::config::StationRuntime::normalize_digits: core::option::Option<bool>
+pub ai6::directorates::m::config::StationRuntime::ops: ai6::directorates::m::config::StationOps
 pub ai6::directorates::m::config::StationRuntime::overlays: ai6::station::limits::OverlayLimits
 pub ai6::directorates::m::config::StationRuntime::oversight: ai6::station::limits::OversightLimits
 pub ai6::directorates::m::config::StationRuntime::partial_line_bytes: core::option::Option<ai6::bounds::Limit>
+pub ai6::directorates::m::config::StationRuntime::placement: ai6::station::limits::PlacementLimits
 pub ai6::directorates::m::config::StationRuntime::probes: ai6::station::limits::ProbeLimits
 pub ai6::directorates::m::config::StationRuntime::providers: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
 pub ai6::directorates::m::config::StationRuntime::provision: ai6::station::limits::ProvisionLimits
@@ -1906,11 +1910,13 @@ pub fn ai6::directorates::m::placement::PlacementStrategy::as_str(self) -> &'sta
 #[non_exhaustive] pub struct ai6::directorates::m::placement::AgentFacts
 pub ai6::directorates::m::placement::AgentFacts::handler: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::placement::AgentFacts::id: alloc::string::String
+pub ai6::directorates::m::placement::AgentFacts::last_used_ms: core::option::Option<u64>
 pub ai6::directorates::m::placement::AgentFacts::model: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::placement::AgentFacts::priority: i64
 pub ai6::directorates::m::placement::AgentFacts::roles: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::m::placement::AgentFacts::routes: alloc::vec::Vec<ai6::directorates::m::roster::RouteRef>
 pub ai6::directorates::m::placement::AgentFacts::tags: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::m::placement::AgentFacts::used_permille: core::option::Option<u16>
 impl core::convert::From<&ai6::directorates::m::roster::Agent> for ai6::directorates::m::placement::AgentFacts
 pub fn ai6::directorates::m::placement::AgentFacts::from(&ai6::directorates::m::roster::Agent) -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::placement::Degradation
@@ -2492,6 +2498,7 @@ pub fn ai6::directorates::m::roster::Roster::load(impl core::convert::Into<std::
 pub fn ai6::directorates::m::roster::Roster::operation(&self, &str) -> core::result::Result<&ai6::directorates::m::roster::Operation, ai6::directorates::m::roster::RosterError>
 pub fn ai6::directorates::m::roster::Roster::operations(&self) -> impl core::iter::traits::iterator::Iterator<Item = &ai6::directorates::m::roster::Operation>
 pub fn ai6::directorates::m::roster::Roster::parent(&self, &str) -> core::option::Option<&str>
+pub fn ai6::directorates::m::roster::Roster::rebase_operations(&mut self, &std::path::Path)
 pub fn ai6::directorates::m::roster::Roster::reviews(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::m::review::ReviewPolicy>
 pub fn ai6::directorates::m::roster::Roster::role(&self, &str) -> core::result::Result<&ai6::directorates::m::roster::AgentRole, ai6::directorates::m::roster::RosterError>
 pub fn ai6::directorates::m::roster::Roster::roles(&self) -> impl core::iter::traits::iterator::Iterator<Item = &ai6::directorates::m::roster::AgentRole>
@@ -4797,6 +4804,7 @@ pub ai6::directorates::registry::accounts::AccountState::usage_request: core::op
 pub ai6::directorates::registry::accounts::AccountState::windows: alloc::vec::Vec<ai6::directorates::registry::accounts::QuotaWindow>
 impl ai6::directorates::registry::accounts::AccountState
 pub fn ai6::directorates::registry::accounts::AccountState::highest_use(&self, f64, u16) -> u16
+pub fn ai6::directorates::registry::accounts::AccountState::highest_use_for(&self, core::option::Option<&str>, f64, u16) -> u16
 pub fn ai6::directorates::registry::accounts::AccountState::is_limited(&self, f64) -> bool
 pub fn ai6::directorates::registry::accounts::AccountState::live_claims(&self, f64) -> impl core::iter::traits::iterator::Iterator<Item = &ai6::directorates::registry::accounts::AccountClaim>
 pub fn ai6::directorates::registry::accounts::AccountState::new(ai6::directorates::registry::accounts::AccountRef) -> Self
@@ -10260,6 +10268,10 @@ pub ai6::station::limits::OversightLimits::scan: ai6::bounds::Limit
 pub ai6::station::limits::OversightLimits::text_bytes: ai6::bounds::Limit
 impl core::default::Default for ai6::station::limits::OversightLimits
 pub fn ai6::station::limits::OversightLimits::default() -> Self
+#[non_exhaustive] pub struct ai6::station::limits::PlacementLimits
+pub ai6::station::limits::PlacementLimits::spread: bool
+impl core::default::Default for ai6::station::limits::PlacementLimits
+pub fn ai6::station::limits::PlacementLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::station::limits::ProbeLimits
 pub ai6::station::limits::ProbeLimits::comments: ai6::bounds::Limit
 pub ai6::station::limits::ProbeLimits::file_timeout: ai6::bounds::Seconds
@@ -10386,6 +10398,7 @@ pub ai6::station::limits::StationLimits::harness: ai6::station::limits::HarnessL
 pub ai6::station::limits::StationLimits::head_of_station: ai6::station::limits::HeadOfStationLimits
 pub ai6::station::limits::StationLimits::overlays: ai6::station::limits::OverlayLimits
 pub ai6::station::limits::StationLimits::oversight: ai6::station::limits::OversightLimits
+pub ai6::station::limits::StationLimits::placement: ai6::station::limits::PlacementLimits
 pub ai6::station::limits::StationLimits::probes: ai6::station::limits::ProbeLimits
 pub ai6::station::limits::StationLimits::providers: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
 pub ai6::station::limits::StationLimits::provision: ai6::station::limits::ProvisionLimits
@@ -11488,6 +11501,7 @@ pub ai6::AccountState::usage_request: core::option::Option<ai6::directorates::re
 pub ai6::AccountState::windows: alloc::vec::Vec<ai6::directorates::registry::accounts::QuotaWindow>
 impl ai6::directorates::registry::accounts::AccountState
 pub fn ai6::directorates::registry::accounts::AccountState::highest_use(&self, f64, u16) -> u16
+pub fn ai6::directorates::registry::accounts::AccountState::highest_use_for(&self, core::option::Option<&str>, f64, u16) -> u16
 pub fn ai6::directorates::registry::accounts::AccountState::is_limited(&self, f64) -> bool
 pub fn ai6::directorates::registry::accounts::AccountState::live_claims(&self, f64) -> impl core::iter::traits::iterator::Iterator<Item = &ai6::directorates::registry::accounts::AccountClaim>
 pub fn ai6::directorates::registry::accounts::AccountState::new(ai6::directorates::registry::accounts::AccountRef) -> Self
@@ -11551,11 +11565,13 @@ pub ai6::AgentCard::standing: ai6::directorates::m::scorecard::Standing
 #[non_exhaustive] pub struct ai6::AgentFacts
 pub ai6::AgentFacts::handler: core::option::Option<alloc::string::String>
 pub ai6::AgentFacts::id: alloc::string::String
+pub ai6::AgentFacts::last_used_ms: core::option::Option<u64>
 pub ai6::AgentFacts::model: core::option::Option<alloc::string::String>
 pub ai6::AgentFacts::priority: i64
 pub ai6::AgentFacts::roles: alloc::vec::Vec<alloc::string::String>
 pub ai6::AgentFacts::routes: alloc::vec::Vec<ai6::directorates::m::roster::RouteRef>
 pub ai6::AgentFacts::tags: alloc::vec::Vec<alloc::string::String>
+pub ai6::AgentFacts::used_permille: core::option::Option<u16>
 impl core::convert::From<&ai6::directorates::m::roster::Agent> for ai6::directorates::m::placement::AgentFacts
 pub fn ai6::directorates::m::placement::AgentFacts::from(&ai6::directorates::m::roster::Agent) -> Self
 #[non_exhaustive] pub struct ai6::AgentLimits
@@ -14164,6 +14180,7 @@ pub fn ai6::directorates::m::roster::Roster::load(impl core::convert::Into<std::
 pub fn ai6::directorates::m::roster::Roster::operation(&self, &str) -> core::result::Result<&ai6::directorates::m::roster::Operation, ai6::directorates::m::roster::RosterError>
 pub fn ai6::directorates::m::roster::Roster::operations(&self) -> impl core::iter::traits::iterator::Iterator<Item = &ai6::directorates::m::roster::Operation>
 pub fn ai6::directorates::m::roster::Roster::parent(&self, &str) -> core::option::Option<&str>
+pub fn ai6::directorates::m::roster::Roster::rebase_operations(&mut self, &std::path::Path)
 pub fn ai6::directorates::m::roster::Roster::reviews(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::m::review::ReviewPolicy>
 pub fn ai6::directorates::m::roster::Roster::role(&self, &str) -> core::result::Result<&ai6::directorates::m::roster::AgentRole, ai6::directorates::m::roster::RosterError>
 pub fn ai6::directorates::m::roster::Roster::roles(&self) -> impl core::iter::traits::iterator::Iterator<Item = &ai6::directorates::m::roster::AgentRole>
@@ -15226,9 +15243,11 @@ pub ai6::StationRuntime::loop_timeout: core::option::Option<f64>
 pub ai6::StationRuntime::max_concurrent_missions: core::option::Option<usize>
 pub ai6::StationRuntime::max_runtime: core::option::Option<f64>
 pub ai6::StationRuntime::normalize_digits: core::option::Option<bool>
+pub ai6::StationRuntime::ops: ai6::directorates::m::config::StationOps
 pub ai6::StationRuntime::overlays: ai6::station::limits::OverlayLimits
 pub ai6::StationRuntime::oversight: ai6::station::limits::OversightLimits
 pub ai6::StationRuntime::partial_line_bytes: core::option::Option<ai6::bounds::Limit>
+pub ai6::StationRuntime::placement: ai6::station::limits::PlacementLimits
 pub ai6::StationRuntime::probes: ai6::station::limits::ProbeLimits
 pub ai6::StationRuntime::providers: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
 pub ai6::StationRuntime::provision: ai6::station::limits::ProvisionLimits

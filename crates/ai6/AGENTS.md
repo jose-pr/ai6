@@ -1885,7 +1885,8 @@ impl OperationPolicy {
     pub fn from_roster(roster: &Roster, operation_key: &str) -> Result<Self, RosterError>;
 }
 #[non_exhaustive]
-pub struct AgentFacts { pub id: String, pub handler: Option<String>, pub model: Option<String>, pub priority: i64, pub roles: Vec<String>, pub tags: Vec<String> }
+pub struct AgentFacts { pub id: String, pub handler: Option<String>, pub model: Option<String>, pub priority: i64, pub roles: Vec<String>, pub tags: Vec<String>,
+    pub used_permille: Option<u16>, pub last_used_ms: Option<u64> }   // quota used / last use of its next Run's account; set only while `[placement] spread` is on
 #[non_exhaustive]
 pub struct StationFacts {
     pub station: String, pub healthy: bool, pub silent_for: u64, pub roles: Vec<String>,
@@ -6006,6 +6007,12 @@ Run read, and one with no pool claims an account of its own (`route-<digest>`/`l
 `AccountKind::HarnessLogin`), so its limit is shared. `LaunchManifest` and `RunLaunch` carry the
 `pool`. With no route open the Mission waits, naming each. A resume stays, moves to a route of the
 same handler whose accounts carry the history, or queues a new run.
+`models = [..]` in an Agent record (with a `handler`, not with routes) is one route per model
+(`expand_models`); a quota window naming models counts only for the routes of those
+(`AccountState::highest_use_for`). Among Agents of equal priority placement orders by
+`AgentFacts::used_permille`, then `last_used_ms` (`routes::spread_facts`, unless
+`[placement] spread = false`). `[ops] base` in a Station's `station` record roots relative
+Operation `path`, `config` and `workspace.source` (`Roster::rebase_operations`).
 
 Pool accounts: when the Agent's handler has pools (`choose_pools` with the Operation's
 `pools` and the Agent's `pool`), loadout secrets whose `env` is a credential variable are not
