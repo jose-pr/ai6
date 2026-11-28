@@ -87,7 +87,8 @@ are available and none is pinned with `ai6 serve --terminal`; a JSON harness is 
   if it is not, the start fails and the child is killed.
 - After renaming or removing a provider library, clean the plugin directory: a Station
   loads every provider library it finds.
-- On FreeBSD 14.5 the output of a program that exits within milliseconds of starting
-  (`sh -c 'printf X'`) does not arrive, and `read` reports the end with nothing: three
-  contract tests fail there. A program that lives longer (one reading its input first, as the
-  harnesses do) is read in full.
+- On FreeBSD 14.5 opening a terminal and forking its program fail (`EPERM`, `EISDIR`) when two
+  threads do it at once; the provider starts one terminal at a time per process, and a program
+  that exits within milliseconds is read in full. The program is forked on a thread that lasts
+  as long as its run, because Linux's `PR_SET_PDEATHSIG` (set by the Grok CLI) ends a program
+  with the thread that started it.
