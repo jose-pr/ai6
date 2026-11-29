@@ -369,12 +369,24 @@ pub struct ApprovalLimits {
     #[schema(title = "Longest link address", format = "bytes")]
     #[map(default = ApprovalLimits::default().link_url_bytes)]
     pub link_url_bytes: Limit,
+    /// Bytes of what a person and the Agent say on one request, all its messages together.
+    #[schema(title = "Longest thread on a request", format = "bytes")]
+    #[map(default = ApprovalLimits::default().thread_bytes)]
+    pub thread_bytes: Limit,
+    /// Options one request may offer.
+    #[schema(title = "Options per request")]
+    #[map(default = ApprovalLimits::default().options)]
+    pub options: Limit,
+    /// Fields one request's form may ask.
+    #[schema(title = "Form fields per request")]
+    #[map(default = ApprovalLimits::default().form_fields)]
+    pub form_fields: Limit,
 }
 
 impl Default for ApprovalLimits {
     fn default() -> Self {
         Self {
-            record_bytes: Limit::at(16 * KIB),
+            record_bytes: Limit::at(128 * KIB),
             pending: Limit::at(1_000),
             class_authorizations: Limit::at(1_000),
             mission_requests: Limit::at(64),
@@ -389,6 +401,9 @@ impl Default for ApprovalLimits {
             links: Limit::at(8),
             link_label_bytes: Limit::at(128),
             link_url_bytes: Limit::at(1_024),
+            thread_bytes: Limit::at(64 * KIB),
+            options: Limit::at(5),
+            form_fields: Limit::at(32),
         }
     }
 }

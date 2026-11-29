@@ -189,8 +189,9 @@ pub use directorates::registry::agent_records::{
 };
 pub use directorates::registry::api_keys::{ApiKeyRecord, ApiKeyStore};
 pub use directorates::registry::approvals::{
-    Approval, ApprovalLink, ApprovalRequest, ApprovalStatus, ClassAuthorization, Decision,
-    EXPIRY_SIGNER, Rearming, Revocation, Ruling,
+    Amendment, Approval, ApprovalLink, ApprovalOption, ApprovalRequest, ApprovalStatus, Awaiting,
+    ClassAuthorization, Decision, EXPIRY_SIGNER, QUESTION_KIND, Rearming, Revising, Revision,
+    Revocation, Ruling, ThreadEntry, ThreadKind, validate_form_answers, validate_form_schema,
 };
 pub use directorates::registry::assistant_log::{
     AssistantConversation, AssistantLogEntry, AssistantTurn,

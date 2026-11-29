@@ -1292,6 +1292,8 @@ impl IssueDesk {
                 self.state.intake.limits().approvals.reason_bytes,
             ),
             links: Vec::new(),
+            options: Vec::new(),
+            form: None,
             idempotency_key: key[..key.len().min(64)].to_owned(),
             exposed: always,
         };

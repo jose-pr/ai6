@@ -7,10 +7,10 @@ use super::db::Tx;
 use super::{SqlRegistry, bounded_json, from_json};
 use crate::directorates::m::approvals::ActionScope;
 use crate::directorates::registry::approvals::{
-    Approval, ApprovalRequest, ApprovalStatus, ApprovalStore, ClassAuthorization, Decision,
-    Rearming, Revocation, Ruling, class_approval, expired, expired_undecided, never_used,
-    newest_expired, newest_rejected, rearmed, ruled, validate_note, validate_rearming,
-    validate_ruling,
+    Amendment, Approval, ApprovalRequest, ApprovalStatus, ApprovalStore, ClassAuthorization,
+    Decision, Rearming, Revocation, Ruling, amended, expired, expired_undecided,
+    match_class_approval, never_used, newest_expired, newest_rejected, pending_for_amendment,
+    rearmed, ruled, validate_note, validate_rearming, validate_ruling,
 };
 use crate::directorates::registry::limits::ApprovalLimits;
 use crate::directorates::registry::store::{invalid_data, validate_registry_key};
@@ -325,7 +325,9 @@ impl ApprovalStore for SqlRegistry {
             .into_iter()
             .find_map(|status| match status {
                 ApprovalStatus::Decided(approval)
-                    if approval.request.scope.covers(scope) && approval.is_live(now) =>
+                    if !approval.request.question
+                        && approval.request.scope.covers(scope)
+                        && approval.is_live(now) =>
                 {
                     Some(approval)
                 }
@@ -354,7 +356,8 @@ impl ApprovalStore for SqlRegistry {
                         "no such green ink request",
                     )),
                     Some(ApprovalStatus::Decided(approval))
-                        if approval.decision == ruling.decision =>
+                        if approval.decision == ruling.decision
+                            && (ruling.option.is_none() || approval.option == ruling.option) =>
                     {
                         Ok(approval)
                     }
@@ -363,7 +366,7 @@ impl ApprovalStore for SqlRegistry {
                         format!("the request was already {}", approval.decision.as_str()),
                     )),
                     Some(ApprovalStatus::Pending(request)) => {
-                        let approval = ruled(request, ruling);
+                        let approval = ruled(request, ruling)?;
                         settle(tx, &approval, revision, &self.current_limits().approvals)?;
                         Ok(approval)
                     }
@@ -485,6 +488,30 @@ impl ApprovalStore for SqlRegistry {
         })
     }
 
+    fn amend_approval(
+        &self,
+        operation: &str,
+        id: &str,
+        amendment: &Amendment,
+        now: f64,
+    ) -> io::Result<ApprovalRequest> {
+        validate_registry_key(operation)?;
+        validate_registry_key(id)?;
+        // A request found expired is recorded as expired even though the change is refused, so
+        // the transaction commits and the refusal is returned after it.
+        self.write(|tx, revision| {
+            let limits = &self.current_limits().approvals;
+            Ok::<_, io::Error>(
+                pending_for_amendment(status_in(tx, operation, id, now, revision, limits)?)
+                    .and_then(|request| {
+                        let request = amended(request, amendment, limits)?;
+                        put_pending(tx, &request, revision, limits)?;
+                        Ok(request)
+                    }),
+            )
+        })?
+    }
+
     fn mark_rearming_told(&self, operation: &str, id: &str, at: f64) -> io::Result<()> {
         validate_registry_key(operation)?;
         validate_registry_key(id)?;
@@ -586,22 +613,16 @@ impl ApprovalStore for SqlRegistry {
             {
                 return Ok(None);
             }
-            let Some(mut class) = classes_in(tx, &request.operation)?
-                .into_iter()
-                .find(|class| {
-                    class.is_live(now)
-                        && class.covers(&request.agent, role, clearance, &request.scope)
-                        && class.allows_proposed_role(request, role)
-                })
+            let classes = classes_in(tx, &request.operation)?;
+            let Some((class, approval)) =
+                match_class_approval(classes, request, role, clearance, now)
             else {
                 return Ok(None);
             };
-            class.uses += 1;
             put_class(tx, &class, revision, &self.current_limits().approvals)?;
-            let approval = class_approval(request, &class, now);
             insert(
                 tx,
-                request,
+                &approval.request,
                 "decided",
                 record_json(&approval, &self.current_limits().approvals)?,
                 revision,

@@ -10,6 +10,7 @@
 //! Records are trusted like every other Registry record: the signer is whoever the writer
 //! authenticated, and nothing is signed cryptographically.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -27,6 +28,9 @@ use crate::directorates::m::identity::{MissionId, RunId};
 
 /// The signer of a request that expired without a decision.
 pub const EXPIRY_SIGNER: &str = "expiry";
+
+/// The `scope.kind` of an `ask_person` question: not a governed green ink step.
+pub const QUESTION_KIND: &str = "question";
 
 /// An Agent's request to take one step that needs green ink.
 #[non_exhaustive]
@@ -62,6 +66,283 @@ pub struct ApprovalRequest {
     /// What the request is about, for the signer to open; the Agent's own words and addresses.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<ApprovalLink>,
+    /// Which revision of the request this is: 1, then one more each time the Agent asks again
+    /// after a person sent it back.
+    #[serde(default = "first_revision", skip_serializing_if = "is_first_revision")]
+    pub revision: u32,
+    /// The revisions before this one, oldest first, as they were asked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<Revision>,
+    /// What the person and the Agent said about the request, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thread: Vec<ThreadEntry>,
+    /// Who is to act next; the Mission waits for a person only while it is them.
+    #[serde(default, skip_serializing_if = "Awaiting::is_person")]
+    pub awaiting: Awaiting,
+    /// Options the Agent offered for this request; when non-empty, approving picks one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<ApprovalOption>,
+    /// Whether this is an `ask_person` question with no green ink step behind it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub question: bool,
+    /// Short heading for an `ask_person` question.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// A JSON Schema (`guatiao-intake` form) asking questions to be answered by the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<serde_json::Value>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn first_revision() -> u32 {
+    1
+}
+
+fn is_first_revision(revision: &u32) -> bool {
+    *revision == 1
+}
+
+/// Who a pending request waits for.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Awaiting {
+    /// A person decides, or answers.
+    #[default]
+    Person,
+    /// The Agent answers a person's notes or message; its Mission works meanwhile.
+    Agent,
+}
+
+impl Awaiting {
+    fn is_person(&self) -> bool {
+        *self == Self::Person
+    }
+
+    /// The wire spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Person => "person",
+            Self::Agent => "agent",
+        }
+    }
+}
+
+/// A revision of a request that a person sent back, kept as it was asked.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Revision {
+    /// Its number.
+    pub revision: u32,
+    /// The Agent's reason then.
+    pub reason: String,
+    /// The step's target then.
+    pub target: String,
+    /// The links then.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<ApprovalLink>,
+    /// The options offered then, if any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<ApprovalOption>,
+    /// The form schema asked then, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<serde_json::Value>,
+    /// When it was asked, as Unix seconds.
+    pub at: f64,
+}
+
+/// What a thread entry is.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreadKind {
+    /// A person's notes sending the request back to be asked again.
+    Rework,
+    /// A person's message, to be answered by the Agent.
+    Say,
+    /// The Agent's answer.
+    Reply,
+}
+
+/// One message on a request.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ThreadEntry {
+    /// What it is.
+    pub kind: ThreadKind,
+    /// The authenticated person, or the Agent's codename.
+    pub by: String,
+    /// When, as Unix seconds.
+    pub at: f64,
+    /// The words; an Agent's are untrusted like its reason.
+    pub text: String,
+    /// The revision it was said about.
+    pub revision: u32,
+    /// For a person's entry, when the Agent was told, as Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told_at: Option<f64>,
+}
+
+/// A change to a pending request: a person sends it back or talks about it, or the Agent
+/// answers or asks again. See [`ApprovalStore::amend_approval`].
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub enum Amendment {
+    /// A person's notes: the step is not approved and the Agent may ask again.
+    Rework {
+        /// The authenticated person.
+        by: String,
+        /// What to change.
+        note: String,
+        /// When, as Unix seconds.
+        at: f64,
+    },
+    /// A person's message for the Agent to answer.
+    Say {
+        /// The authenticated person.
+        by: String,
+        /// What they say.
+        text: String,
+        /// When, as Unix seconds.
+        at: f64,
+    },
+    /// The Agent's answer on the request.
+    Reply {
+        /// The Agent's codename.
+        by: String,
+        /// What it says.
+        text: String,
+        /// When, as Unix seconds.
+        at: f64,
+    },
+    /// The Agent asks again after being sent back: the next revision.
+    Revise(Revising),
+    /// The Agent was told what the person said since it was last told.
+    Told {
+        /// When, as Unix seconds.
+        at: f64,
+    },
+}
+
+/// The Agent's next revision of a request.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub struct Revising {
+    /// The Run asking again.
+    pub run: RunId,
+    /// The new reason.
+    pub reason: String,
+    /// The new target of the step; its kind stays.
+    pub target: String,
+    /// The new links.
+    pub links: Vec<ApprovalLink>,
+    /// The new options offered, if any.
+    pub options: Vec<ApprovalOption>,
+    /// The new form schema, if any.
+    pub form: Option<serde_json::Value>,
+    /// When it asks, as Unix seconds.
+    pub at: f64,
+    /// When the revision expires as refused, as Unix seconds.
+    pub expires_at: f64,
+}
+
+impl Revising {
+    /// The next revision, asked by `run` at `at` and waiting until `expires_at`.
+    pub fn new(
+        run: RunId,
+        reason: impl Into<String>,
+        target: impl Into<String>,
+        links: Vec<ApprovalLink>,
+        at: f64,
+        expires_at: f64,
+    ) -> Self {
+        Self {
+            run,
+            reason: reason.into(),
+            target: target.into(),
+            links,
+            options: Vec::new(),
+            form: None,
+            at,
+            expires_at,
+        }
+    }
+
+    /// Sets the options offered on the revised request.
+    #[must_use]
+    pub fn with_options(mut self, options: Vec<ApprovalOption>) -> Self {
+        self.options = options;
+        self
+    }
+
+    /// Sets the form schema on the revised request.
+    #[must_use]
+    pub fn with_form(mut self, form: Option<serde_json::Value>) -> Self {
+        self.form = form;
+        self
+    }
+}
+
+/// One plan an Agent offers on a green ink request; approving picks one.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalOption {
+    /// Short identifier unique within the request.
+    pub id: String,
+    /// Short title shown to the signer.
+    pub title: String,
+    /// Markdown detail explaining this plan (the Agent's own words).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+    /// The step target this option covers if approved.
+    pub target: String,
+}
+
+impl ApprovalOption {
+    /// An option `id` with `title`, Markdown `detail` and step `target`.
+    pub fn new(
+        id: impl Into<String>,
+        title: impl Into<String>,
+        detail: impl Into<String>,
+        target: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            detail: detail.into(),
+            target: target.into(),
+        }
+    }
+
+    fn validate(&self, kind: &str, limits: &ApprovalLimits) -> io::Result<()> {
+        validate_registry_key(&self.id)?;
+        if !limits.name_bytes.allows(self.id.len()) {
+            return Err(invalid_input(&format!(
+                "an option's id must be at most {} bytes",
+                limits.name_bytes
+            )));
+        }
+        if !valid_text(&self.title, limits.signer_bytes, false) {
+            return Err(invalid_input(&format!(
+                "an option's title must be 1 to {} bytes without control characters",
+                limits.signer_bytes
+            )));
+        }
+        if !self.detail.is_empty() && !valid_text(&self.detail, limits.reason_bytes, true) {
+            return Err(invalid_input(&format!(
+                "an option's detail must be at most {} bytes without control characters other than newlines",
+                limits.reason_bytes
+            )));
+        }
+        ActionScope::try_new(kind, &self.target)?;
+        Ok(())
+    }
 }
 
 /// An address an Agent gives with a request: a pull request, a build, a ticket.
@@ -154,6 +435,28 @@ impl ApprovalRequest {
         self
     }
 
+    /// Offers plans for the signer to choose between when approving.
+    #[must_use]
+    pub fn with_options(mut self, options: Vec<ApprovalOption>) -> Self {
+        self.options = options;
+        self
+    }
+
+    /// Attaches a `guatiao-intake` form schema to be answered by the person.
+    #[must_use]
+    pub fn with_form(mut self, form: serde_json::Value) -> Self {
+        self.form = Some(form);
+        self
+    }
+
+    /// Marks this request as an `ask_person` question with `title`, with no green ink step.
+    #[must_use]
+    pub fn asking_question(mut self, title: impl Into<String>) -> Self {
+        self.question = true;
+        self.title = Some(title.into());
+        self
+    }
+
     /// Names the role a proposed Mission asks for.
     #[must_use]
     pub fn proposing_role(mut self, role: Option<String>) -> Self {
@@ -211,6 +514,14 @@ impl ApprovalRequest {
             proposed_role: None,
             rearmed: None,
             links: Vec::new(),
+            revision: 1,
+            earlier: Vec::new(),
+            thread: Vec::new(),
+            awaiting: Awaiting::Person,
+            options: Vec::new(),
+            question: false,
+            title: None,
+            form: None,
         };
         request.validate_fields(limits)?;
         Ok(request)
@@ -243,6 +554,40 @@ impl ApprovalRequest {
         }
         for link in &self.links {
             link.validate(limits)?;
+        }
+        if !limits.options.allows(self.options.len()) {
+            return Err(invalid_input(&format!(
+                "a request offers at most {} options (registry.limits.approvals options)",
+                limits.options
+            )));
+        }
+        let mut seen = BTreeSet::new();
+        for option in &self.options {
+            option.validate(&self.scope.kind, limits)?;
+            if !seen.insert(option.id.as_str()) {
+                return Err(invalid_input(&format!(
+                    "option {:?} appears more than once on the request",
+                    option.id
+                )));
+            }
+        }
+        if self.question {
+            let title = self.title.as_deref().unwrap_or("");
+            if !valid_text(title, limits.signer_bytes, false) {
+                return Err(invalid_input(&format!(
+                    "a question's title must be 1 to {} bytes without control characters",
+                    limits.signer_bytes
+                )));
+            }
+            if !self.options.is_empty() {
+                return Err(invalid_input("a question does not offer step options"));
+            }
+            if self.form.is_none() {
+                return Err(invalid_input("a question requires a form"));
+            }
+        }
+        if let Some(form) = &self.form {
+            validate_form_schema(form, limits)?;
         }
         Ok(())
     }
@@ -344,6 +689,12 @@ pub struct Approval {
     /// lapses with neither this nor `spent_at` set was never used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub used_at: Option<f64>,
+    /// Which offered option was approved, when the request offered options.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub option: Option<String>,
+    /// Typed answers the person gave to the request's `form`, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answers: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 impl Approval {
@@ -369,6 +720,10 @@ pub struct Ruling {
     pub expires_at: Option<f64>,
     /// What to tell the Agent.
     pub note: Option<String>,
+    /// Which offered option the person approved, when the request offered options.
+    pub option: Option<String>,
+    /// Typed answers the person gave to the request's `form`, if any.
+    pub answers: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 impl Ruling {
@@ -380,6 +735,8 @@ impl Ruling {
             at,
             expires_at: Some(expires_at),
             note: None,
+            option: None,
+            answers: None,
         }
     }
 
@@ -391,6 +748,8 @@ impl Ruling {
             at,
             expires_at: None,
             note,
+            option: None,
+            answers: None,
         }
     }
 
@@ -398,6 +757,20 @@ impl Ruling {
     #[must_use]
     pub fn with_note(mut self, note: impl Into<String>) -> Self {
         self.note = Some(note.into());
+        self
+    }
+
+    /// Approves the offered option `option`.
+    #[must_use]
+    pub fn with_option(mut self, option: impl Into<String>) -> Self {
+        self.option = Some(option.into());
+        self
+    }
+
+    /// Attaches validated form `answers` from the person.
+    #[must_use]
+    pub fn with_answers(mut self, answers: serde_json::Map<String, serde_json::Value>) -> Self {
+        self.answers = Some(answers);
         self
     }
 }
@@ -897,6 +1270,23 @@ pub trait ApprovalStore {
         expires_at: f64,
     ) -> io::Result<ApprovalRequest>;
 
+    /// Changes a pending request: a person's notes or message, the Agent's answer or its next
+    /// revision, or the mark that the Agent was told. The request stays pending, and its expiry
+    /// is its own (a revision sets a new one). Returns the request as it now stands.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` for an unknown request; `AlreadyExists` for one already decided or expired;
+    /// `InvalidInput` for a message or revision out of bounds, or a revision of a request no
+    /// one sent back.
+    fn amend_approval(
+        &self,
+        operation: &str,
+        id: &str,
+        amendment: &Amendment,
+        now: f64,
+    ) -> io::Result<ApprovalRequest>;
+
     /// Records that the Mission's Station took up a re-armed request.
     ///
     /// # Errors
@@ -1091,7 +1481,9 @@ impl ApprovalStore for FileRegistry {
             .into_iter()
             .find_map(|status| match status {
                 ApprovalStatus::Decided(approval)
-                    if approval.request.scope.covers(scope) && approval.is_live(now) =>
+                    if !approval.request.question
+                        && approval.request.scope.covers(scope)
+                        && approval.is_live(now) =>
                 {
                     Some(approval)
                 }
@@ -1109,7 +1501,10 @@ impl ApprovalStore for FileRegistry {
                 io::ErrorKind::NotFound,
                 "no such green ink request",
             )),
-            Some(ApprovalStatus::Decided(approval)) if approval.decision == ruling.decision => {
+            Some(ApprovalStatus::Decided(approval))
+                if approval.decision == ruling.decision
+                    && (ruling.option.is_none() || approval.option == ruling.option) =>
+            {
                 Ok(approval)
             }
             Some(ApprovalStatus::Decided(approval)) => Err(io::Error::new(
@@ -1117,7 +1512,7 @@ impl ApprovalStore for FileRegistry {
                 format!("the request was already {}", approval.decision.as_str()),
             )),
             Some(ApprovalStatus::Pending(request)) => {
-                let approval = ruled(request, ruling);
+                let approval = ruled(request, ruling)?;
                 self.settle_locked(&approval)?;
                 Ok(approval)
             }
@@ -1222,6 +1617,27 @@ impl ApprovalStore for FileRegistry {
         Ok(request)
     }
 
+    fn amend_approval(
+        &self,
+        operation: &str,
+        id: &str,
+        amendment: &Amendment,
+        now: f64,
+    ) -> io::Result<ApprovalRequest> {
+        validate_registry_key(operation)?;
+        validate_registry_key(id)?;
+        let _lock = self.lock()?;
+        let request = pending_for_amendment(self.status_locked(operation, id, now)?)?;
+        let request = amended(request, amendment, &self.current_limits().approvals)?;
+        self.write_json(
+            &self
+                .approvals_dir("pending", operation)
+                .join(format!("{id}.json")),
+            &request,
+        )?;
+        Ok(request)
+    }
+
     fn mark_rearming_told(&self, operation: &str, id: &str, at: f64) -> io::Result<()> {
         validate_registry_key(operation)?;
         validate_registry_key(id)?;
@@ -1320,26 +1736,18 @@ impl ApprovalStore for FileRegistry {
         {
             return Ok(None);
         }
-        let Some(mut class) = self
-            .class_authorizations_locked(&request.operation)?
-            .into_iter()
-            .find(|class| {
-                class.is_live(now)
-                    && class.covers(&request.agent, role, clearance, &request.scope)
-                    && class.allows_proposed_role(request, role)
-            })
+        let classes = self.class_authorizations_locked(&request.operation)?;
+        let Some((class, approval)) = match_class_approval(classes, request, role, clearance, now)
         else {
             return Ok(None);
         };
-        class.uses += 1;
         self.write_json(
             &self
                 .class_dir(&request.operation)
                 .join(format!("{}.json", class.id)),
             &class,
         )?;
-        let approval = class_approval(request, &class, now);
-        self.index_locked(request)?;
+        self.index_locked(&approval.request)?;
         self.write_json(
             &self
                 .approvals_dir("decided", &request.operation)
@@ -1398,6 +1806,118 @@ impl ApprovalStore for FileRegistry {
     }
 }
 
+/// The pending request in `status`, or why it cannot be amended.
+pub(super) fn pending_for_amendment(status: Option<ApprovalStatus>) -> io::Result<ApprovalRequest> {
+    match status {
+        None => Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "no such green ink request",
+        )),
+        Some(ApprovalStatus::Pending(request)) => Ok(request),
+        Some(ApprovalStatus::Decided(approval)) => Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("the request was already {}", approval.decision.as_str()),
+        )),
+    }
+}
+
+/// `request` changed by `amendment`: what a pending request becomes when a person sends it back
+/// or talks about it, or its Agent answers or asks again.
+pub(super) fn amended(
+    mut request: ApprovalRequest,
+    amendment: &Amendment,
+    limits: &ApprovalLimits,
+) -> io::Result<ApprovalRequest> {
+    match amendment {
+        Amendment::Rework { by, note, at } => {
+            request.say(ThreadKind::Rework, by, note, *at, limits)?;
+            request.awaiting = Awaiting::Agent;
+        }
+        Amendment::Say { by, text, at } => {
+            request.say(ThreadKind::Say, by, text, *at, limits)?;
+            request.awaiting = Awaiting::Agent;
+        }
+        Amendment::Reply { by, text, at } => {
+            request.say(ThreadKind::Reply, by, text, *at, limits)?;
+            request.awaiting = Awaiting::Person;
+        }
+        Amendment::Told { at } => {
+            for entry in request
+                .thread
+                .iter_mut()
+                .filter(|entry| entry.kind != ThreadKind::Reply && entry.told_at.is_none())
+            {
+                entry.told_at = Some(*at);
+            }
+        }
+        Amendment::Revise(revising) => {
+            if request.awaiting != Awaiting::Agent {
+                return Err(invalid_input(
+                    "the request was not sent back, so there is nothing to ask again",
+                ));
+            }
+            let scope = ActionScope::try_new(&request.scope.kind, &revising.target)?;
+            request.earlier.push(Revision {
+                revision: request.revision,
+                reason: std::mem::replace(&mut request.reason, revising.reason.clone()),
+                target: std::mem::replace(&mut request.scope.target, scope.target),
+                links: std::mem::replace(&mut request.links, revising.links.clone()),
+                options: std::mem::replace(&mut request.options, revising.options.clone()),
+                form: std::mem::replace(&mut request.form, revising.form.clone()),
+                at: request.requested_at,
+            });
+            request.revision += 1;
+            request.run = revising.run.clone();
+            request.requested_at = revising.at;
+            request.expires_at = revising.expires_at;
+            request.awaiting = Awaiting::Person;
+            request.validate(limits)?;
+        }
+    }
+    Ok(request)
+}
+
+impl ApprovalRequest {
+    fn say(
+        &mut self,
+        kind: ThreadKind,
+        by: &str,
+        text: &str,
+        at: f64,
+        limits: &ApprovalLimits,
+    ) -> io::Result<()> {
+        if !valid_text(by, limits.signer_bytes, false) {
+            return Err(invalid_input(&format!(
+                "the speaker must be 1 to {} bytes",
+                limits.signer_bytes
+            )));
+        }
+        if !at.is_finite() || at <= 0.0 {
+            return Err(invalid_input("a message needs a positive time"));
+        }
+        let said: usize = self.thread.iter().map(|entry| entry.text.len()).sum();
+        if !valid_text(text, limits.thread_bytes, true)
+            || !limits.thread_bytes.allows(said + text.len())
+        {
+            return Err(invalid_input(&format!(
+                "a message must not be empty or hold control characters other than newlines, \
+                 and a request's thread holds at most {} bytes (registry.limits.approvals \
+                 thread_bytes)",
+                limits.thread_bytes
+            )));
+        }
+        self.thread.push(ThreadEntry {
+            kind,
+            by: by.to_owned(),
+            at,
+            text: text.to_owned(),
+            revision: self.revision,
+            told_at: None,
+        });
+        Ok(())
+    }
+}
+
 /// What a request that expired undecided is once re-armed.
 pub(super) fn rearmed(
     mut request: ApprovalRequest,
@@ -1414,7 +1934,8 @@ pub(super) fn never_used(approvals: Vec<Approval>, since: f64, now: f64) -> Vec<
     let mut lapsed: Vec<Approval> = approvals
         .into_iter()
         .filter(|approval| {
-            approval.decision == Decision::Approved
+            !approval.request.question
+                && approval.decision == Decision::Approved
                 && approval.revoked.is_none()
                 && approval.spent_at.is_none()
                 && approval.used_at.is_none()
@@ -1536,12 +2057,58 @@ pub(super) fn expired(request: &ApprovalRequest) -> Approval {
         notified_at: None,
         spent_at: None,
         used_at: None,
+        option: None,
+        answers: None,
     }
 }
 
 /// The record of a person's ruling on a pending request.
-pub(super) fn ruled(request: ApprovalRequest, ruling: &Ruling) -> Approval {
-    Approval {
+pub(super) fn ruled(mut request: ApprovalRequest, ruling: &Ruling) -> io::Result<Approval> {
+    let option = match (ruling.decision, ruling.option.as_deref()) {
+        (Decision::Approved, Some(id)) if !request.options.is_empty() => {
+            let picked = request
+                .options
+                .iter()
+                .find(|opt| opt.id == id)
+                .ok_or_else(|| invalid_input(&format!("the request has no option {id:?}")))?;
+            request.scope.target = picked.target.clone();
+            Some(picked.id.clone())
+        }
+        (Decision::Approved, None) if !request.options.is_empty() => {
+            return Err(invalid_input("choose an option on the request to approve"));
+        }
+        (Decision::Approved, Some(_)) => {
+            return Err(invalid_input("this request offers no options"));
+        }
+        (_, Some(_)) => {
+            return Err(invalid_input("only an approval chooses an option"));
+        }
+        (_, None) => None,
+    };
+    let answers = match (ruling.decision, &request.form, &ruling.answers) {
+        (Decision::Approved, Some(schema), Some(answers)) => {
+            validate_form_answers(schema, answers)?;
+            Some(answers.clone())
+        }
+        (Decision::Approved, Some(_), None) if request.question => {
+            return Err(invalid_input("provide answers to the question's form"));
+        }
+        (Decision::Approved, Some(schema), None) => {
+            let empty = serde_json::Map::new();
+            validate_form_answers(schema, &empty)?;
+            None
+        }
+        (Decision::Approved, None, Some(_)) => {
+            return Err(invalid_input("this request has no form to answer"));
+        }
+        (_, _, Some(_)) => {
+            return Err(invalid_input(
+                "only an approval or answer carries form answers",
+            ));
+        }
+        (_, _, None) => None,
+    };
+    Ok(Approval {
         request,
         decision: ruling.decision,
         signer: ruling.signer.clone(),
@@ -1552,7 +2119,9 @@ pub(super) fn ruled(request: ApprovalRequest, ruling: &Ruling) -> Approval {
         notified_at: None,
         spent_at: None,
         used_at: None,
-    }
+        option,
+        answers,
+    })
 }
 
 /// The approval a class authorisation gives a request at `now`: it lasts as long as the
@@ -1560,6 +2129,7 @@ pub(super) fn ruled(request: ApprovalRequest, ruling: &Ruling) -> Approval {
 pub(super) fn class_approval(
     request: &ApprovalRequest,
     class: &ClassAuthorization,
+    option: Option<String>,
     now: f64,
 ) -> Approval {
     Approval {
@@ -1573,7 +2143,50 @@ pub(super) fn class_approval(
         notified_at: Some(now),
         spent_at: None,
         used_at: None,
+        option,
+        answers: None,
     }
+}
+
+/// Finds the first live class authorisation covering `request` (or, when `request.options` is
+/// non-empty, its first covered option) and returns the incremented class and approval.
+pub(super) fn match_class_approval(
+    classes: Vec<ClassAuthorization>,
+    request: &ApprovalRequest,
+    role: Option<&str>,
+    clearance: &str,
+    now: f64,
+) -> Option<(ClassAuthorization, Approval)> {
+    if request.question || request.form.is_some() {
+        return None;
+    }
+    let matches = |class: &ClassAuthorization, scope: &ActionScope| {
+        class.is_live(now)
+            && class.covers(&request.agent, role, clearance, scope)
+            && class.allows_proposed_role(request, role)
+    };
+    if request.options.is_empty() {
+        let mut class = classes
+            .into_iter()
+            .find(|class| matches(class, &request.scope))?;
+        class.uses += 1;
+        let approval = class_approval(request, &class, None, now);
+        return Some((class, approval));
+    }
+    for option in &request.options {
+        let scope = ActionScope {
+            kind: request.scope.kind.clone(),
+            target: option.target.clone(),
+        };
+        if let Some(mut class) = classes.iter().find(|class| matches(class, &scope)).cloned() {
+            class.uses += 1;
+            let mut approved = request.clone();
+            approved.scope.target = option.target.clone();
+            let approval = class_approval(&approved, &class, Some(option.id.clone()), now);
+            return Some((class, approval));
+        }
+    }
+    None
 }
 
 pub(super) fn validate_ruling(ruling: &Ruling, limits: &ApprovalLimits) -> io::Result<()> {
@@ -1615,6 +2228,127 @@ fn valid_text(value: &str, max_bytes: Limit, multiline: bool) -> bool {
 
 fn invalid_input(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
+}
+
+/// Checks a `guatiao-intake` JSON Schema for a request's `form`: object with declared properties,
+/// within `limits.form_fields`, and with no `x-sensitive` or `writeOnly` fields (those belong to
+/// `secret_request`).
+///
+/// # Errors
+///
+/// `InvalidInput` naming the violation.
+pub fn validate_form_schema(schema: &serde_json::Value, limits: &ApprovalLimits) -> io::Result<()> {
+    let Some(root) = schema.as_object() else {
+        return Err(invalid_input("a form must be a JSON Schema object"));
+    };
+    if let Some(kind) = root.get("type").and_then(serde_json::Value::as_str)
+        && kind != "object"
+    {
+        return Err(invalid_input("a form schema's type must be \"object\""));
+    }
+    let Some(properties) = root
+        .get("properties")
+        .and_then(serde_json::Value::as_object)
+    else {
+        return Err(invalid_input(
+            "a form schema must declare its questions in properties",
+        ));
+    };
+    if properties.is_empty() {
+        return Err(invalid_input(
+            "a form schema must declare at least one field in properties",
+        ));
+    }
+    let mut field_count = 0usize;
+    walk_form_schema(schema, 0, &mut field_count)?;
+    if !limits.form_fields.allows(field_count) {
+        return Err(invalid_input(&format!(
+            "a form asks at most {} fields (registry.limits.approvals form_fields)",
+            limits.form_fields
+        )));
+    }
+    let value =
+        guatiao_serde::from_serde(schema).map_err(|error| invalid_input(&error.to_string()))?;
+    let schema_ref = guatiao::schema::read::SchemaRef::new(&value)
+        .ok_or_else(|| invalid_input("a form must be a JSON Schema object"))?;
+    let generated = guatiao_intake::for_schema(schema_ref, guatiao::Alloc::rust())
+        .map_err(|error| invalid_input(&error.to_string()))?;
+    let form_ref = guatiao_intake::FormRef::new(&generated)
+        .ok_or_else(|| invalid_input("the form schema could not be turned into a form"))?;
+    guatiao_intake::check(schema_ref, form_ref)
+        .map_err(|error| invalid_input(&error.to_string()))?;
+    Ok(())
+}
+
+fn walk_form_schema(
+    value: &serde_json::Value,
+    depth: usize,
+    field_count: &mut usize,
+) -> io::Result<()> {
+    if depth >= guatiao::value::error::MAX_DEPTH as usize {
+        return Err(invalid_input("the form schema is nested too deeply"));
+    }
+    match value {
+        serde_json::Value::Object(map) => {
+            if map.get("x-sensitive").and_then(serde_json::Value::as_bool) == Some(true)
+                || map.get("writeOnly").and_then(serde_json::Value::as_bool) == Some(true)
+            {
+                return Err(invalid_input(
+                    "a form field marked x-sensitive or writeOnly is not accepted here; use \
+                     secret_request for secrets",
+                ));
+            }
+            if let Some(props) = map.get("properties").and_then(serde_json::Value::as_object) {
+                *field_count = field_count.saturating_add(props.len());
+            }
+            for child in map.values() {
+                walk_form_schema(child, depth + 1, field_count)?;
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for child in items {
+                walk_form_schema(child, depth + 1, field_count)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Checks `answers` against `schema` (`guatiao::schema`), refusing missing required fields,
+/// wrong types/bounds, or undeclared keys unless `additionalProperties` allows them.
+///
+/// # Errors
+///
+/// `InvalidInput` naming the first field that does not fit.
+pub fn validate_form_answers(
+    schema: &serde_json::Value,
+    answers: &serde_json::Map<String, serde_json::Value>,
+) -> io::Result<()> {
+    let schema_value =
+        guatiao_serde::from_serde(schema).map_err(|error| invalid_input(&error.to_string()))?;
+    let schema_ref = guatiao::schema::read::SchemaRef::new(&schema_value)
+        .ok_or_else(|| invalid_input("the request's form is not a schema object"))?;
+    let answers_json = serde_json::Value::Object(answers.clone());
+    let answers_value = guatiao_serde::from_serde(&answers_json)
+        .map_err(|error| invalid_input(&error.to_string()))?;
+    guatiao::schema::validate::validate_map(schema_ref, &answers_value)
+        .map_err(|error| invalid_input(&error.to_string()))?;
+    let open = schema
+        .get("additionalProperties")
+        .is_some_and(|v| v.is_object() || v.as_bool() == Some(true));
+    if !open {
+        for key in answers.keys() {
+            if schema_ref.find(key).is_none() {
+                let known: Vec<&str> = schema_ref.fields().map(|field| field.key()).collect();
+                return Err(invalid_input(&format!(
+                    "unknown field '{key}'; known fields are: {}",
+                    known.join(", ")
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn json_files(directory: &Path) -> io::Result<Vec<PathBuf>> {
@@ -1663,6 +2397,9 @@ mod tests {
         requests_are_listed_by_the_kind_of_step,
         a_revocation_keeps_its_note,
         a_request_with_links_round_trips,
+        a_request_is_sent_back_talked_over_and_asked_again,
+        a_request_with_options_picks_one_and_covers_only_it,
+        a_request_form_validates_schema_answers_and_refuses_secrets,
     );
 
     const NOW: f64 = 1_800_000_000.0;
@@ -1904,6 +2641,173 @@ mod tests {
         ];
         expected.sort();
         assert_eq!(found, expected);
+    }
+
+    fn a_request_is_sent_back_talked_over_and_asked_again(store: &dyn Store) {
+        let registry = store.handle();
+        let asked = request("rework", "merge", "PR 42");
+        registry.request_approval(&asked).unwrap();
+        let again = |at: f64| {
+            Amendment::Revise(Revising::new(
+                RunId::try_new("provider-id-2").unwrap(),
+                "Split as asked",
+                "PR 43",
+                Vec::new(),
+                at,
+                at + 3600.0,
+            ))
+        };
+        // Nothing to ask again until a person sent it back.
+        let early = registry
+            .amend_approval("G", &asked.id, &again(NOW + 5.0), NOW + 5.0)
+            .unwrap_err();
+        assert_eq!(early.kind(), io::ErrorKind::InvalidInput);
+
+        let sent = registry
+            .amend_approval(
+                "G",
+                &asked.id,
+                &Amendment::Rework {
+                    by: "ana".into(),
+                    note: "split the pull request".into(),
+                    at: NOW + 10.0,
+                },
+                NOW + 10.0,
+            )
+            .unwrap();
+        assert_eq!(sent.awaiting, Awaiting::Agent);
+        assert_eq!((sent.revision, sent.thread.len()), (1, 1));
+        assert_eq!(sent.thread[0].kind, ThreadKind::Rework);
+        assert_eq!(sent.thread[0].told_at, None);
+
+        let told = registry
+            .amend_approval(
+                "G",
+                &asked.id,
+                &Amendment::Told { at: NOW + 11.0 },
+                NOW + 11.0,
+            )
+            .unwrap();
+        assert_eq!(told.thread[0].told_at, Some(NOW + 11.0));
+
+        let replied = registry
+            .amend_approval(
+                "G",
+                &asked.id,
+                &Amendment::Reply {
+                    by: "007".into(),
+                    text: "which part first?".into(),
+                    at: NOW + 20.0,
+                },
+                NOW + 20.0,
+            )
+            .unwrap();
+        assert_eq!(replied.awaiting, Awaiting::Person);
+        let said = registry
+            .amend_approval(
+                "G",
+                &asked.id,
+                &Amendment::Say {
+                    by: "ana".into(),
+                    text: "the docs".into(),
+                    at: NOW + 25.0,
+                },
+                NOW + 25.0,
+            )
+            .unwrap();
+        assert_eq!(said.awaiting, Awaiting::Agent);
+
+        let revised = registry
+            .amend_approval("G", &asked.id, &again(NOW + 30.0), NOW + 30.0)
+            .unwrap();
+        assert_eq!(revised.id, asked.id);
+        assert_eq!(revised.revision, 2);
+        assert_eq!(revised.awaiting, Awaiting::Person);
+        assert_eq!(revised.scope.target, "PR 43");
+        assert_eq!(revised.reason, "Split as asked");
+        assert_eq!(revised.expires_at, NOW + 30.0 + 3600.0);
+        assert_eq!(revised.thread.len(), 3);
+        assert_eq!(revised.earlier.len(), 1);
+        assert_eq!(revised.earlier[0].revision, 1);
+        assert_eq!(revised.earlier[0].target, "PR 42");
+        assert_eq!(revised.earlier[0].reason, "the release is ready");
+        let waiting = registry.pending_approvals("G", NOW + 31.0).unwrap();
+        assert_eq!(waiting, [revised.clone()]);
+
+        // An approval after the thread signs the latest revision only.
+        let decided = registry
+            .decide_approval(
+                "G",
+                &asked.id,
+                &Ruling::approve("ana", NOW + 40.0, NOW + 400.0),
+            )
+            .unwrap();
+        assert_eq!(decided.request.revision, 2);
+        assert_eq!(decided.request.scope.target, "PR 43");
+        let found = registry
+            .live_approval(
+                "G",
+                "mission-1",
+                &ActionScope::try_new("merge", "PR 42").unwrap(),
+                NOW + 41.0,
+            )
+            .unwrap();
+        assert!(found.is_none(), "revision 1's step is not covered");
+        assert!(
+            registry
+                .live_approval("G", "mission-1", &decided.request.scope, NOW + 41.0)
+                .unwrap()
+                .is_some()
+        );
+        let late = registry
+            .amend_approval(
+                "G",
+                &asked.id,
+                &Amendment::Say {
+                    by: "ana".into(),
+                    text: "too late".into(),
+                    at: NOW + 50.0,
+                },
+                NOW + 50.0,
+            )
+            .unwrap_err();
+        assert_eq!(late.kind(), io::ErrorKind::AlreadyExists);
+        let unknown = registry
+            .amend_approval("G", "green-ink-none", &Amendment::Told { at: NOW }, NOW)
+            .unwrap_err();
+        assert_eq!(unknown.kind(), io::ErrorKind::NotFound);
+
+        // A thread has a bound, named by its setting.
+        let chatty = request("chatty", "merge", "PR 44");
+        registry.request_approval(&chatty).unwrap();
+        let most = ApprovalLimits::default().thread_bytes.or_max();
+        let refused = registry
+            .amend_approval(
+                "G",
+                &chatty.id,
+                &Amendment::Say {
+                    by: "ana".into(),
+                    text: "w".repeat(most + 1),
+                    at: NOW + 60.0,
+                },
+                NOW + 60.0,
+            )
+            .unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
+        assert!(refused.to_string().contains("thread_bytes"), "{refused}");
+        let fits = Amendment::Say {
+            by: "ana".into(),
+            text: "w".repeat(most),
+            at: NOW + 61.0,
+        };
+        registry
+            .amend_approval("G", &chatty.id, &fits, NOW + 61.0)
+            .unwrap();
+        assert!(
+            registry
+                .amend_approval("G", &chatty.id, &fits, NOW + 62.0)
+                .is_err()
+        );
     }
 
     fn a_request_with_links_round_trips(store: &dyn Store) {
@@ -2441,5 +3345,248 @@ mod tests {
             registry.request_approval(&untimed).unwrap_err().kind(),
             io::ErrorKind::InvalidInput
         );
+    }
+
+    fn a_request_with_options_picks_one_and_covers_only_it(store: &dyn Store) {
+        let registry = store.handle();
+        let options = vec![
+            ApprovalOption::new(
+                "a",
+                "Push main",
+                "Push directly to **main**.",
+                "origin:refs/heads/main",
+            ),
+            ApprovalOption::new(
+                "b",
+                "Push release",
+                "Push to **release** instead.",
+                "origin:refs/heads/release",
+            ),
+        ];
+        let asked = request("opts-1", "push", "origin:refs/heads/main")
+            .with_options(options.clone())
+            .expiring(NOW, HOUR);
+        registry.request_approval(&asked).unwrap();
+        let pending = registry.pending_approvals("G", NOW + 1.0).unwrap();
+        assert_eq!(pending[0].options, options);
+
+        // Approving without picking or picking an unknown option is refused.
+        assert_eq!(
+            registry
+                .decide_approval(
+                    "G",
+                    &asked.id,
+                    &Ruling::approve("ana", NOW + 2.0, NOW + 60.0)
+                )
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            registry
+                .decide_approval(
+                    "G",
+                    &asked.id,
+                    &Ruling::approve("ana", NOW + 2.0, NOW + 60.0).with_option("z"),
+                )
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+
+        let decided = registry
+            .decide_approval(
+                "G",
+                &asked.id,
+                &Ruling::approve("ana", NOW + 3.0, NOW + 600.0).with_option("b"),
+            )
+            .unwrap();
+        assert_eq!(decided.option.as_deref(), Some("b"));
+        assert_eq!(decided.request.scope.target, "origin:refs/heads/release");
+        assert!(
+            registry
+                .live_approval(
+                    "G",
+                    "mission-1",
+                    &ActionScope::try_new("push", "origin:refs/heads/main").unwrap(),
+                    NOW + 4.0
+                )
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            registry
+                .live_approval(
+                    "G",
+                    "mission-1",
+                    &ActionScope::try_new("push", "origin:refs/heads/release").unwrap(),
+                    NOW + 4.0
+                )
+                .unwrap()
+                .is_some()
+        );
+
+        // A class authorisation covering only option b approves only option b.
+        let class = ClassAuthorization::new(
+            "G",
+            vec!["push".to_owned()],
+            "origin:refs/heads/ai6/*",
+            "ana",
+            NOW,
+            NOW + 600.0,
+        )
+        .for_agents(vec!["007".to_owned()]);
+        registry.put_class_authorization(&class).unwrap();
+        let class_asked = request("opts-class", "push", "origin:refs/heads/main")
+            .with_options(vec![
+                ApprovalOption::new("a", "Main", "", "origin:refs/heads/main"),
+                ApprovalOption::new("b", "Docs", "", "origin:refs/heads/ai6/docs"),
+            ])
+            .expiring(NOW, HOUR);
+        let auto = registry
+            .approve_by_class(&class_asked, None, "field", NOW + 5.0)
+            .unwrap()
+            .expect("option b matches the class authorisation");
+        assert_eq!(auto.option.as_deref(), Some("b"));
+        assert_eq!(auto.request.scope.target, "origin:refs/heads/ai6/docs");
+
+        // More than `options` limit is refused naming the setting.
+        let most = ApprovalLimits::default().options.or_max();
+        let too_many: Vec<ApprovalOption> = (0..=most)
+            .map(|i| {
+                ApprovalOption::new(
+                    format!("o{i}"),
+                    format!("Plan {i}"),
+                    "",
+                    format!("origin:refs/heads/b{i}"),
+                )
+            })
+            .collect();
+        let err = ApprovalRequest::try_new(
+            "G",
+            MissionId::try_new("mission-1").unwrap(),
+            RunId::try_new("run-1").unwrap(),
+            "007",
+            ActionScope::try_new("push", "origin:refs/heads/b0").unwrap(),
+            "choose",
+            "opts-too-many",
+            &ApprovalLimits::default(),
+        )
+        .unwrap()
+        .with_options(too_many)
+        .expiring(NOW, HOUR)
+        .validate(&ApprovalLimits::default())
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert!(err.to_string().contains("options"), "{err}");
+    }
+
+    fn a_request_form_validates_schema_answers_and_refuses_secrets(store: &dyn Store) {
+        let registry = store.handle();
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "target_env": {
+                    "type": "string",
+                    "title": "Environment",
+                    "enum": ["staging", "production"]
+                },
+                "replicas": {
+                    "type": "integer",
+                    "title": "Replicas",
+                    "minimum": 1,
+                    "maximum": 10
+                }
+            },
+            "required": ["target_env", "replicas"]
+        });
+        let asked = request("form-1", QUESTION_KIND, "Deploy parameters")
+            .asking_question("Deploy parameters")
+            .with_form(schema)
+            .expiring(NOW, HOUR);
+        registry.request_approval(&asked).unwrap();
+        let pending = registry.pending_approvals("G", NOW + 1.0).unwrap();
+        assert!(pending[0].question);
+        assert_eq!(pending[0].title.as_deref(), Some("Deploy parameters"));
+
+        // Missing or wrong-typed answers are refused.
+        for bad in [
+            serde_json::json!({ "target_env": "staging" }),
+            serde_json::json!({ "target_env": "staging", "replicas": "three" }),
+            serde_json::json!({ "target_env": "invalid", "replicas": 2 }),
+            serde_json::json!({ "target_env": "staging", "replicas": 2, "extra": true }),
+        ] {
+            let map = bad.as_object().unwrap().clone();
+            assert_eq!(
+                registry
+                    .decide_approval(
+                        "G",
+                        &asked.id,
+                        &Ruling::approve("ana", NOW + 2.0, NOW + 60.0).with_answers(map),
+                    )
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::InvalidInput,
+                "{bad}"
+            );
+        }
+
+        let good: serde_json::Map<String, serde_json::Value> = serde_json::from_value(
+            serde_json::json!({ "target_env": "production", "replicas": 3 }),
+        )
+        .unwrap();
+        let decided = registry
+            .decide_approval(
+                "G",
+                &asked.id,
+                &Ruling::approve("ana", NOW + 3.0, NOW + 600.0).with_answers(good.clone()),
+            )
+            .unwrap();
+        assert_eq!(decided.answers.as_ref(), Some(&good));
+        // A question is not green ink: `live_approval` and `lapsed_approvals` ignore it.
+        assert!(
+            registry
+                .live_approval(
+                    "G",
+                    "mission-1",
+                    &ActionScope::try_new(QUESTION_KIND, "Deploy parameters").unwrap(),
+                    NOW + 4.0,
+                )
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            registry
+                .lapsed_approvals("G", 0.0, NOW + 700.0)
+                .unwrap()
+                .is_empty()
+        );
+
+        // Sensitive fields (`x-sensitive` and `writeOnly`) are refused pointing to `secret_request`.
+        for key in ["x-sensitive", "writeOnly"] {
+            let sensitive = serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "token": { "type": "string", key: true }
+                }
+            });
+            let err = validate_form_schema(&sensitive, &ApprovalLimits::default()).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+            assert!(err.to_string().contains("secret_request"), "{err}");
+        }
+
+        // More than `form_fields` fields is refused naming the setting.
+        let most = ApprovalLimits::default().form_fields.or_max();
+        let mut props = serde_json::Map::new();
+        for i in 0..=most {
+            props.insert(format!("f{i}"), serde_json::json!({ "type": "string" }));
+        }
+        let err = validate_form_schema(
+            &serde_json::json!({ "type": "object", "properties": props }),
+            &ApprovalLimits::default(),
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert!(err.to_string().contains("form_fields"), "{err}");
     }
 }
