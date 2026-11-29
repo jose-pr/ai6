@@ -517,10 +517,18 @@ If the Agent's turn ends meanwhile, the Run closes and the Mission stays blocked
 
 An operator with `approval.decide` on the Operation sees the waiting steps on Outer Office's
 Green Ink page, or from `GET /v1/user/operations/{operation_id}/green-ink`,
-and approves one for a chosen time (one hour unless chosen) or rejects it with a reason.
+and approves one for a chosen time (one hour unless chosen), rejects it with a reason,
+sends it back for **rework** (`POST .../green-ink/{request_id}/rework` with `{"note"}`), or
+talks it over (`POST .../green-ink/{request_id}/say` with `{"text"}`).
 The signer is always the signed-in person. The Station holding the Mission tells the Agent
 the outcome, the step and the expiry (in a message to its live Run, or by resuming the
 Run with it), and the Mission is `working` again once nothing it asked for is pending.
+
+**Rework, talk it over, options, forms and `ask_person`.** A request tracks its `revision` (starting at `1`), `earlier` revisions, a `thread` of `rework`/`say`/`reply` messages bounded by `[registry.limits.approvals] thread_bytes` (64 KiB), and who it is `awaiting` (`person` or `agent`):
+
+- Sending `rework` or `say` hands the turn to the Agent (`awaiting = "agent"`), leaves the request out of the attention list until the Agent responds, and resumes the Run with the person's message. The Agent replies through `approval_reply` or submits an updated ask via `request_approval` with `revises` pointing at the waiting request ID (`revision` increments, the prior wording moves into `earlier`, and Outer Office shows a diff).
+- An Agent can offer up to `[registry.limits.approvals] options` (5) bounded step options (`id`, `label`, `target`, optional `detail` Markdown) on `request_approval`. Every option's scope is checked against the Operation policy (`deny`, `park`, clearance, class authorisations), and an approval names which `option` is authorized so only that target is covered (`POST .../approve` with `{"option"}` or `ai6ctl green-ink approve --option`).
+- An Agent can attach a JSON Schema `form` (up to `[registry.limits.approvals] form_fields`, 32 fields) to `request_approval` or ask a non-authorizing question with `ask_person` (`kind = "question"`, `question = true`, `title`, `form`). Schemas that mark fields `x-sensitive` or `writeOnly` are refused and pointed to `secret_request`. Answers are checked against the schema before auditing or recording. `ask_person` questions are readable and answerable by anyone with `mission.read` via `GET /v1/user/operations/{operation_id}/green-ink/questions` and `POST .../green-ink/{request_id}/answer` (or `approve` / `answer` with `approval.decide` on step forms). An external ACP agent's `elicitation/create` (`form` mode) routes through the same `ask_person` path.
 
 An approval belongs to the Mission, not to the Run that asked: a later Run or window of the same
 Mission is covered by it while it lasts. How long, when the signer does not choose, is the
@@ -584,6 +592,10 @@ against it is revoked. Without the app, `ai6ctl` signs the same way:
 ```bash
 ai6ctl green-ink list --operation G
 ai6ctl green-ink approve "$REQUEST_ID" --operation G --expires-in 1800 --note "main only"
+ai6ctl green-ink approve "$REQUEST_ID" --operation G --option staging
+ai6ctl green-ink rework "$REQUEST_ID" --operation G --note "narrow to the staging branch"
+ai6ctl green-ink say "$REQUEST_ID" --operation G "Why main instead of staging?"
+ai6ctl green-ink answer "$REQUEST_ID" --operation G -f answers.toml
 ai6ctl green-ink reject "$REQUEST_ID" --operation G --reason "not before the audit"
 ai6ctl green-ink revoke "$REQUEST_ID" --operation G --reason "wrong branch"
 ai6ctl class-authorizations list --operation G
@@ -593,15 +605,16 @@ ai6ctl class-authorizations revoke "$CLASS_ID" --operation G
 
 `grant` signs as the caller like `approve` does, always with an expiry (`--expires-in`, at most the
 gateway's `green_ink_max_grant`), and needs an `--agent` or a `--role` (`*` for any Agent); it is
-audited as `class_authorization.created`.
+audited as `class_authorization.created`. `answer -f` accepts `.toml`, `.json`, `.yaml`/`.yml`, `.cfg`, or `-` for stdin (`--format toml|json|yaml`).
 
 Every change is audited with the step it concerns (`REQUEST_ID KIND TARGET`, or a class
-authorisation's `ID KINDS PATTERN`), never the Agent's reason:
+authorisation's `ID KINDS PATTERN`), never the Agent's reason or form answers:
 
 | Action | Actor | When |
 | --- | --- | --- |
-| `green_ink.requested` | `agent:<codename>` | An Agent's request is recorded and waits for a person |
-| `green_ink.approved`, `green_ink.rejected` | the signer | A person decides |
+| `green_ink.requested` | `agent:<codename>` | An Agent's request or `ask_person` question is recorded and waits for a person |
+| `green_ink.rework`, `green_ink.message` | the person | A person sends a request back for rework or talks it over with the Agent |
+| `green_ink.approved`, `green_ink.rejected`, `green_ink.answered` | the signer | A person decides a step request or submits answers to `ask_person` |
 | `green_ink.revoked` | the person | An approval is withdrawn |
 | `green_ink.expired` | `expiry` | The Station tells the Agent a request expired undecided |
 | `green_ink.rearmed` | the person | A request that expired undecided waits for a decision again |
