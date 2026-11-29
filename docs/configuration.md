@@ -1179,6 +1179,7 @@ pending_per_station = 8
 | `max_wait` | 25 | **Longest poll a Station may ask for.** The longest wait a Station's poll for requests may ask for, in seconds. |
 | `poll_wait` | 1 | **A Station's poll waits.** Seconds a Station's poll waits when it names no wait. |
 | `recheck_every` | 30 | **Sign-in and role checked every.** Seconds between looks at whether an attached person's sign-in and right to converse stand; one who no longer holds them stops receiving. |
+| `detach_wait` | 30 | **Detach waits for the Station.** Seconds a detach waits for the Station to answer the prompts the person made just before it, so a prompt followed at once by a detach is not lost; one still unanswered when it ends is told as an error. `none` waits until the Station answers. |
 <!-- schema:record.unex.attach:end -->
 
 `[login]` (the tries allowed are the flat `login_tries_per_address` and `login_tries_per_name`)

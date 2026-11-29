@@ -265,6 +265,12 @@ pub struct UnexAttachLimits {
     #[schema(title = "Sign-in and role checked every")]
     #[map(default = UnexAttachLimits::default().recheck_every)]
     pub recheck_every: Seconds,
+    /// Seconds a detach waits for the Station to answer the prompts the person made just before it,
+    /// so a prompt followed at once by a detach is not lost; one still unanswered when it ends is
+    /// told as an error. `none` waits until the Station answers.
+    #[schema(title = "Detach waits for the Station")]
+    #[map(default = UnexAttachLimits::default().detach_wait)]
+    pub detach_wait: TimeLimit,
 }
 
 impl Default for UnexAttachLimits {
@@ -280,6 +286,7 @@ impl Default for UnexAttachLimits {
             max_wait: Seconds::new(25),
             poll_wait: Seconds::new(1),
             recheck_every: Seconds::new(30),
+            detach_wait: TimeLimit::secs(30),
         }
     }
 }

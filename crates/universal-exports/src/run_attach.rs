@@ -185,6 +185,7 @@ impl Relay {
         client: &str,
         person: &str,
         op: HubOp,
+        order: Option<u64>,
     ) -> Result<(), Refused> {
         let mut state = self.lock();
         let Some((station, target)) = state
@@ -198,7 +199,9 @@ impl Relay {
         if !limits.queue.allows(queue.len() + 1) {
             return Err(Refused::Busy);
         }
-        queue.push_back(HubCommand::new(target, client, person, op));
+        let mut command = HubCommand::new(target, client, person, op);
+        command.id = order;
+        queue.push_back(command);
         drop(state);
         self.ready.notify_waiters();
         Ok(())
@@ -594,18 +597,32 @@ async fn attached(socket: WebSocket, gateway: Gateway) {
     let widest = frame_limit(&limits);
     let mut check = next_check(&gateway, &token).await;
     let mut person = person;
+    // Prompts the gateway passed on that the Station has not answered, by their order among the
+    // prompts of this socket, and when a detach stops waiting for them (`None`: never).
+    let mut sent = 0_u64;
+    let mut awaiting = std::collections::BTreeSet::<u64>::new();
+    let mut leaving: Option<Option<tokio::time::Instant>> = None;
     loop {
+        let leave_by = leaving.flatten();
         tokio::select! {
-            incoming = receiver.next() => match incoming {
+            incoming = receiver.next(), if leaving.is_none() => match incoming {
                 Some(Ok(Message::Text(text))) => {
                     let answer = if text.len() > widest {
                         Err(("bad_request", "That frame is larger than a prompt may be.".to_owned()))
                     } else {
-                        request(&gateway, &subject, &token, &client, &text).await
+                        request(&gateway, &subject, &token, &client, &text, &mut sent).await
                     };
                     match answer {
-                        Ok(Some(acting)) => person = acting,
-                        Ok(None) => break,
+                        Ok(Step::Goes(acting, prompt)) => {
+                            person = acting;
+                            awaiting.extend(prompt);
+                        }
+                        Ok(Step::Ends) => {
+                            if awaiting.is_empty() {
+                                break;
+                            }
+                            leaving = Some(limits.detach_wait.get().map(|wait| tokio::time::Instant::now() + wait));
+                        }
                         Err((code, message)) => {
                             let ended = matches!(code, "unauthorized");
                             if sender.send(frame(&problem(code, &message))).await.is_err() {
@@ -630,9 +647,50 @@ async fn attached(socket: WebSocket, gateway: Gateway) {
                 }
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
             },
+            () = async {
+                match leave_by {
+                    Some(at) => tokio::time::sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                let missing: Vec<String> = awaiting.iter().map(u64::to_string).collect();
+                let _ = sender
+                    .send(frame(&problem(
+                        "unacknowledged",
+                        &format!(
+                            "The Station did not answer prompt {} before the detach wait ended.",
+                            missing.join(", ")
+                        ),
+                    )))
+                    .await;
+                break;
+            },
             shown = frames.next() => match shown {
                 Some(shown) => {
-                    if sender.send(frame(&json!({"type": "frame", "frame": shown}))).await.is_err() {
+                    let id = (shown.kind == "accepted"
+                        || (shown.kind == "error" && shown.data["refused"] == "prompt"))
+                        .then(|| shown.data["id"].as_u64())
+                        .flatten();
+                    let answered = id.is_some_and(|id| awaiting.remove(&id));
+                    // The Station's answer to a prompt this socket passed on.
+                    if shown.kind == "accepted" && answered {
+                        if sender.send(frame(&json!({"type": "accepted", "id": id}))).await.is_err() {
+                            break;
+                        }
+                    } else {
+                        if sender.send(frame(&json!({"type": "frame", "frame": shown}))).await.is_err() {
+                            break;
+                        }
+                        if answered && shown.kind == "error" {
+                            let why = shown.data["reason"].as_str().unwrap_or("refused");
+                            let mut refused = problem("refused", why);
+                            refused["id"] = json!(id);
+                            if sender.send(frame(&refused)).await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                    if leaving.is_some() && awaiting.is_empty() {
                         break;
                     }
                 }
@@ -658,25 +716,40 @@ async fn attached(socket: WebSocket, gateway: Gateway) {
             },
         }
     }
+    // A person who detached and waited for the Station's answers is told the attachment is over.
+    if leaving.is_some() {
+        let _ = sender.send(close(1000, "detached")).await;
+    }
     relay.close(&client, &person.id);
     let _ = subject.audit(&gateway, &person, "detach").await;
 }
 
-/// Applies one frame of an attached person, as who the token is now. `Ok(None)` ends the
-/// attachment; `Ok(Some(person))` goes on.
+/// What a frame of an attached person came to.
+enum Step {
+    /// The person detached.
+    Ends,
+    /// The attachment goes on as this person; a prompt passed to the Station has the order it was
+    /// numbered by.
+    Goes(Person, Option<u64>),
+}
+
+/// Applies one frame of an attached person, as who the token is now. `prompts` counts the
+/// prompts of the socket, and numbers this one.
 async fn request(
     gateway: &Gateway,
     subject: &Subject,
     token: &str,
     client: &str,
     text: &str,
-) -> Result<Option<Person>, (&'static str, String)> {
+    prompts: &mut u64,
+) -> Result<Step, (&'static str, String)> {
     let limits = &gateway.config.unex().attach;
     let wrong = || ("bad_request", "That frame is not understood.".to_owned());
     let (what, action, op) = match serde_json::from_str::<FromClient>(text).map_err(|_| wrong())? {
-        FromClient::Detach {} => return Ok(None),
+        FromClient::Detach {} => return Ok(Step::Ends),
         FromClient::Hello { .. } => return Err(wrong()),
         FromClient::Prompt { text } => {
+            *prompts += 1;
             if text.trim().is_empty() || !limits.prompt_bytes.allows(text.len()) {
                 return Err((
                     "bad_request",
@@ -704,7 +777,13 @@ async fn request(
         .map_err(|_| ("unavailable", "That could not be recorded.".to_owned()))?;
     gateway
         .attach
-        .submit(limits, client, &person.id, op)
+        .submit(
+            limits,
+            client,
+            &person.id,
+            op,
+            (what == "prompt").then_some(*prompts),
+        )
         .map_err(|refused| match refused {
             Refused::Gone => (
                 "gone",
@@ -715,7 +794,8 @@ async fn request(
                 "The Station has too many requests waiting.".to_owned(),
             ),
         })?;
-    Ok(Some(person))
+    let prompt = (what == "prompt").then_some(*prompts);
+    Ok(Step::Goes(person, prompt))
 }
 
 #[derive(Deserialize)]
@@ -793,6 +873,7 @@ mod tests {
             "nobody",
             "p",
             HubOp::Interrupt,
+            None,
         );
         assert!(matches!(refused, Err(Refused::Gone)));
     }
@@ -810,7 +891,7 @@ mod tests {
         // Room for one frame: the second finds the person behind, and they are let go.
         assert!(relay.deliver(Limit::at(1), delivery));
         assert!(matches!(
-            relay.submit(&limits, &client, "p", HubOp::Interrupt),
+            relay.submit(&limits, &client, "p", HubOp::Interrupt, None),
             Err(Refused::Gone)
         ));
         let first = frames.frames.try_recv().unwrap();

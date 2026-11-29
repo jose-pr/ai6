@@ -8362,6 +8362,28 @@
               "title": "Sign-in and role checked every",
               "description": "Seconds between looks at whether an attached person's sign-in and right to converse stand; one who no longer holds them stops receiving.",
               "default": 30.0
+            },
+            "detach_wait": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "format": "seconds"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "seconds",
+              "title": "Detach waits for the Station",
+              "description": "Seconds a detach waits for the Station to answer the prompts the person made just before it, so a prompt followed at once by a detach is not lost; one still unanswered when it ends is told as an error. `none` waits until the Station answers.",
+              "default": 30.0
             }
           },
           "additionalProperties": false,
@@ -8377,7 +8399,8 @@
             "hello_timeout": 10.0,
             "max_wait": 25.0,
             "poll_wait": 1.0,
-            "recheck_every": 30.0
+            "recheck_every": 30.0,
+            "detach_wait": 30.0
           }
         },
         "login": {

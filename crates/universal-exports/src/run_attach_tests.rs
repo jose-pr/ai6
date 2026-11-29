@@ -661,3 +661,127 @@ async fn a_prompt_within_the_limit_fits_a_frame_however_it_is_escaped() {
     let commands = poll(&served, 5_000).await;
     assert!(matches!(&commands[0].op, HubOp::Prompt { text } if text == "still open"));
 }
+
+#[tokio::test]
+async fn a_prompt_followed_at_once_by_a_detach_is_answered_before_the_socket_closes() {
+    let served = served_charge(CONVERSE).await;
+    let target = charge_target("operation:G");
+    let (mut socket, attached) = attach(&served, &served.operator, "operation:G").await;
+    for frame in [
+        json!({"type": "prompt", "text": "first"}),
+        json!({"type": "prompt", "text": "second"}),
+        json!({"type": "detach"}),
+    ] {
+        socket
+            .send(WsMessage::Text(frame.to_string().into()))
+            .await
+            .unwrap();
+    }
+    // The gateway handed both to the Station, numbered in order; the detach goes after the answers.
+    let mut commands = Vec::new();
+    while commands.len() < 2 {
+        let more = poll(&served, 5_000).await;
+        assert!(!more.is_empty(), "the commands never came: {commands:?}");
+        commands.extend(more);
+    }
+    let numbered: Vec<Option<u64>> = commands.iter().map(|command| command.id).collect();
+    assert_eq!(numbered, [Some(1), Some(2)], "{commands:?}");
+
+    // The socket stays open while the Station has not answered.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), socket.next())
+            .await
+            .is_err(),
+        "the socket closed before the Station answered"
+    );
+    let answers = vec![
+        frame("accepted", json!({"id": 1})).to(&attached.client),
+        frame("accepted", json!({"id": 2})).to(&attached.client),
+    ];
+    // The relay forgot the client at the detach only after its answers: they still reach it.
+    assert_eq!(
+        deliver(&served, &target, answers).await,
+        StatusCode::NO_CONTENT
+    );
+    let first = receive(&mut socket).await;
+    assert_eq!(
+        (first["type"].as_str(), first["id"].as_u64()),
+        (Some("accepted"), Some(1))
+    );
+    let second = receive(&mut socket).await;
+    assert_eq!(
+        (second["type"].as_str(), second["id"].as_u64()),
+        (Some("accepted"), Some(2))
+    );
+    assert_eq!(receive(&mut socket).await["type"], "closed");
+    let left = poll(&served, 5_000).await;
+    assert!(
+        left.iter()
+            .any(|command| command.client == attached.client && command.op == HubOp::Detach),
+        "{left:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_prompt_the_station_refuses_is_answered_as_an_error_naming_its_number() {
+    let served = served_charge(CONVERSE).await;
+    let target = charge_target("operation:G");
+    let (mut socket, attached) = attach(&served, &served.operator, "operation:G").await;
+    socket
+        .send(WsMessage::Text(
+            json!({"type": "prompt", "text": "hello"})
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+    let commands = poll(&served, 5_000).await;
+    assert_eq!(commands[0].id, Some(1));
+    let refusal = frame(
+        "error",
+        json!({"reason": "the queue is full", "refused": "prompt", "id": 1}),
+    )
+    .to(&attached.client);
+    assert_eq!(
+        deliver(&served, &target, vec![refusal]).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(receive(&mut socket).await["type"], "frame");
+    let told = receive(&mut socket).await;
+    assert_eq!(told["type"], "error");
+    assert_eq!(
+        (told["code"].as_str(), told["id"].as_u64()),
+        (Some("refused"), Some(1))
+    );
+    assert!(
+        told["message"]
+            .as_str()
+            .unwrap()
+            .contains("the queue is full")
+    );
+}
+
+#[tokio::test]
+async fn a_detach_that_the_station_never_answers_ends_in_an_error_not_silence() {
+    let mut unex = ai6::UnexLimits::default();
+    unex.attach.detach_wait = ai6::TimeLimit::at(Duration::from_millis(300));
+    let served = crate::controls::tests::served_with_unex(CONVERSE, None, Some(unex)).await;
+    served
+        .registry
+        .claim_charge("operation:G", "kg", "worker", Duration::from_secs(600))
+        .unwrap();
+    let (mut socket, _) = attach(&served, &served.operator, "operation:G").await;
+    for frame in [
+        json!({"type": "prompt", "text": "hello"}),
+        json!({"type": "detach"}),
+    ] {
+        socket
+            .send(WsMessage::Text(frame.to_string().into()))
+            .await
+            .unwrap();
+    }
+    let told = receive(&mut socket).await;
+    assert_eq!(told["type"], "error");
+    assert_eq!(told["code"], "unacknowledged");
+    assert_eq!(receive(&mut socket).await["type"], "closed");
+}

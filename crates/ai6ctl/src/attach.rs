@@ -24,6 +24,9 @@ pub(crate) struct Waits {
     pub(crate) hello: Option<Duration>,
     /// The closing handshake once the person has left; zero does not wait for it.
     pub(crate) leave: Duration,
+    /// The Station's answer to prompts made just before leaving; `None` for no limit. A prompt it
+    /// has not answered by then is an error, never silence.
+    pub(crate) answer: Option<Duration>,
 }
 
 /// Runs `future` for at most `limit`; `Err` when it ran out.
@@ -183,12 +186,17 @@ where
     }
 
     let mut lines = input.lines();
+    // The prompts sent, numbered as the gateway numbers them, and those not answered yet.
+    let mut prompts = Prompts::default();
     loop {
         tokio::select! {
             message = next(&mut socket) => {
                 let Some(message) = message? else {
                     return Err("the connection ended".to_owned());
                 };
+                if prompts.heard(&message, out, err)? {
+                    continue;
+                }
                 match message["type"].as_str() {
                     Some("frame") => {
                         emit(out, &frame_line(&message["frame"]))?;
@@ -208,15 +216,18 @@ where
             line = lines.next_line() => {
                 let line = line.map_err(|_| "could not read input".to_owned())?;
                 let Some(line) = line else {
-                    leave(&mut socket, true, waits.leave).await;
-                    return Ok(());
+                    return finish(socket, waits, prompts, out, err).await;
                 };
                 match parse_line(&line) {
                     Input::Blank => {}
-                    Input::Send(request) => send(&mut socket, &request).await?,
+                    Input::Send(request) => {
+                        if request["type"] == "prompt" {
+                            prompts.sent();
+                        }
+                        send(&mut socket, &request).await?;
+                    }
                     Input::Detach => {
-                        leave(&mut socket, true, waits.leave).await;
-                        return Ok(());
+                        return finish(socket, waits, prompts, out, err).await;
                     }
                     Input::Bad(why) => {
                         writeln!(err, "ai6ctl: {why}")
@@ -227,6 +238,103 @@ where
             }
         }
     }
+}
+
+/// The prompts of an attachment: their number as the gateway counts them, and which the Station
+/// has not answered.
+#[derive(Default)]
+struct Prompts {
+    sent: u64,
+    waiting: std::collections::BTreeSet<u64>,
+    refused: usize,
+}
+
+impl Prompts {
+    fn sent(&mut self) {
+        self.sent += 1;
+        self.waiting.insert(self.sent);
+    }
+
+    /// Handles the gateway's answer to a prompt, if `message` is one: `accepted` prints
+    /// `delivered`, an `error` naming a prompt is told and counted. `true` when it was one.
+    fn heard<O: Write, E: Write>(
+        &mut self,
+        message: &Value,
+        out: &mut O,
+        err: &mut E,
+    ) -> Result<bool, String> {
+        let id = message["id"].as_u64();
+        match (message["type"].as_str(), id) {
+            (Some("accepted"), Some(id)) => {
+                self.waiting.remove(&id);
+                emit(out, &format!("delivered prompt {id}"))?;
+                Ok(true)
+            }
+            (Some("error"), Some(id)) => {
+                self.waiting.remove(&id);
+                self.refused += 1;
+                writeln!(
+                    err,
+                    "ai6ctl: prompt {id} was not delivered: {}",
+                    problem(message)
+                )
+                .and_then(|()| err.flush())
+                .map_err(|_| "could not write output".to_owned())?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    fn failure(&self) -> Option<String> {
+        (self.refused > 0 || !self.waiting.is_empty()).then(|| {
+            format!(
+                "{} prompt(s) were not delivered",
+                self.refused + self.waiting.len()
+            )
+        })
+    }
+}
+
+/// Leaves after the person's last word: tells the gateway, then waits for the Station's answer to
+/// the prompts still unanswered, so a prompt followed at once by a detach is not lost. An error
+/// when any prompt was refused or never answered.
+async fn finish<S, O, E>(
+    mut socket: WebSocketStream<S>,
+    waits: Waits,
+    mut prompts: Prompts,
+    out: &mut O,
+    err: &mut E,
+) -> Result<(), String>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+    O: Write,
+    E: Write,
+{
+    let _ = send(&mut socket, &json!({"type": "detach"})).await;
+    if !prompts.waiting.is_empty() {
+        let drain = async {
+            while !prompts.waiting.is_empty() {
+                match next(&mut socket).await {
+                    Ok(Some(message)) => {
+                        if !prompts.heard(&message, out, err)? && message["type"] == "error" {
+                            writeln!(err, "gateway: {}", problem(&message))
+                                .and_then(|()| err.flush())
+                                .map_err(|_| "could not write output".to_owned())?;
+                        }
+                    }
+                    _ => break,
+                }
+            }
+            Ok::<(), String>(())
+        };
+        // Out of time is not an error here: what is still unanswered is counted below.
+        if let Ok(done) = within(waits.answer, drain).await {
+            done?;
+        }
+    }
+    let _ = tokio::time::timeout(waits.leave, socket.close(None)).await;
+    prompts.failure().map_or(Ok(()), Err)
 }
 
 /// Leaves the Run, which goes on; `say` tells the gateway first.

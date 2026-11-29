@@ -246,6 +246,9 @@ pub(super) struct Live {
     port: Arc<dyn RunPort>,
     /// What people typed that waits for the Run to be free, oldest first.
     prompts: Mutex<VecDeque<PersonPrompt>>,
+    /// The IDs of the Registry's controls that stand for the prompts in `prompts`, which the wake
+    /// scan leaves to those prompts' own turns.
+    prompt_controls: Mutex<BTreeSet<String>>,
     /// A person asked to interrupt the turn under way.
     interrupt: AtomicBool,
     /// Who it is to the Cable relay, bound to its Run once it has one; `None` for a
@@ -565,6 +568,7 @@ async fn open(state: &DaemonState, charge: &Charge, record: &ChargeRecord) -> Ar
             room: state.hub.open(&target, port.clone()),
             port,
             prompts: Mutex::new(VecDeque::new()),
+            prompt_controls: Mutex::default(),
             interrupt: AtomicBool::new(false),
             scope: charge.scope.clone(),
             key: run_key(&charge.scope),
@@ -958,7 +962,18 @@ fn look_at_area(state: &DaemonState, live: &Live) -> Vec<ChargeEvent> {
 /// `verifying`, quarantines and dark Stations. Blocks on the Registry.
 fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEvent> {
     let mut found = Vec::new();
-    for control in &record.controls {
+    // A control kept for a prompt that waits in memory is taken by that prompt's own turn; one a
+    // Station that stopped left behind is told as the person's word.
+    let in_memory = live
+        .prompt_controls
+        .lock()
+        .map(|ids| ids.clone())
+        .unwrap_or_default();
+    for control in record
+        .controls
+        .iter()
+        .filter(|control| !in_memory.contains(&control.id))
+    {
         // A request or an answer made through the tools is told as what it is; any other control
         // is a person's word.
         let mut event = match super::resources::classify(state, &live.scope, control) {
@@ -1572,6 +1587,9 @@ fn note_turn(state: &DaemonState, live: &Live, failed: bool, ended: &str) {
 struct PersonPrompt {
     person: String,
     text: String,
+    /// The control the Registry holds for it, taken when its turn ends: a Station that stops first
+    /// leaves it for the charge's next wake.
+    control: Option<String>,
 }
 
 /// How people attached to a charge's Run type into it and interrupt it.
@@ -1597,9 +1615,21 @@ impl RunPort for ChargePort {
             if !limit.allows(prompts.len() + 1) {
                 return Err(HubError::QueueFull);
             }
+            // Kept in the Registry before it is accepted, so it outlives this Station's memory.
+            let control = self
+                .state
+                .intake
+                .request_charge_wake(&live.scope.to_string(), person, text)
+                .map_err(|error| {
+                    HubError::Failed(format!("the prompt could not be kept: {error}"))
+                })?;
+            if let Ok(mut ids) = live.prompt_controls.lock() {
+                ids.insert(control.id.clone());
+            }
             prompts.push_back(PersonPrompt {
                 person: person.to_owned(),
                 text: text.to_owned(),
+                control: Some(control.id),
             });
             // Under the queue's lock, so no turn can take it before the people are told of it.
             accepted();
@@ -1694,6 +1724,14 @@ async fn person_turn(state: &DaemonState, live: &Arc<Live>, prompt: PersonPrompt
     live.room.turn(false, &prompt.person);
     let now = unix_now();
     let mut update = ChargeUpdate::default();
+    // Its turn came to an end, whichever way: the prompt is answered or refused to its person, and
+    // the Registry no longer holds it for a wake.
+    if let Some(control) = &prompt.control {
+        update = update.took_controls(vec![control.clone()]);
+        if let Ok(mut ids) = live.prompt_controls.lock() {
+            ids.remove(control);
+        }
+    }
     for entry in outcome.log.iter().cloned() {
         update = update.log(entry);
     }

@@ -593,3 +593,88 @@ fn a_client_that_does_not_read_is_let_go_at_the_queue_setting() {
     let again = hub.attach(&target, "c2", "bob", None).unwrap();
     assert!(again.replay.len() > 2);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_attach_prompt_followed_by_detach_is_acknowledged_and_still_turns() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "hub9";
+    let (state, run) = charge_with_a_run(root.path(), tag).await;
+    let hub: Arc<dyn RunHub> = state.hub.clone();
+    let attachment = hub.attach(&target(tag), "c1", "alice", None).unwrap();
+    drop(attachment);
+
+    // The prompt is kept in the Registry as it is taken, so the Station may stop before its turn.
+    hub.prompt(&target(tag), "c1", "alice", "look at the board")
+        .unwrap();
+    hub.detach(&target(tag), "c1");
+    logged_prompt(&state, tag, "alice").await;
+    let made = calls(&key(tag));
+    let last = made.last().unwrap();
+    assert_eq!(
+        (last.how, last.run.as_str(), last.text.as_str()),
+        ("message", run.as_str(), "look at the board")
+    );
+    // Its turn is over, so nothing of it is left to wake the charge again.
+    let kept = record(&state, tag);
+    assert!(kept.controls.is_empty(), "{:?}", kept.controls);
+    assert_eq!(turns(&state, tag), 1, "told once, never as a second wake");
+    charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prompt_queued_when_the_station_restarts_runs_once_after_it() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "hub10";
+    let (state, _) = charge_with_a_run(root.path(), tag).await;
+    let hub: Arc<dyn RunHub> = state.hub.clone();
+    let _attached = hub.attach(&target(tag), "c1", "alice", None).unwrap();
+
+    // A turn under way holds the next prompt in memory only.
+    SLOW.lock().unwrap().insert(key(tag));
+    hub.prompt(&target(tag), "c1", "alice", "a slow one")
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !calls(&key(tag))
+        .iter()
+        .any(|call| call.text == "a slow one")
+    {
+        assert!(Instant::now() < deadline, "the slow turn never began");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    hub.prompt(&target(tag), "c1", "alice", "after the restart")
+        .unwrap();
+    let kept = record(&state, tag);
+    assert!(
+        kept.controls
+            .iter()
+            .any(|control| control.note == "after the restart" && control.by == "alice"),
+        "the Registry holds it: {:?}",
+        kept.controls
+    );
+
+    // The Station stops before the queue is drained, and a new one takes the charge up.
+    charges::close_all(&state).await;
+    SLOW.lock().unwrap().remove(&key(tag));
+    assert!(!state.charges.is_live(&scope(tag)));
+    let said = |text: &str| {
+        calls(&key(tag))
+            .iter()
+            .filter(|call| call.how != "start" && call.text.contains(text))
+            .count()
+    };
+    assert_eq!(said("after the restart"), 0, "not yet");
+    tend_until(&state, "the prompt runs after the restart", || {
+        said("after the restart") == 1
+    })
+    .await;
+    tend_for(&state, 50).await;
+    assert_eq!(said("after the restart"), 1, "once");
+    assert!(
+        record(&state, tag)
+            .controls
+            .iter()
+            .all(|control| control.note != "after the restart"),
+        "its turn took it"
+    );
+    charges::close_all(&state).await;
+}

@@ -68,6 +68,8 @@ static WINDOW_ONCE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// The charges whose every turn ends at a full context window while they are listed.
 static WINDOW_ALWAYS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
+/// The charges, by Run name, whose turns the stand-in takes a while to start while they are listed.
+static SLOW: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// What a turn of the stand-in `key` says before it ends: a line and `completed`, or `failed`.
 fn answer(key: &str, run: &str) -> [AgentEvent; 2] {
     let window =
@@ -339,6 +341,9 @@ impl AgentSession for ChargeRun {
             context: Vec::new(),
         });
         act(&self.key, &message.text, &self.environment);
+        if SLOW.lock().unwrap().contains(&self.key) {
+            std::thread::sleep(Duration::from_millis(800));
+        }
         if message.text == "hold" {
             self.holding.store(true, Ordering::Release);
             return Ok(());

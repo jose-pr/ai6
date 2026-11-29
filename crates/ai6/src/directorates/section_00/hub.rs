@@ -142,6 +142,10 @@ pub struct HubCommand {
     /// What is asked.
     #[serde(flatten)]
     pub op: HubOp,
+    /// For a prompt, its order among the prompts of the client's attachment, which the Station
+    /// answers with a frame to that client alone (`accepted`, or `error` with the same `id`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<u64>,
 }
 
 impl HubCommand {
@@ -157,6 +161,7 @@ impl HubCommand {
             client: client.into(),
             person: person.into(),
             op,
+            id: None,
         }
     }
 }

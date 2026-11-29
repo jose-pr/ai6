@@ -189,7 +189,9 @@ impl Link {
             client,
             person,
             op,
+            id,
         } = command;
+        let mut accepted = false;
         let refused = match op {
             HubOp::Attach { after } => match hub.attach(&target, &client, &person, after) {
                 Ok(attachment) => {
@@ -216,10 +218,11 @@ impl Link {
                 hub.detach(&target, &client);
                 None
             }
-            HubOp::Prompt { text } => hub
-                .prompt(&target, &client, &person, &text)
-                .err()
-                .map(|error| ("prompt", error)),
+            HubOp::Prompt { text } => {
+                let sent = hub.prompt(&target, &client, &person, &text);
+                accepted = sent.is_ok();
+                sent.err().map(|error| ("prompt", error))
+            }
             HubOp::Answer { request, option } => hub
                 .answer(&target, &client, &person, request, &option)
                 .err()
@@ -234,7 +237,7 @@ impl Link {
                 HubFrame::new(
                     "error",
                     unix_now(),
-                    json!({"reason": error.to_string(), "refused": what}),
+                    json!({"reason": error.to_string(), "refused": what, "id": id}),
                 )
                 .to(&client),
             ];
@@ -246,6 +249,10 @@ impl Link {
                 );
             }
             let _ = self.deliver(&target, frames, stopping);
+        } else if accepted && id.is_some() {
+            // The Station took the prompt: its person is told, whatever the Run does next.
+            let frame = HubFrame::new("accepted", unix_now(), json!({"id": id})).to(&client);
+            let _ = self.deliver(&target, vec![frame], stopping);
         }
     }
 
@@ -524,6 +531,27 @@ mod tests {
         })
         .await;
 
+        // A numbered prompt is answered to its client alone with its number, once the Run took it.
+        let numbered = |text: &str, order: u64, target: &RunTarget| {
+            let mut command = HubCommand::new(
+                target.clone(),
+                "c1",
+                "alice",
+                HubOp::Prompt {
+                    text: text.to_owned(),
+                },
+            );
+            command.id = Some(order);
+            stub.lock().unwrap().commands.push_back(vec![command]);
+        };
+        numbered("numbered", 7, &target);
+        until("the numbered prompt is accepted", || {
+            delivered(&stub, "c1")
+                .iter()
+                .any(|f| f.kind == "accepted" && f.data["id"] == 7)
+        })
+        .await;
+
         // What this Station does not run is refused to the person who asked.
         let elsewhere = RunTarget::Mission {
             operation: "G".to_owned(),
@@ -541,6 +569,19 @@ mod tests {
                 .any(|f| f.kind == "error" && f.data["refused"] == "prompt")
         })
         .await;
+        // A refused numbered prompt names its number, and is never answered `accepted`.
+        numbered("nowhere", 8, &elsewhere);
+        until("the numbered refusal", || {
+            delivered(&stub, "c1")
+                .iter()
+                .any(|f| f.kind == "error" && f.data["id"] == 8)
+        })
+        .await;
+        assert!(
+            !delivered(&stub, "c1")
+                .iter()
+                .any(|f| f.kind == "accepted" && f.data["id"] == 8)
+        );
 
         // Detaching lets the client go; the Run is untouched.
         ask(HubOp::Detach, &target);

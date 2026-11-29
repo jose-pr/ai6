@@ -432,6 +432,19 @@ async fn frames_are_printed_and_typed_lines_reach_the_station_as_the_person() {
         ]
     );
 
+    // The Station answers the two prompts, numbered in the order they were typed; ai6ctl says so.
+    deliver(
+        &served,
+        &charge(),
+        vec![
+            frame(0, "accepted", json!({"id": 1})).to(&client),
+            frame(0, "accepted", json!({"id": 2})).to(&client),
+        ],
+    )
+    .await;
+    attached.line("delivered prompt 1").await;
+    attached.line("delivered prompt 2").await;
+
     // A typo is told on standard error and sends nothing; the attachment stays.
     attached.say("/allow");
     attached.say("/detach");
@@ -569,6 +582,12 @@ async fn a_missions_run_is_attached_under_mission_control() {
             HubOp::Interrupt
         ]
     );
+    deliver(
+        &served,
+        &target,
+        vec![frame(0, "accepted", json!({"id": 1})).to(&client)],
+    )
+    .await;
     attached.say("/detach");
     let (ok, _, err) = attached.finish().await;
     assert!(ok, "{err}");
@@ -685,4 +704,68 @@ async fn a_wss_gateway_is_trusted_through_the_ca_file_and_the_token_is_only_in_t
     let (ok, out, err) = attached.finish().await;
     assert!(!ok && err.contains("connection ended"), "{err}");
     assert!(!out.contains("secret-token") && !err.contains("secret-token"));
+}
+
+#[tokio::test]
+async fn a_prompt_followed_at_once_by_a_detach_waits_for_the_station_and_says_delivered() {
+    let served = served(BOTH).await;
+    let mut attached = Attached::start(
+        &served.base,
+        &served.operator,
+        &["charge", "attach", "operation:G"],
+    );
+    let client = attached.client().await;
+    commands(&served, 1).await;
+    // The prompt and the detach are typed together: the exit waits for the Station's answer.
+    attached.say("look at the build");
+    attached.say("/detach");
+    let heard = commands(&served, 1).await;
+    assert_eq!(heard[0].id, Some(1));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        attached.child.try_wait().unwrap().is_none(),
+        "left before it was answered"
+    );
+    deliver(
+        &served,
+        &charge(),
+        vec![frame(0, "accepted", json!({"id": 1})).to(&client)],
+    )
+    .await;
+    let (ok, out, err) = attached.finish().await;
+    assert!(ok, "{err}");
+    assert!(out.contains("delivered prompt 1"), "{out}");
+}
+
+#[tokio::test]
+async fn a_prompt_the_station_refuses_is_an_error_and_a_non_zero_exit() {
+    let served = served(BOTH).await;
+    let mut attached = Attached::start(
+        &served.base,
+        &served.operator,
+        &["charge", "attach", "operation:G"],
+    );
+    let client = attached.client().await;
+    commands(&served, 1).await;
+    attached.say("look at the build");
+    attached.say("/detach");
+    commands(&served, 1).await;
+    deliver(
+        &served,
+        &charge(),
+        vec![
+            frame(
+                0,
+                "error",
+                json!({"reason": "the queue is full", "refused": "prompt", "id": 1}),
+            )
+            .to(&client),
+        ],
+    )
+    .await;
+    let (ok, out, err) = attached.finish().await;
+    assert!(!ok, "{out}");
+    assert!(err.contains("prompt 1 was not delivered"), "{err}");
+    assert!(err.contains("the queue is full"), "{err}");
+    assert!(!out.contains("delivered prompt"), "{out}");
 }

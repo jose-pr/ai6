@@ -334,6 +334,16 @@ for each thing the Run shows (`event`, `prompt`, `turn`, `permission`, `answered
 `{"type":"error","code","message"}` for what was refused. `ai6ctl charge attach SCOPE` is a line-based
 client of it, and Outer Office and other apps can be others.
 
+Each prompt is numbered by its order on the socket (1, 2, ...) and the Station answers the person's
+client alone: `{"type":"accepted","id":N}` once it took the prompt, or `{"type":"error","code":
+"refused","id":N,"message"}` when it did not. A `detach` sent right after a prompt waits for those
+answers, up to the `unex` record's `[attach] detach_wait` (30 seconds by default; `none` waits
+until the Station answers), and an expiry is an `error` frame (`unacknowledged`), never silence.
+`ai6ctl charge attach` prints `delivered prompt N` for each and exits non-zero when a prompt was
+refused or never answered (`--answer-wait` bounds how long it waits on leaving). A prompt the Station
+took is also kept on the charge's record until its turn ends, so a Station that stops before the
+turn leaves it for the charge's next wake, which delivers it as a `control` event.
+
 **Outer Office** shows charges on its Charges page (Machines in the rail): one card for M's, each Operation's
 and each Station's with its Run's state (running while a Station holds its lease, stopped while none does),
 the Agent and its route, the Station it runs on, when it last woke and what that turn recorded. Its detail

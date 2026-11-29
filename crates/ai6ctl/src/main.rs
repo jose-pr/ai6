@@ -1143,6 +1143,10 @@ struct AttachOptions {
     /// does not wait. The Run keeps running either way.
     #[arg(long, value_name = "SECONDS", default_value_t = 2.0, value_parser = seconds)]
     leave_wait: f64,
+    /// Seconds to wait, when you leave, for the Station to answer prompts you just made; an
+    /// unanswered prompt is an error and ends the exit status non-zero; 0 for no limit.
+    #[arg(long, value_name = "SECONDS", default_value_t = 45.0, value_parser = seconds)]
+    answer_wait: f64,
 }
 
 impl AttachOptions {
@@ -1154,6 +1158,7 @@ impl AttachOptions {
             connect: limit(self.connect_timeout),
             hello: limit(self.hello_timeout),
             leave: Duration::try_from_secs_f64(self.leave_wait).unwrap_or(Duration::MAX),
+            answer: limit(self.answer_wait),
         }
     }
 }
