@@ -8,6 +8,7 @@ import '../forms/form_host.dart';
 import '../forms/form_tools.dart';
 import '../main.dart';
 import '../operations/operation_tree.dart';
+import '../pools/models_section.dart';
 import 'changes_panel.dart';
 import 'config_status.dart';
 import 'form_toolbar.dart';
@@ -106,13 +107,16 @@ const _recordFormat = 'record:';
 const _reportedFormat = 'reported:';
 const _usedFormat = 'used:';
 
-/// Reads what a form of `kind` may offer: the other records, and what the Stations report.
+/// Reads what a form of `kind` may offer: the other records, what the Stations report, and
+/// any start options discovered for handlers.
 Future<ChoicesFor> _choicesFor(
   MissionBoard board,
   String kind,
   String? editing,
   RecordFormSpec spec,
   ProvidersReport providers,
+  List<DiscoveredModels> discoveredModels,
+  Map<String, Object?> Function() currentValue,
 ) async {
   final kinds = <String>{};
   void walk(FieldSchema at) {
@@ -178,14 +182,95 @@ Future<ChoicesFor> _choicesFor(
     }
     if (format.startsWith(_usedFormat)) {
       final field = format.substring(_usedFormat.length);
-      final found = {
-        for (final record in records[kind] ?? const <RosterRecord>[])
-          if (record.definition[field] case final String value) value,
-      };
-      return FieldChoices(found.toList()..sort(), open: true);
+      return _usedOrDiscoveredChoices(
+        field,
+        records[kind] ?? const <RosterRecord>[],
+        discoveredModels,
+        currentValue(),
+      );
     }
     return null;
   };
+}
+
+FieldChoices _usedOrDiscoveredChoices(
+  String field,
+  List<RosterRecord> records,
+  List<DiscoveredModels> discoveredModels,
+  Map<String, Object?> value,
+) {
+  final handlers = <String>{};
+  if (value['handler'] case final String handler when handler.isNotEmpty) {
+    handlers.add(handler);
+  }
+  if (value['route'] case final List<dynamic> routes) {
+    for (final route in routes) {
+      if (route is Map) {
+        if (route['handler'] case final String handler
+            when handler.isNotEmpty) {
+          handlers.add(handler);
+        }
+      }
+    }
+  }
+  final matching = handlers.isEmpty
+      ? discoveredModels
+      : [
+          for (final entry in discoveredModels)
+            if (handlers.contains(entry.handler)) entry,
+        ];
+  final found = <String>{};
+  final labels = <String, String>{};
+  if (field == 'model') {
+    for (final entry in matching) {
+      if (entry.options.models.value case final models?) {
+        for (final model in models) {
+          found.add(model.id);
+          if (model.name case final name? when name != model.id) {
+            labels.putIfAbsent(model.id, () => '$name (${model.id})');
+          }
+        }
+      }
+    }
+  } else if (field == 'effort') {
+    for (final entry in matching) {
+      if (entry.options.efforts.value case final efforts?) {
+        for (final effort in efforts) {
+          found.add(effort.id);
+        }
+      }
+      if (entry.options.models.value case final models?) {
+        for (final model in models) {
+          found.addAll(model.efforts);
+        }
+      }
+    }
+  }
+  final used = <String>{};
+  for (final record in records) {
+    if (record.definition[field] case final String value) {
+      used.add(value);
+    }
+    if (field == 'model' && record.definition['models'] is List<dynamic>) {
+      for (final item in record.definition['models'] as List<dynamic>) {
+        if (item is String) used.add(item);
+      }
+    }
+    if (record.definition['route'] case final List<dynamic> routes) {
+      for (final route in routes) {
+        if (route is Map) {
+          if (route[field] case final String value) {
+            used.add(value);
+          }
+        }
+      }
+    }
+  }
+  final ordered = <String>[
+    ...found,
+    ...(used.where((item) => !found.contains(item)).toList()..sort()),
+  ];
+  return FieldChoices(ordered, open: true, labels: labels);
 }
 
 /// Opens the form for a new record of `kind`, or for the one keyed `recordKey`. Answers the
@@ -247,6 +332,7 @@ class _RecordEditorState extends State<_RecordEditor> {
   OoFormModel? _model;
   ChoicesFor? _choices;
   ProvidersReport _providers = const ProvidersReport();
+  List<DiscoveredModels> _discoveredModels = const [];
 
   /// The record as stored: what the form does not draw is kept as it is.
   Map<String, Object?> _original = const {};
@@ -310,17 +396,28 @@ class _RecordEditorState extends State<_RecordEditor> {
       } on Object {
         return _fail('The providers the hosts report could not be read.');
       }
+      final slots = settingsSlots(spec.schema);
+      var discoveredModels = const <DiscoveredModels>[];
+      if (widget.board.canReadRoster &&
+          slots.any((slot) => slot.kind == 'ai6_agent_handler')) {
+        try {
+          discoveredModels = await widget.board.loadModels();
+        } on StateError {
+          discoveredModels = const [];
+        }
+      }
       final choices = await _choicesFor(
         widget.board,
         widget.kind,
         widget.recordKey,
         spec,
         providers,
+        discoveredModels,
+        () => _model?.value() ?? const {},
       );
       if (!mounted) return;
       final previous = _model;
       previous?.removeListener(_syncSlots);
-      final slots = settingsSlots(spec.schema);
       final mainSchema = withoutSettings(spec.schema, slots);
       final shown = _drawn(mainSchema, slots, definition);
       _disposeSubs();
@@ -328,6 +425,7 @@ class _RecordEditorState extends State<_RecordEditor> {
         _spec = spec;
         _choices = choices;
         _providers = providers;
+        _discoveredModels = discoveredModels;
         _original = definition;
         _slots = slots;
         _mainSchema = mainSchema;
@@ -796,6 +894,7 @@ class _RecordEditorState extends State<_RecordEditor> {
                             slot: slot,
                             form: sub,
                             enabled: !_saving,
+                            discoveredModels: _discoveredModels,
                           ),
                       ListenableBuilder(
                         listenable: Listenable.merge([
@@ -867,12 +966,14 @@ class _SettingsSection extends StatelessWidget {
     required this.slot,
     required this.form,
     required this.enabled,
+    this.discoveredModels = const [],
     super.key,
   });
 
   final SettingsSlot slot;
   final _SlotForm form;
   final bool enabled;
+  final List<DiscoveredModels> discoveredModels;
 
   @override
   Widget build(BuildContext context) {
@@ -881,6 +982,12 @@ class _SettingsSection extends StatelessWidget {
     final theme = Theme.of(context);
     final small = theme.textTheme.bodySmall;
     final model = form.model;
+    final matching = slot.kind == 'ai6_agent_handler'
+        ? [
+            for (final entry in discoveredModels)
+              if (entry.handler == provider) entry,
+          ]
+        : const <DiscoveredModels>[];
     return Padding(
       padding: const EdgeInsets.only(top: 16),
       child: Column(
@@ -911,6 +1018,27 @@ class _SettingsSection extends StatelessWidget {
             )
           else
             Text('$provider takes no settings.', style: small),
+          if (slot.kind == 'ai6_agent_handler')
+            Column(
+              key: Key('start-options-${slot.id}'),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 4,
+              children: [
+                if (matching.isEmpty)
+                  Text(
+                    'No Station has reported start options for $provider yet.',
+                    style: small,
+                  )
+                else
+                  for (final entry in matching) ...[
+                    Text(
+                      '${entry.source} · ${entry.station}',
+                      style: theme.textTheme.labelMedium,
+                    ),
+                    StartOptionsDetails(entry: entry, style: small),
+                  ],
+              ],
+            ),
         ],
       ),
     );

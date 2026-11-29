@@ -3035,11 +3035,22 @@ class MissionBoard extends ChangeNotifier
           station: 'preview',
           source: 'team/alpha',
           handler: 'claude',
-          known: true,
-          models: [
-            DiscoveredModel(id: 'opus'),
-            DiscoveredModel(id: 'haiku'),
-          ],
+          options: StartOptionsReport(
+            models: StartAnswer.known([
+              DiscoveredModel(id: 'opus', efforts: ['low', 'high']),
+              DiscoveredModel(id: 'haiku'),
+            ]),
+            efforts: StartAnswer.known([
+              DiscoveredChoice(id: 'low'),
+              DiscoveredChoice(id: 'high'),
+            ]),
+            modes: StartAnswer.known([
+              DiscoveredChoice(id: 'manual'),
+              DiscoveredChoice(id: 'plan'),
+            ]),
+            config: StartAnswer.notSupported(),
+            sessions: StartAnswer.notSupported(),
+          ),
         ),
       ];
     }

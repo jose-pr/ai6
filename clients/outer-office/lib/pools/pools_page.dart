@@ -532,35 +532,49 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
                       'A pool shares logins among Runs. Without one, a Run uses '
                       'the login its Agent is given.',
                 )
-              : Column(
-                  children: [
-                    if (widget.board.canReadRoster)
-                      ModelsSection(board: widget.board),
-                    Expanded(
-                      child: OoDataTable<OoGrouped<PoolAccountSummary>>(
-                        rows: groupByEntity(
-                          accounts,
-                          (account) => '${account.pool}/${account.account}',
-                        ),
-                        rowId: (row) => '${row.row.pool}/${row.row.account}',
-                        noun: 'pool accounts',
-                        route: widget.route,
-                        onRoute: widget.onRoute,
-                        defaultSort: ('pool', true),
-                        searchText: (row) =>
-                            '${row.row.pool} ${row.row.account} ${row.row.handler} '
-                            '${row.row.kind} ${row.operations.join(' ')}',
-                        facets: [
-                          OoFacet(
-                            id: 'handler',
-                            label: 'Handler',
-                            values: (row) => [row.row.handler],
+              : LayoutBuilder(
+                  builder: (context, constraints) => Column(
+                    children: [
+                      if (widget.board.canReadRoster)
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: constraints.maxHeight.isFinite
+                                ? (constraints.maxHeight * 0.45).clamp(
+                                    80.0,
+                                    double.infinity,
+                                  )
+                                : double.infinity,
                           ),
-                        ],
-                        columns: _columns(),
+                          child: SingleChildScrollView(
+                            child: ModelsSection(board: widget.board),
+                          ),
+                        ),
+                      Expanded(
+                        child: OoDataTable<OoGrouped<PoolAccountSummary>>(
+                          rows: groupByEntity(
+                            accounts,
+                            (account) => '${account.pool}/${account.account}',
+                          ),
+                          rowId: (row) => '${row.row.pool}/${row.row.account}',
+                          noun: 'pool accounts',
+                          route: widget.route,
+                          onRoute: widget.onRoute,
+                          defaultSort: ('pool', true),
+                          searchText: (row) =>
+                              '${row.row.pool} ${row.row.account} ${row.row.handler} '
+                              '${row.row.kind} ${row.operations.join(' ')}',
+                          facets: [
+                            OoFacet(
+                              id: 'handler',
+                              label: 'Handler',
+                              values: (row) => [row.row.handler],
+                            ),
+                          ],
+                          columns: _columns(),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
         ),
       ],

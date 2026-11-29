@@ -243,6 +243,7 @@ MissionBoard _signedIn(
   List<String> actions = const ['roster.read', 'roster.manage'],
   Map<String, List<String>> config = _allFamilies,
   Map<String, Object?> providers = _reported,
+  List<Map<String, Object?>> models = const [],
 }) {
   final board = MissionBoard(
     apiOrigin: Uri.parse('https://oo.example'),
@@ -252,6 +253,7 @@ MissionBoard _signedIn(
         return roster.answer(request);
       }
       if (request.url.path == '/v1/user/providers') return _json(providers);
+      if (request.url.path == '/v1/user/models') return _json(models);
       if (request.url.path.endsWith('/agents')) return _json(const []);
       return http.Response('[]', 200);
     }),
@@ -1136,6 +1138,152 @@ void main() {
         'roles': ['case-officer'],
       });
     });
+
+    testWidgets(
+      'the Agent form shows start options for the handler and routes and keeps unknown model entry open',
+      (tester) async {
+        final roster = FakeRoster(
+          records: {
+            'agents/007': {
+              'handler': 'claude',
+              'route': [
+                {'handler': 'codex'},
+              ],
+            },
+          },
+        );
+        final discovered = [
+          {
+            'station': 'station-a',
+            'source': 'team/alpha',
+            'handler': 'claude',
+            'at': 2.0,
+            'options': {
+              'models': {
+                'state': 'known',
+                'value': [
+                  {
+                    'id': 'opus',
+                    'name': 'Opus',
+                    'efforts': ['low', 'high'],
+                  },
+                  {'id': 'haiku'},
+                ],
+              },
+              'efforts': {
+                'state': 'known',
+                'value': [
+                  {'id': 'low'},
+                  {'id': 'high'},
+                ],
+              },
+              'modes': {
+                'state': 'known',
+                'value': [
+                  {'id': 'manual'},
+                ],
+              },
+              'config': {'state': 'not_supported'},
+              'sessions': {'state': 'not_supported'},
+            },
+          },
+          {
+            'station': 'station-a',
+            'source': '007/codex/-',
+            'handler': 'codex',
+            'at': 1.0,
+            'options': {
+              'models': {
+                'state': 'unknown',
+                'reason': 'codex did not answer in time',
+              },
+              'efforts': {'state': 'not_supported'},
+              'modes': {'state': 'not_supported'},
+              'config': {'state': 'not_supported'},
+              'sessions': {
+                'state': 'known',
+                'value': {
+                  'sessions': [
+                    {'id': 't-1', 'title': 'Fix the leak'},
+                  ],
+                  'incomplete': 'the page limit was reached',
+                },
+              },
+            },
+          },
+        ];
+        final board = _signedIn(roster, models: discovered);
+        await _open(tester, board, 'Roster');
+        await tester.tap(find.byTooltip('Edit 007'));
+        await tester.pumpAndSettle();
+
+        // Top-level handler shows known models/efforts/modes and not_supported config/sessions.
+        final mainOptions = find.byKey(
+          const Key('start-options-handler_settings'),
+        );
+        await tester.ensureVisible(mainOptions);
+        await tester.pumpAndSettle();
+        expect(mainOptions, findsOneWidget);
+        expect(
+          find.descendant(
+            of: mainOptions,
+            matching: find.text('Models: opus (low, high), haiku'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: mainOptions,
+            matching: find.text(
+              'Options: Not supported: this handler cannot be asked',
+            ),
+          ),
+          findsOneWidget,
+        );
+
+        // Route section shows unknown model reason and cut session list.
+        final routeOptions = find.byKey(
+          const Key('start-options-route.0.handler_settings'),
+        );
+        await tester.ensureVisible(routeOptions);
+        await tester.pumpAndSettle();
+        expect(routeOptions, findsOneWidget);
+        expect(
+          find.descendant(
+            of: routeOptions,
+            matching: find.text(
+              'Models: Unknown: codex did not answer in time',
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: routeOptions,
+            matching: find.text(
+              'Sessions: Fix the leak (incomplete: the page limit was reached)',
+            ),
+          ),
+          findsOneWidget,
+        );
+
+        // Typing a model by hand still works on the route's model field beside an Unknown list.
+        final harnessMore = find.byKey(const Key('form-more-harness-false'));
+        await tester.ensureVisible(harnessMore);
+        await tester.pumpAndSettle();
+        await tester.tap(harnessMore);
+        await tester.pumpAndSettle();
+        await _type(tester, 'route[0].model', 'custom-model');
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+        expect(roster.records['agents/007'], {
+          'handler': 'claude',
+          'route': [
+            {'handler': 'codex', 'model': 'custom-model'},
+          ],
+        });
+      },
+    );
 
     testWidgets('the configuration can be read, and rows show titled fields', (
       tester,

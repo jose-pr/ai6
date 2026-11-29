@@ -100,12 +100,39 @@ Future<MissionBoard> signedIn(
               'source': 'team/alpha',
               'handler': 'claude',
               'at': 2.0,
-              'listing': {
-                'known': true,
-                'models': [
-                  {'id': 'opus', 'name': 'Opus'},
-                  {'id': 'haiku'},
-                ],
+              'options': {
+                'models': {
+                  'state': 'known',
+                  'value': [
+                    {
+                      'id': 'opus',
+                      'name': 'Opus',
+                      'efforts': ['low', 'high'],
+                    },
+                    {'id': 'haiku'},
+                  ],
+                },
+                'efforts': {
+                  'state': 'known',
+                  'value': [
+                    {'id': 'low'},
+                    {'id': 'high'},
+                  ],
+                },
+                'modes': {
+                  'state': 'unknown',
+                  'reason': 'the handler could not ask',
+                },
+                'config': {'state': 'not_supported'},
+                'sessions': {
+                  'state': 'known',
+                  'value': {
+                    'sessions': [
+                      {'id': 's-1', 'title': 'Fix the leak'},
+                    ],
+                    'incomplete': 'the page limit was reached',
+                  },
+                },
               },
             },
             {
@@ -113,10 +140,15 @@ Future<MissionBoard> signedIn(
               'source': '007/acp/-',
               'handler': 'acp',
               'at': 1.0,
-              'listing': {
-                'known': false,
-                'unknown_because': 'this handler has no way to list models',
-                'models': [],
+              'options': {
+                'models': {
+                  'state': 'unknown',
+                  'reason': 'this handler has no way to list models',
+                },
+                'efforts': {'state': 'not_supported'},
+                'modes': {'state': 'not_supported'},
+                'config': {'state': 'not_supported'},
+                'sessions': {'state': 'not_supported'},
               },
             },
           ]),
@@ -228,10 +260,25 @@ void main() {
       await tester.tap(find.text('Models by account'));
       await tester.pumpAndSettle();
       expect(find.text('team/alpha · claude · station-alpha'), findsOneWidget);
-      expect(find.text('opus, haiku'), findsOneWidget);
+      expect(find.text('Models: opus (low, high), haiku'), findsOneWidget);
+      expect(find.text('Efforts: low, high'), findsOneWidget);
+      expect(
+        find.text('Modes: Unknown: the handler could not ask'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Options: Not supported: this handler cannot be asked'),
+        findsWidgets,
+      );
+      expect(
+        find.text(
+          'Sessions: Fix the leak (incomplete: the page limit was reached)',
+        ),
+        findsOneWidget,
+      );
       expect(find.text('007/acp/- · acp · station-alpha'), findsOneWidget);
       expect(
-        find.text('Unknown: this handler has no way to list models'),
+        find.text('Models: Unknown: this handler has no way to list models'),
         findsOneWidget,
         reason: 'a handler that cannot list says unknown, never a guess',
       );
