@@ -32,12 +32,14 @@ pub use client::{
 #[cfg_attr(not(feature = "daemon"), allow(unused_imports))]
 pub(crate) use client::{duration_of, ends_turn};
 pub use coqui_acp::{
-    Authenticate, Decider as PermissionDecider, Decision as PermissionDecision, Exchange,
-    PermissionOption, PermissionRequest, RefuseAll, RpcFailure,
+    Authenticate, ChoiceOption as ElicitationChoice, Decider as PermissionDecider,
+    Decision as PermissionDecision, Elicitation, ElicitationAnswer, Elicitor, Exchange,
+    Field as ElicitationField, FieldKind as ElicitationFieldKind, PermissionOption,
+    PermissionRequest, RefuseAll, RpcFailure,
 };
 pub use facade::{AcpFacade, Credential, FacadeAuth, TerminalFactory, ToolGate};
 #[cfg(feature = "gate")]
-pub use gate_decider::GateDecider;
+pub use gate_decider::{GateDecider, GateElicitor, elicitation_to_schema};
 pub use lines::TerminalIo;
 pub use meta::{HandlerSpec, LaunchMeta, ResumeMeta};
 

@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use ai6::directorates::q::terminal::{AgentTerminal, ExitInfo, STREAM_COLS, Spec, TerminalRun};
 use ai6::directorates::section_00::acp::{
-    AcpOptions, AcpRun, DEFAULT_MAX_TOOL_KINDS, DEFAULT_TEXT_FLUSH_BYTES, Exchange, GateDecider,
-    THEATER_SERVED_ENV, TerminalIo, UNBOUNDED_LINE_BYTES, UNBOUNDED_MS,
+    AcpOptions, AcpRun, DEFAULT_MAX_TOOL_KINDS, DEFAULT_TEXT_FLUSH_BYTES, Elicitor, Exchange,
+    GateDecider, GateElicitor, THEATER_SERVED_ENV, TerminalIo, UNBOUNDED_LINE_BYTES, UNBOUNDED_MS,
 };
 use ai6::directorates::section_00::agent::{
     AgentHandler, AgentResume, AgentStart, AssistantMode, clearance_runs_commands,
@@ -398,6 +398,8 @@ impl AcpHandler {
                 launch.environment,
                 launch.working_directory,
             )),
+            elicitor: GateElicitor::from_environment(launch.environment)
+                .map(|elicitor| Arc::new(elicitor) as Arc<dyn Elicitor>),
             close_on_drop: true,
             fail_on_disconnect: true,
             limit_phrases: settings.limit_phrases.clone(),
@@ -409,6 +411,7 @@ impl AcpHandler {
             text_flush_bytes: settings.text_flush_bytes,
             max_tool_kinds: settings.max_tool_kinds,
             extensions: None,
+            ..AcpOptions::default()
         };
         let ended = process.clone();
         let stopper = io.clone();

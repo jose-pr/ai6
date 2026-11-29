@@ -57,6 +57,7 @@ struct Operation {
     /// `session/prompt` calls the current turn has yet to answer.
     pending: Mutex<Vec<Responder<Value>>>,
     sink: Mutex<Option<ConnectionTo<Client>>>,
+    client_elicits: bool,
     stop: AtomicBool,
 }
 
@@ -120,6 +121,42 @@ impl AcpFacade {
         }
     }
 
+    /// Sends `elicitation/create` in form mode to the ACP client of `session_id` when the client
+    /// declared `clientCapabilities.elicitation.form`; returns `None` if it did not.
+    pub fn elicit_form(
+        &self,
+        session_id: &str,
+        message: &str,
+        requested_schema: Value,
+    ) -> Option<Result<Value, String>> {
+        let op = self
+            .inner
+            .operations
+            .lock()
+            .ok()
+            .and_then(|ops| ops.get(session_id).cloned())?;
+        if !op.client_elicits {
+            return None;
+        }
+        let cx = op.sink.lock().ok().and_then(|sink| sink.clone())?;
+        let request = match UntypedMessage::new(
+            "elicitation/create",
+            json!({
+                "sessionId": session_id,
+                "mode": "form",
+                "message": message,
+                "requestedSchema": requested_schema,
+            }),
+        ) {
+            Ok(req) => req,
+            Err(error) => return Some(Err(error.to_string())),
+        };
+        Some(
+            futures::executor::block_on(cx.send_request(request).block_task())
+                .map_err(|error| error.to_string()),
+        )
+    }
+
     /// Serves one connection until its transport closes, on a thread of its own.
     pub fn serve(&self, transport: impl ConnectTo<Agent> + 'static) -> std::thread::JoinHandle<()> {
         let inner = self.inner.clone();
@@ -127,6 +164,7 @@ impl AcpFacade {
             .name("ai6-acp-facade".to_owned())
             .spawn(move || {
                 let authenticated = Arc::new(AtomicBool::new(inner.auth.is_none()));
+                let client_elicits = Arc::new(AtomicBool::new(false));
                 let for_requests = inner.clone();
                 let for_notifications = inner.clone();
                 let _ = futures::executor::block_on(
@@ -140,6 +178,7 @@ impl AcpFacade {
                                 handle_request(
                                     &for_requests,
                                     &authenticated,
+                                    &client_elicits,
                                     message,
                                     responder,
                                     cx,
@@ -208,6 +247,7 @@ fn operation(inner: &Inner, params: &Value) -> Result<Arc<Operation>, Error> {
 fn handle_request(
     inner: &Arc<Inner>,
     authenticated: &Arc<AtomicBool>,
+    client_elicits: &Arc<AtomicBool>,
     message: UntypedMessage,
     responder: Responder<Value>,
     cx: ConnectionTo<Client>,
@@ -215,10 +255,10 @@ fn handle_request(
     let method = message.method().to_owned();
     let params = message.params().clone();
     let outcome = match method.as_str() {
-        "initialize" => Ok(initialize(inner)),
+        "initialize" => Ok(initialize(inner, client_elicits, &params)),
         "authenticate" => authenticate(inner, authenticated, &params),
         _ if !authenticated.load(Ordering::SeqCst) => Err(Error::auth_required()),
-        "session/new" => new_run(inner, &params, &cx),
+        "session/new" => new_run(inner, client_elicits.load(Ordering::SeqCst), &params, &cx),
         "session/prompt" => {
             return prompt(inner, &params, responder, cx);
         }
@@ -253,7 +293,11 @@ fn handle_notification(inner: &Arc<Inner>, message: &UntypedMessage) {
     });
 }
 
-fn initialize(inner: &Inner) -> Value {
+fn initialize(inner: &Inner, client_elicits: &AtomicBool, params: &Value) -> Value {
+    let declares_form = params
+        .pointer("/clientCapabilities/elicitation/form")
+        .is_some_and(Value::is_object);
+    client_elicits.store(declares_form, Ordering::SeqCst);
     let methods = inner
         .auth
         .iter()
@@ -287,7 +331,12 @@ fn authenticate(inner: &Inner, authenticated: &AtomicBool, params: &Value) -> Re
     }
 }
 
-fn new_run(inner: &Arc<Inner>, params: &Value, cx: &ConnectionTo<Client>) -> Result<Value, Error> {
+fn new_run(
+    inner: &Arc<Inner>,
+    client_elicits: bool,
+    params: &Value,
+    cx: &ConnectionTo<Client>,
+) -> Result<Value, Error> {
     let launch: LaunchMeta = meta_of(params)?;
     let cwd = params
         .get("cwd")
@@ -302,6 +351,7 @@ fn new_run(inner: &Arc<Inner>, params: &Value, cx: &ConnectionTo<Client>) -> Res
         run: Mutex::new(None),
         pending: Mutex::new(Vec::new()),
         sink: Mutex::new(Some(cx.clone())),
+        client_elicits,
         stop: AtomicBool::new(false),
     });
     inner

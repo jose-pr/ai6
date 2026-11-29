@@ -9,8 +9,8 @@ use guatiao::library::{Object, ProviderError};
 
 use crate::directorates::q::terminal::AgentTerminal;
 use crate::directorates::section_00::acp::{
-    AcpFacade, AcpOptions, AcpRun, LAUNCH_META_KEY, LaunchMeta, PermissionDecider, ResumeMeta,
-    ToolGate, UNBOUNDED_MS, duplex,
+    AcpFacade, AcpOptions, AcpRun, Elicitor, LAUNCH_META_KEY, LaunchMeta, PermissionDecider,
+    ResumeMeta, ToolGate, UNBOUNDED_MS, duplex,
 };
 use crate::directorates::section_00::agent::{AgentHandler, AgentResume, AgentStart};
 use coqui_acp_provider::AgentSession;
@@ -82,6 +82,19 @@ pub(crate) fn start_gated(
     decider: Option<Arc<dyn PermissionDecider>>,
     gate: Option<Arc<dyn ToolGate>>,
 ) -> Result<Object<dyn AgentSession>, ProviderError> {
+    start_with(handler, terminal, request, decider, gate, None)
+}
+
+/// [`start_gated`], additionally declaring ACP `elicitation.form` when `elicitor` is set.
+#[allow(dead_code)]
+pub(crate) fn start_with(
+    handler: Box<dyn AgentHandler>,
+    terminal: Object<dyn AgentTerminal>,
+    request: AgentStart,
+    decider: Option<Arc<dyn PermissionDecider>>,
+    gate: Option<Arc<dyn ToolGate>>,
+    elicitor: Option<Arc<dyn Elicitor>>,
+) -> Result<Object<dyn AgentSession>, ProviderError> {
     let facade = facade(handler, terminal, gate);
     let (agent_end, client_end) = duplex();
     facade.serve(agent_end);
@@ -92,6 +105,7 @@ pub(crate) fn start_gated(
     if let Some(decider) = decider {
         options.decider = decider;
     }
+    options.elicitor = elicitor;
     options.prompt = Some(request.prompt.clone());
     options.meta.insert(
         LAUNCH_META_KEY.to_owned(),
@@ -363,5 +377,169 @@ mod tests {
         input.write(b"\r").unwrap();
         assert_eq!(recorder.messages.lock().unwrap().len(), 2);
         assert!(input.resize(24, 80).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod elicitation_tests {
+    use super::*;
+    use crate::directorates::section_00::acp::{Elicitation, ElicitationAnswer, Elicitor};
+
+    struct FixedElicitor;
+
+    impl Elicitor for FixedElicitor {
+        fn elicit(&self, request: &Elicitation) -> ElicitationAnswer {
+            let mut answer = serde_json::Map::new();
+            answer.insert(
+                "env".to_owned(),
+                serde_json::Value::String(
+                    request
+                        .fields
+                        .first()
+                        .map(|_| "staging".to_owned())
+                        .unwrap_or_default(),
+                ),
+            );
+            answer.insert("count".to_owned(), serde_json::json!(3));
+            ElicitationAnswer::Accept(answer)
+        }
+    }
+
+    #[test]
+    fn facade_elicits_in_form_mode_only_when_the_client_declares_it() {
+        use crate::directorates::section_00::agent::AgentHandler;
+        use agent_client_protocol::{
+            Agent, Client, ConnectTo, ConnectionTo, Responder, UntypedMessage, on_receive_request,
+        };
+
+        struct StubHandler;
+        impl AgentHandler for StubHandler {
+            fn provider_id(&self) -> &'static str {
+                "stub"
+            }
+            fn start(
+                &self,
+                _request: AgentStart,
+                _terminal: Object<dyn AgentTerminal>,
+            ) -> Result<Object<dyn AgentSession>, ProviderError> {
+                Err(ProviderError::new(Status::GUATIAO_ERR_INTERNAL, "unused"))
+            }
+            fn resume(
+                &self,
+                _request: AgentResume,
+                _terminal: Object<dyn AgentTerminal>,
+            ) -> Result<Object<dyn AgentSession>, ProviderError> {
+                Err(ProviderError::new(Status::GUATIAO_ERR_INTERNAL, "unused"))
+            }
+        }
+
+        // Without clientCapabilities.elicitation.form, elicit_form returns None.
+        let (agent_end, client_end) = duplex();
+        let facade = AcpFacade::new(
+            Arc::new(StubHandler),
+            Arc::new(|| {
+                Err(ProviderError::new(
+                    Status::GUATIAO_ERR_INTERNAL,
+                    "no terminal",
+                ))
+            }),
+        );
+        facade.serve(agent_end);
+        let run = AcpRun::connect(client_end, AcpOptions::default(), None).unwrap();
+        let id = run.session_id().unwrap().unwrap();
+        assert!(
+            facade
+                .elicit_form(
+                    &id,
+                    "pick",
+                    serde_json::json!({"type": "object", "properties": {}})
+                )
+                .is_none()
+        );
+        drop(run);
+
+        // With an elicitor set, AcpRun declares elicitation.form and answers elicitation/create.
+        let (agent_end, client_end) = duplex();
+        let answer_slot = Arc::new(Mutex::new(None));
+        let answer_out = answer_slot.clone();
+        std::thread::spawn(move || {
+            let _ = futures::executor::block_on(
+                Agent
+                    .builder()
+                    .on_receive_request(
+                        async move |message: UntypedMessage,
+                                    responder: Responder<serde_json::Value>,
+                                    cx: ConnectionTo<Client>| {
+                            let answer_out = answer_out.clone();
+                            match message.method() {
+                                "initialize" => {
+                                    assert!(
+                                        message
+                                            .params()
+                                            .pointer("/clientCapabilities/elicitation/form")
+                                            .is_some_and(serde_json::Value::is_object),
+                                        "{:?}",
+                                        message.params()
+                                    );
+                                    responder.respond(serde_json::json!({
+                                        "protocolVersion": 1,
+                                        "agentCapabilities": {}
+                                    }))
+                                }
+                                "session/new" => responder.respond(serde_json::json!({"sessionId": "s1"})),
+                                "session/prompt" => {
+                                    std::thread::spawn(move || {
+                                        let asked = UntypedMessage::new(
+                                            "elicitation/create",
+                                            serde_json::json!({
+                                                "sessionId": "s1",
+                                                "mode": "form",
+                                                "message": "Deploy target?",
+                                                "requestedSchema": {
+                                                    "type": "object",
+                                                    "properties": {
+                                                        "env": { "type": "string", "enum": ["staging", "prod"] },
+                                                        "count": { "type": "integer", "minimum": 1 }
+                                                    },
+                                                    "required": ["env", "count"]
+                                                }
+                                            }),
+                                        )
+                                        .unwrap();
+                                        let reply = futures::executor::block_on(
+                                            cx.send_request(asked).block_task(),
+                                        );
+                                        *answer_out.lock().unwrap() = reply.ok();
+                                        let _ = responder.respond(serde_json::json!({"stopReason": "end_turn"}));
+                                    });
+                                    Ok(())
+                                }
+                                _ => responder
+                                    .respond_with_error(agent_client_protocol::Error::method_not_found()),
+                            }
+                        },
+                        on_receive_request!(),
+                    )
+                    .connect_to(agent_end),
+            );
+        });
+        let opts = AcpOptions {
+            prompt: Some("go".to_owned()),
+            elicitor: Some(Arc::new(FixedElicitor)),
+            ..AcpOptions::default()
+        };
+        let run = AcpRun::connect(client_end, opts, None).unwrap();
+        let mut got = None;
+        for _ in 0..40 {
+            let _ = run.next_event(50);
+            if let Some(ans) = answer_slot.lock().unwrap().clone() {
+                got = Some(ans);
+                break;
+            }
+        }
+        let got = got.expect("elicitation/create answer");
+        assert_eq!(got["action"], "accept");
+        assert_eq!(got["content"]["env"], "staging");
+        assert_eq!(got["content"]["count"], 3);
     }
 }

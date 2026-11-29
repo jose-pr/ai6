@@ -338,8 +338,40 @@ mod client {
         ///
         /// Why the Station could not be asked or did not answer.
         pub fn check(&self, steps: &[ActionScope]) -> Result<Answers, String> {
+            let steps: Vec<Value> = steps
+                .iter()
+                .map(|step| json!({ "kind": step.kind, "target": step.target }))
+                .collect();
+            let text = self.call_tool("check_approval", json!({ "steps": steps }))?;
+            let answers: Vec<Value> =
+                serde_json::from_str(&text).map_err(|_| text.trim().to_owned())?;
+            if answers.len() != steps.len() {
+                return Err("the Station answered for other steps than asked".to_owned());
+            }
+            answers
+                .iter()
+                .map(|answer| {
+                    let status = answer
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .ok_or("the Station's answer has no status")?;
+                    let message = answer
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
+                    Ok((status.to_owned(), message))
+                })
+                .collect()
+        }
+
+        /// Calls an MCP tool on the Run's Cable endpoint and returns its first text content.
+        ///
+        /// # Errors
+        ///
+        /// Why the Station could not be reached or refused the tool call.
+        pub fn call_tool(&self, name: &str, arguments: Value) -> Result<String, String> {
             let (run, version) = self.initialize()?;
-            let answer = self.call(&run, &version, steps);
+            let answer = self.invoke(&run, &version, name, arguments);
             // Ending the MCP run is a courtesy; the Station drops idle ones itself.
             let _ = self
                 .agent
@@ -383,16 +415,13 @@ mod client {
             Ok((run, version))
         }
 
-        fn call(
+        fn invoke(
             &self,
             run: &str,
             version: &str,
-            steps: &[ActionScope],
-        ) -> Result<Vec<(String, Option<String>)>, String> {
-            let steps: Vec<Value> = steps
-                .iter()
-                .map(|step| json!({ "kind": step.kind, "target": step.target }))
-                .collect();
+            name: &str,
+            arguments: Value,
+        ) -> Result<String, String> {
             let (_, reply) = self.post(
                 Some(run),
                 version,
@@ -400,36 +429,18 @@ mod client {
                     "jsonrpc": "2.0",
                     "id": 2,
                     "method": "tools/call",
-                    "params": { "name": "check_approval", "arguments": { "steps": steps } }
+                    "params": { "name": name, "arguments": arguments }
                 }),
             )?;
-            let reply = reply.ok_or("the Station did not answer the check")?;
+            let reply = reply.ok_or("the Station did not answer the call")?;
             if let Some(error) = reply.get("error") {
-                return Err(format!("the Station refused the check: {error}"));
+                return Err(format!("the Station refused {name}: {error}"));
             }
-            let text = reply
+            reply
                 .pointer("/result/content/0/text")
                 .and_then(Value::as_str)
-                .ok_or("the Station's answer has no text")?;
-            let answers: Vec<Value> =
-                serde_json::from_str(text).map_err(|_| text.trim().to_owned())?;
-            if answers.len() != steps.len() {
-                return Err("the Station answered for other steps than asked".to_owned());
-            }
-            answers
-                .iter()
-                .map(|answer| {
-                    let status = answer
-                        .get("status")
-                        .and_then(Value::as_str)
-                        .ok_or("the Station's answer has no status")?;
-                    let message = answer
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned);
-                    Ok((status.to_owned(), message))
-                })
-                .collect()
+                .map(str::to_owned)
+                .ok_or_else(|| "the Station's answer has no text".to_owned())
         }
 
         /// Posts one JSON-RPC message; returns the run the Station named and the reply

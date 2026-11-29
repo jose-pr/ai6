@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use super::super::session_command::{SessionChange, SessionCommand};
 use super::{
-    EVENT_NOTIFICATION, EVENTS_CAPABILITY, PermissionDecider, PermissionDecision,
+    EVENT_NOTIFICATION, EVENTS_CAPABILITY, Elicitor, PermissionDecider, PermissionDecision,
     PermissionRequest, RESTRICTED_KINDS, RefuseAll, UNBOUNDED_MS,
 };
 use coqui_acp_api::{LimitHit, Spend, UsageReport, infer_limit};
@@ -82,6 +82,13 @@ pub struct AcpOptions {
     pub abort_wait_ms: u64,
     /// Answers permission requests.
     pub decider: Arc<dyn PermissionDecider>,
+    /// Answers the agent's `elicitation/create` form requests and advertises `elicitation.form`
+    /// when set.
+    pub elicitor: Option<Arc<dyn Elicitor>>,
+    /// Most fields accepted in one elicitation form.
+    pub max_elicitation_fields: usize,
+    /// Most choices accepted on one elicitation field.
+    pub max_elicitation_options: usize,
     /// Whether dropping the run without closing it closes the agent's run. A Station
     /// reattaching to a runner's Run sets it off, so a lost connection ends nothing.
     pub close_on_drop: bool,
@@ -170,6 +177,9 @@ impl Default for AcpOptions {
             close_grace_ms: 2_000,
             abort_wait_ms: 5_000,
             decider: Arc::new(RefuseAll),
+            elicitor: None,
+            max_elicitation_fields: 64,
+            max_elicitation_options: 256,
             close_on_drop: true,
             fail_on_disconnect: true,
             disconnect_detail: None,
@@ -509,6 +519,12 @@ impl AcpRun {
                 }));
         } else {
             builder = builder.decider(options.decider.clone());
+        }
+        if let Some(elicitor) = &options.elicitor {
+            builder = builder
+                .elicitor(elicitor.clone())
+                .max_elicitation_fields(options.max_elicitation_fields)
+                .max_elicitation_options(options.max_elicitation_options);
         }
         builder
     }
