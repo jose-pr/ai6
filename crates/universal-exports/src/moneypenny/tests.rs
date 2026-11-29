@@ -6777,6 +6777,7 @@ async fn reading_what_agents_asked_to_create_marks_nothing_on_her_conversation()
 mod ambient;
 mod browser;
 mod coverage;
+mod guides;
 mod handoff;
 mod images;
 mod mission_loop;

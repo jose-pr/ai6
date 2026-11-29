@@ -253,6 +253,14 @@ says so. When the person signs out, her tools stop working.
 `compartments` with `id` one compartment, and `green_ink` with `view` the expired, rejected,
 sourced and questioned requests.
 
+### Her guides as prompts and resources
+
+`/v1/moneypenny/mcp` also answers `prompts/list` and `prompts/get`, and `resources/list` and
+`resources/read`, on every conversation: each guide page of `field_guide` is a prompt named for
+its topic and a Markdown resource at `ai6-guide://TOPIC`, read only. A name that is not listed
+is refused (`-32602` for a prompt, `-32002` for a resource). These are what an agent that is
+not AI6's own reads her guidance from; her skills join them when her loadout serves them.
+
 ### Every function has a tool, or a reason
 
 Every route the gateway serves is either reached by one of her tools, a read, or a change that

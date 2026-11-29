@@ -164,6 +164,69 @@ pub(crate) fn listed(limits: &views::ViewLimits) -> Value {
     json!({ "tools": tools })
 }
 
+/// The scheme of the guides she serves as resources.
+const GUIDE_URI: &str = "ai6-guide://";
+
+/// A guide's topics with the title of each (its first heading), by topic.
+fn guide_topics() -> Vec<(&'static str, String, &'static str)> {
+    let mut topics: Vec<_> = super::guide::GUIDES
+        .iter()
+        .map(|(topic, text)| {
+            let body = ai6::directorates::m::guides::body(text);
+            let title = body
+                .lines()
+                .find_map(|line| line.strip_prefix("# "))
+                .unwrap_or(topic)
+                .trim()
+                .to_owned();
+            (*topic, title, body)
+        })
+        .collect();
+    topics.sort_by_key(|(topic, _, _)| *topic);
+    topics
+}
+
+/// `prompts/list`: the guide of each topic, as a prompt of that name. Until her loadout
+/// gives her skills of its own these are what she serves, read only and on every conversation.
+fn guide_prompts() -> Value {
+    json!({"prompts": guide_topics().iter().map(|(topic, title, _)| json!({
+        "name": topic,
+        "title": title,
+        "description": format!("The AI6 guide page on {topic}: {title}"),
+    })).collect::<Vec<_>>()})
+}
+
+/// `prompts/get`: the guide of `name` as one message.
+fn guide_prompt(name: &str) -> Option<Value> {
+    let (topic, title, body) = guide_topics()
+        .into_iter()
+        .find(|(topic, _, _)| *topic == name)?;
+    Some(json!({
+        "description": format!("The AI6 guide page on {topic}: {title}"),
+        "messages": [{"role": "user", "content": {"type": "text", "text": body}}],
+    }))
+}
+
+/// `resources/list`: each guide as a Markdown resource.
+fn guide_resources() -> Value {
+    json!({"resources": guide_topics().iter().map(|(topic, title, body)| json!({
+        "uri": format!("{GUIDE_URI}{topic}"),
+        "name": topic,
+        "title": title,
+        "mimeType": "text/markdown",
+        "size": body.len(),
+    })).collect::<Vec<_>>()})
+}
+
+/// `resources/read`: a listed guide; any other name is not a resource.
+fn guide_resource(uri: &str) -> Option<Value> {
+    let name = uri.strip_prefix(GUIDE_URI)?;
+    let (_, _, body) = guide_topics()
+        .into_iter()
+        .find(|(topic, _, _)| *topic == name)?;
+    Some(json!({"contents": [{"uri": uri, "mimeType": "text/markdown", "text": body}]}))
+}
+
 /// `POST /v1/moneypenny/mcp`.
 pub(crate) async fn endpoint(
     State(gateway): State<Gateway>,
@@ -197,13 +260,25 @@ pub(crate) async fn endpoint(
                 &id,
                 json!({
                     "protocolVersion": version,
-                    "capabilities": {"tools": {"listChanged": false}},
+                    "capabilities": {"tools": {"listChanged": false},
+                                     "prompts": {"listChanged": false},
+                                     "resources": {"listChanged": false, "subscribe": false}},
                     "serverInfo": {"name": "moneypenny", "version": env!("CARGO_PKG_VERSION")},
                     "instructions": INSTRUCTIONS
                 }),
             )
         }
         "ping" => answer(&id, json!({})),
+        "prompts/list" => answer(&id, guide_prompts()),
+        "prompts/get" => match guide_prompt(params["name"].as_str().unwrap_or_default()) {
+            Some(prompt) => answer(&id, prompt),
+            None => failure(&id, -32602, "there is no such prompt"),
+        },
+        "resources/list" => answer(&id, guide_resources()),
+        "resources/read" => match guide_resource(params["uri"].as_str().unwrap_or_default()) {
+            Some(contents) => answer(&id, contents),
+            None => failure(&id, -32002, "there is no such resource"),
+        },
         "tools/list" => answer(&id, listed(&assistant.config().views)),
         "tools/call" => {
             let Some(name) = params["name"].as_str() else {

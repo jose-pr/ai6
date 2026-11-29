@@ -598,7 +598,8 @@ Operation's tracker items read live), `station_settings`, `timeline`, and, in `m
 `mission_reports`, `mission_reviews`, `mission_search`, `models`, `overlays`, `principals`, `providers`, `record_form`,
 `report_clearances`, `report_source`, `report_versions`, `resources`, `roster_effective`, `run_context`, `sign_in_policy`;
 all read only. `moneypenny/tests/coverage.rs` lists every route with its tool, proposal or reasoned exclusion and
-fails when the router gains one it does not list. `propose_shared_change` is listed
+fails when the router gains one it does not list. The endpoint also answers `prompts/list`, `prompts/get`,
+`resources/list` and `resources/read` with the `field_guide` pages (`ai6-guide://TOPIC`), read only. `propose_shared_change` is listed
 with the write tools.
 
 Write tools only propose (an input whose text holds a character AI6 vetting counts as invisible is refused, `INVALID_INPUT`): `propose_issue_comment` (issue.comment), `propose_issue_create` (issue.create), `propose_issue_link` (issue.link), `propose_issue_proposal_decision` (issue.create, `mark_ready` also mission.create), `propose_issue_update` (issue.update), `propose_charge_wake` (mission.control on an Operation's charge, station.configure on a Station's or M's; POST `/v1/user/charges/{scope}/wake`), `propose_class_authorization` (approval.class), `propose_held_brief_decision`
