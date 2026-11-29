@@ -2053,6 +2053,7 @@ async fn scheduler_loop(base: DaemonState) {
         let is_headquarters = tokio::task::spawn_blocking(move || schedule_intake_once(&intake))
             .await
             .unwrap_or_default();
+        health::settle_poll_board(&state, is_headquarters);
         charges::tend(&state, is_headquarters, check_in).await;
         #[cfg(feature = "publisher")]
         if check_in {

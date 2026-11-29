@@ -389,6 +389,14 @@ pub(super) fn orphaned(state: &DaemonState) -> BTreeSet<String> {
     found
 }
 
+/// Keeps the poll board true to the role: only the Headquarters Station polls, so any other
+/// reports no Source as silent, and one that takes the lease again starts from a fresh board.
+pub(super) fn settle_poll_board(state: &DaemonState, is_headquarters: bool) {
+    if !is_headquarters {
+        state.charges.polls.clear();
+    }
+}
+
 /// Each Source's polls, for the check-in: when one last finished, whether any has run, and the
 /// step the last one failed at.
 pub(super) fn source_polls(state: &DaemonState) -> Vec<serde_json::Value> {
@@ -827,6 +835,51 @@ mod tests {
             "{}",
             poll.reason
         );
+    }
+
+    #[test]
+    fn a_station_that_is_not_headquarters_reports_no_source_poll_degradation() {
+        let root = tempfile::tempdir().unwrap();
+        let state = station(root.path());
+        let long_ago = unix_now() - 1_000.0;
+        state
+            .charges
+            .polls
+            .begin("G/gh", Duration::from_secs(60), long_ago);
+        state.charges.polls.end("G/gh", long_ago + 1.0, None);
+        let has_poll = |state: &DaemonState| {
+            degradations(state)
+                .iter()
+                .any(|found| found.kind == "source-poll")
+        };
+        settle_poll_board(&state, true);
+        assert!(has_poll(&state), "the Headquarters Station is judged");
+
+        settle_poll_board(&state, false);
+        assert!(!has_poll(&state), "a Station that lost the lease is not");
+        assert!(source_polls(&state).is_empty());
+    }
+
+    #[test]
+    fn a_poll_that_finds_nothing_clears_the_degradation() {
+        let root = tempfile::tempdir().unwrap();
+        let state = station(root.path());
+        let long_ago = unix_now() - 1_000.0;
+        state
+            .charges
+            .polls
+            .begin("G/gh", Duration::from_secs(60), long_ago);
+        state.charges.polls.end("G/gh", long_ago + 1.0, None);
+        assert!(degradations(&state).iter().any(|f| f.kind == "source-poll"));
+
+        // An empty poll is a poll that returned: it ends with no failure.
+        let begun = unix_now();
+        state
+            .charges
+            .polls
+            .begin("G/gh", Duration::from_secs(60), begun);
+        state.charges.polls.end("G/gh", begun, None);
+        assert!(degradations(&state).iter().all(|f| f.kind != "source-poll"));
     }
 
     #[test]

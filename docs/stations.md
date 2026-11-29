@@ -323,6 +323,11 @@ failed at (`build`, `cursor`, `fetch`, `deliver` or `cursor-store`) with the err
 Station (`source-poll`) with that step as the reason. When an item cannot be taken by the Registry the
 poll fails at `deliver` and the cursor stays where it was, so the next poll offers the item again.
 
+Only the Headquarters Station polls, so any other Station reports no Sources: the board is cleared whenever a
+Station does not hold the lease, and a Station that takes it again starts from a fresh one. That clearing is the
+acknowledgement: there is no verb to dismiss a `source-poll` entry. A poll that finds nothing still finishes and
+clears it.
+
 ### Trackers that do not take writes
 
 The Headquarters Station checks every `canary_every` that each tracker instance of an Operation's

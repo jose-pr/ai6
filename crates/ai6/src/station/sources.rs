@@ -1972,6 +1972,14 @@ impl PollBoard {
             .unwrap_or_default()
     }
 
+    /// Forgets every Source: a Station that does not poll reports none, and one that starts
+    /// again judges each from a fresh start.
+    pub(crate) fn clear(&self) {
+        if let Ok(mut polls) = self.polls.lock() {
+            polls.clear();
+        }
+    }
+
     /// Forgets the Sources `keep` does not name: one removed from the configuration is not frozen.
     pub(crate) fn retain(&self, keep: impl Fn(&str) -> bool) {
         if let Ok(mut polls) = self.polls.lock() {
