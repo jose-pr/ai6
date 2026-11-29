@@ -231,8 +231,8 @@ void main() {
       final drawer = tester.widget<NavigationDrawer>(
         find.byType(NavigationDrawer),
       );
-      // Work holds six, People and policy four in the demo; Stations is next.
-      expect(drawer.selectedIndex, 10);
+      // Work holds seven, People and policy four in the demo; Stations is next.
+      expect(drawer.selectedIndex, 11);
     });
   });
 

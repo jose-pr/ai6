@@ -82,10 +82,10 @@ void main() {
   testWidgets('a middle-width window has the icon rail, labels on hover', (
     tester,
   ) async {
-    await demoAt(tester, const Size(1000, 800));
+    await demoAt(tester, const Size(1000, 900));
     final rail = tester.widget<OoRail>(find.byType(OoRail));
     expect(rail.extended, isFalse);
-    expect(rail.pages, hasLength(14));
+    expect(rail.pages, hasLength(15));
     expect(tester.getSize(find.byType(OoRail)).width, OoRail.compactWidth);
     for (final page in railPages) {
       expect(navLabel(page), findsOneWidget, reason: page);
@@ -108,7 +108,7 @@ void main() {
         of: find.byType(NavigationDrawer),
         matching: find.byType(NavigationDrawerDestination),
       ),
-      findsNWidgets(14),
+      findsNWidgets(15),
     );
     await tester.tap(navLabel('Runs'));
     await tester.pumpAndSettle();

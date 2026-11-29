@@ -478,7 +478,12 @@ class MissionNameLine extends StatelessWidget {
       null => null,
     };
     final web = url != null && const {'http', 'https'}.contains(url.scheme);
-    if (name == null && !web) return const SizedBox.shrink();
+    final sleeper = brief.origin?.origin == 'sleeper'
+        ? brief.origin?.principal
+        : null;
+    if (name == null && !web && sleeper == null) {
+      return const SizedBox.shrink();
+    }
     return Padding(
       padding: const EdgeInsets.only(left: 27, top: 2),
       child: Wrap(
@@ -492,6 +497,13 @@ class MissionNameLine extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodyMedium,
             ),
+          if (sleeper != null)
+            OoLinkLine([
+              (
+                'Sleeper $sleeper',
+                OoLinkTo.sleeper(brief.operationId, sleeper),
+              ),
+            ]),
           if (web)
             TextButton.icon(
               onPressed: () => launchPage(url),

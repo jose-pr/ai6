@@ -75,6 +75,8 @@
     {"json": {"page": "charges", "charge": "m", "tab": "logbook"}, "uri": "app:/charges?charge=m&tab=logbook"},
     {"json": {"page": "charges", "operation_id": "G", "tab": "live"}, "uri": "app:/charges?operation_id=G&tab=live"},
     {"json": {"page": "charges", "station_id": "worker", "tab": "decisions"}, "uri": "app:/charges?station_id=worker&tab=decisions"},
+    {"json": {"page": "sleepers"}, "uri": "app:/sleepers"},
+    {"json": {"page": "sleepers", "operation_id": "G", "sleeper": "nightly-deps"}, "uri": "app:/sleepers?operation_id=G&sleeper=nightly-deps"},
     {"json": {"page": "missions", "reviews": "show"}, "uri": "app:/missions?reviews=show"},
     {"json": {"page": "runs", "text": "retry"}, "uri": "app:/runs?text=retry"},
     {

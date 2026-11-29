@@ -60,6 +60,11 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
   Agent), resumes (optionally with a message) or interrupts, offering only what the
   Mission's current state allows and saying why the rest are unavailable; it needs
   `mission.control`, and the outcome the Station reports shows on the card.
+- Sleepers: AI6's recurring tasks across the Operations the account reads, each with what starts it
+  (a schedule in words, or the event of a source), whether it is stopped, its next window, its last
+  result linking to its Mission and whether its current definition is authorized. With
+  `mission.control` a row offers Authorize, Revoke, Disable or Enable and Run now, in the gateway's
+  words when it refuses; Run now on a standing Sleeper with a Run in flight asks before superseding it.
 - Timeline: an Operation's activity newest first (lifecycle, controls, Cables, Sleepers,
   audit), filtered by Operation and Mission, with older pages on request and new activity
   added on top every ten seconds; it needs `audit.read`.

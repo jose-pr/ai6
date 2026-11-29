@@ -43,6 +43,8 @@ import 'issues/linked_issues.dart';
 import 'factors/second_factor_section.dart';
 import 'keys/keys_section.dart';
 import 'pools/pools_page.dart';
+import 'sleepers/sleeper_summary.dart';
+import 'sleepers/sleepers_page.dart';
 import 'reviews/mission_reviews.dart';
 import 'charges/attachment.dart';
 import 'charges/board_talk.dart';
@@ -2273,6 +2275,136 @@ class MissionBoard extends ChangeNotifier
       jsonDecode(response.body) as Map<String, dynamic>,
     );
   }
+
+  /// Operations whose Sleepers this account may read (`mission.read`).
+  List<String> get sleeperOperations => _operationsWith('mission.read');
+
+  /// Operations whose Sleepers this account may authorize, revoke, stop and run (`mission.control`).
+  List<String> get sleeperControlOperations =>
+      _operationsWith('mission.control');
+
+  /// The Sleepers of an Operation: what starts each, when it fires next, its last window and
+  /// whether its current definition is authorized.
+  Future<List<SleeperSummary>> loadSleepers(String operationId) async {
+    if (demo) return _demoSleepers;
+    final token = accessToken;
+    if (token == null) throw StateError('Sign in before viewing Sleepers.');
+    final response = await _client.get(
+      apiOrigin.resolve(
+        '/v1/user/operations/${Uri.encodeComponent(operationId)}/sleepers',
+      ),
+      headers: {'authorization': 'Bearer $token'},
+    );
+    if (response.statusCode != 200) {
+      throw _readRefused(response.statusCode, 'the Sleepers');
+    }
+    final list = jsonDecode(response.body) as Map<String, dynamic>;
+    return [
+      for (final sleeper in list['sleepers'] as List<dynamic>)
+        SleeperSummary.fromJson(sleeper as Map<String, dynamic>),
+    ];
+  }
+
+  /// Sends a verb (`authorize`, `revoke`, `disable`, `enable` or `fire`) for a Sleeper and
+  /// returns what to tell the person. A refusal throws [GatewayRefused] with the gateway's
+  /// own words.
+  Future<String> sleeperVerb(
+    String operationId,
+    String name,
+    String verb, {
+    bool supersede = false,
+  }) async {
+    if (demo) return 'Preview: nothing was changed.';
+    final response = await _userRequest(
+      'POST',
+      '/v1/user/operations/${Uri.encodeComponent(operationId)}'
+          '/sleepers/${Uri.encodeComponent(name)}/$verb',
+      body: verb == 'fire' ? {'supersede': supersede} : null,
+    );
+    if (response.statusCode != 200 && response.statusCode != 202) {
+      String? words;
+      try {
+        words =
+            (jsonDecode(response.body) as Map<String, dynamic>)['error']
+                as String?;
+      } on Object {
+        words = null;
+      }
+      throw GatewayRefused(
+        response.statusCode,
+        words ??
+            'The gateway refused to $verb $name (HTTP ${response.statusCode}).',
+      );
+    }
+    final answer = jsonDecode(response.body) as Map<String, dynamic>;
+    return switch (answer['state']) {
+      'fired' => 'Queued $name now as window ${answer['window']}.',
+      'waiting' =>
+        'Superseding the Run in flight; $name runs as window '
+            '${answer['window']} once it is out of the way.',
+      final String state => '$name is $state.',
+      _ => 'Done.',
+    };
+  }
+
+  /// What the preview shows of Sleepers.
+  static final _demoSleepers = [
+    SleeperSummary(
+      name: 'nightly-deps',
+      title: 'Update the lockfile and open a branch',
+      trigger: 'schedule',
+      schedule: '0 3 * * *',
+      role: 'maintenance',
+      authorization: 'authorized',
+      authorizedBy: 'operator',
+      nextWindow: 1_798_081_200,
+      last: const SleeperLast(
+        window: '20261124T0300Z',
+        firedAt: 1_797_994_800,
+        missionId: 'mission-007',
+        handle: 'G-nightly-deps-1',
+        state: 'done',
+      ),
+    ),
+    SleeperSummary(
+      name: 'weekly-audit',
+      title: 'Review access and report what changed',
+      trigger: 'schedule',
+      schedule: '30 6 * * 1',
+      agent: '007',
+      standing: true,
+      resume: true,
+      authorization: 'authorized',
+      authorizedBy: 'operator',
+      nextWindow: 1_798_266_600,
+      last: const SleeperLast(
+        window: '20261123T0630Z',
+        firedAt: 1_797_921_000,
+        missionId: 'mission-008',
+        handle: 'G-weekly-audit-1',
+        state: 'claimed',
+      ),
+    ),
+    const SleeperSummary(
+      name: 'ci-failures',
+      title: 'Look into a failed check',
+      trigger: 'event',
+      on: 'source:github:check_failed',
+      role: 'maintenance',
+      authorization: 'changed',
+      authorizedBy: 'operator',
+    ),
+    SleeperSummary(
+      name: 'tidy-branches',
+      title: 'Delete merged branches',
+      trigger: 'schedule',
+      schedule: '*/30 * * * *',
+      enabled: false,
+      authorization: 'authorized',
+      authorizedBy: 'operator',
+      nextWindow: 1_798_000_000,
+    ),
+  ];
 
   /// Operations whose account pools this account may read (`pool.read`).
   List<String> get poolOperations => _operationsWith('pool.read');
@@ -6270,6 +6402,7 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
     if (board.canReadAnyRecords) OoPage.roster,
     if (board.proposalOperations.isNotEmpty) OoPage.newMission,
     if (board.poolOperations.isNotEmpty) OoPage.pools,
+    if (board.sleeperOperations.isNotEmpty) OoPage.sleepers,
     if (board.timelineOperations.isNotEmpty) OoPage.timeline,
     if (board.demo || board.canReadAudit) OoPage.audit,
     if (board.canOpenAccess) OoPage.access,
@@ -6471,6 +6604,12 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
               route: route,
               onRoute: onRoute,
               refreshEvery: board.limits.refresh.pools,
+            ),
+            OoPage.sleepers => SleepersPage(
+              board: board,
+              route: route,
+              onRoute: onRoute,
+              refreshEvery: board.limits.refresh.slow,
             ),
             OoPage.charges => ChargesPage(
               board: board,

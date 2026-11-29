@@ -101,6 +101,12 @@ board matches the current one without case, and the Missions page asks `GET
 /v1/missions?mission=` for any other and moves the route to the UID. Renaming is
 `lib/shell/mission_rename.dart`.
 
+`lib/sleepers/` is the Sleepers page: `MissionBoard.loadSleepers` reads `GET /v1/user/operations/{op}/sleepers`
+for each Operation (All is the default), and `sleeperVerb` posts `authorize`, `revoke`, `disable`, `enable` and `fire`;
+a refusal shows in the gateway's own `{"error"}` words. Its verbs show only to who holds `mission.control` there, and
+Run now on a standing Sleeper with a Run in flight asks before superseding it. A Mission's Sleeper origin
+(`MissionNameLine`) links to its row (`OoLinkTo.sleeper`).
+
 `lib/keys/keys_section.dart` is the Keys section of the operator account dialog: the signed-in
 person's API keys through `/v1/user/keys` (`?all=true` for an administrator with `account.manage`).
 A new key's secret is shown once in a dialog and held nowhere else; a revoke asks first.

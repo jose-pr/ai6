@@ -31,6 +31,12 @@ enum OoPage {
     OoIconName.runs,
     "M's, each Operation's and each Station's standing Run: its state, where it runs, and a way to talk to it.",
   ),
+  sleepers(
+    'sleepers',
+    'Sleepers',
+    OoIconName.sleeper,
+    'Recurring tasks: what starts each, when it fires next, what it did, and running one now.',
+  ),
   agents(
     'agents',
     'Agents',
@@ -130,6 +136,7 @@ enum OoRailGroup {
     OoPage.runs,
     OoPage.greenInk,
     OoPage.briefings,
+    OoPage.sleepers,
     OoPage.reports,
   ]),
   peopleAndPolicy('People and policy', [

@@ -66,6 +66,10 @@ abstract final class OoLinkTo {
     }
   }
 
+  /// One Sleeper of [operation] on the Sleepers page.
+  static OoRoute sleeper(String operation, String name) =>
+      _route(OoPage.sleepers, {'operation_id': operation, 'sleeper': name});
+
   static OoRoute operation(String operation) =>
       _route(OoPage.operations, {'operation_id': operation});
 

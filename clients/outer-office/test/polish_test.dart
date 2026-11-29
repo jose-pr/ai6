@@ -121,7 +121,7 @@ void main() {
           .children
           .whereType<NavigationDrawerDestination>()
           .where((entry) => entry.icon is OoTile),
-      hasLength(14),
+      hasLength(15),
     );
     await tester.tap(find.descendant(of: drawer, matching: find.text('Runs')));
     await tester.pumpAndSettle();
