@@ -19,6 +19,7 @@ pub fn ai6_agent_acp::AcpHandler::provider(guatiao::library::raw::host::Host, gu
 pub struct ai6_agent_acp::AcpSettings
 pub ai6_agent_acp::AcpSettings::abort_wait_ms: u64
 pub ai6_agent_acp::AcpSettings::args: alloc::vec::Vec<alloc::string::String>
+pub ai6_agent_acp::AcpSettings::client_tools: bool
 pub ai6_agent_acp::AcpSettings::close_grace_ms: u64
 pub ai6_agent_acp::AcpSettings::command: core::option::Option<alloc::string::String>
 pub ai6_agent_acp::AcpSettings::describe_modes: usize

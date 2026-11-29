@@ -4280,6 +4280,10 @@ impl ai6::directorates::q::terminal::AgentTerminal for ai6::directorates::q::ter
 pub fn ai6::directorates::q::terminal::TerminalBridge::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal> where Self: core::marker::Sized + core::marker::Send + 'static
 pub fn ai6::directorates::q::terminal::TerminalBridge::spawn(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::terminal::TerminalBridge::spawn_private(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
+impl ai6::directorates::q::terminal::AgentTerminal for ai6::station::served::ServedTerminal
+pub fn ai6::station::served::ServedTerminal::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal> where Self: core::marker::Sized + core::marker::Send + 'static
+pub fn ai6::station::served::ServedTerminal::spawn(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
+pub fn ai6::station::served::ServedTerminal::spawn_private(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
 impl ai6::directorates::q::terminal::AgentTerminal for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::terminal::AgentTerminal>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::terminal::AgentTerminal>::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal> where Self: core::marker::Sized + core::marker::Send + 'static
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::terminal::AgentTerminal>::spawn(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
@@ -9639,6 +9643,7 @@ pub const ai6::directorates::section_00::acp::EVENTS_CAPABILITY: &str
 pub const ai6::directorates::section_00::acp::EVENT_NOTIFICATION: &str
 pub const ai6::directorates::section_00::acp::LAUNCH_META_KEY: &str
 pub const ai6::directorates::section_00::acp::RUNNER_TOKEN_METHOD: &str
+pub const ai6::directorates::section_00::acp::THEATER_SERVED_ENV: &str
 pub const ai6::directorates::section_00::acp::UNBOUNDED_LINE_BYTES: u64
 pub const ai6::directorates::section_00::acp::UNBOUNDED_MS: u64
 pub trait ai6::directorates::section_00::acp::ExtensionHandler: core::marker::Send + core::marker::Sync
@@ -10751,6 +10756,16 @@ impl core::default::Default for ai6::station::safehouse::SafeHouseHygiene
 pub fn ai6::station::safehouse::SafeHouseHygiene::default() -> Self
 pub const ai6::station::safehouse::DEFAULT_CACHE_AGE: core::time::Duration
 pub const ai6::station::safehouse::DEFAULT_CACHE_DIRS: [&str; 3]
+pub mod ai6::station::served
+pub struct ai6::station::served::ServedTerminal
+impl ai6::station::served::ServedTerminal
+pub fn ai6::station::served::ServedTerminal::wrap(guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal>, alloc::sync::Arc<coqui_acp_env::link::Link>) -> guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal>
+impl ai6::directorates::q::terminal::AgentTerminal for ai6::station::served::ServedTerminal
+pub fn ai6::station::served::ServedTerminal::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal> where Self: core::marker::Sized + core::marker::Send + 'static
+pub fn ai6::station::served::ServedTerminal::spawn(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
+pub fn ai6::station::served::ServedTerminal::spawn_private(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
+pub const ai6::station::served::SERVED_ENV: &str
+pub fn ai6::station::served::own_work(&str) -> core::option::Option<alloc::string::String>
 pub mod ai6::station::server
 #[non_exhaustive] pub enum ai6::station::server::StationRole
 pub ai6::station::server::StationRole::Control
@@ -16156,6 +16171,10 @@ impl ai6::directorates::q::terminal::AgentTerminal for ai6::directorates::q::ter
 pub fn ai6::directorates::q::terminal::TerminalBridge::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal> where Self: core::marker::Sized + core::marker::Send + 'static
 pub fn ai6::directorates::q::terminal::TerminalBridge::spawn(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::terminal::TerminalBridge::spawn_private(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
+impl ai6::directorates::q::terminal::AgentTerminal for ai6::station::served::ServedTerminal
+pub fn ai6::station::served::ServedTerminal::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal> where Self: core::marker::Sized + core::marker::Send + 'static
+pub fn ai6::station::served::ServedTerminal::spawn(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
+pub fn ai6::station::served::ServedTerminal::spawn_private(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
 impl ai6::directorates::q::terminal::AgentTerminal for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::terminal::AgentTerminal>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::terminal::AgentTerminal>::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal> where Self: core::marker::Sized + core::marker::Send + 'static
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::terminal::AgentTerminal>::spawn(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
