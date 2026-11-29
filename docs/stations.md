@@ -310,6 +310,17 @@ A Run counts as stalled when it has made no progress (output, or an operator's i
 person (green ink, a question) is never stalled. The charge is told once per Run, and `station_report`
 shows `quiet_secs` and `stalled` for every Run.
 
+### Trackers that do not take writes
+
+The Headquarters Station checks every `canary_every` that each tracker instance of an Operation's
+Sources still takes writes ([Configuration](configuration.md)). A failing check degrades the Station and
+tells the Chief of Station of the instance (`health`, flag `source-write-failing`, with the instance as
+`<operation>/<instance>`, the reason and when the failure began), once per failure: the same instance
+failing again at the next check is the same failure, and a check that passes clears it, so a later
+failure is told afresh. `station_report` lists the failing instances as `source_writes` while they
+fail. The reason can quote what the tracker answered, so the event is untrusted text; it never carries
+a credential. The Chief acts with `notify_person`.
+
 `surrender_claim` is the one way the charge ends a Run, and the Station, not the charge, decides
 whether it may: a Mission that is not stalled, one that waits on someone, one that is over, or one
 this Station does not keep is refused and nothing is touched. When it is accepted the Station stops the
@@ -339,6 +350,11 @@ which wakes with a `resources` event. Both are audited (`resources.requested`, `
 Being outside the Operation's allowance means the Operation's `stations` does not name this Station, a
 `station_labels` entry does not match, or a pool does not admit it; the Station never judges the
 Operation's work, only what it can run and provide.
+
+The Station answers only a request the Operation's charge made of it: `answer_request` for a request
+ID that is not among the Station charge's controls from that Operation, so one the charge was not woken
+with in this turn, is refused and audited (`resources.answer_refused`), and nothing reaches the
+Operation's charge.
 
 ### Safe-house hygiene: fixed limits
 

@@ -11,6 +11,7 @@ use super::safe_houses::{self, KeptSafeHouse};
 use crate::directorates::m::placement::{self, Resources};
 use crate::directorates::m::theaters::TheaterSummary;
 
+use super::super::health::{self, FailingWrite};
 use super::super::{DaemonState, StationRole, station_terminal};
 use crate::directorates::q::terminal::HarnessStdio;
 
@@ -32,6 +33,10 @@ pub(in super::super) struct StationState {
     resources: Resources,
     theaters: Vec<TheaterState>,
     safe_houses: Vec<KeptSafeHouse>,
+    /// Tracker instances whose last write check failed, with why and since when; none when every
+    /// instance takes writes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    source_writes: Vec<FailingWrite>,
     /// Provider libraries loaded although no pin or publisher accepts them.
     plugins_weakened: Vec<String>,
     /// What the charge may do here, as the Station enforces it.
@@ -209,6 +214,7 @@ pub(in super::super) fn station_state(
         resources: crate::station::resources::sample(),
         theaters,
         safe_houses,
+        source_writes: health::failing_writes(state),
         plugins_weakened: state.plugins.scan_summary().weakened.clone(),
         limits: limits(state),
     }

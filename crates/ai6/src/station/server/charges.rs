@@ -187,6 +187,8 @@ pub(super) struct Live {
     summary: Mutex<Option<serde_json::Value>>,
     /// When each Mission was first seen blocked or held, which the Registry does not date.
     first_seen: Mutex<BTreeMap<String, f64>>,
+    /// When each Sleeper with an unfired window was first seen so, for M's charge.
+    sleepers_seen: Mutex<BTreeMap<String, f64>>,
     /// Set when it stops: its tools refuse from then on.
     closing: AtomicBool,
     /// Before this time (Unix seconds) no turn starts: its harness last failed to start.
@@ -555,6 +557,7 @@ async fn open(state: &DaemonState, charge: &Charge, record: &ChargeRecord) -> Ar
             open_work: AtomicBool::new(true),
             summary: Mutex::new(None),
             first_seen: Mutex::new(BTreeMap::new()),
+            sleepers_seen: Mutex::new(BTreeMap::new()),
             closing: AtomicBool::new(false),
             retry_at: Mutex::new(0.0),
             failed_turns: AtomicU32::new(record.failed_turns),
@@ -824,6 +827,84 @@ fn frozen_polls(state: &DaemonState, live: &Live) -> Vec<ChargeEvent> {
         .collect()
 }
 
+/// The Sleepers whose approved order has had a window unfired for the charge's
+/// `sleeper_unsettled_after`, counted from when this Station first saw it so; each is told once
+/// per stretch, and one that settles starts afresh. Blocks on the Registry.
+fn unsettled_sleepers(state: &DaemonState, live: &Live) -> Vec<ChargeEvent> {
+    let after = live.settings().settings.sleeper_unsettled_after.get();
+    let now = unix_now();
+    let mut unsettled = BTreeMap::new();
+    for operation in state.roster.operations() {
+        for name in operation.sleepers.keys() {
+            let Ok(Some(approval)) = state.intake.sleeper_authorization(&operation.id, name) else {
+                continue;
+            };
+            if let Some(mark) = approval.mark.filter(|_| !approval.disabled)
+                && !mark.settled
+                && let Some(why) = mark.why.clone()
+            {
+                unsettled.insert(format!("{}/{name}", operation.id), (mark.window, why));
+            }
+        }
+    }
+    let Ok(mut seen) = live.sleepers_seen.lock() else {
+        return Vec::new();
+    };
+    seen.retain(|sleeper, _| unsettled.contains_key(sleeper));
+    let Some(after) = after else {
+        seen.clear();
+        return Vec::new();
+    };
+    unsettled
+        .into_iter()
+        .filter_map(|(sleeper, (window, why))| {
+            let since = *seen.entry(sleeper.clone()).or_insert(now);
+            (now - since >= after.as_secs_f64()).then(|| {
+                let (operation, name) = sleeper.split_once('/').unwrap_or(("", &sleeper));
+                // The reason is one of AI6's own words about the order's last window.
+                ChargeEvent::new(
+                    "health",
+                    false,
+                    serde_json::json!({
+                        "flag": "sleeper-unsettled",
+                        "operation": operation,
+                        "sleeper": name,
+                        "since": since,
+                        "window": window,
+                        "why": why,
+                        "tool": "raise_flag",
+                    }),
+                )
+                .keyed(format!("sleeper:{sleeper}:{since}"))
+            })
+        })
+        .collect()
+}
+
+/// The tracker instances that do not take writes, told once each from when the failure began; a
+/// check that passes again clears it, and a later failure is told afresh.
+fn failing_writes(state: &DaemonState) -> Vec<ChargeEvent> {
+    super::health::failing_writes(state)
+        .into_iter()
+        .map(|failing| {
+            let key = format!("write:{}:{}", failing.source, failing.since);
+            // The reason can quote what the tracker answered, which is outside text.
+            ChargeEvent::new(
+                "health",
+                true,
+                serde_json::json!({
+                    "flag": "source-write-failing",
+                    "source": failing.source,
+                    "since": failing.since,
+                    "why": failing.why,
+                    "tool": "notify_person",
+                }),
+            )
+            .keyed(key)
+        })
+        .collect()
+}
+
 /// Looks at the charge's area: remembers whether it has open work and its health summary, and
 /// answers a `stuck` event for each Mission or charge judged stuck. Blocks on the Registry.
 fn look_at_area(state: &DaemonState, live: &Live) -> Vec<ChargeEvent> {
@@ -877,6 +958,7 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
     }
     if live.scope.station().is_some() {
         found.extend(stalled_runs(state, live));
+        found.extend(failing_writes(state));
     }
     if let ChargeScope::Operation(operation) = &live.scope {
         match state.intake.runs() {
@@ -938,6 +1020,7 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
     }
     if live.scope == ChargeScope::M {
         found.extend(frozen_polls(state, live));
+        found.extend(unsettled_sleepers(state, live));
         let window = std::time::Duration::from_secs(DARK_WINDOW_SECS);
         if let (Ok(known), Ok(alive)) = (
             state.intake.stations(window),

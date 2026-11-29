@@ -178,6 +178,13 @@ pub struct ChargeDefinition {
     #[schema(title = "Source poll frozen after")]
     #[map(default = ChargeDefinition::DEFAULTS.poll_frozen_after)]
     pub poll_frozen_after: TimeLimit,
+    /// For M's charge: seconds a Sleeper's approved order may stand with a window that has not
+    /// fired (its last run still in flight, or the scheduler down), counted from when the Station
+    /// first saw it so, before the charge is told the standing order stopped firing; `none` never
+    /// flags one.
+    #[schema(title = "Sleeper unsettled after")]
+    #[map(default = ChargeDefinition::DEFAULTS.sleeper_unsettled_after)]
+    pub sleeper_unsettled_after: TimeLimit,
     /// Seconds a Mission may stand `working` (or be claimed) with no Run holding it, because its
     /// Run's lease lapsed or ended without settling it, before the charge is told it is stuck;
     /// `none` never flags one.
@@ -242,6 +249,7 @@ impl ChargeDefinition {
         lease: Seconds::new(60),
         stall_after: TimeLimit::secs(1_800),
         poll_frozen_after: TimeLimit::secs(600),
+        sleeper_unsettled_after: TimeLimit::secs(3_600),
         stuck_run_lost_after: TimeLimit::secs(600),
         stuck_verifying_after: TimeLimit::secs(3_600),
         stuck_queued_after: TimeLimit::secs(900),

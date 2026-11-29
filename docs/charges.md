@@ -80,6 +80,7 @@ allow `00` as well, or the Agent cannot serve it.
 | `lease` | 60 | **Held without renewing for.** Seconds the Station running the charge holds it without renewing before another Station may take it over. |
 | `stall_after` | 1,800 | **Run stalled after.** For a Station's charge: seconds a Run of that Station may make no progress before the charge is told it is stalled and may surrender its claim; `none` leaves it to the Run's own stall judgement. |
 | `poll_frozen_after` | 600 | **Source poll frozen after.** For M's charge: seconds a Source poll may run, or a Source stay unpolled past its interval, before the charge is told the poll is frozen; `none` never flags one. |
+| `sleeper_unsettled_after` | 3,600 | **Sleeper unsettled after.** For M's charge: seconds a Sleeper's approved order may stand with a window that has not fired (its last run still in flight, or the scheduler down), counted from when the Station first saw it so, before the charge is told the standing order stopped firing; `none` never flags one. |
 | `stuck_run_lost_after` | 600 | **Run lost after.** Seconds a Mission may stand `working` (or be claimed) with no Run holding it, because its Run's lease lapsed or ended without settling it, before the charge is told it is stuck; `none` never flags one. |
 | `stuck_verifying_after` | 3,600 | **Verifying stuck after.** Seconds a Mission may stand `verifying`, counted from when the Station first saw it so, before the charge is told it is stuck; `none` never flags one. |
 | `stuck_queued_after` | 900 | **Queued stuck after.** Seconds a Mission may wait in the queue before the charge is told it is stuck; `none` never flags one. |
@@ -166,7 +167,7 @@ The Station wakes a charge with what its area holds that the charge has not been
 | --- | --- | --- |
 | `verifying`: a Mission of the Operation enters `verifying`, on any Station | `operation:` | always: it carries the final report and the brief |
 | `cable`: a Cable to the charge's Agent, or to its Operation | any, when its Cables have an Operation | always |
-| `health`: an Agent quarantined in the area; for M, a Station whose check-ins stopped and a Source poll that froze; for a Station's, a Run that stopped making progress | all | the quarantine's reason |
+| `health`: an Agent quarantined in the area; for M, a Station whose check-ins stopped, a Source poll that froze and a Sleeper's standing order that stopped firing; for a Station's, a Run that stopped making progress and a tracker instance that does not take writes | all | the quarantine's reason |
 | `stuck`: a Mission of the area judged [stuck](#stuck-work), or for M a charge that is | all | no: the words are AI6's own |
 | `request`: an Operation's 00 asked this Station for an Agent, a Theater, an account or capacity, with the Station's own check of what it can provide | `station:` | always: it carries the asker's words |
 | `resources`: a Station answered a request of the Operation | `operation:` | always: it carries the Station's reason |
@@ -484,6 +485,12 @@ stopped finishing (`health`, flag `source-poll-frozen`): a poll in flight longer
 `poll_frozen_after`, or none finished for that long past the Source's interval. A hung provider call holds up
 the desk that polls, so every Source stops finishing, and each is told. A Source taken out of the
 configuration is not frozen. A person's controls reach it as for any charge.
+
+M is also woken when a Sleeper's approved order stands with a window that has not fired (`health`,
+flag `sleeper-unsettled`): its last run still in flight, or the scheduler down. It is told once the
+order has stood so for `sleeper_unsettled_after` (counted from when the Station first saw it), naming the
+Sleeper, its Operation, the window and the reason, and once per stretch: an order that fires again
+starts afresh. A disabled order is not flagged, and `none` flags none.
 
 M owns the whole deployment and acts in all of it: it has the [area tools](#keeping-the-area-working)
 on any Operation's or Station's Missions, its decision tools on any Operation's verifying Mission, and

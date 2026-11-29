@@ -434,14 +434,49 @@ impl ResourceDesk {
     }
 }
 
+/// Whether the Operation's charge made request `id` of this Station, and the Station's charge has
+/// it among its controls still. Blocks on the Registry.
+#[cfg(feature = "cables-mcp")]
+fn was_asked(state: &DaemonState, operation: &str, id: &str) -> bool {
+    let by = format!("{REQUEST_BY}{operation}");
+    state
+        .intake
+        .charge(&format!("station:{}", state.station_id))
+        .ok()
+        .flatten()
+        .is_some_and(|record| {
+            record.controls.iter().any(|control| {
+                control.by == by
+                    && matches!(
+                        serde_json::from_str::<Note>(&control.note),
+                        Ok(Note::ResourceRequest(request)) if request.id == id
+                    )
+            })
+        })
+}
+
 /// Answers a request on behalf of the Station's charge, kept by `agent`: the Station checks what
-/// it can provide, so a provision it cannot make becomes a refusal with the reason. Blocks.
+/// it can provide, so a provision it cannot make becomes a refusal with the reason. A request the
+/// Operation's charge did not make of this Station is refused, and the refusal audited. Blocks.
 #[cfg(feature = "cables-mcp")]
 pub(super) fn answer(
     state: &DaemonState,
     agent: &str,
     answering: Answering,
 ) -> Result<Value, String> {
+    if !was_asked(state, &answering.operation, &answering.request) {
+        audit(
+            state,
+            "resources.answer_refused",
+            &answering.operation,
+            agent,
+            format!("{} was not asked of this Station", answering.request),
+        );
+        return Err(format!(
+            "request {:?} was not asked of this Station by Operation {}: answer only a `request`              you were woken with, in the turn it woke you",
+            answering.request, answering.operation
+        ));
+    }
     let target = ChargeScope::Operation(answering.operation.clone());
     let verdict = check(
         state,

@@ -3998,6 +3998,7 @@ impl ChargeScope { pub fn operation(&self) -> Option<&str>; pub fn station(&self
     pub lease: Seconds,                   // 60; a lapsed lease is taken over
     pub stall_after: TimeLimit,           // 1800; a Station charge: a Run quiet this long is told of and may be surrendered; none: the Run's own watchdog
     pub poll_frozen_after: TimeLimit,     // 600; M's charge: a Source poll in flight, or unfinished past its interval, this long is flagged; none: never
+    pub sleeper_unsettled_after: TimeLimit, // 3600; M's charge: a Sleeper's approved order with an unfired window this long (from when first seen) is flagged once per stretch; none: never
     pub stuck_run_lost_after: TimeLimit,  // 600; a Mission working or claimed with no Run holding it, this long, is told as `stuck` (run-lost); none: never
     pub stuck_verifying_after: TimeLimit, // 3600; verifying this long (counted from when first seen)
     pub stuck_queued_after: TimeLimit,    // 900; queued this long with no Station taking it
@@ -5732,7 +5733,9 @@ a Mission's closed Runs that still report work.
 The scan also tells a Station's charge of its Runs that made no progress for `stall_after`
 (`health`, flag `run-stalled`, keyed by Run) and of the controls that are requests of an
 Operation's 00 (`request`, with the Station's own `check`), M's of Source polls that froze
-(`health`, flag `source-poll-frozen`, `poll_frozen_after`), and an Operation's of a Station's answers
+(`health`, flag `source-poll-frozen`, `poll_frozen_after`) and of Sleepers whose order stopped firing
+(`health`, flag `sleeper-unsettled`, `sleeper_unsettled_after`), a Station's of tracker instances whose write
+check failed (`health`, flag `source-write-failing`, keyed by failure; `station_report` `source_writes`), and an Operation's of a Station's answers
 (`resources`). Stopping closes every charge's harness.
 
 ## Assessing Reports (`ai6::directorates::registry::assessments`)
@@ -5976,7 +5979,8 @@ runs `resources::check` for `(operation, kind, name)` (the Operation's `stations
 `provide` it cannot back into a refusal with its reason. The answer is a charge control from
 `resources:station:<id>` on `operation:<codename>`'s record (`request_charge_wake`), with the
 `Answer {request, station, kind, answer: provided|refused, provided?, reason?}` as its note, audited
-`resources.answered`. An Operation's charge asks with `request_resources {kind: agent|theater|account|
+`resources.answered`. A `request` that is not among that Operation's controls on this Station's charge
+(not asked, or its turn is over) is refused with no wake and audited `resources.answer_refused`. An Operation's charge asks with `request_resources {kind: agent|theater|account|
 capacity, name?, detail?, station?, idempotency_key?}`: a control from `resources:operation:<codename>`
 on `station:<id>`'s record (this Station's by default; refused when that charge never ran), audited
 `resources.requested`; asking again with the same key is the same request. M's charge raises

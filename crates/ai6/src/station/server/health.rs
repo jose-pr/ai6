@@ -22,6 +22,20 @@ pub(super) struct Canary {
     pub(super) at: f64,
     /// Why the instance does not take writes; `None` when it does.
     pub(super) failed: Option<String>,
+    /// When the failure in `failed` began, as Unix seconds: the first check of a run of failing
+    /// ones. Zero while it passes.
+    pub(super) since: f64,
+}
+
+/// A tracker instance that does not take writes, as the Station's charge is told of it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub(in crate::station::server) struct FailingWrite {
+    /// `<operation>/<instance>`.
+    pub(in crate::station::server) source: String,
+    /// Why it does not take writes.
+    pub(in crate::station::server) why: String,
+    /// When the failure began, as Unix seconds.
+    pub(in crate::station::server) since: f64,
 }
 
 /// A brief whose claim the Registry refused with an error, and when it may be tried again.
@@ -167,6 +181,27 @@ static CANARIES: Mutex<BTreeMap<(String, String), Canary>> = Mutex::new(BTreeMap
 
 /// When this Station last looked into running its write checks, by Station.
 static ASKED: Mutex<BTreeMap<String, f64>> = Mutex::new(BTreeMap::new());
+
+/// The tracker instances whose last write check failed on this Station, oldest failure first.
+pub(in crate::station::server) fn failing_writes(state: &DaemonState) -> Vec<FailingWrite> {
+    let mut failing: Vec<_> = lock(&CANARIES)
+        .iter()
+        .filter(|((station, _), _)| *station == state.station_id)
+        .filter_map(|((_, source), canary)| {
+            canary.failed.as_ref().map(|why| FailingWrite {
+                source: source.clone(),
+                why: why.clone(),
+                since: canary.since,
+            })
+        })
+        .collect();
+    failing.sort_by(|a, b| {
+        a.since
+            .total_cmp(&b.since)
+            .then_with(|| a.source.cmp(&b.source))
+    });
+    failing
+}
 
 /// Whether `[sources] canary_every` has passed since this Station last looked into its write
 /// checks; answering yes starts the next period.
@@ -497,11 +532,12 @@ pub(super) fn run_canaries(state: &DaemonState, now: f64) {
 }
 
 /// [`run_canaries`] with the trackers built by `build`.
-fn run_canaries_with(state: &DaemonState, now: f64, build: &TrackerBuilder<'_>) {
+pub(super) fn run_canaries_with(state: &DaemonState, now: f64, build: &TrackerBuilder<'_>) {
     let limits = state.station.limits();
     let Some(every) = limits.sources.canary_every.get() else {
         return;
     };
+    let mut configured = BTreeSet::new();
     for operation in state.roster.operations() {
         for setup in source_setups(operation, &limits.sources)
             .into_iter()
@@ -511,16 +547,34 @@ fn run_canaries_with(state: &DaemonState, now: f64, build: &TrackerBuilder<'_>) 
                 state.station_id.clone(),
                 format!("{}/{}", operation.id, setup.name),
             );
-            let due = lock(&CANARIES)
-                .get(&key)
+            configured.insert(key.1.clone());
+            let previous = lock(&CANARIES).get(&key).cloned();
+            let due = previous
+                .as_ref()
                 .is_none_or(|last| last.at + every.as_secs_f64() <= now);
             if !due {
                 continue;
             }
             let failed = check_write(build, &setup);
-            lock(&CANARIES).insert(key, Canary { at: now, failed });
+            // A run of failing checks is one failure, from its first check.
+            let since = match (&failed, previous) {
+                (Some(_), Some(last)) if last.failed.is_some() => last.since,
+                (Some(_), _) => now,
+                (None, _) => 0.0,
+            };
+            lock(&CANARIES).insert(
+                key,
+                Canary {
+                    at: now,
+                    failed,
+                    since,
+                },
+            );
         }
     }
+    // An instance taken out of the configuration no longer fails.
+    lock(&CANARIES)
+        .retain(|(station, source), _| *station != state.station_id || configured.contains(source));
 }
 
 /// The facts of this Station's liveness the check-in carries.
@@ -568,12 +622,15 @@ mod tests {
     };
     use crate::station::server::tests::test_state;
 
-    /// A tracker whose credential reads and cannot comment.
-    struct ReadOnly;
+    /// A tracker whose credential reads, and comments only when the flag is set.
+    struct ReadOnly(bool);
 
     impl Tracker for ReadOnly {
         fn capabilities(&self, _: Option<String>) -> Result<TrackerCapabilities, ProviderError> {
-            Ok(TrackerCapabilities::default())
+            Ok(TrackerCapabilities {
+                comment: self.0,
+                ..TrackerCapabilities::default()
+            })
         }
         fn issue(&self, _: String) -> Result<TrackerIssue, ProviderError> {
             Err(ProviderError::new(
@@ -630,7 +687,7 @@ mod tests {
                 .all(|found| found.kind != "source-write")
         );
         run_canaries_with(&state, 1_000.0, &|_: &str, _: &toml::Table| {
-            Ok(Box::new(ReadOnly) as Box<dyn Tracker>)
+            Ok(Box::new(ReadOnly(false)) as Box<dyn Tracker>)
         });
         let degraded = degradations(&state);
         let write = degraded
@@ -639,6 +696,37 @@ mod tests {
             .unwrap_or_else(|| panic!("{degraded:?}"));
         assert_eq!(write.subject, "G/gh");
         assert!(write.reason.contains("cannot post comments"), "{write:?}");
+    }
+
+    #[test]
+    fn a_failing_write_check_is_one_failure_from_its_first_check_until_one_passes() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = station(root.path());
+        // The checks are kept by Station, so another test's Station must not see these.
+        state.station_id = "write-check-since".to_owned();
+        let check = |now: f64, comment: bool| {
+            run_canaries_with(&state, now, &move |_: &str, _: &toml::Table| {
+                Ok(Box::new(ReadOnly(comment)) as Box<dyn Tracker>)
+            });
+        };
+        check(1_000.0, false);
+        let first = failing_writes(&state);
+        assert_eq!(first.len(), 1, "{first:?}");
+        assert_eq!(
+            (first[0].source.as_str(), first[0].since),
+            ("G/gh", 1_000.0)
+        );
+        assert!(first[0].why.contains("cannot post comments"), "{first:?}");
+
+        // Failing again an interval later is the same failure, so it is told only once.
+        check(5_000.0, false);
+        assert_eq!(failing_writes(&state)[0].since, 1_000.0);
+
+        // A check that passes clears it; the next failure is a new one.
+        check(9_000.0, true);
+        assert!(failing_writes(&state).is_empty());
+        check(13_000.0, false);
+        assert_eq!(failing_writes(&state)[0].since, 13_000.0);
     }
 
     #[test]

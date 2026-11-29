@@ -310,6 +310,7 @@ fn full_example(record: ConfigRecord) -> Value {
             "lease": 30,
             "stall_after": 900,
             "poll_frozen_after": "none",
+            "sleeper_unsettled_after": 7200,
             "stuck_run_lost_after": 300,
             "stuck_verifying_after": "none",
             "stuck_queued_after": 0,

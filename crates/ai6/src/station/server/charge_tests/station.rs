@@ -308,6 +308,23 @@ async fn a_station_with_no_room_says_busy_and_a_charge_that_promises_more_is_ref
 
     // The charge says "provide"; the Station checks and answers a refusal with its own reason.
     charges::tend(&state, false, true).await;
+    let asking = resources::ResourceDesk::new(
+        state.clone(),
+        ChargeScope::Operation(names_of(tag)),
+        format!("k{tag}"),
+    );
+    let asked = tokio::task::spawn_blocking(move || {
+        asking.ask(resources::Asked {
+            kind: "capacity".to_owned(),
+            name: None,
+            detail: None,
+            station: None,
+            key: Some("r".to_owned()),
+        })
+    })
+    .await
+    .unwrap();
+    asked.unwrap();
     let desk = crate::station::server::head_of_station::Desk::new(state.clone(), format!("s{tag}"));
     let answered = tokio::task::spawn_blocking({
         let operation = names_of(tag);
@@ -328,6 +345,74 @@ async fn a_station_with_no_room_says_busy_and_a_charge_that_promises_more_is_ref
     let answered = answered.unwrap();
     assert_eq!(answered["answer"], "refused", "{answered}");
     assert_eq!(answered["reason"], json!(busy));
+    charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_to_a_request_nobody_made_is_refused_and_audited() {
+    let root = tempfile::tempdir().unwrap();
+    let (tag, station) = ("r8", "stn-r8");
+    let state = kit(root.path(), tag, station, ("", false), "");
+    charges::tend(&state, false, true).await;
+    let answer = |request: &str, operation: String| {
+        let desk =
+            crate::station::server::head_of_station::Desk::new(state.clone(), format!("s{tag}"));
+        let request = request.to_owned();
+        async move {
+            tokio::task::spawn_blocking(move || {
+                desk.answer(resources::Answering {
+                    request,
+                    operation,
+                    kind: "capacity".to_owned(),
+                    name: None,
+                    decision: "refuse".to_owned(),
+                    reason: Some("no".to_owned()),
+                })
+            })
+            .await
+            .unwrap()
+        }
+    };
+
+    // Nothing was asked, so nothing is answered: the Operation's charge is left alone.
+    let refused = answer("made-up", names_of(tag)).await.unwrap_err();
+    assert!(refused.contains("was not asked"), "{refused}");
+    assert_eq!(audits(&state, "resources.answer_refused"), 1);
+    assert_eq!(audits(&state, "resources.answered"), 0);
+    assert!(
+        state
+            .intake
+            .charge(&scope(tag))
+            .unwrap()
+            .is_none_or(|record| record.controls.is_empty()),
+        "no wake reached the Operation's charge"
+    );
+
+    // Another Operation's request of this Station is not this Operation's.
+    let asking = resources::ResourceDesk::new(
+        state.clone(),
+        ChargeScope::Operation(names_of(tag)),
+        format!("k{tag}"),
+    );
+    tokio::task::spawn_blocking(move || {
+        asking.ask(resources::Asked {
+            kind: "capacity".to_owned(),
+            name: None,
+            detail: None,
+            station: None,
+            key: Some("real".to_owned()),
+        })
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let other = answer("real", "OTHER".to_owned()).await.unwrap_err();
+    assert!(other.contains("was not asked"), "{other}");
+    assert_eq!(audits(&state, "resources.answer_refused"), 2);
+
+    // The request that was made is answered.
+    answer("real", names_of(tag)).await.unwrap();
+    assert_eq!(audits(&state, "resources.answered"), 1);
     charges::close_all(&state).await;
 }
 
@@ -405,6 +490,57 @@ async fn a_planted_stall_is_surrendered_by_the_station_charge() {
         .unwrap_err();
     assert!(refused.contains("made progress"), "{refused}");
     assert!(state.runs.lock().unwrap().contains_key(working));
+    state.stopping.store(true, Ordering::Release);
+    charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failing_write_check_reaches_the_station_charge_once_and_station_report_lists_it() {
+    let root = tempfile::tempdir().unwrap();
+    let (tag, station) = ("r6", "stn-r6");
+    let sources = "sources = { gh = { provider = \"github\", repo = \"o/r\", token_env = \"AI6_TEST_NONE\" } }
+";
+    let state = kit(root.path(), tag, station, ("", false), sources);
+    let st_key = station_key(station);
+    let reading = st_key.clone();
+    acting(st_key.clone(), move |tools, event| {
+        if event["kind"] == "health" && event["detail"]["flag"] == "source-write-failing" {
+            call(tools, &reading, "station_report", json!({}));
+        }
+    });
+    let refuse = |_: &str, _: &toml::Table| -> Result<Box<dyn crate::Tracker>, String> {
+        Err("401 bad credentials".to_owned())
+    };
+    let now = unix_now();
+    crate::station::server::health::run_canaries_with(&state, now, &refuse);
+
+    charges::tend(&state, false, true).await;
+    tend_until(&state, "the charge is told the write check failed", || {
+        !heard(&st_key, "health").is_empty()
+    })
+    .await;
+    let told = heard(&st_key, "health");
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["flag"], "source-write-failing");
+    assert_eq!(told[0]["source"], format!("{}/gh", names_of(tag)));
+    assert!(told[0]["why"].as_str().unwrap().contains("401"), "{told:?}");
+    tend_until(&state, "the report is read", || {
+        !answered(&st_key, "station_report").is_empty()
+    })
+    .await;
+    let report = answered(&st_key, "station_report").remove(0);
+    assert!(
+        report.contains("source_writes") && report.contains("401"),
+        "{report}"
+    );
+
+    // The next check, an interval later, fails the same way: the charge is not told again.
+    crate::station::server::health::run_canaries_with(&state, now + 3_600.0, &refuse);
+    for _ in 0..5 {
+        charges::tend(&state, false, true).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(heard(&st_key, "health").len(), 1);
     state.stopping.store(true, Ordering::Release);
     charges::close_all(&state).await;
 }
@@ -504,6 +640,129 @@ async fn a_frozen_source_poll_is_flagged_on_ms_board_by_its_charge() {
             .is_empty(),
         "a poll that returned is not frozen"
     );
+    charges::close_all(&state).await;
+}
+
+/// What `key` was told of Operation `operation`'s standing orders not firing.
+fn told_of_sleepers(key: &str, operation: &str) -> Vec<Value> {
+    heard(key, "health")
+        .into_iter()
+        .filter(|detail| detail["flag"] == "sleeper-unsettled" && detail["operation"] == operation)
+        .collect()
+}
+
+/// A Station whose Operation has a standing order `deps` that was approved and whose window has
+/// not fired, with M's charge told after `after` (a setting's value).
+fn stuck_sleeper(root: &Path, tag: &str, station: &str, after: &str) -> DaemonState {
+    use crate::directorates::registry::sleepers::SleeperMark;
+    let sleepers = "[operation.__.sleepers.deps]\nschedule = \"0 3 * * *\"\n\
+                    title = \"Update dependencies\"\nprompt = \"Update the lockfile.\"\n"
+        .replace("__", &names_of(tag));
+    let settings = format!("sleeper_unsettled_after = {after}\n");
+    let state = kit(root, tag, station, (&settings, true), &sleepers);
+    let operation = names_of(tag);
+    let order = state.roster.operation(&operation).unwrap().sleepers["deps"].clone();
+    state
+        .intake
+        .authorize_sleeper(&operation, "deps", &order, "operator", 1_000)
+        .unwrap();
+    let mark = SleeperMark {
+        since: 1_000,
+        window: 90_000,
+        settled: false,
+        why: Some("the last run was in flight".to_owned()),
+    };
+    assert!(
+        state
+            .intake
+            .mark_sleeper(&operation, "deps", &mark)
+            .unwrap()
+    );
+    state
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_standing_order_that_stopped_firing_wakes_ms_charge_once() {
+    let _only = M_CHARGE.lock().await;
+    let root = tempfile::tempdir().unwrap();
+    let (tag, station) = ("r9", "stn-r9");
+    let state = stuck_sleeper(root.path(), tag, station, "1");
+    let m_key = charges::run_key(&ChargeScope::M);
+    let flagging = m_key.clone();
+    acting(m_key.clone(), move |tools, event| {
+        if event["kind"] == "health" && event["detail"]["flag"] == "sleeper-unsettled" {
+            call(
+                tools,
+                &flagging,
+                "raise_flag",
+                json!({
+                    "title": format!("Sleeper {} is not firing", event["detail"]["sleeper"]),
+                    "text": event["detail"]["why"],
+                    "severity": "warning",
+                }),
+            );
+        }
+    });
+    charges::tend(&state, true, true).await;
+    headquarters_until(&state, "M's charge flags the order", || {
+        audits(&state, "flag.raised") == 1
+    })
+    .await;
+    let told = told_of_sleepers(&m_key, &names_of(tag));
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["sleeper"], "deps");
+    assert_eq!(told[0]["why"], "the last run was in flight");
+    assert_eq!(audits(&state, "flag.raised"), 1);
+
+    // Still stuck, but it has been told: no second wake for the same stretch.
+    for _ in 0..5 {
+        charges::tend(&state, true, true).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(told_of_sleepers(&m_key, &names_of(tag)).len(), 1);
+    state.stopping.store(true, Ordering::Release);
+    charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_standing_order_is_not_flagged_when_the_setting_is_none_or_it_has_settled() {
+    use crate::directorates::registry::sleepers::SleeperMark;
+    let _only = M_CHARGE.lock().await;
+    let root = tempfile::tempdir().unwrap();
+    let (tag, station) = ("ra", "stn-ra");
+    let state = stuck_sleeper(root.path(), tag, station, "\"none\"");
+    let m_key = charges::run_key(&ChargeScope::M);
+    acting(m_key.clone(), |_, _| {});
+    for _ in 0..4 {
+        charges::tend(&state, true, true).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert!(
+        told_of_sleepers(&m_key, &names_of(tag)).is_empty(),
+        "none turns it off"
+    );
+    state.stopping.store(true, Ordering::Release);
+    charges::close_all(&state).await;
+
+    // A settled window is not flagged whatever the threshold.
+    let root = tempfile::tempdir().unwrap();
+    let state = stuck_sleeper(root.path(), "rb", "stn-rb", "0");
+    let mark = SleeperMark {
+        since: 1_000,
+        window: 90_000,
+        settled: true,
+        why: None,
+    };
+    state
+        .intake
+        .mark_sleeper(&names_of("rb"), "deps", &mark)
+        .unwrap();
+    for _ in 0..4 {
+        charges::tend(&state, true, true).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert!(told_of_sleepers(&m_key, &names_of("rb")).is_empty());
+    state.stopping.store(true, Ordering::Release);
     charges::close_all(&state).await;
 }
 
