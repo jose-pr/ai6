@@ -1830,7 +1830,13 @@ When a Mission is placed in remote-hands mode, the Station opens the Theater's e
   bearer) the Codex handler registers with `environment/add`, so every tool Codex has acts on the Theater
   (`AI6_THEATER_EXEC_URL`, `_TOKEN`, `_ID`, `_CWD`);
 - the take-over of Claude Code's shell: a plugin whose `PreToolUse` hook runs each shell command in the Theater
-  through `ai6 hook-forward` (`coqui_acp_env::intercept`), named by `AI6_THEATER_PLUGIN_DIR`.
+  through `ai6 hook-forward` (`coqui_acp_env::intercept`), named by `AI6_THEATER_PLUGIN_DIR`. The Run's first message is
+  held (`ToolGate`, `AcpFacade::with_gate`; `station::acp::{start_gated,resume_gated}`): the handler starts with an
+  empty prompt, the façade waits until the plugin's start hook has reported (`[theater_tools] take_over_wait`, 30 s,
+  `none` waits for ever; a timeout fails the start, never runs natively) and only then sends the message. A tool event
+  before that cancels and ends the Run. The Claude handler also refuses a Claude Code older than
+  `AI6_THEATER_PLUGIN_MIN_VERSION`. Codex registers its exec-server (`environment/add`) before its thread starts, so
+  its first message already comes after the Theater is in place.
 
 A Run at `desk` or `read` clearance, a review and a plan stage get the tools only. Every command passes the green ink
 gate first, as the environment's `CallPolicy` (`decide` over `classify`, the Theater's repository read with `git`
@@ -4344,10 +4350,17 @@ pub struct AcpFacade;            // an AgentHandler served as an ACP agent
 impl AcpFacade {
     pub fn new(handler: Arc<dyn AgentHandler>, terminal: TerminalFactory) -> Self;
     pub fn with_auth(self, FacadeAuth) -> Self;           // authenticate required before session/*
+    pub fn with_gate(self, Arc<dyn ToolGate>) -> Self;    // a run starts with no message; it is sent once the gate is in force
     pub fn serve(&self, transport: impl ConnectTo<Agent> + 'static) -> JoinHandle<()>;
 }
 // NDJSON transports are `coqui_acp::lines::over_io(reader, writer, diagnostic_lines, max_line)`;
 // `UNBOUNDED_LINE_BYTES` as `max_line` sets no limit.
+// A harness's own tools are turned to a Theater by a hook: its first message (a resume's message) waits for it.
+// The wait ends the start, never goes on without the hook; a tool event before it cancels and ends the run.
+pub trait ToolGate: Send + Sync {
+    fn in_force(&self) -> bool;                 // the hook reported that the harness's session started with it
+    fn wait(&self) -> Option<Duration>;         // how long a start waits; None as long as it takes
+}
 pub struct TerminalIo;           // a TerminalRun as blocking Read + Write
 ```
 

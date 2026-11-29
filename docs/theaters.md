@@ -235,6 +235,11 @@ The tools are on a per-Run authenticated MCP endpoint, bound to the Mission:
 Every command passes the green ink gate first, in each way. A tool call may take as long as
 `[theater_tools] max_timeout`; the Station tells the harness's MCP client to wait that long and 30 s more.
 
+A harness whose own shell is taken over (Claude Code) gets its first message only once its hook has reported that it
+started with the take-over in force, so no command runs on the Station first. `[theater_tools] take_over_wait` is how
+long a start waits for that; past it the Run does not start. A Claude Code older than the hook's minimum version is
+refused.
+
 Relative paths are resolved against the Mission's working directory on the Theater: the
 Operation's `path` when the Operation is bound to this Theater (its checkout is there), else
 the Theater's `workdir`. An Operation with a `path` that is not bound to a Theater is placed

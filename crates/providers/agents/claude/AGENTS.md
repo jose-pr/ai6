@@ -163,6 +163,12 @@ The handler also sets `MCP_TOOL_TIMEOUT` (milliseconds; Claude Code's default is
 Station's `AI6_THEATER_MCP_TIMEOUT_MS`, so a long `theater_run` is not cut off; a `MCP_TOOL_TIMEOUT` the
 Agent's own environment sets stands.
 
+With `AI6_THEATER_PLUGIN_DIR` the shell is taken over by the Station's hook plugin. `start` with an empty `prompt`
+starts Claude Code and sends nothing: the Station holds the first message until the plugin's start hook has reported,
+and sends it itself. `AI6_THEATER_PLUGIN_MIN_VERSION` names the oldest Claude Code whose hook refuses a call when it
+fails; a Claude Code older than it, or one that reports no version, is refused at `start` and `resume`
+(`GUATIAO_ERR_UNSUPPORTED`) before anything is sent.
+
 A field Run, one neither answer-only nor an assistant, on start and resume gets, by
 `AgentStart::clearance` or `AgentResume::clearance`, each variadic list closed by the next flag. At
 `field` and `00`:

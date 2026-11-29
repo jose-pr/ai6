@@ -163,7 +163,9 @@ in the first two rows (`--tools`), so anything else is not there to call.
 the check on commands: its hook decides each `Bash` and `PowerShell` call of a gated Run, under
 the same list. In remote-hands mode Claude's own file tools are neither offered nor
 allowed, whatever the settings say, so that nothing lands on the Station, and its shell is the take-over's: a
-hook of a plugin the Station writes runs each command on the Theater (without the plugin the shell is off too). At
+hook of a plugin the Station writes runs each command on the Theater (without the plugin the shell is off too). The
+Run's first message waits until that hook reports that Claude Code started with it, within `[theater_tools]
+take_over_wait`; past that the Run does not start, and it never goes on with the shell on the Station. At
 `desk` it is also denied `exec`, a command, and the Theater's writing tools (`fs_write`, `edit`, `apply_patch`),
 which take any path on the Theater, so it reads the Theater with `fs_read` and `fs_list`. Answer-only Runs and
 [Moneypenny](assistant.md) have lists of their own, which this does not change.
