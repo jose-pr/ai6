@@ -6,6 +6,7 @@ pub ai6_agent_claude::ClaudeConfig::csi_bytes: u64
 pub ai6_agent_claude::ClaudeConfig::denied_tools: alloc::vec::Vec<alloc::string::String>
 pub ai6_agent_claude::ClaudeConfig::executable: alloc::string::String
 pub ai6_agent_claude::ClaudeConfig::exit_wait_ms: u64
+pub ai6_agent_claude::ClaudeConfig::initialize_wait_ms: u64
 pub ai6_agent_claude::ClaudeConfig::json_line_bytes: u64
 pub ai6_agent_claude::ClaudeConfig::models_wait_ms: u64
 pub ai6_agent_claude::ClaudeConfig::tail_line_bytes: u64

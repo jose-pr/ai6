@@ -25,6 +25,7 @@ milliseconds.
 | `tail_line_bytes` | 512 | Bytes of each of those lines |
 | `close_wait_ms` | 2000 | How long `close` waits for Claude Code to have exited |
 | `exit_wait_ms` | 1000 | How long the end of the output waits for the exit status |
+| `initialize_wait_ms` | 30000 | How long a starting Run waits for Claude Code to answer `initialize`, which it does after its `SessionStart` hooks have run |
 | `allowed_tools` | empty | Permission rules added to the allow list; an Agent sets them in `handler_settings` |
 | `denied_tools` | empty | Rules added to the deny list; a deny rule beats an allow rule |
 

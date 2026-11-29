@@ -1248,8 +1248,8 @@ provider applied before it was a key; the provider's API header lists them with 
 
 | Provider | Keys |
 | --- | --- |
-| `claude` | `json_line_bytes`, `csi_bytes`, `tail_lines`, `tail_line_bytes`, `close_wait_ms`, `exit_wait_ms` |
-| `codex` | those of `claude` and `context_file_bytes`, `start_timeout_ms`, `request_timeout_ms`, `sandbox_probe_timeout_ms`, `sandbox_probe_lifetime_secs`, `sandbox_error_chars`, `tool_check_lifetime_secs`, `tool_command_timeout_ms` |
+| `claude` | `json_line_bytes`, `csi_bytes`, `tail_lines`, `tail_line_bytes`, `close_wait_ms`, `exit_wait_ms`, `initialize_wait_ms` |
+| `codex` | those of `claude` but `initialize_wait_ms`, and `context_file_bytes`, `start_timeout_ms`, `request_timeout_ms`, `sandbox_probe_timeout_ms`, `sandbox_probe_lifetime_secs`, `sandbox_error_chars`, `tool_check_lifetime_secs`, `tool_command_timeout_ms` |
 | `pipe` | `stderr`, `read_chunk_bytes`, `drain_quiet_ms`, `kill_wait_ms`, `stderr_tail_bytes`, `swept_fds`, `tree_scans` |
 | `pty` | `read_chunk_bytes`, `drain_quiet_ms`, `kill_wait_ms`, `tree_scans` |
 | `git` | `git_timeout_ms`, `measure_every_ms` |

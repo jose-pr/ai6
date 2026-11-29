@@ -73,6 +73,11 @@ pub struct ClaudeConfig {
     /// Default 30000.
     #[map(default = 30_000)]
     pub models_wait_ms: u64,
+    /// Milliseconds a starting Run waits for Claude Code to answer its `initialize` request.
+    /// Claude Code answers only after its `SessionStart` hooks have run, so a slow host or a
+    /// user with several hooks needs more. Default 30000.
+    #[map(default = 30_000)]
+    pub initialize_wait_ms: u64,
     /// Claude Code permission rules added to the allow list of a Mission's tools. A rule for a
     /// tool the list keeps out (`WebFetch(domain:example.com)`, or `Bash` at `desk`) offers that
     /// tool and lifts its default denial. Each rule starts with a letter.
@@ -96,6 +101,7 @@ impl Default for ClaudeConfig {
             close_wait_ms: 2_000,
             exit_wait_ms: 1_000,
             models_wait_ms: 30_000,
+            initialize_wait_ms: 30_000,
             allowed_tools: Vec::new(),
             denied_tools: Vec::new(),
         }
@@ -1704,6 +1710,7 @@ fn open(opening: Opening<'_>) -> Result<ClaudeRun, ProviderError> {
     settings.exit_wait = Duration::from_millis(config.exit_wait_ms);
     settings.close_wait = Duration::from_millis(config.close_wait_ms);
     settings.version_wait = Duration::ZERO;
+    settings.initialize_timeout = Duration::from_millis(config.initialize_wait_ms);
     {
         let shared = Arc::clone(&shared);
         settings.on_line = Some(Arc::new(move |value| shared.line(value)));
@@ -3095,6 +3102,27 @@ mod tests {
         }
     }
 
+    /// A terminal whose Claude Code reads `initialize` and never answers it.
+    struct MuteTerminal;
+
+    impl AgentTerminal for MuteTerminal {
+        fn spawn_private(
+            &self,
+            value: &ai6::guatiao::Value,
+        ) -> Result<Object<dyn TerminalRun>, ProviderError> {
+            self.spawn(value)
+        }
+
+        fn spawn(
+            &self,
+            _value: &ai6::guatiao::Value,
+        ) -> Result<Object<dyn TerminalRun>, ProviderError> {
+            let mut run = ResumeTerminalRun::new(Vec::new(), Arc::default(), false);
+            run.mute = true;
+            Ok(run.into_object())
+        }
+    }
+
     /// A terminal that answers `initialize` and then closes its output.
     struct EofTerminal;
 
@@ -3157,6 +3185,8 @@ mod tests {
         hold: Arc<AtomicBool>,
         /// The version Claude Code's answer to `initialize` reports.
         version: Option<String>,
+        /// Claude Code never answers `initialize`.
+        mute: bool,
     }
 
     impl ResumeTerminalRun {
@@ -3173,6 +3203,7 @@ mod tests {
                 eof,
                 hold: Arc::new(AtomicBool::new(false)),
                 version: None,
+                mute: false,
             }
         }
     }
@@ -3215,6 +3246,9 @@ mod tests {
 
         fn write(&self, data: &[u8]) -> Result<(), ProviderError> {
             self.writes.lock().unwrap().extend_from_slice(data);
+            if self.mute {
+                return Ok(());
+            }
             for line in data.split(|byte| *byte == b'\n') {
                 let Ok(message) = serde_json::from_slice::<Value>(line) else {
                     continue;
@@ -3270,6 +3304,39 @@ mod tests {
             minimum_version: None,
         })
         .unwrap()
+    }
+
+    /// The wait for Claude Code's `initialize` answer is the configured one, not a fixed 30 s: a
+    /// host whose Claude Code runs several `SessionStart` hooks first needs more, and a test
+    /// needs less.
+    #[test]
+    fn a_claude_code_that_never_answers_initialize_fails_the_start_after_the_configured_wait() {
+        let config = ClaudeConfig {
+            initialize_wait_ms: 300,
+            ..ClaudeConfig::default()
+        };
+        let started = Instant::now();
+        let error = match open(Opening {
+            config: &config,
+            terminal: MuteTerminal.into_object(),
+            flags: Vec::new(),
+            cwd: "/work",
+            environment: BTreeMap::new(),
+            session: SessionStart::Chosen,
+            expected_run_id: None,
+            restricted: None,
+            private: None,
+            minimum_version: None,
+        }) {
+            Ok(_) => panic!("a Claude Code that never answered started"),
+            Err(error) => error.to_string(),
+        };
+        assert!(error.contains("did not answer"), "{error}");
+        assert!(
+            error.contains("300ms"),
+            "the configured wait is named: {error}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     /// A Run that reads `input` after its start, restricted to what `allowed` names.
