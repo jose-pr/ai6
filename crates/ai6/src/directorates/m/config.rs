@@ -665,6 +665,11 @@ pub struct StationRuntime {
     /// requirements probe. Default: 60.
     #[schema(title = "Sample a Theater's resources every", format = "seconds")]
     pub resources_every: Option<f64>,
+    /// Seconds between samples of this host's load on a Windows Station, which has no load
+    /// average of its own and estimates one from the processor queue and the busy CPUs; 0
+    /// leaves the load unknown. Other hosts ignore it. Default: 5.
+    #[schema(title = "Sample this host's load every", format = "seconds")]
+    pub load_sample_every: Option<f64>,
     /// Directory names the Station's charge may remove from a finished Mission's safe house.
     /// Default: `target`, `node_modules` and `.dart_tool`.
     #[schema(title = "Rebuildable cache directories")]
@@ -826,6 +831,7 @@ impl StationRuntime {
             ("blocked_after", self.blocked_after),
             ("max_runtime", self.max_runtime),
             ("resources_every", self.resources_every),
+            ("load_sample_every", self.load_sample_every),
             ("safe_house_cache_age", self.safe_house_cache_age),
         ] {
             if let Some(seconds) = seconds

@@ -158,6 +158,10 @@ pub const DEFAULT_MAX_CONCURRENT_MISSIONS: usize = 4;
 /// [`StationConfig::with_resources_every`] says otherwise. The full requirements probe, which
 /// samples them too, runs every 300 seconds.
 pub const DEFAULT_RESOURCES_EVERY: Duration = Duration::from_secs(60);
+/// How often a Windows Station samples its own host's processor queue for the load it
+/// reports, unless [`StationConfig::with_load_sample_every`] says otherwise. Hosts that keep
+/// a load average of their own ignore it.
+pub const DEFAULT_LOAD_SAMPLE_EVERY: Duration = Duration::from_secs(5);
 /// How often a Station asks its configuration source whether the roster or `loadouts.toml`
 /// changed, unless [`StationConfig::with_config_poll`] says otherwise.
 pub const DEFAULT_CONFIG_POLL: Duration = Duration::from_secs(5);
@@ -195,6 +199,7 @@ pub struct StationConfig {
     credentials: credentials::CredentialDesk,
     headquarters_lease: Duration,
     resources_every: Duration,
+    load_sample_every: Duration,
     config_poll: Duration,
     hygiene: crate::station::safehouse::SafeHouseHygiene,
     /// Where the Station keeps its state; `None` is the platform's state directory.
@@ -393,6 +398,15 @@ impl StationConfig {
         self.resources_every = every;
         self
     }
+
+    /// Samples the processor queue behind a Windows host's load every `every` instead of
+    /// [`DEFAULT_LOAD_SAMPLE_EVERY`]. Zero leaves the load unknown. A host that keeps a load
+    /// average of its own ignores it.
+    #[must_use]
+    pub fn with_load_sample_every(mut self, every: Duration) -> Self {
+        self.load_sample_every = every;
+        self
+    }
 }
 
 impl Default for StationConfig {
@@ -408,6 +422,7 @@ impl Default for StationConfig {
             credentials: credentials::CredentialDesk::default(),
             headquarters_lease: DEFAULT_LEASE,
             resources_every: DEFAULT_RESOURCES_EVERY,
+            load_sample_every: DEFAULT_LOAD_SAMPLE_EVERY,
             config_poll: DEFAULT_CONFIG_POLL,
             hygiene: Default::default(),
             state_dir: None,
@@ -730,6 +745,9 @@ fn apply_runtime_parts(
     }
     if let Some(every) = seconds(runtime.resources_every) {
         parts.station.resources_every = every;
+    }
+    if let Some(every) = seconds(runtime.load_sample_every) {
+        parts.station.load_sample_every = every;
     }
     if let Some(bytes) = runtime.partial_line_bytes {
         parts.watchdog = parts.watchdog.clone().with_partial_line_bytes(bytes);
@@ -1056,6 +1074,7 @@ where
             .with_resources_every(config.station.resources_every)
             .with_limits(config.station.limits.clone()),
     );
+    crate::station::resources::set_load_sample_every(config.station.load_sample_every);
     for theater in config.station.theaters.reachable() {
         for weakened in theater.weakenings() {
             eprintln!("ai6: Theater {:?} is weakened: {weakened}", theater.id);

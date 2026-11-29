@@ -5,7 +5,9 @@
 //! The AI6 daemon and public contracts.
 
 #![doc = include_str!("../README.md")]
-#![forbid(unsafe_code)]
+// The one `unsafe` module is the Windows performance counter read in `station::resources`.
+#![cfg_attr(not(windows), forbid(unsafe_code))]
+#![cfg_attr(windows, deny(unsafe_code))]
 
 extern crate alloc;
 

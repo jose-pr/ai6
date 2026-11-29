@@ -491,6 +491,7 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
                 state
                     .transports
                     .set_resources_every(applied.station.resources_every);
+                crate::station::resources::set_load_sample_every(applied.station.load_sample_every);
                 if let Some(drain) = state.config.api_drain.get() {
                     drain.store(
                         limits.api.refused_body_drain_bytes.or_max(),

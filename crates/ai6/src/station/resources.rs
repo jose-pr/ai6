@@ -4,11 +4,13 @@
 //! usage is the difference between two samples, so the sampler must outlive each check-in.
 
 use std::sync::{Mutex, OnceLock};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sysinfo::{MINIMUM_CPU_UPDATE_INTERVAL, System};
 
 use crate::directorates::m::placement::Resources;
+
+mod load;
 
 struct Sampler {
     system: System,
@@ -19,6 +21,8 @@ struct Sampler {
 
 impl Sampler {
     fn new() -> Self {
+        #[cfg(windows)]
+        load::ensure_started();
         Self {
             system: System::new(),
             cpu_refreshed: None,
@@ -40,10 +44,7 @@ impl Sampler {
         let resources = Resources {
             cpus: (cpus > 0).then_some(cpus as f64),
             cpu_percent: cpu_percent.and_then(|percent| tenths(percent.clamp(0.0, 100.0))),
-            // Windows reports zeros rather than having no load average.
-            load_1m: cfg!(not(windows))
-                .then(|| tenths(System::load_average().one))
-                .flatten(),
+            load_1m: load_1m().and_then(tenths),
             memory_total_mb,
             memory_available_mb: memory_total_mb
                 .and_then(|_| mebibytes(self.system.available_memory())),
@@ -83,6 +84,29 @@ pub(crate) fn last() -> Option<Resources> {
     sampler().lock().ok()?.last.clone()
 }
 
+/// The host's one-minute load average. Windows keeps none (sysinfo answers zeros), so a
+/// sampler estimates one; it is unknown until that has a full sample.
+#[cfg(windows)]
+fn load_1m() -> Option<f64> {
+    load::current()
+}
+
+#[cfg(not(windows))]
+fn load_1m() -> Option<f64> {
+    Some(System::load_average().one)
+}
+
+/// Samples the host's load every `every` instead of every five seconds, on a host whose
+/// operating system keeps no load average; zero turns the load off.
+#[cfg(windows)]
+pub(crate) fn set_load_sample_every(every: Duration) {
+    load::set_every(every);
+}
+
+/// The host's operating system keeps its own load average: there is nothing to pace.
+#[cfg(not(windows))]
+pub(crate) fn set_load_sample_every(_every: Duration) {}
+
 /// `value` rounded to one decimal, or `None` when it is not a finite number.
 fn tenths(value: f64) -> Option<f64> {
     value.is_finite().then(|| (value * 10.0).round() / 10.0)
@@ -117,5 +141,32 @@ mod tests {
             .expect("a second sample has a CPU percent");
         assert!((0.0..=100.0).contains(&percent), "{second:?}");
         assert_eq!(sampler.last, Some(second));
+    }
+
+    /// Waits until a sample's load is `wanted` (known or unknown), or fails after `limit`.
+    #[cfg(windows)]
+    fn wait_for_load(sampler: &mut Sampler, known: bool, limit: Duration) -> Option<f64> {
+        let deadline = Instant::now() + limit;
+        loop {
+            let load = sampler.sample().load_1m;
+            if load.is_some() == known {
+                return load;
+            }
+            assert!(Instant::now() < deadline, "the load stayed {load:?}");
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_host_reports_a_load_once_sampled_and_none_when_it_is_off() {
+        load::set_every(Duration::from_millis(250));
+        let mut sampler = Sampler::new();
+        let load = wait_for_load(&mut sampler, true, Duration::from_secs(30)).expect("a load");
+        assert!(load.is_finite() && load >= 0.0, "{load}");
+        load::set_every(Duration::ZERO);
+        wait_for_load(&mut sampler, false, Duration::from_secs(30));
+        load::set_every(Duration::from_millis(250));
+        wait_for_load(&mut sampler, true, Duration::from_secs(30));
     }
 }
