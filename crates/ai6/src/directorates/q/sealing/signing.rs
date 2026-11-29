@@ -153,6 +153,7 @@ impl SigningKey {
     pub fn open_or_create(path: &Path) -> io::Result<Self> {
         match std::fs::read_to_string(path) {
             Ok(text) => {
+                super::tighten_existing(path)?;
                 let text = Zeroizing::new(text);
                 Self::from_text(&text).ok_or_else(|| {
                     io::Error::new(

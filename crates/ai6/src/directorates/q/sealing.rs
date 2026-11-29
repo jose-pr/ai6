@@ -16,6 +16,8 @@ use std::sync::Arc;
 
 mod envelope;
 mod marks;
+#[cfg(windows)]
+mod owner_only;
 mod requests;
 mod signing;
 mod stations;
@@ -71,6 +73,7 @@ impl SealingKey {
     pub fn open_or_create(path: &Path) -> io::Result<Self> {
         match std::fs::read_to_string(path) {
             Ok(text) => {
+                tighten_existing(path)?;
                 let text = Zeroizing::new(text);
                 let bytes = Zeroizing::new(from_base64(text.trim()).ok_or_else(|| bad_key(path))?);
                 let bytes: [u8; 32] = bytes.as_slice().try_into().map_err(|_| bad_key(path))?;
@@ -120,6 +123,17 @@ fn bad_key(path: &Path) -> io::Error {
     )
 }
 
+/// Makes `path`, which must not exist, holding `bytes`, readable and writable by this user alone:
+/// mode `0600` on Unix, and on Windows an access list of its own that grants this user full
+/// control and nobody else anything. A key is never written to a file that others can open.
+///
+/// # Errors
+///
+/// [`io::ErrorKind::AlreadyExists`] when `path` exists; the system's otherwise.
+pub fn create_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_new_private(path, bytes)
+}
+
 #[cfg(unix)]
 fn write_new_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write as _;
@@ -133,8 +147,13 @@ fn write_new_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
-/// Windows keeps the access list the file inherits from the Station's state directory.
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn write_new_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    owner_only::create_new(path, bytes)
+}
+
+/// Where there are no owner-only files to make, the file is made as it is.
+#[cfg(not(any(unix, windows)))]
 fn write_new_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write as _;
     let mut file = std::fs::OpenOptions::new()
@@ -143,6 +162,26 @@ fn write_new_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .open(path)?;
     file.write_all(bytes)?;
     file.sync_all()
+}
+
+/// Takes every access but this user's off a key file made before keys were kept that way. Unix
+/// keeps the mode the file was made with.
+#[cfg(windows)]
+fn tighten_existing(path: &Path) -> io::Result<()> {
+    owner_only::restrict(path).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!(
+                "{}: its access list cannot be restricted: {error}",
+                path.display()
+            ),
+        )
+    })
+}
+
+#[cfg(not(windows))]
+fn tighten_existing(_path: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 /// A Station's public sealing key.

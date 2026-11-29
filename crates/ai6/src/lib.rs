@@ -5,7 +5,8 @@
 //! The AI6 daemon and public contracts.
 
 #![doc = include_str!("../README.md")]
-// The one `unsafe` module is the Windows performance counter read in `station::resources`.
+// The `unsafe` modules are Win32: the performance counter read in `station::resources` and the
+// owner-only key files in `directorates::q::sealing::owner_only`.
 #![cfg_attr(not(windows), forbid(unsafe_code))]
 #![cfg_attr(windows, deny(unsafe_code))]
 

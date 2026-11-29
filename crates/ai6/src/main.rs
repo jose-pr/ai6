@@ -2043,18 +2043,8 @@ fn secret_trust_command(
     match command {
         SecretTrustCommand::Keygen { out } => {
             let key = SigningKey::generate();
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&out)
-                .map_err(|e| format!("{}: {e}", out.display()))?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt as _;
-                std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o600))
-                    .map_err(|e| e.to_string())?;
-            }
-            std::io::Write::write_all(&mut file, key.to_text().as_bytes())
+            // Made readable by this user alone, so the key is never in a file others can open.
+            ai6::directorates::q::sealing::create_private_file(&out, key.to_text().as_bytes())
                 .map_err(|e| format!("{}: {e}", out.display()))?;
             Ok(format!("{}\n", key.public_key().to_text()))
         }

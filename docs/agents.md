@@ -947,7 +947,7 @@ still can: see below).
 **Who may write a scope key record.** M signs each one (and each rotation step) with Ed25519: the signature covers the
 scope, M's epoch, the Registry revision, the key ID and every wrap, and a Station refuses a record that is unsigned,
 expired, below the newest (epoch, revision) it accepted, signed for another revision, or signed by a key no pinned root
-certified. A person keeps a root key where no Station runs (`ai6 secret-trust keygen`), certifies M's key and the
+certified. A person keeps a root key where no Station runs (`ai6 secret-trust keygen`, which writes a file only that user can open, on Windows too), certifies M's key and the
 gateway's (`ai6 secret-trust certify --subject m --purpose scope-key-records --purpose secret-requests --purpose
 station-sealing --serial 1 --days 90`), and pins the root on each Station (`ai6 secret-trust pin --out sealing.trust
 --root ed25519:HEX`). The trust file is the Station's own, never a Registry record, so a Registry writer cannot weaken

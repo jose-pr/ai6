@@ -4586,6 +4586,7 @@ pub trait AccountLogin: Send + Sync {
 pub const SEALING_KEY_FILE: &str;   // "sealing.key", beside identity.pem
 pub struct SealingKey;   // ::generate() ::open_or_create(path) .public_key(); Debug shows the public half
 pub struct SealingPublicKey;   // .to_text() ::parse(text): base64
+pub fn create_private_file(path: &Path, bytes: &[u8]) -> io::Result<()>;   // new file only its user can open: mode 0600, on Windows its own access list (full control to the current user, nothing inherited); AlreadyExists when there is one. A key file made before is restricted when SealingKey/SigningKey::open_or_create opens it on Windows
 pub enum VaultError { NotFound, NotNamed, Unreadable, NoKey(String), Unverified(String), Sealing, Conflict { held: Option<u64> }, Registry(io::Error) }
 pub struct Recipient;   // Recipient::named(station) .pinned(fingerprint): its key must be signed by that identity
 pub struct Opened { pub value: Zeroizing<String>, pub revision: u64, pub stations: BTreeSet<String>, .. }

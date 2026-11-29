@@ -13,7 +13,7 @@ exclude = [".*", "*.local.*"]
 [features]
 default = []
 # The Station and the field runner (`ai6::station::runner`), which a Station reaches over HTTP.
-daemon = ["gate", "acp", "host-providers", "dep:coqui-acp-env", "dep:coqui-transport", "dep:coqui-access-kit", "dep:axum", "dep:tokio", "dep:subtle", "dep:futures-util", "dep:sysinfo", "dep:windows-sys", "dep:ring", "dep:rustix", "dep:base64", "dep:crypto_box", "guatiao/load"]
+daemon = ["gate", "acp", "host-providers", "dep:coqui-acp-env", "dep:coqui-transport", "dep:coqui-access-kit", "dep:axum", "dep:tokio", "dep:subtle", "dep:futures-util", "dep:sysinfo", "dep:ring", "dep:rustix", "dep:base64", "dep:crypto_box", "guatiao/load"]
 # The providers a Theater's way in is made from: this machine, ssh, adb, a container, a QEMU guest and WSL (Windows).
 host-providers = ["dep:agentic-host-bohio", "dep:bohio-provider-ssh", "dep:agentic-host-adb", "dep:agentic-host-container", "dep:agentic-host-qemu", "dep:agentic-host-wsl"]
 # The Agent Client Protocol wire (`ai6::directorates::section_00::acp`): the client a Station
@@ -149,8 +149,16 @@ zeroize.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 agentic-host-wsl = { workspace = true, optional = true }
-# The processor queue counter behind a load average, which Windows does not keep.
-windows-sys = { version = "0.61", features = ["Win32_System_Performance"], optional = true }
+# Owner-only key files (`directorates::q::sealing::owner_only`) and the processor queue
+# counter behind a load average, which Windows does not keep.
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Performance",
+    "Win32_System_Threading",
+] }
 
 [target.'cfg(unix)'.dependencies]
 # O_NOFOLLOW and O_NONBLOCK, to read a checkout's harness configuration without following
