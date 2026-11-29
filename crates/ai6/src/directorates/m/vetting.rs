@@ -1837,6 +1837,44 @@ mod tests {
     }
 
     #[test]
+    fn a_sleepers_own_standing_title_is_not_a_duplicate() {
+        use crate::directorates::registry::sleepers::{Sleeper, sleeper_brief};
+        let standing = |agent: &str| Sleeper {
+            schedule: "0 3 * * *".to_owned(),
+            title: "Update dependencies".to_owned(),
+            prompt: "Update the lockfile.".to_owned(),
+            agent: Some(agent.to_owned()),
+            role: None,
+            priority: 0,
+            stations: Vec::new(),
+            standing: true,
+            resume: false,
+            on: None,
+        };
+        let window = |agent: &str, at: i64| {
+            let mut brief = sleeper_brief("G", "deps", &standing(agent), at);
+            brief.provenance =
+                Some(Provenance::new(Origin::Sleeper, &brief, "hq", 1).with_principal("deps"));
+            brief
+        };
+        let queued = window("007", 1_792_897_200);
+        let mut context = VettingContext::default();
+        context.work.push(KnownWork::of(&queued, "G-deps-1"));
+        // Its next run, with the pin changed, is the same standing Mission's.
+        let next = window("008", 1_792_983_600);
+        assert_eq!(
+            vet(&next, &VettingPolicy::default(), &context).verdict,
+            VettingVerdict::Pass
+        );
+        // Another source of the same title is a duplicate.
+        let person = operator("Update dependencies", "");
+        assert_eq!(
+            vet(&person, &VettingPolicy::default(), &context).kinds(),
+            BTreeSet::from([FindingKind::Duplicate])
+        );
+    }
+
+    #[test]
     fn rate_applies_to_untrusted_briefs_per_operation_then_per_source() {
         let policy = VettingPolicy::default();
         let mut context = untrusted();

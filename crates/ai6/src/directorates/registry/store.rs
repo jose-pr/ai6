@@ -1371,6 +1371,16 @@ pub trait BriefStore {
         again: &dyn Fn(&Brief) -> bool,
     ) -> io::Result<Reentry>;
 
+    /// Replaces the queued, unclaimed brief of the Mission `entry` names with `brief` when `brief`
+    /// asks for another Agent, role, Station list or priority. The Mission keeps its UID and its
+    /// handle. Returns whether the brief was replaced: `false` for a brief in any other state (a
+    /// claimed one keeps its run), one that already asks for the same, or no Mission.
+    ///
+    /// # Errors
+    ///
+    /// An invalid brief, or Registry I/O failures.
+    fn retarget_queued_brief(&self, brief: &Brief, entry: &MissionEntry) -> io::Result<bool>;
+
     /// Atomically claims one queued brief, or the highest-priority queued brief. Concurrent
     /// Stations never claim the same brief.
     fn claim_new(&self, key: Option<&str>) -> io::Result<Option<Brief>>;
@@ -2150,6 +2160,28 @@ impl BriefStore for FileRegistry {
             }
         }
         Ok(Reentry::Queued(entered))
+    }
+
+    fn retarget_queued_brief(&self, brief: &Brief, entry: &MissionEntry) -> io::Result<bool> {
+        brief.validate()?;
+        let Some(name) = entry.book_name() else {
+            return Ok(false);
+        };
+        let _registry_lock = self.lock()?;
+        let Some(mission) = self.entered_id(&name)? else {
+            return Ok(false);
+        };
+        let mut entered = brief.clone();
+        entered.enter_as(mission);
+        let key = entered.key();
+        let Some(filed) = self.filed_brief(&key)? else {
+            return Ok(false);
+        };
+        if filed.state != "new" || !asks_differently(&filed.brief, &entered) {
+            return Ok(false);
+        }
+        self.write_brief(&self.root.join("new").join(format!("{key}.json")), &entered)?;
+        Ok(true)
     }
 
     fn claim_new(&self, key: Option<&str>) -> io::Result<Option<Brief>> {
@@ -4180,6 +4212,14 @@ fn default_version() -> u32 {
 
 pub(super) fn invalid_data(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
+}
+
+/// Whether `new` asks for another Agent, role, Station list or priority than `filed` does.
+pub(super) fn asks_differently(filed: &Brief, new: &Brief) -> bool {
+    filed.agent != new.agent
+        || filed.role != new.role
+        || filed.stations != new.stations
+        || filed.priority != new.priority
 }
 
 #[cfg(test)]

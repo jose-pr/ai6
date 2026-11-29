@@ -2953,14 +2953,25 @@ async fn mission_detail(
         // A Mission nobody has started has no Run to find it by.
         None => {
             let person = resolve_user(&gateway, bearer(&headers)?).await?;
-            unstarted::unstarted_missions(&gateway, person)
+            let queued = unstarted::unstarted_missions(&gateway, person.clone())
                 .await?
                 .into_iter()
                 .find(|pending| {
                     pending.operation_id == operation_id.as_str()
                         && pending.mission_id == mission_id.as_str()
-                })
-                .ok_or_else(ApiError::not_found)?
+                });
+            match queued {
+                Some(queued) => queued,
+                // A brief no Agent could take failed with its reason and never became a Mission.
+                None => unstarted::failed_brief(
+                    &gateway,
+                    person,
+                    operation_id.as_str(),
+                    mission_id.as_str(),
+                )
+                .await?
+                .ok_or_else(ApiError::not_found)?,
+            }
         }
     };
     mission.handle = named.handle;

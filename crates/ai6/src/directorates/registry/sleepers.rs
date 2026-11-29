@@ -915,6 +915,40 @@ pub(super) enum Started<'a> {
     Manual(&'a str),
 }
 
+/// Gives the standing Mission's queued, unclaimed run the pin `brief` asks for, keeping the run as
+/// queued otherwise (its window, its prompt): an edit of the pin reaches a run no Station has
+/// claimed yet. A claimed run keeps what it started with.
+fn retarget_queued<R: BriefStore + ?Sized>(
+    registry: &R,
+    brief: &Brief,
+    entry: &MissionEntry,
+    (name, sleeper, received_by): (&str, &Sleeper, &str),
+) -> io::Result<bool> {
+    let Some(id) = registry.entered_mission_id(entry)? else {
+        return Ok(false);
+    };
+    let Some(filed) = registry
+        .filed_brief(&id)?
+        .filter(|filed| filed.state == "new")
+    else {
+        return Ok(false);
+    };
+    let mut queued = filed.brief;
+    queued.agent.clone_from(&brief.agent);
+    queued.role.clone_from(&brief.role);
+    queued.stations.clone_from(&brief.stations);
+    queued.priority = brief.priority;
+    if let Some(origin) = queued.data.get_mut("sleeper") {
+        origin["definition"] = serde_json::json!(sleeper.fingerprint());
+    }
+    queued.provenance = Some(
+        Provenance::new(Origin::Sleeper, &queued, received_by, now_secs())
+            .with_principal(name)
+            .with_reference(sleeper.fingerprint()),
+    );
+    registry.retarget_queued_brief(&queued, entry)
+}
+
 fn fire_labelled<R: BriefStore + ?Sized>(
     registry: &R,
     (operation, name, sleeper): (&str, &str, &Sleeper),
@@ -932,6 +966,7 @@ fn fire_labelled<R: BriefStore + ?Sized>(
     if !sleeper.standing {
         return enter();
     }
+    retarget_queued(registry, &brief, &entry, (name, sleeper, received_by))?;
     let this_window = |filed: &Brief| window_of(filed) == Some(label);
     match registry.reenter_brief(&brief, &entry, &|filed| !this_window(filed))? {
         Reentry::Queued(queued) => confirm_queued(registry, &queued).map(|()| Fire::Queued),
@@ -1156,6 +1191,8 @@ pub(super) mod tests {
         a_window_fires_once_however_many_stations_evaluate_it,
         approval_covers_one_exact_definition,
         a_standing_sleeper_s_windows_are_runs_of_one_mission,
+        a_pin_change_retargets_the_queued_standing_brief_and_the_next_run,
+        a_standing_sleeper_whose_mission_failed_or_was_cancelled_mints_again_at_its_next_window,
         a_standing_sleeper_past_the_run_limit_still_requeues_a_lapse,
         a_requeued_standing_run_is_waiting_to_be_claimed_and_a_failed_brief_is_refused,
         a_mark_lives_on_its_approval,
@@ -1433,6 +1470,108 @@ pub(super) mod tests {
                 );
             }
         }
+    }
+
+    fn a_pin_change_retargets_the_queued_standing_brief_and_the_next_run(store: &dyn Store) {
+        let registry = store.handle();
+        let pinned = |agent: &str| Sleeper {
+            standing: true,
+            agent: Some(agent.to_owned()),
+            role: None,
+            ..nightly()
+        };
+        let window = |day: i64| at("2026-10-25") + 3 * 3600 + day * 86_400;
+        let fire = |sleeper: &Sleeper, day: i64| {
+            registry
+                .fire_sleeper("G", "deps", sleeper, window(day), "hq")
+                .unwrap()
+        };
+        assert_eq!(fire(&pinned("007"), 0), Fire::Queued);
+        // The pin is edited while the run waits for a Station: the run takes it.
+        assert_eq!(fire(&pinned("008"), 1), Fire::InFlight);
+        let queued = registry.list_new().unwrap().remove(0);
+        assert_eq!(queued.agent.as_deref(), Some("008"));
+        assert_eq!(
+            window_of(&queued),
+            Some(window_label(window(0)).as_str()),
+            "it is still the first window's run"
+        );
+        assert_eq!(
+            queued.provenance.as_ref().unwrap().reference.as_deref(),
+            Some(pinned("008").fingerprint().as_str())
+        );
+
+        // A claimed run keeps its pin; the next run has the new one.
+        let lease = registry
+            .claim_with_lease(None, "hq", crate::DEFAULT_LEASE, BTreeMap::new())
+            .unwrap()
+            .unwrap();
+        assert_eq!(fire(&pinned("009"), 1), Fire::InFlight);
+        let claimed = registry.read_claimed(lease.key()).unwrap().unwrap();
+        assert_eq!(claimed.agent.as_deref(), Some("008"));
+        registry
+            .finish(
+                &claimed,
+                &serde_json::json!({"state": "done"}),
+                true,
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(fire(&pinned("009"), 1), Fire::Queued);
+        assert_eq!(
+            registry.list_new().unwrap()[0].agent.as_deref(),
+            Some("009")
+        );
+    }
+
+    fn a_standing_sleeper_whose_mission_failed_or_was_cancelled_mints_again_at_its_next_window(
+        store: &dyn Store,
+    ) {
+        let registry = store.handle();
+        let pinned = |agent: &str| Sleeper {
+            standing: true,
+            agent: Some(agent.to_owned()),
+            role: None,
+            ..nightly()
+        };
+        let window = |day: i64| at("2026-10-25") + 3 * 3600 + day * 86_400;
+        let fire = |sleeper: &Sleeper, day: i64| {
+            registry
+                .fire_sleeper("G", "deps", sleeper, window(day), "hq")
+                .unwrap()
+        };
+        for (day, reason) in [(0, "no Agent could be placed"), (1, "cancelled")] {
+            assert_eq!(fire(&pinned("007"), day), Fire::Queued);
+            let lease = registry
+                .claim_with_lease(None, "hq", crate::DEFAULT_LEASE, BTreeMap::new())
+                .unwrap()
+                .unwrap();
+            let claimed = registry.read_claimed(lease.key()).unwrap().unwrap();
+            if reason == "cancelled" {
+                registry.request_cancel(lease.key(), 1.0).unwrap();
+            }
+            registry
+                .finish(
+                    &claimed,
+                    &serde_json::json!({"state": "failed", "reason": reason}),
+                    false,
+                    None,
+                    None,
+                )
+                .unwrap();
+            assert_eq!(
+                fire(&pinned("007"), day),
+                Fire::AlreadyFired,
+                "the same window is not run again"
+            );
+        }
+        // The pin is fixed and authorized again: the next window queues the run with it.
+        assert_eq!(fire(&pinned("008"), 2), Fire::Queued);
+        assert_eq!(
+            registry.list_new().unwrap()[0].agent.as_deref(),
+            Some("008")
+        );
     }
 
     fn a_requeued_standing_run_is_waiting_to_be_claimed_and_a_failed_brief_is_refused(

@@ -1898,8 +1898,18 @@ pub(crate) fn fire_due_sleepers(
                 NOT_AUTHORIZED
             };
             let missed = latest > mark.window && order.pass_windows(&mut mark, latest, gap);
+            let pin = unplaceable_pin(roster, &operation.id, sleeper, now);
             if authorized {
                 match sleeper.due_window(now, mark.since, limits) {
+                    Some(window) if pin.is_some() => {
+                        // A brief that no Agent can take would only fail at placement.
+                        let problem = pin.unwrap_or_default();
+                        if !mark.settled {
+                            order.tell("skipped", window_label(window), Some(&problem));
+                            mark.settled = true;
+                        }
+                        mark.why = Some(problem);
+                    }
                     Some(window) => {
                         let late = missed || mark.why.is_some();
                         let fired = fire_window(&order, (window, station), warned, &mut mark);
@@ -1984,17 +1994,30 @@ fn fire_window(
         (order.registry, order.operation, order.name, order.sleeper);
     let before = sleeper
         .standing
-        .then(|| standing_fingerprint(registry, operation, name))
+        .then(|| standing_brief(registry, operation, name))
         .flatten();
+    let was_fingerprint = before
+        .as_ref()
+        .and_then(|filed| fingerprint_of(&filed.brief));
+    let pin_changed = before.as_ref().is_some_and(|filed| {
+        filed.brief.agent != sleeper.agent || filed.brief.role != sleeper.role
+    });
     let mut queued = 0;
     match registry.fire_sleeper(operation, name, sleeper, window, station) {
         Ok(Fire::Queued) => {
             queued += 1;
-            if before.is_some_and(|old| old != sleeper.fingerprint()) {
+            if was_fingerprint.is_some_and(|old| old != sleeper.fingerprint()) {
                 order.tell(
                     "revised",
                     window_label(window),
                     Some("authorized again after an edit: this run takes the new brief"),
+                );
+            }
+            if before.as_ref().is_some_and(|filed| filed.state == "failed") {
+                order.tell(
+                    "re-minted",
+                    window_label(window),
+                    Some("its standing Mission had failed"),
                 );
             }
             eprintln!("ai6: sleeper {name} of Operation {operation} queued a brief");
@@ -2015,6 +2038,21 @@ fn fire_window(
                 );
             }
             mark.why = Some(IN_FLIGHT.to_owned());
+            if pin_changed {
+                let pin = sleeper
+                    .agent
+                    .as_deref()
+                    .or(sleeper.role.as_deref())
+                    .unwrap_or("none");
+                let why = if before.as_ref().is_some_and(|filed| filed.state == "new") {
+                    format!("agent pin changed to {pin}; the queued run now asks for it")
+                } else {
+                    format!("agent pin changed to {pin}; takes effect at the next run")
+                };
+                if warned.insert(format!("revised/{operation}/{name}/{pin}")) {
+                    order.tell("revised", window_label(window), Some(&why));
+                }
+            }
         }
         Ok(Fire::AlreadyFired) => {
             mark.settled = true;
@@ -2049,20 +2087,35 @@ fn in_flight_note(registry: &dyn RegistryBackend, operation: &str, name: &str) -
     }
 }
 
-/// The fingerprint of the definition the standing Mission of a Sleeper was last briefed from, when
-/// it has been.
-fn standing_fingerprint(
+/// Why the Agent a sleeper is pinned to cannot take its brief, when it cannot: the same words
+/// `ai6 sleeper authorize` refuses with.
+fn unplaceable_pin(
+    roster: &Roster,
+    operation: &str,
+    sleeper: &Sleeper,
+    now: i64,
+) -> Option<String> {
+    let agent = sleeper.agent.as_deref()?;
+    roster
+        .pin_problem(operation, agent, sleeper.role.as_deref(), now)
+        .map(|reason| format!("its pin is unqualified: Agent {agent} {reason}"))
+}
+
+/// The standing Mission of a Sleeper as the Registry files it, when it has one.
+fn standing_brief(
     registry: &dyn RegistryBackend,
     operation: &str,
     name: &str,
-) -> Option<String> {
+) -> Option<crate::directorates::registry::store::FiledBrief> {
     let id = registry
         .entered_mission_id(&MissionEntry::standing(operation, name))
         .ok()??;
-    registry
-        .filed_brief(&id)
-        .ok()??
-        .brief
+    registry.filed_brief(&id).ok()?
+}
+
+/// The fingerprint of the definition a standing brief was made from, when it carries one.
+fn fingerprint_of(brief: &crate::directorates::registry::store::Brief) -> Option<String> {
+    brief
         .data
         .get("sleeper")?
         .get("definition")?
@@ -3211,6 +3264,172 @@ title = \"Update dependencies\"
             .filter(|event| event.kind == "sleeper" && event.action == "revised")
             .count();
         assert_eq!(revised, 1);
+    }
+
+    #[test]
+    fn a_standing_sleepers_pin_change_is_told_and_a_failed_run_is_re_minted() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("agents.toml"),
+            "[agent.007]\nhandler = \"mock-agent\"\n[agent.008]\nhandler = \"mock-agent\"\n\
+             [agent.009]\nhandler = \"mock-agent\"\n",
+        )
+        .unwrap();
+        let write = |agent: &str| {
+            fs::write(
+                dir.path().join("operations.toml"),
+                format!(
+                    "[operation.G]\nclearance = \"field\"\n\
+                     [operation.G.sleepers.deps]\nschedule = \"0 3 * * *\"\nagent = {agent:?}\n\
+                     title = \"Update dependencies\"\nstanding = true\nprompt = \"Go.\"\n"
+                ),
+            )
+            .unwrap();
+            Roster::load(dir.path()).unwrap()
+        };
+        let state = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(state.path());
+        let mut warned = BTreeSet::new();
+        let events = |action: &str| {
+            registry
+                .timeline_events("G")
+                .unwrap()
+                .into_iter()
+                .filter(|event| event.kind == "sleeper" && event.action == action)
+                .count()
+        };
+
+        let roster = write("007");
+        let sleeper = roster.operation("G").unwrap().sleepers["deps"].clone();
+        let window = sleeper.due_window(NOW, 0, &Default::default()).unwrap();
+        registry
+            .authorize_sleeper("G", "deps", &sleeper, "operator", window - 60)
+            .unwrap();
+        assert_eq!(
+            fire_due_sleepers(&registry, &roster, "station-a", NOW, &mut warned),
+            1
+        );
+        // The first run fails; the pin is mended and authorized again.
+        let first = registry.claim_new(None).unwrap().unwrap();
+        registry
+            .finish(
+                &first,
+                &serde_json::json!({"state": "failed", "reason": "no placement"}),
+                false,
+                None,
+                None,
+            )
+            .unwrap();
+        let roster = write("008");
+        let mended = roster.operation("G").unwrap().sleepers["deps"].clone();
+        registry
+            .authorize_sleeper("G", "deps", &mended, "operator", NOW + 60)
+            .unwrap();
+        assert_eq!(
+            fire_due_sleepers(&registry, &roster, "station-a", NOW + 86_400, &mut warned),
+            1
+        );
+        assert_eq!(events("re-minted"), 1, "its standing Mission had failed");
+        let second = registry.claim_new(None).unwrap().unwrap();
+        assert_eq!(second.agent.as_deref(), Some("008"));
+        registry
+            .finish(
+                &second,
+                &serde_json::json!({"state": "done"}),
+                true,
+                None,
+                None,
+            )
+            .unwrap();
+
+        // An edit of the pin while a run is claimed is told once and takes effect at the next run.
+        assert_eq!(
+            fire_due_sleepers(
+                &registry,
+                &roster,
+                "station-a",
+                NOW + 2 * 86_400,
+                &mut warned
+            ),
+            1
+        );
+        let third = registry.claim_new(None).unwrap().unwrap();
+        let roster = write("009");
+        let edited = roster.operation("G").unwrap().sleepers["deps"].clone();
+        registry
+            .authorize_sleeper("G", "deps", &edited, "operator", NOW + 2 * 86_400 + 60)
+            .unwrap();
+        for tick in [3 * 86_400, 3 * 86_400 + 60] {
+            assert_eq!(
+                fire_due_sleepers(&registry, &roster, "station-a", NOW + tick, &mut warned),
+                0
+            );
+        }
+        let told: Vec<_> = registry
+            .timeline_events("G")
+            .unwrap()
+            .into_iter()
+            .filter(|event| {
+                event.kind == "sleeper"
+                    && event.action == "revised"
+                    && event.detail["why"].starts_with("agent pin changed")
+            })
+            .collect();
+        assert_eq!(told.len(), 1, "told once");
+        assert_eq!(
+            told[0].detail["why"],
+            "agent pin changed to 009; takes effect at the next run"
+        );
+        assert_eq!(third.agent.as_deref(), Some("008"));
+    }
+
+    #[test]
+    fn a_window_for_an_unplaceable_pin_is_skipped_with_the_reason_not_queued() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("operations.toml"),
+            "[operation.G]\nclearance = \"field\"\n\
+             [operation.G.sleepers.deps]\nschedule = \"0 3 * * *\"\ntitle = \"Update dependencies\"\n\
+             agent = \"007\"\nrole = \"intake\"\nprompt = \"Go.\"\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("agents.toml"),
+            "[role.intake]\npurpose = \"Take in.\"\npolicy = \"Report.\"\n\
+             [role.review]\npurpose = \"Review.\"\npolicy = \"Report.\"\n\
+             [agent.007]\nhandler = \"mock-agent\"\nroles = [\"review\"]\n",
+        )
+        .unwrap();
+        let roster = Roster::load(dir.path()).unwrap();
+        let sleeper = roster.operation("G").unwrap().sleepers["deps"].clone();
+        let state = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(state.path());
+        let mut warned = BTreeSet::new();
+        let window = sleeper.due_window(NOW, 0, &Default::default()).unwrap();
+        registry
+            .authorize_sleeper("G", "deps", &sleeper, "operator", window - 60)
+            .unwrap();
+        for tick in [NOW, NOW + 60] {
+            assert_eq!(
+                fire_due_sleepers(&registry, &roster, "station-a", tick, &mut warned),
+                0
+            );
+        }
+        assert!(registry.list_new().unwrap().is_empty(), "nothing queued");
+        let skipped: Vec<_> = registry
+            .timeline_events("G")
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == "sleeper" && event.action == "skipped")
+            .collect();
+        assert_eq!(skipped.len(), 1, "told once");
+        let told = format!("{:?}", skipped[0]);
+        assert!(
+            told.contains("its pin is unqualified")
+                && told.contains("does not hold role intake")
+                && told.contains("it holds: review"),
+            "{told}"
+        );
     }
 
     #[test]

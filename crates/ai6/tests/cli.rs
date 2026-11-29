@@ -1129,6 +1129,58 @@ fn sleepers_are_listed_authorized_and_revoked() {
 }
 
 #[test]
+fn authorizing_a_sleeper_pinned_to_an_agent_without_the_role_is_refused_naming_the_role() {
+    let config = tempfile::tempdir().unwrap();
+    let file = bootstrap(config.path(), "");
+    std::fs::write(
+        config.path().join("operations.toml"),
+        "[operation.G]\n[operation.G.sleepers.nightly]\nschedule = \"0 3 * * *\"\ntitle = \"Night\"\n\
+         agent = \"007\"\nrole = \"intake\"\n[operation.G.sleepers.free]\nschedule = \"0 3 * * *\"\n\
+         title = \"Free\"\nrole = \"intake\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        config.path().join("agents.toml"),
+        "[role.intake]\npurpose = \"Take in.\"\npolicy = \"Report.\"\n\
+         [role.review]\npurpose = \"Review.\"\npolicy = \"Report.\"\n\
+         [agent.007]\nhandler = \"mock-agent\"\nroles = [\"review\"]\n",
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let output = ai6()
+            .args(["sleeper", "--config"])
+            .arg(&file)
+            .args(args)
+            .output()
+            .expect("the AI6 command should start");
+        (
+            output.status.success(),
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+
+    let (ok, _, error) = run(&["authorize", "G", "nightly"]);
+    assert!(!ok, "refused");
+    assert!(
+        error.contains("sleeper nightly pins Agent 007")
+            && error.contains("does not hold role intake")
+            && error.contains("it holds: review"),
+        "{error}"
+    );
+    let (_, listing, _) = run(&["list"]);
+    assert!(
+        listing.lines().any(|line| line.contains("nightly")
+            && line.contains("waiting for authorization")
+            && line.contains("its pin is unqualified")),
+        "{listing}"
+    );
+    // Nothing was stored, and a sleeper with a role and no Agent has no pin to check.
+    assert!(!listing.contains("authorized by"), "{listing}");
+    assert!(run(&["authorize", "G", "free"]).0);
+}
+
+#[test]
 fn a_sleeper_is_run_now_only_when_authorized_and_a_standing_one_is_not_run_over_itself() {
     let config = tempfile::tempdir().unwrap();
     let file = bootstrap(config.path(), "");

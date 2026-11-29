@@ -195,3 +195,59 @@ async fn a_mission_that_started_is_not_listed_twice() {
     assert_eq!(listed, 1);
     assert!(entry(&missions, "mission-g").get("pending").is_none());
 }
+
+#[tokio::test]
+async fn a_brief_that_failed_placement_is_readable_by_handle_with_its_reason() {
+    let served = served().await;
+    let brief: Brief = serde_json::from_value(
+        json!({"title": "Night", "id": "night", "operation": "G", "agent": "007", "role": "intake"}),
+    )
+    .unwrap();
+    served.registry.submit_brief(&brief).unwrap();
+    let lease = served
+        .registry
+        .claim_with_lease(
+            Some(&brief.key()),
+            "worker",
+            std::time::Duration::from_secs(60),
+            BTreeMap::new(),
+        )
+        .unwrap()
+        .unwrap();
+    let claimed = served.registry.read_claimed(lease.key()).unwrap().unwrap();
+    let reason = "Agent \"007\" does not have role \"intake\"";
+    served
+        .registry
+        .finish(
+            &claimed,
+            &json!({"state": "failed", "reason": reason, "placement": true}),
+            false,
+            None,
+            Some("worker"),
+        )
+        .unwrap();
+
+    let handle = brief.shown_handle();
+    for name in [handle.as_str(), brief.key().as_str()] {
+        let detail = get(
+            &served.base,
+            &served.viewer,
+            &format!("/v1/operations/G/missions/{name}"),
+        )
+        .await;
+        assert_eq!(detail.status(), 200, "{name}");
+        let detail: Value = detail.json().await.unwrap();
+        assert_eq!(detail["pending"]["state"], "failed", "{detail}");
+        assert_eq!(detail["pending"]["reason"], reason);
+        assert_eq!(detail["pending"]["placement"], true);
+        assert_eq!(detail["runs"], json!([]));
+    }
+    // Another Operation's reader is told nothing of it.
+    let hidden = get(
+        &served.base,
+        &served.viewer,
+        &format!("/v1/operations/L/missions/{}", brief.key()),
+    )
+    .await;
+    assert_eq!(hidden.status(), 404);
+}

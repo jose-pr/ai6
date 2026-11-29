@@ -2227,7 +2227,7 @@ fn schedule_intake_once(state: &DaemonState) -> bool {
                     let _ = finish_intake_claim(
                         state,
                         &lease,
-                        &serde_json::json!({"state":"failed", "reason":error}),
+                        &serde_json::json!({"state":"failed", "reason":error, "placement": true}),
                         false,
                     );
                 }

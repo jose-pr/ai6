@@ -1949,6 +1949,19 @@ fn sleeper_command(bootstrap: &BootstrapArg, command: SleeperCommand) -> Result<
         .load("")
         .map_err(|e| e.to_string())?
         .roster;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64);
+    // What keeps a sleeper's pin from placing, as a sentence, when something does.
+    let pin_problem = |operation: &str, name: &str| -> Option<String> {
+        roster
+            .pin_problems(now)
+            .into_iter()
+            .find(|problem| {
+                problem.operation == operation && problem.holder == format!("sleeper {name}")
+            })
+            .map(|problem| format!("pins Agent {}, which {}", problem.agent, problem.reason))
+    };
     let registry = open_registry(&located)?;
     let find = |operation: &str, name: &str| -> Result<(String, ai6::Sleeper), String> {
         let operation = roster.operation(operation).map_err(|e| e.to_string())?;
@@ -1973,6 +1986,10 @@ fn sleeper_command(bootstrap: &BootstrapArg, command: SleeperCommand) -> Result<
                         Some(_) => "changed since it was authorized".to_owned(),
                         None => "waiting for authorization".to_owned(),
                     };
+                    let state = match pin_problem(&operation.id, name) {
+                        Some(problem) => format!("{state}; its pin is unqualified: {problem}"),
+                        None => state,
+                    };
                     output.push_str(&format!(
                         "{} {name}  [{}]  {}  {state}\n",
                         operation.id,
@@ -1991,9 +2008,9 @@ fn sleeper_command(bootstrap: &BootstrapArg, command: SleeperCommand) -> Result<
             let by = std::env::var("USER")
                 .or_else(|_| std::env::var("USERNAME"))
                 .unwrap_or_else(|_| "operator".to_owned());
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |elapsed| elapsed.as_secs() as i64);
+            if let Some(problem) = pin_problem(&operation, &name) {
+                return Err(format!("sleeper {name} {problem}"));
+            }
             registry
                 .authorize_sleeper(&operation, &name, &sleeper, &by, now)
                 .map_err(|e| e.to_string())?;

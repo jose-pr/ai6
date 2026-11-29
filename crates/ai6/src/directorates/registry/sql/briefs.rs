@@ -799,6 +799,46 @@ impl BriefStore for SqlRegistry {
         })
     }
 
+    fn retarget_queued_brief(&self, brief: &Brief, entry: &MissionEntry) -> io::Result<bool> {
+        brief.validate()?;
+        let Some(name) = entry.book_name() else {
+            return Ok(false);
+        };
+        self.write(|tx, revision| {
+            let Some(mission) = entered_in(tx, &name)? else {
+                return Ok(false);
+            };
+            let mut entered = brief.clone();
+            entered.enter_as(mission);
+            let key = entered.key();
+            let Some(row) = tx.query_opt(
+                "SELECT brief, coalesce(provenance, finished_provenance), state, claims, \
+                 outcome FROM ai6_briefs WHERE key = $1",
+                &[key.as_str().into()],
+            )?
+            else {
+                return Ok(false);
+            };
+            let filed = filed_row(&row)?;
+            if filed.state != "new"
+                || !super::super::store::asks_differently(&filed.brief, &entered)
+            {
+                return Ok(false);
+            }
+            tx.execute(
+                "UPDATE ai6_briefs SET brief = $2, provenance = $3, revision = $4 \
+                 WHERE key = $1 AND state = 'new'",
+                &[
+                    key.as_str().into(),
+                    brief_json(&entered, &self.current_limits().briefs)?.into(),
+                    provenance_json(&entered)?.into(),
+                    revision.into(),
+                ],
+            )?;
+            Ok(true)
+        })
+    }
+
     fn claim_new(&self, key: Option<&str>) -> io::Result<Option<Brief>> {
         self.write(|tx, revision| {
             for brief in queued(tx, &self.current_limits().briefs)? {

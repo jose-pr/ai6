@@ -44,6 +44,9 @@ pub struct BoardPending {
     pub name: Option<String>,
     /// When the Registry last said so, as Unix seconds.
     pub at: Option<f64>,
+    /// Whether it failed placement: no Agent could take its brief, so it never became a Mission.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub placement: bool,
 }
 
 /// What a check-in lists of a Mission that failed before it started.
@@ -154,6 +157,7 @@ fn read(
             station: None,
             name: Some(brief.display_name(256)),
             at: said.map(|(at, _)| *at),
+            placement: false,
         };
         let (index, mut mission) = pending_mission(&operation, &key, pending);
         mission.handle = brief.shown_handle();
@@ -180,6 +184,7 @@ fn read(
                 station: Some(station.station().to_owned()),
                 name: name_of(registry, &entry.mission_id),
                 at: Some(seen),
+                placement: false,
             };
             let (index, mission) = pending_mission(&entry.operation_id, &entry.mission_id, pending);
             found.entry(index).or_insert(mission);
@@ -210,6 +215,7 @@ fn read(
                 station: Some(station.station().to_owned()),
                 name: name_of(registry, &entry.mission_id),
                 at: Some(seen),
+                placement: false,
             };
             let (index, mission) = pending_mission(&entry.operation_id, &entry.mission_id, pending);
             // The Station that holds it knows more than the brief that is still on the queue.
@@ -226,4 +232,60 @@ fn name_of(registry: &Arc<dyn RegistryBackend>, key: &str) -> Option<String> {
         .ok()
         .flatten()
         .map(|filed| filed.brief.display_name(256))
+}
+
+/// A brief filed `failed` that never became a Mission, which has no Run to find it by: the board
+/// answers it from the brief, with the reason it was filed with. `None` when the brief is not
+/// that, or the person may not read its Operation.
+pub(crate) async fn failed_brief(
+    gateway: &Gateway,
+    person: Person,
+    operation: &str,
+    key: &str,
+) -> Result<Option<BoardMission>, ApiError> {
+    let Some(registry) = gateway.registry.clone() else {
+        return Ok(None);
+    };
+    let authorizer = gateway.authorizer()?;
+    let (operation, key) = (operation.to_owned(), key.to_owned());
+    tokio::task::spawn_blocking(move || -> std::io::Result<Option<BoardMission>> {
+        let Some(filed) = registry.filed_brief(&key)? else {
+            return Ok(None);
+        };
+        if filed.state != "failed" || filed.brief.operation.as_deref() != Some(operation.as_str()) {
+            return Ok(None);
+        }
+        let tree = OperationTree::from_check_ins(&registry.stations(Duration::MAX)?);
+        let allowed = authorizer
+            .authorize(operation_request(person, "mission.read", &operation, &tree))
+            .is_ok_and(|decision| decision.allowed);
+        if !allowed {
+            return Ok(None);
+        }
+        let outcome = filed.outcome.unwrap_or_default();
+        let pending = BoardPending {
+            state: "failed".to_owned(),
+            kind: "failed".to_owned(),
+            reason: outcome
+                .get("reason")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+            failures: 0,
+            retry_at: None,
+            agent: filed.brief.agent.clone(),
+            station: None,
+            name: Some(filed.brief.display_name(256)),
+            at: None,
+            placement: outcome
+                .get("placement")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+        };
+        let (_, mut mission) = pending_mission(&operation, &key, pending);
+        mission.handle = filed.brief.shown_handle();
+        Ok(Some(mission))
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|_| ApiError::internal())
 }
