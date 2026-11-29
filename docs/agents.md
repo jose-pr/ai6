@@ -1506,28 +1506,43 @@ Station's read, resumes them. A handler that learns its usage only during a turn
 waits for the time the limit stated. The board shows each window with the models it covers and when it was
 read (`ai6ctl pools`, column `READ_UNIX`, and the Account Pools page).
 
-### Models an account may use
+### What a Run can start with
 
-A route names a model by what its source calls it, so a person needs to know what a source offers.
-Each Station asks its handlers, through the optional call `AgentHandler::models`, which models the
-account behind an environment may use, with **no model turn**: for each pool account (its credential
-leased as a Run's is, no account claimed, the lease revoked as soon as the answer is in) and for
-each route no pool serves (its `env` and `secrets`). It looks again every `[accounts] models_every`
-seconds (3600; 0 never on its own) and reports the answers at check-in. A look runs on its own
-thread, never on the check-in beat, so slow handlers cannot make the Station look dark; it asks
-`[accounts] model_probes` handlers at once (4; `null` all at once, 0 none) and waits
-`model_probe_timeout` seconds for each (20; `null` as long as it takes). One that takes longer keeps
-what the last look found for its account or route, or is unknown and says so. `ai6ctl models` and the
-Pools page in Outer Office (`roster.read`) show them by pool and account.
+A route names a model, and may name an effort or mode, by what its source calls them, so a person
+needs to know what a source offers. Each Station asks its handlers, through
+`AgentHandler::start_options`, what a Run on the account behind an environment can start with, with
+**no model turn**: for each pool account (its credential leased as a Run's is, no account claimed,
+the lease revoked as soon as the answer is in) and for each route no pool serves (its `env` and
+`secrets`). It looks again every `[accounts] models_every` seconds (3600; 0 never on its own) and
+reports the answers at check-in. A look runs on its own thread, never on the check-in beat, so slow
+handlers cannot make the Station look dark; it asks `[accounts] model_probes` handlers at once (4;
+`null` all at once, 0 none) and waits `model_probe_timeout` seconds for each (20; `null` as long as
+it takes). One that takes longer keeps what the last look found for its account or route, or is
+unknown and says so.
 
-- **Claude Code** answers an `initialize` control request with the models its login can pick. The
-  list follows the kind of login in the environment (an API key, a subscription, a gateway), not a
-  check of the account's standing, and a gateway's own model names are not in it.
-- **Codex** answers `model/list` from the app server: its shipped catalog with no login, and what the
-  account is offered with one (not measured here).
-- **A handler that cannot list**, the `acp` handler for now, says **unknown** and why. Nothing is
-  guessed, and an unknown is never shown as an empty list.
-- A discovered model is an offer: it makes no route, and no Agent uses it until a person or an
+Every part of the answer — `models`, `efforts`, `modes`, `config` (other options with their values)
+and `sessions` (the harness's own sessions a Run may resume, with `incomplete` when the list stops
+short) — is one of three outcomes: **known** with its values, **unknown** with the reason it could
+not say, or **not supported** declared by the handler when its harness has no such question. A
+missing report is never read as not supported. `ai6ctl models`, the Pools page (`roster.read`) and
+the Agent form in Outer Office show each part's outcome; typing a model or effort by hand in the
+Agent form stays possible beside an unknown list.
+
+- **Claude Code** answers an `initialize` control request with the models its login can pick and
+  the efforts each model takes (the five `--effort` values where a model supports effort), its five
+  modes, and `not_supported` for other options and sessions. The model list follows the kind of
+  login in the environment (an API key, a subscription, a gateway), not a check of the account's
+  standing, and a gateway's own model names are not in it.
+- **Codex** answers `model/list` (models and their `reasoningEffort` values) and `thread/list`
+  (sessions, or `unknown` naming its Codex version when the installed CLI does not answer it) from
+  the app server, its five modes, and `not_supported` for other options. With no login, `model/list`
+  answers from its shipped catalog.
+- **ACP** (`acp`) asks the agent before any session and passes each of the agent's three outcomes
+  through, bounded by its `describe_*` settings; an agent that does not advertise a question
+  remains `not_supported`.
+- **Antigravity CLI** answers **unknown** in every part with why until its `agy acp` describe is
+  measured.
+- A discovered option is an offer: it makes no route, and no Agent uses it until a person or an
   approved proposal writes the route. No credential is ever part of an answer.
 
 ## Overlays

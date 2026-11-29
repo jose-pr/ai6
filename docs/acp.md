@@ -75,7 +75,7 @@ key; every number is a setting. They can also be set for every Agent in `[provid
 | `limit_phrases` | Grok's words and those other agents commonly use | What marks a failed turn as a limit; see [Grok](#grok). |
 | `text_flush_bytes` | `65536` | UTF-8 bytes of agent text gathered before they are delivered mid-message. |
 | `max_tool_kinds` | `4096` | Tool calls whose kind is kept, by which a later request that does not say its kind is judged. Past it the oldest is forgotten, said once as a `notice`, and such a request is of unknown kind. |
-| `describe_options`, `describe_values`, `describe_modes` | `64`, `1024`, `64` | What the model listing keeps of the agent's answer before any Run: options, values per option, modes. |
+| `describe_options`, `describe_values`, `describe_modes` | `64`, `1024`, `64` | What the listing of what a Run can start with keeps of the agent's answer before any Run: options, values per option, modes. |
 | `describe_runs`, `describe_pages` | `500`, `10` | Runs kept of the agent's run list, and pages of it asked for. |
 | `describe_text_bytes` | `4096` | UTF-8 bytes past which an identifier in that answer is dropped and other text cut. |
 
@@ -85,8 +85,10 @@ The handler lists an account's models without a Run: it starts the agent with th
 environment, asks what a Run can start with (the `_coqui_acp/session_options` request, sent only
 to an agent that advertises `dev.boriken.coqui.acp/session_options`, such as an agent served by
 `coqui-acp-provider`'s facade), and ends it. The values of its option of category `model` are the
-listing. An agent that does not advertise it, or offers no model option, is listed as unknown,
-with the reason.
+models, those of `thought_level` the efforts, and its other options, modes and `session/list` sessions
+are listed beside them. Each part is told apart: known, unknown with the agent's reason, or not
+supported (the agent does not advertise the question). An agent that lists options but has no model
+option has its models unknown, with the reason.
 
 ### Environment and accounts
 
