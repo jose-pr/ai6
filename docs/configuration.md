@@ -1568,6 +1568,7 @@ a Run. `unpinned = true` is a weakening, named each time such an overlay is issu
 | `timeout` | 120 | **A command may take.** Seconds a command of the Theater tool `exec` may take. |
 | `max_timeout` | 3,600 | **Longest a command may ask for.** The longest a command may ask for, in seconds. |
 | `git_timeout` | 30 | **A git command may take.** Seconds each git command the tools run for green ink may take. |
+| `take_over_wait` | 30 | **A take-over hook may take to start.** Seconds a Run whose harness's own tools are taken over waits, before its first message, for the harness's hook to report that it is in force; past it the Run does not start. None waits as long as it takes. A Run never goes on without the take-over. |
 <!-- schema:record.station.theater_tools:end -->
 
 `[head_of_station]`

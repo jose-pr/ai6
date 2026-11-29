@@ -11454,6 +11454,28 @@
               "title": "A git command may take",
               "description": "Seconds each git command the tools run for green ink may take.",
               "default": 30.0
+            },
+            "take_over_wait": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "format": "seconds"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "seconds",
+              "title": "A take-over hook may take to start",
+              "description": "Seconds a Run whose harness's own tools are taken over waits, before its first message, for the harness's hook to report that it is in force; past it the Run does not start. None waits as long as it takes. A Run never goes on without the take-over.",
+              "default": 30.0
             }
           },
           "additionalProperties": false,
@@ -11464,7 +11486,8 @@
             "read_bytes": 262144,
             "timeout": 120.0,
             "max_timeout": 3600.0,
-            "git_timeout": 30.0
+            "git_timeout": 30.0,
+            "take_over_wait": 30.0
           }
         },
         "head_of_station": {

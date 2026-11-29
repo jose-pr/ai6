@@ -9475,6 +9475,7 @@ impl ai6::directorates::section_00::acp::AcpFacade
 pub fn ai6::directorates::section_00::acp::AcpFacade::new(alloc::sync::Arc<dyn ai6::directorates::section_00::agent::AgentHandler>, ai6::directorates::section_00::acp::TerminalFactory) -> Self
 pub fn ai6::directorates::section_00::acp::AcpFacade::serve(&self, impl agent_client_protocol::component::ConnectTo<agent_client_protocol::role::acp::Agent> + 'static) -> std::thread::join_handle::JoinHandle<()>
 pub fn ai6::directorates::section_00::acp::AcpFacade::with_auth(self, ai6::directorates::section_00::acp::FacadeAuth) -> Self
+pub fn ai6::directorates::section_00::acp::AcpFacade::with_gate(self, alloc::sync::Arc<dyn ai6::directorates::section_00::acp::ToolGate>) -> Self
 pub struct ai6::directorates::section_00::acp::AcpOptions
 pub ai6::directorates::section_00::acp::AcpOptions::abort_wait_ms: u64
 pub ai6::directorates::section_00::acp::AcpOptions::authenticate: core::option::Option<coqui_acp::client::Authenticate>
@@ -9611,6 +9612,9 @@ pub const ai6::directorates::section_00::acp::UNBOUNDED_LINE_BYTES: u64
 pub const ai6::directorates::section_00::acp::UNBOUNDED_MS: u64
 pub trait ai6::directorates::section_00::acp::ExtensionHandler: core::marker::Send + core::marker::Sync
 pub fn ai6::directorates::section_00::acp::ExtensionHandler::handle(&self, &str, &serde_json::value::Value, ai6::directorates::section_00::acp::Notifier)
+pub trait ai6::directorates::section_00::acp::ToolGate: core::marker::Send + core::marker::Sync
+pub fn ai6::directorates::section_00::acp::ToolGate::in_force(&self) -> bool
+pub fn ai6::directorates::section_00::acp::ToolGate::wait(&self) -> core::option::Option<core::time::Duration>
 pub fn ai6::directorates::section_00::acp::duplex() -> (agent_client_protocol::jsonrpc::Channel, agent_client_protocol::jsonrpc::Channel)
 pub type ai6::directorates::section_00::acp::Credential = (dyn core::ops::function::Fn(&serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> bool + core::marker::Send + core::marker::Sync)
 pub type ai6::directorates::section_00::acp::DisconnectDetail = alloc::boxed::Box<(dyn core::ops::function::FnOnce() -> core::option::Option<alloc::string::String> + core::marker::Send)>
@@ -10496,6 +10500,7 @@ pub ai6::station::limits::TheaterToolLimits::git_timeout: ai6::bounds::Seconds
 pub ai6::station::limits::TheaterToolLimits::max_timeout: ai6::bounds::TimeLimit
 pub ai6::station::limits::TheaterToolLimits::output_bytes: ai6::bounds::Limit
 pub ai6::station::limits::TheaterToolLimits::read_bytes: ai6::bounds::Limit
+pub ai6::station::limits::TheaterToolLimits::take_over_wait: ai6::bounds::TimeLimit
 pub ai6::station::limits::TheaterToolLimits::timeout: ai6::bounds::Seconds
 impl core::default::Default for ai6::station::limits::TheaterToolLimits
 pub fn ai6::station::limits::TheaterToolLimits::default() -> Self
