@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use super::*;
 use crate::directorates::q::pools::AccountKind;
-use crate::directorates::q::sealing::SealingKey;
+use crate::directorates::q::sealing::{
+    Certificate, SealingKey, SigningKey, StationCertificate, Trust, publish_station_certificate,
+};
 use crate::directorates::registry::accounts::LoginState;
 use crate::directorates::registry::sealed::{SealedStore as _, StationSealingKey};
 use crate::directorates::registry::suite::{Store, TestRegistry, backend_tests};
@@ -36,7 +38,7 @@ fn station(registry: &Arc<dyn TestRegistry>, name: &str) -> Vault {
         .publish_sealing_key(&StationSealingKey::new(name, key.public_key().to_text()))
         .unwrap();
     let backend: Arc<dyn RegistryBackend> = registry.clone();
-    Vault::new(backend, name, key)
+    Vault::new(backend, name, key).with_trust(Trust::unsigned())
 }
 
 /// A host the CLI is signed in on.
@@ -479,7 +481,7 @@ fn a_refused_audit_refuses_the_act() {
     registry
         .publish_sealing_key(&StationSealingKey::new("a", key.public_key().to_text()))
         .unwrap();
-    let vault = Vault::new(registry.clone(), "a", key);
+    let vault = Vault::new(registry.clone(), "a", key).with_trust(Trust::unsigned());
     let dir = host(root.path());
     add(&vault, &dir, &["a"], false).unwrap();
     // The audit log cannot be written to: a file stands where its directory belongs.
@@ -519,4 +521,135 @@ fn a_refused_audit_refuses_the_act() {
     let after = registry.sealed_value(&name).unwrap().unwrap();
     assert_eq!(after.revision, before, "nothing was changed");
     assert!(state(registry.as_ref()).is_some());
+}
+
+#[test]
+fn add_login_add_station_and_requests_seal_only_to_certified_stations_unless_weakened() {
+    let root_dir = tempfile::tempdir().unwrap();
+    let registry: Arc<dyn RegistryBackend> = Arc::new(
+        crate::directorates::registry::store::FileRegistry::open(root_dir.path().join("registry")),
+    );
+    let authority = SigningKey::generate();
+    let trust = Trust::strict(vec![authority.public_key()]);
+    let make = |name: &str, certified: bool| -> Vault {
+        let key = Arc::new(SealingKey::generate());
+        let answers = SigningKey::generate();
+        registry
+            .publish_sealing_key(&StationSealingKey::new(name, key.public_key().to_text()))
+            .unwrap();
+        if certified {
+            let held = StationCertificate {
+                certificate: Certificate::issue_station(
+                    &authority,
+                    name,
+                    &key.public_key().to_text(),
+                    &answers.public_key(),
+                    false,
+                    1,
+                    (NOW - 100.0, NOW + 86_400.0),
+                ),
+                issuer: None,
+            };
+            publish_station_certificate(registry.as_ref(), &held, name, NOW).unwrap();
+        }
+        Vault::new(registry.clone(), name, key)
+            .with_trust(trust.clone())
+            .with_clock(|| NOW)
+    };
+    let a = make("a", true);
+    let b = make("b", true);
+    let x = make("x", true);
+    let uncertified = make("u", false);
+    let dir = host(root_dir.path());
+    let scratch = root_dir.path().join("scratch");
+    let fake = Fake::new(RenewEnd::Success);
+
+    // An uncertified Station is refused on add_login even though its sealing key is published.
+    let refused = add(&a, &dir, &["a", "u"], false).unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            AdminError::Login(LoginError::Vault(VaultError::Uncertified(..)))
+        ),
+        "{refused}"
+    );
+    assert!(
+        registry
+            .sealed_value(&sealed_name(&reference()))
+            .unwrap()
+            .is_none()
+    );
+
+    // An impersonated published key under b's name is ignored; b's certified key is sealed to.
+    registry
+        .publish_sealing_key(&StationSealingKey::new(
+            "b",
+            x.open(&sealed_name(&reference()))
+                .err()
+                .map(|_| registry.sealing_key("x").unwrap().unwrap().public_key)
+                .unwrap(),
+        ))
+        .unwrap();
+    add(&a, &dir, &["a"], false).unwrap();
+    assert!(matches!(
+        add_station(&a, "person", &reference(), &Recipient::named("u"), NOW),
+        Err(AdminError::Login(LoginError::Vault(
+            VaultError::Uncertified(..)
+        )))
+    ));
+    add_station(&a, "person", &reference(), &Recipient::named("b"), NOW).unwrap();
+    assert!(b.open(&sealed_name(&reference())).is_ok());
+    assert!(matches!(
+        x.open(&sealed_name(&reference())),
+        Err(VaultError::NotNamed)
+    ));
+
+    // Queued requests follow the same rule: uncertified fails with reason, certified succeeds.
+    assert!(
+        standing::request(
+            registry.as_ref(),
+            &reference(),
+            LoginRequestAction::AddStation {
+                station: "u".to_owned(),
+            },
+            "person",
+            NOW,
+        )
+        .unwrap()
+    );
+    let notices = apply_requests(
+        &a,
+        &[(reference(), &declared(true))],
+        commands(&fake, &scratch),
+        NOW,
+    )
+    .unwrap();
+    assert_eq!(notices.len(), 1);
+    assert!(
+        notices[0].text.contains("not certified"),
+        "{}",
+        notices[0].text
+    );
+    assert!(uncertified.open(&sealed_name(&reference())).is_err());
+
+    // Under the uncertified_stations weakening, the uncertified Station is sealed to and reads it back.
+    let weak_a = Vault::new(registry.clone(), "w", Arc::new(SealingKey::generate()))
+        .with_trust(Trust::strict(vec![authority.public_key()]).with_uncertified_stations())
+        .with_clock(|| NOW);
+    let weak_ref = AccountRef::new("fake", "weak");
+    let weak_named = [Recipient::named("u")];
+    add_login(
+        &weak_a,
+        "person",
+        &weak_ref,
+        &declared(true),
+        Source {
+            from: &dir,
+            stations: &weak_named,
+            replace: false,
+        },
+        NOW,
+    )
+    .unwrap();
+    assert!(uncertified.open(&sealed_name(&weak_ref)).is_ok());
 }

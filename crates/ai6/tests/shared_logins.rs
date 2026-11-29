@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ai6::directorates::m::config::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
 use ai6::directorates::q::logins::add_login;
-use ai6::directorates::q::sealing::{Recipient, SealingKey, Vault};
+use ai6::directorates::q::sealing::{Recipient, SealingKey, Trust, Vault};
 use ai6::directorates::registry::sql::SqlRegistry;
 use ai6::{AccountRef, LoginState, RegistryBackend};
 use serde_json::json;
@@ -257,7 +257,8 @@ fn a_login_renews_on_one_station_then_on_the_other(location: &str) {
         registry.clone(),
         "a-person-on-a-host",
         Arc::new(SealingKey::generate()),
-    );
+    )
+    .with_trust(Trust::unsigned());
     set_provider(&provider_file, PLANTED, 0);
     seed(&seeder, root.path(), PLANTED);
     let first = until(root.path(), "the round to renew the login", || {

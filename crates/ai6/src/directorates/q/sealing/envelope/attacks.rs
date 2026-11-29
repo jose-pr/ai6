@@ -250,19 +250,33 @@ fn a_login_is_sealed_only_to_a_certified_key() {
 
     // x publishes its key under b's name: the login still goes to the key b's certificate names.
     impersonate(&registry, "b", &x);
-    a.seal_to(name, PLANTED, &named(&["a", "b"]), SealedExpect::Absent, NOW)
-        .unwrap();
+    a.seal_to(
+        name,
+        PLANTED,
+        &named(&["a", "b"]),
+        SealedExpect::Absent,
+        NOW,
+    )
+    .unwrap();
     assert_eq!(b.open(name).unwrap().value.as_str(), PLANTED);
     assert_eq!(a.open(name).unwrap().value.as_str(), PLANTED);
     assert!(matches!(x.open(name), Err(VaultError::NotNamed)));
 
     // A Station with no certificate is refused, whether the login is sealed to it or added to it.
     let refused = a
-        .seal_to("login/pool/new", PLANTED, &named(&["a", "u"]), SealedExpect::Absent, NOW)
+        .seal_to(
+            "login/pool/new",
+            PLANTED,
+            &named(&["a", "u"]),
+            SealedExpect::Absent,
+            NOW,
+        )
         .unwrap_err();
     assert!(matches!(refused, VaultError::Uncertified(..)), "{refused}");
     assert!(registry.sealed_value("login/pool/new").unwrap().is_none());
-    let refused = a.add_station(name, &Recipient::named("u"), NOW).unwrap_err();
+    let refused = a
+        .add_station(name, &Recipient::named("u"), NOW)
+        .unwrap_err();
     assert!(matches!(refused, VaultError::Uncertified(..)), "{refused}");
     assert!(u.open(name).is_err());
 
@@ -276,10 +290,36 @@ fn a_login_is_sealed_only_to_a_certified_key() {
     assert_eq!(c.open(name).unwrap().value.as_str(), PLANTED);
 
     // The weakening takes the published key, and says so.
-    let (weak, _) = bare(&registry, "w", authority.trust().with_uncertified_stations());
-    weak.seal_to("login/pool/weak", PLANTED, &named(&["u"]), SealedExpect::Absent, NOW)
-        .unwrap();
+    let (weak, _) = bare(
+        &registry,
+        "w",
+        authority.trust().with_uncertified_stations(),
+    );
+    weak.seal_to(
+        "login/pool/weak",
+        PLANTED,
+        &named(&["u"]),
+        SealedExpect::Absent,
+        NOW,
+    )
+    .unwrap();
     assert_eq!(u.open("login/pool/weak").unwrap().value.as_str(), PLANTED);
+
+    // An existing sealed login stays readable and replaceable without re-sealing, even under strict
+    // trust when a holder's published key has since changed or has no certificate.
+    let opened = u.open("login/pool/weak").unwrap();
+    u.replace("login/pool/weak", "renewed-token", opened.revision, NOW)
+        .unwrap();
+    assert_eq!(
+        u.open("login/pool/weak").unwrap().value.as_str(),
+        "renewed-token"
+    );
+    let opened_b = b.open(name).unwrap();
+    b.replace(name, "renewed-b", opened_b.revision, NOW)
+        .unwrap();
+    assert_eq!(b.open(name).unwrap().value.as_str(), "renewed-b");
+    assert_eq!(a.open(name).unwrap().value.as_str(), "renewed-b");
+    assert!(matches!(x.open(name), Err(VaultError::NotNamed)));
 }
 
 /// A holder added to a record M did not sign is not listed: what the gateway plans from and Outer

@@ -843,7 +843,8 @@ mod tests {
             Arc::new(ai6::FileRegistry::open(served.registry.root())),
             "worker",
             key,
-        );
+        )
+        .with_trust(ai6::directorates::q::sealing::Trust::unsigned());
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join(".fake")).unwrap();
         std::fs::write(

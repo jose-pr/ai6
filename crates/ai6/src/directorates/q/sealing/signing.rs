@@ -481,7 +481,7 @@ impl Trust {
             weakenings.push(
                 "a Station's published sealing key is taken with no certificate: a Station that \
                  can write the Registry can publish its own key under another's name and be \
-                 wrapped a scope key or sealed a secret request"
+                 wrapped a scope key, sealed a harness login or sealed a secret request"
                     .to_owned(),
             );
         }

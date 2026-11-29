@@ -164,8 +164,8 @@ impl Vault {
             && let Err(why) = self.own_certificate(now)
         {
             weakenings.push(format!(
-                "this Station is not certified ({why}): no Station wraps a scope key for it and \
-                 no gateway seals a secret request to it"
+                "this Station is not certified ({why}): no Station wraps a scope key or seals a \
+                 harness login for it and no gateway seals a secret request to it"
             ));
         }
         weakenings

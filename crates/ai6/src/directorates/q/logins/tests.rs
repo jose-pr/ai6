@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::*;
-use crate::directorates::q::sealing::{SealingKey, Vault};
+use crate::directorates::q::sealing::{SealingKey, Trust, Vault};
 use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::sealed::StationSealingKey;
 use crate::directorates::registry::suite::{Store, TestRegistry, backend_tests};
@@ -151,7 +151,7 @@ fn station(registry: &Arc<dyn TestRegistry>, name: &str) -> Vault {
         .publish_sealing_key(&StationSealingKey::new(name, key.public_key().to_text()))
         .unwrap();
     let backend: Arc<dyn RegistryBackend> = registry.clone();
-    Vault::new(backend, name, key)
+    Vault::new(backend, name, key).with_trust(Trust::unsigned())
 }
 
 /// A host that has logged in: a directory holding the login.
@@ -1318,7 +1318,7 @@ fn a_file_registry_holds_nothing_of_a_planted_login_in_any_file() {
     registry
         .publish_sealing_key(&StationSealingKey::new("a", key.public_key().to_text()))
         .unwrap();
-    let a = Vault::new(registry.clone(), "a", key);
+    let a = Vault::new(registry.clone(), "a", key).with_trust(Trust::unsigned());
     let root = tempfile::tempdir().unwrap();
     add(&a, root.path(), NOW + 100.0, &["a"]);
     let mut stored = String::new();

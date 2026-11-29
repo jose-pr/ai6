@@ -127,8 +127,8 @@ pub struct Commands<'a> {
 /// # Errors
 ///
 /// [`AdminError::Exists`] without `replace` when the account already holds a login,
-/// [`AdminError::NoFiles`], a missing file ([`LoginError::Missing`]), the audit, or a Station that
-/// published no usable key.
+/// [`AdminError::NoFiles`], a missing file ([`LoginError::Missing`]), the audit, or an
+/// uncertified Station or one with no usable key.
 pub fn add_login(
     vault: &Vault,
     actor: &str,
@@ -211,7 +211,8 @@ fn note_stations(
 ///
 /// # Errors
 ///
-/// [`AdminError::NotHolder`] when this Station cannot open it, the audit, or the Station's key.
+/// [`AdminError::NotHolder`] when this Station cannot open it, the audit, or an uncertified
+/// Station or one with no usable key.
 pub fn add_station(
     vault: &Vault,
     actor: &str,

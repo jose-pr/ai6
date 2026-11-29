@@ -516,7 +516,8 @@ impl Vault {
         for recipient in stations {
             recipients.insert(
                 recipient.station.clone(),
-                self.certified_key(recipient, false, self.trust_time())?.to_text(),
+                self.certified_key(recipient, false, self.trust_time())?
+                    .to_text(),
             );
         }
         self.write(name, value, &recipients, expect, now)
@@ -566,7 +567,8 @@ impl Vault {
         let mut recipients = current.recipients.clone();
         recipients.insert(
             station.station.clone(),
-            self.certified_key(station, false, self.trust_time())?.to_text(),
+            self.certified_key(station, false, self.trust_time())?
+                .to_text(),
         );
         self.write(
             name,
@@ -599,7 +601,6 @@ impl Vault {
             now,
         )
     }
-
 
     fn write(
         &self,

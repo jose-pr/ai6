@@ -3097,7 +3097,7 @@ secret = "codex-b"
         stations: &[&str],
     ) -> (DaemonState, Arc<crate::directorates::q::sealing::Vault>) {
         use crate::directorates::q::logins::add_login;
-        use crate::directorates::q::sealing::{Recipient, SealingKey, Vault};
+        use crate::directorates::q::sealing::{Recipient, SealingKey, Trust, Vault};
         use crate::directorates::registry::sealed::StationSealingKey;
 
         let (mut state, _, _) = pooled_state(root, "", "", LOGIN_POOLS);
@@ -3107,7 +3107,7 @@ secret = "codex-b"
                 .intake
                 .publish_sealing_key(&StationSealingKey::new(name, key.public_key().to_text()))
                 .unwrap();
-            Arc::new(Vault::new(state.intake.clone(), name, key))
+            Arc::new(Vault::new(state.intake.clone(), name, key).with_trust(Trust::unsigned()))
         };
         let (own, other) = (vault(state.station_id.as_str()), vault("other"));
         let dir = root.join("logged-in");

@@ -222,8 +222,8 @@ enum SecretTrustCommand {
         /// the Station reports at each start).
         #[arg(long, conflicts_with = "roots")]
         unsigned: bool,
-        /// Wrap scope keys and seal requests to a Station's published sealing key when no
-        /// certificate vouches for it (a weakening the Station reports).
+        /// Wrap scope keys, seal harness logins and seal requests to a Station's published
+        /// sealing key when no certificate vouches for it (a weakening the Station reports).
         #[arg(long)]
         uncertified_stations: bool,
         /// How far apart two clocks may be, in seconds, when a request's or a certificate's times
@@ -565,7 +565,8 @@ enum PoolsCommand {
         pool: String,
         /// The account's name in the pool.
         account: String,
-        /// The Station to seal the login to; it must have published its sealing key.
+        /// The Station to seal the login to; it must hold a Station certificate (or
+        /// `uncertified_stations` in `sealing.trust`).
         station: String,
     },
     /// Stop sealing the login to a Station, dropping its copy. Run on a host whose Station holds

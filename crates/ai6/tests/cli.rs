@@ -1551,6 +1551,77 @@ fn a_login_is_added_from_a_host_shared_with_a_station_and_forgotten_and_never_pr
         "[station]\nstate_dir = \"state-b\"\nid = \"host-b\"\n[registry]\nlocation = \"registry\"\n",
     )
     .unwrap();
+    let host_c = dir.path().join("ai6.c.cfg");
+    std::fs::write(
+        &host_c,
+        "[station]\nstate_dir = \"state-c\"\nid = \"host-c\"\n[registry]\nlocation = \"registry\"\n",
+    )
+    .unwrap();
+    let secret_trust = |args: &[&str]| {
+        let output = ai6()
+            .arg("secret-trust")
+            .args(args)
+            .output()
+            .expect("the AI6 command should start");
+        assert!(
+            output.status.success(),
+            "secret-trust {:?} failed: {}{}",
+            args,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let root_key = dir.path().join("root.key");
+    let root_pub = secret_trust(&["keygen", "--out", root_key.to_str().unwrap()])
+        .trim()
+        .to_owned();
+    let pin = |state: &str, extra: &[&str]| {
+        let trust_path = dir.path().join(state).join("sealing.trust");
+        let mut args = vec![
+            "pin",
+            "--out",
+            trust_path.to_str().unwrap(),
+            "--root",
+            &root_pub,
+        ];
+        args.extend_from_slice(extra);
+        secret_trust(&args);
+    };
+    let certify = |config: &std::path::Path, station: &str| {
+        let keys = secret_trust(&["station-keys", "--config", config.to_str().unwrap()]);
+        let sealing = keys
+            .lines()
+            .find_map(|line| line.strip_prefix("sealing-key\t"))
+            .expect("sealing-key")
+            .to_owned();
+        let signing = keys
+            .lines()
+            .find_map(|line| line.strip_prefix("signing-key\t"))
+            .expect("signing-key")
+            .to_owned();
+        secret_trust(&[
+            "certify-station",
+            "--issuer",
+            root_key.to_str().unwrap(),
+            "--station",
+            station,
+            "--sealing-key",
+            &sealing,
+            "--signing-key",
+            &signing,
+            "--serial",
+            "1",
+            "--days",
+            "30",
+            "--publish",
+            "--config",
+            config.to_str().unwrap(),
+        ]);
+    };
+    pin("state", &[]);
+    pin("state-b", &[]);
+    pin("state-c", &[]);
     let signed_in = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(signed_in.path().join(".fake")).unwrap();
     std::fs::write(
@@ -1590,6 +1661,11 @@ fn a_login_is_added_from_a_host_shared_with_a_station_and_forgotten_and_never_pr
         args.extend_from_slice(extra);
         run(&host_a, &args)
     };
+
+    // An uncertified Station is refused even on its own add-login; certifying it allows it.
+    let (ok, text) = add("plain", &[]);
+    assert!(!ok && text.contains("not certified"), "{text}");
+    certify(&host_a, "host-a");
 
     // The wrong handler is refused; a file that is not there is refused.
     let (ok, text) = run(
@@ -1643,14 +1719,20 @@ fn a_login_is_added_from_a_host_shared_with_a_station_and_forgotten_and_never_pr
     let (_, listed) = run(&host_a, &["list"]);
     assert!(listed.contains("free/plain\tsealed to host-a"), "{listed}");
 
-    // Another Station is added by one that holds the login, once it has published its key.
+    // Another Station is refused until it holds a Station certificate, even after publishing its key.
     let (ok, text) = run(&host_a, &["add-station", "free", "good", "host-b"]);
     assert!(
-        !ok && text.contains("host-b"),
-        "no key published yet: {text}"
+        !ok && text.contains("host-b") && text.contains("not certified"),
+        "uncertified host-b refused: {text}"
     );
     let (ok, _) = run(&host_b, &["remove-station", "free", "good", "host-a"]);
     assert!(!ok, "host-b holds nothing, but its key is now published");
+    let (ok, text) = run(&host_a, &["add-station", "free", "good", "host-b"]);
+    assert!(
+        !ok && text.contains("certify-station"),
+        "published key alone is refused: {text}"
+    );
+    certify(&host_b, "host-b");
     let (ok, text) = run(&host_a, &["add-station", "free", "good", "host-b"]);
     assert!(ok, "{text}");
     let (_, listed) = run(&host_a, &["list"]);
@@ -1658,6 +1740,24 @@ fn a_login_is_added_from_a_host_shared_with_a_station_and_forgotten_and_never_pr
         listed.contains("free/good\tsealed to host-a, host-b"),
         "{listed}"
     );
+    // Certified host-b can open and act on the sealed login; host-c needs --uncertified-stations.
+    let (ok, text) = run(&host_b, &["remove-station", "free", "good", "host-b"]);
+    assert!(ok, "host-b should open the login sealed to it: {text}");
+    let (ok, text) = run(&host_a, &["add-station", "free", "good", "host-b"]);
+    assert!(ok, "{text}");
+    let (ok, _) = run(&host_c, &["remove-station", "free", "good", "host-a"]);
+    assert!(!ok, "host-c publishes its key");
+    let (ok, text) = run(&host_a, &["add-station", "free", "good", "host-c"]);
+    assert!(!ok && text.contains("not certified"), "{text}");
+    pin("state", &["--uncertified-stations"]);
+    let (ok, text) = run(&host_a, &["add-station", "free", "good", "host-c"]);
+    assert!(ok, "weakening accepts uncertified host-c: {text}");
+    let (ok, text) = run(&host_c, &["remove-station", "free", "good", "host-c"]);
+    assert!(
+        ok,
+        "host-c reads back what was sealed under the weakening: {text}"
+    );
+    pin("state", &[]);
     let (ok, text) = run(&host_a, &["remove-station", "free", "good", "host-b"]);
     assert!(ok, "{text}");
     let (ok, text) = run(&host_a, &["remove-station", "free", "good", "host-a"]);
