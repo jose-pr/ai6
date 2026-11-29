@@ -1597,6 +1597,12 @@ pub struct LedgerSettings {
     #[schema(title = "Redact issued secrets in ledgers")]
     #[map(default = LedgerSettings::default().redact_issued_secrets)]
     pub redact_issued_secrets: bool,
+    /// Bytes of a Mission's ledger a new Run is given, its newest whole turns after the latest
+    /// compaction summary; the rest is left out, said so in the loss report, and the Run is asked
+    /// to compact first. `none` gives it the whole current context.
+    #[schema(title = "Ledger given to a new Run", format = "bytes")]
+    #[map(default = LedgerSettings::default().seed_bytes)]
+    pub seed_bytes: Limit,
 }
 
 impl Default for LedgerSettings {
@@ -1606,6 +1612,7 @@ impl Default for LedgerSettings {
             batch_lines: 32,
             batch_wait: Seconds(std::time::Duration::from_secs(2)),
             redact_issued_secrets: true,
+            seed_bytes: Limit::at(384 * KIB),
         }
     }
 }

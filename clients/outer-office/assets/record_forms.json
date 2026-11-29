@@ -12235,6 +12235,27 @@
               "title": "Redact issued secrets in ledgers",
               "description": "Whether the values of the secrets the Station issued to a Run (its environment, at least `[secrets] min_matched_bytes` long) are replaced in the ledger, which records how many it replaced. Off keeps them as the Run saw them, a weakening: anyone who can read the ledger can read them.",
               "default": true
+            },
+            "seed_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Ledger given to a new Run",
+              "description": "Bytes of a Mission's ledger a new Run is given, its newest whole turns after the latest compaction summary; the rest is left out, said so in the loss report, and the Run is asked to compact first. `none` gives it the whole current context.",
+              "default": 393216
             }
           },
           "additionalProperties": false,
@@ -12244,7 +12265,8 @@
             "keep": true,
             "batch_lines": 32,
             "batch_wait": 2.0,
-            "redact_issued_secrets": true
+            "redact_issued_secrets": true,
+            "seed_bytes": 393216
           }
         },
         "ops": {

@@ -8,6 +8,7 @@ pub mod content;
 pub mod denied;
 pub mod gate;
 pub mod hub;
+pub mod ledger_seed;
 pub mod listing;
 pub mod programs;
 pub mod records;

@@ -4156,6 +4156,11 @@ a history the format reads; past `ledgers` the one written to longest ago goes. 
 (header, counters) and `ledgers/<key>.jsonl`; SQL: `ai6_run_ledgers` and `ai6_run_ledger_lines` (no schema step: new
 tables, made by `CREATE TABLE IF NOT EXISTS`).
 
+`directorates::section_00::ledger_seed`: `seed(&RunLedger, &SeedRequest) -> Result<Seeded, String>` gives what a handler
+starts from (`Seeding::Transcript` for `claude` and `codex`, `Context` for `acp` and the rest, `Refused` for
+`antigravity`), the losses as sentences and `dropped_turns` (when above zero, `compact_first()`);
+`write_transcript(&RunLedger, &SeedRequest, directory)` writes the Claude Code or Codex transcript for a Run on this host.
+
 The Station files a Mission Run's context when its event pump ends, and Moneypenny's after
 each turn and when her harness closes: the file the handler's `run_record` names, else the
 events it saw (`EVENTS_FORMAT`, one `{at, kind, text, tools, usage?, data?}` per line). A harness a
