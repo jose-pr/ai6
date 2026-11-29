@@ -71,7 +71,7 @@ fn navigate_schema(limits: &views::ViewLimits) -> Value {
 
 /// The tools as `tools/list` lists them, by name: the read tools, `show`, `navigate` and the
 /// `propose_*` tools, which only record a proposal.
-fn listed(limits: &views::ViewLimits) -> Value {
+pub(crate) fn listed(limits: &views::ViewLimits) -> Value {
     let mut tools: Vec<Value> = tools::read_tools()
         .iter()
         .map(|tool| {

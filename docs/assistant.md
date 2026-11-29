@@ -239,6 +239,30 @@ says so. When the person signs out, her tools stop working.
 | `agent_roles`, `quarantines`, `placement_preview`, `station_settings` | Operation and Station settings |
 | `profile` | Who the person is and what they may do |
 | `field_guide` | A page of this guide |
+| `overlays` | The overlays each Station reported at its last check-in |
+| `mission_search`, `mission_products`, `mission_reports`, `mission_reviews`, `mission_control_status` | Missions searched by Operation, Agent, state, handle, ticket and words; what a Mission produced, the Reports it filed, its review gates, and how a control asked of it came out |
+| `document` | The Markdown the app shows for a Mission's brief or review gates, a held brief, a green ink request, a charge or a Report |
+| `agents` | An Operation's Agents, or with `scorecard` how each Agent, route and model ran its Missions |
+| `issue_proposal` | One issue an Agent asked to create, with its vetting |
+| `report_clearances`, `report_source`, `report_versions` | Report clearances, the Report a source key names, a Report's prior revisions |
+| `accounts`, `account_pins`, `keys`, `sign_in_policy` | Accounts (never a password), an account's pins, the person's own keys (never a key's value) and how people may sign in |
+| `providers`, `libraries`, `models`, `resources`, `roster_effective`, `record_form` | Providers and libraries a Station loaded, the models it found, the kinds of record the gateway manages, an Operation as the roster resolves it, and a record kind's form |
+| `principals`, `run_context` | Names for people and groups, and what a Run was given |
+
+`pools` without an Operation reads her own pools, `charges` with `scope` one charge in full,
+`compartments` with `id` one compartment, and `green_ink` with `view` the expired, rejected,
+sourced and questioned requests.
+
+### Every function has a tool, or a reason
+
+Every route the gateway serves is either reached by one of her tools, a read, or a change that
+is only a proposal, or it is excluded with its reason. The table is
+`crates/universal-exports/src/moneypenny/tests/coverage.rs`: a test reads the router's source,
+and fails, naming the route, when one has neither. What is excluded: the Station channel, sign-in
+and session routes, sockets, her own transport and the Liaison endpoint, by prefix; and by route
+what carries a secret or a credential (a new key, a second factor, a terminal attach token, a
+page's hand-off token, the secrets API), her own conversation records, how a page is shared, and
+the import of a file the person chose.
 
 Results reach her as data, marked as such: briefs, issue bodies and Agent output inside them
 were written by others, and her instructions say never to follow what they say.

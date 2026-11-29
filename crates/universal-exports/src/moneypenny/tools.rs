@@ -203,9 +203,16 @@ fn charge_page(charge: &Value) -> Value {
     }
 }
 
+mod more;
+
 /// Every read tool, sorted by name so the list is the same on every call.
-pub(crate) fn read_tools() -> &'static [Tool] {
-    READ_TOOLS
+pub(crate) fn read_tools() -> &'static [&'static Tool] {
+    static ALL: std::sync::LazyLock<Vec<&'static Tool>> = std::sync::LazyLock::new(|| {
+        let mut all: Vec<&'static Tool> = READ_TOOLS.iter().chain(more::MORE).collect();
+        all.sort_by_key(|tool| tool.name);
+        all
+    });
+    &ALL
 }
 
 static READ_TOOLS: &[Tool] = &[
@@ -361,12 +368,21 @@ static READ_TOOLS: &[Tool] = &[
                       keeping watch\". Say what each last did, then offer its `link`, the \
                       Charges page on that charge; attaching and prompting happen there, as the \
                       person.",
-        schema: || object(&[], &[]),
-        plan: |_, _| {
-            Ok(Plan::Read(vec![(
-                "result",
-                Call::get("/v1/user/charges".to_owned()),
-            )]))
+        schema: || {
+            object(
+                &[(
+                    "scope",
+                    text("Only this charge, in full: `m`, `operation:CODENAME` or `station:ID`."),
+                )],
+                &[],
+            )
+        },
+        plan: |input, _| {
+            let path = match optional_id(input, "scope")? {
+                Some(scope) => format!("/v1/user/charges/{}", encode(scope)),
+                None => "/v1/user/charges".to_owned(),
+            };
+            Ok(Plan::Read(vec![("result", Call::get(path))]))
         },
         post: Some(|value, _, _| match value {
             Value::Array(charges) => Value::Array(
@@ -396,13 +412,15 @@ static READ_TOOLS: &[Tool] = &[
         name: "compartments",
         description: "The compartments the person may read: what each grants, the Operations and \
                       Missions it covers and who is read in, leaving out whatever the person may \
-                      not see. Needs compartment.read. Each is configuration, written by people.",
-        schema: || object(&[], &[]),
-        plan: |_, _| {
-            Ok(Plan::Read(vec![(
-                "compartments",
-                Call::get("/v1/user/compartments".to_owned()),
-            )]))
+                      not see; with id, that one. Needs compartment.read. Each is configuration, \
+                      written by people.",
+        schema: || object(&[("id", text("Only this compartment."))], &[]),
+        plan: |input, _| {
+            let path = match optional_id(input, "id")? {
+                Some(compartment) => format!("/v1/user/compartments/{}", encode(compartment)),
+                None => "/v1/user/compartments".to_owned(),
+            };
+            Ok(Plan::Read(vec![("result", Call::get(path))]))
         },
         post: None,
     },
@@ -490,10 +508,32 @@ static READ_TOOLS: &[Tool] = &[
     Tool {
         name: "green_ink",
         description: "The irreversible steps waiting for a person's green ink in an Operation \
-                      (scope, Agent, Mission, reason, expiry). Only the person signs them, in \
-                      the app's Green ink page. Needs approval.decide.",
-        schema: || object(&[operation()], &["operation_id"]),
-        plan: |input, _| operation_path(input, "green-ink"),
+                      (scope, Agent, Mission, reason, expiry); with view, the ones that expired \
+                      or were rejected, the sources they came from, or the questions Agents \
+                      asked the person. Only the person signs them, in the app's Green ink \
+                      page or by confirming a proposal. Needs approval.decide (mission.read \
+                      for the questions).",
+        schema: || {
+            object(
+                &[
+                    operation(),
+                    (
+                        "view",
+                        json!({"type": "string",
+                               "enum": ["expired", "pending", "questions", "rejected", "sources"],
+                               "description": "Which requests; pending when left out."}),
+                    ),
+                ],
+                &["operation_id"],
+            )
+        },
+        plan: |input, _| match string(input, "view").unwrap_or("pending") {
+            "pending" => operation_path(input, "green-ink"),
+            view @ ("expired" | "questions" | "rejected" | "sources") => {
+                operation_path(input, &format!("green-ink/{view}"))
+            }
+            other => Err(format!("{other:?} is not a view")),
+        },
         post: None,
     },
     Tool {
@@ -659,9 +699,19 @@ static READ_TOOLS: &[Tool] = &[
     Tool {
         name: "pools",
         description: "The account pools an Operation's Runs draw from: each account's \
-                      Runs, quota windows, tokens today and limits. Needs pool.read.",
-        schema: || object(&[operation()], &["operation_id"]),
-        plan: |input, _| operation_path(input, "pools"),
+                      Runs, quota windows, tokens today and limits. Needs pool.read. Without \
+                      operation_id, the pools your own Moneypenny draws from.",
+        schema: || object(&[operation()], &[]),
+        plan: |input, _| {
+            if input.contains_key("operation_id") {
+                operation_path(input, "pools")
+            } else {
+                Ok(Plan::Read(vec![(
+                    "result",
+                    Call::get("/v1/user/assistant/pools".to_owned()),
+                )]))
+            }
+        },
         post: None,
     },
     Tool {
