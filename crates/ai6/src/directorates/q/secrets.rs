@@ -17,6 +17,7 @@ pub struct SecretLeaseRequest {
     station: String,
     mission_id: String,
     ttl: Duration,
+    scope: Option<(String, Vec<String>)>,
 }
 
 impl SecretLeaseRequest {
@@ -36,7 +37,17 @@ impl SecretLeaseRequest {
             station,
             mission_id,
             ttl,
+            scope: None,
         })
+    }
+
+    /// Scopes the lease to a Run of `operation`, whose ancestors are `lineage`: a secret that
+    /// lists Operations is leased only when one of them is among these. A request with no scope
+    /// is the Station's own (a pool account, an overlay fetch) and is not checked.
+    #[must_use]
+    pub fn in_operation(mut self, operation: Option<&str>, lineage: Vec<String>) -> Self {
+        self.scope = Some((operation.unwrap_or_default().to_owned(), lineage));
+        self
     }
 
     /// Returns the requesting Station.
@@ -98,6 +109,8 @@ pub enum SecretError {
     AccessDenied,
     /// The lease has expired or has been revoked.
     Expired,
+    /// The secret is not leased to the Operation the request is for.
+    OutsideOperation,
 }
 
 impl fmt::Display for SecretError {
@@ -109,6 +122,7 @@ impl fmt::Display for SecretError {
             Self::InvalidResponse => "secret backend returned an invalid lease response",
             Self::AccessDenied => "secret is not declared by this Agent loadout",
             Self::Expired => "secret lease is revoked or expired",
+            Self::OutsideOperation => "secret is not leased to this Operation",
         })
     }
 }
@@ -171,6 +185,15 @@ impl SecretBroker {
             return Err(SecretError::AccessDenied);
         }
         validate_ttl(request.ttl, self.max_ttl)?;
+        if let Some((operation, lineage)) = &request.scope {
+            let operation = (!operation.is_empty()).then_some(operation.as_str());
+            if names
+                .iter()
+                .any(|name| !self.catalog.secret(name).serves(operation, lineage))
+            {
+                return Err(SecretError::OutsideOperation);
+            }
+        }
         let names: BTreeSet<&String> = names.iter().collect();
         let mut values = BTreeMap::new();
         let mut leased = Vec::new();

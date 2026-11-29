@@ -797,6 +797,7 @@ env = "ANTHROPIC_API_KEY"                    # default: the name in upper case, 
 env = "GH_TOKEN"
 provider = "keys"                            # an instance below, or a loaded provider
 key = "forge"
+operations = ["G"]                          # Operations whose Runs may be leased it, with their descendants
 
 [secret.release]                             # a credential for protected targets
 env = "RELEASE_TOKEN"
@@ -809,6 +810,17 @@ provider = "file"
 dir = "/etc/ai6/secrets"
 ```
 
+- A secret is leased to a Run only when the Run's Operation is in the secret's `operations` (an
+  Operation covers its descendants): an Agent that works for two Operations holds each one's
+  credentials only in that one's Runs, and a lease asked for another Operation's secret is
+  refused without its value. A secret that lists none is every Operation's, which the startup log
+  names as a weakening. What a loadout adds to the environment for one Operation alone goes in
+  `[loadout.<agent>.operation.<id>] env = { ... }`; a Run's environment is built from the Agent and
+  its Operation, never the union of every Operation's. Station variables reach a Run only through
+  the `[harness] os_env` allowlist.
+- What the Station keeps of a Run's words (a charge's logbook, a Mission's reason and report) has
+  every value the Run was given, and anything shaped like a credential, replaced by `[redacted]`.
+  `[secrets] redact_retained = false` keeps them as said, and the startup log names that.
 - When a Run starts or resumes, the Station leases the Agent's secrets from their
   providers and puts each value in the harness's environment under `env`, replacing what the
   Mission's earlier Run held. A value is never written to disk: not in the safe house,

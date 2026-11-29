@@ -1496,6 +1496,7 @@ a Run. `unpinned = true` is a weakening, named each time such an overlay is issu
 | `lease_ttl` | 3,600 | **A secret's lease lasts.** Seconds the leases of a Run's loadout and pool account secrets last. |
 | `max_lease_ttl` | 3,600 | **Longest secret lease.** The longest lease, in seconds; a green ink secret's lease lasts as long as its approval, up to it. |
 | `min_matched_bytes` | 6 | **Shortest secret looked for.** Secrets shorter than this are not looked for in what an Agent writes outward: a short one would refuse ordinary words. Smaller is looser. |
+| `redact_retained` | `true` | **Mask credentials in retained text.** Mask the values a Run was given, and anything shaped like a credential, in the words the Station keeps of it: a charge's logbook, a Mission's reason and report. Off keeps them as the Run said them, a weakening the startup log names. |
 <!-- schema:record.station.secrets:end -->
 
 `[terminal_output]`

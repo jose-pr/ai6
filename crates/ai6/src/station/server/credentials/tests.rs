@@ -336,3 +336,113 @@ fn a_platform_variable_may_not_name_a_credential_or_an_ai6_variable() {
         assert!(refusal.contains("os_env"), "{name:?}: {refusal}");
     }
 }
+
+#[test]
+fn a_run_is_leased_only_the_secrets_its_operation_lists_and_no_os_variable_outside_the_allowlist() {
+    let catalog = LoadoutCatalog::from_str(
+        "[loadout.007]\nsecrets = ['gh', 'shared']\nenv = { BASE = \"all\" }\n\
+         [loadout.007.operation.G]\nenv = { TARGET = \"g\", LAYER = \"outer\" }\n\
+         [loadout.007.operation.G2]\nenv = { LAYER = \"inner\" }\n\
+         [loadout.007.operation.H]\nenv = { TARGET = \"h\" }\n\
+         [secret.gh]\noperations = ['G']\n[secret.shared]\n",
+    )
+    .unwrap();
+    let loadout = catalog.for_agent("007").unwrap();
+    let (gh, shared) = (catalog.secret("gh"), catalog.secret("shared"));
+    let lineage = |list: &[&str]| list.iter().map(|o| (*o).to_owned()).collect::<Vec<_>>();
+    // A secret is for the Operations it lists and their descendants; one that lists none is
+    // every Operation's, and says so as a weakening.
+    assert!(gh.serves(Some("G"), &[]) && gh.serves(Some("G2"), &lineage(&["G"])));
+    assert!(!gh.serves(Some("H"), &[]) && !gh.serves(None, &[]));
+    assert!(shared.serves(Some("H"), &[]) && shared.operations_weakening().is_some());
+    // What the loadout adds is what the Operation names: never the union of every Operation's.
+    assert_eq!(loadout.env_in(Some("G"), &[])["TARGET"], "g");
+    assert_eq!(loadout.env_in(Some("H"), &[])["TARGET"], "h");
+    assert!(loadout.env_in(None, &[]).is_empty());
+    let child = loadout.env_in(Some("G2"), &lineage(&["G"]));
+    assert_eq!(
+        child["TARGET"], "g",
+        "an ancestor's variable reaches its descendant"
+    );
+    assert_eq!(child["LAYER"], "inner", "the nearest Operation wins");
+    assert!(!loadout.env_in(Some("H"), &[]).contains_key("LAYER"));
+    // Station variables reach a Run only by the allowlist.
+    let station = |name: &str| Some(format!("station-{name}"));
+    let mut environment = std::collections::BTreeMap::new();
+    super::with_os_variables(&mut environment, &["ALLOWED".to_owned()], &station);
+    assert_eq!(environment.keys().collect::<Vec<_>>(), ["ALLOWED"]);
+}
+
+#[test]
+fn a_run_result_reason_holding_a_leased_value_is_masked_when_filed() {
+    let root = tempfile::tempdir().unwrap();
+    let state = crate::station::server::tests::test_state(root.path(), "", "");
+    let environment = std::collections::BTreeMap::from([
+        ("DEPLOY_TOKEN".to_owned(), PLANTED.to_owned()),
+        ("PATH".to_owned(), "/usr/local/bin:/usr/bin".to_owned()),
+    ]);
+    super::remember_masks(&state, "mission-1", None, &environment);
+    let reason = format!("push refused: {PLANTED} is revoked; PATH=/usr/local/bin:/usr/bin");
+    let filed = super::mask(&state, "mission-1", &reason);
+    assert_eq!(
+        filed, "push refused: [redacted] is revoked; PATH=/usr/local/bin:/usr/bin",
+        "a secret's value goes, an ordinary variable's stays"
+    );
+    // A Run that is gone masks only what is shaped like a credential.
+    super::release(&state, "mission-1");
+    assert!(super::mask(&state, "mission-1", PLANTED).contains(PLANTED));
+}
+
+#[test]
+fn with_redact_retained_false_the_value_is_kept_and_the_startup_log_names_the_weakening() {
+    let root = tempfile::tempdir().unwrap();
+    let mut state = crate::station::server::tests::test_state(root.path(), "", "");
+    let environment =
+        std::collections::BTreeMap::from([("DEPLOY_TOKEN".to_owned(), PLANTED.to_owned())]);
+    super::remember_masks(&state, "mission-1", None, &environment);
+    let defaults = crate::station::limits::SecretLimits::default();
+    assert!(defaults.redact_retained && defaults.weakenings().is_empty());
+    let mut limits = state.station.limits().clone();
+    limits.secrets.redact_retained = false;
+    state.station = state.station.clone().with_limits(limits);
+    assert_eq!(super::mask(&state, "mission-1", PLANTED), PLANTED);
+    let weakened = state.station.limits().secrets.weakenings();
+    assert_eq!(weakened.len(), 1);
+    assert!(
+        weakened[0].contains("redact_retained = false"),
+        "{weakened:?}"
+    );
+}
+
+#[test]
+fn a_failed_mission_s_filed_outcome_masks_the_values_its_run_was_given() {
+    use crate::MissionId;
+    use crate::directorates::m::mission::MissionState;
+    let root = tempfile::tempdir().unwrap();
+    let state = crate::station::server::tests::test_state(root.path(), "", "");
+    let environment =
+        std::collections::BTreeMap::from([("DEPLOY_TOKEN".to_owned(), PLANTED.to_owned())]);
+    super::remember_masks(&state, "mission-p15", None, &environment);
+    let mut mission = {
+        let mut missions = state.missions.lock().unwrap();
+        missions
+            .create(
+                MissionId::try_new("mission-p15").unwrap(),
+                Some("G".to_owned()),
+                "work".to_owned(),
+                Some("007".to_owned()),
+                None,
+            )
+            .unwrap()
+    };
+    mission.state = MissionState::Failed;
+    mission.failure = Some(format!("could not start: {PLANTED} was refused"));
+    let filed = crate::station::server::terminal_outcome(&state, "mission-p15", &mission);
+    assert_eq!(filed["reason"], "could not start: [redacted] was refused");
+    // What the harness said of its own failure is filed masked too.
+    mission.failure = None;
+    mission.reported_failure = Some(format!("auth failed with {PLANTED}"));
+    let filed = crate::station::server::terminal_outcome(&state, "mission-p15", &mission);
+    assert_eq!(filed["reason"], "auth failed with [redacted]");
+    assert!(!filed.to_string().contains(PLANTED), "{filed}");
+}

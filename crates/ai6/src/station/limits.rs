@@ -1155,6 +1155,29 @@ pub struct SecretLimits {
     #[schema(title = "Shortest secret looked for", format = "bytes")]
     #[map(default = SecretLimits::default().min_matched_bytes)]
     pub min_matched_bytes: u64,
+    /// Mask the values a Run was given, and anything shaped like a credential, in the words the
+    /// Station keeps of it: a charge's logbook, a Mission's reason and report. Off keeps them as
+    /// the Run said them, a weakening the startup log names.
+    #[schema(title = "Mask credentials in retained text")]
+    #[map(default = SecretLimits::default().redact_retained)]
+    pub redact_retained: bool,
+}
+
+impl SecretLimits {
+    /// One line per setting looser than its default.
+    pub fn weakenings(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if !self.redact_retained {
+            lines.push(
+                concat!(
+                    "station.secrets.redact_retained = false: a credential a Run was given is ",
+                    "kept as the Run said it in a charge's logbook, a Mission's reason and its reports"
+                )
+                .to_owned(),
+            );
+        }
+        lines
+    }
 }
 
 impl Default for SecretLimits {
@@ -1163,6 +1186,7 @@ impl Default for SecretLimits {
             lease_ttl: Seconds::new(3_600),
             max_lease_ttl: TimeLimit::secs(3_600),
             min_matched_bytes: 6,
+            redact_retained: true,
         }
     }
 }

@@ -15,6 +15,7 @@ use crate::directorates::m::compartments::FieldPrincipal;
 use crate::directorates::m::mission::Mission;
 use crate::directorates::m::roster::Agent;
 use crate::directorates::medical::exposure::{ExposureGate, Restriction};
+use crate::directorates::q::outbound::{self, SecretSet};
 use crate::directorates::q::sealing::{ReadGuard, Scope};
 use crate::directorates::q::secret_kind::{
     BUILT_IN, REGISTRY_PROVIDER, SecretFields, SecretKeeper,
@@ -52,6 +53,9 @@ pub(crate) struct CredentialDesk {
     /// One built provider per instance, or per provider used with its defaults.
     built: Arc<Mutex<BTreeMap<String, Built>>>,
     issued: Arc<Mutex<BTreeMap<String, Vec<Issued>>>>,
+    /// The values each Run was given that are secret, by what the Run is held under, so what the
+    /// Station retains of its words can be masked; dropped with the Run.
+    masks: Arc<Mutex<BTreeMap<String, SecretSet>>>,
     /// Pool account logins and the accounts Runs hold.
     pub(super) accounts: super::accounts::AccountDesk,
 }
@@ -70,6 +74,7 @@ impl PartialEq for CredentialDesk {
             && self.secrets_dir == other.secrets_dir
             && Arc::ptr_eq(&self.built, &other.built)
             && Arc::ptr_eq(&self.issued, &other.issued)
+            && Arc::ptr_eq(&self.masks, &other.masks)
             && self.accounts == other.accounts
     }
 }
@@ -173,6 +178,9 @@ impl CredentialDesk {
                 ));
             }
             if let Some(weakening) = definition.green_ink_weakening() {
+                weakened.push(weakening);
+            }
+            if let Some(weakening) = definition.operations_weakening() {
                 weakened.push(weakening);
             }
             if definition.green_ink()
@@ -470,6 +478,20 @@ pub(super) fn read_for_overlay(
         .map_err(|why| format!("secret {name:?}: {why}"))
 }
 
+/// The ancestors of `operation`, nearest first, for a secret that lists Operations.
+fn lineage_of(state: &DaemonState, operation: Option<&str>) -> Vec<String> {
+    operation
+        .map(|operation| {
+            state
+                .roster
+                .lineage(operation)
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// What a Run of `agent` starts from: its roster `env`, with its loadout's `env` over it, and the
 /// platform variables the Station passes every harness (`[harness] os_env`) where they are not
 /// set. The issue of secrets after this takes only secrets' and pool accounts' variables away,
@@ -477,6 +499,7 @@ pub(super) fn read_for_overlay(
 pub(super) fn run_environment(
     state: &DaemonState,
     agent: &str,
+    operation: Option<&str>,
     roster: &BTreeMap<String, String>,
 ) -> BTreeMap<String, String> {
     let mut environment = roster.clone();
@@ -494,6 +517,8 @@ pub(super) fn run_environment(
                 .iter()
                 .map(|(name, value)| (name.clone(), value.clone())),
         );
+        // What the loadout adds in this Operation alone: never the union of every Operation's.
+        environment.extend(loadout.env_in(operation, &lineage_of(state, operation)));
     }
     with_os_variables(
         &mut environment,
@@ -645,6 +670,7 @@ fn issue_for(
     }
     let Some(catalog) = &desk.catalog else {
         loadout_ready(state, &agent.id)?;
+        remember_masks(state, mission_id, None, environment);
         return Ok(Vec::new());
     };
     let broker = desk.broker(
@@ -691,7 +717,70 @@ fn issue_for(
         });
     }
     keep(state, mission_id, leases)?;
+    remember_masks(state, mission_id, Some(catalog), environment);
     Ok(withheld)
+}
+
+/// Remembers which of `environment`'s values are secret, under `id`, until [`release`]: the
+/// variables a secret, a pool account or a provider credential is issued in, and any named for a
+/// token, key, secret, password or credential, as `reason_for` selects an Agent's own.
+fn remember_masks(
+    state: &DaemonState,
+    id: &str,
+    catalog: Option<&LoadoutCatalog>,
+    environment: &BTreeMap<String, String>,
+) {
+    let mut named: Vec<String> = CREDENTIAL_VARIABLES.clone();
+    if let Some(catalog) = catalog {
+        named.extend(
+            catalog
+                .secrets()
+                .iter()
+                .map(|secret| secret.env().to_owned()),
+        );
+        for pool in catalog.pools() {
+            named.extend(
+                pool.accounts()
+                    .filter_map(|account| account.variable(pool.handler())),
+            );
+        }
+    }
+    let secret = |name: &str| {
+        let upper = name.to_uppercase();
+        named
+            .iter()
+            .any(|variable| variable.eq_ignore_ascii_case(name))
+            || ["TOKEN", "KEY", "SECRET", "PASSWORD", "CREDENTIAL"]
+                .iter()
+                .any(|word| upper.contains(word))
+    };
+    let set = SecretSet::new(
+        environment
+            .iter()
+            .filter(|(name, _)| secret(name))
+            .map(|(_, value)| value.clone()),
+        state.station.limits().secrets.min_matched_bytes,
+    );
+    if let Ok(mut masks) = state.station.credentials.masks.lock() {
+        masks.insert(id.to_owned(), set);
+    }
+}
+
+/// `text` as the Station may keep it: the values `id` was given, and anything shaped like a
+/// credential, replaced. Unchanged under `[secrets] redact_retained = false`.
+pub(super) fn mask(state: &DaemonState, id: &str, text: &str) -> String {
+    if !state.station.limits().secrets.redact_retained {
+        return text.to_owned();
+    }
+    let set = state
+        .station
+        .credentials
+        .masks
+        .lock()
+        .ok()
+        .and_then(|masks| masks.get(id).cloned())
+        .unwrap_or_default();
+    outbound::mask(text, &set)
 }
 
 /// What a Run may read of the values the Registry keeps: `global` ones, its own Operation's, and a
@@ -811,11 +900,24 @@ fn issue_route_secrets(
     environment: &mut BTreeMap<String, String>,
     leases: &mut Leases,
 ) -> Result<(), String> {
+    let lineage = lineage_of(state, holder.operation);
     let definitions: Vec<SecretDefinition> = on
         .route
         .secrets
         .iter()
         .map(|name| catalog.secret(name))
+        .filter(|definition| {
+            // A holder with no Operation (a look at the models, a charge of M) is the Station's own.
+            let kept = holder.operation.is_none() || definition.serves(holder.operation, &lineage);
+            if !kept {
+                eprintln!(
+                    "ai6: secret {:?} of a route of Agent {agent:?} is not leased to Operation {:?}",
+                    definition.name(),
+                    holder.operation.unwrap_or_default()
+                );
+            }
+            kept
+        })
         .filter(|definition| {
             let kept = reserved.is_none_or(|reserved| !reserved.contains(definition.env()));
             if !kept {
@@ -839,6 +941,10 @@ fn issue_route_secrets(
         state.station.limits().secrets.lease_ttl.0,
     )
     .map_err(|error| error.to_string())?;
+    let request = match holder.operation {
+        Some(_) => request.in_operation(holder.operation, lineage),
+        None => request,
+    };
     let lease = broker
         .lease_names(&Loadout::for_route(agent, &names), &names, request)
         .map_err(|error| format!("Agent {agent:?}'s route could not lease its secrets: {error}"))?;
@@ -892,12 +998,26 @@ fn issue_loadout(
              secrets, so its Run gets only its harness's model credential"
         );
     }
+    let operation = mission.operation_id.as_deref();
+    let lineage = lineage_of(state, operation);
     let (ordinary, protected): (Vec<_>, Vec<_>) = loadout
         .secret_names()
         .iter()
         .map(|name| catalog.secret(name))
         .filter(|definition| {
             !restricted || (!definition.green_ink() && is_credential_variable(definition.env()))
+        })
+        .filter(|definition| {
+            let kept = definition.serves(operation, &lineage);
+            if !kept {
+                eprintln!(
+                    "ai6: secret {:?} is not leased to Operation {:?}, so Mission {mission_id:?} \
+                     does not get it",
+                    definition.name(),
+                    operation.unwrap_or_default()
+                );
+            }
+            kept
         })
         .filter(|definition| {
             let kept = reserved.is_none_or(|reserved| !reserved.contains(definition.env()));
@@ -922,7 +1042,8 @@ fn issue_loadout(
             mission_id.clone(),
             state.station.limits().secrets.lease_ttl.0,
         )
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.to_string())?
+        .in_operation(operation, lineage.clone());
         let lease = broker
             .lease_names(loadout, &names, request)
             .map_err(|error| {
@@ -954,6 +1075,7 @@ fn issue_loadout(
             let names = vec![definition.name().to_owned()];
             let lease =
                 SecretLeaseRequest::with_ttl(state.station_id.clone(), mission_id.clone(), ttl)
+                    .map(|request| request.in_operation(operation, lineage.clone()))
                     .and_then(|request| broker.lease_names(loadout, &names, request));
             let lease = match lease {
                 Ok(lease) => lease,
@@ -1083,6 +1205,9 @@ impl Drop for Leases {
 /// stops on this Station or the Mission ends.
 pub(super) fn release(state: &DaemonState, mission_id: &str) {
     super::accounts::release(state, mission_id);
+    if let Ok(mut masks) = state.station.credentials.masks.lock() {
+        masks.remove(mission_id);
+    }
     let leases = state
         .station
         .credentials

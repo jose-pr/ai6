@@ -1778,3 +1778,38 @@ async fn a_restart_ends_the_standing_run_and_the_next_turn_starts_fresh_with_the
     );
     charges::close_all(&state).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_leased_secret_a_charge_said_is_masked_in_its_logbook_entry() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "x1";
+    let leased = "s3cr3t-value-123456";
+    let unissued = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+    ENDINGS.lock().unwrap().insert(
+        key(tag),
+        AgentEvent::new(
+            "failed",
+            Some(format!(
+                "the API refused {leased}; and a page held {unissued}"
+            )),
+        ),
+    );
+    let state = station(
+        root.path(),
+        tag,
+        "test",
+        "failing_after = 1\n",
+        &format!("API_TOKEN = \"{leased}\"\n"),
+    );
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "look");
+    tend_until(&state, "the failed turn", || turns(&state, tag) == 1).await;
+    let said = turn_lines(&state, tag).join("\n");
+    assert!(
+        said.contains("the API refused [redacted]; and a page held [redacted]"),
+        "{said}"
+    );
+    assert!(!said.contains(leased) && !said.contains(unissued), "{said}");
+    ENDINGS.lock().unwrap().remove(&key(tag));
+    charges::close_all(&state).await;
+}

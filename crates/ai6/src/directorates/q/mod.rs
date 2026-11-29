@@ -244,9 +244,29 @@ pub struct Loadout {
     overlays: Vec<String>,
     secrets: Vec<String>,
     env: RunEnv,
+    operation_env: BTreeMap<String, RunEnv>,
 }
 
 impl Loadout {
+    /// The variables this loadout adds only to Runs of `operation` or a descendant
+    /// (`[loadout.<agent>.operation.<id>] env`), the nearest Operation's over its ancestors'.
+    pub fn env_in(&self, operation: Option<&str>, lineage: &[String]) -> BTreeMap<String, String> {
+        let mut found = BTreeMap::new();
+        let Some(operation) = operation else {
+            return found;
+        };
+        for ancestor in lineage.iter().rev().map(String::as_str).chain([operation]) {
+            if let Some(env) = self.operation_env.get(ancestor) {
+                found.extend(
+                    env.values()
+                        .iter()
+                        .map(|(name, value)| (name.clone(), value.clone())),
+                );
+            }
+        }
+        found
+    }
+
     /// Returns the configured Agent codename.
     pub fn agent(&self) -> &str {
         &self.agent
@@ -288,6 +308,7 @@ impl Loadout {
             overlays: Vec::new(),
             secrets: vec![account.secret_name()?.to_owned()],
             env: RunEnv::default(),
+            operation_env: BTreeMap::new(),
         })
     }
 
@@ -301,6 +322,7 @@ impl Loadout {
             overlays: Vec::new(),
             secrets: secrets.to_vec(),
             env: RunEnv::default(),
+            operation_env: BTreeMap::new(),
         }
     }
 }
@@ -377,6 +399,7 @@ pub struct SecretDefinition {
     green_ink: bool,
     kinds: Vec<String>,
     targets: Vec<String>,
+    operations: Vec<String>,
     source: SecretSource,
 }
 
@@ -400,7 +423,36 @@ impl SecretDefinition {
             green_ink: false,
             kinds: Vec::new(),
             targets: Vec::new(),
+            operations: Vec::new(),
         }
+    }
+
+    /// The Operations whose Runs may be leased it, each covering its descendants; empty is every
+    /// Operation, which is a weakening ([`operations_weakening`](Self::operations_weakening)).
+    pub fn operations(&self) -> &[String] {
+        &self.operations
+    }
+
+    /// Whether a Run of `operation`, whose ancestors are `lineage`, may be leased it.
+    pub fn serves(&self, operation: Option<&str>, lineage: &[String]) -> bool {
+        self.operations.is_empty()
+            || operation.is_some_and(|operation| {
+                self.operations
+                    .iter()
+                    .any(|listed| listed == operation || lineage.contains(listed))
+            })
+    }
+
+    /// Why this secret is looser than it could be, when no Operation is listed: every Operation's
+    /// Runs may be leased it.
+    pub fn operations_weakening(&self) -> Option<String> {
+        self.operations.is_empty().then(|| {
+            format!(
+                "secret {:?} lists no `operations`, so a Run of any Operation may be leased it; \
+                 set `operations` to the Operations that use it",
+                self.name
+            )
+        })
     }
 
     /// The secret's name in loadouts.
@@ -540,11 +592,13 @@ impl LoadoutCatalog {
             .map_err(|reason| QError::new(QErrorKind::Schema, None).because(reason))?;
         self.pools.insert(pool.id().to_owned(), pool);
         for loadout in self.loadouts.values() {
-            self.check_run_env(&loadout.env, Limit::UNBOUNDED)
-                .map_err(|reason| {
-                    QError::new(QErrorKind::Schema, None)
-                        .because(format!("loadout {:?}: {reason}", loadout.agent))
-                })?;
+            for env in std::iter::once(&loadout.env).chain(loadout.operation_env.values()) {
+                self.check_run_env(env, Limit::UNBOUNDED)
+                    .map_err(|reason| {
+                        QError::new(QErrorKind::Schema, None)
+                            .because(format!("loadout {:?}: {reason}", loadout.agent))
+                    })?;
+            }
         }
         Ok(self)
     }
@@ -850,6 +904,8 @@ struct RawSecret {
     kinds: Vec<String>,
     #[serde(default)]
     targets: Vec<String>,
+    #[serde(default)]
+    operations: Vec<String>,
     provider: Option<String>,
     key: Option<String>,
     #[serde(flatten)]
@@ -874,6 +930,16 @@ struct RawLoadout {
     overlays: Vec<String>,
     #[serde(default)]
     secrets: Vec<String>,
+    #[serde(default)]
+    env: RunEnv,
+    #[serde(default)]
+    operation: BTreeMap<String, RawOperationEnv>,
+}
+
+/// `[loadout.<agent>.operation.<id>]`: what is added in that Operation only.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawOperationEnv {
     #[serde(default)]
     env: RunEnv,
 }
@@ -1072,6 +1138,11 @@ fn parse_document(
                 overlays: raw.overlays,
                 secrets: raw.secrets,
                 env: raw.env,
+                operation_env: raw
+                    .operation
+                    .into_iter()
+                    .map(|(operation, raw)| (operation, raw.env))
+                    .collect(),
             },
         );
     }
@@ -1267,6 +1338,14 @@ fn parse_document(
         definition.green_ink = raw.green_ink;
         definition.kinds = raw.kinds;
         definition.targets = raw.targets;
+        validate_names(
+            &raw.operations,
+            &format!("secret {name:?} operations"),
+            QErrorKind::Schema,
+            path.clone(),
+            chars,
+        )?;
+        definition.operations = raw.operations;
         secrets.insert(name, definition);
     }
 

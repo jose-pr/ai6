@@ -495,3 +495,69 @@ fn floor_hash_is_pinned() {
         2_241_544_374
     );
 }
+
+fn scoped_broker(vault: &Vault) -> (SecretBroker, LoadoutCatalog) {
+    let catalog = LoadoutCatalog::from_str(
+        "[loadout.007]\nsecrets = ['token', 'open']\n\
+         [secret.token]\nprovider = 'vault'\noperations = ['G']\n\
+         [secret.open]\nprovider = 'vault'\n",
+    )
+    .expect("valid test loadout");
+    let keeper = keeper(vault.clone());
+    let broker = SecretBroker::new(Arc::new(catalog.clone()), move |provider| match provider {
+        "vault" => Ok(keeper.clone()),
+        other => Err(format!("no provider {other:?}")),
+    });
+    (broker, catalog)
+}
+
+#[test]
+fn a_secret_naming_another_operation_is_refused_at_lease_without_its_value() {
+    let vault = Vault::default();
+    let (broker, catalog) = scoped_broker(&vault);
+    let loadout = loadout(&catalog);
+    let lease = |operation: Option<&str>, lineage: &[&str]| {
+        broker.lease_names(
+            &loadout,
+            &token(),
+            request().in_operation(operation, lineage.iter().map(|o| (*o).to_owned()).collect()),
+        )
+    };
+    let refused = lease(Some("H"), &[]).unwrap_err();
+    assert_eq!(refused, SecretError::OutsideOperation);
+    assert!(!format!("{refused:?} {refused}").contains(PLANTED));
+    assert!(
+        vault.0.lock().unwrap().leased.is_empty(),
+        "the provider was never asked"
+    );
+    assert_eq!(lease(None, &[]).unwrap_err(), SecretError::OutsideOperation);
+    assert!(lease(Some("G"), &[]).is_ok());
+    assert!(
+        lease(Some("G2"), &["G", "ROOT"]).is_ok(),
+        "a descendant of a listed Operation"
+    );
+    // A secret that lists none is every Operation's, and a request with no scope is the Station's.
+    let open = vec!["open".to_owned()];
+    assert!(
+        broker
+            .lease_names(
+                &loadout,
+                &open,
+                request().in_operation(Some("H"), Vec::new())
+            )
+            .is_ok()
+    );
+    assert!(broker.lease_names(&loadout, &token(), request()).is_ok());
+}
+
+#[test]
+fn a_secret_with_no_operations_list_is_a_reported_weakening() {
+    let (_, catalog) = scoped_broker(&Vault::default());
+    assert!(catalog.secret("token").operations_weakening().is_none());
+    let open = catalog.secret("open").operations_weakening().unwrap();
+    assert!(
+        open.contains("\"open\"") && open.contains("operations"),
+        "{open}"
+    );
+    assert!(catalog.secret("open").serves(Some("H"), &[]));
+}

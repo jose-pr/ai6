@@ -35,7 +35,8 @@ impl SecretSet {
         self.0.iter().any(|secret| text.contains(secret.as_str()))
     }
 
-    fn redact(&self, text: &str) -> String {
+    /// `text` with each value of the set replaced.
+    pub fn redact(&self, text: &str) -> String {
         let mut out = text.to_owned();
         for secret in &self.0 {
             out = out.replace(secret.as_str(), REDACTED);
@@ -251,6 +252,16 @@ pub fn check(
         }
     }
     Ok(MENTIONS.replace_all(&checked, "$1`@$2`").into_owned())
+}
+
+/// `text` as a record may keep it: the set's values replaced, then anything shaped like a
+/// credential, so a token that was never issued here is masked too.
+pub fn mask(text: &str, secrets: &SecretSet) -> String {
+    let mut masked = secrets.redact(text);
+    for pattern in CREDENTIALS.iter() {
+        masked = pattern.replace_all(&masked, REDACTED).into_owned();
+    }
+    masked
 }
 
 /// What a call a harness refused reached, made fit to show: anything shaped like a credential

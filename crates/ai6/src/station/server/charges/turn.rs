@@ -330,7 +330,7 @@ fn open(
     );
     let (route_ran, shape_ran) = (on.as_ref().map(|on| on.route.reference()), shape_of(&agent));
     let resume = previous.filter(|(ran_on, _)| *ran_on == handler);
-    let mut environment = credentials::run_environment(state, &agent.id, &agent.env);
+    let mut environment = credentials::run_environment(state, &agent.id, operation, &agent.env);
     if let Some(on) = &on {
         environment.extend(on.route.env.values().clone());
     }
@@ -783,6 +783,25 @@ fn cut(mut text: String, bytes: usize) -> String {
 /// Takes one turn of `live` with `prompt`: the harness kept from the last turn is sent it, or one
 /// is opened (resumed, or fresh with the logbook when the resume fails).
 pub(super) fn take(
+    state: &DaemonState,
+    live: &Live,
+    charge: &Charge,
+    prompt: &str,
+    record: &ChargeRecord,
+    seat: Seat,
+) -> Outcome {
+    let mut outcome = take_unmasked(state, live, charge, prompt, record, seat);
+    let key = seat.key(live);
+    let mask = |text: &str| credentials::mask(state, &key, text);
+    outcome.said = mask(&outcome.said);
+    outcome.ended = mask(&outcome.ended);
+    for entry in &mut outcome.log {
+        entry.text = mask(&entry.text);
+    }
+    outcome
+}
+
+fn take_unmasked(
     state: &DaemonState,
     live: &Live,
     charge: &Charge,

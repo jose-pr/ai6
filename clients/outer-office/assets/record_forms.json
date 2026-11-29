@@ -11118,6 +11118,12 @@
               "title": "Shortest secret looked for",
               "description": "Secrets shorter than this are not looked for in what an Agent writes outward: a short one would refuse ordinary words. Smaller is looser.",
               "default": 6
+            },
+            "redact_retained": {
+              "type": "boolean",
+              "title": "Mask credentials in retained text",
+              "description": "Mask the values a Run was given, and anything shaped like a credential, in the words the Station keeps of it: a charge's logbook, a Mission's reason and report. Off keeps them as the Run said them, a weakening the startup log names.",
+              "default": true
             }
           },
           "additionalProperties": false,
@@ -11126,7 +11132,8 @@
           "default": {
             "lease_ttl": 3600.0,
             "max_lease_ttl": 3600.0,
-            "min_matched_bytes": 6
+            "min_matched_bytes": 6,
+            "redact_retained": true
           }
         },
         "terminal_output": {

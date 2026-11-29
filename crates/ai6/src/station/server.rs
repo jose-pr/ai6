@@ -1091,6 +1091,7 @@ where
         .into_iter()
         .chain(config.station.limits.api.weakenings())
         .chain(config.station.limits.ledger.weakenings())
+        .chain(config.station.limits.secrets.weakenings())
     {
         eprintln!("ai6: {weakened}");
     }
@@ -2515,7 +2516,12 @@ fn sync_run_record(state: &DaemonState, mission_id: &str) {
     }
     update = update.result(
         RunResult::new(mission.state.as_str())
-            .with_reason(mission.blocked_reason.clone())
+            .with_reason(
+                mission
+                    .blocked_reason
+                    .as_deref()
+                    .map(|reason| credentials::mask(state, mission_id, reason)),
+            )
             .with_denied_tools(mission.denials.len()),
     );
     update = match mission.state {
@@ -4375,9 +4381,11 @@ fn terminal_outcome(state: &DaemonState, mission_id: &str, mission: &Mission) ->
         "denials": mission.denials,
     });
     match (&mission.failure, &mission.reported_failure) {
-        (Some(reason), _) => outcome["reason"] = serde_json::json!(reason),
+        (Some(reason), _) => {
+            outcome["reason"] = serde_json::json!(credentials::mask(state, mission_id, reason));
+        }
         (None, Some(said)) => {
-            outcome["reason"] = serde_json::json!(said);
+            outcome["reason"] = serde_json::json!(credentials::mask(state, mission_id, said));
             outcome[standing::HARNESS_SAID] = serde_json::json!(true);
         }
         (None, None) if mission.state == MissionState::Failed => {
@@ -4388,7 +4396,8 @@ fn terminal_outcome(state: &DaemonState, mission_id: &str, mission: &Mission) ->
     }
     if let Some(hold) = run_hold(state, mission_id) {
         if let Ok(Some(report)) = state.intake.final_report(&hold.id) {
-            outcome["final_report"] = serde_json::json!(report.text);
+            outcome["final_report"] =
+                serde_json::json!(credentials::mask(state, mission_id, &report.text));
         }
         if let Ok(Some(verdict)) = state
             .intake
@@ -5483,7 +5492,12 @@ async fn start_mission(
             agent.id.clone(),
             mission.operation_id.clone(),
         );
-        let worker_environment = credentials::run_environment(&state, &agent.id, &agent.env);
+        let worker_environment = credentials::run_environment(
+            &state,
+            &agent.id,
+            mission.operation_id.as_deref(),
+            &agent.env,
+        );
         let (worker_theater, here, harness_here) = (
             plan.theater_id.clone(),
             plan.mode == ExecutionMode::Field && plan.own_host,
@@ -5752,7 +5766,12 @@ async fn start_mission(
         ));
     }
     initial_context.extend(request.initial_context);
-    let configured = credentials::run_environment(&state, &agent.id, &agent.env);
+    let configured = credentials::run_environment(
+        &state,
+        &agent.id,
+        mission.operation_id.as_deref(),
+        &agent.env,
+    );
     let mut environment = if review {
         vetting::review_environment(&configured)
     } else {
@@ -6757,7 +6776,12 @@ async fn resume_mission(
                 operation.handler_provider.clone(),
                 operation.terminal_provider.clone(),
                 operation.working_directory.clone(),
-                credentials::run_environment(&state, &resume_agent.id, &resume_agent.env),
+                credentials::run_environment(
+                    &state,
+                    &resume_agent.id,
+                    mission.operation_id.as_deref(),
+                    &resume_agent.env,
+                ),
                 operation.model,
                 operation.effort,
                 operation.cover,
@@ -16311,7 +16335,7 @@ theater = \"other-box\"
         );
         let tight: crate::directorates::q::LoadoutCatalog =
             "[loadout.007]\nsecrets = [\"release\"]\n\
-             [secret.release]\ngreen_ink = true\ntargets = [\"tag v*\"]\n"
+             [secret.release]\ngreen_ink = true\ntargets = [\"tag v*\"]\noperations = [\"G\"]\n"
                 .parse()
                 .unwrap();
         let vault = credentials::CredentialDesk::default()
