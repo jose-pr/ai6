@@ -31,6 +31,17 @@ class _Gateway {
   int asked = 0;
   int? refuseSendWith;
 
+  /// The scope rows the listing returns.
+  List<Map<String, Object?>> scopes = [
+    {
+      'scope': 'operation:alpha',
+      'revision': 1,
+      'key_id': 'key-1',
+      'stations': ['a', 'b'],
+      'rotating': false,
+    },
+  ];
+
   Future<http.Response> handle(http.Request request) async {
     requests.add(request);
     http.Response reply(int status, Object? body) => http.Response(
@@ -49,15 +60,7 @@ class _Gateway {
             'key_id': 'key-1',
           },
         ],
-        'scopes': [
-          {
-            'scope': 'operation:alpha',
-            'revision': 1,
-            'key_id': 'key-1',
-            'stations': ['a', 'b'],
-            'rotating': false,
-          },
-        ],
+        'scopes': scopes,
       });
     }
     if (path == '/v1/user/secrets/requests' && request.method == 'POST') {
@@ -87,8 +90,10 @@ Future<_Gateway> _open(
   WidgetTester tester, {
   List<String> actions = const ['config.read', 'config.manage'],
   List<UserOperationAccess> operations = const [],
+  List<Map<String, Object?>>? scopes,
 }) async {
   final gateway = _Gateway();
+  if (scopes != null) gateway.scopes = scopes;
   final board = MissionBoard(
     apiOrigin: Uri.parse('https://oo.example'),
     pollInterval: null,
@@ -358,6 +363,87 @@ void main() {
       expect(_everyRenderedText(tester), isNot(contains(_planted)));
     },
   );
+
+  test('a refused scope and an unverified answer are read', () {
+    final scope = SecretScopeRow.fromJson({
+      'scope': 'global',
+      'stations': <String>[],
+      'refused': 'its signature does not hold',
+    });
+    expect(scope.refused, 'its signature does not hold');
+    expect(
+      SecretScopeRow.fromJson({'scope': 'global', 'stations': <String>[]})
+          .refused,
+      isNull,
+    );
+    final answer = SecretAnswer.fromJson({
+      'state': 'pending',
+      'unverified': 'no certified Station signed it',
+    });
+    expect(answer.finished, isFalse);
+    expect(answer.unverified, 'no certified Station signed it');
+  });
+
+  testWidgets('a scope whose key record is refused says why', (tester) async {
+    await _open(
+      tester,
+      scopes: [
+        {
+          'scope': 'operation:alpha',
+          'revision': 1,
+          'key_id': 'key-1',
+          'stations': <String>[],
+          'rotating': false,
+          'refused': 'its certificate is revoked',
+        },
+      ],
+    );
+    final refused = find.byKey(
+      const ValueKey('secret-refused-operation:alpha'),
+    );
+    expect(refused, findsOneWidget);
+    expect(
+      tester.widget<Text>(refused).data,
+      contains('its certificate is revoked'),
+    );
+    expect(find.textContaining('Scope key operation:alpha: '), findsNothing);
+  });
+
+  testWidgets('an answer no certified Station signed is shown as unverified', (
+    tester,
+  ) async {
+    final gateway = await _open(tester);
+    gateway.answers = [
+      {'state': 'pending', 'unverified': 'no certified Station signed it'},
+    ];
+    await tester.enterText(find.byKey(const ValueKey('secret-name')), 'forge');
+    await tester.enterText(
+      find.byKey(const ValueKey('secret-value')),
+      _planted,
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('secret-send')));
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    final shown = find.byKey(const ValueKey('secret-unverified'));
+    expect(shown, findsOneWidget);
+    expect(
+      tester.widget<Text>(shown).data,
+      contains('no certified Station signed it'),
+    );
+    expect(find.textContaining('Done:'), findsNothing);
+    // Once a certified Station answers, the warning goes.
+    gateway.answers = [
+      {
+        'state': 'done',
+        'outcome': {'verb': 'put', 'name': 'forge', 'revision': 4},
+      },
+    ];
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('secret-unverified')), findsNothing);
+    expect(find.text('Done: put forge, revision 4.'), findsOneWidget);
+  });
 
   testWidgets('a reader sees the values and no form', (tester) async {
     await _open(tester, actions: const ['config.read']);

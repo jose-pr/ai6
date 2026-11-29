@@ -55,16 +55,22 @@ class SecretScopeRow {
     required this.scope,
     required this.stations,
     required this.rotating,
+    this.refused,
   });
 
   final String scope;
   final List<String> stations;
   final bool rotating;
 
+  /// Why the key record is not trusted (M's signature on it does not hold); its Stations are then
+  /// not listed, and no request about the scope goes anywhere.
+  final String? refused;
+
   factory SecretScopeRow.fromJson(Map<String, dynamic> json) => SecretScopeRow(
     scope: json['scope'] as String,
     stations: ((json['stations'] as List<dynamic>?) ?? const []).cast<String>(),
     rotating: json['rotating'] as bool? ?? false,
+    refused: json['refused'] as String?,
   );
 }
 
@@ -80,7 +86,12 @@ class SecretListing {
 /// Where a request stands: `pending`, `done` or `failed`, with the words about it.
 @immutable
 class SecretAnswer {
-  const SecretAnswer(this.state, {this.lines = const [], this.error});
+  const SecretAnswer(
+    this.state, {
+    this.lines = const [],
+    this.error,
+    this.unverified,
+  });
 
   final String state;
 
@@ -89,6 +100,10 @@ class SecretAnswer {
 
   /// Why it failed (a `failed` answer).
   final String? error;
+
+  /// Why an answer that is there is not trusted. The request is still `pending`: no certified
+  /// Station has answered it yet.
+  final String? unverified;
 
   bool get finished => state != 'pending';
 
@@ -101,6 +116,7 @@ class SecretAnswer {
           ? _outcomeWords(outcome)
           : const [],
       error: json['error'] as String?,
+      unverified: json['unverified'] as String?,
     );
   }
 }
@@ -258,6 +274,7 @@ class _SecretValuesPanelState extends State<SecretValuesPanel> {
   String? _error;
   List<String> _result = const [];
   String? _waiting;
+  String? _unverified;
   int _round = 0;
 
   SecretsApi get _api => SecretsApi(widget.board);
@@ -364,6 +381,7 @@ class _SecretValuesPanelState extends State<SecretValuesPanel> {
       _busy = true;
       _error = null;
       _result = const [];
+      _unverified = null;
       _waiting = 'Sending the request.';
     });
     try {
@@ -376,6 +394,7 @@ class _SecretValuesPanelState extends State<SecretValuesPanel> {
         if (!mounted || round != _round) return;
         if (answer.finished) {
           setState(() {
+            _unverified = null;
             _waiting = null;
             _busy = false;
             if (answer.state == 'done') {
@@ -388,6 +407,9 @@ class _SecretValuesPanelState extends State<SecretValuesPanel> {
           await _load();
           return;
         }
+        if (answer.unverified != _unverified) {
+          setState(() => _unverified = answer.unverified);
+        }
         await Future<void>.delayed(widget.pollInterval);
       }
     } on SecretsRefused catch (error) {
@@ -395,6 +417,7 @@ class _SecretValuesPanelState extends State<SecretValuesPanel> {
         setState(() {
           _busy = false;
           _waiting = null;
+          _unverified = null;
           _error = error.reason;
         });
       }
@@ -458,12 +481,23 @@ class _SecretValuesPanelState extends State<SecretValuesPanel> {
                       onTap: _canWrite ? () => _pick(row) : null,
                     ),
                 for (final scope in _listing.scopes)
-                  Text(
-                    'Scope key ${scope.scope}: '
-                    '${scope.stations.isEmpty ? 'no Stations' : scope.stations.join(', ')}'
-                    '${scope.rotating ? ' (rotating)' : ''}',
-                    style: muted,
-                  ),
+                  if (scope.refused != null)
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        'Scope key ${scope.scope} is refused: ${scope.refused}. '
+                        'Its Stations are not listed, and no request about it is sent.',
+                        key: ValueKey('secret-refused-${scope.scope}'),
+                        style: TextStyle(color: tokens.danger),
+                      ),
+                    )
+                  else
+                    Text(
+                      'Scope key ${scope.scope}: '
+                      '${scope.stations.isEmpty ? 'no Stations' : scope.stations.join(', ')}'
+                      '${scope.rotating ? ' (rotating)' : ''}',
+                      style: muted,
+                    ),
                 if (_canWrite) ...[
                   const SizedBox(height: 12),
                   DropdownButtonFormField<SecretVerb>(
@@ -570,6 +604,16 @@ class _SecretValuesPanelState extends State<SecretValuesPanel> {
                   Semantics(
                     liveRegion: true,
                     child: Text(_waiting!, style: muted),
+                  ),
+                if (_unverified != null)
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      'A Station answered, but the answer is not trusted: '
+                      '$_unverified. Still waiting for one that is.',
+                      key: const ValueKey('secret-unverified'),
+                      style: TextStyle(color: tokens.danger),
+                    ),
                   ),
                 for (final line in _result)
                   Semantics(liveRegion: true, child: Text(line)),
