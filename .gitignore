@@ -2,6 +2,7 @@
 /.*
 !/.gitignore
 !/.gitattributes
+!/.env.example
 !/.github/
 
 # Agent config and personal overrides, at any depth.
@@ -9,6 +10,11 @@
 /CLAUDE*
 .claude
 *.local.*
+
+# Paths and switches of one machine; .env.example is the committed template.
+.env
+.env.*
+!.env.example
 
 # Python
 __pycache__/

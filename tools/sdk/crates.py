@@ -15,6 +15,7 @@ Usage:
   crates.py refresh DEPS_DIR   sync; commit on DEPS_DIR's branch; repin its Dockerfiles and
                                tools/sdk/sdk.lock, each in a commit of its own
 
+DEPS_DIR defaults to AI6_SDK_DEPS, from the environment or the repository's .env.
 Every command takes --cargo-lock FILE to read another copy of the lock. Exits 0, or 1 with one line
 per problem. Needs Python 3.11.4 or later, and git to fetch a git-sourced package.
 tools/sdk/README.md says how these fit together.
@@ -107,6 +108,75 @@ ALLOWED_WASM = ("cdn/www.gstatic.com/flutter-canvaskit/",)
 
 class Problem(Exception):
     """What stops a command, for the one line it prints."""
+
+
+# The keys a repository-root `.env` may set. bootstrap.sh and bootstrap.ps1 read the same keys by
+# the same rules, and tools/sdk/dotenv_vectors.txt holds the cases all three must agree on.
+DOTENV_KEYS = (
+    "AI6_SDK_HOME",
+    "AI6_SDK_DEPS",
+    "AI6_SDK_DEPS_URL",
+    "AI6_SDK_FLUTTER_URL",
+    "AI6_SDK_CRATES_URL",
+    "AI6_OFFLINE",
+)
+_EXPANSION = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_DOTENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def read_dotenv(text: str, environ: dict[str, str] | os._Environ) -> tuple[dict[str, str], list[str]]:
+    """The settings a `.env` gives, and one warning for each line or key it ignores.
+
+    A line is `KEY=VALUE`; `#` starts a comment line, and a value takes no inline comment. A value in
+    double or single quotes loses them; `${NAME}` in an unquoted or double-quoted value is the
+    process environment's NAME (empty when unset), and nothing else is expanded or run. A key the
+    list above does not name is ignored with a warning that carries its name and never its value, so
+    a secret put here by mistake stays out of logs. Of a key given twice the last wins. What the
+    process environment already holds is not this function's business: see `load_dotenv`.
+    """
+    values: dict[str, str] = {}
+    warnings: list[str] = []
+    unknown: set[str] = set()
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, found, value = line.partition("=")
+        key, value = key.strip(), value.strip()
+        if not found or not _DOTENV_NAME.fullmatch(key):
+            warnings.append(f".env: ignoring line {number}, which is not KEY=VALUE")
+            continue
+        if key not in DOTENV_KEYS:
+            if key not in unknown:
+                unknown.add(key)
+                warnings.append(f".env: ignoring unknown key {key}")
+            continue
+        if len(value) >= 2 and value[0] == value[-1] == "'":
+            value = value[1:-1]
+        else:
+            if len(value) >= 2 and value[0] == value[-1] == '"':
+                value = value[1:-1]
+            value = _EXPANSION.sub(lambda m: environ.get(m[1], ""), value)
+        values[key] = value
+    return values, warnings
+
+
+def load_dotenv(path: Path | None = None, environ: dict[str, str] | os._Environ | None = None) -> None:
+    """Puts the `.env` of the repository into the environment, where the process has not set a key.
+
+    A key the process environment holds with a value wins over the file, and an empty value is no
+    value. Warnings go to stderr.
+    """
+    environ = os.environ if environ is None else environ
+    path = ROOT / ".env" if path is None else path
+    if not path.is_file():
+        return
+    values, warnings = read_dotenv(path.read_text(encoding="utf-8-sig"), dict(environ))
+    for warning in warnings:
+        print(f"crates: {warning}", file=sys.stderr)
+    for key, value in values.items():
+        if value and not environ.get(key):
+            environ[key] = value
 
 
 class Crate(NamedTuple):
@@ -1018,7 +1088,13 @@ def main() -> int:
         description="Keep crates/ on the deps branch equal to Cargo.lock."
     )
     parser.add_argument("command", choices=("sync", "check", "use", "refresh"))
-    parser.add_argument("deps_dir", type=Path, metavar="DEPS_DIR")
+    parser.add_argument(
+        "deps_dir",
+        type=Path,
+        nargs="?",
+        metavar="DEPS_DIR",
+        help="a checkout of the deps branch (default: AI6_SDK_DEPS, from the environment or .env)",
+    )
     parser.add_argument("--cargo-lock", type=Path, default=ROOT / "Cargo.lock")
     parser.add_argument(
         "--out", type=Path, help="use: where to write the config (default: a new temporary directory)"
@@ -1029,6 +1105,11 @@ def main() -> int:
         help="use: also write this checkout's .cargo/config.toml",
     )
     args = parser.parse_args()
+    load_dotenv()
+    if args.deps_dir is None and os.environ.get("AI6_SDK_DEPS"):
+        args.deps_dir = Path(os.environ["AI6_SDK_DEPS"])
+    if args.deps_dir is None:
+        parser.error("name DEPS_DIR, or set AI6_SDK_DEPS in the environment or in .env")
     try:
         lock = read_lock(args.cargo_lock)
         if args.command == "sync":

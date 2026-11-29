@@ -37,6 +37,10 @@ cargo run -p ai6 --features cli --example settings_reference -- --check
 The settings tables in `docs/` and Outer Office's copy of `[oo]` are generated from the settings'
 structs; that command fails when one differs, and without `--check` it writes them.
 
+A gitignored `.env` at the root holds this machine's SDK paths and switches (`.env.example` lists the keys: `AI6_SDK_HOME`,
+`AI6_SDK_DEPS`, the mirror URLs, `AI6_OFFLINE`); `tools/sdk/bootstrap.*`, `crates.py` and `check_lock.py` read it, and a
+variable already in the environment wins. `tools/sdk/README.md` has the rules.
+
 `sh tools/sdk/bootstrap.sh` (`pwsh -File tools/sdk/bootstrap.ps1` on Windows) installs every SDK
 at the versions `tools/sdk/sdk.lock` names; `tools/sdk/README.md` has the flags. The Flutter app
 needs the Flutter `main` commit named there (from the Boriken-Dev/flutter mirror), because native desktop windowing is not in stable

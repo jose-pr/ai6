@@ -391,6 +391,7 @@ def main() -> int:
     parser.add_argument("--deps-ref", default="origin/deps")
     parser.add_argument("--online", action="store_true")
     args = parser.parse_args()
+    crates.load_dotenv()
 
     checker = Checker(args.lock, args.pubspec_lock)
     checker.parse()

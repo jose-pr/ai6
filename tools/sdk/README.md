@@ -26,6 +26,25 @@ and Dart keep in the home directory on their first run. `env.sh` and `env.ps1` s
 sources them. `FLUTTER_WINDOWING` does what `flutter config --enable-windowing` would, without
 writing to the settings every other Flutter on the machine shares.
 
+## Paths in a `.env`
+
+Each machine's paths and switches live in one file at the repository root, which the SDK tools read,
+so no shell has to export them first. Copy [`.env.example`](../../.env.example) to `.env`; git
+ignores `.env` and keeps only the example.
+
+- One `KEY=VALUE` per line, `#` for a comment line, no trailing comments. A value may be in single
+  quotes (taken as written) or double quotes.
+- `${NAME}` is replaced by that variable of the environment (`${HOME}`, or `${USERPROFILE}` on
+  Windows); nothing else is expanded, and nothing is run. `~` is not expanded.
+- A variable the environment already holds wins over the file, and an empty one counts as unset.
+- The keys are `AI6_SDK_HOME`, `AI6_SDK_DEPS`, `AI6_SDK_DEPS_URL`, `AI6_SDK_FLUTTER_URL`,
+  `AI6_SDK_CRATES_URL` and `AI6_OFFLINE`. Any other key is ignored with one warning that names it
+  and never prints its value, so a secret put there by mistake stays out of logs.
+- `bootstrap.sh`, `bootstrap.ps1`, `crates.py` and `check_lock.py` read it by the same rules
+  (`dotenv_vectors.txt` holds the cases, and `test_dotenv.py` runs all three readers on them).
+  `bootstrap --dotenv FILE` reads another file, and `--print-dotenv` prints what the file and the
+  environment settle on.
+
 ## Flags
 
 The same on both scripts:
@@ -33,7 +52,7 @@ The same on both scripts:
 | Flag | Effect | Default |
 | --- | --- | --- |
 | `--groups a,b` | Which groups of `sdk.lock` to install | `core,app` |
-| `--prefix DIR` | Where everything goes | `AI6_SDK_HOME`, or `~/.ai6-sdk` |
+| `--prefix DIR` | Where everything goes | `AI6_SDK_HOME` (environment or `.env`), or `~/.ai6-sdk` |
 | `--check` | Report each item and what it would fetch, changing nothing; exit 1 if anything is missing | |
 | `--print-system` | Print the commands that install the `system` group, for this machine | |
 
@@ -94,10 +113,12 @@ cargo build --locked -p ai6 --features ai6/cli
 
 | Command | Does |
 | --- | --- |
-| `crates.py use DEPS_DIR [--out DIR] [--repo-config]` | Checks `crates/`, writes a cargo config outside the repository that replaces crates.io and each git source by `crates/`, and prints how to use it. Nothing is unpacked. `--repo-config` also writes this checkout's `.cargo/config.toml` |
-| `crates.py check DEPS_DIR` | Fails, naming what is missing, changed or stale |
-| `crates.py sync DEPS_DIR` | Makes `crates/` match `Cargo.lock`: fetches what is missing or changed, checks each `.crate` against the lock's checksum before unpacking it, removes what is gone |
-| `crates.py refresh DEPS_DIR` | `sync`, then a commit there, `DEPS_REF` in its Dockerfiles, and `app deps` in `sdk.lock` in a commit here |
+| `crates.py use [DEPS_DIR] [--out DIR] [--repo-config]` | Checks `crates/`, writes a cargo config outside the repository that replaces crates.io and each git source by `crates/`, and prints how to use it. Nothing is unpacked. `--repo-config` also writes this checkout's `.cargo/config.toml` |
+| `crates.py check [DEPS_DIR]` | Fails, naming what is missing, changed or stale |
+| `crates.py sync [DEPS_DIR]` | Makes `crates/` match `Cargo.lock`: fetches what is missing or changed, checks each `.crate` against the lock's checksum before unpacking it, removes what is gone |
+| `crates.py refresh [DEPS_DIR]` | `sync`, then a commit there, `DEPS_REF` in its Dockerfiles, and `app deps` in `sdk.lock` in a commit here |
+
+`DEPS_DIR` defaults to `AI6_SDK_DEPS`.
 
 A package taken from a git commit keeps its files with its inherited workspace settings written
 into its manifest, since a directory source reads each package alone; its `.cargo-checksum.json` has

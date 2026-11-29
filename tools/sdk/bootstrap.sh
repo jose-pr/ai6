@@ -3,12 +3,14 @@
 # the shell profile, PATH or the system, and never elevates. tools/sdk/README.md has the details.
 #
 # Usage: bootstrap.sh [--groups core,app] [--prefix DIR] [--check] [--print-system]
+#                     [--dotenv FILE] [--print-dotenv]
 set -eu
 
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 lock="$here/sdk.lock"
 groups=core,app
-prefix=${AI6_SDK_HOME:-${HOME:?}/.ai6-sdk}
+prefix=
+dotenv=$here/../../.env
 mode=install
 missing=0
 tmp_dir=
@@ -39,13 +41,136 @@ while [ $# -gt 0 ]; do
       mode=print-system
       shift
       ;;
+    --dotenv)
+      [ $# -ge 2 ] || die "--dotenv needs a value"
+      dotenv=$2
+      shift 2
+      ;;
+    --print-dotenv)
+      mode=print-dotenv
+      shift
+      ;;
     -h | --help)
-      sed -n '2,5p' "$0"
+      sed -n '2,6p' "$0"
       exit 0
       ;;
     *) die "unknown argument: $1" ;;
   esac
 done
+
+# The settings of a repository-root .env, for the keys the process environment leaves empty. The
+# rules are crates.py's read_dotenv, and tools/sdk/dotenv_vectors.txt holds the cases. Nothing in
+# the file is evaluated: a value is text with ${NAME} read from the environment as it was on entry,
+# and a value is never printed.
+dotenv_keys='AI6_SDK_HOME AI6_SDK_DEPS AI6_SDK_DEPS_URL AI6_SDK_FLUTTER_URL AI6_SDK_CRATES_URL AI6_OFFLINE'
+
+# Sets $expanded to $1 with each ${NAME} replaced by the environment's NAME.
+dotenv_expand() {
+  rest=$1
+  expanded=
+  open='${'
+  close='}'
+  while :; do
+    case $rest in
+      *"$open"*) ;;
+      *)
+        expanded=$expanded$rest
+        return 0
+        ;;
+    esac
+    head=${rest%%"$open"*}
+    tail=${rest#*"$open"}
+    case $tail in
+      *"$close"*) ;;
+      *)
+        expanded=$expanded$rest
+        return 0
+        ;;
+    esac
+    name=${tail%%"$close"*}
+    rest=${tail#*"$close"}
+    case $name in
+      '' | [0-9]* | *[!A-Za-z0-9_]*) expanded=$expanded$head$open$name$close ;;
+      *)
+        eval "value=\${$name-}"
+        expanded=$expanded$head$value
+        ;;
+    esac
+  done
+}
+
+load_dotenv() {
+  [ -f "$dotenv" ] || return 0
+  line_no=0
+  warned=' '
+  while IFS= read -r line || [ -n "$line" ]; do
+    line_no=$((line_no + 1))
+    line=${line#"${line%%[![:space:]]*}"}
+    line=${line%"${line##*[![:space:]]}"}
+    case $line in '' | '#'*) continue ;; esac
+    case $line in
+      *=*) ;;
+      *)
+        printf 'bootstrap: .env: ignoring line %s, which is not KEY=VALUE\n' "$line_no" >&2
+        continue
+        ;;
+    esac
+    key=${line%%=*}
+    value=${line#*=}
+    key=${key#"${key%%[![:space:]]*}"}
+    key=${key%"${key##*[![:space:]]}"}
+    value=${value#"${value%%[![:space:]]*}"}
+    case $key in
+      '' | [0-9]* | *[!A-Za-z0-9_]*)
+        printf 'bootstrap: .env: ignoring line %s, which is not KEY=VALUE\n' "$line_no" >&2
+        continue
+        ;;
+    esac
+    case " $dotenv_keys " in
+      *" $key "*) ;;
+      *)
+        case $warned in
+          *" $key "*) ;;
+          *)
+            warned="$warned$key "
+            printf 'bootstrap: .env: ignoring unknown key %s\n' "$key" >&2
+            ;;
+        esac
+        continue
+        ;;
+    esac
+    case $value in
+      "'"*"'")
+        expanded=${value#"'"}
+        expanded=${expanded%"'"}
+        ;;
+      \"*\")
+        expanded=${value#\"}
+        dotenv_expand "${expanded%\"}"
+        ;;
+      *) dotenv_expand "$value" ;;
+    esac
+    eval "dotenv_value_$key=\$expanded"
+  done <"$dotenv"
+  for key in $dotenv_keys; do
+    eval "current=\${$key-}"
+    eval "file_value=\${dotenv_value_$key-}"
+    if [ -z "$current" ] && [ -n "$file_value" ]; then
+      eval "$key=\$file_value"
+      export "$key"
+    fi
+  done
+}
+
+load_dotenv
+if [ "$mode" = print-dotenv ]; then
+  for key in $dotenv_keys; do
+    eval "current=\${$key-}"
+    [ -z "$current" ] || printf '%s=%s\n' "$key" "$current"
+  done
+  exit 0
+fi
+[ -n "$prefix" ] || prefix=${AI6_SDK_HOME:-${HOME:?}/.ai6-sdk}
 
 for group in $(printf '%s' "$groups" | tr ',' ' '); do
   case $group in

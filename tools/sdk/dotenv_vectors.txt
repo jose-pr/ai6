@@ -1,0 +1,84 @@
+# Cases for the three readers of a repository-root `.env`: read_dotenv in crates.py, bootstrap.sh and
+# bootstrap.ps1 (`--print-dotenv`). test_dotenv.py runs all three on each case.
+#
+#   === name        starts a case
+#   env KEY=VALUE   a variable of the process environment (nothing else is set)
+#   | text          one line of the file, after "| "
+#   > KEY=VALUE     a setting that results, in the order of DOTENV_KEYS; nothing else may result
+#   ! text          a warning line the reader prints holds this text; no other warning is printed
+#   x text          text that no output may hold (a value that must never be echoed)
+
+=== plain pairs, comments and blank lines
+| # paths for this machine
+|
+| AI6_SDK_HOME=/opt/sdk
+|   AI6_OFFLINE = auto
+> AI6_SDK_HOME=/opt/sdk
+> AI6_OFFLINE=auto
+
+=== a variable is expanded from the process environment
+env HOME=/home/dev
+| AI6_SDK_HOME=${HOME}/x
+> AI6_SDK_HOME=/home/dev/x
+
+=== an unset variable expands to nothing
+| AI6_SDK_HOME=${AI6_NOT_SET_ANYWHERE}/x
+> AI6_SDK_HOME=/x
+
+=== the process environment wins over the file
+env AI6_SDK_HOME=/from/env
+| AI6_SDK_HOME=/from/file
+> AI6_SDK_HOME=/from/env
+
+=== a key the file leaves out stays as the environment has it
+env AI6_OFFLINE=on
+| AI6_SDK_HOME=/opt/sdk
+> AI6_SDK_HOME=/opt/sdk
+> AI6_OFFLINE=on
+
+=== double quotes are removed and still expand
+env HOME=/home/dev
+| AI6_SDK_HOME="${HOME}/with space"
+> AI6_SDK_HOME=/home/dev/with space
+
+=== single quotes are removed and take the text as it is
+env HOME=/home/dev
+| AI6_SDK_HOME='${HOME}/lit'
+> AI6_SDK_HOME=${HOME}/lit
+
+=== nothing but ${NAME} is expanded
+env HOME=/home/dev
+| AI6_SDK_HOME=$HOME/~/${1}/${}/${HOME
+> AI6_SDK_HOME=$HOME/~/${1}/${}/${HOME
+
+=== a value takes no inline comment
+| AI6_SDK_HOME=/opt/a#b # c
+> AI6_SDK_HOME=/opt/a#b # c
+
+=== the last of a repeated key wins
+| AI6_SDK_HOME=/first
+| AI6_SDK_HOME=/second
+> AI6_SDK_HOME=/second
+
+=== an empty value is no value
+env AI6_SDK_HOME=/from/env
+| AI6_OFFLINE=
+| AI6_SDK_HOME=
+> AI6_SDK_HOME=/from/env
+
+=== an unknown key warns once, by name, and its value is never printed
+| TOKEN=hunter2
+| TOKEN=hunter2
+| AI6_SDK_HOME=/opt/sdk
+! unknown key TOKEN
+x hunter2
+> AI6_SDK_HOME=/opt/sdk
+
+=== a line that is not KEY=VALUE warns with its number and not its text
+| AI6_SDK_HOME=/opt/sdk
+| just some words
+| 9KEY=1
+! line 2
+! line 3
+x just some words
+> AI6_SDK_HOME=/opt/sdk

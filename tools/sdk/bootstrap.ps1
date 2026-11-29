@@ -2,6 +2,7 @@
 # the shell profile, PATH or the system, and never elevates. tools/sdk/README.md has the details.
 #
 # Usage: bootstrap.ps1 [--groups core,app] [--prefix DIR] [--check] [--print-system]
+#                      [--dotenv FILE] [--print-dotenv]
 #
 # Runs on Windows PowerShell 5.1, which is all a clean Windows has, as well as on PowerShell 7.
 
@@ -14,12 +15,11 @@ function Die([string] $message) {
     exit 1
 }
 
-if ($env:OS -ne 'Windows_NT') { Die 'use bootstrap.sh on Linux and macOS' }
-
 $here = $PSScriptRoot
 $lockPath = Join-Path $here 'sdk.lock'
 $groups = @('core', 'app')
-$prefix = if ($env:AI6_SDK_HOME) { $env:AI6_SDK_HOME } else { Join-Path $HOME '.ai6-sdk' }
+$prefix = ''
+$dotenv = Join-Path (Split-Path (Split-Path $here)) '.env'
 $mode = 'install'
 $script:missing = $false
 
@@ -36,13 +36,82 @@ for ($i = 0; $i -lt $args.Count; $i++) {
         }
         '--check' { $mode = 'check' }
         '--print-system' { $mode = 'print-system' }
+        '--dotenv' {
+            if ($i + 1 -ge $args.Count) { Die '--dotenv needs a value' }
+            $dotenv = [string] $args[++$i]
+        }
+        '--print-dotenv' { $mode = 'print-dotenv' }
         { $_ -in '-h', '--help' } {
-            Get-Content -LiteralPath $PSCommandPath -TotalCount 4 | ForEach-Object { $_ -replace '^# ?', '' }
+            Get-Content -LiteralPath $PSCommandPath -TotalCount 5 | ForEach-Object { $_ -replace '^# ?', '' }
             exit 0
         }
         default { Die "unknown argument: $($args[$i])" }
     }
 }
+# The settings of a repository-root .env, for the keys the process environment leaves empty. The
+# rules are crates.py's read_dotenv, and tools/sdk/dotenv_vectors.txt holds the cases. Nothing in
+# the file is evaluated: a value is text with ${NAME} read from the environment as it was on entry,
+# and a value is never printed.
+$dotenvKeys = 'AI6_SDK_HOME', 'AI6_SDK_DEPS', 'AI6_SDK_DEPS_URL', 'AI6_SDK_FLUTTER_URL', 'AI6_SDK_CRATES_URL', 'AI6_OFFLINE'
+
+function ExpandDotenv([string] $text) {
+    [regex]::Replace($text, '\$\{([A-Za-z_][A-Za-z0-9_]*)\}', {
+        param($match)
+        $found = [Environment]::GetEnvironmentVariable($match.Groups[1].Value)
+        if ($found) { $found } else { '' }
+    })
+}
+
+function LoadDotenv([string] $path) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return }
+    $values = @{}
+    $warned = @{}
+    $number = 0
+    foreach ($raw in [IO.File]::ReadAllLines($path)) {
+        $number++
+        $line = $raw.Trim()
+        if ($line -eq '' -or $line.StartsWith('#')) { continue }
+        $at = $line.IndexOf('=')
+        $key = if ($at -ge 0) { $line.Substring(0, $at).Trim() } else { '' }
+        if ($at -lt 0 -or $key -cnotmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
+            [Console]::Error.WriteLine("bootstrap: .env: ignoring line $number, which is not KEY=VALUE")
+            continue
+        }
+        if ($dotenvKeys -cnotcontains $key) {
+            if (-not $warned.ContainsKey($key)) {
+                $warned[$key] = $true
+                [Console]::Error.WriteLine("bootstrap: .env: ignoring unknown key $key")
+            }
+            continue
+        }
+        $value = $line.Substring($at + 1).Trim()
+        if ($value.Length -ge 2 -and $value.StartsWith("'") -and $value.EndsWith("'")) {
+            $value = $value.Substring(1, $value.Length - 2)
+        } else {
+            if ($value.Length -ge 2 -and $value.StartsWith('"') -and $value.EndsWith('"')) {
+                $value = $value.Substring(1, $value.Length - 2)
+            }
+            $value = ExpandDotenv $value
+        }
+        $values[$key] = $value
+    }
+    foreach ($key in $dotenvKeys) {
+        if (-not [Environment]::GetEnvironmentVariable($key) -and $values[$key]) {
+            [Environment]::SetEnvironmentVariable($key, $values[$key], 'Process')
+        }
+    }
+}
+
+LoadDotenv $dotenv
+if ($mode -eq 'print-dotenv') {
+    foreach ($key in $dotenvKeys) {
+        $found = [Environment]::GetEnvironmentVariable($key)
+        if ($found) { Write-Output "$key=$found" }
+    }
+    exit 0
+}
+if ($env:OS -ne 'Windows_NT') { Die 'use bootstrap.sh on Linux and macOS' }
+if (-not $prefix) { $prefix = if ($env:AI6_SDK_HOME) { $env:AI6_SDK_HOME } else { Join-Path $HOME '.ai6-sdk' } }
 foreach ($group in $groups) {
     if ($group -notin 'core', 'app', 'api', 'docs', 'test') {
         Die "unknown group: $group (core, app, api, docs, test)"
