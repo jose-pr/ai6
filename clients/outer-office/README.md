@@ -273,6 +273,11 @@ dart run tool/cdn_files.dart fill --deps "$AI6_SDK_DEPS"   # PowerShell: "$env:A
 Every web build, a release one included, runs `tool/cdn_files.dart fill` after
 `flutter build web`: it puts the fallback fonts into `build/web` (below).
 
+The built bundle has no base path of its own: `web/oo_base.js` (the first script in `index.html`) sets
+the document's base to the directory the page was loaded from, so one `build/web` serves at `/`, `/oo/`
+or any other mount path with no build flag. Serve a mount path with a trailing slash; a server must
+redirect `/oo` to `/oo/`, since without the slash the base would be the parent directory.
+
 An image with all of this in it, on any base and any Flutter, is one `podman build` away:
 `containers/README.md` on the
 [`deps` branch](https://github.com/jose-pr/ai6/blob/deps/containers/README.md).

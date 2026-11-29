@@ -585,6 +585,10 @@ is 443:
 | `/pages/` | The gateway, unless `[unex.pages] origin` gives [her pages](assistant.md#pages-she-publishes) their own origin |
 | Anything else | The files of `build/web`, with no fallback to `index.html`: the app's routes are in the fragment of its URL, so `/` is the only page |
 
+The build has no base path baked in (`oo_base.js` takes it from where the page was loaded), so the
+same files serve at `/` or under any other path; a path with no trailing slash must be redirected to
+one by the proxy.
+
 The proxy must not add a `Content-Security-Policy` of its own to `/pages/`: a browser enforces every policy it receives, so the app's would block a page's scripts, and each page has its own sandbox policy from the gateway. In nginx, an `add_header` in the `location` stops the server's being inherited. It must pass `Cookie` and `Set-Cookie` under `/pages/` and `/v1/auth/` as they are: a page opened by itself names its viewer by the page cookie a sign-in sets (`ai6_pages`, for `/pages/`), unless the page authenticator below names them.
 
 ### Pages by themselves

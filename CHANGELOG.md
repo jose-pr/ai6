@@ -332,6 +332,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The Outer Office web build serves at any mount path: `index.html` no longer carries a `<base href>` fixed by `flutter build web --base-href`, and `oo_base.js` sets the base to the directory the page was loaded from, so one build works at `/` and under a prefix without a rebuild. A mount path must end in a slash (a proxy redirects one without).
+
 - A `done` a person disputed (or failed in verification) no longer counts towards a promotion: M counts each such Run as failed, for the Missions count, the failure rate and the brief it files, until a `confirmed` verdict restores it. Moneypenny's routes and Outer Office accept the `held` Mission state, a Green Ink route takes `tab=expired`, and the Overview's Missions tile links to held Missions too.
 
 - A Run whose Theater is remote and whose harness is Claude Code no longer sends its first message before the hook that turns its shell to the Theater is in force. The message is held until the plugin's start hook reports; if it does not within `[theater_tools] take_over_wait` (30 seconds; `none` waits as long as it takes) the Run does not start, and a Run never goes on without the take-over. A tool the harness calls before the hook is in force ends the start, a Claude Code older than the hook's minimum (2.1.295) is refused, and a resumed Run holds its message the same way.
