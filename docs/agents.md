@@ -970,19 +970,20 @@ signs in that epoch itself, so two signers of one Registry are kept apart by the
 epoch.
 
 **Station certificates.** A Station's published sealing key says nothing of whose it is, since every Station writes the
-Registry. A scope key is wrapped, a gateway request sealed and M's key sealed only to the key a Station certificate
-names: the root, or M's key certified for `station-sealing`, signs the Station's ID, its sealing key and the key it signs
-its answers with (`sealing.sign`, beside its sealing key), with a serial and a validity period; M's certificate travels
-with one M issued, and M can make a Station nothing more than a Station. On the Station's own host, `ai6 secret-trust
-station-keys` prints both keys; carry them to the certifying host by hand (the Registry's copy is what anyone could
-write), and run `ai6 secret-trust certify-station --issuer m.key --issuer-certificate m.cert --station ID --sealing-key
-KEY --signing-key ed25519:HEX --serial 1 --days 90`, with `--headquarters` for a Station M's key may be sealed to, then
-`--publish` to store it in the Registry or `--out` to leave it in the Station's sealing directory as `sealing.cert`, which
-the Station publishes itself at start. A grant to a Station with no valid certificate is refused, naming what to run; a
-`pins` entry is an extra check beside it. A Station accepts a higher serial of a Station's certificate from then on, as it
-does M's. `uncertified_stations` in the trust file (`ai6 secret-trust pin --uncertified-stations`) is the reported
-weakening that wraps to a published key with no certificate, as before. What a Station's trust gives up is named at each
-check-in (`secrets_weakened`), journaled once at start (`secret.trust.weakened`) and printed to standard error.
+Registry. A scope key is wrapped, a harness login sealed, a gateway request sealed and M's key sealed only to the key a
+Station certificate names: the root, or M's key certified for `station-sealing`, signs the Station's ID, its sealing key
+and the key it signs its answers with (`sealing.sign`, beside its sealing key), with a serial and a validity period; M's
+certificate travels with one M issued, and M can make a Station nothing more than a Station. On the Station's own host,
+`ai6 secret-trust station-keys` prints both keys; carry them to the certifying host by hand (the Registry's copy is what
+anyone could write), and run `ai6 secret-trust certify-station --issuer m.key --issuer-certificate m.cert --station ID
+--sealing-key KEY --signing-key ed25519:HEX --serial 1 --days 90`, with `--headquarters` for a Station M's key may be
+sealed to, then `--publish` to store it in the Registry or `--out` to leave it in the Station's sealing directory as
+`sealing.cert`, which the Station publishes itself at start. A grant or login seal to a Station with no valid certificate
+is refused, naming what to run; a `pins` entry is an extra check beside it. A Station accepts a higher serial of a
+Station's certificate from then on, as it does M's. `uncertified_stations` in the trust file (`ai6 secret-trust pin
+--uncertified-stations`) is the reported weakening that wraps and seals to a published key with no certificate, as
+before. What a Station's trust gives up is named at each check-in (`secrets_weakened`), journaled once at start
+(`secret.trust.weakened`) and printed to standard error.
 
 **What a Registry writer can still do.** Value records and the request, claim and answer records are not signed, so a
 Station that writes the Registry can delete or tombstone a value, or remove a request before it is served: every reader
@@ -1288,10 +1289,13 @@ ai6 pools add-login grok-free shared --handler acp --from /srv/login-home --stat
   and records an audit event (`pool.login.add`) first: a refused audit refuses the command. It takes
   nothing from the host, never prints a file, and refuses an account that already holds a login
   unless `--replace` (`pool.login.replace`). `--handler` must be the handler the pool serves, so a
-  login is not sealed under the wrong account. A Station named must have published its sealing key,
-  which every Station does when it starts.
+  login is not sealed under the wrong account. Every Station named must hold a Station certificate
+  (`ai6 secret-trust certify-station`), unless `sealing.trust` sets `uncertified_stations`; existing
+  sealed logins stay readable and renewable under the keys already sealed inside them, and
+  `add-login --replace` re-seals to each Station's certified key.
 - `ai6 pools add-station POOL ACCOUNT STATION` and `ai6 pools remove-station POOL ACCOUNT STATION`
-  change which Stations may hold it, on a host whose Station already holds it (sealing needs its key).
+  change which Stations may hold it, on a host whose Station already holds it (sealing needs its key,
+  and the added Station needs a Station certificate unless `uncertified_stations` is set).
   Removing a Station drops its sealed copy from the next revision on; what it already opened stays with
   it, so replace a login that Station should no longer have (`add-login --replace`). The last Station
   cannot be removed. Audited as `pool.login.station.add` and `pool.login.station.remove`.
@@ -1318,7 +1322,7 @@ Forgetting without signing out happens at once (`204`). A new Station, a removed
 need a Station that holds the login, so they are recorded on the login (`202`, shown on the board as
 waiting) and a Station that holds it makes them at its next check-in, auditing each as it does
 (`pool.login.station.added` and the like, by the Station). A request nothing can ever make (a Station
-with no sealing key, the last Station, a sign-out that failed) is cleared with its reason as the
+with no certificate or sealing key, the last Station, a sign-out that failed) is cleared with its reason as the
 login's last result.
 
 #### Needs a person
