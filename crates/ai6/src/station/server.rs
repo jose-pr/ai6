@@ -1577,11 +1577,11 @@ fn cable_endpoints(
 fn cable_residents(roster: &Roster, station: &str, target: &CableTarget) -> Vec<CableEndpoint> {
     let now = unix_now() as i64;
     let mut found = Vec::new();
-    let mut serve = |operation: &roster::Operation, agent: &roster::Agent| {
+    let mut serve = |operation: &roster::Operation, agent: &roster::Agent| -> bool {
         if agent.retirement(now) == roster::Retirement::Retired {
-            return;
+            return false;
         }
-        if let Ok(endpoint) = CableEndpoint::try_new(
+        match CableEndpoint::try_new(
             agent.id.clone(),
             operation.id.clone(),
             operation.theater.clone(),
@@ -1589,14 +1589,36 @@ fn cable_residents(roster: &Roster, station: &str, target: &CableTarget) -> Vec<
             None,
             None,
         ) {
-            found.push(endpoint);
+            Ok(endpoint) => {
+                found.push(endpoint);
+                true
+            }
+            Err(_) => false,
         }
     };
     match (target.scope(), target.name()) {
         (CableScope::Agent, Some(name)) => {
+            let mut posted = false;
             for operation in roster.operations() {
                 if let Ok(agent) = roster.agent(Some(&operation.id), name) {
-                    serve(operation, &agent);
+                    posted |= serve(operation, &agent);
+                }
+            }
+            // A charge's Agent is kept by the charge, not posted to the Operation its Cables go in,
+            // and a charge that has taken no turn has no Run to be reached at: the Cable waits for
+            // the charge in that Operation all the same.
+            if !posted && let Ok(agent) = roster.agent(None, name) {
+                for charge in roster.charges().values() {
+                    let kept_by =
+                        |id: &str| id == agent.id || agent.aliases.iter().any(|a| a == id);
+                    if kept_by(&charge.settings.agent)
+                        && let Some(operation) = charge
+                            .settings
+                            .cable_operation(&charge.scope)
+                            .and_then(|operation| roster.operation(operation).ok())
+                    {
+                        serve(operation, &agent);
+                    }
                 }
             }
         }
@@ -1608,7 +1630,10 @@ fn cable_residents(roster: &Roster, station: &str, target: &CableTarget) -> Vec<
                     operation.id
                 ));
                 if let Some(charge) = charge {
-                    if let Ok(agent) = roster.agent(Some(&operation.id), &charge.settings.agent) {
+                    if let Ok(agent) = roster
+                        .agent(Some(&operation.id), &charge.settings.agent)
+                        .or_else(|_| roster.agent(None, &charge.settings.agent))
+                    {
                         serve(operation, &agent);
                     }
                 } else {

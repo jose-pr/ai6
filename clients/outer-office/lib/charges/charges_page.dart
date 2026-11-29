@@ -248,6 +248,12 @@ class _ChargeCard extends StatelessWidget {
                 '${charge.turnsLastHour} turns in the last hour',
                 style: muted,
               ),
+              if (charge.pendingMessages > 0)
+                Text(
+                  '${charge.pendingMessages}${charge.pendingMessagesMore ? '+' : ''} '
+                  'messages waiting for its next turn',
+                  style: muted,
+                ),
             ],
           ),
         ),

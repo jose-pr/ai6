@@ -320,6 +320,22 @@ void main() {
     expect(find.textContaining('Asked to run now'), findsOneWidget);
   });
 
+  testWidgets('a charge says how many messages wait for its next turn', (
+    tester,
+  ) async {
+    final board = _board([
+      _charge('operation:G', extra: {'pending_messages': 2}),
+      _charge(
+        'operation:H',
+        extra: {'pending_messages': 5, 'pending_messages_more': true},
+      ),
+      _charge('operation:K'),
+    ]);
+    await _show(tester, _chargesHost(board));
+    expect(find.text('2 messages waiting for its next turn'), findsOneWidget);
+    expect(find.text('5+ messages waiting for its next turn'), findsOneWidget);
+    expect(find.textContaining('messages waiting'), findsNWidgets(2));
+  });
   testWidgets('Run now reports a turn that is already running', (tester) async {
     final wakes = <String>[];
     final board = _board(

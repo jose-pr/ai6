@@ -946,3 +946,96 @@ async fn a_charge_turn_after_a_roster_apply_spawns_on_the_new_roster() {
     TURNS.lock().unwrap().remove(&key(tag));
     charges::close_all(&state).await;
 }
+
+/// The Queued Cables waiting for `agent` as a whole, with no Run named.
+fn queued_for(state: &DaemonState, agent: &str) -> Vec<String> {
+    state
+        .intake
+        .cable_inbox(agent, None, 100, None)
+        .unwrap()
+        .into_iter()
+        .filter(|cable| {
+            cable.recipients().iter().any(|recipient| {
+                recipient.agent() == agent
+                    && recipient.run_id().is_none()
+                    && recipient.state()
+                        == crate::directorates::registry::cables::CableState::Queued
+            })
+        })
+        .map(|cable| cable.id().to_owned())
+        .collect()
+}
+
+#[cfg(feature = "cables-mcp")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_to_a_charge_that_never_took_a_turn_is_stored_pending_and_delivered_at_its_first_wake()
+ {
+    use crate::directorates::registry::cables::{
+        CablePrincipal, CableScope, CableSendRequest, CableTarget,
+    };
+    let _only = M_CHARGE.lock().await;
+    let root = tempfile::tempdir().unwrap();
+    let (tag, station) = ("p1", "stn-p1");
+    // M's charge is kept by Agent `kp1`, which its Operation does not post, and sends and receives
+    // its Cables in that Operation: with no Run yet, nothing but the roster says where it waits.
+    let state = super::station_with(
+        root.path(),
+        tag,
+        station,
+        "wake_every = \"none\"\n\n[charge.m]\nagent = \"kp1\"\nwake_every = \"none\"\noperation = \"P1\"\n",
+        "",
+        &super::Extra {
+            operation: "roster = [\"007\"]\n",
+            ..super::Extra::default()
+        },
+    );
+    let (operation, agent) = names(tag);
+    let (key, scope) = (charges::run_key(&ChargeScope::M), "m".to_owned());
+    acting(key.clone(), |_, _| {});
+    charges::tend(&state, true, true).await;
+    assert!(state.charges.is_live(&scope));
+    let before = state.intake.charge(&scope).unwrap().unwrap();
+    assert!(before.provider_id.is_none(), "the charge took no turn");
+
+    // A person's assistant sends it a message, as the conversation does.
+    let from = CablePrincipal::try_new(
+        "007".to_owned(),
+        operation.clone(),
+        None,
+        station.to_owned(),
+        None,
+        None,
+    )
+    .unwrap()
+    .with_on_behalf_of("person-1".to_owned())
+    .unwrap();
+    state
+        .cables
+        .send(
+            &from,
+            CableSendRequest::new(
+                CableTarget::try_new(CableScope::Agent, Some(agent.clone())).unwrap(),
+                "please look at the build".to_owned(),
+                "msg-1".to_owned(),
+            ),
+        )
+        .expect("a configured charge's Agent is reachable before its first turn");
+    assert_eq!(queued_for(&state, &agent).len(), 1, "stored Queued");
+    assert!(
+        state
+            .intake
+            .charge(&scope)
+            .unwrap()
+            .unwrap()
+            .provider_id
+            .is_none()
+    );
+
+    // The first wake hands it over as a cable event, and nothing is pending after.
+    headquarters_until(&state, "the first turn", || turns_of(&state, &scope) == 1).await;
+    let told = heard(&key, "cable");
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].to_string().contains("please look at the build"));
+    assert!(queued_for(&state, &agent).is_empty());
+    charges::close_all(&state).await;
+}

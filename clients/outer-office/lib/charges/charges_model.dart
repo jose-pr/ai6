@@ -35,6 +35,8 @@ class ChargeSummary {
     required this.canConverse,
     required this.canInterrupt,
     this.turnUnderWay = false,
+    this.pendingMessages = 0,
+    this.pendingMessagesMore = false,
     this.agent,
     this.handler,
     this.model,
@@ -67,6 +69,8 @@ class ChargeSummary {
       canConverse: json['can_converse'] as bool? ?? false,
       canInterrupt: json['can_interrupt'] as bool? ?? false,
       turnUnderWay: json['running'] as bool? ?? false,
+      pendingMessages: (json['pending_messages'] as num?)?.toInt() ?? 0,
+      pendingMessagesMore: json['pending_messages_more'] as bool? ?? false,
       logbook: [
         for (final line in json['logbook'] as List<dynamic>? ?? const [])
           ChargeLogLine.fromJson(line as Map<String, dynamic>),
@@ -108,6 +112,12 @@ class ChargeSummary {
 
   /// Whether the person may interrupt its turn, and so ask it to run now.
   final bool canInterrupt;
+
+  /// Messages queued for its Agent that no turn has taken yet.
+  final int pendingMessages;
+
+  /// Whether more messages wait than [pendingMessages] counts.
+  final bool pendingMessagesMore;
 
   /// Its logbook, oldest first; only in the detail read.
   final List<ChargeLogLine> logbook;

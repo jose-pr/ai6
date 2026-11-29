@@ -308,6 +308,12 @@ once. Attaching, detaching, every prompt, answer and interrupt are audited befor
 (`charge.attach`, `charge.detach`, `charge.prompt`, `charge.answer`, `charge.interrupt`, naming the
 person, never the text of a prompt).
 
+A message sent to a charge's Agent as a Cable before the charge has taken a turn (it has no Run yet)
+is stored, queued, for the charge's Agent in the Operation its Cables go in, and handed to it as a
+`cable` event at its first wake. `GET /v1/user/charges` shows how many wait (`pending_messages`, and
+`pending_messages_more` when the count stopped at the Registry's Cable page), and the Charges page says
+so.
+
 A prompt is one turn of the Run's own provider session: no new Run starts and no Mission is made, and
 the Station's logbook names who prompted it. If a wake's turn is running, the prompt waits behind it
 and runs when it ends, never inside it; a prompt does not use up the hour's `max_turns_per_hour`. A

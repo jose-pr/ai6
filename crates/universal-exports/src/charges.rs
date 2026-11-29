@@ -75,9 +75,47 @@ pub(crate) struct ChargeView {
     can_converse: bool,
     /// Whether the person may interrupt its turn.
     can_interrupt: bool,
+    /// Messages queued for its Agent that no turn has taken yet, counted up to the Registry's
+    /// Cable page; absent when none wait.
+    #[serde(skip_serializing_if = "is_zero")]
+    pending_messages: u64,
+    /// Whether more than `pending_messages` wait: the count stops at the Cable page.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pending_messages_more: bool,
     /// Whether a person has acknowledged the failure of its last turn.
     #[serde(skip)]
     acknowledged: bool,
+}
+
+fn is_zero(count: &u64) -> bool {
+    *count == 0
+}
+
+/// How many Cables wait for `agent` as a whole, and whether the Registry's page cut the count.
+async fn pending_messages(gateway: &Gateway, agent: Option<&str>) -> (u64, bool) {
+    let (Some(registry), Some(agent)) = (gateway.registry.clone(), agent.map(str::to_owned)) else {
+        return (0, false);
+    };
+    tokio::task::spawn_blocking(move || {
+        let page = registry.limits().cables.page.or_max();
+        let waiting = registry.cable_inbox(&agent, None, page, None).ok()?;
+        let count = waiting
+            .iter()
+            .filter(|cable| {
+                cable.recipients().iter().any(|recipient| {
+                    recipient.agent() == agent
+                        && recipient.run_id().is_none()
+                        && recipient.state()
+                            == ai6::directorates::registry::cables::CableState::Queued
+                })
+            })
+            .count() as u64;
+        Some((count, waiting.len() >= page))
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or((0, false))
 }
 
 /// A charge's view with its logbook, oldest first.
@@ -305,6 +343,7 @@ async fn view(
     let held = record
         .as_ref()
         .is_some_and(|record| record.lease_expires > sources.now);
+    let (pending, more) = pending_messages(gateway, agent.as_deref()).await;
     let view = ChargeView {
         scope: scope.to_owned(),
         agent,
@@ -333,6 +372,8 @@ async fn view(
         }),
         can_converse,
         can_interrupt,
+        pending_messages: pending,
+        pending_messages_more: more,
         acknowledged: record.as_ref().is_some_and(acknowledged),
     };
     Some((view, record))
@@ -893,5 +934,57 @@ mod tests {
         assert_eq!(audited.len(), 3, "{audited:?}");
         assert!(audited.iter().all(|audit| audit.target == "operation:G"));
         assert!(audited.iter().all(|audit| !audit.actor.is_empty()));
+    }
+
+    #[tokio::test]
+    async fn a_charge_shows_the_messages_queued_for_its_agent_that_no_turn_has_taken() {
+        use ai6::directorates::registry::cables::{
+            Cable, CableDraft, CableRecipient, CableScope, CableState, CableTarget,
+        };
+        let served = served_charges().await;
+        let listed: Vec<Value> = get(&served, &served.operator, "")
+            .await
+            .json()
+            .await
+            .unwrap();
+        let agent = listed[0]["agent"].as_str().unwrap().to_owned();
+        assert!(
+            listed[0].get("pending_messages").is_none(),
+            "none waits: {}",
+            listed[0]
+        );
+
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64();
+        let send = |id: &str, to: &str| {
+            let cable = Cable::try_new(
+                CableDraft::new(
+                    "007".into(),
+                    "G".into(),
+                    "worker".into(),
+                    CableTarget::try_new(CableScope::Agent, Some(to.into())).unwrap(),
+                    "please look at the build".into(),
+                    vec![CableRecipient::try_new(to.into(), None, CableState::Queued).unwrap()],
+                    id.into(),
+                    id.into(),
+                    now - 1.0,
+                    now + 3_600.0,
+                ),
+                &Default::default(),
+            )
+            .unwrap();
+            served.registry.submit_cable(&cable).unwrap();
+        };
+        send("cable-1", &agent);
+        send("cable-2", "someone-else");
+        let listed: Vec<Value> = get(&served, &served.operator, "")
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(listed[0]["pending_messages"], 1, "{}", listed[0]);
+        assert!(listed[0].get("pending_messages_more").is_none());
     }
 }
