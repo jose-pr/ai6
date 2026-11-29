@@ -162,6 +162,19 @@ pub(super) const STEPS: &[Step] = &[
         #[cfg(feature = "postgres")]
         postgres: "ALTER TABLE ai6_reports DROP COLUMN session_id",
     },
+    // When a Source's cursor was stored; a cursor kept before the column has no known time, and
+    // `0` reads as unknown until the next poll stores it again.
+    Step {
+        name: "source_cursors.updated",
+        table: "ai6_source_cursors",
+        column: "updated",
+        retires: false,
+        into: "",
+        #[cfg(feature = "sqlite")]
+        sqlite: "ALTER TABLE ai6_source_cursors ADD COLUMN updated REAL NOT NULL DEFAULT 0",
+        #[cfg(feature = "postgres")]
+        postgres: "ALTER TABLE ai6_source_cursors ADD COLUMN updated DOUBLE PRECISION NOT NULL DEFAULT 0",
+    },
     // The final report's key was its primary key, which neither database adds or drops in place.
     Step {
         name: "final_reports.run_id",

@@ -85,6 +85,22 @@ impl ChargeDesk {
             .and_then(|last| *last)
     }
 
+    /// Each charge this Station runs with when its last turn ended and how long ago that was at
+    /// `now`; `null` for a charge that has not taken a turn here.
+    pub(super) fn turn_ages(&self, now: f64) -> Vec<serde_json::Value> {
+        self.all()
+            .into_iter()
+            .map(|live| {
+                let ended = live.last_turn_ended.lock().ok().and_then(|last| *last);
+                serde_json::json!({
+                    "scope": live.scope.to_string(),
+                    "last_turn_ended": ended,
+                    "age_secs": ended.map(|ended| (now - ended).max(0.0)),
+                })
+            })
+            .collect()
+    }
+
     /// The charges this Station runs whose turns failed in a row as often as their `failing_after`
     /// says: the scope, how many in a row, and how the last one ended.
     pub(super) fn failing(&self) -> Vec<(String, u32, String)> {
@@ -208,6 +224,8 @@ pub(super) struct Live {
     /// When its turns of the last hour began.
     turns: Mutex<Vec<f64>>,
     last_wake: Mutex<Option<f64>>,
+    /// When its last turn ended, failed or not, as Unix seconds.
+    last_turn_ended: Mutex<Option<f64>>,
     /// The logbook has said the hour's turns are spent.
     quota_noted: AtomicBool,
     harness: Mutex<Option<turn::Harnessed>>,
@@ -568,6 +586,7 @@ async fn open(state: &DaemonState, charge: &Charge, record: &ChargeRecord) -> Ar
             dropped: AtomicU64::new(0),
             turns: Mutex::new(record.turns.clone()),
             last_wake: Mutex::new(record.last_wake),
+            last_turn_ended: Mutex::new(None),
             quota_noted: AtomicBool::new(false),
             harness: Mutex::new(None),
             triage_harness: Mutex::new(None),
@@ -1524,6 +1543,9 @@ async fn run_turn(
 /// Counts a turn that ended `ended` in the charge's run of failures, and journals a failed one with
 /// how many failed in a row.
 fn note_turn(state: &DaemonState, live: &Live, failed: bool, ended: &str) {
+    if let Ok(mut last) = live.last_turn_ended.lock() {
+        *last = Some(unix_now());
+    }
     if !failed {
         live.failed_turns.store(0, Ordering::Release);
         live.retried.store(false, Ordering::Release);

@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - A Windows Station reports a load average. Windows keeps none (sysinfo answered zeros, so the Stations view showed `load unknown`), so the Station now estimates one as psutil does: it samples the processor queue, adds the busy CPUs so the figure compares with a Linux host's load, and folds each sample into an average with a one-minute window. It is unknown until a full sample exists. One sampler thread serves the process, paced by `load_sample_every` in the `station` record (default 5 seconds, `0` leaves the load unknown, applied without a restart).
 
+- The check-in carries ages: each `source_polls` entry has `cursor_updated` and `cursor_age_secs` (the Registry now keeps when a Source's cursor was stored), and `charges` lists each charge a Station runs with `last_turn_ended` and `age_secs`. They are data; no limit flags them.
+
 - A Station that does not hold the Headquarters lease no longer reports its Sources as silent: it clears its poll board each round, and a Station that takes the lease again starts from a fresh one, so a `source-poll` degradation does not outlive the role.
 
 - A Source's health says where its poll failed: each `source_polls` entry of a Station's check-in carries a `state` (`never_ran`, `running`, `ok`, `failed`) and, for a failed poll, the `step` (`build`, `cursor`, `fetch`, `deliver`, `cursor-store`) and its `error`, and the `source-poll` degradation names the step. A poll that cannot take an item now fails at `deliver` and keeps its cursor instead of moving past the item.

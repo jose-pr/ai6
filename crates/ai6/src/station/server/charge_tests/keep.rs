@@ -231,6 +231,37 @@ async fn an_idle_charge_takes_no_timer_turn_and_wakes_again_when_a_mission_opens
     charges::close_all(&state).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_charge_reports_how_long_ago_its_last_turn_ended() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "k10";
+    let state = station(
+        root.path(),
+        tag,
+        "test",
+        "wake_every = 4
+",
+        "",
+    );
+    charges::tend(&state, false, true).await;
+    let ages = state.charges.turn_ages(unix_now());
+    assert_eq!(ages[0]["scope"], scope(tag).as_str());
+    assert!(
+        ages[0]["last_turn_ended"].is_null(),
+        "no turn has ended yet"
+    );
+
+    state
+        .intake
+        .wake_charge_now(&scope(tag), "person-1")
+        .unwrap();
+    tend_until(&state, "the person's turn", || turns(&state, tag) == 1).await;
+    let ages = state.charges.turn_ages(unix_now() + 100.0);
+    let age = ages[0]["age_secs"].as_f64().expect("a turn has ended");
+    assert!((100.0..160.0).contains(&age), "{age}");
+    charges::close_all(&state).await;
+}
+
 /// What the charge's timer counts from after a person's ask has been answered by a turn, with
 /// `settings` on its record.
 async fn timer_base_after_a_wake_now(tag: &str, settings: &str) -> Option<f64> {

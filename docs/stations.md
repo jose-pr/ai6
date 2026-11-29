@@ -321,7 +321,10 @@ Each Source's poll is in the check-in's `source_polls`: when one last finished, 
 for a Source that has not polled yet, `running`, `ok` or `failed`) and, for a failed poll, the step it
 failed at (`build`, `cursor`, `fetch`, `deliver` or `cursor-store`) with the error. A failed poll degrades the
 Station (`source-poll`) with that step as the reason. When an item cannot be taken by the Registry the
-poll fails at `deliver` and the cursor stays where it was, so the next poll offers the item again.
+poll fails at `deliver` and the cursor stays where it was, so the next poll offers the item again. An entry also
+carries `cursor_updated` and `cursor_age_secs`, when its cursor was last stored and how long ago (`null` when none
+is), and the check-in lists `charges`, each charge the Station runs with `last_turn_ended` and `age_secs`, so a
+frozen cursor or a charge that stopped taking turns shows as an age. Neither is compared with a limit.
 
 Only the Headquarters Station polls, so any other Station reports no Sources: the board is cleared whenever a
 Station does not hold the lease, and a Station that takes it again starts from a fresh one. That clearing is the

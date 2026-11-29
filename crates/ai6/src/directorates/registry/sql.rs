@@ -760,6 +760,41 @@ mod tests {
         });
     }
 
+    #[test]
+    fn a_cursor_table_from_before_cursor_times_gains_the_column_and_keeps_its_rows() {
+        on_each_database(|location| {
+            let old = SqlRegistry::open(location).unwrap();
+            old.set_source_cursor("G", "github", "2026-01-01").unwrap();
+            alter(&old, "ALTER TABLE ai6_source_cursors DROP COLUMN updated");
+            alter(
+                &old,
+                "DELETE FROM ai6_schema_steps WHERE name = 'source_cursors.updated'",
+            );
+
+            let again = SqlRegistry::open(location).unwrap();
+            assert_eq!(step_names(&again), every_step());
+            assert_eq!(
+                again.source_cursor("G", "github").unwrap().as_deref(),
+                Some("2026-01-01"),
+                "the cursor is kept"
+            );
+            assert_eq!(
+                again.source_cursor_updated("G", "github").unwrap(),
+                None,
+                "its time was never kept"
+            );
+            again
+                .set_source_cursor("G", "github", "2026-02-02")
+                .unwrap();
+            assert!(
+                again
+                    .source_cursor_updated("G", "github")
+                    .unwrap()
+                    .is_some()
+            );
+        });
+    }
+
     /// Puts the four tables the Session-to-Run rename changed back as that release found them,
     /// each with one row holding its old column.
     fn back_before_the_run_rename(registry: &SqlRegistry) {

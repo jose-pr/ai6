@@ -1141,17 +1141,33 @@ impl SourceStore for SqlRegistry {
         })
     }
 
+    fn source_cursor_updated(&self, operation: &str, provider: &str) -> io::Result<Option<f64>> {
+        self.read(|tx| {
+            tx.query_opt(
+                "SELECT updated FROM ai6_source_cursors WHERE operation = $1 AND provider = $2",
+                &[operation.into(), provider.into()],
+            )?
+            .map(|row| row.real(0))
+            .transpose()
+            // `0` is a cursor stored before its time was kept.
+            .map(|updated| updated.filter(|updated| *updated > 0.0))
+        })
+    }
+
     fn set_source_cursor(&self, operation: &str, provider: &str, cursor: &str) -> io::Result<()> {
         self.write(|tx, revision| {
+            let now = tx.now()?;
             tx.execute(
-                "INSERT INTO ai6_source_cursors (operation, provider, cursor, revision) \
-                 VALUES ($1, $2, $3, $4) ON CONFLICT (operation, provider) \
-                 DO UPDATE SET cursor = excluded.cursor, revision = excluded.revision",
+                "INSERT INTO ai6_source_cursors (operation, provider, cursor, revision, updated) \
+                 VALUES ($1, $2, $3, $4, $5) ON CONFLICT (operation, provider) \
+                 DO UPDATE SET cursor = excluded.cursor, revision = excluded.revision, \
+                 updated = excluded.updated",
                 &[
                     operation.into(),
                     provider.into(),
                     cursor.into(),
                     revision.into(),
+                    now.into(),
                 ],
             )?;
             Ok(())

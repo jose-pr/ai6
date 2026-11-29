@@ -126,6 +126,8 @@ pub struct FinishedSourceBrief {
 #[derive(Serialize, Deserialize)]
 struct CursorFile {
     cursor: String,
+    /// Unix seconds when it was stored.
+    updated: f64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -458,6 +460,14 @@ pub trait SourceStore {
     /// Returns an error when the Registry cannot be written.
     fn set_source_cursor(&self, operation: &str, provider: &str, cursor: &str) -> io::Result<()>;
 
+    /// Returns when the cursor of `provider` for `operation` was last stored, as Unix seconds;
+    /// `None` when none is stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the cursor cannot be read.
+    fn source_cursor_updated(&self, operation: &str, provider: &str) -> io::Result<Option<f64>>;
+
     /// Queues the item as a brief, updates the queued brief when the item changed, and
     /// leaves a claimed or finished brief alone. The brief's [`Provenance`] names the provider
     /// and item, and `received_by`, the Station that polled it.
@@ -531,10 +541,22 @@ impl SourceStore for FileRegistry {
         Ok(Some(file.cursor))
     }
 
+    fn source_cursor_updated(&self, operation: &str, provider: &str) -> io::Result<Option<f64>> {
+        let bytes = match fs::read(self.cursor_path(operation, provider)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let file: CursorFile =
+            serde_json::from_slice(&bytes).map_err(|error| invalid_data(error.to_string()))?;
+        Ok(Some(file.updated))
+    }
+
     fn set_source_cursor(&self, operation: &str, provider: &str, cursor: &str) -> io::Result<()> {
         let _lock = self.lock()?;
         let bytes = serde_json::to_vec(&CursorFile {
             cursor: cursor.to_owned(),
+            updated: now_secs() as f64,
         })
         .map_err(io::Error::other)?;
         self.write_atomic(&self.cursor_path(operation, provider), &bytes)
@@ -740,6 +762,7 @@ mod tests {
         an_item_becomes_one_brief_and_changes_update_it,
         a_claimed_or_finished_item_is_never_queued_again,
         cursors_persist_per_operation_and_provider,
+        a_cursor_remembers_when_it_was_stored,
         finished_source_briefs_are_listed_until_reported,
         a_failing_report_is_retried_a_bounded_number_of_times,
     );
@@ -936,6 +959,22 @@ mod tests {
         );
         assert_eq!(registry.source_cursor("G", "jira").unwrap(), None);
         assert_eq!(registry.source_cursor("H", "github").unwrap(), None);
+    }
+
+    fn a_cursor_remembers_when_it_was_stored(store: &dyn Store) {
+        let registry = store.handle();
+        assert_eq!(registry.source_cursor_updated("G", "github").unwrap(), None);
+        let before = now_secs() as f64;
+        registry
+            .set_source_cursor("G", "github", "2026-01-01")
+            .unwrap();
+        let stored = registry
+            .source_cursor_updated("G", "github")
+            .unwrap()
+            .expect("a stored cursor has a time");
+        // The database's clock may differ from this one by a little.
+        assert!((stored - before).abs() < 60.0, "{stored} vs {before}");
+        assert_eq!(registry.source_cursor_updated("G", "jira").unwrap(), None);
     }
 
     fn finished_source_briefs_are_listed_until_reported(store: &dyn Store) {

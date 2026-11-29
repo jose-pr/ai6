@@ -400,6 +400,7 @@ pub(super) fn settle_poll_board(state: &DaemonState, is_headquarters: bool) {
 /// Each Source's polls, for the check-in: when one last finished, whether any has run, and the
 /// step the last one failed at.
 pub(super) fn source_polls(state: &DaemonState) -> Vec<serde_json::Value> {
+    let now = unix_now();
     state
         .charges
         .polls
@@ -412,12 +413,22 @@ pub(super) fn source_polls(state: &DaemonState) -> Vec<serde_json::Value> {
                 (_, Some(_), _) => "running",
                 (None, None, Some(_)) => "ok",
             };
+            // The Registry keeps the cursor under the Operation and the Source's name.
+            let cursor_updated = source.split_once('/').and_then(|(operation, name)| {
+                state
+                    .intake
+                    .source_cursor_updated(operation, name)
+                    .ok()
+                    .flatten()
+            });
             serde_json::json!({
                 "source": source,
                 "every": health.every,
                 "last_completed": health.completed,
                 "state": state,
                 "failed": health.failed,
+                "cursor_updated": cursor_updated,
+                "cursor_age_secs": cursor_updated.map(|updated| (now - updated).max(0.0)),
             })
         })
         .collect()
@@ -633,6 +644,10 @@ pub(super) fn check_in_facts(state: &DaemonState, info: &mut BTreeMap<String, se
             }),
         );
     }
+    let charges = state.charges.turn_ages(unix_now());
+    if !charges.is_empty() {
+        info.insert("charges".to_owned(), serde_json::json!(charges));
+    }
     let orphans = orphaned(state);
     if !orphans.is_empty() {
         info.insert("orphaned".to_owned(), serde_json::json!(orphans));
@@ -835,6 +850,31 @@ mod tests {
             "{}",
             poll.reason
         );
+    }
+
+    #[test]
+    fn check_in_carries_cursor_age_and_charge_turn_age() {
+        let root = tempfile::tempdir().unwrap();
+        let state = station(root.path());
+        state
+            .charges
+            .polls
+            .expect("G/gh", Duration::from_secs(60), unix_now());
+        let mut info = std::collections::BTreeMap::new();
+        check_in_facts(&state, &mut info);
+        assert!(info["source_polls"][0]["cursor_updated"].is_null());
+        assert!(info["source_polls"][0]["cursor_age_secs"].is_null());
+
+        state
+            .intake
+            .set_source_cursor("G", "gh", "2026-01-01")
+            .unwrap();
+        let mut info = std::collections::BTreeMap::new();
+        check_in_facts(&state, &mut info);
+        let age = info["source_polls"][0]["cursor_age_secs"].as_f64().unwrap();
+        assert!((0.0..60.0).contains(&age), "{age}");
+
+        assert!(info.get("charges").is_none(), "no charge runs here");
     }
 
     #[test]

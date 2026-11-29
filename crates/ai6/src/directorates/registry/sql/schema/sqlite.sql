@@ -263,6 +263,7 @@ CREATE TABLE IF NOT EXISTS ai6_source_cursors (
     provider TEXT NOT NULL,
     cursor TEXT NOT NULL,
     revision INTEGER NOT NULL,
+    updated REAL NOT NULL,
     PRIMARY KEY (operation, provider)
 );
 
