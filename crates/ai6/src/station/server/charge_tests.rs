@@ -70,8 +70,16 @@ static WINDOW_ALWAYS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// The charges, by Run name, whose turns the stand-in takes a while to start while they are listed.
 static SLOW: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// The event, by the charge's Run name, that ends every turn of the stand-in while it is listed: a
+/// `failed` or a `limit` with the words a provider gave.
+static ENDINGS: Mutex<BTreeMap<String, AgentEvent>> = Mutex::new(BTreeMap::new());
+
 /// What a turn of the stand-in `key` says before it ends: a line and `completed`, or `failed`.
 fn answer(key: &str, run: &str) -> [AgentEvent; 2] {
+    if let Some(ending) = ENDINGS.lock().unwrap().get(key).cloned() {
+        return [event("text", Some(format!("noted on {run}"))), ending];
+    }
     let window =
         WINDOW_ONCE.lock().unwrap().remove(key) || WINDOW_ALWAYS.lock().unwrap().contains(key);
     if window {
@@ -135,6 +143,17 @@ impl AgentHandler for MockChargeHandler {
             text: request.prompt.clone(),
             context: request.initial_context.clone(),
         });
+        if request
+            .environment
+            .get("MOCK_CHARGE_START")
+            .map(String::as_str)
+            == Some("refuse")
+        {
+            return Err(ProviderError::new(
+                guatiao::Status::GUATIAO_ERR_INTERNAL,
+                "no capacity to launch the harness",
+            ));
+        }
         act(
             request.mission_id.as_str(),
             &request.prompt,

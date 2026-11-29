@@ -640,7 +640,7 @@ fn read_turn(harness: &Harnessed, timeout: Option<Duration>, live: &Live, seat: 
                 read.ended = if interrupted.is_some() {
                     if timed { "timed out" } else { "interrupted" }.to_owned()
                 } else {
-                    event.kind.clone()
+                    ended_with_words(&event)
                 };
                 return read;
             }
@@ -654,6 +654,43 @@ fn read_turn(harness: &Harnessed, timeout: Option<Duration>, live: &Live, seat: 
     }
 }
 
+/// How a turn ended on `event`: its kind, and for a limit or a block the provider's own words after
+/// it (`limit: 429 rate_limit_error ...; bucket five_hour; retry after 30s`), so the cause is
+/// not a guess. The text is the provider's and stays data; the logbook bounds it.
+fn ended_with_words(event: &coqui_acp_provider::AgentEvent) -> String {
+    if !matches!(event.kind.as_str(), LIMIT_EVENT | BLOCKED_EVENT) {
+        return event.kind.clone();
+    }
+    let mut said: Vec<String> = Vec::new();
+    let mut add = |text: String| {
+        let text = text.trim().to_owned();
+        if !text.is_empty() && !said.contains(&text) {
+            said.push(text);
+        }
+    };
+    if let Some(text) = &event.text {
+        add(text.clone());
+    }
+    if let Some(hit) = &event.limit {
+        if let Some(text) = &hit.text {
+            add(text.clone());
+        }
+        if let Some(bucket) = &hit.bucket {
+            add(format!("bucket {bucket}"));
+        }
+        if let Some(at) = hit.resets_at {
+            add(format!("resets at {at} (Unix seconds)"));
+        }
+        if let Some(wait) = hit.retry_after {
+            add(format!("retry after {}s", wait.as_secs()));
+        }
+    }
+    if said.is_empty() {
+        event.kind.clone()
+    } else {
+        format!("{}: {}", event.kind, said.join("; "))
+    }
+}
 /// `text` cut to `bytes` on a character boundary.
 fn cut(mut text: String, bytes: usize) -> String {
     if text.len() > bytes {

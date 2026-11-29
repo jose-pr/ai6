@@ -1206,6 +1206,119 @@ async fn an_ended_mission_whose_earlier_runs_report_work_is_healed_at_start_and_
     assert_eq!(audit_actions(&state, "charge:m", "run.heal").len(), 1);
 }
 
+/// What the logbook of the charge `tag` says of its turns, oldest first.
+fn turn_lines(state: &DaemonState, tag: &str) -> Vec<String> {
+    record(state, tag)
+        .logbook
+        .iter()
+        .filter(|entry| entry.kind == "turn" || entry.kind == "turn-refused")
+        .map(|entry| entry.text.clone())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_turn_carries_the_api_status_and_message_into_the_logbook_and_the_degraded_detail()
+{
+    let root = tempfile::tempdir().unwrap();
+    let tag = "e1";
+    ENDINGS.lock().unwrap().insert(
+        key(tag),
+        AgentEvent::new(
+            "failed",
+            Some("HTTP 529 overloaded_error: the model is overloaded".to_owned()),
+        ),
+    );
+    let state = station(root.path(), tag, "test", "failing_after = 1\n", "");
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "look");
+    tend_until(&state, "the failed turn", || turns(&state, tag) == 1).await;
+    let lines = turn_lines(&state, tag);
+    assert!(
+        lines[0]
+            .contains("the turn ended failed: HTTP 529 overloaded_error: the model is overloaded"),
+        "{lines:?}"
+    );
+    let found = charge_degradations(&state);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].reason.contains("HTTP 529 overloaded_error"),
+        "{}",
+        found[0].reason
+    );
+    ENDINGS.lock().unwrap().remove(&key(tag));
+    charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_limit_turn_carries_its_status_and_reset() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "e2";
+    let mut limited = AgentEvent::new(
+        "limit",
+        Some("429 rate_limit_error: the five hour window is used".to_owned()),
+    );
+    let mut hit = coqui_acp_api::LimitHit::new(1_000);
+    hit.bucket = Some("five_hour".to_owned());
+    hit.resets_at = Some(4_000_000_000);
+    hit.retry_after = Some(Duration::from_secs(30));
+    limited.limit = Some(hit);
+    ENDINGS.lock().unwrap().insert(key(tag), limited);
+    let state = station(root.path(), tag, "test", "", "");
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "look");
+    tend_until(&state, "the limit turn", || turns(&state, tag) == 1).await;
+    let lines = turn_lines(&state, tag);
+    assert!(
+        lines[0]
+            .contains("the turn ended limit: 429 rate_limit_error: the five hour window is used"),
+        "{lines:?}"
+    );
+    assert!(
+        lines[0].contains("bucket five_hour")
+            && lines[0].contains("resets at 4000000000")
+            && lines[0].contains("retry after 30s"),
+        "{lines:?}"
+    );
+    ENDINGS.lock().unwrap().remove(&key(tag));
+    charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_launch_error_reaches_the_turn_refused_entry_and_the_degraded_detail() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "e3";
+    let state = station(
+        root.path(),
+        tag,
+        "test",
+        "failing_after = 1\n",
+        "MOCK_CHARGE_START = \"refuse\"",
+    );
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "look");
+    let refused = |state: &DaemonState| {
+        turn_lines(state, tag)
+            .iter()
+            .any(|line| line.contains("took no turn"))
+    };
+    tend_until(&state, "the refused turn", || refused(&state)).await;
+    let lines = turn_lines(&state, tag);
+    assert!(
+        lines[0].contains("no capacity to launch the harness"),
+        "{lines:?}"
+    );
+    let found = charge_degradations(&state);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0]
+            .reason
+            .contains("no capacity to launch the harness"),
+        "{}",
+        found[0].reason
+    );
+    charges::close_all(&state).await;
+}
+
 fn wake_degradations(state: &DaemonState) -> Vec<crate::directorates::m::placement::Degradation> {
     health::degradations(state)
         .into_iter()
