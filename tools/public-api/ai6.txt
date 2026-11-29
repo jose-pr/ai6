@@ -919,6 +919,7 @@ pub ai6::directorates::m::charges::ChargeDefinition::max_turns_per_hour: ai6::bo
 pub ai6::directorates::m::charges::ChargeDefinition::max_waiting_events: ai6::bounds::Limit
 pub ai6::directorates::m::charges::ChargeDefinition::operation: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::charges::ChargeDefinition::poll_frozen_after: ai6::bounds::TimeLimit
+pub ai6::directorates::m::charges::ChargeDefinition::sleeper_unsettled_after: ai6::bounds::TimeLimit
 pub ai6::directorates::m::charges::ChargeDefinition::stall_after: ai6::bounds::TimeLimit
 pub ai6::directorates::m::charges::ChargeDefinition::stuck_blocked_after: ai6::bounds::TimeLimit
 pub ai6::directorates::m::charges::ChargeDefinition::stuck_charge_after: ai6::bounds::TimeLimit
@@ -12582,6 +12583,7 @@ pub ai6::ChargeDefinition::max_turns_per_hour: ai6::bounds::Limit
 pub ai6::ChargeDefinition::max_waiting_events: ai6::bounds::Limit
 pub ai6::ChargeDefinition::operation: core::option::Option<alloc::string::String>
 pub ai6::ChargeDefinition::poll_frozen_after: ai6::bounds::TimeLimit
+pub ai6::ChargeDefinition::sleeper_unsettled_after: ai6::bounds::TimeLimit
 pub ai6::ChargeDefinition::stall_after: ai6::bounds::TimeLimit
 pub ai6::ChargeDefinition::stuck_blocked_after: ai6::bounds::TimeLimit
 pub ai6::ChargeDefinition::stuck_charge_after: ai6::bounds::TimeLimit
