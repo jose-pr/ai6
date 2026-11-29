@@ -990,6 +990,7 @@ mod tests {
         a_control_waits_until_the_holder_takes_it,
         failed_turns_are_counted_and_an_acknowledgement_or_a_good_turn_clears_them,
         a_wake_now_waits_once_and_is_refused_while_a_turn_runs,
+        a_restart_waits_once_is_taken_with_its_flag_and_a_next_wake_is_kept,
         the_triage_agents_run_turns_and_logbook_lines_are_kept_apart_from_the_charges,
     );
 
@@ -1266,6 +1267,46 @@ mod tests {
             registry.wake_charge_now("station:s", "person-1").unwrap(),
             ChargeWake::Requested(_)
         ));
+    }
+
+    fn a_restart_waits_once_is_taken_with_its_flag_and_a_next_wake_is_kept(store: &dyn Store) {
+        let registry = store.handle();
+        assert!(matches!(
+            registry.restart_charge("operation:G", "person-1"),
+            Err(ChargeError::NotFound)
+        ));
+        let record = registry
+            .claim_charge("operation:G", "00", "station-a", LONG)
+            .unwrap();
+        let ChargeWake::Requested(first) =
+            registry.restart_charge("operation:G", "person-1").unwrap()
+        else {
+            panic!("an idle charge takes the restart");
+        };
+        assert!(first.restart);
+        // A second ask before the Station takes the first adds nothing.
+        assert_eq!(
+            registry.restart_charge("operation:G", "person-2").unwrap(),
+            ChargeWake::Pending(first.clone())
+        );
+        let kept = registry.charge("operation:G").unwrap().unwrap();
+        assert_eq!(kept.controls.len(), 1);
+        assert!(kept.controls[0].restart, "the flag survives the store");
+
+        registry
+            .update_charge(
+                "operation:G",
+                "station-a",
+                record.fence,
+                None,
+                ChargeUpdate::default()
+                    .took_controls(vec![first.id])
+                    .next_wake(Some(1234.5)),
+            )
+            .unwrap();
+        let after = registry.charge("operation:G").unwrap().unwrap();
+        assert!(after.controls.is_empty());
+        assert_eq!(after.next_wake, Some(1234.5));
     }
 
     fn failed_turns_are_counted_and_an_acknowledgement_or_a_good_turn_clears_them(

@@ -1775,6 +1775,7 @@ mod tests {
         a_new_source_is_f_until_rated,
         a_report_and_its_sources_tally_are_stored_together_or_not_at_all,
         a_change_keeps_what_was_filed_and_stays_in_bounds,
+        an_untold_notice_is_kept_with_its_reason_and_cleared,
         an_agents_storm_is_refused_per_run_and_per_scope,
         closed_reports_go_after_their_age_and_the_count_is_bounded,
         a_clearance_is_kept_per_subject_and_revoked_at_once
@@ -2074,6 +2075,33 @@ mod tests {
             .change_report_rated("tally", &mut |_| Ok(()), &mut |_, _| false)
             .unwrap();
         assert_eq!(registry.report_source(&key).unwrap().counted, 1);
+    }
+
+    fn an_untold_notice_is_kept_with_its_reason_and_cleared(store: &dyn Store) {
+        let registry = store.handle();
+        registry
+            .file_report(&report("r", operation("G"), agent("s1", "G-1"), 10.0))
+            .unwrap();
+        assert_eq!(registry.report("r").unwrap().unwrap().untold, None);
+        registry
+            .change_report("r", &mut |report| {
+                report.untold = Some(20.0);
+                report.untold_reason = Some("no Agent".to_owned());
+                Ok(())
+            })
+            .unwrap();
+        let kept = registry.report("r").unwrap().unwrap();
+        assert_eq!(kept.untold, Some(20.0));
+        assert_eq!(kept.untold_reason.as_deref(), Some("no Agent"));
+        registry
+            .change_report("r", &mut |report| {
+                report.untold = None;
+                report.untold_reason = None;
+                Ok(())
+            })
+            .unwrap();
+        let cleared = registry.report("r").unwrap().unwrap();
+        assert_eq!((cleared.untold, cleared.untold_reason), (None, None));
     }
 
     fn a_change_keeps_what_was_filed_and_stays_in_bounds(store: &dyn Store) {
