@@ -102,6 +102,16 @@ pub struct ChargeDefinition {
     /// account run the charge's Run.
     #[schema(title = "Agent")]
     pub agent: String,
+    /// Operator standing orders the charge reads at every wake, after the platform's own duties;
+    /// they extend its duties, never its tools or area. An edit applies at its next wake.
+    #[schema(title = "Standing orders")]
+    #[form(widget = "textarea")]
+    #[map(default = ChargeDefinition::DEFAULTS.orders)]
+    pub orders: String,
+    /// Characters the standing orders may run to; `none` lifts the bound.
+    #[schema(title = "Longest standing orders")]
+    #[map(default = ChargeDefinition::DEFAULTS.orders_chars)]
+    pub orders_chars: Limit,
     /// A second, cheap Agent that takes every wake first, in a Run of its own, with read-only tools
     /// over the charge's area and two decisions: it settles the wake, or escalates it to the
     /// charge's own Agent. It never acts. Without one, the charge's Agent takes every wake.
@@ -241,6 +251,8 @@ impl ChargeDefinition {
     /// The settings a charge has unless its table says otherwise, its Agent unnamed.
     pub const DEFAULTS: Self = Self {
         agent: String::new(),
+        orders: String::new(),
+        orders_chars: Limit::at(8_000),
         triage: None,
         operation: None,
         wake_every: TimeLimit::secs(3_600),
@@ -319,6 +331,13 @@ impl ChargeDefinition {
     pub fn validate(&self, scope: &ChargeScope) -> Result<(), String> {
         if self.agent.trim().is_empty() {
             return Err("names no agent".to_owned());
+        }
+        let written = self.orders.chars().count();
+        if !self.orders_chars.allows(written) {
+            return Err(format!(
+                "has standing orders of {written} characters, past `orders_chars` ({})",
+                self.orders_chars.or_max()
+            ));
         }
         if self
             .triage
@@ -411,5 +430,31 @@ mod tests {
         assert!(settings.validate(&station).is_ok());
         assert_eq!(settings.cable_operation(&station), Some("H"));
         assert!(ChargeDefinition::new(" ").validate(&station).is_err());
+    }
+
+    #[test]
+    fn an_over_long_orders_text_is_refused_naming_the_setting() {
+        let scope = ChargeScope::M;
+        let mut settings = ChargeDefinition::new("00");
+        settings.orders = "x".repeat(8_001);
+        let refused = settings.validate(&scope).unwrap_err();
+        assert!(refused.contains("orders_chars"), "{refused}");
+        settings.orders = "x".repeat(8_000);
+        assert!(
+            settings.validate(&scope).is_ok(),
+            "the default bound is 8000"
+        );
+    }
+
+    #[test]
+    fn orders_chars_of_none_lifts_the_bound_and_a_smaller_one_tightens_it() {
+        let scope = ChargeScope::M;
+        let mut settings = ChargeDefinition::new("00");
+        settings.orders = "x".repeat(50_000);
+        assert!(settings.validate(&scope).is_err());
+        settings.orders_chars = Limit::UNBOUNDED;
+        assert!(settings.validate(&scope).is_ok());
+        settings.orders_chars = Limit::at(10);
+        assert!(settings.validate(&scope).is_err());
     }
 }

@@ -65,6 +65,8 @@ allow `00` as well, or the Agent cannot serve it.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `agent` | none | **Agent.** The Agent that keeps the charge, by codename: its handler, model, effort, route and pool account run the charge's Run. |
+| `orders` | `` | **Standing orders.** Operator standing orders the charge reads at every wake, after the platform's own duties; they extend its duties, never its tools or area. An edit applies at its next wake. |
+| `orders_chars` | 8,000 | **Longest standing orders.** Characters the standing orders may run to; `none` lifts the bound. |
 | `triage` | none | **Triage Agent.** A second, cheap Agent that takes every wake first, in a Run of its own, with read-only tools over the charge's area and two decisions: it settles the wake, or escalates it to the charge's own Agent. It never acts. Without one, the charge's Agent takes every wake. |
 | `operation` | none | **Cables in Operation.** For M's or a Station's charge, the Operation its Cables are sent and received in, under that Operation's Cable grants; without one, no Cable wakes it. An Operation's charge is in its own Operation, which this may only repeat. |
 | `wake_every` | 3,600 | **Woken at least every.** Seconds after its last wake that the charge is woken with nothing else to tell it, while its area has open work (a Mission that is not over, a Report not yet assessed, a request waiting); `none` wakes it only on events. |
@@ -288,6 +290,15 @@ The two Agents' hours are separate: `triage_turns_per_hour` counts triage turns 
 is spent, the wake waits for room with triage's reason and is not triaged again. `triage_turn_timeout`
 (300 seconds) interrupts a triage turn that runs long. Every logbook entry of a turn (`turn`, `triage`,
 `started`, `resumed`, compaction) names the Agent that took it. Without `triage`, nothing changes.
+
+### Standing orders
+
+`orders` on the charge's table is the operator's own text, given to the charge at every wake after
+the wake's events: "Your operator's standing orders". It extends the charge's duties (retake on a
+failure while the subject is open, report a control that was not applied); it never widens its tools
+or its area, which the Station enforces whatever it says. The text is read from the roster at each
+wake, so an edit applies at the next one with no restart. `orders_chars` bounds it (8,000 by default;
+`none` lifts the bound), and a longer text is refused when the roster is read, naming the setting.
 
 ### A failed turn
 

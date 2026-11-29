@@ -5860,6 +5860,32 @@
           "title": "Agent",
           "description": "The Agent that keeps the charge, by codename: its handler, model, effort, route and pool account run the charge's Run."
         },
+        "orders": {
+          "type": "string",
+          "title": "Standing orders",
+          "description": "Operator standing orders the charge reads at every wake, after the platform's own duties; they extend its duties, never its tools or area. An edit applies at its next wake.",
+          "default": ""
+        },
+        "orders_chars": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "string",
+              "enum": [
+                "none"
+              ],
+              "x-enum-labels": {
+                "none": "No limit"
+              }
+            }
+          ],
+          "title": "Longest standing orders",
+          "description": "Characters the standing orders may run to; `none` lifts the bound.",
+          "default": 8000
+        },
         "triage": {
           "type": [
             "string",
@@ -6330,7 +6356,13 @@
         "agent"
       ]
     },
-    "form": {},
+    "form": {
+      "fields": {
+        "orders": {
+          "widget": "textarea"
+        }
+      }
+    },
     "key": {
       "title": "Scope",
       "description": "What the charge keeps: m, operation:<codename> or station:<id>. It cannot be changed later."

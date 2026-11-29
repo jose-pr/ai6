@@ -1483,6 +1483,87 @@ async fn m_is_told_of_a_charge_that_missed_its_wake_while_holding_its_lease() {
     );
 }
 
+/// Makes `state` follow the configuration under `root`, so an edit applied by `reload::poll` reaches
+/// what the charges read.
+fn reloadable(root: &Path, state: &mut DaemonState) {
+    use crate::directorates::m::config::{ConfigProvider, FileProvider};
+    use crate::station::server::reload::LiveConfig;
+    let source: Arc<dyn ConfigProvider> = Arc::new(FileProvider::new(root));
+    let snapshot = source.load(&state.station_id).unwrap();
+    state.roster = Arc::new(snapshot.roster.clone());
+    state.config = Arc::new(LiveConfig::new(
+        source,
+        &state.station_id,
+        snapshot,
+        state.roster.clone(),
+        None,
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_charges_standing_orders_reach_every_wake_and_an_edit_applies_at_the_next() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "o1";
+    let mut state = station(
+        root.path(),
+        tag,
+        "test",
+        "orders = \"Retake on failure while the subject is open.\"\n",
+        "",
+    );
+    reloadable(root.path(), &mut state);
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "one");
+    tend_until(&state, "the first turn", || turns(&state, tag) == 1).await;
+    let first = calls(&key(tag)).last().unwrap().text.clone();
+    assert!(
+        first.contains("Retake on failure while the subject is open."),
+        "{first}"
+    );
+    assert!(first.contains("standing orders"));
+
+    // The edit is read at the next wake, with no restart.
+    let file = root.path().join("charges.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(
+        &file,
+        text.replace(
+            "Retake on failure while the subject is open.",
+            "Report any control that was not applied.",
+        ),
+    )
+    .unwrap();
+    assert!(crate::station::server::reload::poll(&state));
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "two");
+    tend_until(&state, "the second turn", || turns(&state, tag) == 2).await;
+    let last = calls(&key(tag)).last().unwrap().text.clone();
+    assert!(
+        last.contains("Report any control that was not applied."),
+        "{last}"
+    );
+    assert!(!last.contains("Retake on failure"), "{last}");
+    charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_charge_with_no_orders_is_woken_with_none() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "o2";
+    let state = station(root.path(), tag, "test", "", "");
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "one");
+    tend_until(&state, "the first turn", || turns(&state, tag) == 1).await;
+    assert!(
+        !calls(&key(tag))
+            .last()
+            .unwrap()
+            .text
+            .contains("standing orders")
+    );
+    charges::close_all(&state).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_restart_ends_the_standing_run_and_the_next_turn_starts_fresh_with_the_logbook() {
     use crate::directorates::registry::charges::ChargeWake;

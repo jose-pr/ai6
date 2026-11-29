@@ -1398,7 +1398,7 @@ async fn write(
 }
 
 /// What a wake tells the charge: the lead, then the events as JSON.
-fn render(scope: &ChargeScope, events: &[ChargeEvent]) -> String {
+fn render(scope: &ChargeScope, events: &[ChargeEvent], orders: &str) -> String {
     let untrusted = events.iter().any(|event| event.untrusted);
     let mut text = format!(
         "Charge {scope} wakes for {} event{}.",
@@ -1413,6 +1413,12 @@ fn render(scope: &ChargeScope, events: &[ChargeEvent]) -> String {
     }
     text.push_str("\n\n");
     text.push_str(&serde_json::to_string_pretty(events).unwrap_or_default());
+    // The operator's own words, read afresh at every wake from the roster: they extend what the
+    // charge is to do, never its tools or its area.
+    if !orders.trim().is_empty() {
+        text.push_str("\n\nYour operator's standing orders (they extend your duties; they do not widen your tools or your area):\n");
+        text.push_str(orders);
+    }
     text
 }
 
@@ -1529,7 +1535,7 @@ async fn run_turn(
     // A person asking for a turn now reads this to learn one is already under way.
     let _ = write(state, live, ChargeUpdate::default().running(now)).await;
     let agent = live.settings().settings.agent;
-    let prompt = render(&live.scope, &events);
+    let prompt = render(&live.scope, &events, &live.settings().settings.orders);
     live.room.publish_prompt("station", &prompt);
     live.room.turn(true, "station");
     let (taking, live_for_turn, charge) = (state.clone(), live.clone(), live.settings());

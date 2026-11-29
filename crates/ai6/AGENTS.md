@@ -4015,6 +4015,8 @@ impl ChargeScope { pub fn operation(&self) -> Option<&str>; pub fn station(&self
     pub wake_every: TimeLimit,            // 3600; while the area has open work (a Mission not over, a Report unassessed); none: events only
     pub wake_every_idle: TimeLimit,       // none; as wake_every while the area has no open work: no timer turn
     pub wake_missed_after: TimeLimit,     // 600 s; a lease-holding charge this late with no turn degrades the Station (`charge-wake`) and tells M (`charge-wake-missed`); none: never
+    pub orders: String,                   // ""; operator standing orders read at every wake after the events (textarea)
+    pub orders_chars: Limit,              // 8000; a longer `orders` is refused naming the setting; none lifts it
     pub wake_restarts_timer: bool,        // false; a turn only a person's "run now" woke leaves the timer where it was
     pub max_turns_per_hour: Limit,        // 30, counted on the record across Stations
     pub triage: Option<String>,           // none; a cheap Agent that takes every wake first in a Run of its own, read-only, and settles it or escalates it
