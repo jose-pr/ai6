@@ -89,6 +89,15 @@ pub(super) struct Harnessed {
     commands: SessionCommands,
     /// What this harness process has reported, so a turn counts only its own addition.
     usage: std::sync::Mutex<UsageTracker>,
+    /// The route of its routed Agent it runs on; `None` for an Agent with a single handler.
+    route: Option<crate::directorates::m::roster::RouteRef>,
+    /// The handler, model and effort it was started with, to tell when its Agent changed them.
+    shape: String,
+}
+
+/// What an Agent runs as: its handler, model and effort, after its route is applied.
+fn shape_of(agent: &crate::directorates::m::roster::Agent) -> String {
+    format!("{:?}|{:?}|{:?}", agent.handler, agent.model, agent.effort)
 }
 
 impl Harnessed {
@@ -97,6 +106,8 @@ impl Harnessed {
             run,
             handler,
             commands,
+            route: None,
+            shape: String::new(),
             usage: std::sync::Mutex::new(UsageTracker::default()),
         }
     }
@@ -317,6 +328,7 @@ fn open(
             .as_deref()
             .unwrap_or("unversioned")
     );
+    let (route_ran, shape_ran) = (on.as_ref().map(|on| on.route.reference()), shape_of(&agent));
     let resume = previous.filter(|(ran_on, _)| *ran_on == handler);
     let mut environment = credentials::run_environment(state, &agent.id, &agent.env);
     if let Some(on) = &on {
@@ -460,7 +472,9 @@ fn open(
         ) {
             Ok(run) => {
                 super::super::log_harness_start(&who, "resumed", &handler, &provider);
-                return Ok((Harnessed::new(run, handler, commands), Opened::Resumed));
+                let mut kept = Harnessed::new(run, handler, commands);
+                (kept.route, kept.shape) = (route_ran, shape_ran);
+                return Ok((kept, Opened::Resumed));
             }
             Err(error) => format!("Run {run} did not resume: {error}"),
         };
@@ -488,7 +502,11 @@ fn open(
             scope,
             &who,
             why,
-        );
+        )
+        .map(|(mut kept, how)| {
+            (kept.route, kept.shape) = (route_ran, shape_ran);
+            (kept, how)
+        });
     }
     let run = crate::station::acp::start_deciding(
         built,
@@ -519,7 +537,9 @@ fn open(
     } else {
         Opened::Fresh("it had no Run to resume".to_owned())
     };
-    Ok((Harnessed::new(run, handler, commands), opened))
+    let mut kept = Harnessed::new(run, handler, commands);
+    (kept.route, kept.shape) = (route_ran, shape_ran);
+    Ok((kept, opened))
 }
 
 /// Starts `request` with a handler and terminal built anew, as a fresh Run for `why`.
@@ -691,6 +711,63 @@ fn ended_with_words(event: &coqui_acp_provider::AgentEvent) -> String {
         format!("{}: {}", event.kind, said.join("; "))
     }
 }
+
+/// Whether how a turn ended says its route is saturated: a limit, or a failure in the words of a
+/// rate limit or an overloaded service.
+fn saturated(ended: &str) -> bool {
+    let lower = ended.to_lowercase();
+    lower.contains("the turn ended limit")
+        || (lower.contains("the turn ended failed")
+            && ["429", "529", "rate_limit", "rate limit", "overloaded"]
+                .iter()
+                .any(|sign| lower.contains(sign)))
+}
+
+/// Whether the charge's kept harness still runs on a route of its Agent as the roster names it now.
+/// `Ok(Some(why))` says it does not and the turn takes a fresh Run; `Err` says no route has room, so
+/// no turn is taken, with each route's state.
+fn route_check(
+    state: &DaemonState,
+    charge: &Charge,
+    named: &str,
+    kept: &Harnessed,
+    record: &ChargeRecord,
+) -> Result<Option<String>, String> {
+    let operation = charge.scope.operation();
+    let Ok(agent) = state.roster.agent(operation, named) else {
+        return Ok(None);
+    };
+    if !agent.is_routed() {
+        return Ok((shape_of(&agent) != kept.shape)
+            .then(|| "its Agent's handler, model or effort changed".to_owned()));
+    }
+    // The last turn, or the last that did not run, says whether the route it kept is used up.
+    let worn = record
+        .logbook
+        .iter()
+        .rev()
+        .find(|entry| entry.kind == "turn" || entry.kind == "turn-refused")
+        .is_some_and(|entry| entry.kind == "turn" && saturated(&entry.text));
+    let available = super::super::available_handlers(state);
+    let held = kept.route.clone();
+    let refuses = |route: &crate::directorates::m::roster::AgentRoute| {
+        if !available.contains(&route.handler) {
+            return Some(format!("this Station has no {:?} handler", route.handler));
+        }
+        (worn && Some(route.reference()) == held)
+            .then(|| "its last turn ended on a limit or an overloaded service".to_owned())
+    };
+    let place = routes::Place {
+        refuses: &refuses,
+        clearance: None,
+        review: false,
+    };
+    let (_, stayed) =
+        routes::for_conversation(state, operation, &agent, kept.route.as_ref(), &place)?;
+    Ok((!stayed)
+        .then(|| "its Agent's route has no room, or its Agent no longer names it".to_owned()))
+}
+
 /// `text` cut to `bytes` on a character boundary.
 fn cut(mut text: String, bytes: usize) -> String {
     if text.len() > bytes {
@@ -726,7 +803,23 @@ pub(super) fn take(
     let mut log = Vec::new();
     let now = super::unix_now();
     let mut previous = seat.previous(record, &agent);
-    let size = seat.context(record, &agent);
+    let mut size = seat.context(record, &agent);
+    // The Agent is read from the roster the Station runs now, at every wake: a kept harness runs on
+    // until its Agent's model, effort, handler or route list stops naming it, or its route has
+    // no room, and then a fresh Run takes the turn with the logbook.
+    let mut moved: Option<String> = None;
+    if let Some(kept) = harness.as_ref() {
+        match route_check(state, charge, &agent, kept, record) {
+            Ok(None) => {}
+            Ok(Some(why)) => {
+                close_harness(harness.take());
+                previous = None;
+                size = None;
+                moved = Some(why);
+            }
+            Err(why) => return Outcome::refused(why),
+        }
+    }
     let mut opened = None;
     let mode = state.station.limits().harness.compaction;
     let timeout = match seat {
@@ -792,7 +885,10 @@ pub(super) fn take(
                     ),
                     Opened::Fresh(why) => ChargeLogEntry::new(
                         "fresh",
-                        format!("a fresh Run started with the logbook: {why}"),
+                        format!(
+                            "a fresh Run started with the logbook: {}",
+                            moved.as_deref().unwrap_or(why)
+                        ),
                         now,
                     ),
                 });

@@ -1564,6 +1564,158 @@ async fn a_charge_with_no_orders_is_woken_with_none() {
     charges::close_all(&state).await;
 }
 
+/// Rewrites the charge's Agent `agent`, which `station` writes with one handler, as one listing
+/// `routes`: each a model and the `ROUTE` mark its Runs carry in their environment, on the stand-in
+/// handler unless the mark starts with `ghost`, which names a handler this Station does not have.
+fn route_the_agent(root: &Path, agent: &str, routes: &[(&str, &str)]) {
+    let file = root.join("agents.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let header = format!("[agent.{agent}]\nhandler = \"mock-charge\"\n");
+    assert!(text.contains(&header), "{text}");
+    let mut text = text.replace(&header, &format!("[agent.{agent}]\n"));
+    for (model, mark) in routes {
+        let handler = if mark.starts_with("ghost") {
+            "ghost-handler"
+        } else {
+            "mock-charge"
+        };
+        text.push_str(&format!(
+            "\n[[agent.{agent}.route]]\nhandler = \"{handler}\"\nmodel = \"{model}\"\n\
+             env = {{ ROUTE = \"{mark}\" }}\n"
+        ));
+    }
+    std::fs::write(file, text).unwrap();
+}
+
+/// Records the `ROUTE` mark of each Run the charge `tag` starts or resumes.
+fn marks_of(tag: &str) -> Arc<Mutex<Vec<String>>> {
+    let marks = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = marks.clone();
+    TURNS.lock().unwrap().insert(
+        key(tag),
+        Arc::new(move |_: &str, environment: &BTreeMap<String, String>| {
+            seen.lock()
+                .unwrap()
+                .push(environment.get("ROUTE").cloned().unwrap_or_default());
+        }),
+    );
+    marks
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_charge_follows_a_changed_agent_route_at_its_next_wake() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "r8a";
+    let mut state = station(root.path(), tag, "test", "", "");
+    route_the_agent(root.path(), &format!("k{tag}"), &[("name-one", "a")]);
+    reloadable(root.path(), &mut state);
+    let marks = marks_of(tag);
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "one");
+    tend_until(&state, "the first turn", || turns(&state, tag) == 1).await;
+    let first = record(&state, tag).provider_id.unwrap();
+
+    // The Agent's model changes: the kept Run keeps going until the next wake, which starts afresh.
+    let file = root.path().join("agents.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(
+        &file,
+        text.replace("name-one", "name-two")
+            .replace("ROUTE = \"a\"", "ROUTE = \"b\""),
+    )
+    .unwrap();
+    assert!(crate::station::server::reload::poll(&state));
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "two");
+    tend_until(&state, "the second turn", || turns(&state, tag) == 2).await;
+    assert_eq!(*marks.lock().unwrap(), ["a", "b"]);
+    assert_ne!(record(&state, tag).provider_id.unwrap(), first, "a new Run");
+    let kept = record(&state, tag);
+    let fresh = kept
+        .logbook
+        .iter()
+        .find(|entry| entry.kind == "fresh" && entry.text.contains("no longer names it"));
+    assert!(fresh.is_some(), "{:?}", kept.logbook);
+    TURNS.lock().unwrap().remove(&key(tag));
+    charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_charge_on_a_route_with_no_room_moves_to_the_next_listed_route_with_a_fresh_run() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "r8b";
+    let mut state = station(root.path(), tag, "test", "", "");
+    route_the_agent(
+        root.path(),
+        &format!("k{tag}"),
+        &[("name-one", "a"), ("name-two", "b")],
+    );
+    reloadable(root.path(), &mut state);
+    let marks = marks_of(tag);
+    // Its turn ends on a rate limit of the route it runs on.
+    ENDINGS.lock().unwrap().insert(
+        key(tag),
+        AgentEvent::new(
+            "limit",
+            Some("429 rate_limit_error: the window is used".to_owned()),
+        ),
+    );
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "one");
+    tend_until(&state, "the limited turn", || turns(&state, tag) == 1).await;
+    ENDINGS.lock().unwrap().remove(&key(tag));
+    control(&state, tag, "two");
+    tend_until(&state, "the next turn", || turns(&state, tag) == 2).await;
+    assert_eq!(*marks.lock().unwrap(), ["a", "b"], "the next listed route");
+    let kept = record(&state, tag);
+    assert!(
+        kept.logbook
+            .iter()
+            .any(|entry| entry.kind == "fresh" && entry.text.contains("has no room")),
+        "{:?}",
+        kept.logbook
+    );
+    TURNS.lock().unwrap().remove(&key(tag));
+    charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_charge_with_no_route_with_room_takes_no_turn_and_logs_each_routes_state() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "r8c";
+    let mut state = station(root.path(), tag, "test", "", "");
+    route_the_agent(
+        root.path(),
+        &format!("k{tag}"),
+        &[("name-one", "a"), ("name-ghost", "ghost")],
+    );
+    reloadable(root.path(), &mut state);
+    ENDINGS.lock().unwrap().insert(
+        key(tag),
+        AgentEvent::new("limit", Some("429 rate_limit_error".to_owned())),
+    );
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "one");
+    tend_until(&state, "the limited turn", || turns(&state, tag) == 1).await;
+    ENDINGS.lock().unwrap().remove(&key(tag));
+    control(&state, tag, "two");
+    tend_until(&state, "the refused turn", || {
+        turn_lines(&state, tag)
+            .iter()
+            .any(|line| line.contains("took no turn"))
+    })
+    .await;
+    let refused = turn_lines(&state, tag)
+        .into_iter()
+        .find(|line| line.contains("took no turn"))
+        .unwrap();
+    assert!(refused.contains("no route of Agent"), "{refused}");
+    assert!(refused.contains("ghost-handler"), "{refused}");
+    assert!(refused.contains("limit"), "{refused}");
+    assert_eq!(turns(&state, tag), 1, "no second turn was taken");
+    charges::close_all(&state).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_restart_ends_the_standing_run_and_the_next_turn_starts_fresh_with_the_logbook() {
     use crate::directorates::registry::charges::ChargeWake;

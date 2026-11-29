@@ -1793,6 +1793,8 @@ async fn drain_prompts(state: &DaemonState, live: &Arc<Live>) {
 /// One turn of `live` with what `prompt`'s person typed, in the Run it already has. It does not
 /// count against the hour's turns: a person asked for it.
 async fn person_turn(state: &DaemonState, live: &Arc<Live>, prompt: PersonPrompt) {
+    // The roster the Station runs now, not the one it held when the charge was opened.
+    let state = &state.current();
     let scope = live.scope.to_string();
     let intake = state.intake.clone();
     let record = tokio::task::spawn_blocking(move || intake.charge(&scope))

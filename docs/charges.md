@@ -109,6 +109,14 @@ what woke each and the start of what the charge said, oldest first. The logbook 
 start, resume, fresh start, takeover and quota. A different Agent named for the charge starts
 fresh as well, since another Agent's Run is not its own.
 
+The Agent is read from the roster the Station runs now at every wake, not the one it started with. A
+kept Run goes on while its Agent still names the route it runs on and that route has room. When the
+Agent's model, effort or handler changed, or its route list no longer names the route, or the route
+has no room (or its last turn ended on a limit or an overloaded service), the turn takes a fresh Run
+with the logbook on the next route listed that has room (a `fresh` entry says why). When no route
+has room the turn is not taken: the `turn-refused` entry names each route and why it does not count,
+and the wake is tried again after `[scheduler] retry_backoff`.
+
 ### Compaction
 
 A conversation that only grows ends at its route's `token_cap`, where the gateway refuses every
