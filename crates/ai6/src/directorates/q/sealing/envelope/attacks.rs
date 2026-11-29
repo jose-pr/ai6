@@ -233,6 +233,55 @@ fn the_gateway_seals_a_value_only_to_a_holder_s_certified_key() {
     assert!(matches!(refused, VaultError::Uncertified(..)), "{refused}");
 }
 
+/// A login is sealed only to the key a Station's certificate names: not to a key another writer
+/// published under its name, and not to a Station no certificate vouches for, unless the operator
+/// takes that weakening. What a certified Station was sealed to is read back by it.
+#[test]
+fn a_login_is_sealed_only_to_a_certified_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let authority = Authority::new();
+    let registry = registry(dir.path());
+    let a = station(&registry, &authority, "a", Some(authority.m_signer()), true);
+    let b = station(&registry, &authority, "b", None, false);
+    let c = station(&registry, &authority, "c", None, false);
+    let x = station(&registry, &authority, "x", None, false);
+    let (u, _) = bare(&registry, "u", authority.trust());
+    let name = "login/pool/acct";
+
+    // x publishes its key under b's name: the login still goes to the key b's certificate names.
+    impersonate(&registry, "b", &x);
+    a.seal_to(name, PLANTED, &named(&["a", "b"]), SealedExpect::Absent, NOW)
+        .unwrap();
+    assert_eq!(b.open(name).unwrap().value.as_str(), PLANTED);
+    assert_eq!(a.open(name).unwrap().value.as_str(), PLANTED);
+    assert!(matches!(x.open(name), Err(VaultError::NotNamed)));
+
+    // A Station with no certificate is refused, whether the login is sealed to it or added to it.
+    let refused = a
+        .seal_to("login/pool/new", PLANTED, &named(&["a", "u"]), SealedExpect::Absent, NOW)
+        .unwrap_err();
+    assert!(matches!(refused, VaultError::Uncertified(..)), "{refused}");
+    assert!(registry.sealed_value("login/pool/new").unwrap().is_none());
+    let refused = a.add_station(name, &Recipient::named("u"), NOW).unwrap_err();
+    assert!(matches!(refused, VaultError::Uncertified(..)), "{refused}");
+    assert!(u.open(name).is_err());
+
+    // A certified one is added and reads it back; a pin its published key does not meet is refused.
+    let pinned = Recipient::named("c").pinned("sha256:00");
+    assert!(matches!(
+        a.add_station(name, &pinned, NOW),
+        Err(VaultError::Unverified(_))
+    ));
+    a.add_station(name, &Recipient::named("c"), NOW).unwrap();
+    assert_eq!(c.open(name).unwrap().value.as_str(), PLANTED);
+
+    // The weakening takes the published key, and says so.
+    let (weak, _) = bare(&registry, "w", authority.trust().with_uncertified_stations());
+    weak.seal_to("login/pool/weak", PLANTED, &named(&["u"]), SealedExpect::Absent, NOW)
+        .unwrap();
+    assert_eq!(u.open("login/pool/weak").unwrap().value.as_str(), PLANTED);
+}
+
 /// A holder added to a record M did not sign is not listed: what the gateway plans from and Outer
 /// Office shows holds only what M signed.
 #[test]

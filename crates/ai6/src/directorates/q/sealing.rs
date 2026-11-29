@@ -493,12 +493,14 @@ impl Vault {
         })
     }
 
-    /// Seals `value` to `stations`, as `expect` allows; the caller need not be one of them.
+    /// Seals `value` to `stations`, as `expect` allows; the caller need not be one of them. Each
+    /// is sealed to the key its certificate names, as for a scope key, unless the trust takes
+    /// [uncertified Stations](Trust::with_uncertified_stations).
     ///
     /// # Errors
     ///
-    /// [`VaultError::NoKey`] or [`VaultError::Unverified`] for a Station, [`VaultError::Conflict`],
-    /// or the Registry's.
+    /// [`VaultError::Uncertified`], [`VaultError::NoKey`] or [`VaultError::Unverified`] for a
+    /// Station, [`VaultError::Conflict`], or the Registry's.
     pub fn seal_to(
         &self,
         name: &str,
@@ -514,7 +516,7 @@ impl Vault {
         for recipient in stations {
             recipients.insert(
                 recipient.station.clone(),
-                self.published_key(recipient)?.to_text(),
+                self.certified_key(recipient, false, self.trust_time())?.to_text(),
             );
         }
         self.write(name, value, &recipients, expect, now)
@@ -564,7 +566,7 @@ impl Vault {
         let mut recipients = current.recipients.clone();
         recipients.insert(
             station.station.clone(),
-            self.published_key(station)?.to_text(),
+            self.certified_key(station, false, self.trust_time())?.to_text(),
         );
         self.write(
             name,
@@ -598,9 +600,6 @@ impl Vault {
         )
     }
 
-    fn published_key(&self, recipient: &Recipient) -> Result<SealingPublicKey, VaultError> {
-        published_key_of(self.registry.as_ref(), recipient)
-    }
 
     fn write(
         &self,
@@ -633,7 +632,8 @@ impl Vault {
     }
 }
 
-/// The sealing key `recipient` published, checked against its pin when it has one.
+/// The sealing key `recipient` published, checked against its pin when it has one; only a trust
+/// that takes uncertified Stations seals to it.
 fn published_key_of(
     registry: &dyn RegistryBackend,
     recipient: &Recipient,
