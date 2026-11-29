@@ -488,3 +488,53 @@ fn a_direct_intake_is_a_reported_non_default_and_a_charge_one_is_not() {
         "{lines:?}"
     );
 }
+
+#[test]
+fn a_poll_that_cannot_deliver_an_item_fails_at_deliver_and_keeps_its_cursor() {
+    /// Serves one item and a cursor past it.
+    struct Cursored;
+    impl Source for Cursored {
+        fn poll(&self, _request: SourcePoll) -> Result<SourceBatch, ProviderError> {
+            Ok(SourceBatch {
+                items: vec![item("o/r#1", "Fine.")],
+                cursor: Some("2026-02-02T00:00:00Z".to_owned()),
+            })
+        }
+    }
+    let state = tempfile::tempdir().unwrap();
+    let registry = FileRegistry::open(state.path());
+    let poll = || {
+        poll_source(
+            &registry,
+            "station-a",
+            ("G", "github"),
+            false,
+            &Cursored,
+            &Reopening::never(),
+            &Intake::direct(),
+        )
+    };
+    poll().unwrap();
+    assert!(registry.source_cursor("G", "github").unwrap().is_some());
+    // The queued brief becomes unreadable (a directory where its file was), so the Registry
+    // cannot take the item again.
+    let queued = registry.list_new().unwrap();
+    let path = state
+        .path()
+        .join("new")
+        .join(format!("{}.json", queued[0].key()));
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    registry
+        .set_source_cursor("G", "github", "2026-01-01T00:00:00Z")
+        .unwrap();
+
+    let failure = poll().unwrap_err();
+    assert_eq!(failure.step, PollStep::Deliver, "{failure}");
+    assert!(failure.error.contains("o/r#1"), "{failure}");
+    assert_eq!(
+        registry.source_cursor("G", "github").unwrap().as_deref(),
+        Some("2026-01-01T00:00:00Z"),
+        "the cursor does not pass an item that was not taken"
+    );
+}

@@ -6802,7 +6802,7 @@ for `[scheduler] claim_backoff` seconds, doubled for each failure in a row up to
 `[scheduler] control_timeout`, which was rejected back to the operator and journaled, or did not come
 round for that long; cleared by the next control that finishes) and `orphaned-claim` (a working or
 blocked Mission held here with no live Run, nothing queued and no re-attach waiting). The check-in also carries `sessions`
-(`{running, progressing}`), `source_polls` (each Source's `last_completed`), `controls`
+(`{running, progressing}`), `source_polls` (each Source's `last_completed`, its `state` `never_ran`, `running`, `ok` or `failed`, and for a failed poll the `step` (`build`, `cursor`, `fetch`, `deliver`, `cursor-store`) and `error`; a `source-poll` degradation names that step; a poll that cannot deliver an item leaves the cursor where it was), `controls`
 (`{processed, failed_back, heartbeat}` of the control loop), `orphaned` (the Missions of `orphaned-claim`;
 Universal Exports settles such a claim although the Station answers, and the Station renews neither its
 claim nor its Run lease and hands it back once the claim lapses) and `declined` (briefs this

@@ -315,6 +315,14 @@ A Run counts as stalled when it has made no progress (output, or an operator's i
 person (green ink, a question) is never stalled. The charge is told once per Run, and `station_report`
 shows `quiet_secs` and `stalled` for every Run.
 
+### Sources that do not poll
+
+Each Source's poll is in the check-in's `source_polls`: when one last finished, its `state` (`never_ran`
+for a Source that has not polled yet, `running`, `ok` or `failed`) and, for a failed poll, the step it
+failed at (`build`, `cursor`, `fetch`, `deliver` or `cursor-store`) with the error. A failed poll degrades the
+Station (`source-poll`) with that step as the reason. When an item cannot be taken by the Registry the
+poll fails at `deliver` and the cursor stays where it was, so the next poll offers the item again.
+
 ### Trackers that do not take writes
 
 The Headquarters Station checks every `canary_every` that each tracker instance of an Operation's

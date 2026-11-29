@@ -258,6 +258,68 @@ pub(crate) struct PollSummary {
     pub reopened: usize,
     /// Items that reported an event a Sleeper waits for.
     pub fired: usize,
+    /// Items the Registry could not take; the cursor stays where it was while any remains.
+    pub failed_items: usize,
+    /// What the first of them failed with.
+    pub first_failure: Option<String>,
+}
+
+impl PollSummary {
+    fn item_failed(&mut self, error: String) {
+        self.failed_items += 1;
+        self.first_failure.get_or_insert(error);
+    }
+}
+
+/// The step of a poll that failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum PollStep {
+    /// The provider could not be built from its settings.
+    Build,
+    /// The stored cursor could not be read.
+    Cursor,
+    /// The provider's poll failed.
+    Fetch,
+    /// An item could not be taken by the Registry.
+    Deliver,
+    /// The new cursor could not be stored.
+    CursorStore,
+}
+
+impl PollStep {
+    /// The step's name in health and in degradation text.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Build => "build",
+            Self::Cursor => "cursor",
+            Self::Fetch => "fetch",
+            Self::Deliver => "deliver",
+            Self::CursorStore => "cursor-store",
+        }
+    }
+}
+
+/// How a poll failed: the step and what it said.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct PollFailure {
+    pub(crate) step: PollStep,
+    pub(crate) error: String,
+}
+
+impl PollFailure {
+    fn at(step: PollStep, error: impl std::fmt::Display) -> Self {
+        Self {
+            step,
+            error: error.to_string(),
+        }
+    }
+}
+
+impl std::fmt::Display for PollFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} failed: {}", self.step.name(), self.error)
+    }
 }
 
 /// A tracker instance as configured for one Operation.
@@ -700,13 +762,13 @@ pub(crate) fn poll_source(
     source: &dyn Source,
     reopening: &Reopening,
     intake: &Intake<'_>,
-) -> Result<PollSummary, String> {
+) -> Result<PollSummary, PollFailure> {
     let cursor = registry
         .source_cursor(operation, provider)
-        .map_err(|error| format!("cursor unreadable: {error}"))?;
+        .map_err(|error| PollFailure::at(PollStep::Cursor, error))?;
     let batch = source
         .poll(SourcePoll { cursor })
-        .map_err(|error| format!("poll failed: {error}"))?;
+        .map_err(|error| PollFailure::at(PollStep::Fetch, error))?;
     let mut summary = PollSummary::default();
     let ids = (operation, provider);
     for mut item in batch.items {
@@ -745,16 +807,27 @@ pub(crate) fn poll_source(
                     tie_mission(registry, ids, &report);
                 }
             }
-            Err(error) => eprintln!(
-                "ai6: source {provider}: item {:?} not reported: {error}",
-                item.id
-            ),
+            Err(error) => {
+                eprintln!(
+                    "ai6: source {provider}: item {:?} not reported: {error}",
+                    item.id
+                );
+                summary.item_failed(format!("item {:?} not reported: {error}", item.id));
+            }
         }
+    }
+    // The cursor must not pass an item the Registry did not take: the next poll offers it again.
+    if let Some(first) = summary.first_failure.take() {
+        let failed = summary.failed_items;
+        return Err(PollFailure::at(
+            PollStep::Deliver,
+            format!("{failed} item(s) not taken, the first: {first}"),
+        ));
     }
     if let Some(cursor) = batch.cursor {
         registry
             .set_source_cursor(operation, provider, &cursor)
-            .map_err(|error| format!("cursor not stored: {error}"))?;
+            .map_err(|error| PollFailure::at(PollStep::CursorStore, error))?;
     }
     Ok(summary)
 }
@@ -813,10 +886,13 @@ fn queue_item(
             }
         }
         Ok(Ingest::Finished) => summary.skipped += 1,
-        Err(error) => eprintln!(
-            "ai6: source {provider}: item {:?} not queued: {error}",
-            item.id
-        ),
+        Err(error) => {
+            eprintln!(
+                "ai6: source {provider}: item {:?} not queued: {error}",
+                item.id
+            );
+            summary.item_failed(format!("item {:?} not queued: {error}", item.id));
+        }
     }
 }
 
@@ -1828,7 +1904,7 @@ pub(crate) struct PollHealth {
     /// When it was first seen, so a Source that never polls is judged from there.
     pub(crate) seen: f64,
     /// What the last poll failed with, when it did.
-    pub(crate) failed: Option<String>,
+    pub(crate) failed: Option<PollFailure>,
 }
 
 /// A Source whose polls are not finishing.
@@ -1843,6 +1919,20 @@ pub(crate) struct FrozenPoll {
 }
 
 impl PollBoard {
+    /// Makes the board follow `source` before its first poll, so health says it has not run yet.
+    pub(crate) fn expect(&self, source: &str, every: Duration, now: f64) {
+        if let Ok(mut polls) = self.polls.lock() {
+            let health = polls.entry(source.to_owned()).or_insert(PollHealth {
+                every: every.as_secs_f64(),
+                started: None,
+                completed: None,
+                seen: now,
+                failed: None,
+            });
+            health.every = every.as_secs_f64();
+        }
+    }
+
     /// Notes that the poll of `source` began at `now` (Unix seconds).
     pub(crate) fn begin(&self, source: &str, every: Duration, now: f64) {
         if let Ok(mut polls) = self.polls.lock() {
@@ -1859,7 +1949,7 @@ impl PollBoard {
     }
 
     /// Notes that the poll of `source` returned at `now`, with the error it failed with.
-    pub(crate) fn end(&self, source: &str, now: f64, failed: Option<String>) {
+    pub(crate) fn end(&self, source: &str, now: f64, failed: Option<PollFailure>) {
         if let Ok(mut polls) = self.polls.lock()
             && let Some(health) = polls.get_mut(source)
         {
@@ -2091,6 +2181,11 @@ impl SourceDesk {
                     continue;
                 }
                 let key = (operation.id.clone(), setup.name.clone());
+                self.board.expect(
+                    &format!("{}/{}", operation.id, setup.name),
+                    setup.interval,
+                    unix_seconds() as f64,
+                );
                 let due = self
                     .due
                     .lock()
@@ -2106,17 +2201,19 @@ impl SourceDesk {
                 let polled_as = format!("{}/{}", operation.id, setup.name);
                 self.board
                     .begin(&polled_as, setup.interval, unix_seconds() as f64);
-                let result = build(&setup.provider, &setup.settings).and_then(|source| {
-                    poll_source(
-                        registry,
-                        &self.station,
-                        (&operation.id, &setup.name),
-                        providers.iter().filter(|p| **p == setup.provider).count() > 1,
-                        source.as_ref(),
-                        &setup.reopening(),
-                        &intake,
-                    )
-                });
+                let result = build(&setup.provider, &setup.settings)
+                    .map_err(|error| PollFailure::at(PollStep::Build, error))
+                    .and_then(|source| {
+                        poll_source(
+                            registry,
+                            &self.station,
+                            (&operation.id, &setup.name),
+                            providers.iter().filter(|p| **p == setup.provider).count() > 1,
+                            source.as_ref(),
+                            &setup.reopening(),
+                            &intake,
+                        )
+                    });
                 self.board.end(
                     &polled_as,
                     unix_seconds() as f64,

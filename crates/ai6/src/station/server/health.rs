@@ -389,7 +389,8 @@ pub(super) fn orphaned(state: &DaemonState) -> BTreeSet<String> {
     found
 }
 
-/// Each Source's last finished poll, for the check-in.
+/// Each Source's polls, for the check-in: when one last finished, whether any has run, and the
+/// step the last one failed at.
 pub(super) fn source_polls(state: &DaemonState) -> Vec<serde_json::Value> {
     state
         .charges
@@ -397,10 +398,18 @@ pub(super) fn source_polls(state: &DaemonState) -> Vec<serde_json::Value> {
         .snapshot()
         .into_iter()
         .map(|(source, health)| {
+            let state = match (&health.failed, health.started, health.completed) {
+                (_, None, None) => "never_ran",
+                (Some(_), None, _) => "failed",
+                (_, Some(_), _) => "running",
+                (None, None, Some(_)) => "ok",
+            };
             serde_json::json!({
                 "source": source,
                 "every": health.every,
                 "last_completed": health.completed,
+                "state": state,
+                "failed": health.failed,
             })
         })
         .collect()
@@ -432,8 +441,26 @@ pub(super) fn degradations(state: &DaemonState) -> Vec<Degradation> {
         &agents,
         &super::available_handlers(state),
     );
+    // A poll that runs but fails names its step; one that stopped is judged by `missed_polls`.
+    let polls = state.charges.polls.snapshot();
+    for (source, health) in &polls {
+        if let Some(failure) = &health.failed {
+            found.push(Degradation::new(
+                "source-poll",
+                source.clone(),
+                failure.to_string(),
+                vec!["new work from this Source".to_owned()],
+            ));
+        }
+    }
     if let Some(n) = limits.sources.missed_polls.get() {
-        for (source, silent) in missed_polls(&state.charges.polls.snapshot(), now, n) {
+        for (source, silent) in missed_polls(&polls, now, n) {
+            if found
+                .iter()
+                .any(|found| found.kind == "source-poll" && found.subject == source)
+            {
+                continue;
+            }
             found.push(Degradation::new(
                 "source-poll",
                 source,
@@ -755,6 +782,50 @@ mod tests {
                 .iter()
                 .all(|found| found.kind != "source-poll"),
             "a poll that finished clears it"
+        );
+    }
+
+    #[test]
+    fn a_source_that_never_polled_reads_never_ran_and_a_failed_delivery_names_its_step() {
+        use crate::station::sources::{PollFailure, PollStep};
+        let root = tempfile::tempdir().unwrap();
+        let state = station(root.path());
+        let polls = &state.charges.polls;
+        let now = unix_now();
+        polls.expect("G/new", Duration::from_secs(60), now);
+        polls.begin("G/busy", Duration::from_secs(60), now);
+        polls.begin("G/gh", Duration::from_secs(60), now);
+        polls.end(
+            "G/gh",
+            now,
+            Some(PollFailure {
+                step: PollStep::Deliver,
+                error: "item \"7\" not taken".to_owned(),
+            }),
+        );
+        polls.begin("G/fine", Duration::from_secs(60), now);
+        polls.end("G/fine", now, None);
+        let facts: std::collections::BTreeMap<String, serde_json::Value> = source_polls(&state)
+            .into_iter()
+            .map(|fact| (fact["source"].as_str().unwrap().to_owned(), fact))
+            .collect();
+        assert_eq!(facts["G/new"]["state"], "never_ran");
+        assert_eq!(facts["G/busy"]["state"], "running");
+        assert_eq!(facts["G/fine"]["state"], "ok");
+        assert_eq!(facts["G/gh"]["state"], "failed");
+        assert_eq!(facts["G/gh"]["failed"]["step"], "deliver");
+        assert!(facts["G/fine"]["failed"].is_null());
+
+        let degraded = degradations(&state);
+        let poll = degraded
+            .iter()
+            .find(|found| found.kind == "source-poll")
+            .unwrap_or_else(|| panic!("{degraded:?}"));
+        assert_eq!(poll.subject, "G/gh");
+        assert!(
+            poll.reason.starts_with("deliver failed:"),
+            "{}",
+            poll.reason
         );
     }
 
