@@ -16,11 +16,13 @@ use super::{DaemonState, agents, medical};
 use crate::directorates::m::approvals::ActionScope;
 use crate::directorates::m::promotion::{CLEARANCE_KIND, PromotionSubject};
 use crate::directorates::m::roster::{Operation, Retirement};
-use crate::directorates::registry::agent_records::NO_OPERATION;
+use crate::directorates::m::scorecard::{self, Judgment};
+use crate::directorates::registry::agent_records::{AgentTally, NO_OPERATION};
 use crate::directorates::registry::approvals::{
     ApprovalRequest, ApprovalStatus, Decision, EXPIRY_SIGNER,
 };
 use crate::directorates::registry::clearance::ClearanceGrant;
+use crate::directorates::registry::runs::RunRecord;
 use crate::directorates::registry::store::AuditRecord;
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::{MissionId, RunId};
@@ -48,13 +50,57 @@ pub(super) fn round(state: &DaemonState) {
             return;
         }
     };
+    let runs = match state.intake.runs() {
+        Ok(runs) => runs,
+        Err(error) => {
+            eprintln!("ai6: Run records unreadable; no promotion round: {error}");
+            return;
+        }
+    };
     for operation in state.roster.operations() {
         let posted = state.roster.agents_for_operation(&operation.id);
         for agent in posted.unwrap_or_default() {
             let record = records.iter().find(|record| record.agent == agent.id);
-            consider(state, operation, &agent, record);
+            consider(state, operation, &agent, record, &runs);
         }
     }
+}
+
+/// `counted` with each of the Agent's Runs a person disputed moved from done to failed.
+///
+/// The Agent's record counts a Mission done when it ends, and a verdict written later changes
+/// the Run and the scorecard only, so promotion would still credit a done the person
+/// disputed. The stored record is left as written; a later `confirmed` verdict makes the
+/// Run count as done again, so the credit returns on the next round. Only Runs of the
+/// occupying `model` that ended in the current tenure (from `since`) are in `counted`.
+fn credited(
+    mut counted: AgentTally,
+    runs: &[RunRecord],
+    operation: &str,
+    agent: &str,
+    model: Option<&str>,
+    since: f64,
+) -> AgentTally {
+    let disputed = runs
+        .iter()
+        .filter(|run| run.operation.as_deref() == Some(operation))
+        .filter(|run| {
+            run.launch.as_ref().is_some_and(|launch| {
+                launch.agent.as_deref() == Some(agent) && launch.model.as_deref() == model
+            })
+        })
+        .filter(|run| run.closed_at.or(run.opened_at).is_none_or(|at| at >= since))
+        .filter(|run| {
+            run.result
+                .as_ref()
+                .is_some_and(|result| result.state == "done")
+        })
+        .filter(|run| scorecard::judge(run) == Judgment::Disputed)
+        .count() as u64;
+    let moved = disputed.min(counted.done);
+    counted.done -= moved;
+    counted.failed += moved;
+    counted
 }
 
 fn consider(
@@ -62,6 +108,7 @@ fn consider(
     operation: &Operation,
     agent: &crate::directorates::m::roster::Agent,
     record: Option<&crate::directorates::registry::agent_records::AgentRecord>,
+    runs: &[RunRecord],
 ) {
     let Some(grant) = agents::grant_of(state, &operation.id, &agent.id) else {
         return;
@@ -91,7 +138,15 @@ fn consider(
     // Missions count only for the model that occupies the codename now; incidents of any
     // model, and quarantines of every Operation, keep the quiet period.
     let here = record.in_operation(&operation.id);
-    let counted = here.tally_of_model(agent.occupant_model().as_deref());
+    let occupant_model = agent.occupant_model();
+    let counted = credited(
+        here.tally_of_model(occupant_model.as_deref()),
+        runs,
+        &operation.id,
+        &agent.id,
+        occupant_model.as_deref(),
+        here.model_history.last().map_or(0.0, |tenure| tenure.from),
+    );
     let elsewhere = record.in_operation(NO_OPERATION);
     let incidents = [&here.tally, &elsewhere.tally];
     let Some(promotion) = operation.promotion.due(
@@ -352,6 +407,10 @@ mod tests {
     use crate::directorates::registry::agent_records::{AgentOutcome, AgentOutcomeReport};
     use crate::directorates::registry::approvals::Ruling;
     use crate::directorates::registry::clearance::ClearanceGrant;
+    use crate::directorates::registry::runs::{
+        MissionVerdict, NewRun, OutcomeVerdict, RunLaunch, RunResult, RunStatus, RunUpdate,
+    };
+    use std::time::Duration;
 
     const SETTINGS: &str = "clearance = \"00\"\n[operation.L]\nclearance = \"00\"\n";
     const AGENTS: &str = "[agent.007]\nhandler = \"mock-agent\"\nclearance = \"desk\"\n";
@@ -646,5 +705,103 @@ mod tests {
         super::round(&state);
         assert!(state.intake.clearance_grant("G", "007").unwrap().is_none());
         assert_eq!(clearance_in(&state, "G"), "desk");
+    }
+
+    /// Run `m-{mission}.3` of 007 in G, ended done and then judged by `verdict`.
+    fn judged_run(state: &DaemonState, mission: u32, verdict: OutcomeVerdict) {
+        let run = format!("m-{mission}.3");
+        let opened = state
+            .intake
+            .open_run(
+                NewRun::new(&run, format!("m-{mission}"), "station-a")
+                    .with_operation("G")
+                    .with_number(3, None),
+                Duration::from_secs(60),
+            )
+            .unwrap();
+        state
+            .intake
+            .update_run(
+                &opened.id,
+                "station-a",
+                opened.fence,
+                RunUpdate::default()
+                    .launch(
+                        RunLaunch::new("mock-agent", "pipe", "/w")
+                            .with_agent(Some("007".to_owned())),
+                    )
+                    .status(RunStatus::Ended)
+                    .result(RunResult::new("done")),
+            )
+            .unwrap();
+        let now = state.clock.now() as f64;
+        state
+            .intake
+            .record_verdict(
+                "G",
+                &format!("m-{mission}"),
+                &MissionVerdict::new(verdict, "alice", now, None),
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_disputed_done_is_not_credited_until_a_person_confirms_it() {
+        let root = tempfile::tempdir().unwrap();
+        let state = test_state(root.path(), SETTINGS, AGENTS);
+        // Ten Missions done, one of them disputed: nine are credited, one short of the step.
+        done(&state, 10);
+        judged_run(&state, 0, OutcomeVerdict::Disputed);
+        super::round(&state);
+        assert!(
+            pending(&state).is_empty(),
+            "a disputed done does not count towards a promotion"
+        );
+
+        // The stored record is as it was written; only the pass corrects it.
+        let record = state.intake.agent_records().unwrap().remove(0);
+        let stored = record.in_operation("G").tally_of_model(None);
+        assert_eq!((stored.done, stored.failed), (10, 0));
+        let runs = state.intake.runs().unwrap();
+        let corrected = super::credited(stored, &runs, "G", "007", None, 0.0);
+        assert_eq!((corrected.done, corrected.failed), (9, 1));
+
+        // A person changes their mind: the credit is back on the next round.
+        let now = state.clock.now() as f64;
+        state
+            .intake
+            .record_verdict(
+                "G",
+                "m-0",
+                &MissionVerdict::new(OutcomeVerdict::Confirmed, "alice", now, None),
+            )
+            .unwrap();
+        super::round(&state);
+        assert_eq!(pending(&state), ["007:field@G"]);
+    }
+
+    #[test]
+    fn a_disputed_done_raises_the_failure_rate_a_step_reads() {
+        let root = tempfile::tempdir().unwrap();
+        let state = test_state(root.path(), SETTINGS, AGENTS);
+        done(&state, 4);
+        let record = state.intake.agent_records().unwrap().remove(0);
+        let stored = record.in_operation("G").tally_of_model(None);
+        assert_eq!(stored.failure_rate(), Some(0.0));
+        judged_run(&state, 0, OutcomeVerdict::FailedVerification);
+        judged_run(&state, 1, OutcomeVerdict::Disputed);
+        let runs = state.intake.runs().unwrap();
+        let corrected = super::credited(stored, &runs, "G", "007", None, 0.0);
+        assert_eq!(corrected.failure_rate(), Some(0.5));
+        // Another model's, another Agent's and another Operation's Runs are not its own.
+        let stored = record.in_operation("G").tally_of_model(None);
+        for (operation, agent, model) in [
+            ("L", "007", None),
+            ("G", "006", None),
+            ("G", "007", Some("opus")),
+        ] {
+            let same = super::credited(stored.clone(), &runs, operation, agent, model, 0.0);
+            assert_eq!(same.done, 4, "{operation} {agent} {model:?}");
+        }
     }
 }

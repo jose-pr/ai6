@@ -627,6 +627,7 @@ launched with. A Run lost with its Station or runner counts as `lost`, never as 
 Agent's failure; Chief of Staff reviews are not counted. Outer Office's Agents view and `ai6ctl
 agents --operation ID` show an Operation's records (`agent.read`), nothing of other
 Operations'. Promotion counts only the Missions of the model that occupies the codename now.
+A Mission whose `done` a person later disputed or failed in a verdict (`disputed`, `failed-verification`) stops counting as done for promotion: M reads the Agent's Run records and counts each such Run as failed in the record it checks the step against and in the brief it files, while the record itself stays as written. A later `confirmed` verdict gives the credit back on the next round.
 A person who also holds `roster.read` sees the handler and model the Agent's record sets, whether or
 not it has finished a Mission, with what ran before it below; without it, only what ran.
 
