@@ -50,7 +50,8 @@ pub(in crate::station::server) struct MissionView {
 /// One reason a Mission, or a charge, is judged stuck.
 #[derive(Debug, Clone)]
 pub(in crate::station::server) struct Stuck {
-    /// `run-lost`, `verifying`, `queued`, `blocked`, `held`, `charge-lapsed` or `charge-failing`.
+    /// `run-lost`, `verifying`, `queued`, `blocked`, `held`, `charge-lapsed`, `charge-failing` or
+    /// `charge-wake-missed`.
     pub(in crate::station::server) condition: &'static str,
     pub(in crate::station::server) since: f64,
     pub(in crate::station::server) why: String,
@@ -428,6 +429,34 @@ fn charges_stuck(state: &DaemonState, charge: &Charge, now: f64) -> Vec<Stuck> {
                     view: None,
                     charge: Some(record.scope.clone()),
                 });
+            }
+            // A charge holding its lease whose next timer wake passed its own `wake_missed_after`
+            // ago with no turn begun: evidence for M, not a restart.
+            let grace = state
+                .current()
+                .roster
+                .charges()
+                .get(&record.scope)
+                .and_then(|charge| charge.settings.wake_missed_after.get());
+            if let (Some(due), Some(grace)) = (record.next_wake, grace) {
+                let overdue = due + grace.as_secs_f64();
+                if record.lease_expires > now
+                    && record.running_since.is_none()
+                    && now > overdue
+                    && now - overdue >= after
+                {
+                    return Some(Stuck {
+                        condition: "charge-wake-missed",
+                        since: due,
+                        why: format!(
+                            "its next wake was due {}s ago and no turn started",
+                            (now - due) as u64
+                        ),
+                        key: format!("stuck:charge-wake-missed:{}:{due}", record.scope),
+                        view: None,
+                        charge: Some(record.scope.clone()),
+                    });
+                }
             }
             let failed = record
                 .logbook

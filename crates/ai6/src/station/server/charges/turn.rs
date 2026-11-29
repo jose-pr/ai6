@@ -188,7 +188,7 @@ fn triaging(scope: &ChargeScope, tools: &str) -> String {
 fn keeping(scope: &ChargeScope) -> String {
     let reading = "Your job is to keep your area working and to fix what you can. Read every \
          `stuck` event (its condition is run-lost, verifying, queued, blocked, held, \
-         charge-lapsed or charge-failing, with the Mission, since when and why) and every \
+         charge-lapsed, charge-failing or charge-wake-missed, with the Mission, since when and why) and every \
          `health` event, and the area summary a `timer` event carries: oldest open work, counts \
          by state. A `retry` event means your last turn failed and the Station is trying once \
          more: do what that turn was for. `board` shows the Missions by state and what is \

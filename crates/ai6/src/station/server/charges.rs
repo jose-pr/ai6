@@ -101,6 +101,26 @@ impl ChargeDesk {
             .collect()
     }
 
+    /// The charges this Station runs whose next timer wake is overdue past their
+    /// `wake_missed_after`: the scope and how many seconds ago the wake was due.
+    pub(super) fn missed_wakes(&self, now: f64) -> Vec<(String, u64)> {
+        self.all()
+            .into_iter()
+            .filter(|live| !live.busy.load(Ordering::Acquire))
+            .filter_map(|live| {
+                let grace = live.settings().settings.wake_missed_after.get()?;
+                let due = live
+                    .due_written
+                    .lock()
+                    .ok()
+                    .and_then(|due| *due)
+                    .flatten()?;
+                let late = now - due;
+                (late > grace.as_secs_f64()).then(|| (live.scope.to_string(), late as u64))
+            })
+            .collect()
+    }
+
     /// The charges this Station runs whose turns failed in a row as often as their `failing_after`
     /// says: the scope, how many in a row, and how the last one ended.
     pub(super) fn failing(&self) -> Vec<(String, u32, String)> {
@@ -226,6 +246,9 @@ pub(super) struct Live {
     last_wake: Mutex<Option<f64>>,
     /// When its last turn ended, failed or not, as Unix seconds.
     last_turn_ended: Mutex<Option<f64>>,
+    /// When the next timer wake was last written to the record as due: `None` before the first
+    /// write, then the due time (itself `None` when no timer is set).
+    due_written: Mutex<Option<Option<f64>>>,
     /// The logbook has said the hour's turns are spent.
     quota_noted: AtomicBool,
     harness: Mutex<Option<turn::Harnessed>>,
@@ -535,6 +558,14 @@ async fn post(state: &DaemonState, charge: Charge) {
     for event in events {
         live.push(event);
     }
+    // The look may have changed whether the area has open work, and with it the timer.
+    let moved = live
+        .due_written
+        .lock()
+        .is_ok_and(|written| *written != Some(timer_due(&live)));
+    if moved {
+        let _ = write(state, &live, ChargeUpdate::default()).await;
+    }
 }
 
 /// Starts holding `charge` here, with its Cable endpoint when its Cables have an Operation or it
@@ -591,6 +622,7 @@ async fn open(state: &DaemonState, charge: &Charge, record: &ChargeRecord) -> Ar
             turns: Mutex::new(record.turns.clone()),
             last_wake: Mutex::new(record.last_wake),
             last_turn_ended: Mutex::new(None),
+            due_written: Mutex::new(None),
             quota_noted: AtomicBool::new(false),
             harness: Mutex::new(None),
             triage_harness: Mutex::new(None),
@@ -1161,11 +1193,7 @@ async fn wake(state: &DaemonState, live: &Arc<Live>) {
         // While the area has open work the charge looks in on it every `wake_every`; with none, every
         // `wake_every_idle`, which by default is never.
         let open = live.open_work.load(Ordering::Acquire);
-        let every = if open {
-            charge.settings.wake_every
-        } else {
-            charge.settings.wake_every_idle
-        };
+        let every = timer_of(&charge, open);
         // A turn that failed is tried once more at the next wake even when nothing else is due,
         // so an idle charge does not stay failed until a person comes.
         let failed = live.failed_turns.load(Ordering::Acquire);
@@ -1289,6 +1317,28 @@ async fn wake(state: &DaemonState, live: &Arc<Live>) {
     });
 }
 
+/// The interval of the timer wake of `charge`, by whether its area has open work.
+fn timer_of(charge: &Charge, open: bool) -> crate::bounds::TimeLimit {
+    if open {
+        charge.settings.wake_every
+    } else {
+        charge.settings.wake_every_idle
+    }
+}
+
+/// When the next timer wake of `live` is due: its last wake (else its claim) and the interval its
+/// area's state sets; `None` when that is `none`.
+fn timer_due(live: &Live) -> Option<f64> {
+    let since = live
+        .last_wake
+        .lock()
+        .ok()
+        .and_then(|last| *last)
+        .unwrap_or(live.claimed_at);
+    let every = timer_of(&live.settings(), live.open_work.load(Ordering::Acquire));
+    every.get().map(|every| since + every.as_secs_f64())
+}
+
 /// Appends `entry` to the logbook of `live`.
 async fn write_log(state: &DaemonState, live: &Arc<Live>, entry: ChargeLogEntry) {
     let update = ChargeUpdate::default().log(entry);
@@ -1300,8 +1350,18 @@ async fn write_log(state: &DaemonState, live: &Arc<Live>, entry: ChargeLogEntry)
 async fn write(
     state: &DaemonState,
     live: &Arc<Live>,
-    update: ChargeUpdate,
+    mut update: ChargeUpdate,
 ) -> Option<ChargeRecord> {
+    // Every write carries when the next timer wake is due, once it has moved, so a reader of the
+    // record needs no Station to say.
+    let due = timer_due(live);
+    if let Ok(mut written) = live.due_written.lock()
+        && *written != Some(due)
+        && update.next_wake.is_none()
+    {
+        update = update.next_wake(due);
+        *written = Some(due);
+    }
     let (intake, station, scope, fence, ttl) = (
         state.intake.clone(),
         state.station_id.clone(),

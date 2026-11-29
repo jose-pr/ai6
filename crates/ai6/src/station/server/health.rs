@@ -523,6 +523,14 @@ pub(super) fn degradations(state: &DaemonState) -> Vec<Degradation> {
             vec!["its area being kept by its charge".to_owned()],
         ));
     }
+    for (scope, late) in state.charges.missed_wakes(now) {
+        found.push(Degradation::new(
+            "charge-wake",
+            scope,
+            format!("its next wake was due {late} seconds ago and no turn started"),
+            vec!["its area being kept by its charge".to_owned()],
+        ));
+    }
     for id in orphaned(state) {
         found.push(Degradation::new(
             "orphaned-claim",

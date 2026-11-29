@@ -1205,3 +1205,167 @@ async fn an_ended_mission_whose_earlier_runs_report_work_is_healed_at_start_and_
     assert_eq!(result_of(&state, "heal-survey", 2), "abandoned");
     assert_eq!(audit_actions(&state, "charge:m", "run.heal").len(), 1);
 }
+
+fn wake_degradations(state: &DaemonState) -> Vec<crate::directorates::m::placement::Degradation> {
+    health::degradations(state)
+        .into_iter()
+        .filter(|found| found.kind == "charge-wake")
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_record_carries_the_next_wake_deadline_after_each_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "w1";
+    let state = station(
+        root.path(),
+        tag,
+        "test",
+        "wake_every = 3600\nwake_every_idle = 7200\nwake_restarts_timer = true\n",
+        "",
+    );
+    charges::tend(&state, false, true).await;
+    // The deadline is written as soon as the charge is held: its claim and the interval.
+    let first = record(&state, tag);
+    let due = first.next_wake.expect("a deadline before any turn");
+    assert!(
+        (due - 3600.0 - first.opened_at).abs() < 30.0
+            || (due - 7200.0 - first.opened_at).abs() < 30.0,
+        "{due} from {}",
+        first.opened_at
+    );
+    for round in 1..=2 {
+        control(&state, tag, "look");
+        tend_until(&state, "a turn", || turns(&state, tag) == round).await;
+        tend_until(&state, "its deadline moved", || {
+            let kept = record(&state, tag);
+            kept.last_wake.is_some_and(|woke| {
+                kept.next_wake.is_some_and(|due| {
+                    (due - woke - 3600.0).abs() < 1e-3 || (due - woke - 7200.0).abs() < 1e-3
+                })
+            })
+        })
+        .await;
+    }
+    charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_charge_with_no_timer_has_no_deadline() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "w2";
+    let state = station(
+        root.path(),
+        tag,
+        "test",
+        "wake_every = \"none\"\nwake_every_idle = \"none\"\n",
+        "",
+    );
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "look");
+    tend_until(&state, "a turn", || turns(&state, tag) == 1).await;
+    assert_eq!(record(&state, tag).next_wake, None);
+    charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_charge_past_its_next_wake_by_wake_missed_after_degrades_the_station_naming_it() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "w3";
+    // No turn can start (the hour has no room), so the timer wake that falls due is missed.
+    let state = station(
+        root.path(),
+        tag,
+        "test",
+        "wake_every = 1\nwake_every_idle = 1\nwake_missed_after = 1\nmax_turns_per_hour = 0\n",
+        "",
+    );
+    charges::tend(&state, false, true).await;
+    assert!(wake_degradations(&state).is_empty(), "not due yet");
+    tend_until(&state, "the wake is flagged missed", || {
+        !wake_degradations(&state).is_empty()
+    })
+    .await;
+    let found = wake_degradations(&state);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].subject, scope(tag));
+    assert!(
+        found[0].reason.contains("next wake was due")
+            && found[0].reason.contains("no turn started"),
+        "{}",
+        found[0].reason
+    );
+    // Evidence only: it changed nothing about the schedule.
+    assert_eq!(turns(&state, tag), 0);
+    charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wake_missed_after_of_none_never_flags_the_charge() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "w4";
+    let state = station(
+        root.path(),
+        tag,
+        "test",
+        "wake_every = 1\nwake_every_idle = 1\nwake_missed_after = \"none\"\nmax_turns_per_hour = 0\n",
+        "",
+    );
+    charges::tend(&state, false, true).await;
+    tend_for(&state, 200).await;
+    assert!(
+        record(&state, tag)
+            .next_wake
+            .is_some_and(|due| due < unix_now() - 1.0),
+        "the wake is well past due"
+    );
+    assert!(wake_degradations(&state).is_empty());
+    charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn m_is_told_of_a_charge_that_missed_its_wake_while_holding_its_lease() {
+    let root = tempfile::tempdir().unwrap();
+    let (tag, station) = ("w5", "stn-w5");
+    let state = kit(
+        root.path(),
+        tag,
+        station,
+        ("stuck_charge_after = 0\nwake_missed_after = 1\n", true),
+        "",
+    );
+    let held = state
+        .intake
+        .claim_charge(
+            &scope(tag),
+            &format!("s{tag}"),
+            "elsewhere",
+            Duration::from_secs(600),
+        )
+        .unwrap();
+    state
+        .intake
+        .update_charge(
+            &scope(tag),
+            "elsewhere",
+            held.fence,
+            None,
+            ChargeUpdate::default().next_wake(Some(unix_now() - 100.0)),
+        )
+        .unwrap();
+    let m = state.roster.charges().get("m").cloned().unwrap();
+    let looking = state.clone();
+    let survey = off_the_workers(move || {
+        charges::area::survey(&looking, &m, &mut BTreeMap::new(), unix_now())
+    })
+    .await;
+    assert!(
+        survey
+            .stuck
+            .iter()
+            .any(|stuck| stuck.condition == "charge-wake-missed"
+                && stuck.charge.as_deref() == Some(scope(tag).as_str())),
+        "{:?}",
+        survey.stuck
+    );
+}

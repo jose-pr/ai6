@@ -70,6 +70,7 @@ allow `00` as well, or the Agent cannot serve it.
 | `wake_every` | 3,600 | **Woken at least every.** Seconds after its last wake that the charge is woken with nothing else to tell it, while its area has open work (a Mission that is not over, a Report not yet assessed, a request waiting); `none` wakes it only on events. |
 | `wake_every_idle` | none | **Woken at least every, when idle.** As `wake_every`, while its area has no open work; `none` takes no timer turn then. Events still wake the charge. |
 | `wake_restarts_timer` | `false` | **A wake by a person restarts the timer.** Whether a turn that only a person's "run now" woke restarts the timer: with `false`, the next timer turn falls due as if the person had not asked. |
+| `wake_missed_after` | 600 | **Wake missed after.** Seconds past the due time of its next timer wake that a charge may hold its lease with no turn started before its Station reports itself degraded naming it, and M's charge is told (condition `charge-wake-missed`). `none` never flags one. Evidence only: the schedule is not changed. |
 | `max_turns_per_hour` | 30 | **Turns an hour.** Turns the charge takes in any hour, each wake one turn; past it, events wait for the hour to make room. |
 | `triage_turns_per_hour` | 30 | **Triage turns an hour.** Turns the triage Agent takes in any hour, each wake one turn; past it, events wait for the hour to make room. Counted apart from `max_turns_per_hour`, which only the charge's own Agent's turns count against. |
 | `triage_turn_timeout` | 300 | **Longest triage turn.** Seconds one triage turn may run before the Station interrupts it. |
@@ -213,6 +214,15 @@ yet assessed or a request waiting. `wake_every_idle` applies while it has none, 
 `none`: an idle charge takes no timer turn and events still wake it. The timer's event carries a
 short health summary of the area (Missions by state, the oldest one open, Reports waiting), so a
 quiet turn has something to check.
+
+The Station writes when the next timer wake is due to the charge's record (`next_wake`, as Unix
+seconds: its last wake, else its claim, plus `wake_every` or `wake_every_idle` by whether the area has
+open work; absent when that is `none`), at each turn end and each look. `GET /v1/user/charges` shows it
+(`next_wake`) without asking the Station. A charge that holds its lease and whose wake was
+due more than `wake_missed_after` seconds ago (600 by default; `none` never) with no turn begun makes
+the Station report itself `degraded` with a `charge-wake` entry naming it, and M's charge is told as a
+`stuck` event of condition `charge-wake-missed`. It is evidence and changes nothing about the
+schedule.
 
 ### Run now
 

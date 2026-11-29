@@ -128,6 +128,13 @@ pub struct ChargeDefinition {
     #[schema(title = "A wake by a person restarts the timer")]
     #[map(default = ChargeDefinition::DEFAULTS.wake_restarts_timer)]
     pub wake_restarts_timer: bool,
+    /// Seconds past the due time of its next timer wake that a charge may hold its lease with no
+    /// turn started before its Station reports itself degraded naming it, and M's charge is told
+    /// (condition `charge-wake-missed`). `none` never flags one. Evidence only: the schedule is
+    /// not changed.
+    #[schema(title = "Wake missed after")]
+    #[map(default = ChargeDefinition::DEFAULTS.wake_missed_after)]
+    pub wake_missed_after: TimeLimit,
     /// Turns the charge takes in any hour, each wake one turn; past it, events wait for the hour to
     /// make room.
     #[schema(title = "Turns an hour")]
@@ -239,6 +246,7 @@ impl ChargeDefinition {
         wake_every: TimeLimit::secs(3_600),
         wake_every_idle: TimeLimit::UNBOUNDED,
         wake_restarts_timer: false,
+        wake_missed_after: TimeLimit::secs(600),
         max_turns_per_hour: Limit::at(30),
         triage_turns_per_hour: Limit::at(30),
         triage_turn_timeout: TimeLimit::secs(300),

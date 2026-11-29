@@ -170,6 +170,11 @@ pub struct ChargeRecord {
     /// When it last woke, as Unix seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_wake: Option<f64>,
+    /// When its next timer wake is due, as Unix seconds: its last wake (else its claim) and the
+    /// interval its area's state sets. Absent when the interval is `none`. Written by its Station
+    /// at each turn end and each look, so a reader needs no Station to say when it should wake.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_wake: Option<f64>,
     /// Tokens its conversation held at its last turn: the prompt that turn took in, cached or not.
     /// An upper bound for a turn of several requests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -253,6 +258,8 @@ pub struct ChargeUpdate {
     pub run: Option<Option<(String, String)>>,
     /// When it woke.
     pub last_wake: Option<f64>,
+    /// When its next timer wake is due; `Some(None)` says none is.
+    pub next_wake: Option<Option<f64>>,
     /// When a turn began: counted towards its hour.
     pub turn_at: Option<f64>,
     /// The size of its conversation after the turn, in tokens.
@@ -301,6 +308,13 @@ impl ChargeUpdate {
         if turn {
             self.turn_at = Some(at);
         }
+        self
+    }
+
+    /// Records when its next timer wake is due, `None` for never.
+    #[must_use]
+    pub fn next_wake(mut self, due: Option<f64>) -> Self {
+        self.next_wake = Some(due);
         self
     }
 
@@ -565,6 +579,7 @@ pub(super) fn claim(
             provider_id: None,
             handler: None,
             last_wake: None,
+            next_wake: None,
             context_tokens: None,
             turns: Vec::new(),
             logbook: Vec::new(),
@@ -639,6 +654,9 @@ pub(super) fn apply(
     }
     if let Some(at) = update.last_wake {
         record.last_wake = Some(at);
+    }
+    if let Some(due) = update.next_wake {
+        record.next_wake = due;
     }
     if let Some(at) = update.turn_at {
         record.turns.push(at);

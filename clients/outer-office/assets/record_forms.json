@@ -5927,6 +5927,28 @@
           "description": "Whether a turn that only a person's \"run now\" woke restarts the timer: with `false`, the next timer turn falls due as if the person had not asked.",
           "default": false
         },
+        "wake_missed_after": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "none"
+              ],
+              "x-enum-labels": {
+                "none": "No limit"
+              }
+            }
+          ],
+          "format": "seconds",
+          "title": "Wake missed after",
+          "description": "Seconds past the due time of its next timer wake that a charge may hold its lease with no turn started before its Station reports itself degraded naming it, and M's charge is told (condition `charge-wake-missed`). `none` never flags one. Evidence only: the schedule is not changed.",
+          "default": 600.0
+        },
         "max_turns_per_hour": {
           "anyOf": [
             {
