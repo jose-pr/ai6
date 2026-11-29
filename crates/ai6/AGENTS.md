@@ -5061,7 +5061,7 @@ sessions: Answer<SessionList { sessions: Vec<SessionInfo { id, title?, directory
 `NotSupported` (serde and Guatiao tag `state`: `known`, `unknown`, `not_supported`; `Answer::known`, `::unknown`,
 `is_known`, `value`). `Unknown` is a question the harness can answer and did not; `NotSupported` is only ever the
 handler declaring, or an ACP agent not advertising the question, never inferred from a missing report. The handler
-kind's floor hash moved (see the test), so every handler library is rebuilt.
+kind's floor hash is now 2096905737 (pinned in a test), so every handler library is rebuilt.
 `section_00::listing::ask(program, args, environment, wait, |harness| ...)` runs a
 harness that speaks JSON lines with exactly `environment`, kills it afterwards and returns what the
 closure reads (`Harness::send`, `Harness::next_where`); no credential of `environment` is ever part

@@ -2602,9 +2602,8 @@ mod tests {
             Some("Use the default model (resolves to claude-opus-5-5)")
         );
         assert_eq!(models[1].description, None, "an id that resolves to itself");
-        assert_eq!(
-            format!("{answer:?}").contains("someone@example"),
-            false,
+        assert!(
+            !format!("{answer:?}").contains("someone@example"),
             "the account is never read"
         );
     }
