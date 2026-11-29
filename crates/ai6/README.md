@@ -135,7 +135,8 @@ The same file holds the gateway's part of `[unex]` and Outer Office's `[oo]`
   `pty`, preferred); the record's `terminal` pins one. Agents and handlers do not choose it.
   `roles` and `labels` configure placement; both roles are on by default.
   `resources_every` (default 60, `0` off) sets how often each remote Theater's CPUs, load and
-  memory are sampled for placement. Watchdog defaults are `stall_timeout`, `loop_timeout`,
+  memory are sampled for placement; `load_sample_every` (default 5, `0` off) sets how often a
+  Windows Station samples its own host's processor queue, from which it estimates a load average. Watchdog defaults are `stall_timeout`, `loop_timeout`,
   `loop_min_lines`, `blocked_after`, `max_runtime`, `history` and `normalize_digits`
   (seconds may be fractional). `--registry` and `--provider` take
   a directory, `sqlite:PATH` or a `postgres://` URL: Stations sharing a PostgreSQL

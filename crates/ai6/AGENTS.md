@@ -1310,7 +1310,7 @@ impl Settings {
 // Deserialize + Serialize, deny_unknown_fields, every key optional:
 pub struct StationRuntime { max_concurrent_missions, stall_timeout, loop_timeout, loop_min_lines,
     blocked_after, max_runtime, history, normalize_digits, roles, labels, terminal,
-    resources_every, safe_house_caches, safe_house_cache_age,   // seconds as f64
+    resources_every, load_sample_every, safe_house_caches, safe_house_cache_age,   // seconds as f64
     partial_line_bytes: Option<Limit>,
     // the tables, each #[serde(default)]: see "Station runtime limits"
     scheduler, publisher, sources, transports, recovery, vetting, accounts, approvals, harness,
@@ -6670,7 +6670,9 @@ declare (or a value it does not accept), naming the provider and the key. `handl
   `history` and `normalize_digits`, `roles` (default control and execution), `labels`,
   `terminal` (refused at Mission start for a JSON harness when it gives a terminal; without
   it `pipe` is preferred for a JSON harness, `pty` otherwise), `resources_every` (`0` leaves
-  only the 300-second probe), `safe_house_caches` (replacing `DEFAULT_CACHE_DIRS`) and
+  only the 300-second probe), `load_sample_every` (default 5; a Windows Station's load average,
+  estimated from the processor queue plus the busy CPUs and smoothed over one minute; `0` leaves
+  it unknown), `safe_house_caches` (replacing `DEFAULT_CACHE_DIRS`) and
   `safe_house_cache_age`; seconds may be fractional, and an invalid value exits 1. The pins
   are the provider's `plugin` records (`ServeConfig::with_plugin_policy` overrides them in
   code); the profile is `[station.plugins] profile` (`ServeConfig::with_plugin_profile`); verified

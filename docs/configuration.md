@@ -1019,6 +1019,7 @@ tables configure providers.
 | `labels` | none | Placement labels. |
 | `terminal` | see meaning | **Terminal provider.** The terminal provider harnesses run in. Default: one that suits the handler. |
 | `resources_every` | 60 | **Sample a Theater's resources every.** Seconds between samples of each remote Theater's resources; 0 leaves only the requirements probe. |
+| `load_sample_every` | 5 | **Sample this host's load every.** Seconds between samples of this host's load on a Windows Station, which has no load average of its own and estimates one from the processor queue and the busy CPUs; 0 leaves the load unknown. Other hosts ignore it. |
 | `safe_house_caches` | see meaning | **Rebuildable cache directories.** Directory names the Station's charge may remove from a finished Mission's safe house. Default: `target`, `node_modules` and `.dart_tool`. |
 | `safe_house_cache_age` | 604,800 (7 days) | **Leave a finished safe house alone for.** Seconds a finished Mission's safe house is left alone before its caches may go. |
 | `partial_line_bytes` | 4 KiB | **Longest partial terminal line.** Bytes of a terminal line the watchdog holds before it counts as a line. |

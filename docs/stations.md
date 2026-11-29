@@ -110,7 +110,12 @@ each with its `score`, and a reason for every rejection. Outer Office's Stations
 **Placement preview** panel for it, and each Station card shows the host's CPUs, CPU busy,
 load, free memory and when they were sampled (`unknown` for a figure not reported); a
 Theater's tooltip shows its own and how many Runs run there. `ai6ctl stations` prints
-the same figures as columns. The query parameters `agent`, `role`, `stations` and `tags` narrow it the
+the same figures as columns. Linux and macOS report their own one-minute load average. Windows
+keeps none, so a Windows Station estimates one the way Python's psutil does: every
+`load_sample_every` seconds (default 5, `0` leaves the load `unknown`) it reads the processor
+queue, the threads waiting for a CPU, adds the CPUs that are busy (CPU percent times the
+CPUs) so the number compares with a Linux host's, and folds the sum into an average with a
+one-minute window. It is an estimate, and `unknown` until a full sample exists. The query parameters `agent`, `role`, `stations` and `tags` narrow it the
 way a Mission would. The preview uses the Operation's policy as the Headquarters Station
 published it at its last check-in, and it lists every Station in the Registry, not only
 those hosting the Operation.
