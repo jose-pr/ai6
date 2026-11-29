@@ -1,5 +1,3 @@
-import 'operation_names.dart';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../access/access_words.dart';
@@ -97,25 +95,6 @@ class _OperationSummaryState extends State<OperationSummary> {
     return ListView(
       padding: const EdgeInsets.all(24),
       children: [
-        Row(
-          children: [
-            IconTheme.merge(
-              data: IconThemeData(color: tokens.accent, size: 22),
-              child: const OoIcon(OoIconName.operations),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Semantics(
-                header: true,
-                child: Text(
-                  'Operation ${OperationNames.of(_id)}',
-                  style: text.titleLarge,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
         Text('YOUR ACCESS', style: ooSectionLabel(context)),
         const SizedBox(height: 6),
         OoAccessSummary(widget.operation.actions),
@@ -177,6 +156,36 @@ class _OperationSummaryState extends State<OperationSummary> {
             label: Text("$_id's memory"),
           ),
         ),
+        if (widget.pages.contains(OoPage.sleepers) ||
+            widget.pages.contains(OoPage.greenInk)) ...[
+          const SizedBox(height: 20),
+          Text('AUTOMATION AND WAITING', style: ooSectionLabel(context)),
+          Wrap(
+            spacing: 8,
+            children: [
+              if (widget.pages.contains(OoPage.sleepers) &&
+                  board.sleeperOperations.contains(_id))
+                TextButton.icon(
+                  key: const ValueKey('operation-sleepers'),
+                  onPressed: () => widget.onRoute(
+                    OoRoute(OoPage.sleepers).withField('operation_id', _id),
+                  ),
+                  icon: const Icon(Icons.schedule, size: 18),
+                  label: const Text('Sleepers'),
+                ),
+              if (widget.pages.contains(OoPage.greenInk) &&
+                  board.greenInkInboxOperations.contains(_id))
+                TextButton.icon(
+                  key: const ValueKey('operation-green-ink'),
+                  onPressed: () => widget.onRoute(
+                    OoRoute(OoPage.greenInk).withField('operation_id', _id),
+                  ),
+                  icon: const Icon(Icons.edit_note, size: 18),
+                  label: const Text('Green ink'),
+                ),
+            ],
+          ),
+        ],
         if (canWatchBriefs) ...[
           const SizedBox(height: 20),
           Text('WAITING', style: ooSectionLabel(context)),

@@ -12,7 +12,8 @@ import '../roster/record_editor.dart';
 import '../routes/oo_route.dart';
 import 'oo_empty.dart';
 import 'oo_link.dart';
-import 'operation_summary.dart';
+import '../operations/operation_hub.dart';
+import '../widgets/oo_entity_hub.dart';
 import 'oo_shell.dart' show OoPage;
 import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
@@ -96,21 +97,37 @@ class _OperationsPageState extends State<OperationsPage>
       for (final operation in open)
         if (selected == null || operation.operationId == selected) operation,
     ];
-    if (selected != null && operations.isEmpty) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          OoFilterBar(
-            route: route,
-            onRoute: onRoute,
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
-          ),
-          Expanded(
-            child: Center(
-              child: Text('Operation $selected is not open to this account.'),
-            ),
-          ),
-        ],
+    if (selected != null) {
+      return OoMasterDetail(
+        placeholder: 'Pick an Operation to open its page.',
+        list: _OperationRows(
+          nodes: operationTree(open),
+          selected: selected,
+          onPick: (id) => onRoute(route.withField('operation_id', id)),
+        ),
+        detail: operations.isEmpty
+            ? Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('Operation $selected is not open to this account.'),
+                    TextButton(
+                      onPressed: () =>
+                          onRoute(const OoRoute(OoPage.operations)),
+                      child: const Text('Operations'),
+                    ),
+                  ],
+                ),
+              )
+            : OperationHub(
+                // Another Operation opens its own tabs.
+                key: ValueKey(selected),
+                board: board,
+                operation: operations.single,
+                route: route,
+                onRoute: onRoute,
+                pages: widget.pages,
+              ),
       );
     }
     if (operations.isEmpty) {
@@ -127,26 +144,6 @@ class _OperationsPageState extends State<OperationsPage>
                   'An Operation is a project and its policy, and the Missions run under it. A '
                   'controller grants access to one, and someone who manages the roster can add one '
                   'here.',
-            ),
-          ),
-        ],
-      );
-    }
-    if (selected != null) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          OoFilterBar(
-            route: route,
-            onRoute: onRoute,
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
-          ),
-          Expanded(
-            child: OperationSummary(
-              board: board,
-              operation: operations.single,
-              pages: widget.pages,
-              onRoute: onRoute,
             ),
           ),
         ],
@@ -420,6 +417,71 @@ class _OperationCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// The Operations beside an open hub, one row each under its parent; a row opens that
+/// Operation on the same tab.
+class _OperationRows extends StatelessWidget {
+  const _OperationRows({
+    required this.nodes,
+    required this.selected,
+    required this.onPick,
+  });
+
+  final List<OperationNode> nodes;
+  final String selected;
+  final ValueChanged<String> onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = OoTokens.of(context);
+    final text = Theme.of(context).textTheme;
+    final rows = <(OperationNode, int)>[];
+    void walk(List<OperationNode> level, int depth) {
+      for (final node in level) {
+        rows.add((node, depth));
+        walk(node.children, depth + 1);
+      }
+    }
+
+    walk(nodes, 0);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      children: [
+        for (final (node, depth) in rows)
+          Padding(
+            padding: EdgeInsets.only(left: 20.0 * depth, bottom: 8),
+            child: Card(
+              key: ValueKey('operation-row-${node.operationId}'),
+              color: node.operationId == selected ? tokens.raised : null,
+              child: InkWell(
+                onTap: () => onPick(node.operationId),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    children: [
+                      IconTheme.merge(
+                        data: IconThemeData(color: tokens.accent, size: 18),
+                        child: const OoIcon(OoIconName.operations),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          OperationNames.of(node.operationId),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: text.titleSmall,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

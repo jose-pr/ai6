@@ -65,6 +65,25 @@ class StationsPage extends StatelessWidget {
         .where((station) => station.stationId == id)
         .firstOrNull;
     void toList() => onRoute(const OoRoute(OoPage.stations));
+    if (id == null) {
+      return ListView(
+        children: [
+          StationOverview(
+            board: board,
+            onRoute: onRoute,
+            stations: board.stationBoard,
+            empty:
+                'No Station to show. A Station is a machine running ai6 serve: once one '
+                'checks in that you may see, it appears here.',
+            canCreateMission: (operationId) =>
+                !board.demo && board.canCreateMission(operationId),
+          ),
+          if (board.demo) const DemoBanner(),
+          if (board.error != null)
+            ErrorBanner(apiOrigin: board.apiOrigin, onRetry: board.refresh),
+        ],
+      );
+    }
     return OoMasterDetail(
       placeholder: 'Pick a Station to open its page.',
       list: _StationList(
@@ -73,9 +92,7 @@ class StationsPage extends StatelessWidget {
         selected: id,
         onRoute: onRoute,
       ),
-      detail: id == null
-          ? null
-          : station == null
+      detail: station == null
           ? Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -97,8 +114,7 @@ class StationsPage extends StatelessWidget {
   }
 }
 
-/// The Stations beside a hub. Without a pick each is a full card, to browse; with one they
-/// narrow to a row each, so the hub has the room and the Station is not drawn twice.
+/// The Stations beside a hub, one row each; a row opens that Station on the same tab.
 class _StationList extends StatelessWidget {
   const _StationList({
     required this.board,
@@ -116,83 +132,49 @@ class _StationList extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = OoTokens.of(context);
     final text = Theme.of(context).textTheme;
-    final stations = board.stationBoard.stations;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       children: [
-        if (stations.isEmpty)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(16),
-              child: Text(
-                'No Station to show. A Station is a machine running ai6 serve: once one '
-                'checks in that you may see, it appears here.',
+        for (final station in board.stationBoard.stations)
+          Card(
+            key: ValueKey('station-row-${station.stationId}'),
+            color: station.stationId == selected ? tokens.raised : null,
+            child: InkWell(
+              onTap: () => onRoute(
+                route
+                    .without('theater_id')
+                    .withField('station_id', station.stationId),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  children: [
+                    Icon(
+                      station.healthy ? Icons.check_circle : Icons.link_off,
+                      size: 16,
+                      color: station.healthy ? tokens.success : tokens.danger,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        station.stationId,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: text.titleSmall,
+                      ),
+                    ),
+                    if (station.headquarters)
+                      const Icon(Icons.account_balance, size: 16),
+                    const SizedBox(width: 8),
+                    Text(
+                      '${station.running}/${station.capacity}',
+                      style: text.bodySmall?.copyWith(color: tokens.muted),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
-        for (final station in stations)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: selected == null
-                ? KeyedSubtree(
-                    key: ValueKey('station-row-${station.stationId}'),
-                    child: StationCard(
-                      station: station,
-                      board: board,
-                      canCreateMission: (operationId) =>
-                          !board.demo && board.canCreateMission(operationId),
-                      onRoute: onRoute,
-                    ),
-                  )
-                : Card(
-                    key: ValueKey('station-row-${station.stationId}'),
-                    color: station.stationId == selected ? tokens.raised : null,
-                    child: InkWell(
-                      onTap: () => onRoute(
-                        route
-                            .without('theater_id')
-                            .withField('station_id', station.stationId),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Row(
-                          children: [
-                            Icon(
-                              station.healthy
-                                  ? Icons.check_circle
-                                  : Icons.link_off,
-                              size: 16,
-                              color: station.healthy
-                                  ? tokens.success
-                                  : tokens.danger,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                station.stationId,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: text.titleSmall,
-                              ),
-                            ),
-                            if (station.headquarters)
-                              const Icon(Icons.account_balance, size: 16),
-                            const SizedBox(width: 8),
-                            Text(
-                              '${station.running}/${station.capacity}',
-                              style: text.bodySmall?.copyWith(
-                                color: tokens.muted,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-          ),
-        if (board.demo) const DemoBanner(),
-        if (board.error != null)
-          ErrorBanner(apiOrigin: board.apiOrigin, onRetry: board.refresh),
       ],
     );
   }

@@ -57,6 +57,19 @@ const stationHubTabWords = [
   'audit',
 ];
 
+/// The tabs of an Operation's hub, in order; the gateway's `OPERATION_TABS` is the same list.
+const operationHubTabWords = [
+  'overview',
+  'missions',
+  'reports',
+  'agents',
+  'charge',
+  'access',
+  'memory',
+  'timeline',
+  'configuration',
+];
+
 const _missionSorts = ['updated', 'created', 'state', 'operation', 'mission'];
 const _runSorts = [..._missionSorts, 'run'];
 const _orders = ['asc', 'desc'];
@@ -99,7 +112,10 @@ class _Field {
 /// Each page's fields, in link order. Universal Exports' `routes.rs` has the same table.
 const _fields = <OoPage, List<_Field>>{
   OoPage.overview: [],
-  OoPage.operations: [_Field('operation_id', _Kind.identifier)],
+  OoPage.operations: [
+    _Field('operation_id', _Kind.identifier),
+    _Field('tab', _Kind.oneOf, operationHubTabWords),
+  ],
   OoPage.missions: [
     _Field('operation_id', _Kind.identifier),
     _Field('state', _Kind.states),

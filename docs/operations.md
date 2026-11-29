@@ -518,6 +518,15 @@ Universal Exports serves the resolved record and the Operation that wrote each k
 /v1/user/roster/operation/{id}/effective`); `ai6ctl operations show G --effective` prints
 it, and Outer Office marks each inherited key "from P".
 
+## An Operation's page in Outer Office
+
+Outer Office opens an Operation as a page of its own, at `#/operations?operation_id=ID`, beside the list of
+Operations on a wide window. The header names it and copies its ID. Each tab has an address (`tab=`):
+`overview`, `missions`, `reports`, `agents`, `charge`, `access`, `memory`, `timeline` and `configuration`.
+A tab shows only to a person who may read what it holds (Access needs `access.read` there, Configuration
+`roster.read`). Configuration lists each key the Operation resolves with and marks one a parent wrote
+"from" that parent, as `GET /v1/user/roster/operation/{id}/effective` serves it.
+
 ## Where configuration comes from
 
 A Station's configuration (Operations, Agents, roles, covers, Moneypenny's settings and its

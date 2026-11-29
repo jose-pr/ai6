@@ -14,6 +14,7 @@ import 'package:outer_office/shell/oo_freshness.dart';
 import 'package:outer_office/shell/oo_shell.dart' show OoPage;
 import 'package:outer_office/shell/overview_page.dart';
 import 'package:outer_office/shell/station_watch.dart';
+import 'package:outer_office/widgets/oo_entity_hub.dart' show OoEntityHeader;
 
 import 'routes_test.dart' show locations;
 
@@ -620,7 +621,13 @@ void main() {
   ) async {
     final board = await queuedBoard((200, '{}'));
     await openAt(tester, board, '/operations?operation_id=operation-alpha');
-    expect(find.text('Operation operation-alpha'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(OoEntityHeader),
+        matching: find.text('operation-alpha'),
+      ),
+      findsWidgets,
+    );
     expect(find.text('RECENT ACTIVITY'), findsNothing);
     expect(find.text('View all'), findsNothing);
     expect(find.text('WAITING'), findsNothing, reason: 'no mission.create');

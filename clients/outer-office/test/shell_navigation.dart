@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart' show ValueKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart'
     show
@@ -111,10 +110,7 @@ void expectNoBackdrop(Finder target) {
 /// Opens the hub of Station [id] from the Stations page, by its card's link.
 Future<void> openStationHub(WidgetTester tester, String id) async {
   final link = find
-      .descendant(
-        of: find.byKey(ValueKey('station-row-$id')),
-        matching: find.byType(OoLink),
-      )
+      .ancestor(of: find.text(id), matching: find.byType(OoLink))
       .first;
   await tester.ensureVisible(link);
   await tester.tap(link);

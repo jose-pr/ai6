@@ -75,6 +75,17 @@ const STATION_TABS: &[&str] = &[
     "placement",
     "audit",
 ];
+const OPERATION_TABS: &[&str] = &[
+    "overview",
+    "missions",
+    "reports",
+    "agents",
+    "charge",
+    "access",
+    "memory",
+    "timeline",
+    "configuration",
+];
 const AGENT_TABS: &[&str] = &["agents", "roles"];
 const GREEN_INK_TABS: &[&str] = &["inbox", "expired", "classes"];
 const BRIEFING_TABS: &[&str] = &["proposals", "held"];
@@ -202,7 +213,7 @@ impl Page {
         use Kind::{Identifier, List, OneOf, States, Text};
         match self {
             Self::Overview => &[],
-            Self::Operations => &[("operation_id", Identifier)],
+            Self::Operations => &[("operation_id", Identifier), ("tab", OneOf(OPERATION_TABS))],
             Self::Missions => &[
                 ("operation_id", Identifier),
                 ("state", States),

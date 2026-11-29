@@ -272,7 +272,11 @@ void main() {
     expect(find.byKey(const ValueKey('hub-id')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('crumb-Stations')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('station-row-$_remote')), findsOneWidget);
+    expect(
+      find.ancestor(of: find.text(_remote), matching: find.byType(OoLink)),
+      findsOneWidget,
+      reason: 'the Stations again, as cards',
+    );
     expect(find.byKey(const ValueKey('hub-id')), findsNothing);
   });
 
@@ -282,10 +286,7 @@ void main() {
     final reported = await _open(tester, '/stations');
     expect(find.byKey(const ValueKey('hub-id')), findsNothing);
     await tester.tap(
-      find.descendant(
-        of: find.byKey(const ValueKey('station-row-$_remote')),
-        matching: find.byType(OoLink),
-      ),
+      find.ancestor(of: find.text(_remote), matching: find.byType(OoLink)),
     );
     await tester.pumpAndSettle();
     expect(locations(reported).last, ('/stations?station_id=$_remote', false));
@@ -296,10 +297,7 @@ void main() {
       'that Station on the same tab', (tester) async {
     final reported = await _open(tester, '/stations?station_id=$_hq&tab=audit');
     expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('station-row-$_remote')),
-        matching: find.byType(OoLink),
-      ),
+      find.ancestor(of: find.text(_remote), matching: find.byType(OoLink)),
       findsNothing,
       reason: 'a row, not a card',
     );

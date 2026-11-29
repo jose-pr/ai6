@@ -218,3 +218,25 @@ class OoMasterDetail extends StatelessWidget {
     },
   );
 }
+
+/// Tabs inside a hub's tab, for what the hub's route does not address: the pick is the
+/// widget's own and a hub's `tab=` stays the hub's.
+class OoSubTabs extends StatefulWidget {
+  const OoSubTabs({required this.tabs, super.key});
+
+  final List<OoHubTab> tabs;
+
+  @override
+  State<OoSubTabs> createState() => _OoSubTabsState();
+}
+
+class _OoSubTabsState extends State<OoSubTabs> {
+  String? _selected;
+
+  @override
+  Widget build(BuildContext context) => OoHubTabs(
+    tabs: widget.tabs,
+    selected: _selected,
+    onSelect: (tab) => setState(() => _selected = tab),
+  );
+}
