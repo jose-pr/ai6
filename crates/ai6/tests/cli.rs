@@ -1129,6 +1129,48 @@ fn sleepers_are_listed_authorized_and_revoked() {
 }
 
 #[test]
+fn a_sleeper_is_run_now_only_when_authorized_and_a_standing_one_is_not_run_over_itself() {
+    let config = tempfile::tempdir().unwrap();
+    let file = bootstrap(config.path(), "");
+    std::fs::write(
+        config.path().join("operations.toml"),
+        "[operation.G]\n[operation.G.sleepers.deps]\nschedule = \"0 3 * * *\"\ntitle = \"Update dependencies\"\n\
+         [operation.G.sleepers.tidy]\nschedule = \"0 3 * * *\"\ntitle = \"Tidy\"\nstanding = true\n",
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let output = ai6()
+            .args(["sleeper", "--config"])
+            .arg(&file)
+            .args(args)
+            .output()
+            .expect("the AI6 command should start");
+        (
+            output.status.success(),
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+
+    let (ok, _, error) = run(&["fire", "G", "deps"]);
+    assert!(!ok && error.contains("not authorized"), "{error}");
+    assert!(run(&["authorize", "G", "deps"]).0);
+    let (ok, text, error) = run(&["fire", "G", "deps"]);
+    assert!(
+        ok && text.contains("queued now as window manual-"),
+        "{text}{error}"
+    );
+
+    assert!(run(&["authorize", "G", "tidy"]).0);
+    assert!(run(&["fire", "G", "tidy"]).0);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let (ok, _, error) = run(&["fire", "G", "tidy"]);
+    assert!(!ok && error.contains("in flight"), "{error}");
+    let (ok, _, error) = run(&["fire", "G", "tidy", "--supersede"]);
+    assert!(!ok && error.contains("no Station holds it"), "{error}");
+}
+
+#[test]
 fn identity_and_peers_work_on_a_state_directory_with_the_source_address_shown() {
     use ai6::station::identity::{Identity, PeerId, TrustStore, TrustStoreExt};
 

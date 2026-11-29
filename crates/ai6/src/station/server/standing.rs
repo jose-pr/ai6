@@ -456,7 +456,7 @@ fn stalled_mission_runs(state: &DaemonState) -> Vec<Stalled> {
     let now = state.clock.now();
     book.iter()
         .filter_map(|mission| {
-            let why = why_stalled(state, mission)?;
+            let stalled = why_stalled(state, mission);
             let id = mission.mission_id.as_str();
             let brief = state.intake.read_claimed(id).ok()??;
             let (operation, name) = sleeper_of(&brief)?;
@@ -478,6 +478,22 @@ fn stalled_mission_runs(state: &DaemonState) -> Vec<Stalled> {
             if approval.fingerprint != sleeper.fingerprint() {
                 return None;
             }
+            // An operator who ran the order now over its running Run: not the Agent's fault.
+            if let Some(request) = approval
+                .fire_request
+                .as_ref()
+                .filter(|request| request.supersede)
+            {
+                return Some(Stalled {
+                    mission_id: id.to_owned(),
+                    operation,
+                    window: run.window,
+                    next: request.label.clone(),
+                    why: format!("{} ran it now", request.by),
+                    counted: true,
+                });
+            }
+            let why = stalled?;
             let since = approval.mark.map_or(approval.at, |mark| mark.since);
             let next = window_label(sleeper.due_window(now, since, limits)?);
             (next > run.window).then(|| Stalled {
@@ -1316,6 +1332,74 @@ mod tests {
             crate::directorates::m::scorecard::judge(&runs[0]),
             crate::directorates::m::scorecard::Judgment::Withdrawn,
             "a stall already counted is not counted again as the Agent's failure"
+        );
+        stop(&state);
+    }
+
+    #[tokio::test]
+    async fn an_operator_s_run_now_supersedes_a_run_that_is_not_stalled_and_fires_as_the_next_run()
+    {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = order_state(root.path(), "first-attempt-blocks the tree.", false);
+        let mut warned = BTreeSet::new();
+        at(&mut state, FIRST + 60);
+        assert_eq!(fire_at(&state, FIRST + 60, &mut warned), 1);
+        assert!(schedule_intake_once(&state));
+        let mission = standing_mission(&state);
+        schedule_queued_once(&state).await;
+        wait_for_state(&state, &mission, MissionState::Blocked).await;
+
+        // Asked for by hand, the run is not the Agent's to blame: nothing supersedes it unasked.
+        supersede_stalled(&state).await;
+        assert_eq!(
+            super::super::tests::mission_state(&state, &mission).state,
+            MissionState::Blocked
+        );
+        let sleeper = state.roster.operation("G").unwrap().sleepers["nightly"].clone();
+        let label = crate::manual_label(FIRST + 120);
+        let ran = crate::run_sleeper_now(
+            state.intake.as_ref(),
+            ("G", "nightly", &sleeper),
+            ("ana", FIRST + 120, true),
+            "universal-exports",
+        )
+        .unwrap();
+        assert_eq!(ran, crate::RunNow::Requested(label.clone()));
+
+        supersede_stalled(&state).await;
+        let superseded = super::super::tests::mission_state(&state, &mission);
+        assert_eq!(superseded.state, MissionState::Failed);
+        let reason = superseded.failure.unwrap();
+        assert!(
+            reason.contains(&label) && reason.contains("ana"),
+            "{reason}"
+        );
+        assert!(
+            state
+                .intake
+                .audit_records()
+                .unwrap()
+                .iter()
+                .any(|record| record.action == "sleeper.superseded"),
+            "the supersede is audited"
+        );
+        schedule_intake_once(&state);
+        assert_eq!(
+            fire_at(&state, FIRST + 180, &mut warned),
+            1,
+            "the manual window fires"
+        );
+        let approval = state
+            .intake
+            .sleeper_authorization("G", "nightly")
+            .unwrap()
+            .unwrap();
+        assert!(approval.fire_request.is_none(), "and its request is spent");
+        run_attempt(&state).await;
+        let runs = runs(&state, &mission);
+        assert_eq!(
+            runs.iter().map(|run| run.number).collect::<Vec<_>>(),
+            [1, 2]
         );
         stop(&state);
     }

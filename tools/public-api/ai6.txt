@@ -6055,25 +6055,31 @@ pub trait ai6::directorates::registry::backend::SleeperStore
 pub fn ai6::directorates::registry::backend::SleeperStore::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::backend::SleeperStore::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::backend::SleeperStore::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
+pub fn ai6::directorates::registry::backend::SleeperStore::fire_sleeper_manual(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, (&str, &str), &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::backend::SleeperStore::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::backend::SleeperStore::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::backend::SleeperStore::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::backend::SleeperStore::set_sleeper_fire_request(&self, &str, &str, core::option::Option<&ai6::directorates::registry::sleepers::FireRequest>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::backend::SleeperStore::sleeper_authorization(&self, &str, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::sleepers::SleeperAuthorization>>
 impl ai6::directorates::registry::sleepers::SleeperStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
+pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper_manual(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, (&str, &str), &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::set_sleeper_fire_request(&self, &str, &str, core::option::Option<&ai6::directorates::registry::sleepers::FireRequest>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::sleeper_authorization(&self, &str, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::sleepers::SleeperAuthorization>>
 impl ai6::directorates::registry::sleepers::SleeperStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
+pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper_manual(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, (&str, &str), &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::store::FileRegistry::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::set_sleeper_fire_request(&self, &str, &str, core::option::Option<&ai6::directorates::registry::sleepers::FireRequest>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::sleeper_authorization(&self, &str, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::sleepers::SleeperAuthorization>>
 pub trait ai6::directorates::registry::backend::SourceStore
 pub fn ai6::directorates::registry::backend::SourceStore::ingest_source_item(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
@@ -8192,8 +8198,13 @@ pub enum ai6::directorates::registry::sleepers::Fire
 pub ai6::directorates::registry::sleepers::Fire::AlreadyFired
 pub ai6::directorates::registry::sleepers::Fire::InFlight
 pub ai6::directorates::registry::sleepers::Fire::Queued
+pub enum ai6::directorates::registry::sleepers::RunNow
+pub ai6::directorates::registry::sleepers::RunNow::Fired(alloc::string::String)
+pub ai6::directorates::registry::sleepers::RunNow::Refused(alloc::string::String)
+pub ai6::directorates::registry::sleepers::RunNow::Requested(alloc::string::String)
 pub struct ai6::directorates::registry::sleepers::Cron
 impl ai6::directorates::registry::sleepers::Cron
+pub fn ai6::directorates::registry::sleepers::Cron::earliest_after(&self, i64, u32) -> core::option::Option<i64>
 pub fn ai6::directorates::registry::sleepers::Cron::latest_at_or_before(&self, i64, u32) -> core::option::Option<i64>
 pub fn ai6::directorates::registry::sleepers::Cron::parse(&str) -> core::result::Result<Self, ai6::directorates::registry::sleepers::CronError>
 pub struct ai6::directorates::registry::sleepers::CronError(_)
@@ -8205,6 +8216,11 @@ pub ai6::directorates::registry::sleepers::EventTrigger::event: alloc::string::S
 pub ai6::directorates::registry::sleepers::EventTrigger::source: alloc::string::String
 impl ai6::directorates::registry::sleepers::EventTrigger
 pub fn ai6::directorates::registry::sleepers::EventTrigger::parse(&str) -> core::result::Result<Self, alloc::string::String>
+pub struct ai6::directorates::registry::sleepers::FireRequest
+pub ai6::directorates::registry::sleepers::FireRequest::at: i64
+pub ai6::directorates::registry::sleepers::FireRequest::by: alloc::string::String
+pub ai6::directorates::registry::sleepers::FireRequest::label: alloc::string::String
+pub ai6::directorates::registry::sleepers::FireRequest::supersede: bool
 pub struct ai6::directorates::registry::sleepers::Sleeper
 pub ai6::directorates::registry::sleepers::Sleeper::agent: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::sleepers::Sleeper::on: core::option::Option<alloc::string::String>
@@ -8220,6 +8236,7 @@ impl ai6::directorates::registry::sleepers::Sleeper
 pub fn ai6::directorates::registry::sleepers::Sleeper::due_window(&self, i64, i64, &ai6::directorates::registry::limits::SleeperLimits) -> core::option::Option<i64>
 pub fn ai6::directorates::registry::sleepers::Sleeper::fingerprint(&self) -> alloc::string::String
 pub fn ai6::directorates::registry::sleepers::Sleeper::latest_window(&self, i64, &ai6::directorates::registry::limits::SleeperLimits) -> core::option::Option<i64>
+pub fn ai6::directorates::registry::sleepers::Sleeper::next_window(&self, i64, &ai6::directorates::registry::limits::SleeperLimits) -> core::option::Option<i64>
 pub fn ai6::directorates::registry::sleepers::Sleeper::trigger(&self) -> core::option::Option<ai6::directorates::registry::sleepers::EventTrigger>
 pub fn ai6::directorates::registry::sleepers::Sleeper::validate(&self) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::directorates::registry::sleepers::Sleeper::when(&self) -> &str
@@ -8229,6 +8246,7 @@ pub ai6::directorates::registry::sleepers::SleeperAuthorization::at: i64
 pub ai6::directorates::registry::sleepers::SleeperAuthorization::authorized_by: alloc::string::String
 pub ai6::directorates::registry::sleepers::SleeperAuthorization::disabled: bool
 pub ai6::directorates::registry::sleepers::SleeperAuthorization::fingerprint: alloc::string::String
+pub ai6::directorates::registry::sleepers::SleeperAuthorization::fire_request: core::option::Option<ai6::directorates::registry::sleepers::FireRequest>
 pub ai6::directorates::registry::sleepers::SleeperAuthorization::mark: core::option::Option<ai6::directorates::registry::sleepers::SleeperMark>
 pub struct ai6::directorates::registry::sleepers::SleeperEvent
 pub ai6::directorates::registry::sleepers::SleeperEvent::event: alloc::string::String
@@ -8249,26 +8267,34 @@ pub trait ai6::directorates::registry::sleepers::SleeperStore
 pub fn ai6::directorates::registry::sleepers::SleeperStore::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sleepers::SleeperStore::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::sleepers::SleeperStore::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
+pub fn ai6::directorates::registry::sleepers::SleeperStore::fire_sleeper_manual(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, (&str, &str), &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::sleepers::SleeperStore::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sleepers::SleeperStore::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sleepers::SleeperStore::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sleepers::SleeperStore::set_sleeper_fire_request(&self, &str, &str, core::option::Option<&ai6::directorates::registry::sleepers::FireRequest>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sleepers::SleeperStore::sleeper_authorization(&self, &str, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::sleepers::SleeperAuthorization>>
 impl ai6::directorates::registry::sleepers::SleeperStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
+pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper_manual(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, (&str, &str), &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::set_sleeper_fire_request(&self, &str, &str, core::option::Option<&ai6::directorates::registry::sleepers::FireRequest>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::sleeper_authorization(&self, &str, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::sleepers::SleeperAuthorization>>
 impl ai6::directorates::registry::sleepers::SleeperStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
+pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper_manual(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, (&str, &str), &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::store::FileRegistry::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::set_sleeper_fire_request(&self, &str, &str, core::option::Option<&ai6::directorates::registry::sleepers::FireRequest>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::sleeper_authorization(&self, &str, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::sleepers::SleeperAuthorization>>
+pub fn ai6::directorates::registry::sleepers::manual_label(i64) -> alloc::string::String
+pub fn ai6::directorates::registry::sleepers::run_sleeper_now<R: ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::sleepers::SleeperStore + ?core::marker::Sized>(&R, (&str, &str, &ai6::directorates::registry::sleepers::Sleeper), (&str, i64, bool), &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::RunNow>
 pub fn ai6::directorates::registry::sleepers::sleeper_brief(&str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64) -> ai6::directorates::registry::store::Brief
 pub fn ai6::directorates::registry::sleepers::window_label(i64) -> alloc::string::String
 pub fn ai6::directorates::registry::sleepers::window_of(&ai6::directorates::registry::store::Brief) -> core::option::Option<&str>
@@ -8576,9 +8602,11 @@ impl ai6::directorates::registry::sleepers::SleeperStore for ai6::directorates::
 pub fn ai6::directorates::registry::sql::SqlRegistry::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
+pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper_manual(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, (&str, &str), &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::set_sleeper_fire_request(&self, &str, &str, core::option::Option<&ai6::directorates::registry::sleepers::FireRequest>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::sleeper_authorization(&self, &str, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::sleepers::SleeperAuthorization>>
 impl ai6::directorates::registry::sources::SourceStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::ingest_source_item(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
@@ -8908,9 +8936,11 @@ impl ai6::directorates::registry::sleepers::SleeperStore for ai6::directorates::
 pub fn ai6::directorates::registry::store::FileRegistry::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
+pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper_manual(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, (&str, &str), &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::store::FileRegistry::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::set_sleeper_fire_request(&self, &str, &str, core::option::Option<&ai6::directorates::registry::sleepers::FireRequest>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::sleeper_authorization(&self, &str, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::sleepers::SleeperAuthorization>>
 impl ai6::directorates::registry::sources::SourceStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::ingest_source_item(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
@@ -11310,6 +11340,10 @@ pub ai6::RunHistory::HandOff
 pub ai6::RunHistory::HandOff::run: alloc::string::String
 pub ai6::RunHistory::Resumed
 pub ai6::RunHistory::Resumed::provider_id: alloc::string::String
+pub enum ai6::RunNow
+pub ai6::RunNow::Fired(alloc::string::String)
+pub ai6::RunNow::Refused(alloc::string::String)
+pub ai6::RunNow::Requested(alloc::string::String)
 #[non_exhaustive] pub enum ai6::RunStatus
 pub ai6::RunStatus::Active
 pub ai6::RunStatus::Ended
@@ -12862,6 +12896,7 @@ impl core::default::Default for ai6::directorates::m::cover::Covers
 pub fn ai6::directorates::m::cover::Covers::default() -> Self
 pub struct ai6::Cron
 impl ai6::directorates::registry::sleepers::Cron
+pub fn ai6::directorates::registry::sleepers::Cron::earliest_after(&self, i64, u32) -> core::option::Option<i64>
 pub fn ai6::directorates::registry::sleepers::Cron::latest_at_or_before(&self, i64, u32) -> core::option::Option<i64>
 pub fn ai6::directorates::registry::sleepers::Cron::parse(&str) -> core::result::Result<Self, ai6::directorates::registry::sleepers::CronError>
 pub struct ai6::CronError(_)
@@ -13172,9 +13207,11 @@ impl ai6::directorates::registry::sleepers::SleeperStore for ai6::directorates::
 pub fn ai6::directorates::registry::store::FileRegistry::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
+pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper_manual(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, (&str, &str), &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::store::FileRegistry::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::set_sleeper_fire_request(&self, &str, &str, core::option::Option<&ai6::directorates::registry::sleepers::FireRequest>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::sleeper_authorization(&self, &str, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::sleepers::SleeperAuthorization>>
 impl ai6::directorates::registry::sources::SourceStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::ingest_source_item(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
@@ -13286,6 +13323,11 @@ pub struct ai6::FinishedSourceBrief
 pub ai6::FinishedSourceBrief::brief: ai6::directorates::registry::store::Brief
 pub ai6::FinishedSourceBrief::ok: bool
 pub ai6::FinishedSourceBrief::outcome: serde_json::value::Value
+pub struct ai6::FireRequest
+pub ai6::FireRequest::at: i64
+pub ai6::FireRequest::by: alloc::string::String
+pub ai6::FireRequest::label: alloc::string::String
+pub ai6::FireRequest::supersede: bool
 pub struct ai6::Forward
 impl ai6::directorates::q::transport::Forward
 pub fn ai6::directorates::q::transport::Forward::close(&self) -> core::result::Result<(), guatiao::library::kind::ProviderError>
@@ -14818,6 +14860,7 @@ impl ai6::directorates::registry::sleepers::Sleeper
 pub fn ai6::directorates::registry::sleepers::Sleeper::due_window(&self, i64, i64, &ai6::directorates::registry::limits::SleeperLimits) -> core::option::Option<i64>
 pub fn ai6::directorates::registry::sleepers::Sleeper::fingerprint(&self) -> alloc::string::String
 pub fn ai6::directorates::registry::sleepers::Sleeper::latest_window(&self, i64, &ai6::directorates::registry::limits::SleeperLimits) -> core::option::Option<i64>
+pub fn ai6::directorates::registry::sleepers::Sleeper::next_window(&self, i64, &ai6::directorates::registry::limits::SleeperLimits) -> core::option::Option<i64>
 pub fn ai6::directorates::registry::sleepers::Sleeper::trigger(&self) -> core::option::Option<ai6::directorates::registry::sleepers::EventTrigger>
 pub fn ai6::directorates::registry::sleepers::Sleeper::validate(&self) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::directorates::registry::sleepers::Sleeper::when(&self) -> &str
@@ -14827,6 +14870,7 @@ pub ai6::SleeperAuthorization::at: i64
 pub ai6::SleeperAuthorization::authorized_by: alloc::string::String
 pub ai6::SleeperAuthorization::disabled: bool
 pub ai6::SleeperAuthorization::fingerprint: alloc::string::String
+pub ai6::SleeperAuthorization::fire_request: core::option::Option<ai6::directorates::registry::sleepers::FireRequest>
 pub ai6::SleeperAuthorization::mark: core::option::Option<ai6::directorates::registry::sleepers::SleeperMark>
 pub struct ai6::SleeperEvent
 pub ai6::SleeperEvent::event: alloc::string::String
@@ -15134,9 +15178,11 @@ impl ai6::directorates::registry::sleepers::SleeperStore for ai6::directorates::
 pub fn ai6::directorates::registry::sql::SqlRegistry::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
+pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper_manual(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, (&str, &str), &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::set_sleeper_fire_request(&self, &str, &str, core::option::Option<&ai6::directorates::registry::sleepers::FireRequest>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::sleeper_authorization(&self, &str, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::sleepers::SleeperAuthorization>>
 impl ai6::directorates::registry::sources::SourceStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::ingest_source_item(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
@@ -16700,25 +16746,31 @@ pub trait ai6::SleeperStore
 pub fn ai6::SleeperStore::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::SleeperStore::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::SleeperStore::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
+pub fn ai6::SleeperStore::fire_sleeper_manual(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, (&str, &str), &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::SleeperStore::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::SleeperStore::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::SleeperStore::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
+pub fn ai6::SleeperStore::set_sleeper_fire_request(&self, &str, &str, core::option::Option<&ai6::directorates::registry::sleepers::FireRequest>) -> core::io::error::Result<bool>
 pub fn ai6::SleeperStore::sleeper_authorization(&self, &str, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::sleepers::SleeperAuthorization>>
 impl ai6::directorates::registry::sleepers::SleeperStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
+pub fn ai6::directorates::registry::sql::SqlRegistry::fire_sleeper_manual(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, (&str, &str), &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::set_sleeper_fire_request(&self, &str, &str, core::option::Option<&ai6::directorates::registry::sleepers::FireRequest>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::sleeper_authorization(&self, &str, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::sleepers::SleeperAuthorization>>
 impl ai6::directorates::registry::sleepers::SleeperStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::authorize_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &str, i64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, i64, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper_event(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, &ai6::directorates::registry::sleepers::SleeperEvent, &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
+pub fn ai6::directorates::registry::store::FileRegistry::fire_sleeper_manual(&self, &str, &str, &ai6::directorates::registry::sleepers::Sleeper, (&str, &str), &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::Fire>
 pub fn ai6::directorates::registry::store::FileRegistry::mark_sleeper(&self, &str, &str, &ai6::directorates::registry::sleepers::SleeperMark) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::revoke_sleeper(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::set_sleeper_fire_request(&self, &str, &str, core::option::Option<&ai6::directorates::registry::sleepers::FireRequest>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::sleeper_authorization(&self, &str, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::sleepers::SleeperAuthorization>>
 pub trait ai6::Source: core::marker::Send + core::marker::Sync
 pub fn ai6::Source::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
@@ -16967,6 +17019,7 @@ pub fn ai6::key_permits(&coqui_access::model::AuthorizationRequest) -> bool
 pub fn ai6::library_pin(&[u8]) -> coqui_peer::id::PeerId
 pub fn ai6::load_access(impl core::convert::AsRef<std::path::Path>, ai6::bounds::Limit) -> core::result::Result<ai6::EffectiveAccess, ai6::directorates::m::access::AccessPolicyError>
 pub fn ai6::load_policy(impl core::convert::AsRef<std::path::Path>, ai6::bounds::Limit) -> core::result::Result<ai6::AccessPolicy, ai6::directorates::m::access::AccessPolicyError>
+pub fn ai6::manual_label(i64) -> alloc::string::String
 pub fn ai6::micro_usd(f64) -> u64
 pub fn ai6::models_of(&ai6::directorates::m::roster::Agent) -> alloc::collections::btree::set::BTreeSet<alloc::string::String>
 pub fn ai6::narrow_to_key(&mut coqui_access::model::Person, &str, &[ai6::KeyScope])
@@ -16988,6 +17041,7 @@ pub fn ai6::role_authorizer() -> coqui_roles::RoleAuthorizerBuilder
 pub fn ai6::roles_left_empty(&[ai6::directorates::m::placement::AgentFacts], &str, core::option::Option<&ai6::directorates::m::roster::RouteRef>, &[alloc::string::String], &[ai6::directorates::registry::holds::RosterHold]) -> alloc::vec::Vec<alloc::string::String>
 pub fn ai6::route_name(&ai6::directorates::m::roster::RouteRef) -> alloc::string::String
 pub fn ai6::run_handle(&str, u32) -> alloc::string::String
+pub fn ai6::run_sleeper_now<R: ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::sleepers::SleeperStore + ?core::marker::Sized>(&R, (&str, &str, &ai6::directorates::registry::sleepers::Sleeper), (&str, i64, bool), &str) -> core::io::error::Result<ai6::directorates::registry::sleepers::RunNow>
 pub fn ai6::scorecard_from<R>(&R, &str, &ai6::directorates::m::scorecard::ScorecardPolicy, f64) -> core::io::error::Result<ai6::directorates::m::scorecard::Scorecard> where R: ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::usage::UsageStore + ?core::marker::Sized
 pub fn ai6::seeded_policy() -> ai6::AccessPolicy
 pub async fn ai6::serve<F>(core::net::socket_addr::SocketAddr, F) -> core::io::error::Result<()> where F: core::future::future::Future<Output = ()> + core::marker::Send + 'static
@@ -17008,6 +17062,8 @@ pub fn ai6::utc_day(i64) -> alloc::string::String
 pub fn ai6::valid_handle(&str) -> bool
 pub fn ai6::validate_operation_access(&str, &ai6::OperationAccess, &ai6::AccessSet<'_>) -> core::result::Result<(), ai6::Refusal>
 pub fn ai6::vet(&ai6::directorates::registry::store::Brief, &ai6::directorates::m::vetting::VettingPolicy, &ai6::directorates::m::vetting::VettingContext) -> ai6::directorates::m::vetting::Vetting
+pub fn ai6::window_label(i64) -> alloc::string::String
+pub fn ai6::window_of(&ai6::directorates::registry::store::Brief) -> core::option::Option<&str>
 pub fn ai6::work_title(&ai6::directorates::registry::store::Brief) -> alloc::string::String
 pub type ai6::GrantReads = alloc::collections::btree::map::BTreeMap<(alloc::string::String, alloc::string::String), core::io::error::Result<ai6::directorates::registry::clearance::ClearanceGrant>>
 pub type ai6::ProviderConfig = guatiao_serde::adapt::Serde<serde_json::map::Map<alloc::string::String, serde_json::value::Value>, guatiao::value::types::map::Map>

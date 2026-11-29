@@ -185,6 +185,14 @@ impl Sleeper {
             .latest_at_or_before(now, limits.lookback_days)
     }
 
+    /// The first scheduled minute after `now` (Unix seconds); none for an order that waits for an
+    /// event, or whose schedule has no minute within `limits.lookback_days` days.
+    pub fn next_window(&self, now: i64, limits: &SleeperLimits) -> Option<i64> {
+        Cron::parse(&self.schedule)
+            .ok()?
+            .earliest_after(now, limits.lookback_days)
+    }
+
     /// The scheduled minute before `window`.
     pub fn window_before(&self, window: i64, limits: &SleeperLimits) -> Option<i64> {
         self.latest_window(window - 60, limits)
@@ -276,6 +284,26 @@ pub struct SleeperAuthorization {
     /// and an approval given again keeps it stopped.
     #[serde(default, skip_serializing_if = "is_false")]
     pub disabled: bool,
+    /// An operator's request to run the order now that waits for the running Run to be
+    /// superseded; the Headquarters Station fires it when the Run is out of the way and then
+    /// clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fire_request: Option<FireRequest>,
+}
+
+/// An operator's request to run an order now, outside its schedule, that could not fire at
+/// once because its standing Mission has a Run in flight and the operator chose to supersede it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FireRequest {
+    /// The manual window's label (see [`manual_label`]), which names the brief it queues.
+    pub label: String,
+    /// Who asked.
+    pub by: String,
+    /// When, in Unix seconds.
+    pub at: i64,
+    /// Whether the Run in flight is to be superseded; a request without it waits for the Run
+    /// to end.
+    pub supersede: bool,
 }
 
 /// What the Headquarters Station last reckoned of a Sleeper's windows, so one that passes unfired
@@ -456,6 +484,29 @@ impl Cron {
         }
         None
     }
+
+    /// The first scheduled minute after `now` (Unix seconds), looking ahead `lookahead_days`
+    /// days.
+    pub fn earliest_after(&self, now: i64, lookahead_days: u32) -> Option<i64> {
+        let today = now.div_euclid(86_400);
+        let minute_now = now.rem_euclid(86_400) / 60;
+        for ahead in 0..=i64::from(lookahead_days) {
+            let day = today + ahead;
+            let (_, month, date) = civil_from_days(day);
+            let weekday = (day + 4).rem_euclid(7) as u32;
+            if !self.day_matches(month, date, weekday) {
+                continue;
+            }
+            let first = if ahead == 0 { minute_now + 1 } else { 0 };
+            for minute_of_day in first..1440 {
+                let (hour, minute) = (minute_of_day / 60, minute_of_day % 60);
+                if self.hours & (1 << hour) != 0 && self.minutes & (1 << minute) != 0 {
+                    return Some(day * 86_400 + minute_of_day * 60);
+                }
+            }
+        }
+        None
+    }
 }
 
 /// Days since 1970-01-01 to (year, month, day) in the proleptic Gregorian calendar; a day past
@@ -491,9 +542,28 @@ pub fn window_label(window: i64) -> String {
     )
 }
 
+/// `manual-20261025T030012Z`: the label of a window an operator ran by hand at `at`, to the
+/// second. It never equals a scheduled window's, so the next scheduled one still fires.
+pub fn manual_label(at: i64) -> String {
+    let (year, month, day) = civil_from_days(at.div_euclid(86_400));
+    let second = at.rem_euclid(86_400);
+    format!(
+        "manual-{year:04}{month:02}{day:02}T{:02}{:02}{:02}Z",
+        second / 3600,
+        second % 3600 / 60,
+        second % 60
+    )
+}
+
 /// Builds the brief a sleeper queues for one window.
 pub fn sleeper_brief(operation: &str, name: &str, sleeper: &Sleeper, window: i64) -> Brief {
-    labelled_brief(operation, name, sleeper, &window_label(window), None)
+    labelled_brief(
+        operation,
+        name,
+        sleeper,
+        &window_label(window),
+        Started::Schedule,
+    )
 }
 
 /// Builds the brief a sleeper queues for the window or event `label` names. An event's brief
@@ -503,13 +573,16 @@ fn labelled_brief(
     name: &str,
     sleeper: &Sleeper,
     label: &str,
-    event: Option<&SleeperEvent>,
+    started: Started<'_>,
 ) -> Brief {
     let label = label.to_owned();
     let mut data = BTreeMap::new();
     let mut origin = serde_json::json!({ "operation": operation, "name": name, "window": label });
     let mut body = sleeper.prompt.clone();
-    if let Some(event) = event {
+    if let Started::Manual(by) = started {
+        origin["manual"] = serde_json::json!({ "by": by });
+    }
+    if let Started::Event(event) = started {
         let one_line = |text: &str| -> String {
             text.chars()
                 .map(|c| if c.is_control() { ' ' } else { c })
@@ -660,6 +733,37 @@ pub trait SleeperStore {
         event: &SleeperEvent,
         received_by: &str,
     ) -> io::Result<Fire>;
+
+    /// Queues the brief of a window an operator runs by hand, named by the first of `window`
+    /// (see [`manual_label`]) and run by the second, as [`fire_sleeper`](Self::fire_sleeper) does for a scheduled one: the
+    /// order's schedule and its marks are untouched. A standing order's next Run is queued
+    /// only when its Mission has none in flight (`Fire::InFlight`). The brief's provenance
+    /// names `by`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid brief or Registry I/O failures.
+    fn fire_sleeper_manual(
+        &self,
+        operation: &str,
+        name: &str,
+        sleeper: &Sleeper,
+        window: (&str, &str),
+        received_by: &str,
+    ) -> io::Result<Fire>;
+
+    /// Sets or clears the order's pending request to run now; returns whether it has an
+    /// approval.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the Registry cannot be read or written.
+    fn set_sleeper_fire_request(
+        &self,
+        operation: &str,
+        name: &str,
+        request: Option<&FireRequest>,
+    ) -> io::Result<bool>;
 }
 
 /// Where one window of a sleeper enters: its own Mission, or for a standing Sleeper the one
@@ -677,6 +781,84 @@ pub(super) fn round_entry(
     }
 }
 
+/// What asking to run an order now came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunNow {
+    /// The brief of the manual window with this label was queued.
+    Fired(String),
+    /// The order's standing Mission has a Run in flight and the request is to supersede it: the
+    /// Station that holds the Run ends it and the Headquarters Station fires the manual window
+    /// with this label after.
+    Requested(String),
+    /// Nothing was queued, for this reason in AI6's words.
+    Refused(String),
+}
+
+/// Runs the order now, outside its schedule, for `by`, as the operator verbs do: only its current
+/// definition, and only when it has an approval of it (an edited or revoked one is refused,
+/// naming why). A disabled order may be run by hand. A standing order with a Run in flight is
+/// refused, naming its Mission, unless `supersede` asks for that Run to be superseded: that
+/// needs the Run claimed by a Station, and leaves a [`FireRequest`] on the approval.
+///
+/// # Errors
+///
+/// Returns an error for an invalid brief or Registry I/O failures.
+pub fn run_sleeper_now<R: BriefStore + SleeperStore + ?Sized>(
+    registry: &R,
+    (operation, name, sleeper): (&str, &str, &Sleeper),
+    (by, at, supersede): (&str, i64, bool),
+    received_by: &str,
+) -> io::Result<RunNow> {
+    let Some(approval) = registry.sleeper_authorization(operation, name)? else {
+        return Ok(RunNow::Refused(
+            "it is not authorized; authorize it first".to_owned(),
+        ));
+    };
+    if approval.fingerprint != sleeper.fingerprint() {
+        return Ok(RunNow::Refused(
+            "it was edited since it was authorized; authorize it again".to_owned(),
+        ));
+    }
+    let label = manual_label(at);
+    match registry.fire_sleeper_manual(operation, name, sleeper, (&label, by), received_by)? {
+        Fire::Queued | Fire::AlreadyFired => Ok(RunNow::Fired(label)),
+        Fire::InFlight => {
+            let mission = registry.entered_mission_id(&MissionEntry::standing(operation, name))?;
+            let state = match &mission {
+                Some(id) => registry.filed_brief(id)?.map(|filed| filed.state),
+                None => None,
+            };
+            let running = format!(
+                "its standing Mission {} has a Run in flight",
+                mission.as_deref().unwrap_or("(unknown)")
+            );
+            if !supersede {
+                return Ok(RunNow::Refused(format!(
+                    "{running}; run it now again with supersede to end that Run first"
+                )));
+            }
+            if state.as_deref() != Some("claimed") {
+                return Ok(RunNow::Refused(format!(
+                    "{running}, but no Station holds it, so it cannot be superseded"
+                )));
+            }
+            if approval.fire_request.is_some() {
+                return Ok(RunNow::Refused(format!(
+                    "{running}, and an earlier run now is already waiting for it to be superseded"
+                )));
+            }
+            let request = FireRequest {
+                label: label.clone(),
+                by: by.to_owned(),
+                at,
+                supersede,
+            };
+            registry.set_sleeper_fire_request(operation, name, Some(&request))?;
+            Ok(RunNow::Requested(label))
+        }
+    }
+}
+
 /// The window a Sleeper's brief was queued for.
 pub fn window_of(brief: &Brief) -> Option<&str> {
     brief.data.get("sleeper")?.get("window")?.as_str()
@@ -689,7 +871,13 @@ pub(super) fn fire_round<R: BriefStore + ?Sized>(
     window: i64,
     received_by: &str,
 ) -> io::Result<Fire> {
-    fire_labelled(registry, ids, &window_label(window), None, received_by)
+    fire_labelled(
+        registry,
+        ids,
+        &window_label(window),
+        Started::Schedule,
+        received_by,
+    )
 }
 
 /// Queues one event of a sleeper in `registry`, as [`SleeperStore::fire_sleeper_event`] says.
@@ -699,17 +887,42 @@ pub(super) fn fire_event_round<R: BriefStore + ?Sized>(
     event: &SleeperEvent,
     received_by: &str,
 ) -> io::Result<Fire> {
-    fire_labelled(registry, ids, &event.label(), Some(event), received_by)
+    fire_labelled(
+        registry,
+        ids,
+        &event.label(),
+        Started::Event(event),
+        received_by,
+    )
+}
+
+/// Queues one window an operator ran by hand in `registry`, as [`SleeperStore::fire_sleeper_manual`]
+/// says.
+pub(super) fn fire_manual_round<R: BriefStore + ?Sized>(
+    registry: &R,
+    ids: (&str, &str, &Sleeper),
+    (label, by): (&str, &str),
+    received_by: &str,
+) -> io::Result<Fire> {
+    fire_labelled(registry, ids, label, Started::Manual(by), received_by)
+}
+
+/// What a window was started by, besides its schedule.
+#[derive(Clone, Copy)]
+pub(super) enum Started<'a> {
+    Schedule,
+    Event(&'a SleeperEvent),
+    Manual(&'a str),
 }
 
 fn fire_labelled<R: BriefStore + ?Sized>(
     registry: &R,
     (operation, name, sleeper): (&str, &str, &Sleeper),
     label: &str,
-    event: Option<&SleeperEvent>,
+    started: Started<'_>,
     received_by: &str,
 ) -> io::Result<Fire> {
-    let brief = fired_brief(operation, name, sleeper, label, event, received_by);
+    let brief = fired_brief(operation, name, sleeper, label, started, received_by);
     let entry = round_entry(operation, name, sleeper, label);
     let enter = || match registry.enter_brief(&brief, &entry) {
         Ok(queued) => confirm_queued(registry, &queued).map(|()| Fire::Queued),
@@ -759,10 +972,10 @@ pub(super) fn fired_brief(
     name: &str,
     sleeper: &Sleeper,
     label: &str,
-    event: Option<&SleeperEvent>,
+    started: Started<'_>,
     received_by: &str,
 ) -> Brief {
-    let mut brief = labelled_brief(operation, name, sleeper, label, event);
+    let mut brief = labelled_brief(operation, name, sleeper, label, started);
     if let Some(origin) = brief.data.get_mut("sleeper") {
         origin["definition"] = serde_json::json!(sleeper.fingerprint());
     }
@@ -795,6 +1008,7 @@ impl SleeperStore for FileRegistry {
             at,
             disabled: replaced.as_ref().is_some_and(|approval| approval.disabled),
             mark: replaced.and_then(|approval| approval.mark),
+            fire_request: None,
         };
         let bytes = serde_json::to_vec_pretty(&record).map_err(io::Error::other)?;
         self.write_atomic(&self.sleeper_path(operation, name), &bytes)?;
@@ -891,6 +1105,33 @@ impl SleeperStore for FileRegistry {
     ) -> io::Result<Fire> {
         fire_event_round(self, (operation, name, sleeper), event, received_by)
     }
+
+    fn fire_sleeper_manual(
+        &self,
+        operation: &str,
+        name: &str,
+        sleeper: &Sleeper,
+        window: (&str, &str),
+        received_by: &str,
+    ) -> io::Result<Fire> {
+        fire_manual_round(self, (operation, name, sleeper), window, received_by)
+    }
+
+    fn set_sleeper_fire_request(
+        &self,
+        operation: &str,
+        name: &str,
+        request: Option<&FireRequest>,
+    ) -> io::Result<bool> {
+        let _lock = self.lock()?;
+        let Some(mut approval) = self.sleeper_authorization(operation, name)? else {
+            return Ok(false);
+        };
+        approval.fire_request = request.cloned();
+        let bytes = serde_json::to_vec_pretty(&approval).map_err(io::Error::other)?;
+        self.write_atomic(&self.sleeper_path(operation, name), &bytes)?;
+        Ok(true)
+    }
 }
 
 #[cfg(test)]
@@ -919,6 +1160,8 @@ pub(super) mod tests {
         a_requeued_standing_run_is_waiting_to_be_claimed_and_a_failed_brief_is_refused,
         a_mark_lives_on_its_approval,
         an_event_fires_once_per_revision_and_a_standing_order_runs_each_in_turn,
+        an_order_run_now_is_a_manual_window_that_leaves_the_schedule_alone,
+        a_standing_order_run_now_names_its_run_in_flight_and_may_supersede_a_claimed_one,
     );
 
     /// 2026-10-25T10:00:00Z
@@ -973,6 +1216,109 @@ pub(super) mod tests {
         assert_eq!(fire(&standing, "s1", "hq"), Fire::Queued);
         assert_eq!(fire(&standing, "s2", "hq"), Fire::InFlight);
         assert_eq!(fire(&standing, "s1", "hq"), Fire::AlreadyFired);
+    }
+
+    fn an_order_run_now_is_a_manual_window_that_leaves_the_schedule_alone(store: &dyn Store) {
+        let registry = store.handle();
+        let order = nightly();
+        let now = at("2026-10-25") + 10 * 3600;
+        let run = |sleeper: &Sleeper, at: i64, supersede: bool| {
+            run_sleeper_now(
+                registry.as_ref(),
+                ("G", "deps", sleeper),
+                ("ana", at, supersede),
+                "universal-exports",
+            )
+            .unwrap()
+        };
+        let RunNow::Refused(why) = run(&order, now, false) else {
+            panic!("no approval");
+        };
+        assert!(why.contains("not authorized"), "{why}");
+
+        registry
+            .authorize_sleeper("G", "deps", &order, "operator", now - 3600)
+            .unwrap();
+        let edited = Sleeper {
+            title: "Changed".to_owned(),
+            ..nightly()
+        };
+        let RunNow::Refused(why) = run(&edited, now, false) else {
+            panic!("an edit withdraws the approval");
+        };
+        assert!(why.contains("edited"), "{why}");
+
+        assert_eq!(
+            run(&order, now, false),
+            RunNow::Fired("manual-20261025T100000Z".to_owned())
+        );
+        let queued = registry.list_new().unwrap();
+        assert_eq!(queued.len(), 1);
+        assert_eq!(window_of(&queued[0]), Some("manual-20261025T100000Z"));
+        assert_eq!(queued[0].data["sleeper"]["manual"]["by"], "ana");
+        // The next scheduled window still fires, as its own Mission.
+        let window = at("2026-10-26") + 3 * 3600;
+        assert_eq!(
+            registry
+                .fire_sleeper("G", "deps", &order, window, "hq")
+                .unwrap(),
+            Fire::Queued
+        );
+        assert_eq!(registry.list_new().unwrap().len(), 2);
+    }
+
+    fn a_standing_order_run_now_names_its_run_in_flight_and_may_supersede_a_claimed_one(
+        store: &dyn Store,
+    ) {
+        let registry = store.handle();
+        let standing = Sleeper {
+            standing: true,
+            ..nightly()
+        };
+        let now = at("2026-10-25") + 10 * 3600;
+        let run = |at: i64, supersede: bool| {
+            run_sleeper_now(
+                registry.as_ref(),
+                ("G", "deps", &standing),
+                ("ana", at, supersede),
+                "universal-exports",
+            )
+            .unwrap()
+        };
+        registry
+            .authorize_sleeper("G", "deps", &standing, "operator", now - 3600)
+            .unwrap();
+        assert!(matches!(run(now, false), RunNow::Fired(_)));
+        let RunNow::Refused(why) = run(now + 60, false) else {
+            panic!("a run is queued");
+        };
+        assert!(
+            why.contains("G-deps-1") || why.contains("in flight"),
+            "{why}"
+        );
+        let RunNow::Refused(why) = run(now + 60, true) else {
+            panic!("an unclaimed run cannot be superseded");
+        };
+        assert!(why.contains("no Station holds it"), "{why}");
+
+        let key = registry.list_new().unwrap().remove(0).key();
+        registry
+            .claim_with_lease(Some(&key), "hq", crate::DEFAULT_LEASE, BTreeMap::new())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            run(now + 120, true),
+            RunNow::Requested("manual-20261025T100200Z".to_owned())
+        );
+        let waiting = registry
+            .sleeper_authorization("G", "deps")
+            .unwrap()
+            .unwrap();
+        assert_eq!(waiting.fire_request.unwrap().by, "ana");
+        let RunNow::Refused(why) = run(now + 180, true) else {
+            panic!("one request waits at a time");
+        };
+        assert!(why.contains("already waiting"), "{why}");
     }
 
     fn a_mark_lives_on_its_approval(store: &dyn Store) {
@@ -1261,6 +1607,28 @@ pub(super) mod tests {
             label("30 9,17 * * *", NOW).as_deref(),
             Some("20261025T0930Z")
         );
+    }
+
+    #[test]
+    fn the_next_window_is_the_first_minute_after_now() {
+        let limits = SleeperLimits::default();
+        let order = nightly();
+        let day = at("2026-10-25");
+        assert_eq!(
+            order.next_window(day + 3 * 3600 - 1, &limits),
+            Some(day + 3 * 3600)
+        );
+        assert_eq!(
+            order.next_window(day + 3 * 3600, &limits),
+            Some(day + 86_400 + 3 * 3600),
+            "a window that has come is not next"
+        );
+        let on_event = Sleeper {
+            schedule: String::new(),
+            on: Some("source:github:check_failed".to_owned()),
+            ..nightly()
+        };
+        assert_eq!(on_event.next_window(day, &limits), None);
     }
 
     #[test]

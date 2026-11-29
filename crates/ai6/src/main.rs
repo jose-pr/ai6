@@ -610,6 +610,17 @@ enum SleeperCommand {
         /// Sleeper name.
         name: String,
     },
+    /// Run an authorized sleeper now, outside its schedule; its next scheduled window still fires.
+    Fire {
+        /// Operation ID or name.
+        operation: String,
+        /// Sleeper name.
+        name: String,
+        /// End the standing Mission's Run in flight first; without it that Run is left alone and
+        /// the command is refused.
+        #[arg(long)]
+        supersede: bool,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -1975,6 +1986,38 @@ fn sleeper_command(bootstrap: &BootstrapArg, command: SleeperCommand) -> Result<
             } else {
                 format!("Sleeper {name} of Operation {operation} was not authorized\n")
             })
+        }
+        SleeperCommand::Fire {
+            operation,
+            name,
+            supersede,
+        } => {
+            let (operation, sleeper) = find(&operation, &name)?;
+            let by = std::env::var("USER")
+                .or_else(|_| std::env::var("USERNAME"))
+                .unwrap_or_else(|_| "operator".to_owned());
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_secs() as i64);
+            let ran = ai6::run_sleeper_now(
+                registry.as_ref(),
+                (&operation, &name, &sleeper),
+                (&by, now, supersede),
+                "cli",
+            )
+            .map_err(|e| e.to_string())?;
+            match ran {
+                ai6::RunNow::Fired(window) => Ok(format!(
+                    "Sleeper {name} of Operation {operation} was queued now as window {window}\n"
+                )),
+                ai6::RunNow::Requested(window) => Ok(format!(
+                    "Sleeper {name} of Operation {operation} will run now as window {window} \
+                     once its Run in flight is superseded\n"
+                )),
+                ai6::RunNow::Refused(reason) => Err(format!(
+                    "Sleeper {name} of Operation {operation} was not run: {reason}"
+                )),
+            }
         }
     }
 }

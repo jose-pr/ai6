@@ -17,8 +17,8 @@ use crate::directorates::registry::quarantine::{
     Quarantine, QuarantineStore, add_incident, quarantine_report, validate_quarantine,
 };
 use crate::directorates::registry::sleepers::{
-    Fire, Sleeper, SleeperAuthorization, SleeperEvent, SleeperMark, SleeperStore, fire_event_round,
-    fire_round,
+    Fire, FireRequest, Sleeper, SleeperAuthorization, SleeperEvent, SleeperMark, SleeperStore,
+    fire_event_round, fire_manual_round, fire_round,
 };
 use crate::directorates::registry::store::{
     AccessTokenStore, AgentRoleStore, AuditRecord, AuditStore, CableStore, cable_error,
@@ -892,6 +892,7 @@ impl SleeperStore for SqlRegistry {
                 at,
                 disabled: replaced.as_ref().is_some_and(|approval| approval.disabled),
                 mark: replaced.and_then(|approval| approval.mark),
+                fire_request: None,
             };
             tx.execute(
                 "INSERT INTO ai6_sleeper_authorizations (operation, name, record, revision) \
@@ -1032,6 +1033,50 @@ impl SleeperStore for SqlRegistry {
         received_by: &str,
     ) -> io::Result<Fire> {
         fire_event_round(self, (operation, name, sleeper), event, received_by)
+    }
+
+    fn fire_sleeper_manual(
+        &self,
+        operation: &str,
+        name: &str,
+        sleeper: &Sleeper,
+        window: (&str, &str),
+        received_by: &str,
+    ) -> io::Result<Fire> {
+        fire_manual_round(self, (operation, name, sleeper), window, received_by)
+    }
+
+    fn set_sleeper_fire_request(
+        &self,
+        operation: &str,
+        name: &str,
+        request: Option<&FireRequest>,
+    ) -> io::Result<bool> {
+        self.write(|tx, revision| {
+            let approval: Option<SleeperAuthorization> = tx
+                .query_opt(
+                    "SELECT record FROM ai6_sleeper_authorizations \
+                     WHERE operation = $1 AND name = $2",
+                    &[operation.into(), name.into()],
+                )?
+                .map(|row| from_json(&row.text(0)?, "Sleeper authorization"))
+                .transpose()?;
+            let Some(mut approval) = approval else {
+                return Ok(false);
+            };
+            approval.fire_request = request.cloned();
+            tx.execute(
+                "UPDATE ai6_sleeper_authorizations SET record = $3, revision = $4 \
+                 WHERE operation = $1 AND name = $2",
+                &[
+                    operation.into(),
+                    name.into(),
+                    to_json(&approval)?.into(),
+                    revision.into(),
+                ],
+            )?;
+            Ok(true)
+        })
     }
 }
 

@@ -24,7 +24,7 @@ use crate::directorates::registry::mission_issues::{
 };
 use crate::directorates::registry::reports::{Report, ReportFiler, ReportLink};
 use crate::directorates::registry::sleepers::{
-    Fire, Sleeper, SleeperEvent, SleeperMark, window_label,
+    Fire, FireRequest, Sleeper, SleeperAuthorization, SleeperEvent, SleeperMark, window_label,
 };
 use crate::directorates::registry::source_items::{self, Offered};
 use crate::directorates::registry::sources::{
@@ -1605,16 +1605,19 @@ pub(crate) fn fire_due_sleepers(
             let Some(approval) = approval else {
                 continue;
             };
-            let limits = &registry.limits().sleepers;
-            let Some(latest) = sleeper.latest_window(now, limits) else {
-                continue;
-            };
             let order = Order {
                 registry,
                 operation: &operation.id,
                 name,
                 sleeper,
                 now,
+            };
+            if let Some(request) = &approval.fire_request {
+                queued += fire_requested(&order, &approval, request, station);
+            }
+            let limits = &registry.limits().sleepers;
+            let Some(latest) = sleeper.latest_window(now, limits) else {
+                continue;
             };
             let mut mark = approval
                 .mark
@@ -1655,6 +1658,51 @@ pub(crate) fn fire_due_sleepers(
         }
     }
     queued
+}
+
+/// Runs the window an operator asked for by hand and the gateway could not fire at once, because
+/// the standing Mission's Run was in flight. It waits while that Run is (the Station that holds
+/// it supersedes it when the request says so), and is dropped once fired or when an edit has
+/// withdrawn the approval it was made under. Returns how many briefs were queued.
+fn fire_requested(
+    order: &Order<'_>,
+    approval: &SleeperAuthorization,
+    request: &FireRequest,
+    station: &str,
+) -> usize {
+    let (registry, operation, name) = (order.registry, order.operation, order.name);
+    let clear = || {
+        if let Err(error) = registry.set_sleeper_fire_request(operation, name, None) {
+            eprintln!("ai6: sleeper {name} of Operation {operation}: {error}");
+        }
+    };
+    if approval.fingerprint != order.sleeper.fingerprint() {
+        order.tell("skipped", request.label.clone(), Some(NOT_AUTHORIZED));
+        clear();
+        return 0;
+    }
+    match registry.fire_sleeper_manual(
+        operation,
+        name,
+        order.sleeper,
+        (&request.label, &request.by),
+        station,
+    ) {
+        Ok(Fire::Queued) => {
+            eprintln!("ai6: sleeper {name} of Operation {operation} queued a brief run by hand");
+            clear();
+            1
+        }
+        Ok(Fire::AlreadyFired) => {
+            clear();
+            0
+        }
+        Ok(Fire::InFlight) => 0,
+        Err(error) => {
+            eprintln!("ai6: sleeper {name} of Operation {operation}: {error}");
+            0
+        }
+    }
 }
 
 /// Offers `window` to the Registry for the order, and notes on `mark` how it went; how many briefs

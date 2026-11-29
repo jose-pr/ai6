@@ -3880,12 +3880,18 @@ impl Sleeper {
     pub fn due_window(&self, now: i64, since: i64, limits: &SleeperLimits) -> Option<i64>;   // after since, within catch_up
     pub fn latest_window(&self, now: i64, limits: &SleeperLimits) -> Option<i64>;
     pub fn window_before(&self, window: i64, limits: &SleeperLimits) -> Option<i64>;
+    pub fn next_window(&self, now: i64, limits: &SleeperLimits) -> Option<i64>;   // first scheduled minute after now; none for an event order
 }
 pub struct EventTrigger { pub source: String /* provider ID or source name */, pub event: String }
 impl EventTrigger { pub fn parse(text: &str) -> Result<Self, String>; }
 pub struct SleeperEvent { pub instance: String, pub event: String, pub item: String, pub revision: String }
 impl SleeperEvent { pub fn label(&self) -> String; }   // "event-<16 hex>": stands where a window's label would
-pub struct SleeperAuthorization { pub fingerprint: String, pub authorized_by: String, pub at: i64, pub mark: Option<SleeperMark> }
+pub struct SleeperAuthorization { pub fingerprint: String, pub authorized_by: String, pub at: i64, pub mark: Option<SleeperMark>, pub fire_request: Option<FireRequest> }
+pub struct FireRequest { pub label: String, pub by: String, pub at: i64, pub supersede: bool }   // a run now waiting for the Run in flight to be superseded; the Headquarters Station fires it
+pub enum RunNow { Fired(String /* manual window label */), Requested(String), Refused(String /* why, in AI6's words */) }
+/// Runs the order now for `by`: only the approved current definition; a standing order with a Run in flight is refused unless `supersede` and a Station holds the Run.
+pub fn run_sleeper_now<R: BriefStore + SleeperStore + ?Sized>(registry: &R, order: (&str, &str, &Sleeper), by_at_supersede: (&str, i64, bool), received_by: &str) -> io::Result<RunNow>;
+pub fn manual_label(at: i64) -> String;   // "manual-20261025T030012Z", to the second
 pub struct SleeperMark { pub since: i64, pub window: i64, pub settled: bool, pub why: Option<String> }
 impl SleeperMark { pub fn new(since: i64, window: i64) -> Self; }   // settled when window <= since
 pub enum Fire { Queued, AlreadyFired, InFlight /* a standing Sleeper's earlier run is still in flight */ }
@@ -3906,6 +3912,8 @@ SleeperStore::sleeper_authorization(operation: &str, name: &str) -> io::Result<O
 SleeperStore::revoke_sleeper(operation: &str, name: &str) -> io::Result<bool>   // and its mark
 SleeperStore::mark_sleeper(operation: &str, name: &str, mark: &SleeperMark) -> io::Result<bool>   // false with no approval
 SleeperStore::fire_sleeper(operation: &str, name: &str, sleeper: &Sleeper, window: i64, received_by: &str) -> io::Result<Fire>
+SleeperStore::fire_sleeper_manual(operation: &str, name: &str, sleeper: &Sleeper, window: (&str /* manual_label */, &str /* by */), received_by: &str) -> io::Result<Fire>   // a manual window beside the schedule; InFlight for a standing order's Run in flight
+SleeperStore::set_sleeper_fire_request(operation: &str, name: &str, request: Option<&FireRequest>) -> io::Result<bool>   // false with no approval
 SleeperStore::fire_sleeper_event(operation: &str, name: &str, sleeper: &Sleeper, event: &SleeperEvent, received_by: &str) -> io::Result<Fire>   // once per label; the brief names the event and item, quotes none of the item's text
 ```
 
