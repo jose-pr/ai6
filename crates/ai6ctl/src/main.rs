@@ -4398,54 +4398,85 @@ struct ModelsFound {
     /// Tokens one request to the route may hold, when it has a cap.
     #[serde(default)]
     token_cap: Option<u64>,
-    listing: ModelsListing,
-}
-
-#[derive(Debug, Deserialize)]
-struct ModelsListing {
-    known: bool,
-    unknown_because: Option<String>,
-    models: Vec<ModelsInfo>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ModelsInfo {
-    id: String,
+    /// What a Run on it can start with, each part as the handler said it.
+    options: ai6::StartOptions,
 }
 
 fn print_models(found: &[ModelsFound]) {
     print!("{}", models_table(found));
 }
 
+/// One part of the options as a line: its three outcomes are told apart, and what is known is
+/// listed by `known`.
+fn outcome<T>(answer: &ai6::Answer<T>, known: impl FnOnce(&T) -> String) -> String {
+    match answer {
+        ai6::Answer::Known { value } => format!("known: {}", known(value)),
+        ai6::Answer::Unknown { reason } => format!("unknown: {}", plain(reason)),
+        ai6::Answer::NotSupported => "not supported".to_owned(),
+    }
+}
+
+/// A list as `none` or its items joined.
+fn joined(items: impl Iterator<Item = String>) -> String {
+    let items: Vec<String> = items.collect();
+    if items.is_empty() {
+        "none".to_owned()
+    } else {
+        items.join(", ")
+    }
+}
+
+/// One block per account or route: where it is, then models, efforts, modes, other options and
+/// sessions, each known, unknown with the handler's reason, or not supported.
 fn models_table(found: &[ModelsFound]) -> String {
-    let mut table =
-        String::from("STATION\tSOURCE\tHANDLER\tTOKEN_CAP\tKNOWN\tMODELS\tUNKNOWN_BECAUSE\n");
+    let mut table = String::new();
     for entry in found {
+        let options = &entry.options;
         table.push_str(&format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "{} {} ({})\n",
             plain(&entry.station),
             plain(&entry.source),
-            plain(&entry.handler),
-            entry
-                .token_cap
-                .map_or("-".to_owned(), |cap| cap.to_string()),
-            entry.listing.known,
-            if entry.listing.models.is_empty() {
-                "-".to_owned()
-            } else {
-                entry
-                    .listing
-                    .models
-                    .iter()
-                    .map(|model| plain(&model.id))
-                    .collect::<Vec<_>>()
-                    .join(",")
-            },
-            entry
-                .listing
-                .unknown_because
-                .as_deref()
-                .map_or("-".to_owned(), plain),
+            plain(&entry.handler)
+        ));
+        if let Some(cap) = entry.token_cap {
+            table.push_str(&format!("  token cap: {cap}\n"));
+        }
+        table.push_str(&format!(
+            "  models:   {}\n",
+            outcome(&options.models, |models| joined(
+                models.iter().map(|model| plain(&model.id))
+            ))
+        ));
+        table.push_str(&format!(
+            "  efforts:  {}\n",
+            outcome(&options.efforts, |efforts| joined(
+                efforts.iter().map(|effort| plain(&effort.id))
+            ))
+        ));
+        table.push_str(&format!(
+            "  modes:    {}\n",
+            outcome(&options.modes, |modes| joined(
+                modes.iter().map(|mode| plain(&mode.id))
+            ))
+        ));
+        table.push_str(&format!(
+            "  config:   {}\n",
+            outcome(&options.config, |config| joined(config.iter().map(
+                |option| {
+                    let values = joined(option.values.iter().map(|value| plain(&value.id)));
+                    format!("{} [{}]", plain(&option.id), values)
+                }
+            )))
+        ));
+        table.push_str(&format!(
+            "  sessions: {}\n",
+            outcome(&options.sessions, |list| {
+                let mut said = joined(list.sessions.iter().map(|session| plain(&session.id)));
+                if let Some(why) = &list.incomplete {
+                    said.push_str(&format!(" (incomplete: {})", plain(why)));
+                }
+                said
+            })
         ));
     }
     table
@@ -5359,20 +5390,57 @@ mod tests {
     }
 
     #[test]
-    fn the_models_listing_shows_a_routes_cap_and_a_dash_for_none() {
+    fn the_models_listing_shows_a_routes_cap_only_where_it_has_one() {
+        let known = |model: &str| {
+            serde_json::json!({
+                "models": {"state": "known", "value": [{"id": model, "name": null, "description": null}]},
+                "efforts": {"state": "not_supported"},
+                "modes": {"state": "not_supported"},
+                "config": {"state": "not_supported"},
+                "sessions": {"state": "not_supported"},
+            })
+        };
         let found: Vec<ModelsFound> = serde_json::from_value(serde_json::json!([
             {"station": "s", "source": "007/claude/a", "handler": "claude", "token_cap": 300000,
-             "listing": {"known": true, "unknown_because": null, "models": [{"id": "a"}]}},
+             "options": known("a")},
             {"station": "s", "source": "007/claude/b", "handler": "claude",
-             "listing": {"known": true, "unknown_because": null, "models": [{"id": "b"}]}}
+             "options": known("b")}
         ]))
         .unwrap();
         let table = models_table(&found);
-        let rows: Vec<&str> = table.lines().collect();
-        assert!(rows[0].contains("TOKEN_CAP"));
-        let cap = |row: &str| row.split("\t").nth(3).map(str::to_owned);
-        assert_eq!(cap(rows[1]).as_deref(), Some("300000"));
-        assert_eq!(cap(rows[2]).as_deref(), Some("-"));
+        assert_eq!(table.matches("token cap: 300000").count(), 1, "{table}");
+        assert!(!table.contains("token cap: -"), "{table}");
+    }
+
+    #[test]
+    fn the_models_listing_tells_the_three_outcomes_apart_in_every_part() {
+        let found: Vec<ModelsFound> = serde_json::from_value(serde_json::json!([
+            {"station": "s", "source": "team/alpha", "handler": "codex", "options": {
+                "models": {"state": "known", "value": [
+                    {"id": "a", "name": null, "description": null, "efforts": ["low"]},
+                    {"id": "b", "name": null, "description": null}]},
+                "efforts": {"state": "known", "value": [{"id": "low", "name": null, "description": null}]},
+                "modes": {"state": "unknown", "reason": "Codex 0.1 did not say"},
+                "config": {"state": "not_supported"},
+                "sessions": {"state": "known", "value": {
+                    "sessions": [{"id": "t-1", "title": null, "directory": null, "updated_at": null}],
+                    "incomplete": "the page limit was reached"}},
+            }}
+        ]))
+        .unwrap();
+        let table = models_table(&found);
+        let lines: Vec<&str> = table.lines().collect();
+        assert_eq!(
+            lines,
+            [
+                "s team/alpha (codex)",
+                "  models:   known: a, b",
+                "  efforts:  known: low",
+                "  modes:    unknown: Codex 0.1 did not say",
+                "  config:   not supported",
+                "  sessions: known: t-1 (incomplete: the page limit was reached)",
+            ]
+        );
     }
 
     #[test]

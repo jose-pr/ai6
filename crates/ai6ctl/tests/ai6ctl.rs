@@ -968,6 +968,7 @@ async fn agents_lists_each_agents_record_in_the_operation() {
 async fn models_prints_what_each_station_found_and_why_a_handler_could_not_say() {
     let (server, shutdown, token, directory) = start_gateway().await;
     let registry = FileRegistry::open(directory.path());
+    let not_supported = serde_json::json!({"state": "not_supported"});
     registry
         .check_in(
             "station-02",
@@ -975,9 +976,25 @@ async fn models_prints_what_each_station_found_and_why_a_handler_could_not_say()
                 "models".to_owned(),
                 serde_json::json!([
                     {"source": "team/alpha", "pool": "team", "account": "alpha", "handler": "claude", "at": 20.0,
-                     "listing": {"known": true, "models": [{"id": "opus"}, {"id": "haiku", "name": "Haiku"}]}},
+                     "options": {
+                         "models": {"state": "known", "value": [
+                             {"id": "opus", "name": null, "description": null},
+                             {"id": "haiku", "name": "Haiku", "description": null}]},
+                         "efforts": {"state": "known", "value": [
+                             {"id": "low", "name": null, "description": null},
+                             {"id": "high", "name": null, "description": null}]},
+                         "modes": {"state": "unknown", "reason": "the handler could not ask"},
+                         "config": not_supported,
+                         "sessions": not_supported,
+                     }},
                     {"source": "007/acp/-", "agent": "007", "handler": "acp", "at": 10.0,
-                     "listing": {"known": false, "unknown_because": "this handler has no way to list models", "models": []}},
+                     "options": {
+                         "models": {"state": "unknown", "reason": "this handler does not describe its options"},
+                         "efforts": {"state": "unknown", "reason": "this handler does not describe its options"},
+                         "modes": not_supported,
+                         "config": not_supported,
+                         "sessions": not_supported,
+                     }},
                 ]),
             )]),
         )
@@ -986,9 +1003,18 @@ async fn models_prints_what_each_station_found_and_why_a_handler_could_not_say()
     assert_eq!(
         printed,
         [
-            "STATION\tSOURCE\tHANDLER\tTOKEN_CAP\tKNOWN\tMODELS\tUNKNOWN_BECAUSE",
-            "station-02\tteam/alpha\tclaude\t-\ttrue\topus,haiku\t-",
-            "station-02\t007/acp/-\tacp\t-\tfalse\t-\tthis handler has no way to list models",
+            "station-02 team/alpha (claude)",
+            "  models:   known: opus, haiku",
+            "  efforts:  known: low, high",
+            "  modes:    unknown: the handler could not ask",
+            "  config:   not supported",
+            "  sessions: not supported",
+            "station-02 007/acp/- (acp)",
+            "  models:   unknown: this handler does not describe its options",
+            "  efforts:  unknown: this handler does not describe its options",
+            "  modes:    not supported",
+            "  config:   not supported",
+            "  sessions: not supported",
         ]
     );
     let _ = shutdown.send(());

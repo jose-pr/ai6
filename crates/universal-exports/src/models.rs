@@ -3,7 +3,8 @@
 //! Each Station looks through its handlers at its pool accounts and at the routes no pool serves
 //! (`[accounts] models_every`) and reports what it found at check-in. This reads those reports
 //! for a person who may read the roster: it is what a route's form can offer, and it makes no
-//! route. A handler that cannot list says so (`known` is `false`, with why); nothing is guessed.
+//! route. A handler that cannot say a part says so (`unknown`, with why) and one whose harness has
+//! no such thing declares it (`not_supported`); nothing is guessed.
 //! No credential is in a report.
 
 use std::time::Duration;
@@ -21,8 +22,9 @@ use crate::{ApiError, Gateway, bearer, resolve_user, resource_action_allowed};
 pub struct StationModels {
     /// The Station that looked.
     pub station: String,
-    /// What it found: `source`, `pool` and `account` or `agent` and `route`, `handler`, `listing`
-    /// (`known`, `unknown_because`, `models`) and `at`.
+    /// What it found: `source`, `pool` and `account` or `agent` and `route`, `handler`, `options`
+    /// (`models`, `efforts`, `modes`, `config` and `sessions`, each `{"state": "known", "value":
+    /// ...}`, `{"state": "unknown", "reason": ...}` or `{"state": "not_supported"}`) and `at`.
     #[serde(flatten)]
     pub found: serde_json::Value,
 }
@@ -118,12 +120,22 @@ mod tests {
     async fn what_the_stations_found_reaches_who_may_read_the_roster_and_nobody_else() {
         let served = served_with(READERS).await;
         let found = |source: &str, at: f64, known: bool| {
+            let unsaid = serde_json::json!({
+                "state": "unknown",
+                "reason": "this handler does not describe its options",
+            });
             serde_json::json!({
                 "source": source, "pool": "team", "account": "alpha", "handler": "claude", "at": at,
-                "listing": {
-                    "known": known,
-                    "unknown_because": (!known).then_some("this handler has no way to list models"),
-                    "models": if known { serde_json::json!([{"id": "opus", "name": "Opus"}]) } else { serde_json::json!([]) },
+                "options": {
+                    "models": if known {
+                        serde_json::json!({"state": "known", "value": [{"id": "opus", "name": "Opus"}]})
+                    } else {
+                        unsaid.clone()
+                    },
+                    "efforts": unsaid,
+                    "modes": {"state": "not_supported"},
+                    "config": {"state": "not_supported"},
+                    "sessions": {"state": "not_supported"},
                 }
             })
         };
@@ -161,11 +173,12 @@ mod tests {
         assert_eq!(all.len(), 2, "a Station that reports none adds none");
         assert_eq!(all[0]["source"], "team/beta", "newest look first");
         assert_eq!(all[0]["station"], "station-a");
-        assert_eq!(all[0]["listing"]["known"], false);
+        assert_eq!(all[0]["options"]["models"]["state"], "unknown");
         assert_eq!(
-            all[0]["listing"]["unknown_because"],
-            "this handler has no way to list models"
+            all[0]["options"]["models"]["reason"],
+            "this handler does not describe its options"
         );
-        assert_eq!(all[1]["listing"]["models"][0]["id"], "opus");
+        assert_eq!(all[0]["options"]["modes"]["state"], "not_supported");
+        assert_eq!(all[1]["options"]["models"]["value"][0]["id"], "opus");
     }
 }
