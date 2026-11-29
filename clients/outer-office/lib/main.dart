@@ -1903,6 +1903,28 @@ class MissionBoard extends ChangeNotifier
         'requested';
   }
 
+  /// Asks the Station that holds the charge [scope] to end its standing Run and take its next
+  /// turn in a fresh one with its logbook. Answers what the gateway says: `requested` or `pending`
+  /// (a restart already waits). A turn under way is never cut.
+  Future<String> restartCharge(String scope) async {
+    if (demo) return 'requested';
+    final response = await _userRequest(
+      'POST',
+      '/v1/user/charges/${Uri.encodeComponent(scope)}/restart',
+    );
+    if (response.statusCode != 200) {
+      throw GatewayRefused(
+        response.statusCode,
+        response.statusCode == 403
+            ? 'Restarting a charge needs charge.converse and its control.'
+            : 'The gateway refused to restart $scope.',
+      );
+    }
+    return (jsonDecode(response.body) as Map<String, dynamic>)['state']
+            as String? ??
+        'requested';
+  }
+
   static const _demoCharges = [
     ChargeSummary(
       scope: 'm',

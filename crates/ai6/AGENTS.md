@@ -4052,7 +4052,8 @@ pub const TURN_WINDOW_SECS: f64 = 3_600.0;
 #[non_exhaustive] pub struct ChargeLimits { pub records: Limit /*1024*/, pub record_bytes: Limit /*1 MiB*/,
     pub logbook: Limit /*100*/, pub entry_bytes: Limit /*2 KiB, longer cut*/, pub seen: Limit /*1024*/, pub controls: Limit /*32*/ }
 #[non_exhaustive] pub struct ChargeLogEntry { pub at: f64, pub kind: String, pub text: String, pub agent: Option<String> }   // new(kind, text, at), by(agent): the Agent that took the turn
-#[non_exhaustive] pub struct ChargeControl { pub id: String, pub by: String, pub note: String, pub at: f64 }
+#[non_exhaustive] pub struct ChargeControl { pub id: String, pub by: String, pub note: String, pub at: f64,
+    pub restart: bool /* ends the standing Run; the next turn starts fresh with the logbook */ }
 #[non_exhaustive] pub struct ChargeRecord { pub scope, pub agent, pub station, pub fence: u64, pub lease_expires: f64,
     pub opened_at: f64, pub provider_id: Option<String>, pub handler: Option<String>, pub last_wake: Option<f64>, pub next_wake: Option<f64>,
     pub turns: Vec<f64>, pub logbook: Vec<ChargeLogEntry>, pub seen: Vec<String>, pub controls: Vec<ChargeControl>,
@@ -4073,6 +4074,7 @@ pub trait ChargeStore {
         // another Agent forgets the Run; HeldBy while another's lease is live
     fn update_charge(&self, scope, station, fence: u64, renew: Option<Duration>, update: ChargeUpdate) -> Result<ChargeRecord, ChargeError>;  // Stale unless holder and fence
     fn request_charge_wake(&self, scope, by, note) -> Result<ChargeControl, ChargeError>;   // no lease; NotFound before a first claim
+    fn restart_charge(&self, scope, by) -> Result<ChargeWake, ChargeError>;   // a `restart` control: Requested, or Pending while one waits; the Station ends the Run between turns
     fn wake_charge_now(&self, scope, by) -> Result<ChargeWake, ChargeError>;   // no lease; one change of the record: Running while a turn runs under a live lease, Pending while a note-less control waits, else a note-less control is added; NotFound before a first claim
     fn acknowledge_charge(&self, scope, by) -> Result<ChargeRecord, ChargeError>;   // no lease: failed_turns = 0 and a logbook line naming `by`; NotFound before a first claim
     fn charge(&self, scope: &str) -> io::Result<Option<ChargeRecord>>;

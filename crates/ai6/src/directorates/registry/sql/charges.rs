@@ -7,7 +7,7 @@ use super::SqlRegistry;
 use super::db::Tx;
 use crate::directorates::registry::charges::{
     ChargeControl, ChargeError, ChargeRecord, ChargeStore, ChargeUpdate, ChargeWake, acknowledge,
-    add_control, apply, claim, parse_record, record_json, validate_scope, wake_now,
+    add_control, apply, claim, parse_record, record_json, restart_now, validate_scope, wake_now,
 };
 use crate::directorates::registry::limits::RegistryLimits;
 
@@ -121,6 +121,12 @@ impl ChargeStore for SqlRegistry {
     fn wake_charge_now(&self, scope: &str, by: &str) -> Result<ChargeWake, ChargeError> {
         let limits = self.current_limits().charges.clone();
         self.change_charge(scope, |record, now| wake_now(record, by, now, &limits))
+            .map(|(wake, _)| wake)
+    }
+
+    fn restart_charge(&self, scope: &str, by: &str) -> Result<ChargeWake, ChargeError> {
+        let limits = self.current_limits().charges.clone();
+        self.change_charge(scope, |record, now| restart_now(record, by, now, &limits))
             .map(|(wake, _)| wake)
     }
 

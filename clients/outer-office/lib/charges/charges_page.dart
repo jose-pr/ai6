@@ -572,6 +572,29 @@ class _RunNowState extends State<_RunNow> {
     });
   }
 
+  Future<void> _restart() async {
+    setState(() {
+      _asking = true;
+      _said = null;
+    });
+    String said;
+    try {
+      said = switch (await widget.board.restartCharge(widget.charge.scope)) {
+        'pending' => 'A restart is already waiting for the Station to take it.',
+        _ =>
+          'Asked to restart: its next turn starts a fresh Run with its '
+              'logbook, after any turn under way.',
+      };
+    } on Object catch (error) {
+      said = '$error';
+    }
+    if (!mounted) return;
+    setState(() {
+      _asking = false;
+      _said = said;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final muted = TextStyle(color: OoTokens.of(context).muted);
@@ -584,6 +607,12 @@ class _RunNowState extends State<_RunNow> {
           onPressed: held && !_asking ? _ask : null,
           icon: const Icon(Icons.play_arrow, size: 18),
           label: const Text('Run now'),
+        ),
+        OutlinedButton.icon(
+          key: const ValueKey('charge-restart'),
+          onPressed: held && !_asking ? _restart : null,
+          icon: const Icon(Icons.restart_alt, size: 18),
+          label: const Text('Restart'),
         ),
         Expanded(
           child: Text(

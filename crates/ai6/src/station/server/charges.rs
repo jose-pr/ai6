@@ -1010,6 +1010,13 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
         // is a person's word.
         let mut event = match super::resources::classify(state, &live.scope, control) {
             Some((kind, detail)) => ChargeEvent::new(kind, true, detail),
+            None if control.restart => ChargeEvent::new(
+                "control",
+                false,
+                serde_json::json!({
+                    "by": control.by, "restart": true, "asked_at": control.at
+                }),
+            ),
             None => ChargeEvent::new(
                 "control",
                 !control.note.is_empty(),
@@ -1493,6 +1500,32 @@ async fn run_turn(
         }
         return;
     };
+    // A person's restart ends the standing Run before this turn, which then starts a fresh one with
+    // the logbook. It is taken here, between turns, so a turn under way is never cut.
+    let mut record = record;
+    let restarted_by = events
+        .iter()
+        .filter(|event| event.kind == "control" && event.detail["restart"] == true)
+        .find_map(|event| event.detail["by"].as_str().map(str::to_owned));
+    if let Some(who) = restarted_by {
+        turn::close(live);
+        let update = ChargeUpdate::default()
+            .forget_run()
+            .log(ChargeLogEntry::new(
+                "restart",
+                format!(
+                    "{} restarted it: its Run was ended, and this turn starts a fresh one with the \
+                 logbook",
+                    who.chars()
+                        .map(|c| if c.is_control() { ' ' } else { c })
+                        .collect::<String>()
+                ),
+                now,
+            ));
+        if let Some(updated) = write(state, live, update).await {
+            record = updated;
+        }
+    }
     // A person asking for a turn now reads this to learn one is already under way.
     let _ = write(state, live, ChargeUpdate::default().running(now)).await;
     let agent = live.settings().settings.agent;

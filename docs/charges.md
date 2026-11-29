@@ -245,6 +245,16 @@ shows `running` while a turn is under way. Each ask is audited as `charge.wake`,
 before it is recorded; a person without the control gets `403`, and one who may not see the charge,
 `404`.
 
+### Restart
+
+`POST /v1/user/charges/{scope}/restart`, `ai6ctl charges restart SCOPE` and **Restart** beside **Run
+now** on the Charges page (for a person who holds the same rights) ask the Station that holds the
+charge to end its standing Run and take its next turn in a fresh one that is given the logbook. The
+logbook is kept and so is the lease. A turn under way is never cut: the ask is `requested` and the
+Station takes it between turns, closes the harness, writes a `restart` logbook entry naming who asked,
+and the turn that follows starts a Run (a `fresh` entry). A restart already waiting answers `pending`
+and adds none. Each ask is audited as `charge.restart` before it is recorded.
+
 A turn that only a person's ask woke leaves the timer where it was: the next timer turn falls due
 `wake_every` after the last turn the charge took for another reason. `wake_restarts_timer = true`
 on the charge's record restarts it from the person's turn instead. The logbook still says the charge

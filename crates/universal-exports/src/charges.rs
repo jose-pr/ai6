@@ -556,6 +556,52 @@ pub(crate) async fn wake(
     }))
 }
 
+/// `POST /v1/user/charges/{scope}/restart`: asks the Station that holds the charge to end its
+/// standing Run and take its next turn in a fresh one with its logbook. Gated as [`wake`] is
+/// (`charge.converse` and the scope's control) and audited, naming who asked, before it is
+/// recorded. A turn under way is never cut: the restart is `requested` and taken when it ends; one
+/// already waiting is `pending`.
+pub(crate) async fn restart(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path(scope): Path<String>,
+) -> Result<Json<WakeAnswer>, ApiError> {
+    use ai6::directorates::registry::charges::ChargeWake;
+
+    let Controller { person, registry } =
+        controller(&gateway, &headers, &scope, "charge.restart").await?;
+    let (by, target) = (crate::actor_of(&person), scope.clone());
+    let asked = tokio::task::spawn_blocking(move || registry.restart_charge(&target, &by))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|_| ApiError::not_found())?;
+    let current = sources(&gateway).await?;
+    let (held, running_since) = current
+        .records
+        .iter()
+        .find(|record| record.scope == scope)
+        .map_or((false, None), |record| {
+            (
+                record.lease_expires > current.now,
+                record
+                    .running_since
+                    .filter(|_| record.lease_expires > current.now),
+            )
+        });
+    let (state, control) = match asked {
+        ChargeWake::Requested(control) => ("requested", Some(control.id)),
+        ChargeWake::Pending(control) => ("pending", Some(control.id)),
+        _ => return Err(ApiError::internal()),
+    };
+    Ok(Json(WakeAnswer {
+        scope,
+        state,
+        control,
+        running_since,
+        held,
+    }))
+}
+
 /// Unix seconds as an RFC 3339 time, or the number itself when it is out of range.
 fn when(at: f64) -> String {
     #[allow(clippy::cast_possible_truncation)]
@@ -938,6 +984,98 @@ mod tests {
             .filter(|audit| audit.action == "charge.wake")
             .collect();
         assert_eq!(audited.len(), 3, "{audited:?}");
+        assert!(audited.iter().all(|audit| audit.target == "operation:G"));
+        assert!(audited.iter().all(|audit| !audit.actor.is_empty()));
+    }
+
+    async fn post_restart(served: &Served, token: &str, scope: &str) -> reqwest::Response {
+        reqwest::Client::new()
+            .post(format!("{}/v1/user/charges/{scope}/restart", served.base))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_person_without_the_scopes_control_is_refused_a_restart_and_it_is_audited_when_allowed()
+     {
+        let served = served_charges().await;
+        // Reading is not controlling; a charge that is not theirs is not there to restart.
+        assert_eq!(
+            post_restart(&served, &served.viewer, "operation:G")
+                .await
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            post_restart(&served, &served.operator, "operation:L")
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            post_restart(&served, "not-a-token", "operation:G")
+                .await
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let waiting = |served: &Served| {
+            served
+                .registry
+                .charge("operation:G")
+                .unwrap()
+                .unwrap()
+                .controls
+        };
+        assert!(waiting(&served).is_empty(), "a refused ask leaves nothing");
+        assert!(
+            served
+                .registry
+                .list_audit(100)
+                .unwrap()
+                .iter()
+                .all(|audit| audit.action != "charge.restart"),
+            "a refused ask is not a restart"
+        );
+
+        let first: Value = post_restart(&served, &served.operator, "operation:G")
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(first["state"], "requested");
+        let waits = waiting(&served);
+        assert_eq!(waits.len(), 1);
+        assert!(waits[0].restart, "{waits:?}");
+        assert_eq!(first["control"], waits[0].id.as_str());
+
+        // A second ask while one waits is answered by it, and a wake is a different control.
+        let second: Value = post_restart(&served, &served.operator, "operation:G")
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            (&second["state"], &second["control"]),
+            (&json!("pending"), &first["control"])
+        );
+        let woken: Value = post_wake(&served, &served.operator, "operation:G")
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(woken["state"], "requested", "a restart is not a wake");
+        assert_eq!(waiting(&served).len(), 2);
+
+        let audited: Vec<_> = served
+            .registry
+            .list_audit(100)
+            .unwrap()
+            .into_iter()
+            .filter(|audit| audit.action == "charge.restart")
+            .collect();
+        assert_eq!(audited.len(), 2, "{audited:?}");
         assert!(audited.iter().all(|audit| audit.target == "operation:G"));
         assert!(audited.iter().all(|audit| !audit.actor.is_empty()));
     }

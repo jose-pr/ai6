@@ -1190,6 +1190,14 @@ enum ChargeCommand {
         /// The charge's scope: `m`, `operation:CODENAME` or `station:ID`.
         scope: String,
     },
+    /// Ask a charge to end its standing Run and take its next turn in a fresh one, given its
+    /// logbook (needs charge.converse and the control that interrupts its turn on its scope). A
+    /// turn under way is never cut: it says `requested` and the restart is taken when the turn
+    /// ends; `pending` means one already waits.
+    Restart {
+        /// The charge's scope: `m`, `operation:CODENAME` or `station:ID`.
+        scope: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -2579,6 +2587,18 @@ async fn run() -> Result<(), String> {
                 "{}\t{}",
                 plain(woken["scope"].as_str().unwrap_or(&scope)),
                 plain(woken["state"].as_str().unwrap_or("unknown"))
+            );
+        }
+        Command::Charge {
+            command: ChargeCommand::Restart { scope },
+        } => {
+            let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
+            let asked = post_to_charge(&client, &server, &token, &scope, "restart").await?;
+            println!("CHARGE\tRESTART");
+            println!(
+                "{}\t{}",
+                plain(asked["scope"].as_str().unwrap_or(&scope)),
+                plain(asked["state"].as_str().unwrap_or("unknown"))
             );
         }
         Command::Charge {
@@ -4220,7 +4240,7 @@ async fn finish_response<T: DeserializeOwned>(
         .map_err(|_| format!("Universal Exports returned an invalid {what}"))
 }
 
-/// Posts `verb` (`acknowledge` or `wake`) to the charge `scope` on Universal Exports and reads its
+/// Posts `verb` (`acknowledge`, `wake` or `restart`) to the charge `scope` on Universal Exports and reads its
 /// answer, naming what each refusal means.
 async fn post_to_charge(
     client: &Client,

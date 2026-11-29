@@ -2743,3 +2743,53 @@ async fn a_gateway_that_does_not_answer_is_reported_as_a_timeout_with_the_settin
     assert!(said.contains("did not answer within 0.5 s"), "{said}");
     assert!(said.contains("--timeout 0.5"), "{said}");
 }
+
+#[tokio::test]
+async fn a_charge_is_restarted_from_the_command_line_once_and_a_second_ask_is_pending() {
+    let (server, shutdown, access_token, registry_dir) = start_gateway().await;
+    let registry = FileRegistry::open(registry_dir.path());
+    registry
+        .claim_charge(
+            "operation:station-01",
+            "007",
+            "station-01",
+            Duration::from_secs(60),
+        )
+        .unwrap();
+    let restart = || {
+        ai6ctl(
+            server.clone(),
+            Some(access_token.clone()),
+            &["charges", "restart", "operation:station-01"],
+        )
+    };
+    let asked = restart().await;
+    assert!(
+        asked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&asked.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(asked.stdout).unwrap(),
+        "CHARGE\tRESTART\noperation:station-01\trequested\n"
+    );
+    let waiting = registry.charge("operation:station-01").unwrap().unwrap();
+    assert_eq!(waiting.controls.len(), 1);
+    assert!(waiting.controls[0].restart);
+    let again = restart().await;
+    assert_eq!(
+        String::from_utf8(again.stdout).unwrap(),
+        "CHARGE\tRESTART\noperation:station-01\tpending\n"
+    );
+    assert_eq!(
+        registry
+            .charge("operation:station-01")
+            .unwrap()
+            .unwrap()
+            .controls
+            .len(),
+        1,
+        "a restart already waiting adds none"
+    );
+    let _ = shutdown.send(());
+}

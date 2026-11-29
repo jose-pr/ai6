@@ -127,6 +127,14 @@ pub struct ChargeControl {
     pub note: String,
     /// When they asked, as Unix seconds.
     pub at: f64,
+    /// Whether it asks the charge's Station to end its standing Run and start the next turn fresh
+    /// with the logbook, rather than only to wake it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub restart: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// What a person's wake of a charge came to.
@@ -480,6 +488,16 @@ pub trait ChargeStore {
     /// As `request_charge_wake`.
     fn wake_charge_now(&self, scope: &str, by: &str) -> Result<ChargeWake, ChargeError>;
 
+    /// Asks the Station that holds the charge of `scope` to end its standing Run and take its next
+    /// turn in a fresh one that is given the logbook, for `by`. It never kills a turn under way:
+    /// asked during one, it is still `Requested` and is taken when the turn ends. A restart
+    /// already waiting answers `Pending` and adds none.
+    ///
+    /// # Errors
+    ///
+    /// As `request_charge_wake`.
+    fn restart_charge(&self, scope: &str, by: &str) -> Result<ChargeWake, ChargeError>;
+
     /// Records that `by` saw the charge of `scope` fail its last turns: the failed-turn count
     /// starts again and the logbook says who. It needs no lease: a person's word, not a holder's
     /// write.
@@ -749,11 +767,31 @@ pub(super) fn wake_now(
     if let Some(waiting) = record
         .controls
         .iter()
-        .find(|control| control.note.is_empty())
+        .find(|control| control.note.is_empty() && !control.restart)
     {
         return Ok(ChargeWake::Pending(waiting.clone()));
     }
     add_control(record, by, "", now, limits).map(ChargeWake::Requested)
+}
+
+/// A restart of `record` from `by` at `now`, unless one already waits. A turn under way is not
+/// cut: the restart waits for it and is `Running` until it ends.
+pub(super) fn restart_now(
+    record: &mut ChargeRecord,
+    by: &str,
+    now: f64,
+    limits: &ChargeLimits,
+) -> Result<ChargeWake, ChargeError> {
+    if let Some(waiting) = record.controls.iter().find(|control| control.restart) {
+        return Ok(ChargeWake::Pending(waiting.clone()));
+    }
+    let mut control = add_control(record, by, "", now, limits)?;
+    control.restart = true;
+    if let Some(stored) = record.controls.last_mut() {
+        stored.restart = true;
+    }
+    // Asked during a turn, it is taken when the turn ends.
+    Ok(ChargeWake::Requested(control))
 }
 
 /// A control from `by` with `note`, added to `record` at `now`.
@@ -782,6 +820,7 @@ pub(super) fn add_control(
         by: by.to_owned(),
         note: note.to_owned(),
         at: now,
+        restart: false,
     };
     record.controls.push(control.clone());
     Ok(control)
@@ -898,6 +937,12 @@ impl ChargeStore for FileRegistry {
     fn wake_charge_now(&self, scope: &str, by: &str) -> Result<ChargeWake, ChargeError> {
         let limits = self.current_limits().charges.clone();
         self.change_charge(scope, |record, now| wake_now(record, by, now, &limits))
+            .map(|(wake, _)| wake)
+    }
+
+    fn restart_charge(&self, scope: &str, by: &str) -> Result<ChargeWake, ChargeError> {
+        let limits = self.current_limits().charges.clone();
+        self.change_charge(scope, |record, now| restart_now(record, by, now, &limits))
             .map(|(wake, _)| wake)
     }
 

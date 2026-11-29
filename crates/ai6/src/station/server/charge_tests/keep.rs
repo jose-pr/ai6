@@ -1482,3 +1482,66 @@ async fn m_is_told_of_a_charge_that_missed_its_wake_while_holding_its_lease() {
         survey.stuck
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_ends_the_standing_run_and_the_next_turn_starts_fresh_with_the_logbook() {
+    use crate::directorates::registry::charges::ChargeWake;
+    let root = tempfile::tempdir().unwrap();
+    let tag = "rs1";
+    let state = station(root.path(), tag, "test", "", "");
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "one");
+    tend_until(&state, "the first turn", || turns(&state, tag) == 1).await;
+    let before = record(&state, tag).provider_id.unwrap();
+
+    // One restart waits; a second ask adds none.
+    let asked = state
+        .intake
+        .restart_charge(&scope(tag), "person-1")
+        .unwrap();
+    assert!(matches!(asked, ChargeWake::Requested(_)), "{asked:?}");
+    let again = state
+        .intake
+        .restart_charge(&scope(tag), "person-2")
+        .unwrap();
+    assert!(matches!(again, ChargeWake::Pending(_)), "{again:?}");
+    assert_eq!(record(&state, tag).controls.len(), 1);
+
+    tend_until(&state, "the turn after the restart", || {
+        turns(&state, tag) == 2
+    })
+    .await;
+    let kept = record(&state, tag);
+    assert_ne!(kept.provider_id.unwrap(), before, "a new Run");
+    assert!(kept.controls.is_empty(), "taken: {:?}", kept.controls);
+    let kinds: Vec<&str> = kept
+        .logbook
+        .iter()
+        .map(|entry| entry.kind.as_str())
+        .collect();
+    let restarted = kinds.iter().position(|kind| *kind == "restart").unwrap();
+    assert!(
+        kept.logbook[restarted].text.contains("person-1"),
+        "{:?}",
+        kept.logbook[restarted]
+    );
+    assert!(
+        kinds[restarted..].contains(&"fresh"),
+        "a fresh entry follows the restart: {kinds:?}"
+    );
+    // The new Run was started with the logbook, which names the restart.
+    let started: Vec<_> = calls(&key(tag))
+        .into_iter()
+        .filter(|call| call.how == "start")
+        .collect();
+    assert_eq!(started.len(), 2, "{started:?}");
+    assert!(
+        started[1]
+            .context
+            .iter()
+            .any(|line| line.contains("restarted it")),
+        "{:?}",
+        started[1].context
+    );
+    charges::close_all(&state).await;
+}

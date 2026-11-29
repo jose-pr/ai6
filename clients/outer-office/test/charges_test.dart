@@ -111,6 +111,10 @@ MissionBoard _board(
         headers: {'content-type': 'application/json'},
       );
       final path = request.url.path;
+      if (request.method == 'POST' && path.endsWith('/restart')) {
+        wakes?.add(Uri.decodeComponent(path));
+        return json({'scope': 'operation:G', 'state': wakeState});
+      }
       if (request.method == 'POST' && path.endsWith('/wake')) {
         wakes?.add(Uri.decodeComponent(path));
         return json({'scope': 'operation:G', 'state': wakeState});
@@ -336,6 +340,30 @@ void main() {
     expect(find.text('5+ messages waiting for its next turn'), findsOneWidget);
     expect(find.textContaining('messages waiting'), findsNWidgets(2));
   });
+
+  testWidgets('Restart asks the gateway to restart the charge, beside Run now, '
+      'only with the control', (tester) async {
+    final asked = <String>[];
+    final board = _board([
+      _charge('operation:G', interrupt: true),
+      _charge('operation:H'),
+    ], wakes: asked);
+    await _show(tester, _chargesHost(board));
+    await tester.tap(find.byKey(const ValueKey('charge-operation:G')));
+    await tester.pumpAndSettle();
+    expect(find.text('Restart'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('charge-restart')));
+    await tester.pumpAndSettle();
+    expect(asked, ['/v1/user/charges/operation:G/restart']);
+    expect(find.textContaining('Asked to restart'), findsOneWidget);
+    await tester.tap(find.text('Back to Charges'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('charge-operation:H')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('charge-restart')), findsNothing);
+  });
+
   testWidgets('Run now reports a turn that is already running', (tester) async {
     final wakes = <String>[];
     final board = _board(
