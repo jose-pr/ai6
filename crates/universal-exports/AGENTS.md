@@ -595,7 +595,7 @@ editor on that Station's records), `field_guide` (the `docs/` pages, compiled in
 `reports` (`/v1/user/reports/unassessed`), `roster`, `source_item` and `source_items` (the `source-item` and `source-items` routes: an
 Operation's tracker items read live), `station_settings`, `timeline`, and, in `moneypenny/tools/more.rs`, `account_pins`,
 `accounts`, `agents`, `document`, `issue_proposal`, `keys`, `libraries`, `mission_control_status`, `mission_products`,
-`mission_reports`, `mission_reviews`, `mission_search`, `models`, `overlays`, `principals`, `providers`, `record_form`,
+`mission_ledger`, `mission_reports`, `mission_reviews`, `mission_search`, `models`, `overlays`, `principals`, `providers`, `record_form`,
 `report_clearances`, `report_source`, `report_versions`, `resources`, `roster_effective`, `run_context`, `sign_in_policy`;
 all read only. `moneypenny/tests/coverage.rs` lists every route with its tool, proposal or reasoned exclusion and
 fails when the router gains one it does not list. The endpoint also answers `prompts/list`, `prompts/get`,

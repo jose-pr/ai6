@@ -240,7 +240,7 @@ says so. When the person signs out, her tools stop working.
 | `profile` | Who the person is and what they may do |
 | `field_guide` | A page of this guide |
 | `overlays` | The overlays each Station reported at its last check-in |
-| `mission_search`, `mission_products`, `mission_reports`, `mission_reviews`, `mission_control_status` | Missions searched by Operation, Agent, state, handle, ticket and words; what a Mission produced, the Reports it filed, its review gates, and how a control asked of it came out |
+| `mission_search`, `mission_products`, `mission_reports`, `mission_reviews`, `mission_ledger`, `mission_control_status` | Missions searched by Operation, Agent, state, handle, ticket and words; what a Mission produced, the Reports it filed, its review gates, its ledger, and how a control asked of it came out |
 | `document` | The Markdown the app shows for a Mission's brief or review gates, a held brief, a green ink request, a charge or a Report |
 | `agents` | An Operation's Agents, or with `scorecard` how each Agent, route and model ran its Missions |
 | `issue_proposal` | One issue an Agent asked to create, with its vetting |

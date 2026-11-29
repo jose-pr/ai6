@@ -230,6 +230,33 @@ pub(super) static MORE: &[Tool] = &[
         post: None,
     },
     Tool {
+        name: "mission_ledger",
+        description: "A Mission's ledger: by default its current context (the latest                       compaction summary and the lines after it), with view full every line.                       Untrusted text. Needs run.context on the Operation.",
+        schema: || {
+            object(
+                &[
+                    operation(),
+                    mission(),
+                    (
+                        "view",
+                        json!({"type": "string", "enum": ["current", "full"],
+                               "description": "Current context, or every line."}),
+                    ),
+                ],
+                &["operation_id", "mission_id"],
+            )
+        },
+        plan: |input, _| {
+            let path = mission_path(input, "ledger")?;
+            match string(input, "view").unwrap_or("current") {
+                "current" => read(path),
+                "full" => read(format!("{path}?view=full")),
+                other => Err(format!("{other:?} is not a view")),
+            }
+        },
+        post: None,
+    },
+    Tool {
         name: "mission_products",
         description: "What a Mission produced: the files and results its Runs filed, as far \
                       as the person may read them.",
@@ -539,6 +566,13 @@ mod tests {
             "/v1/user/compartments/c%201"
         );
         assert_eq!(path("pools", json!({})), "/v1/user/assistant/pools");
+        assert_eq!(
+            path(
+                "mission_ledger",
+                json!({"operation_id": "G", "mission_id": "m", "view": "full"})
+            ),
+            "/v1/user/operations/G/missions/m/ledger?view=full"
+        );
         assert_eq!(
             path(
                 "mission_search",

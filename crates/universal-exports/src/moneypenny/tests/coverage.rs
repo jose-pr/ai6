@@ -577,7 +577,7 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     (
         "GET",
         "/v1/user/operations/{operation_id}/missions/{mission_id}/ledger",
-        Cover::Exempt("no tool reads it yet"),
+        Cover::Tool("mission_ledger"),
     ),
     (
         "GET",
