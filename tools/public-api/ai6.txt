@@ -9656,6 +9656,17 @@ pub type ai6::directorates::section_00::acp::Credential = (dyn core::ops::functi
 pub type ai6::directorates::section_00::acp::DisconnectDetail = alloc::boxed::Box<(dyn core::ops::function::FnOnce() -> core::option::Option<alloc::string::String> + core::marker::Send)>
 pub type ai6::directorates::section_00::acp::TerminalFactory = alloc::sync::Arc<(dyn core::ops::function::Fn() -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal>, guatiao::library::kind::ProviderError> + core::marker::Send + core::marker::Sync)>
 pub mod ai6::directorates::section_00::agent
+pub enum ai6::directorates::section_00::agent::Answer<T>
+pub ai6::directorates::section_00::agent::Answer::Known
+pub ai6::directorates::section_00::agent::Answer::Known::value: T
+pub ai6::directorates::section_00::agent::Answer::NotSupported
+pub ai6::directorates::section_00::agent::Answer::Unknown
+pub ai6::directorates::section_00::agent::Answer::Unknown::reason: alloc::string::String
+impl<T> ai6::directorates::section_00::agent::Answer<T>
+pub fn ai6::directorates::section_00::agent::Answer<T>::is_known(&self) -> bool
+pub fn ai6::directorates::section_00::agent::Answer<T>::known(T) -> Self
+pub fn ai6::directorates::section_00::agent::Answer<T>::unknown(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::section_00::agent::Answer<T>::value(&self) -> core::option::Option<&T>
 pub struct ai6::directorates::section_00::agent::AgentResume
 pub ai6::directorates::section_00::agent::AgentResume::answer_only: bool
 pub ai6::directorates::section_00::agent::AgentResume::assistant: core::option::Option<ai6::directorates::section_00::agent::AssistantMode>
@@ -9713,20 +9724,27 @@ pub fn ai6::directorates::section_00::agent::AssistantNetwork::open(&self) -> bo
 pub fn ai6::directorates::section_00::agent::AssistantNetwork::reaches_nothing(&self) -> bool
 impl core::default::Default for ai6::directorates::section_00::agent::AssistantNetwork
 pub fn ai6::directorates::section_00::agent::AssistantNetwork::default() -> Self
+pub struct ai6::directorates::section_00::agent::ChoiceInfo
+pub ai6::directorates::section_00::agent::ChoiceInfo::description: core::option::Option<alloc::string::String>
+pub ai6::directorates::section_00::agent::ChoiceInfo::id: alloc::string::String
+pub ai6::directorates::section_00::agent::ChoiceInfo::name: core::option::Option<alloc::string::String>
+impl ai6::directorates::section_00::agent::ChoiceInfo
+pub fn ai6::directorates::section_00::agent::ChoiceInfo::of(impl core::convert::Into<alloc::string::String>) -> Self
+pub struct ai6::directorates::section_00::agent::ConfigInfo
+pub ai6::directorates::section_00::agent::ConfigInfo::category: core::option::Option<alloc::string::String>
+pub ai6::directorates::section_00::agent::ConfigInfo::current: core::option::Option<alloc::string::String>
+pub ai6::directorates::section_00::agent::ConfigInfo::description: core::option::Option<alloc::string::String>
+pub ai6::directorates::section_00::agent::ConfigInfo::id: alloc::string::String
+pub ai6::directorates::section_00::agent::ConfigInfo::name: alloc::string::String
+pub ai6::directorates::section_00::agent::ConfigInfo::values: alloc::vec::Vec<ai6::directorates::section_00::agent::ChoiceInfo>
 pub struct ai6::directorates::section_00::agent::McpServerRef
 pub ai6::directorates::section_00::agent::McpServerRef::env_prefix: alloc::string::String
 pub ai6::directorates::section_00::agent::McpServerRef::name: alloc::string::String
 pub struct ai6::directorates::section_00::agent::ModelInfo
 pub ai6::directorates::section_00::agent::ModelInfo::description: core::option::Option<alloc::string::String>
+pub ai6::directorates::section_00::agent::ModelInfo::efforts: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::section_00::agent::ModelInfo::id: alloc::string::String
 pub ai6::directorates::section_00::agent::ModelInfo::name: core::option::Option<alloc::string::String>
-pub struct ai6::directorates::section_00::agent::ModelListing
-pub ai6::directorates::section_00::agent::ModelListing::known: bool
-pub ai6::directorates::section_00::agent::ModelListing::models: alloc::vec::Vec<ai6::directorates::section_00::agent::ModelInfo>
-pub ai6::directorates::section_00::agent::ModelListing::unknown_because: core::option::Option<alloc::string::String>
-impl ai6::directorates::section_00::agent::ModelListing
-pub fn ai6::directorates::section_00::agent::ModelListing::of(alloc::vec::Vec<ai6::directorates::section_00::agent::ModelInfo>) -> Self
-pub fn ai6::directorates::section_00::agent::ModelListing::unknown(impl core::convert::Into<alloc::string::String>) -> Self
 pub struct ai6::directorates::section_00::agent::OverlaySkill
 pub ai6::directorates::section_00::agent::OverlaySkill::description: alloc::string::String
 pub ai6::directorates::section_00::agent::OverlaySkill::name: alloc::string::String
@@ -9747,19 +9765,36 @@ pub struct ai6::directorates::section_00::agent::RunRecordQuery
 pub ai6::directorates::section_00::agent::RunRecordQuery::environment: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub ai6::directorates::section_00::agent::RunRecordQuery::run_id: alloc::string::String
 pub ai6::directorates::section_00::agent::RunRecordQuery::working_directory: alloc::string::String
+pub struct ai6::directorates::section_00::agent::SessionInfo
+pub ai6::directorates::section_00::agent::SessionInfo::directory: core::option::Option<alloc::string::String>
+pub ai6::directorates::section_00::agent::SessionInfo::id: alloc::string::String
+pub ai6::directorates::section_00::agent::SessionInfo::title: core::option::Option<alloc::string::String>
+pub ai6::directorates::section_00::agent::SessionInfo::updated_at: core::option::Option<alloc::string::String>
+pub struct ai6::directorates::section_00::agent::SessionList
+pub ai6::directorates::section_00::agent::SessionList::incomplete: core::option::Option<alloc::string::String>
+pub ai6::directorates::section_00::agent::SessionList::sessions: alloc::vec::Vec<ai6::directorates::section_00::agent::SessionInfo>
+pub struct ai6::directorates::section_00::agent::StartOptions
+pub ai6::directorates::section_00::agent::StartOptions::config: ai6::directorates::section_00::agent::Answer<alloc::vec::Vec<ai6::directorates::section_00::agent::ConfigInfo>>
+pub ai6::directorates::section_00::agent::StartOptions::efforts: ai6::directorates::section_00::agent::Answer<alloc::vec::Vec<ai6::directorates::section_00::agent::ChoiceInfo>>
+pub ai6::directorates::section_00::agent::StartOptions::models: ai6::directorates::section_00::agent::Answer<alloc::vec::Vec<ai6::directorates::section_00::agent::ModelInfo>>
+pub ai6::directorates::section_00::agent::StartOptions::modes: ai6::directorates::section_00::agent::Answer<alloc::vec::Vec<ai6::directorates::section_00::agent::ChoiceInfo>>
+pub ai6::directorates::section_00::agent::StartOptions::sessions: ai6::directorates::section_00::agent::Answer<ai6::directorates::section_00::agent::SessionList>
+impl ai6::directorates::section_00::agent::StartOptions
+pub fn ai6::directorates::section_00::agent::StartOptions::any_known(&self) -> bool
+pub fn ai6::directorates::section_00::agent::StartOptions::unknown(impl core::convert::Into<alloc::string::String>) -> Self
 pub const ai6::directorates::section_00::agent::READ_CLEARANCE: &str
 pub trait ai6::directorates::section_00::agent::AgentHandler: core::marker::Send + core::marker::Sync
 pub fn ai6::directorates::section_00::agent::AgentHandler::assistant_scripts(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::section_00::agent::AgentHandler::models(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<ai6::directorates::section_00::agent::ModelListing, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::program(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::read_only_refusal(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::resume(&self, ai6::directorates::section_00::agent::AgentResume, guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::run_record(&self, ai6::directorates::section_00::agent::RunRecordQuery) -> core::result::Result<core::option::Option<ai6::directorates::section_00::agent::RunRecordFile>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::session_commands(&self) -> core::result::Result<ai6::directorates::section_00::session_command::SessionCommands, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::start(&self, ai6::directorates::section_00::agent::AgentStart, guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::section_00::agent::AgentHandler::start_options(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<ai6::directorates::section_00::agent::StartOptions, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::stdio(&self) -> core::result::Result<ai6::directorates::q::terminal::HarnessStdio, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::usage(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<coqui_acp_api::usage::UsageReport, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::usage_support(&self) -> core::result::Result<coqui_acp_api::usage::UsageSupport, guatiao::library::kind::ProviderError>
@@ -9769,13 +9804,13 @@ pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::models(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<ai6::directorates::section_00::agent::ModelListing, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::program(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::read_only_refusal(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::resume(&self, ai6::directorates::section_00::agent::AgentResume, guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::run_record(&self, ai6::directorates::section_00::agent::RunRecordQuery) -> core::result::Result<core::option::Option<ai6::directorates::section_00::agent::RunRecordFile>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::session_commands(&self) -> core::result::Result<ai6::directorates::section_00::session_command::SessionCommands, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::start(&self, ai6::directorates::section_00::agent::AgentStart, guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::start_options(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<ai6::directorates::section_00::agent::StartOptions, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::stdio(&self) -> core::result::Result<ai6::directorates::q::terminal::HarnessStdio, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::usage(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<coqui_acp_api::usage::UsageReport, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::usage_support(&self) -> core::result::Result<coqui_acp_api::usage::UsageSupport, guatiao::library::kind::ProviderError>
@@ -9785,13 +9820,13 @@ pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::models(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<ai6::directorates::section_00::agent::ModelListing, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::program(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::read_only_refusal(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::resume(&self, ai6::directorates::section_00::agent::AgentResume, guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::run_record(&self, ai6::directorates::section_00::agent::RunRecordQuery) -> core::result::Result<core::option::Option<ai6::directorates::section_00::agent::RunRecordFile>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::session_commands(&self) -> core::result::Result<ai6::directorates::section_00::session_command::SessionCommands, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::start(&self, ai6::directorates::section_00::agent::AgentStart, guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::start_options(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<ai6::directorates::section_00::agent::StartOptions, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::stdio(&self) -> core::result::Result<ai6::directorates::q::terminal::HarnessStdio, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::usage(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<coqui_acp_api::usage::UsageReport, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::usage_support(&self) -> core::result::Result<coqui_acp_api::usage::UsageSupport, guatiao::library::kind::ProviderError>
@@ -10859,6 +10894,17 @@ pub fn ai6::directorates::registry::agent_records::AgentOutcome::as_str(self) ->
 pub fn ai6::directorates::registry::agent_records::AgentOutcome::from_name(&str) -> core::option::Option<Self>
 pub fn ai6::directorates::registry::agent_records::AgentOutcome::is_incident(self) -> bool
 pub fn ai6::directorates::registry::agent_records::AgentOutcome::is_run_outcome(self) -> bool
+pub enum ai6::Answer<T>
+pub ai6::Answer::Known
+pub ai6::Answer::Known::value: T
+pub ai6::Answer::NotSupported
+pub ai6::Answer::Unknown
+pub ai6::Answer::Unknown::reason: alloc::string::String
+impl<T> ai6::directorates::section_00::agent::Answer<T>
+pub fn ai6::directorates::section_00::agent::Answer<T>::is_known(&self) -> bool
+pub fn ai6::directorates::section_00::agent::Answer<T>::known(T) -> Self
+pub fn ai6::directorates::section_00::agent::Answer<T>::unknown(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::section_00::agent::Answer<T>::value(&self) -> core::option::Option<&T>
 pub enum ai6::ApprovalStatus
 pub ai6::ApprovalStatus::Decided(ai6::directorates::registry::approvals::Approval)
 pub ai6::ApprovalStatus::Pending(ai6::directorates::registry::approvals::ApprovalRequest)
@@ -12670,6 +12716,12 @@ pub ai6::CheckpointSpec::files: core::option::Option<alloc::vec::Vec<ai6::direct
 pub ai6::CheckpointSpec::max_bytes: core::option::Option<u64>
 pub ai6::CheckpointSpec::message: alloc::string::String
 pub ai6::CheckpointSpec::remote: alloc::string::String
+pub struct ai6::ChoiceInfo
+pub ai6::ChoiceInfo::description: core::option::Option<alloc::string::String>
+pub ai6::ChoiceInfo::id: alloc::string::String
+pub ai6::ChoiceInfo::name: core::option::Option<alloc::string::String>
+impl ai6::directorates::section_00::agent::ChoiceInfo
+pub fn ai6::directorates::section_00::agent::ChoiceInfo::of(impl core::convert::Into<alloc::string::String>) -> Self
 #[non_exhaustive] pub struct ai6::ClassAuthorization
 pub ai6::ClassAuthorization::agents: alloc::vec::Vec<alloc::string::String>
 pub ai6::ClassAuthorization::clearance_min: alloc::string::String
@@ -12816,6 +12868,13 @@ pub ai6::ConfigDefinitions::revision: ai6::directorates::m::config::ConfigRevisi
 pub ai6::ConfigDefinitions::writable: bool
 impl ai6::directorates::m::config::ConfigDefinitions
 pub fn ai6::directorates::m::config::ConfigDefinitions::new(ai6::directorates::m::config::ConfigRevision, alloc::vec::Vec<(alloc::string::String, serde_json::value::Value)>, bool) -> Self
+pub struct ai6::ConfigInfo
+pub ai6::ConfigInfo::category: core::option::Option<alloc::string::String>
+pub ai6::ConfigInfo::current: core::option::Option<alloc::string::String>
+pub ai6::ConfigInfo::description: core::option::Option<alloc::string::String>
+pub ai6::ConfigInfo::id: alloc::string::String
+pub ai6::ConfigInfo::name: alloc::string::String
+pub ai6::ConfigInfo::values: alloc::vec::Vec<ai6::directorates::section_00::agent::ChoiceInfo>
 #[non_exhaustive] pub struct ai6::ConfigLimits
 pub ai6::ConfigLimits::access_policy_bytes: ai6::bounds::Limit
 pub ai6::ConfigLimits::loadout_bytes: ai6::bounds::Limit
@@ -13715,15 +13774,9 @@ pub ai6::ModelCard::model: core::option::Option<alloc::string::String>
 pub ai6::ModelCard::standing: ai6::directorates::m::scorecard::Standing
 pub struct ai6::ModelInfo
 pub ai6::ModelInfo::description: core::option::Option<alloc::string::String>
+pub ai6::ModelInfo::efforts: alloc::vec::Vec<alloc::string::String>
 pub ai6::ModelInfo::id: alloc::string::String
 pub ai6::ModelInfo::name: core::option::Option<alloc::string::String>
-pub struct ai6::ModelListing
-pub ai6::ModelListing::known: bool
-pub ai6::ModelListing::models: alloc::vec::Vec<ai6::directorates::section_00::agent::ModelInfo>
-pub ai6::ModelListing::unknown_because: core::option::Option<alloc::string::String>
-impl ai6::directorates::section_00::agent::ModelListing
-pub fn ai6::directorates::section_00::agent::ModelListing::of(alloc::vec::Vec<ai6::directorates::section_00::agent::ModelInfo>) -> Self
-pub fn ai6::directorates::section_00::agent::ModelListing::unknown(impl core::convert::Into<alloc::string::String>) -> Self
 #[non_exhaustive] pub struct ai6::ModelTenure
 pub ai6::ModelTenure::from: f64
 pub ai6::ModelTenure::model: core::option::Option<alloc::string::String>
@@ -14812,6 +14865,14 @@ pub ai6::SessionCommands::compact: bool
 pub ai6::SessionCommands::unsupported_because: core::option::Option<alloc::string::String>
 impl ai6::directorates::section_00::session_command::SessionCommands
 pub fn ai6::directorates::section_00::session_command::SessionCommands::none() -> Self
+pub struct ai6::SessionInfo
+pub ai6::SessionInfo::directory: core::option::Option<alloc::string::String>
+pub ai6::SessionInfo::id: alloc::string::String
+pub ai6::SessionInfo::title: core::option::Option<alloc::string::String>
+pub ai6::SessionInfo::updated_at: core::option::Option<alloc::string::String>
+pub struct ai6::SessionList
+pub ai6::SessionList::incomplete: core::option::Option<alloc::string::String>
+pub ai6::SessionList::sessions: alloc::vec::Vec<ai6::directorates::section_00::agent::SessionInfo>
 #[non_exhaustive] pub struct ai6::Settings
 pub ai6::Settings::access: core::option::Option<serde_json::value::Value>
 pub ai6::Settings::cables: ai6::CableConfig
@@ -15317,6 +15378,15 @@ pub ai6::Standing::usage: ai6::directorates::medical::usage::UsageTotals
 pub ai6::Standing::wall_secs: f64
 impl ai6::directorates::m::scorecard::Standing
 pub fn ai6::directorates::m::scorecard::Standing::count(&self, ai6::directorates::m::scorecard::Judgment) -> u64
+pub struct ai6::StartOptions
+pub ai6::StartOptions::config: ai6::directorates::section_00::agent::Answer<alloc::vec::Vec<ai6::directorates::section_00::agent::ConfigInfo>>
+pub ai6::StartOptions::efforts: ai6::directorates::section_00::agent::Answer<alloc::vec::Vec<ai6::directorates::section_00::agent::ChoiceInfo>>
+pub ai6::StartOptions::models: ai6::directorates::section_00::agent::Answer<alloc::vec::Vec<ai6::directorates::section_00::agent::ModelInfo>>
+pub ai6::StartOptions::modes: ai6::directorates::section_00::agent::Answer<alloc::vec::Vec<ai6::directorates::section_00::agent::ChoiceInfo>>
+pub ai6::StartOptions::sessions: ai6::directorates::section_00::agent::Answer<ai6::directorates::section_00::agent::SessionList>
+impl ai6::directorates::section_00::agent::StartOptions
+pub fn ai6::directorates::section_00::agent::StartOptions::any_known(&self) -> bool
+pub fn ai6::directorates::section_00::agent::StartOptions::unknown(impl core::convert::Into<alloc::string::String>) -> Self
 #[non_exhaustive] pub struct ai6::StationConfig
 impl ai6::station::server::StationConfig
 pub fn ai6::station::server::StationConfig::with_account_homes(self, impl core::convert::Into<std::path::PathBuf>) -> Self
@@ -16093,13 +16163,13 @@ pub fn ai6::AgentHandler::assistant_scripts(&self, alloc::collections::btree::ma
 pub fn ai6::AgentHandler::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn ai6::AgentHandler::models(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<ai6::directorates::section_00::agent::ModelListing, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::program(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::read_only_refusal(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::resume(&self, ai6::directorates::section_00::agent::AgentResume, guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::run_record(&self, ai6::directorates::section_00::agent::RunRecordQuery) -> core::result::Result<core::option::Option<ai6::directorates::section_00::agent::RunRecordFile>, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::session_commands(&self) -> core::result::Result<ai6::directorates::section_00::session_command::SessionCommands, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::start(&self, ai6::directorates::section_00::agent::AgentStart, guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
+pub fn ai6::AgentHandler::start_options(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<ai6::directorates::section_00::agent::StartOptions, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::stdio(&self) -> core::result::Result<ai6::directorates::q::terminal::HarnessStdio, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::usage(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<coqui_acp_api::usage::UsageReport, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::usage_support(&self) -> core::result::Result<coqui_acp_api::usage::UsageSupport, guatiao::library::kind::ProviderError>
@@ -16109,13 +16179,13 @@ pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::models(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<ai6::directorates::section_00::agent::ModelListing, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::program(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::read_only_refusal(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::resume(&self, ai6::directorates::section_00::agent::AgentResume, guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::run_record(&self, ai6::directorates::section_00::agent::RunRecordQuery) -> core::result::Result<core::option::Option<ai6::directorates::section_00::agent::RunRecordFile>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::session_commands(&self) -> core::result::Result<ai6::directorates::section_00::session_command::SessionCommands, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::start(&self, ai6::directorates::section_00::agent::AgentStart, guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::start_options(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<ai6::directorates::section_00::agent::StartOptions, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::stdio(&self) -> core::result::Result<ai6::directorates::q::terminal::HarnessStdio, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::usage(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<coqui_acp_api::usage::UsageReport, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::usage_support(&self) -> core::result::Result<coqui_acp_api::usage::UsageSupport, guatiao::library::kind::ProviderError>
@@ -16125,13 +16195,13 @@ pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::models(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<ai6::directorates::section_00::agent::ModelListing, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::program(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::read_only_refusal(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::resume(&self, ai6::directorates::section_00::agent::AgentResume, guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::run_record(&self, ai6::directorates::section_00::agent::RunRecordQuery) -> core::result::Result<core::option::Option<ai6::directorates::section_00::agent::RunRecordFile>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::session_commands(&self) -> core::result::Result<ai6::directorates::section_00::session_command::SessionCommands, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::start(&self, ai6::directorates::section_00::agent::AgentStart, guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::start_options(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<ai6::directorates::section_00::agent::StartOptions, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::stdio(&self) -> core::result::Result<ai6::directorates::q::terminal::HarnessStdio, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::usage(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<coqui_acp_api::usage::UsageReport, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::usage_support(&self) -> core::result::Result<coqui_acp_api::usage::UsageSupport, guatiao::library::kind::ProviderError>

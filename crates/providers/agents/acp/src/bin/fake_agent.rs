@@ -423,7 +423,7 @@ fn handle(
                         "name": "Style",
                         "type": "select",
                         "currentValue": "terse",
-                        "options": [{"value": "terse", "name": "Terse"}, {"value": "plain"}],
+                        "options": [{"value": "terse", "name": "Terse"}, {"value": "plain", "name": "Plain"}],
                     },
                 ],
             });
