@@ -198,6 +198,61 @@ async fn her_charges_tool_says_what_each_last_did_and_offers_its_page() {
 }
 
 #[tokio::test]
+async fn her_sleepers_tool_lists_what_recurs_with_its_link_and_a_viewer_reads_only_their_operation()
+{
+    use ai6::directorates::m::roster::{Operation, Roster};
+
+    let mut operation = Operation::new("G");
+    operation.sleepers.insert(
+        "nightly-deps".to_owned(),
+        ai6::Sleeper {
+            schedule: "0 3 * * *".to_owned(),
+            title: "Update dependencies".to_owned(),
+            prompt: String::new(),
+            agent: None,
+            role: Some("maintenance".to_owned()),
+            priority: 0,
+            stations: Vec::new(),
+            standing: false,
+            resume: false,
+            on: None,
+        },
+    );
+    let roster = Roster::builder().operation(operation).build().unwrap();
+    let source = Arc::new(ai6::MemoryProvider::new(roster));
+    let served = served_with(AssistantConfig::default(), Some(source)).await;
+    let (_app, job) = accepted(&served, &served.operator, "What recurs?").await;
+    let listed = data(
+        &call_tool(
+            &served,
+            &job.mcp_token,
+            "sleepers",
+            json!({"operation_id": "G"}),
+        )
+        .await,
+        "sleepers",
+    );
+    let sleeper = &listed["sleepers"][0];
+    assert_eq!(sleeper["name"], "nightly-deps");
+    assert_eq!(sleeper["authorization"], "waiting");
+    assert!(sleeper["next_window"].as_i64().unwrap() > 0, "{listed}");
+    assert_eq!(
+        sleeper["link"],
+        "app:/sleepers?operation_id=G&sleeper=nightly-deps"
+    );
+    assert_eq!(sleeper["route"]["page"], "sleepers");
+    // Operation L is not the operator's.
+    let refused = call_tool(
+        &served,
+        &job.mcp_token,
+        "sleepers",
+        json!({"operation_id": "L"}),
+    )
+    .await;
+    assert_eq!(refused["isError"], true, "{refused}");
+}
+
+#[tokio::test]
 async fn her_refusals_tool_answers_with_the_refusal_its_revision_and_the_editor_for_the_station() {
     let served = served(AssistantConfig::default()).await;
     served

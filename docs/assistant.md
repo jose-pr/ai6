@@ -224,6 +224,7 @@ says so. When the person signs out, her tools stop working.
 | `compartments` | The compartments you may read: what each grants, what it covers and who is read in, leaving out what you may not see |
 | `attention` | What needs your attention, the answer the Overview page gives: each item current, historical (a refusal a later revision replaced) or unverified, with its link, the scope checked and when, and what could not be checked or is not visible to you |
 | `reports` | The Reports waiting for an assessment in every scope you read, each with its Reports page link and which scopes were read, are not yours or could not be read; assessing happens on the page |
+| `sleepers` | An Operation's Sleepers: what starts each, whether it is stopped or authorized, its next window, its last window with its Mission and how it ended, with the Sleepers page link; authorizing and running one happen on the page, as you |
 | `charges` | The charges you may see: who keeps each, where it runs, whether a Station holds its lease, when it last woke, what its last turn recorded and how it ended, with the Charges page link |
 | `config_refusals` | Why a Station refused a configuration: the Station, the revision, its reason, whether it still holds, and the record editor on that Station's own records, where a change is reviewed and saved |
 | `board` | Stations (health, running and capacity, resources, Theaters, the Headquarters Station) and every visible Run |
