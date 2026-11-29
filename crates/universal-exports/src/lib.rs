@@ -58,6 +58,9 @@ mod second_factor;
 #[cfg(feature = "cli")]
 mod secrets;
 mod sign_in;
+mod sleepers;
+#[cfg(test)]
+mod sleepers_tests;
 mod source_reads;
 mod timeline;
 mod tls;
@@ -2205,6 +2208,22 @@ impl Gateway {
             .route(
                 "/v1/user/operations/{operation_id}/missions/{mission_id}/settle",
                 post(orders::settle),
+            )
+            .route(
+                "/v1/user/operations/{operation_id}/sleepers",
+                get(sleepers::list_sleepers),
+            )
+            .route(
+                "/v1/user/operations/{operation_id}/sleepers/{name}/authorize",
+                post(sleepers::authorize_sleeper),
+            )
+            .route(
+                "/v1/user/operations/{operation_id}/sleepers/{name}/revoke",
+                post(sleepers::revoke_sleeper),
+            )
+            .route(
+                "/v1/user/operations/{operation_id}/sleepers/{name}/fire",
+                post(sleepers::fire_sleeper),
             )
             .route(
                 "/v1/user/operations/{operation_id}/sleepers/{name}/disable",

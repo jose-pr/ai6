@@ -446,7 +446,7 @@ configuration changes.
 ## Sleepers
 
 `sleepers` holds standing orders that queue a brief on a cron schedule, once an operator
-authorizes them with `ai6 sleeper authorize`. See [Sleepers](missions.md#sleepers).
+authorizes them with `ai6 sleeper authorize` or from Outer Office's Sleepers page. See [Sleepers](missions.md#sleepers).
 
 ```toml
 [operation.G.sleepers.nightly-deps]

@@ -1326,7 +1326,11 @@ role = "maintenance"      # optional: agent, role, priority, stations
 ai6 sleeper list
 ai6 sleeper authorize G nightly-deps
 ai6 sleeper revoke G nightly-deps
+ai6 sleeper fire G nightly-deps [--supersede]
 ```
+
+Outer Office's Sleepers page, `ai6ctl sleeper list|authorize|revoke|fire|disable|enable OPERATION NAME`
+and Moneypenny's `sleepers` tool do the same through the gateway: no shell on a Station is needed.
 
 - **Authorization.** `authorize` approves the sleeper exactly as written. Editing its
   schedule, title, prompt or assignment withdraws the approval until it is authorized
@@ -1335,6 +1339,23 @@ ai6 sleeper revoke G nightly-deps
   keeping its definition and authorization; windows that pass are on the timeline as skipped
   ("disabled by an operator"), and authorizing it again keeps it stopped. `ai6ctl sleeper enable G
   nightly-deps` lets it mint again. Both need `mission.control` and are audited.
+- **See what recurs.** `GET /v1/user/operations/{operation_id}/sleepers` (`mission.read`) lists each
+  Sleeper with what starts it (its schedule in UTC, or its `on` event), whether an operator has
+  stopped it, whether its current definition is authorized, its next scheduled window, the last window
+  that fired with its Mission and how that ended, and why the latest window has not fired when it has
+  not. Outer Office shows it as the Sleepers page, with a Mission's Sleeper origin linking there.
+- **Run it now.** `ai6 sleeper fire`, `ai6ctl sleeper fire` and the page's **Run now** (`POST
+  .../sleepers/{name}/fire`, `mission.control`, audited as `sleeper.fire`) run the Sleeper outside its
+  schedule, as its current definition only and only while it is authorized: an edited or revoked one is
+  refused, saying why. A stopped Sleeper may still be run by hand. A one-shot Sleeper makes a Mission for a
+  manual window (`manual-YYYYMMDDTHHMMSSZ`, to the second), so the next scheduled window still
+  fires. A standing Sleeper starts its next Run now; with a Run in flight it is refused, naming the
+  Mission, unless `supersede` is set: the Station holding that Run then ends it as `superseded`
+  (audited as `sleeper.superseded`, and not counted against its Agent) and the Headquarters Station
+  fires the manual window. Superseding needs a Run a Station holds, and one request waits at a time.
+- **Authorize and revoke from the gateway.** `POST .../sleepers/{name}/authorize` approves the Sleeper as
+  the roster defines it now, and `.../revoke` withdraws the approval (`mission.control`, audited as
+  `sleeper.authorize` and `sleeper.revoke`).
 - **One brief per window.** The Station holding the Headquarters lease checks the clock
   every 20 seconds and queues the brief for the latest scheduled minute. The brief's key
   comes from the Operation, the sleeper and that minute, so a Station that takes over the

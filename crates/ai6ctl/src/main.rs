@@ -136,25 +136,49 @@ enum QueueCommand {
 
 #[derive(Debug, Subcommand)]
 enum SleeperCommand {
+    /// List an Operation's Sleepers: what starts each, when it fires next, its last window and
+    /// whether its current definition is authorized (needs mission.read).
+    List {
+        /// AI6 Operation ID.
+        operation: String,
+    },
+    /// Authorize a Sleeper as the roster defines it now; editing it later withdraws this.
+    Authorize(SleeperName),
+    /// Withdraw a Sleeper's authorization.
+    Revoke(SleeperName),
+    /// Run an authorized Sleeper now, outside its schedule; its next scheduled window still
+    /// fires.
+    Fire {
+        #[command(flatten)]
+        sleeper: SleeperName,
+        /// End the standing Mission's Run in flight first; without it that Run is left alone and
+        /// the request is refused.
+        #[arg(long)]
+        supersede: bool,
+    },
     /// Stop minting briefs.
-    Disable,
+    Disable(SleeperName),
     /// Mint briefs again.
-    Enable,
+    Enable(SleeperName),
+}
+
+#[derive(Debug, clap::Args)]
+struct SleeperName {
+    /// AI6 Operation ID.
+    operation: String,
+    /// The Sleeper's name.
+    name: String,
 }
 
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Check that the Universal Exports API is responding.
     Health,
-    /// Stop a Sleeper minting briefs, or let it mint again; its definition and authorization stay
-    /// (needs mission.control).
+    /// List an Operation's Sleepers, and authorize, revoke, run now, stop or resume one (the
+    /// verbs need mission.control).
     Sleeper {
         #[command(subcommand)]
         command: SleeperCommand,
-        /// AI6 Operation ID.
-        operation: String,
-        /// The Sleeper's name.
-        name: String,
     },
     /// List visible Stations and their health and Headquarters status.
     Stations,
@@ -2403,31 +2427,9 @@ async fn run() -> Result<(), String> {
                 plain(settled["state"].as_str().unwrap_or_default())
             );
         }
-        Command::Sleeper {
-            command,
-            operation,
-            name,
-        } => {
+        Command::Sleeper { command } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
-            let verb = match command {
-                SleeperCommand::Disable => "disable",
-                SleeperCommand::Enable => "enable",
-            };
-            let request = operation_request(
-                &client,
-                &server,
-                &token,
-                Method::POST,
-                &[&operation, "sleepers", &name, verb],
-            )?;
-            let state: serde_json::Value =
-                send(request, "mission.control", "Sleeper state").await?;
-            println!("SLEEPER	STATE");
-            println!(
-                "{}	{}",
-                plain(&name),
-                plain(state["state"].as_str().unwrap_or_default())
-            );
+            sleeper_command(&client, &server, &token, command).await?;
         }
         Command::Mission {
             control:
@@ -3977,6 +3979,13 @@ async fn send<T: DeserializeOwned>(
                 .ok()
                 .and_then(|value| value["error"].as_str().map(str::to_owned))
                 .unwrap_or(body)
+        } else if status == StatusCode::CONFLICT {
+            // A refusal that says why (`{"error": TEXT}`); any other 409 keeps the generic text.
+            let body = response.text().await.unwrap_or_default();
+            serde_json::from_str::<serde_json::Value>(&body)
+                .ok()
+                .and_then(|value| value["error"].as_str().map(str::to_owned))
+                .unwrap_or_default()
         } else {
             String::new()
         };
@@ -5249,6 +5258,86 @@ fn plain_text(value: &str) -> String {
             }
         })
         .collect()
+}
+
+/// Runs `ai6ctl sleeper`: reads an Operation's Sleepers or sends one verb for one of them.
+async fn sleeper_command(
+    client: &Client,
+    server: &Url,
+    token: &str,
+    command: SleeperCommand,
+) -> Result<(), String> {
+    let (SleeperName { operation, name }, verb, body) = match command {
+        SleeperCommand::List { operation } => {
+            let request = operation_request(
+                client,
+                server,
+                token,
+                Method::GET,
+                &[&operation, "sleepers"],
+            )?;
+            let list: serde_json::Value = send(request, "mission.read", "Sleeper list").await?;
+            print_sleepers(&list);
+            return Ok(());
+        }
+        SleeperCommand::Authorize(name) => (name, "authorize", serde_json::json!({})),
+        SleeperCommand::Revoke(name) => (name, "revoke", serde_json::json!({})),
+        SleeperCommand::Disable(name) => (name, "disable", serde_json::json!({})),
+        SleeperCommand::Enable(name) => (name, "enable", serde_json::json!({})),
+        SleeperCommand::Fire { sleeper, supersede } => (
+            sleeper,
+            "fire",
+            serde_json::json!({ "supersede": supersede }),
+        ),
+    };
+    let request = operation_request(
+        client,
+        server,
+        token,
+        Method::POST,
+        &[&operation, "sleepers", &name, verb],
+    )?
+    .json(&body);
+    let state: serde_json::Value = send(request, "mission.control", "Sleeper state").await?;
+    println!("SLEEPER\tSTATE\tWINDOW");
+    println!(
+        "{}\t{}\t{}",
+        plain(&name),
+        plain(state["state"].as_str().unwrap_or_default()),
+        plain(state["window"].as_str().unwrap_or_default())
+    );
+    Ok(())
+}
+
+/// Prints the Sleepers of `list` (the gateway's answer), one a line.
+fn print_sleepers(list: &serde_json::Value) {
+    println!("SLEEPER\tTRIGGER\tENABLED\tAUTHORIZATION\tNEXT\tLAST\tLAST_MISSION\tLAST_STATE");
+    for sleeper in list["sleepers"].as_array().into_iter().flatten() {
+        let text = |value: &serde_json::Value| plain(value.as_str().unwrap_or("-"));
+        let trigger = if sleeper["trigger"] == "event" {
+            text(&sleeper["on"])
+        } else {
+            text(&sleeper["schedule"])
+        };
+        let next = sleeper["next_window"]
+            .as_i64()
+            .map_or_else(|| "-".to_owned(), ai6::window_label);
+        println!(
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            text(&sleeper["name"]),
+            trigger,
+            if sleeper["enabled"] == false {
+                "no"
+            } else {
+                "yes"
+            },
+            text(&sleeper["authorization"]),
+            next,
+            text(&sleeper["last"]["window"]),
+            text(&sleeper["last"]["handle"]),
+            text(&sleeper["last"]["state"]),
+        );
+    }
 }
 
 #[cfg(test)]

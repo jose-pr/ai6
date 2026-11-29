@@ -26,7 +26,7 @@ pub struct SleeperState {
     pub state: &'static str,
 }
 
-fn valid_name(name: &str) -> Result<(), ApiError> {
+pub(crate) fn valid_name(name: &str) -> Result<(), ApiError> {
     if name.trim().is_empty()
         || name
             .chars()
@@ -37,7 +37,7 @@ fn valid_name(name: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-async fn audit(
+pub(crate) async fn audit(
     registry: std::sync::Arc<dyn RegistryBackend>,
     record: AuditRecord,
 ) -> Result<(), ApiError> {

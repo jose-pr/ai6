@@ -280,8 +280,12 @@ control's status route every `--poll-interval` (0.5 s) until the Station reports
   `ai6ctl station queue drop|reload <STATION> <ENTRY> [control options]` ask the Station to end an
   entry (a Mission waiting to start fails with a reason, one waiting to resume is abandoned) or to
   clear its retry wait, and print the control's outcome as `mission cancel` does.
-- `ai6ctl sleeper disable|enable <OPERATION> <NAME>` stops or resumes a Sleeper minting briefs;
-  prints `SLEEPER STATE`. Needs `mission.control`.
+- `ai6ctl sleeper list <OPERATION>` prints `SLEEPER TRIGGER ENABLED AUTHORIZATION NEXT LAST LAST_MISSION LAST_STATE`
+  (`mission.read`). `ai6ctl sleeper authorize|revoke|disable|enable <OPERATION> <NAME>` and `ai6ctl sleeper fire
+  <OPERATION> <NAME> [--supersede]` print `SLEEPER STATE WINDOW` (`mission.control`): authorize approves the roster's
+  current definition, revoke withdraws it, disable and enable stop and resume it, fire runs it now outside
+  its schedule. A refusal prints the gateway's words (409 for an unauthorized or edited Sleeper, or a standing one
+  whose Run is in flight without `--supersede`).
 - `ai6ctl mission resume <MISSION_ID> [--message <TEXT>]` resumes a parked, blocked or
   stalled Mission now, sending `--message` to the Agent.
 - `ai6ctl charge acknowledge <SCOPE>` posts to `/v1/user/charges/{scope}/acknowledge` and prints `CHARGE	ACKNOWLEDGED` and the scope; exit 1 on a refusal.
