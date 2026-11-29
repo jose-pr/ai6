@@ -159,3 +159,76 @@ async fn a_person_sees_what_they_hold_on_ms_own_reports() {
         serde_json::json!(["station.read", "station.configure"])
     );
 }
+
+async fn signed_in_as(served: &Served, person: &str) -> String {
+    crate::issue_access_token_record(
+        std::sync::Arc::new(served.registry.clone()),
+        person.to_owned(),
+        std::time::Duration::from_secs(600),
+        ai6::TimeLimit::UNBOUNDED,
+    )
+    .await
+    .ok()
+    .unwrap()
+    .token
+}
+
+#[tokio::test]
+async fn a_person_with_directory_attributes_shows_given_initial_surname() {
+    let served = served_with(crate::controls::tests::ROLES).await;
+    let token = signed_in_as(&served, "ortiz-007").await;
+    let shown = profile(&served, &token).await;
+    assert_eq!(shown["display_name"], "Ana M. Ortiz Vega");
+    assert_eq!(shown["initials"], "AO");
+}
+
+#[tokio::test]
+async fn a_person_without_attributes_keeps_the_display_name() {
+    let served = served_with(crate::controls::tests::ROLES).await;
+    let shown = profile(&served, &served.operator).await;
+    assert_eq!(shown["display_name"], "Ada Lovelace");
+    assert!(
+        shown.get("initials").is_none(),
+        "no attributes, no initials: {shown}"
+    );
+}
+
+#[test]
+fn the_composed_name_leaves_out_missing_parts() {
+    let person = |attributes: &[(&str, serde_json::Value)]| ai6::Person {
+        id: "p".to_owned(),
+        name: "p".to_owned(),
+        display_name: Some("Vega, Ana".to_owned()),
+        attributes: attributes
+            .iter()
+            .map(|(key, value)| {
+                (
+                    (*key).to_owned(),
+                    guatiao_serde::from_serde(value.clone()).unwrap(),
+                )
+            })
+            .collect(),
+        ..ai6::Person::default()
+    };
+    let text = |value: &str| serde_json::json!(value);
+    // No middle initial; the first element of an array is the value.
+    let found = person(&[
+        ("givenName", serde_json::json!(["ana", "x"])),
+        ("sn", text("vega")),
+    ]);
+    assert_eq!(
+        crate::principals::shown_name(&found).as_deref(),
+        Some("ana vega")
+    );
+    assert_eq!(
+        crate::principals::shown_initials(&found).as_deref(),
+        Some("AV")
+    );
+    // A missing surname: the display name stands, and so does no initials.
+    let partial = person(&[("givenName", text("Ana")), ("sn", text("  "))]);
+    assert_eq!(
+        crate::principals::shown_name(&partial).as_deref(),
+        Some("Vega, Ana")
+    );
+    assert_eq!(crate::principals::shown_initials(&partial), None);
+}

@@ -1180,12 +1180,32 @@ pub(crate) mod tests {
 
     impl Directory for People {
         fn lookup(&self, lookup: Lookup) -> Result<Option<Person>, ProviderError> {
-            Ok(["operator-007", "viewer-007"]
+            Ok(["operator-007", "viewer-007", "ortiz-007"]
                 .contains(&lookup.value.as_str())
                 .then(|| Person {
                     id: lookup.value.clone(),
-                    display_name: (lookup.value == "operator-007")
-                        .then(|| "Ada Lovelace".to_owned()),
+                    display_name: match lookup.value.as_str() {
+                        "operator-007" => Some("Ada Lovelace".to_owned()),
+                        "ortiz-007" => Some("Ortiz Vega, Ana M".to_owned()),
+                        _ => None,
+                    },
+                    attributes: if lookup.value == "ortiz-007" {
+                        [
+                            ("givenName", "Ana"),
+                            ("initials", "M"),
+                            ("sn", "Ortiz Vega"),
+                        ]
+                        .into_iter()
+                        .map(|(key, value)| {
+                            (
+                                key.to_owned(),
+                                guatiao_serde::from_serde(serde_json::json!(value)).unwrap(),
+                            )
+                        })
+                        .collect()
+                    } else {
+                        BTreeMap::new()
+                    },
                     name: lookup.value,
                     ..Person::default()
                 }))

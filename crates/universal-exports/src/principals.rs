@@ -16,6 +16,7 @@ use ai6::{Authorizer as _, CONFIG_ACCESS, Person, PrincipalRecord};
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
+use guatiao_serde::Serializable;
 use serde::{Deserialize, Serialize};
 
 use crate::tree::operation_request;
@@ -31,14 +32,49 @@ pub(crate) struct Sightings(Mutex<HashMap<String, (u64, Instant)>>);
 
 fn fingerprint(person: &Person) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (
-        &person.id,
-        &person.name,
-        &person.display_name,
-        &person.groups,
-    )
-        .hash(&mut hasher);
+    (&person.id, &person.name, shown_name(person), &person.groups).hash(&mut hasher);
     hasher.finish()
+}
+
+/// A directory attribute as text: the string, or the first element of an array of strings,
+/// trimmed; `None` when absent or empty.
+fn attribute(person: &Person, key: &str) -> Option<String> {
+    let json = serde_json::to_value(Serializable::from(person.attributes.get(key)?)).ok()?;
+    let text = match &json {
+        serde_json::Value::String(text) => text.as_str(),
+        serde_json::Value::Array(items) => items.first()?.as_str()?,
+        _ => return None,
+    };
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// The name to show for `person`: `Given M. Surname` from the directory's `givenName`,
+/// `initials` and `sn` when the first and last are present (a `displayName` of
+/// `Surname, Given M` is what a directory often holds), else the directory's display name.
+pub(crate) fn shown_name(person: &Person) -> Option<String> {
+    if let (Some(given), Some(surname)) = (attribute(person, "givenName"), attribute(person, "sn"))
+    {
+        let middle = attribute(person, "initials")
+            .and_then(|initials| initials.chars().next())
+            .map(|letter| format!(" {}.", letter.to_uppercase().collect::<String>()))
+            .unwrap_or_default();
+        return Some(format!("{given}{middle} {surname}"));
+    }
+    person
+        .display_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+}
+
+/// The two letters a person's avatar shows: the first of `givenName` and of `sn`, upper
+/// case; `None` unless the directory gave both, so the caller derives them from the name.
+pub(crate) fn shown_initials(person: &Person) -> Option<String> {
+    let given = attribute(person, "givenName")?.chars().next()?;
+    let surname = attribute(person, "sn")?.chars().next()?;
+    Some(given.to_uppercase().chain(surname.to_uppercase()).collect())
 }
 
 /// Notes that `person` was seen, writing the Registry in the background when what the
@@ -72,12 +108,8 @@ pub(crate) fn note(gateway: &Gateway, person: &Person) {
     };
     let mut record = PrincipalRecord::new(person.id.clone(), person.name.clone(), at)
         .in_groups(person.groups.clone());
-    if let Some(display) = person
-        .display_name
-        .as_deref()
-        .filter(|d| !d.trim().is_empty())
-    {
-        record = record.displayed_as(display);
+    if let Some(display) = shown_name(person) {
+        record = record.displayed_as(&display);
     }
     tokio::task::spawn_blocking(move || {
         let _ = registry.note_principal(&record);

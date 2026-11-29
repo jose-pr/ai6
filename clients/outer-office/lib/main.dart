@@ -5365,6 +5365,7 @@ class UserSessionSummary {
     required this.groups,
     required this.expiresAt,
     required this.operations,
+    this.initials,
     this.stations = const [],
     this.roster = const [],
     this.config = const {},
@@ -5376,6 +5377,10 @@ class UserSessionSummary {
   final String personId;
   final String name;
   final String? displayName;
+
+  /// The avatar's letters when the directory gave a given name and surname (the gateway
+  /// sends them then); otherwise the app derives them from the name.
+  final String? initials;
   final List<String> groups;
   final double expiresAt;
   final List<UserOperationAccess> operations;
@@ -5403,6 +5408,7 @@ class UserSessionSummary {
         personId: json['person_id'] as String,
         name: json['name'] as String,
         displayName: json['display_name'] as String?,
+        initials: json['initials'] as String?,
         groups: (json['groups'] as List<dynamic>).cast<String>(),
         expiresAt: (json['expires_at'] as num).toDouble(),
         operations: (json['operations'] as List<dynamic>)

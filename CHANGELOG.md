@@ -332,6 +332,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+
+- A person is shown as `Given M. Surname`, not the directory's raw display string. When the directory supplies `givenName` and `sn` (and `initials`), the gateway composes the name for the profile, the principals the Registry keeps, the picker and Moneypenny, and sends `initials` (first letter of each) for the avatar; without them it shows the display name as before, and Outer Office derives the letters from it. A directory that gives `Surname, Given M` no longer shows the wrong initials.
+
 - The Outer Office web build serves at any mount path: `index.html` no longer carries a `<base href>` fixed by `flutter build web --base-href`, and `oo_base.js` sets the base to the directory the page was loaded from, so one build works at `/` and under a prefix without a rebuild. A mount path must end in a slash (a proxy redirects one without).
 
 - A `done` a person disputed (or failed in verification) no longer counts towards a promotion: M counts each such Run as failed, for the Missions count, the failure rate and the brief it files, until a `confirmed` verdict restores it. Moneypenny's routes and Outer Office accept the `held` Mission state, a Green Ink route takes `tab=expired`, and the Overview's Missions tile links to held Missions too.

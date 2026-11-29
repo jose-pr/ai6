@@ -3926,6 +3926,10 @@ struct UserProfile {
     person_id: String,
     name: String,
     display_name: Option<String>,
+    /// The two letters of the avatar, from the directory's given name and surname; absent
+    /// when the directory gave neither, and the client derives them from the name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    initials: Option<String>,
     groups: Vec<String>,
     expires_at: f64,
     operations: Vec<UserOperationAccess>,
@@ -5161,9 +5165,10 @@ async fn user_profile(
         .await
         .map_err(|_| ApiError::internal())??;
     Ok(Json(UserProfile {
+        display_name: principals::shown_name(&person),
+        initials: principals::shown_initials(&person),
         person_id: person.id,
         name: person.name,
-        display_name: person.display_name,
         groups: person.groups,
         expires_at: record.expires_at(),
         operations,

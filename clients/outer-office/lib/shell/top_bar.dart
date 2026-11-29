@@ -496,7 +496,10 @@ class UserChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = OoTokens.of(context);
     final name = _name(run);
-    final initials = ooInitials(name);
+    final given = run?.initials?.trim();
+    final initials = given != null && given.isNotEmpty
+        ? given
+        : ooInitials(name);
     final group = run?.groups.firstOrNull;
     final avatar = Container(
       width: 36,

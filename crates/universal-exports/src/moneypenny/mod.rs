@@ -385,7 +385,8 @@ fn author_of(person: &ai6::Person, chars: Limit) -> (String, String) {
             .take(chars.or_max())
             .collect()
     };
-    let name = printable(person.display_name.as_deref().unwrap_or(&person.name));
+    let shown = crate::principals::shown_name(person);
+    let name = printable(shown.as_deref().unwrap_or(&person.name));
     let email = person
         .email
         .as_deref()

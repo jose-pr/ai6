@@ -199,6 +199,37 @@ void main() {
     expect(ooInitials('Ana M.'), 'AM');
   });
 
+  testWidgets('initials come from the profile when the gateway sends them', (
+    tester,
+  ) async {
+    await atSize(tester, const Size(1400, 900));
+    final board = signedIn(FakeChannel());
+    addTearDown(board.dispose);
+    // The name alone would give "AC"; the directory's own surname starts with D.
+    board.userSession = UserSessionSummary.fromJson({
+      'person_id': 'ana',
+      'name': 'ana',
+      'display_name': 'Ana de la Cruz',
+      'initials': 'AD',
+      'groups': ['operators'],
+      'expires_at': 1900000000.0,
+      'operations': <dynamic>[],
+    });
+    await tester.pumpWidget(
+      OuterOfficeApp(board: board, desktopWindows: false),
+    );
+    await tester.pumpAndSettle();
+    final chip = find.byType(UserChip);
+    expect(
+      find.descendant(of: chip, matching: find.text('AD')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: chip, matching: find.text('Ana de la Cruz')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('on a phone Moneypenny opens full screen and a quick question '
       'asks her', (tester) async {
     await atSize(tester, const Size(390, 844));
