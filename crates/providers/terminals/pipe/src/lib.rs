@@ -59,7 +59,7 @@ pub enum StderrMode {
 }
 
 /// `pipe` provider configuration; every field has a default.
-#[derive(ToValue, FromValue, Schema, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(ToValue, FromValue, Schema, Debug, Clone, PartialEq, Eq)]
 #[map(crate = ::ai6::guatiao)]
 pub struct PipeConfig {
     /// What becomes of standard error: `tail` (the default), `merge` or `drop`.
@@ -89,6 +89,14 @@ pub struct PipeConfig {
     /// meanwhile when a tree is killed. Default 32. Windows ignores it.
     #[map(default = 32)]
     pub tree_scans: u64,
+    /// On Unix, the user the program runs as, which must not be uid 0; resolved when the provider
+    /// is built, and an unknown name refuses it. Unset runs it as the Station's own user, which a
+    /// Station running as root refuses unless `allow_root` is set. Windows has no uid and refuses it.
+    pub run_as: Option<String>,
+    /// Lets a Station that runs as root start programs as root, with no `run_as`: the operator's
+    /// weakening, which the startup log names. Default false.
+    #[map(default = false)]
+    pub allow_root: bool,
 }
 
 impl Default for PipeConfig {
@@ -101,12 +109,14 @@ impl Default for PipeConfig {
             stderr_tail_bytes: 8192,
             swept_fds: 65536,
             tree_scans: 32,
+            run_as: None,
+            allow_root: false,
         }
     }
 }
 
 /// Starts programs on plain pipes, with no terminal.
-#[derive(Debug, Clone, Copy, Default, Provider)]
+#[derive(Debug, Clone, Default, Provider)]
 #[provider(
     Terminal,
     id = "pipe",
@@ -121,6 +131,12 @@ pub struct Pipe {
 impl Pipe {
     /// A provider with `config`.
     pub fn new(config: PipeConfig) -> Self {
+        if config.allow_root {
+            eprintln!(
+                "ai6: terminal provider pipe: allow_root = true: a Station that runs as root starts \
+                 harnesses as root"
+            );
+        }
         Self { config }
     }
 }
@@ -135,6 +151,9 @@ impl TryFrom<PipeConfig> for Pipe {
                 "read_chunk_bytes is 0: a read of no bytes never sees any output",
             ));
         }
+        // A user that does not exist, or is uid 0, refuses the provider rather than a later start.
+        os::run_as(config.run_as.as_deref(), true)
+            .map_err(|reason| refuse(Status::GUATIAO_ERR_BAD_VALUE, reason))?;
         Ok(Self::new(config))
     }
 }
@@ -142,7 +161,9 @@ impl TryFrom<PipeConfig> for Pipe {
 impl Terminal for Pipe {
     fn spawn(&self, spec: &Value) -> Result<Object<dyn TerminalRun>, ProviderError> {
         let spec = Spec::from_value(spec).map_err(|e| refuse(Status::GUATIAO_ERR_BAD_VALUE, e))?;
-        Ok(PipeRun::start(&spec, self.config)?.into_object())
+        let run_as = os::run_as(self.config.run_as.as_deref(), self.config.allow_root)
+            .map_err(|reason| refuse(Status::GUATIAO_ERR_BAD_VALUE, reason))?;
+        Ok(PipeRun::start(&spec, &self.config, run_as)?.into_object())
     }
 
     fn tty(&self) -> bool {
@@ -255,6 +276,9 @@ pub(crate) struct Launch<'a> {
     /// How many times the process table is read again when a tree is killed (Unix).
     #[cfg_attr(windows, allow(dead_code))]
     pub(crate) tree_scans: usize,
+    /// The user and group ids the program runs as, resolved by `os::run_as` (Unix).
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(crate) run_as: Option<(u32, u32)>,
 }
 
 /// Where the child's standard error goes.
@@ -268,7 +292,11 @@ pub(crate) enum ErrorOutput {
 }
 
 impl PipeRun {
-    fn start(spec: &Spec, config: PipeConfig) -> Result<Self, ProviderError> {
+    fn start(
+        spec: &Spec,
+        config: &PipeConfig,
+        run_as: Option<(u32, u32)>,
+    ) -> Result<Self, ProviderError> {
         let read_chunk = usize::try_from(config.read_chunk_bytes).unwrap_or(usize::MAX);
         let stderr = config.stderr;
         let (program, args) = spec
@@ -290,6 +318,10 @@ impl PipeRun {
         // time, so the start happens on a thread of its own that lasts as long as the run.
         let (started, start) = channel();
         let (starter, keep) = channel::<()>();
+        let (swept_fds, tree_scans) = (
+            config.swept_fds,
+            usize::try_from(config.tree_scans).unwrap_or(usize::MAX),
+        );
         let owned = (
             program.clone(),
             args.to_vec(),
@@ -308,8 +340,9 @@ impl PipeRun {
                     stdin,
                     stdout: writer,
                     stderr: error_output,
-                    swept_fds: config.swept_fds,
-                    tree_scans: usize::try_from(config.tree_scans).unwrap_or(usize::MAX),
+                    swept_fds,
+                    tree_scans,
+                    run_as,
                 };
                 let _ = started.send(os::spawn(launch));
                 let _ = keep.recv();

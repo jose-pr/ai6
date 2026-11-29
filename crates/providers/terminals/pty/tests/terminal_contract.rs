@@ -8,6 +8,18 @@ use ai6::directorates::q::terminal::{
 use ai6::guatiao::{FromValue, ToValue, library::Object};
 use ai6_terminal_pty::{Pty, PtyConfig};
 
+/// A provider that may start programs whoever runs the tests: as root a default one refuses.
+fn allowed() -> Pty {
+    Pty::new(allowed_config())
+}
+
+fn allowed_config() -> PtyConfig {
+    PtyConfig {
+        allow_root: true,
+        ..PtyConfig::default()
+    }
+}
+
 fn spec(argv: Vec<String>) -> Spec {
     Spec {
         argv,
@@ -19,9 +31,7 @@ fn spec(argv: Vec<String>) -> Spec {
 }
 
 fn start(argv: Vec<String>) -> Object<dyn TerminalRun> {
-    Pty::default()
-        .spawn(&spec(argv).to_value().unwrap())
-        .unwrap()
+    allowed().spawn(&spec(argv).to_value().unwrap()).unwrap()
 }
 
 fn read_until(run: &Object<dyn TerminalRun>, marker: &[u8]) -> Vec<u8> {
@@ -126,7 +136,7 @@ fn a_child_waiting_for_its_input_answers_without_help() {
         "pty_child".to_owned(),
         "--nocapture".to_owned(),
     ];
-    let run = Pty::default()
+    let run = allowed()
         .spawn(
             &Spec {
                 argv: argv.to_vec(),
@@ -262,7 +272,7 @@ fn a_child_that_exits_early_ends_its_output() {
         "pty_exit_child".to_owned(),
         "--nocapture".to_owned(),
     ];
-    let run = Pty::default()
+    let run = allowed()
         .spawn(
             &Spec {
                 env: Some(env),
@@ -426,7 +436,7 @@ fn kill_ends_a_grandchild_that_left_the_process_group() {
         "pty_detacher".to_owned(),
         "--nocapture".to_owned(),
     ];
-    let run = Pty::default()
+    let run = allowed()
         .spawn(
             &Spec {
                 env: Some(env),
@@ -470,7 +480,7 @@ fn the_configured_chunk_and_waits_are_observed() {
         read_chunk_bytes: 1,
         drain_quiet_ms: 50,
         kill_wait_ms: 500,
-        ..PtyConfig::default()
+        ..allowed_config()
     })
     .unwrap();
     let run = pty
@@ -493,7 +503,7 @@ fn the_configured_chunk_and_waits_are_observed() {
     assert!(
         Pty::try_from(PtyConfig {
             read_chunk_bytes: 0,
-            ..PtyConfig::default()
+            ..allowed_config()
         })
         .is_err()
     );
@@ -544,7 +554,7 @@ fn a_program_that_asks_for_a_signal_when_its_parent_ends_outlives_the_calling_th
     .to_value()
     .unwrap();
     let run = std::thread::spawn(move || {
-        let run = Pty::default().spawn(&value).unwrap();
+        let run = allowed().spawn(&value).unwrap();
         // The program sets its request within moments; the thread then ends.
         std::thread::sleep(Duration::from_millis(600));
         run
@@ -588,4 +598,27 @@ fn terminals_started_at_the_same_moment_all_start_and_read() {
     for thread in threads {
         thread.join().unwrap();
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_station_running_as_root_refuses_to_start_a_harness_without_allow_root() {
+    let root = std::process::Command::new("id")
+        .arg("-u")
+        .output()
+        .is_ok_and(|output| output.stdout.trim_ascii() == b"0");
+    if !root {
+        eprintln!("skipped (1 skipped): this test runs as root only");
+        return;
+    }
+    let value = spec(vec!["true".to_owned()]).to_value().unwrap();
+    let Err(refused) = Pty::default().spawn(&value) else {
+        panic!("a root Station is refused");
+    };
+    let said = refused.message().to_owned();
+    assert!(
+        said.contains("runs as root") && said.contains("allow_root"),
+        "{said}"
+    );
+    assert!(allowed().spawn(&value).is_ok());
 }

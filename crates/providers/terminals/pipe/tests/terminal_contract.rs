@@ -9,6 +9,18 @@ use ai6_terminal_pipe::{Pipe, PipeConfig, StderrMode};
 
 const INPUT: usize = 70_000;
 
+/// A provider that may start programs whoever runs the tests: as root a default one refuses.
+fn allowed() -> Pipe {
+    Pipe::new(allowed_config())
+}
+
+fn allowed_config() -> PipeConfig {
+    PipeConfig {
+        allow_root: true,
+        ..PipeConfig::default()
+    }
+}
+
 fn spec(argv: Vec<String>) -> Spec {
     Spec {
         argv,
@@ -20,9 +32,7 @@ fn spec(argv: Vec<String>) -> Spec {
 }
 
 fn start(argv: Vec<String>) -> Object<dyn TerminalRun> {
-    Pipe::default()
-        .spawn(&spec(argv).to_value().unwrap())
-        .unwrap()
+    allowed().spawn(&spec(argv).to_value().unwrap()).unwrap()
 }
 
 /// This test binary, running only the test `name`, with `vars` added to its environment.
@@ -147,7 +157,7 @@ fn pipe_child() {
 #[test]
 fn a_long_line_arrives_whole_and_the_output_is_exact() {
     let run = start_child(
-        Pipe::default(),
+        allowed(),
         "pipe_child",
         &[("AI6_PIPE_CHILD", "1".to_owned())],
     );
@@ -191,7 +201,7 @@ fn pipe_noisy_child() {
 #[test]
 fn stderr_keeps_out_of_the_stream_and_only_its_tail_follows() {
     let noisy = [("AI6_PIPE_NOISY", "1".to_owned())];
-    let output = read_to_end(&start_child(Pipe::default(), "pipe_noisy_child", &noisy));
+    let output = read_to_end(&start_child(allowed(), "pipe_noisy_child", &noisy));
     let text = String::from_utf8_lossy(&output);
     assert!(
         text.contains("AI6_OUT_FIRST\nAI6_OUT_SECOND\n"),
@@ -217,7 +227,7 @@ fn stderr_keeps_out_of_the_stream_and_only_its_tail_follows() {
 
     let merged = Pipe::new(PipeConfig {
         stderr: StderrMode::Merge,
-        ..PipeConfig::default()
+        ..allowed_config()
     });
     let output = read_to_end(&start_child(merged, "pipe_noisy_child", &noisy));
     let text = String::from_utf8_lossy(&output);
@@ -233,7 +243,7 @@ fn stderr_keeps_out_of_the_stream_and_only_its_tail_follows() {
 fn dropped_stderr_is_not_in_the_output() {
     let pipe = Pipe::new(PipeConfig {
         stderr: StderrMode::Drop,
-        ..PipeConfig::default()
+        ..allowed_config()
     });
     let run = start_child(pipe, "pipe_child", &[("AI6_PIPE_CHILD", "1".to_owned())]);
     run.write(b"short\n").unwrap();
@@ -277,7 +287,7 @@ fn pipe_exit_child() {
 #[test]
 fn a_child_that_exits_early_ends_its_output() {
     let run = start_child(
-        Pipe::default(),
+        allowed(),
         "pipe_exit_child",
         &[("AI6_PIPE_EXIT", "1".to_owned())],
     );
@@ -402,7 +412,7 @@ fn kill_ends_a_grandchild_started(mode: &str) {
     let dir = tempfile_dir(&format!("kill-{mode}"));
     let beat = dir.join("beat");
     let run = start_child(
-        Pipe::default(),
+        allowed(),
         "pipe_parent",
         &[
             ("AI6_PIPE_PARENT", mode.to_owned()),
@@ -435,7 +445,7 @@ fn kill_ends_a_grandchild_started(mode: &str) {
 #[test]
 fn a_child_that_exits_leaving_a_process_behind_ends_its_output() {
     let run = start_child(
-        Pipe::default(),
+        allowed(),
         "pipe_parent",
         &[
             ("AI6_PIPE_PARENT", "exit".to_owned()),
@@ -536,11 +546,7 @@ fn the_child_inherits_nothing_but_its_pipes() {
     let path = dir.join("marker");
     std::fs::write(&path, LEAK_MARKER).unwrap();
     let (file, raw) = inheritable(&path);
-    let run = start_child(
-        Pipe::default(),
-        "pipe_leak_child",
-        &[("AI6_PIPE_LEAK", raw)],
-    );
+    let run = start_child(allowed(), "pipe_leak_child", &[("AI6_PIPE_LEAK", raw)]);
     let output = read_to_end(&run);
     drop(file);
     let text = String::from_utf8_lossy(&output);
@@ -600,7 +606,7 @@ fn a_batch_file_gets_its_arguments_exactly() {
     env.insert("AI6_PIPE_ARGS".to_owned(), "1".to_owned());
     let mut argv = vec![script.to_string_lossy().into_owned()];
     argv.extend(args.iter().map(|arg| (*arg).to_owned()));
-    let run = Pipe::default()
+    let run = allowed()
         .spawn(
             &Spec {
                 env: Some(env),
@@ -622,18 +628,18 @@ fn a_batch_file_gets_its_arguments_exactly() {
 /// A Station reads this to give the provider to harnesses that speak JSON.
 #[test]
 fn the_provider_says_it_gives_no_terminal() {
-    assert!(!Pipe::default().tty());
+    assert!(!allowed().tty());
 }
 
 #[test]
 fn an_empty_argv_or_a_missing_program_is_refused() {
     assert!(
-        Pipe::default()
+        allowed()
             .spawn(&spec(Vec::new()).to_value().unwrap())
             .is_err()
     );
     assert!(
-        Pipe::default()
+        allowed()
             .spawn(
                 &spec(vec!["ai6-no-such-program".to_owned()])
                     .to_value()
@@ -663,7 +669,7 @@ fn the_configured_tail_and_chunk_are_observed() {
     let small = Pipe::new(PipeConfig {
         stderr_tail_bytes: 128,
         read_chunk_bytes: 7,
-        ..PipeConfig::default()
+        ..allowed_config()
     });
     let output = read_to_end(&start_child(small, "pipe_noisy_child", &noisy));
     let text = String::from_utf8_lossy(&output);
@@ -674,7 +680,7 @@ fn the_configured_tail_and_chunk_are_observed() {
     assert!(
         Pipe::try_from(PipeConfig {
             read_chunk_bytes: 0,
-            ..PipeConfig::default()
+            ..allowed_config()
         })
         .is_err()
     );
@@ -704,7 +710,7 @@ fn pipe_parent_death_child() {
 fn a_program_that_asks_for_parent_death_outlives_the_thread_that_started_it() {
     let run = std::thread::spawn(|| {
         let run = start_child(
-            Pipe::default(),
+            allowed(),
             "pipe_parent_death_child",
             &[("PIPE_PARENT_DEATH_CHILD", "1".to_owned())],
         );
@@ -719,4 +725,79 @@ fn a_program_that_asks_for_parent_death_outlives_the_thread_that_started_it() {
     run.write(b"still there\n").unwrap();
     read_until(&run, b"heard still there");
     assert!(exit_now(&run).running);
+}
+
+/// Whether this test process runs as root. A test that needs it prints that it was skipped.
+#[cfg(unix)]
+fn running_as_root() -> bool {
+    std::process::Command::new("id")
+        .arg("-u")
+        .output()
+        .is_ok_and(|output| output.stdout.trim_ascii() == b"0")
+}
+
+#[cfg(unix)]
+#[test]
+fn a_station_running_as_root_refuses_to_start_a_harness_without_run_as_or_allow_root() {
+    if !running_as_root() {
+        eprintln!("skipped (1 skipped): this test runs as root only");
+        return;
+    }
+    let value = spec(vec!["true".to_owned()]).to_value().unwrap();
+    let Err(refused) = Pipe::default().spawn(&value) else {
+        panic!("a root Station is refused");
+    };
+    let said = refused.message().to_owned();
+    assert!(
+        said.contains("runs as root") && said.contains("run_as") && said.contains("allow_root"),
+        "{said}"
+    );
+    assert!(allowed().spawn(&value).is_ok(), "allow_root lets it start");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_harness_started_with_run_as_reports_that_users_uid() {
+    if !running_as_root() {
+        eprintln!("skipped (1 skipped): this test runs as root only");
+        return;
+    }
+    let uid_of = |name: &str| {
+        let output = std::process::Command::new("id")
+            .args(["-u", name])
+            .output()
+            .ok()?;
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    };
+    let Some(expected) = uid_of("nobody") else {
+        eprintln!("skipped (1 skipped): this host has no user nobody");
+        return;
+    };
+    let pipe = Pipe::try_from(PipeConfig {
+        run_as: Some("nobody".to_owned()),
+        ..PipeConfig::default()
+    })
+    .expect("a user that exists");
+    let run = pipe
+        .spawn(
+            &spec(vec!["id".to_owned(), "-u".to_owned()])
+                .to_value()
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&read_to_end(&run)).trim(),
+        expected,
+        "the program ran as the named user, not as root"
+    );
+    for refused in ["no-such-user-ai6", "root"] {
+        let config = PipeConfig {
+            run_as: Some(refused.to_owned()),
+            ..PipeConfig::default()
+        };
+        assert!(Pipe::try_from(config).is_err(), "{refused}");
+    }
 }

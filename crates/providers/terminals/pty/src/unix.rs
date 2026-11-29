@@ -56,3 +56,17 @@ pub(crate) fn set_terminal_mode(master: &dyn MasterPty) -> io::Result<()> {
 pub(crate) fn translate_input(data: &[u8]) -> Cow<'_, [u8]> {
     Cow::Borrowed(data)
 }
+
+/// Refuses to start a program while this process runs as root, unless `allow_root` says it may.
+#[allow(unsafe_code)]
+pub(crate) fn refuse_root(allow_root: bool) -> Result<(), String> {
+    // SAFETY: geteuid takes no argument and touches no memory.
+    if unsafe { libc::geteuid() } == 0 && !allow_root {
+        return Err(
+            "this Station runs as root; start harnesses on the pipe terminal with run_as, or set \
+             allow_root = true"
+                .to_owned(),
+        );
+    }
+    Ok(())
+}

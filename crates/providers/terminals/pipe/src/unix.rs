@@ -58,10 +58,11 @@ pub(crate) fn spawn(launch: Launch<'_>) -> io::Result<(Process, ProcessTree)> {
         ErrorOutput::Pipe(writer) => Stdio::from(writer),
     };
     cmd.stdin(launch.stdin).stdout(launch.stdout).stderr(stderr);
-    let swept_fds = launch.swept_fds;
-    // SAFETY: the hook runs in the child between fork and exec, and calls only setsid, fcntl,
-    // getrlimit and close_range, which are async-signal-safe and allocate nothing.
-    unsafe { cmd.pre_exec(move || start_alone(swept_fds)) };
+    let (swept_fds, run_as) = (launch.swept_fds, launch.run_as);
+    // SAFETY: the hook runs in the child between fork and exec, and calls only setsid, setgroups,
+    // setgid, setuid, fcntl, getrlimit and close_range, which are async-signal-safe and allocate
+    // nothing.
+    unsafe { cmd.pre_exec(move || start_alone(swept_fds, run_as)) };
     let mut child = cmd.spawn()?;
     // The command holds the child's ends of the pipes.
     drop(cmd);
@@ -75,10 +76,70 @@ pub(crate) fn spawn(launch: Launch<'_>) -> io::Result<(Process, ProcessTree)> {
     }
 }
 
-fn start_alone(swept_fds: u64) -> io::Result<()> {
+/// The user and group a program runs as: `name`'s, resolved now, or none when it runs as the
+/// Station does. Refused: an unknown name, one that is uid 0, and no `name` while the Station
+/// runs as root without `allow_root`.
+pub(crate) fn run_as(name: Option<&str>, allow_root: bool) -> Result<Option<(u32, u32)>, String> {
+    let Some(name) = name else {
+        // SAFETY: geteuid takes no argument and touches no memory.
+        return if unsafe { libc::geteuid() } == 0 && !allow_root {
+            Err(
+                "this Station runs as root; set run_as to a non-root user or allow_root = true"
+                    .to_owned(),
+            )
+        } else {
+            Ok(None)
+        };
+    };
+    let c_name =
+        std::ffi::CString::new(name).map_err(|_| format!("run_as {name:?} is no user name"))?;
+    let mut buffer = vec![0u8; 4096];
+    loop {
+        // SAFETY: an all-zero passwd is a valid value for getpwnam_r to fill.
+        let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut found: *mut libc::passwd = std::ptr::null_mut();
+        // SAFETY: every pointer is to memory this frame owns for the call's length, and the
+        // buffer length is the one given.
+        let status = unsafe {
+            libc::getpwnam_r(
+                c_name.as_ptr(),
+                &mut entry,
+                buffer.as_mut_ptr().cast(),
+                buffer.len(),
+                &mut found,
+            )
+        };
+        if status == libc::ERANGE && buffer.len() < (1 << 20) {
+            buffer.resize(buffer.len() * 2, 0);
+            continue;
+        }
+        if status != 0 || found.is_null() {
+            return Err(format!("run_as {name:?} is not a user of this host"));
+        }
+        if entry.pw_uid == 0 {
+            return Err(format!("run_as {name:?} is uid 0, which is root"));
+        }
+        return Ok(Some((entry.pw_uid, entry.pw_gid)));
+    }
+}
+
+fn start_alone(swept_fds: u64, run_as: Option<(u32, u32)>) -> io::Result<()> {
     // SAFETY: setsid takes no argument and touches no memory.
     if unsafe { libc::setsid() } == -1 {
         return Err(io::Error::last_os_error());
+    }
+    if let Some((uid, gid)) = run_as {
+        // Groups first, then the group id, then the user id: after the user id none may change.
+        // Only root may change its groups; a Station already running as that user keeps them.
+        // SAFETY: each call takes plain integers or a pointer to the one id on this frame.
+        unsafe {
+            if libc::geteuid() == 0 && libc::setgroups(1, &gid) == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            if libc::setgid(gid) == -1 || libc::setuid(uid) == -1 {
+                return Err(io::Error::last_os_error());
+            }
+        }
     }
     // Marked close-on-exec rather than closed: the standard library reports a failed exec over
     // a close-on-exec pipe of its own, which must stay open until the exec.

@@ -43,9 +43,12 @@ fn terminal() -> Object<dyn AgentTerminal> {
             .to_owned();
         Plugins::scan(&[deps])
     });
+    // A Station that runs as root starts no harness without `allow_root`, and this test may run as root.
+    let table: toml::Table = toml::from_str("allow_root = true").unwrap();
+    let config = ai6::provider_settings::table_value(&table).unwrap();
     TerminalBridge::agent_terminal(
         plugins
-            .terminal("pipe", None)
+            .terminal("pipe", Some(&config))
             .expect("the pipe terminal loads"),
     )
 }

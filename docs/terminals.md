@@ -47,6 +47,18 @@ cargo build -p ai6 --features cli -p ai6-terminal-pty -p ai6-terminal-pipe
 Pass the build output directory with `--plugin-path` when starting `ai6 serve`. AI6
 discovers Guatiao providers and reports unavailable ones in its diagnostics.
 
+## Running harnesses as a non-root user
+
+A harness that runs as root owns the host if it is compromised, so a Station running as root
+refuses to start one. On Unix, give the `pipe` terminal a `run_as` user in `[providers.pipe]`: the
+program runs as that user (never uid 0), with only its own group, and its working directory and
+the files the Station writes for the Run must be readable by it. The `pty` terminal cannot drop
+privileges (its pseudo-terminal library has no hook between fork and exec), so a Station running
+as root either starts JSON harnesses on `pipe` with `run_as` or sets `allow_root = true` on the
+provider, which is the operator's weakening and is named in the startup log. A Station that
+already runs as a non-root user needs neither; Windows has no uid and neither applies. A remote
+Theater's login user is that Theater's concern.
+
 ## The `pipe` provider
 
 `pipe` starts the program with a pipe for its standard input and one for its standard output,

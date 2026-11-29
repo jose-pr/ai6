@@ -22,6 +22,7 @@ it was a key. A Station sets them in `[providers.pty]`.
 | `drain_quiet_ms` | 200 | How long the output stays quiet, once the program has exited, before it ends |
 | `kill_wait_ms` | 2000 | How long `kill` waits for the program and its tree to have exited |
 | `tree_scans` | 32 (8 on Windows) | Times the process table is read again when a tree is killed (Unix) or adopted (Windows) |
+| `allow_root` | false | A Station running as root refuses to start a program unless this is set (the pseudo-terminal library cannot drop privileges: use `pipe` with `run_as`); the startup log names it |
 
 `tty()` answers `true`. A Station prefers `pty` for a harness whose handler does not declare
 JSON over standard input and output (`HarnessStdio::Json`), when several terminal providers

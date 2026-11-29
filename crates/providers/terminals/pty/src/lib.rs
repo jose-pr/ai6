@@ -57,7 +57,7 @@ const CURSOR_QUERY: &[u8] = b"\x1b[6n";
 const CURSOR_REPORT: &[u8] = b"\x1b[1;1R";
 
 /// `pty` provider configuration; every field has a default.
-#[derive(ToValue, FromValue, Schema, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(ToValue, FromValue, Schema, Debug, Clone, PartialEq, Eq)]
 #[map(crate = ::ai6::guatiao)]
 pub struct PtyConfig {
     /// Bytes of one read of the program's output. At least 1. Default 65536.
@@ -76,6 +76,12 @@ pub struct PtyConfig {
     /// tree is adopted (Windows) or killed (Unix). Default 8 on Windows and 32 elsewhere.
     #[map(default = DEFAULT_TREE_SCANS)]
     pub tree_scans: u64,
+    /// Lets a Station that runs as root start programs as root: the operator's weakening, which the
+    /// startup log names. A terminal cannot drop privileges for a program (the pseudo-terminal
+    /// library offers no hook between fork and exec), so a Station that runs as root either allows
+    /// it here or starts harnesses on the `pipe` terminal with `run_as`. Default false.
+    #[map(default = false)]
+    pub allow_root: bool,
 }
 
 /// The default of [`PtyConfig::tree_scans`].
@@ -88,12 +94,13 @@ impl Default for PtyConfig {
             drain_quiet_ms: 200,
             kill_wait_ms: 2_000,
             tree_scans: DEFAULT_TREE_SCANS,
+            allow_root: false,
         }
     }
 }
 
 /// Starts programs on a pseudo-terminal.
-#[derive(Debug, Clone, Copy, Default, ai6::guatiao::Provider)]
+#[derive(Debug, Clone, Default, ai6::guatiao::Provider)]
 #[provider(
     Terminal,
     id = "pty",
@@ -108,6 +115,12 @@ pub struct Pty {
 impl Pty {
     /// A provider with `config`.
     pub fn new(config: PtyConfig) -> Self {
+        if config.allow_root {
+            eprintln!(
+                "ai6: terminal provider pty: allow_root = true: a Station that runs as root starts \
+                 harnesses as root"
+            );
+        }
         Self { config }
     }
 }
@@ -129,7 +142,9 @@ impl TryFrom<PtyConfig> for Pty {
 impl Terminal for Pty {
     fn spawn(&self, spec: &Value) -> Result<Object<dyn TerminalRun>, ProviderError> {
         let spec = Spec::from_value(spec).map_err(|e| refuse(Status::GUATIAO_ERR_BAD_VALUE, e))?;
-        Ok(PtyRun::start(&spec, self.config)?.into_object())
+        os::refuse_root(self.config.allow_root)
+            .map_err(|reason| refuse(Status::GUATIAO_ERR_BAD_VALUE, reason))?;
+        Ok(PtyRun::start(&spec, &self.config)?.into_object())
     }
 }
 
@@ -158,7 +173,7 @@ struct PtyRun {
 }
 
 impl PtyRun {
-    fn start(spec: &Spec, config: PtyConfig) -> Result<Self, ProviderError> {
+    fn start(spec: &Spec, config: &PtyConfig) -> Result<Self, ProviderError> {
         let read_chunk = usize::try_from(config.read_chunk_bytes).unwrap_or(usize::MAX);
         let (program, args) = spec
             .argv

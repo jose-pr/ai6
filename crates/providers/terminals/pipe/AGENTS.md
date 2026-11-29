@@ -31,6 +31,8 @@ comment; the rest of the crate denies it.
   | `stderr_tail_bytes` | 8192 | Bytes of the end of standard error `tail` keeps |
   | `swept_fds` | 65536 | Unix: the highest descriptor marked close-on-exec where `close_range` is not there; Windows ignores it |
   | `tree_scans` | 32 | Unix: times the process table is read again when a tree is killed; Windows ignores it |
+  | `run_as` | unset | Unix: the user the program runs as (groups, group, then user are set before exec); an unknown name or uid 0 refuses the provider. Windows refuses it |
+  | `allow_root` | false | A Station running as root with no `run_as` refuses to start a program (`this Station runs as root; set run_as to a non-root user or allow_root = true`); this lets it, and the startup log names it |
 - `StderrMode` — `Tail` (`"tail"`, the default): standard error goes through a pipe of its
   own, and only its last `stderr_tail_bytes` (8192), from the first whole line in them, are
   added to the output once the program's own output has ended, as lines of their own (preceded

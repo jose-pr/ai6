@@ -214,3 +214,8 @@ mod tests {
         }
     }
 }
+
+/// Windows has no uid to refuse.
+pub(crate) fn refuse_root(_allow_root: bool) -> Result<(), String> {
+    Ok(())
+}

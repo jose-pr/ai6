@@ -100,6 +100,14 @@ impl Process {
 /// rather than looked for in the current directory. A `.bat` or `.cmd` file runs under the
 /// system's `cmd.exe` with its arguments quoted as the standard library quotes them, which
 /// refuses an argument holding a CR or LF.
+/// Windows has no uid: `run_as` is refused, and a Station there is never refused as root.
+pub(crate) fn run_as(name: Option<&str>, _allow_root: bool) -> Result<Option<(u32, u32)>, String> {
+    match name {
+        Some(_) => Err("run_as needs a Unix user; Windows has no uid".to_owned()),
+        None => Ok(None),
+    }
+}
+
 pub(crate) fn spawn(launch: Launch<'_>) -> io::Result<(Process, ProcessTree)> {
     let program = resolve(launch.program, launch.env);
     if !program.is_file() {
