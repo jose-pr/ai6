@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Outer Office has a frame for an entity's hub page: a header (breadcrumb, name, an ID chip that copies it, status chips, actions), tabs addressed by `tab=` in the route, and a list beside the hub on a wide page. A pick of a tab, or of another Station or Operation, on a page that is a hub is a new history entry, so Back returns to the tab or entity before; a filter of any other page still replaces the entry. The tab words of each hub are listed in `test/fixtures/assistant_routes.json` (`hub_tabs`), which the app's and the gateway's route tests both read.
+
 - A message sent to a charge's Agent before the charge has taken a turn is stored as a queued Cable and delivered at its first wake: it was refused when the Agent was not posted to the Operation its Cables go in. A charge's listing shows `pending_messages` (with `pending_messages_more` past the Cable page) and the Charges page says how many wait.
 
 - A prompt attached to a charge is answered. Each is numbered by its order on the socket, the Station answers `accepted` (`ai6ctl charge attach` prints `delivered prompt N`) or an error with the number, a detach waits for the answers up to `[attach] detach_wait` (default 30 seconds, `none` until answered), and `ai6ctl` exits non-zero for a prompt refused or never answered. The prompt is kept on the charge's record until its turn ends, so a Station that stops first leaves it for the charge's next wake.

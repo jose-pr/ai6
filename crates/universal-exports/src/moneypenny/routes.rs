@@ -962,6 +962,28 @@ mod tests {
     }
 
     #[test]
+    fn the_tabs_of_each_hub_are_the_fixtures_the_app_reads_too() {
+        let fixture = fixture();
+        let hubs = fixture["hub_tabs"].as_object().unwrap();
+        assert!(!hubs.is_empty());
+        for (page, tabs) in hubs {
+            let page = Page::named(page).unwrap();
+            let Some((_, Kind::OneOf(words))) =
+                page.fields().iter().find(|(name, _)| *name == "tab")
+            else {
+                panic!("{} has no tab field", page.name());
+            };
+            let expected: Vec<&str> = tabs
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|tab| tab.as_str().unwrap())
+                .collect();
+            assert_eq!(*words, expected, "{}", page.name());
+        }
+    }
+
+    #[test]
     fn routes_of_the_fixture_that_are_invalid_are_refused_with_their_reason() {
         let fixture = fixture();
         let invalid = fixture["invalid"].as_array().unwrap();

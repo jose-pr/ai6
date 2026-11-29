@@ -37,6 +37,14 @@ class OoRouteLimits {
   static OoRouteLimits current = const OoRouteLimits();
 }
 
+/// The pages that are an entity's hub when their route names it, and the field that names it.
+/// On these a change of entity or of `tab` is a new history entry, so Back returns to the
+/// entity or tab before.
+const hubEntityFields = <OoPage, String>{
+  OoPage.stations: 'station_id',
+  OoPage.operations: 'operation_id',
+};
+
 const _missionSorts = ['updated', 'created', 'state', 'operation', 'mission'];
 const _runSorts = [..._missionSorts, 'run'];
 const _orders = ['asc', 'desc'];

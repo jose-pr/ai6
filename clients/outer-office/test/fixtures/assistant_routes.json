@@ -153,6 +153,9 @@
     {"uri": "app:/missions?text=%E2%80%8B", "reason": "text is 1 to 128 bytes without control or invisible characters"},
     {"uri": "app:/missions?mission_id=m-1", "reason": "mission_id needs operation_id"}
   ],
+  "hub_tabs": {
+    "stations": ["overview", "theaters", "settings", "placement"]
+  },
   "missions": {
     "board": [
       {

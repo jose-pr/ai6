@@ -91,11 +91,20 @@ class OoRouterDelegate extends RouterDelegate<OoRoute>
   /// Opens [route], from a [context] under the app's [Router].
   void go(BuildContext context, OoRoute route) {
     if (route == _route) return;
-    final report = route.page == _route.page ? Router.neglect : Router.navigate;
+    final report = route.page == _route.page && !_hubStep(route)
+        ? Router.neglect
+        : Router.navigate;
     report(context, () {
       _notice = null;
       _set(route);
     });
+  }
+
+  /// Whether [route] picks another entity or tab of the hub the current route is on.
+  bool _hubStep(OoRoute route) {
+    final entity = hubEntityFields[route.page];
+    return entity != null &&
+        (route[entity] != _route[entity] || route['tab'] != _route['tab']);
   }
 
   /// Opens [route] from one of Moneypenny's links or cards: always a new history entry, so
