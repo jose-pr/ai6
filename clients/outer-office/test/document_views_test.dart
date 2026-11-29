@@ -108,7 +108,7 @@ void main() {
     await tester.pumpAndSettle();
     _expectDocument(
       tester,
-      heading: 'Head of Station report',
+      heading: 'Chief of Station report',
       cell: 'build-box',
     );
   });

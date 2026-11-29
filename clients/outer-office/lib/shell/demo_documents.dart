@@ -154,7 +154,7 @@ agent: "007"
 station: station-control-01
 ---
 
-# Head of Station report
+# Chief of Station report
 
 $_mention
 

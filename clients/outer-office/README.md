@@ -46,7 +46,7 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
   Theater, handler, model, environment variable names only, never values) as the frontmatter
   panel, then the exact instructions as Markdown.
 - Documents: briefs, green ink requests, held briefs, a Mission's reviews and a Station's report
-  (its Head of Station's charge) are read from the gateway's document routes (`docs/documents.md`)
+  (its Chief of Station's charge) are read from the gateway's document routes (`docs/documents.md`)
   and drawn by `OoDocumentView` (`lib/shell/`) on `OoMarkdown`: the frontmatter panel, then the
   body with its headings, tables and links. Each has **Copy as Markdown**, which copies the
   document exactly as served; issue keys and Mission references open as the gateway resolved them

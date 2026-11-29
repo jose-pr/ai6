@@ -372,7 +372,7 @@ class MissionBoard extends ChangeNotifier
               at: _demoNow().round() - 600,
               agent: '007',
               summary:
-                  '# Head of Station report\n\nTheaters are ready. Tracked as OPS-12 and '
+                  '# Chief of Station report\n\nTheaters are ready. Tracked as OPS-12 and '
                   'acme/demo#12, continuing mission-007.',
             ),
             resources: HostResources(
@@ -4521,7 +4521,7 @@ class StationSummary {
   /// The roster revision the Station runs and what it refused; `null` when not reported.
   final StationConfigStatus? config;
 
-  /// The latest report its Head of Station filed; `null` until one is filed.
+  /// The latest report its Chief of Station filed; `null` until one is filed.
   final StationLogReport? headOfStation;
 
   factory StationSummary.fromJson(Map<String, dynamic> json) => StationSummary(
@@ -4594,7 +4594,7 @@ class StationDegradation {
       );
 }
 
-/// One thing a Head of Station round found on its Station.
+/// One thing a Chief of Station round found on its Station.
 class StationLogFinding {
   const StationLogFinding({
     required this.kind,
@@ -4617,7 +4617,7 @@ class StationLogFinding {
       );
 }
 
-/// A report a Station's Head of Station filed in its logbook.
+/// A report a Station's Chief of Station filed in its logbook.
 class StationLogReport {
   const StationLogReport({
     required this.at,
@@ -4645,7 +4645,7 @@ class StationLogReport {
         agent: json['agent'] as String?,
       );
 
-  /// `Head of Station 007 · 14:05`, in local time.
+  /// `Chief of Station 007 · 14:05`, in local time.
   String get heading {
     final filed = DateTime.fromMillisecondsSinceEpoch(
       at * 1000,
@@ -4654,9 +4654,9 @@ class StationLogReport {
     String two(int value) => value.toString().padLeft(2, '0');
     return [
       if (agent case final agent? when agent.isNotEmpty)
-        'Head of Station $agent'
+        'Chief of Station $agent'
       else
-        'Head of Station',
+        'Chief of Station',
       '${two(filed.hour)}:${two(filed.minute)}',
     ].join(' · ');
   }

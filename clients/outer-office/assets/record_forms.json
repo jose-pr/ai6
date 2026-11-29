@@ -6099,6 +6099,28 @@
           "description": "For M's charge: seconds a Source poll may run, or a Source stay unpolled past its interval, before the charge is told the poll is frozen; `none` never flags one.",
           "default": 600.0
         },
+        "sleeper_unsettled_after": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "none"
+              ],
+              "x-enum-labels": {
+                "none": "No limit"
+              }
+            }
+          ],
+          "format": "seconds",
+          "title": "Sleeper unsettled after",
+          "description": "For M's charge: seconds a Sleeper's approved order may stand with a window that has not fired (its last run still in flight, or the scheduler down), counted from when the Station first saw it so, before the charge is told the standing order stopped firing; `none` never flags one.",
+          "default": 3600.0
+        },
         "stuck_run_lost_after": {
           "anyOf": [
             {

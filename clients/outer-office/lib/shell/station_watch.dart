@@ -105,7 +105,7 @@ List<(MissionGroup, RunSummary?)> runsHere(
 }
 
 /// One Station: whether it is online, when it last checked in, its roles, its load, its
-/// resources as last sampled and its Theaters, with its Head of Station's report and a button
+/// resources as last sampled and its Theaters, with its Chief of Station's report and a button
 /// to start a Mission in each Operation it serves. [detailed] adds the Runs running there,
 /// each a link to its Mission.
 class StationCard extends StatelessWidget {
