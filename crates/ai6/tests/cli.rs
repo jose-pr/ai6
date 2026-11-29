@@ -1577,6 +1577,7 @@ fn a_login_is_added_from_a_host_shared_with_a_station_and_forgotten_and_never_pr
         .trim()
         .to_owned();
     let pin = |state: &str, extra: &[&str]| {
+        std::fs::create_dir_all(dir.path().join(state)).unwrap();
         let trust_path = dir.path().join(state).join("sealing.trust");
         let mut args = vec![
             "pin",
