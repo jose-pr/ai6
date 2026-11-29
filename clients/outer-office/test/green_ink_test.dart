@@ -4,9 +4,14 @@ import 'dart:ui' show Size;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:material_ui/material_ui.dart' show Dialog, Tab, TextField;
+import 'package:material_ui/material_ui.dart'
+    show Dialog, Key, MaterialApp, Scaffold, Tab, TextField;
+import 'package:outer_office/forms/form_host.dart'
+    show flutterMaterialLocalizations;
 import 'package:outer_office/green_ink/green_ink_page.dart';
 import 'package:outer_office/main.dart';
+import 'package:outer_office/routes/oo_route.dart';
+import 'package:outer_office/shell/oo_shell.dart' show OoPage;
 
 import 'shell_navigation.dart';
 
@@ -45,6 +50,7 @@ Map<String, Object?> classAuthorization({Map<String, Object?>? revoked}) => {
 /// authorisation; every request is kept in [requests].
 class FakeGreenInk {
   final requests = <http.Request>[];
+  Map<String, Object?>? customRequest;
   bool decided = false;
   bool revoked = false;
   bool rearmed = false;
@@ -55,13 +61,22 @@ class FakeGreenInk {
   /// Operations whose routes answer 503.
   final failing = <String>{};
 
+  Map<String, Object?> _current() => customRequest ?? pendingRequest();
+
   http.Response answer(http.Request request) {
     final path = request.url.path;
     if (failing.contains(request.url.pathSegments[3])) {
       return http.Response('{"error":"down"}', 503);
     }
     if (path.endsWith('/green-ink')) {
-      return http.Response(jsonEncode(decided ? [] : [pendingRequest()]), 200);
+      return http.Response(jsonEncode(decided ? [] : [_current()]), 200);
+    }
+    if (path.endsWith('/green-ink/questions')) {
+      final current = _current();
+      final list = (!decided && current['question'] == true)
+          ? [current]
+          : const <Object>[];
+      return http.Response(jsonEncode(list), 200);
     }
     if (path.endsWith('/green-ink/sources')) {
       return http.Response(jsonEncode(const <Object>[]), 200);
@@ -72,7 +87,7 @@ class FakeGreenInk {
           rejection && !rearmed
               ? [
                   {
-                    'request': pendingRequest(),
+                    'request': _current(),
                     'decision': 'rejected',
                     'signer': 'operator-007',
                     'at': 1_798_086_400.0,
@@ -91,7 +106,7 @@ class FakeGreenInk {
               ? []
               : [
                   {
-                    'request': pendingRequest(),
+                    'request': _current(),
                     'decision': 'expired',
                     'signer': 'expiry',
                     'at': 1_798_086_400.0,
@@ -103,9 +118,45 @@ class FakeGreenInk {
     }
     if (path.endsWith('/rearm')) {
       rearmed = true;
-      return http.Response(jsonEncode(pendingRequest()), 200);
+      return http.Response(jsonEncode(_current()), 200);
     }
-    if (path.endsWith('/approve') || path.endsWith('/reject')) {
+    if (path.endsWith('/rework')) {
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      final updated = Map<String, Object?>.from(_current())
+        ..['awaiting'] = 'agent'
+        ..['thread'] = [
+          ...(_current()['thread'] as List<dynamic>? ?? const []),
+          {
+            'at': 1_798_000_100.0,
+            'by': 'operator-007',
+            'kind': 'rework',
+            'text': body['note'],
+            'revision': _current()['revision'] ?? 1,
+          },
+        ];
+      customRequest = updated;
+      return http.Response(jsonEncode(updated), 200);
+    }
+    if (path.endsWith('/say')) {
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      final updated = Map<String, Object?>.from(_current())
+        ..['awaiting'] = 'agent'
+        ..['thread'] = [
+          ...(_current()['thread'] as List<dynamic>? ?? const []),
+          {
+            'at': 1_798_000_200.0,
+            'by': 'operator-007',
+            'kind': 'say',
+            'text': body['text'],
+            'revision': _current()['revision'] ?? 1,
+          },
+        ];
+      customRequest = updated;
+      return http.Response(jsonEncode(updated), 200);
+    }
+    if (path.endsWith('/approve') ||
+        path.endsWith('/reject') ||
+        path.endsWith('/answer')) {
       decided = true;
       return http.Response(jsonEncode({}), 200);
     }
@@ -227,6 +278,7 @@ void main() {
     expect(find.textContaining('expires in '), findsOneWidget);
     expect(find.text('The release branch passed review.'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('Approve…'));
     await tester.tap(find.text('Approve…'));
     await tester.pumpAndSettle();
     expectNoBackdrop(find.byType(Dialog));
@@ -332,6 +384,7 @@ void main() {
     expect(find.text('All Operations'), findsOneWidget);
     expect(find.text('Operation G'), findsOneWidget);
     expect(find.textContaining('Operation L: '), findsOneWidget);
+    await tester.ensureVisible(find.text('Approve…'));
     await tester.tap(find.text('Approve…'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Approve'));
@@ -440,5 +493,244 @@ void main() {
       ),
       isEmpty,
     );
+  });
+
+  testWidgets('revisions show diff, rework and talk it over post to gateway', (
+    tester,
+  ) async {
+    final gateway = FakeGreenInk()
+      ..customRequest = {
+        ...pendingRequest(),
+        'scope': {'kind': 'push', 'target': 'origin:refs/heads/staging'},
+        'reason': 'Push staging only after review.',
+        'revision': 2,
+        'earlier': [
+          {
+            'revision': 1,
+            'target': 'origin:refs/heads/main',
+            'reason': 'The release branch passed review.',
+            'at': 1_798_000_000.0,
+          },
+        ],
+        'thread': [
+          {
+            'at': 1_798_000_040.0,
+            'by': 'operator-007',
+            'kind': 'say',
+            'text': 'Why main instead of staging?',
+            'revision': 1,
+          },
+          {
+            'at': 1_798_000_050.0,
+            'by': '007',
+            'kind': 'reply',
+            'text': 'Staging is safer tonight.',
+            'revision': 1,
+          },
+        ],
+      };
+    final board = await signedIn(
+      gateway,
+      actions: const ['mission.read', 'approval.decide'],
+    );
+    addTearDown(board.dispose);
+    await openAdministration(tester, board);
+
+    expect(find.text('Revision 2'), findsOneWidget);
+    expect(find.text('Thread'), findsOneWidget);
+    expect(find.text('Staging is safer tonight.'), findsOneWidget);
+
+    await tester.tap(find.text('Show changes'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Changes from revision 1 to 2'), findsOneWidget);
+    expect(find.text('- origin:refs/heads/main'), findsOneWidget);
+    expect(find.text('+ origin:refs/heads/staging'), findsOneWidget);
+
+    await tester.tap(find.text('Talk it over…'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Check CI first.');
+    await tester.tap(find.text('Send'));
+    await tester.pumpAndSettle();
+
+    final say = gateway.requests.singleWhere(
+      (request) => request.url.path.endsWith('/say'),
+    );
+    expect(jsonDecode(say.body), {'text': 'Check CI first.'});
+    expect(find.text('Waiting for Agent'), findsOneWidget);
+  });
+
+  testWidgets('rework sends note back to the Agent', (tester) async {
+    final gateway = FakeGreenInk();
+    final board = await signedIn(
+      gateway,
+      actions: const ['mission.read', 'approval.decide'],
+    );
+    addTearDown(board.dispose);
+    await openAdministration(tester, board);
+
+    await tester.tap(find.text('Rework…'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Narrow to staging branch');
+    await tester.tap(find.text('Send back'));
+    await tester.pumpAndSettle();
+
+    final rework = gateway.requests.singleWhere(
+      (request) => request.url.path.endsWith('/rework'),
+    );
+    expect(jsonDecode(rework.body), {'note': 'Narrow to staging branch'});
+    expect(find.text('Waiting for Agent'), findsOneWidget);
+  });
+
+  testWidgets('picking an offered option approves only that option', (
+    tester,
+  ) async {
+    final gateway = FakeGreenInk()
+      ..customRequest = {
+        ...pendingRequest(),
+        'options': [
+          {
+            'id': 'staging',
+            'title': 'Push staging',
+            'target': 'origin:refs/heads/staging',
+            'detail': 'Safest choice',
+          },
+          {
+            'id': 'main',
+            'title': 'Push main',
+            'target': 'origin:refs/heads/main',
+          },
+        ],
+      };
+    final board = await signedIn(
+      gateway,
+      actions: const ['mission.read', 'approval.decide'],
+    );
+    addTearDown(board.dispose);
+    await openAdministration(tester, board);
+
+    // Approve button stays disabled until an option is selected.
+    await tester.ensureVisible(find.text('Approve…'));
+    await tester.tap(find.text('Approve…'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+
+    await tester.tap(find.textContaining('Push staging'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Approve…'));
+    await tester.tap(find.text('Approve…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Approve'));
+    await tester.pumpAndSettle();
+
+    final signed = gateway.requests.singleWhere(
+      (request) => request.url.path.endsWith('/approve'),
+    );
+    expect(jsonDecode(signed.body), {
+      'expires_in_secs': 3600,
+      'option': 'staging',
+    });
+  });
+
+  testWidgets(
+    'ask_person form answers submit under mission.read without decide actions',
+    (tester) async {
+      final gateway = FakeGreenInk()
+        ..customRequest = {
+          ...pendingRequest(),
+          'scope': {'kind': 'question', 'target': 'Deploy target'},
+          'reason': 'Pick an environment before deploying.',
+          'question': true,
+          'title': 'Deploy target',
+          'form': {
+            'type': 'object',
+            'required': ['env'],
+            'properties': {
+              'env': {
+                'type': 'string',
+                'title': 'Environment',
+                'default': 'staging',
+              },
+            },
+          },
+        };
+      final board = await signedIn(gateway, actions: const ['mission.read']);
+      addTearDown(board.dispose);
+
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: const [flutterMaterialLocalizations],
+          home: Scaffold(
+            body: GreenInkPage(
+              board: board,
+              route: const OoRoute(OoPage.greenInk),
+              onRoute: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Question · Deploy target'), findsOneWidget);
+      expect(find.text('Submit answers'), findsOneWidget);
+      expect(find.text('Approve…'), findsNothing);
+      expect(find.text('Reject…'), findsNothing);
+      expect(find.text('Rework…'), findsNothing);
+      expect(find.text('Talk it over…'), findsNothing);
+
+      await tester.enterText(
+        find.byKey(const Key('form-field-env')),
+        'production',
+      );
+      await tester.ensureVisible(find.text('Submit answers'));
+      await tester.tap(find.text('Submit answers'));
+      await tester.pumpAndSettle();
+
+      final answered = gateway.requests.singleWhere(
+        (request) => request.url.path.endsWith('/answer'),
+      );
+      expect(jsonDecode(answered.body), {
+        'answers': {'env': 'production'},
+      });
+    },
+  );
+
+  testWidgets('approving a step with a form includes validated form answers', (
+    tester,
+  ) async {
+    final gateway = FakeGreenInk()
+      ..customRequest = {
+        ...pendingRequest(),
+        'form': {
+          'type': 'object',
+          'required': ['branch'],
+          'properties': {
+            'branch': {'type': 'string', 'title': 'Branch', 'default': 'main'},
+          },
+        },
+      };
+    final board = await signedIn(
+      gateway,
+      actions: const ['mission.read', 'approval.decide'],
+    );
+    addTearDown(board.dispose);
+    await openAdministration(tester, board);
+
+    await tester.ensureVisible(find.text('Approve…'));
+    await tester.tap(find.text('Approve…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Approve'));
+    await tester.pumpAndSettle();
+
+    final approved = gateway.requests.singleWhere(
+      (request) => request.url.path.endsWith('/approve'),
+    );
+    expect(jsonDecode(approved.body), {
+      'expires_in_secs': 3600,
+      'answers': {'branch': 'main'},
+    });
   });
 }

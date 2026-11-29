@@ -3170,6 +3170,22 @@ class MissionBoard extends ChangeNotifier
   /// Operations whose green ink requests this account may decide (`approval.decide`).
   List<String> get greenInkOperations => _operationsWith('approval.decide');
 
+  /// Operations whose `ask_person` questions this account may read and answer (`mission.read`).
+  List<String> get greenInkQuestionOperations =>
+      _operationsWith('mission.read');
+
+  /// Operations whose green ink inbox this account may open (step approvals or questions).
+  List<String> get greenInkInboxOperations =>
+      ({...greenInkOperations, ...greenInkQuestionOperations}.toList()..sort());
+
+  /// Whether this account may approve, reject, rework, or talk over step requests in [operationId].
+  bool canDecideGreenInk(String operationId) =>
+      demo || greenInkOperations.contains(operationId);
+
+  /// Whether this account may answer `ask_person` questions in [operationId].
+  bool canAnswerGreenInkQuestions(String operationId) =>
+      demo || greenInkQuestionOperations.contains(operationId);
+
   /// Operations whose class authorisations this account manages (`approval.class`).
   List<String> get classAuthorizationOperations =>
       _operationsWith('approval.class');
@@ -3215,10 +3231,14 @@ class MissionBoard extends ChangeNotifier
 
   Future<List<GreenInkRequestSummary>> loadGreenInk(String operationId) async {
     if (demo) return _demoGreenInk(operationId);
-    final response = await _userRequest(
-      'GET',
-      '/v1/user/operations/${Uri.encodeComponent(operationId)}/green-ink',
-    );
+    final path = canDecideGreenInk(operationId)
+        ? '/v1/user/operations/${Uri.encodeComponent(operationId)}/green-ink'
+        : canAnswerGreenInkQuestions(operationId)
+        ? '/v1/user/operations/${Uri.encodeComponent(operationId)}/green-ink/questions'
+        : throw StateError(
+            'Your account lacks approval.decide or mission.read in this Operation.',
+          );
+    final response = await _userRequest('GET', path);
     if (response.statusCode != 200) {
       throw GatewayRefused(
         response.statusCode,
@@ -3311,12 +3331,14 @@ class MissionBoard extends ChangeNotifier
     ];
   }
 
-  /// Opens a request that expired undecided or was rejected again: it waits for a decision, and its Mission with
-  /// it.
-  Future<void> rearmGreenInk({
-    required String operationId,
-    required String requestId,
-    String? note,
+  Future<http.Response> _postGreenInk(
+    String operationId,
+    String requestId,
+    String verb,
+    Map<String, Object?> body, {
+    String permission = 'approval.decide',
+    required String conflictMessage,
+    required String fallbackMessage,
   }) async {
     if (demo) {
       throw StateError('Green ink decisions are unavailable in preview.');
@@ -3324,23 +3346,45 @@ class MissionBoard extends ChangeNotifier
     final response = await _userRequest(
       'POST',
       '/v1/user/operations/${Uri.encodeComponent(operationId)}'
-          '/green-ink/${Uri.encodeComponent(requestId)}/rearm',
-      body: {'note': ?note},
+          '/green-ink/${Uri.encodeComponent(requestId)}/$verb',
+      body: body,
     );
     switch (response.statusCode) {
       case 200:
-        await refresh();
+        return response;
+      case 400:
+        final decoded = jsonDecode(response.body);
+        final detail = decoded is Map ? decoded['error'] as String? : null;
+        throw StateError(detail ?? fallbackMessage);
       case 403:
-        throw StateError(
-          'Your account lacks approval.decide in this Operation.',
-        );
+        throw StateError('Your account lacks $permission in this Operation.');
       case 404 || 409:
-        throw StateError(
-          'The request is no longer an expired or rejected one.',
-        );
+        final decoded = response.body.isNotEmpty
+            ? jsonDecode(response.body)
+            : null;
+        final detail = decoded is Map ? decoded['error'] as String? : null;
+        throw StateError(detail ?? conflictMessage);
       default:
-        throw StateError('The gateway refused to re-arm the request.');
+        throw StateError(fallbackMessage);
     }
+  }
+
+  /// Opens a request that expired undecided or was rejected again: it waits for a decision, and its Mission with
+  /// it.
+  Future<void> rearmGreenInk({
+    required String operationId,
+    required String requestId,
+    String? note,
+  }) async {
+    await _postGreenInk(
+      operationId,
+      requestId,
+      'rearm',
+      {'note': ?note},
+      conflictMessage: 'The request is no longer an expired or rejected one.',
+      fallbackMessage: 'The gateway refused to re-arm the request.',
+    );
+    await refresh();
   }
 
   /// Signs or refuses one request; an approval lasts `expiresInSecs` (one hour when null).
@@ -3350,31 +3394,94 @@ class MissionBoard extends ChangeNotifier
     required bool approve,
     int? expiresInSecs,
     String? note,
+    String? option,
+    Map<String, Object?>? answers,
   }) async {
-    if (demo) {
-      throw StateError('Green ink decisions are unavailable in preview.');
-    }
-    final response = await _userRequest(
-      'POST',
-      '/v1/user/operations/${Uri.encodeComponent(operationId)}'
-          '/green-ink/${Uri.encodeComponent(requestId)}/'
-          '${approve ? 'approve' : 'reject'}',
-      body: approve
-          ? {'expires_in_secs': ?expiresInSecs, 'note': ?note}
+    await _postGreenInk(
+      operationId,
+      requestId,
+      approve ? 'approve' : 'reject',
+      approve
+          ? {
+              'expires_in_secs': ?expiresInSecs,
+              'note': ?note,
+              'option': ?option,
+              'answers': ?answers,
+            }
           : {'reason': ?note},
+      conflictMessage: 'The request was already decided or has expired.',
+      fallbackMessage: 'The gateway refused the green ink decision.',
     );
-    switch (response.statusCode) {
-      case 200:
-        await refresh();
-      case 403:
-        throw StateError(
-          'Your account lacks approval.decide in this Operation.',
-        );
-      case 404 || 409:
-        throw StateError('The request was already decided or has expired.');
-      default:
-        throw StateError('The gateway refused the green ink decision.');
-    }
+    await refresh();
+  }
+
+  /// Sends a waiting request back to its Agent to revise and ask again.
+  Future<GreenInkRequestSummary> reworkGreenInk({
+    required String operationId,
+    required String requestId,
+    required String note,
+  }) async {
+    final response = await _postGreenInk(
+      operationId,
+      requestId,
+      'rework',
+      {'note': note},
+      conflictMessage: 'The request cannot be sent back right now.',
+      fallbackMessage: 'The gateway refused to send the request back.',
+    );
+    final updated = GreenInkRequestSummary.fromJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+    );
+    await refresh();
+    return updated;
+  }
+
+  /// Sends a message to the Agent on a waiting request without deciding it.
+  Future<GreenInkRequestSummary> sayGreenInk({
+    required String operationId,
+    required String requestId,
+    required String text,
+  }) async {
+    final response = await _postGreenInk(
+      operationId,
+      requestId,
+      'say',
+      {'text': text},
+      conflictMessage: 'The request cannot take a message right now.',
+      fallbackMessage: 'The gateway refused the message on the request.',
+    );
+    final updated = GreenInkRequestSummary.fromJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+    );
+    await refresh();
+    return updated;
+  }
+
+  /// Submits typed form answers to an `ask_person` question or a green-ink request with a form.
+  Future<void> answerGreenInk({
+    required String operationId,
+    required String requestId,
+    required Map<String, Object?> answers,
+    int? expiresInSecs,
+    String? note,
+    String? option,
+  }) async {
+    await _postGreenInk(
+      operationId,
+      requestId,
+      'answer',
+      {
+        'answers': answers,
+        'expires_in_secs': ?expiresInSecs,
+        'note': ?note,
+        'option': ?option,
+      },
+      permission: 'mission.read',
+      conflictMessage:
+          'The question or request was already decided or has expired.',
+      fallbackMessage: 'The gateway refused the answers.',
+    );
+    await refresh();
   }
 
   /// An Operation's class authorisations, oldest first.
@@ -6556,7 +6663,14 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
               selected: route['tab'],
               onSelect: (tab) => _tab(route, tab),
               tabs: [
-                if (board.greenInkOperations.isNotEmpty)
+                if (board.greenInkOperations.isNotEmpty ||
+                    (board.greenInkInboxOperations.isNotEmpty &&
+                        (route['request_id'] != null ||
+                            route['tab'] == 'inbox' ||
+                            (board.attention?.items.any(
+                                  (item) => item.kind == 'green_ink',
+                                ) ??
+                                false))))
                   (
                     'inbox',
                     'Inbox',
