@@ -5029,24 +5029,51 @@ pub fn ai6::directorates::registry::store::FileRegistry::put_api_key(&self, &ai6
 pub fn ai6::directorates::registry::store::FileRegistry::remove_api_key(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::api_keys::ApiKeyRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::touch_api_key(&self, &str, f64, f64) -> core::io::error::Result<bool>
 pub mod ai6::directorates::registry::approvals
+#[non_exhaustive] pub enum ai6::directorates::registry::approvals::Amendment
+pub ai6::directorates::registry::approvals::Amendment::Reply
+pub ai6::directorates::registry::approvals::Amendment::Reply::at: f64
+pub ai6::directorates::registry::approvals::Amendment::Reply::by: alloc::string::String
+pub ai6::directorates::registry::approvals::Amendment::Reply::text: alloc::string::String
+pub ai6::directorates::registry::approvals::Amendment::Revise(ai6::directorates::registry::approvals::Revising)
+pub ai6::directorates::registry::approvals::Amendment::Rework
+pub ai6::directorates::registry::approvals::Amendment::Rework::at: f64
+pub ai6::directorates::registry::approvals::Amendment::Rework::by: alloc::string::String
+pub ai6::directorates::registry::approvals::Amendment::Rework::note: alloc::string::String
+pub ai6::directorates::registry::approvals::Amendment::Say
+pub ai6::directorates::registry::approvals::Amendment::Say::at: f64
+pub ai6::directorates::registry::approvals::Amendment::Say::by: alloc::string::String
+pub ai6::directorates::registry::approvals::Amendment::Say::text: alloc::string::String
+pub ai6::directorates::registry::approvals::Amendment::Told
+pub ai6::directorates::registry::approvals::Amendment::Told::at: f64
 pub enum ai6::directorates::registry::approvals::ApprovalStatus
 pub ai6::directorates::registry::approvals::ApprovalStatus::Decided(ai6::directorates::registry::approvals::Approval)
 pub ai6::directorates::registry::approvals::ApprovalStatus::Pending(ai6::directorates::registry::approvals::ApprovalRequest)
 impl ai6::directorates::registry::approvals::ApprovalStatus
 pub fn ai6::directorates::registry::approvals::ApprovalStatus::name(&self) -> &'static str
 pub fn ai6::directorates::registry::approvals::ApprovalStatus::request(&self) -> &ai6::directorates::registry::approvals::ApprovalRequest
+#[non_exhaustive] pub enum ai6::directorates::registry::approvals::Awaiting
+pub ai6::directorates::registry::approvals::Awaiting::Agent
+pub ai6::directorates::registry::approvals::Awaiting::Person
+impl ai6::directorates::registry::approvals::Awaiting
+pub fn ai6::directorates::registry::approvals::Awaiting::as_str(self) -> &'static str
 #[non_exhaustive] pub enum ai6::directorates::registry::approvals::Decision
 pub ai6::directorates::registry::approvals::Decision::Approved
 pub ai6::directorates::registry::approvals::Decision::Expired
 pub ai6::directorates::registry::approvals::Decision::Rejected
 impl ai6::directorates::registry::approvals::Decision
 pub fn ai6::directorates::registry::approvals::Decision::as_str(self) -> &'static str
+#[non_exhaustive] pub enum ai6::directorates::registry::approvals::ThreadKind
+pub ai6::directorates::registry::approvals::ThreadKind::Reply
+pub ai6::directorates::registry::approvals::ThreadKind::Rework
+pub ai6::directorates::registry::approvals::ThreadKind::Say
 #[non_exhaustive] pub struct ai6::directorates::registry::approvals::Approval
+pub ai6::directorates::registry::approvals::Approval::answers: core::option::Option<serde_json::map::Map<alloc::string::String, serde_json::value::Value>>
 pub ai6::directorates::registry::approvals::Approval::at: f64
 pub ai6::directorates::registry::approvals::Approval::decision: ai6::directorates::registry::approvals::Decision
 pub ai6::directorates::registry::approvals::Approval::expires_at: core::option::Option<f64>
 pub ai6::directorates::registry::approvals::Approval::note: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::approvals::Approval::notified_at: core::option::Option<f64>
+pub ai6::directorates::registry::approvals::Approval::option: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::approvals::Approval::request: ai6::directorates::registry::approvals::ApprovalRequest
 pub ai6::directorates::registry::approvals::Approval::revoked: core::option::Option<ai6::directorates::registry::approvals::Revocation>
 pub ai6::directorates::registry::approvals::Approval::signer: alloc::string::String
@@ -5059,24 +5086,42 @@ pub ai6::directorates::registry::approvals::ApprovalLink::label: alloc::string::
 pub ai6::directorates::registry::approvals::ApprovalLink::url: alloc::string::String
 impl ai6::directorates::registry::approvals::ApprovalLink
 pub fn ai6::directorates::registry::approvals::ApprovalLink::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
+#[non_exhaustive] pub struct ai6::directorates::registry::approvals::ApprovalOption
+pub ai6::directorates::registry::approvals::ApprovalOption::detail: alloc::string::String
+pub ai6::directorates::registry::approvals::ApprovalOption::id: alloc::string::String
+pub ai6::directorates::registry::approvals::ApprovalOption::target: alloc::string::String
+pub ai6::directorates::registry::approvals::ApprovalOption::title: alloc::string::String
+impl ai6::directorates::registry::approvals::ApprovalOption
+pub fn ai6::directorates::registry::approvals::ApprovalOption::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
 #[non_exhaustive] pub struct ai6::directorates::registry::approvals::ApprovalRequest
 pub ai6::directorates::registry::approvals::ApprovalRequest::agent: alloc::string::String
+pub ai6::directorates::registry::approvals::ApprovalRequest::awaiting: ai6::directorates::registry::approvals::Awaiting
+pub ai6::directorates::registry::approvals::ApprovalRequest::earlier: alloc::vec::Vec<ai6::directorates::registry::approvals::Revision>
 pub ai6::directorates::registry::approvals::ApprovalRequest::expires_at: f64
+pub ai6::directorates::registry::approvals::ApprovalRequest::form: core::option::Option<serde_json::value::Value>
 pub ai6::directorates::registry::approvals::ApprovalRequest::id: alloc::string::String
 pub ai6::directorates::registry::approvals::ApprovalRequest::links: alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalLink>
 pub ai6::directorates::registry::approvals::ApprovalRequest::mission: ai6::directorates::m::identity::MissionId
 pub ai6::directorates::registry::approvals::ApprovalRequest::operation: alloc::string::String
+pub ai6::directorates::registry::approvals::ApprovalRequest::options: alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalOption>
 pub ai6::directorates::registry::approvals::ApprovalRequest::proposed_role: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::approvals::ApprovalRequest::question: bool
 pub ai6::directorates::registry::approvals::ApprovalRequest::rearmed: core::option::Option<ai6::directorates::registry::approvals::Rearming>
 pub ai6::directorates::registry::approvals::ApprovalRequest::reason: alloc::string::String
 pub ai6::directorates::registry::approvals::ApprovalRequest::requested_at: f64
+pub ai6::directorates::registry::approvals::ApprovalRequest::revision: u32
 pub ai6::directorates::registry::approvals::ApprovalRequest::run: ai6::directorates::m::identity::RunId
 pub ai6::directorates::registry::approvals::ApprovalRequest::scope: ai6::directorates::m::approvals::ActionScope
+pub ai6::directorates::registry::approvals::ApprovalRequest::thread: alloc::vec::Vec<ai6::directorates::registry::approvals::ThreadEntry>
+pub ai6::directorates::registry::approvals::ApprovalRequest::title: core::option::Option<alloc::string::String>
 impl ai6::directorates::registry::approvals::ApprovalRequest
+pub fn ai6::directorates::registry::approvals::ApprovalRequest::asking_question(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::approvals::ApprovalRequest::expiring(self, f64, core::time::Duration) -> Self
 pub fn ai6::directorates::registry::approvals::ApprovalRequest::proposing_role(self, core::option::Option<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::approvals::ApprovalRequest::try_new(impl core::convert::Into<alloc::string::String>, ai6::directorates::m::identity::MissionId, ai6::directorates::m::identity::RunId, impl core::convert::Into<alloc::string::String>, ai6::directorates::m::approvals::ActionScope, impl core::convert::Into<alloc::string::String>, &str, &ai6::directorates::registry::limits::ApprovalLimits) -> core::io::error::Result<Self>
+pub fn ai6::directorates::registry::approvals::ApprovalRequest::with_form(self, serde_json::value::Value) -> Self
 pub fn ai6::directorates::registry::approvals::ApprovalRequest::with_links(self, alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalLink>) -> Self
+pub fn ai6::directorates::registry::approvals::ApprovalRequest::with_options(self, alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalOption>) -> Self
 #[non_exhaustive] pub struct ai6::directorates::registry::approvals::ClassAuthorization
 pub ai6::directorates::registry::approvals::ClassAuthorization::agents: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::registry::approvals::ClassAuthorization::clearance_min: alloc::string::String
@@ -5110,6 +5155,27 @@ pub ai6::directorates::registry::approvals::Rearming::note: core::option::Option
 pub ai6::directorates::registry::approvals::Rearming::told_at: core::option::Option<f64>
 impl ai6::directorates::registry::approvals::Rearming
 pub fn ai6::directorates::registry::approvals::Rearming::new(impl core::convert::Into<alloc::string::String>, f64, core::option::Option<alloc::string::String>) -> Self
+#[non_exhaustive] pub struct ai6::directorates::registry::approvals::Revising
+pub ai6::directorates::registry::approvals::Revising::at: f64
+pub ai6::directorates::registry::approvals::Revising::expires_at: f64
+pub ai6::directorates::registry::approvals::Revising::form: core::option::Option<serde_json::value::Value>
+pub ai6::directorates::registry::approvals::Revising::links: alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalLink>
+pub ai6::directorates::registry::approvals::Revising::options: alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalOption>
+pub ai6::directorates::registry::approvals::Revising::reason: alloc::string::String
+pub ai6::directorates::registry::approvals::Revising::run: ai6::directorates::m::identity::RunId
+pub ai6::directorates::registry::approvals::Revising::target: alloc::string::String
+impl ai6::directorates::registry::approvals::Revising
+pub fn ai6::directorates::registry::approvals::Revising::new(ai6::directorates::m::identity::RunId, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalLink>, f64, f64) -> Self
+pub fn ai6::directorates::registry::approvals::Revising::with_form(self, core::option::Option<serde_json::value::Value>) -> Self
+pub fn ai6::directorates::registry::approvals::Revising::with_options(self, alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalOption>) -> Self
+#[non_exhaustive] pub struct ai6::directorates::registry::approvals::Revision
+pub ai6::directorates::registry::approvals::Revision::at: f64
+pub ai6::directorates::registry::approvals::Revision::form: core::option::Option<serde_json::value::Value>
+pub ai6::directorates::registry::approvals::Revision::links: alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalLink>
+pub ai6::directorates::registry::approvals::Revision::options: alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalOption>
+pub ai6::directorates::registry::approvals::Revision::reason: alloc::string::String
+pub ai6::directorates::registry::approvals::Revision::revision: u32
+pub ai6::directorates::registry::approvals::Revision::target: alloc::string::String
 pub struct ai6::directorates::registry::approvals::Revocation
 pub ai6::directorates::registry::approvals::Revocation::at: f64
 pub ai6::directorates::registry::approvals::Revocation::by: alloc::string::String
@@ -5117,17 +5183,30 @@ pub ai6::directorates::registry::approvals::Revocation::note: core::option::Opti
 impl ai6::directorates::registry::approvals::Revocation
 pub fn ai6::directorates::registry::approvals::Revocation::new(impl core::convert::Into<alloc::string::String>, f64, core::option::Option<alloc::string::String>) -> Self
 #[non_exhaustive] pub struct ai6::directorates::registry::approvals::Ruling
+pub ai6::directorates::registry::approvals::Ruling::answers: core::option::Option<serde_json::map::Map<alloc::string::String, serde_json::value::Value>>
 pub ai6::directorates::registry::approvals::Ruling::at: f64
 pub ai6::directorates::registry::approvals::Ruling::decision: ai6::directorates::registry::approvals::Decision
 pub ai6::directorates::registry::approvals::Ruling::expires_at: core::option::Option<f64>
 pub ai6::directorates::registry::approvals::Ruling::note: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::approvals::Ruling::option: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::approvals::Ruling::signer: alloc::string::String
 impl ai6::directorates::registry::approvals::Ruling
 pub fn ai6::directorates::registry::approvals::Ruling::approve(impl core::convert::Into<alloc::string::String>, f64, f64) -> Self
 pub fn ai6::directorates::registry::approvals::Ruling::reject(impl core::convert::Into<alloc::string::String>, f64, core::option::Option<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::approvals::Ruling::with_answers(self, serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> Self
 pub fn ai6::directorates::registry::approvals::Ruling::with_note(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::approvals::Ruling::with_option(self, impl core::convert::Into<alloc::string::String>) -> Self
+#[non_exhaustive] pub struct ai6::directorates::registry::approvals::ThreadEntry
+pub ai6::directorates::registry::approvals::ThreadEntry::at: f64
+pub ai6::directorates::registry::approvals::ThreadEntry::by: alloc::string::String
+pub ai6::directorates::registry::approvals::ThreadEntry::kind: ai6::directorates::registry::approvals::ThreadKind
+pub ai6::directorates::registry::approvals::ThreadEntry::revision: u32
+pub ai6::directorates::registry::approvals::ThreadEntry::text: alloc::string::String
+pub ai6::directorates::registry::approvals::ThreadEntry::told_at: core::option::Option<f64>
 pub const ai6::directorates::registry::approvals::EXPIRY_SIGNER: &str
+pub const ai6::directorates::registry::approvals::QUESTION_KIND: &str
 pub trait ai6::directorates::registry::approvals::ApprovalStore
+pub fn ai6::directorates::registry::approvals::ApprovalStore::amend_approval(&self, &str, &str, &ai6::directorates::registry::approvals::Amendment, f64) -> core::io::error::Result<ai6::directorates::registry::approvals::ApprovalRequest>
 pub fn ai6::directorates::registry::approvals::ApprovalStore::approval(&self, &str, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::directorates::registry::approvals::ApprovalStore::approve_by_class(&self, &ai6::directorates::registry::approvals::ApprovalRequest, core::option::Option<&str>, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::Approval>>
 pub fn ai6::directorates::registry::approvals::ApprovalStore::class_authorizations(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ClassAuthorization>>
@@ -5149,6 +5228,7 @@ pub fn ai6::directorates::registry::approvals::ApprovalStore::revoke_class_autho
 pub fn ai6::directorates::registry::approvals::ApprovalStore::spend_approval(&self, &str, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::approvals::ApprovalStore::step_requests(&self, &str, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalStatus>>
 impl ai6::directorates::registry::approvals::ApprovalStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::amend_approval(&self, &str, &str, &ai6::directorates::registry::approvals::Amendment, f64) -> core::io::error::Result<ai6::directorates::registry::approvals::ApprovalRequest>
 pub fn ai6::directorates::registry::sql::SqlRegistry::approval(&self, &str, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::approve_by_class(&self, &ai6::directorates::registry::approvals::ApprovalRequest, core::option::Option<&str>, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::Approval>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::class_authorizations(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ClassAuthorization>>
@@ -5170,6 +5250,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_class_authorization
 pub fn ai6::directorates::registry::sql::SqlRegistry::spend_approval(&self, &str, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::step_requests(&self, &str, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalStatus>>
 impl ai6::directorates::registry::approvals::ApprovalStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::amend_approval(&self, &str, &str, &ai6::directorates::registry::approvals::Amendment, f64) -> core::io::error::Result<ai6::directorates::registry::approvals::ApprovalRequest>
 pub fn ai6::directorates::registry::store::FileRegistry::approval(&self, &str, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::directorates::registry::store::FileRegistry::approve_by_class(&self, &ai6::directorates::registry::approvals::ApprovalRequest, core::option::Option<&str>, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::Approval>>
 pub fn ai6::directorates::registry::store::FileRegistry::class_authorizations(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ClassAuthorization>>
@@ -5190,6 +5271,8 @@ pub fn ai6::directorates::registry::store::FileRegistry::revoke_approval(&self, 
 pub fn ai6::directorates::registry::store::FileRegistry::revoke_class_authorization(&self, &str, &str, &str, f64) -> core::io::error::Result<ai6::directorates::registry::approvals::ClassAuthorization>
 pub fn ai6::directorates::registry::store::FileRegistry::spend_approval(&self, &str, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::step_requests(&self, &str, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalStatus>>
+pub fn ai6::directorates::registry::approvals::validate_form_answers(&serde_json::value::Value, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::approvals::validate_form_schema(&serde_json::value::Value, &ai6::directorates::registry::limits::ApprovalLimits) -> core::io::error::Result<()>
 pub mod ai6::directorates::registry::assessments
 #[non_exhaustive] pub enum ai6::directorates::registry::assessments::Confidence
 pub ai6::directorates::registry::assessments::Confidence::High
@@ -5464,6 +5547,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::put_api_key(&self, &ai6
 pub fn ai6::directorates::registry::store::FileRegistry::remove_api_key(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::api_keys::ApiKeyRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::touch_api_key(&self, &str, f64, f64) -> core::io::error::Result<bool>
 pub trait ai6::directorates::registry::backend::ApprovalStore
+pub fn ai6::directorates::registry::backend::ApprovalStore::amend_approval(&self, &str, &str, &ai6::directorates::registry::approvals::Amendment, f64) -> core::io::error::Result<ai6::directorates::registry::approvals::ApprovalRequest>
 pub fn ai6::directorates::registry::backend::ApprovalStore::approval(&self, &str, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::directorates::registry::backend::ApprovalStore::approve_by_class(&self, &ai6::directorates::registry::approvals::ApprovalRequest, core::option::Option<&str>, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::Approval>>
 pub fn ai6::directorates::registry::backend::ApprovalStore::class_authorizations(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ClassAuthorization>>
@@ -5485,6 +5569,7 @@ pub fn ai6::directorates::registry::backend::ApprovalStore::revoke_class_authori
 pub fn ai6::directorates::registry::backend::ApprovalStore::spend_approval(&self, &str, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::backend::ApprovalStore::step_requests(&self, &str, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalStatus>>
 impl ai6::directorates::registry::approvals::ApprovalStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::amend_approval(&self, &str, &str, &ai6::directorates::registry::approvals::Amendment, f64) -> core::io::error::Result<ai6::directorates::registry::approvals::ApprovalRequest>
 pub fn ai6::directorates::registry::sql::SqlRegistry::approval(&self, &str, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::approve_by_class(&self, &ai6::directorates::registry::approvals::ApprovalRequest, core::option::Option<&str>, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::Approval>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::class_authorizations(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ClassAuthorization>>
@@ -5506,6 +5591,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_class_authorization
 pub fn ai6::directorates::registry::sql::SqlRegistry::spend_approval(&self, &str, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::step_requests(&self, &str, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalStatus>>
 impl ai6::directorates::registry::approvals::ApprovalStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::amend_approval(&self, &str, &str, &ai6::directorates::registry::approvals::Amendment, f64) -> core::io::error::Result<ai6::directorates::registry::approvals::ApprovalRequest>
 pub fn ai6::directorates::registry::store::FileRegistry::approval(&self, &str, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::directorates::registry::store::FileRegistry::approve_by_class(&self, &ai6::directorates::registry::approvals::ApprovalRequest, core::option::Option<&str>, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::Approval>>
 pub fn ai6::directorates::registry::store::FileRegistry::class_authorizations(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ClassAuthorization>>
@@ -6934,6 +7020,7 @@ pub fn ai6::directorates::registry::limits::ApiKeyLimits::default() -> Self
 pub ai6::directorates::registry::limits::ApprovalLimits::class_authorizations: ai6::bounds::Limit
 pub ai6::directorates::registry::limits::ApprovalLimits::class_entries: ai6::bounds::Limit
 pub ai6::directorates::registry::limits::ApprovalLimits::expired_listed: ai6::bounds::Limit
+pub ai6::directorates::registry::limits::ApprovalLimits::form_fields: ai6::bounds::Limit
 pub ai6::directorates::registry::limits::ApprovalLimits::idempotency_key_bytes: ai6::bounds::Limit
 pub ai6::directorates::registry::limits::ApprovalLimits::link_label_bytes: ai6::bounds::Limit
 pub ai6::directorates::registry::limits::ApprovalLimits::link_url_bytes: ai6::bounds::Limit
@@ -6941,11 +7028,13 @@ pub ai6::directorates::registry::limits::ApprovalLimits::links: ai6::bounds::Lim
 pub ai6::directorates::registry::limits::ApprovalLimits::mission_requests: ai6::bounds::Limit
 pub ai6::directorates::registry::limits::ApprovalLimits::name_bytes: ai6::bounds::Limit
 pub ai6::directorates::registry::limits::ApprovalLimits::note_bytes: ai6::bounds::Limit
+pub ai6::directorates::registry::limits::ApprovalLimits::options: ai6::bounds::Limit
 pub ai6::directorates::registry::limits::ApprovalLimits::pattern_bytes: ai6::bounds::Limit
 pub ai6::directorates::registry::limits::ApprovalLimits::pending: ai6::bounds::Limit
 pub ai6::directorates::registry::limits::ApprovalLimits::reason_bytes: ai6::bounds::Limit
 pub ai6::directorates::registry::limits::ApprovalLimits::record_bytes: ai6::bounds::Limit
 pub ai6::directorates::registry::limits::ApprovalLimits::signer_bytes: ai6::bounds::Limit
+pub ai6::directorates::registry::limits::ApprovalLimits::thread_bytes: ai6::bounds::Limit
 impl core::default::Default for ai6::directorates::registry::limits::ApprovalLimits
 pub fn ai6::directorates::registry::limits::ApprovalLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::directorates::registry::limits::AssistantLogLimits
@@ -8450,6 +8539,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::put_api_key(&self, &ai6::d
 pub fn ai6::directorates::registry::sql::SqlRegistry::remove_api_key(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::api_keys::ApiKeyRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::touch_api_key(&self, &str, f64, f64) -> core::io::error::Result<bool>
 impl ai6::directorates::registry::approvals::ApprovalStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::amend_approval(&self, &str, &str, &ai6::directorates::registry::approvals::Amendment, f64) -> core::io::error::Result<ai6::directorates::registry::approvals::ApprovalRequest>
 pub fn ai6::directorates::registry::sql::SqlRegistry::approval(&self, &str, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::approve_by_class(&self, &ai6::directorates::registry::approvals::ApprovalRequest, core::option::Option<&str>, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::Approval>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::class_authorizations(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ClassAuthorization>>
@@ -8784,6 +8874,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::put_api_key(&self, &ai6
 pub fn ai6::directorates::registry::store::FileRegistry::remove_api_key(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::api_keys::ApiKeyRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::touch_api_key(&self, &str, f64, f64) -> core::io::error::Result<bool>
 impl ai6::directorates::registry::approvals::ApprovalStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::amend_approval(&self, &str, &str, &ai6::directorates::registry::approvals::Amendment, f64) -> core::io::error::Result<ai6::directorates::registry::approvals::ApprovalRequest>
 pub fn ai6::directorates::registry::store::FileRegistry::approval(&self, &str, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::directorates::registry::store::FileRegistry::approve_by_class(&self, &ai6::directorates::registry::approvals::ApprovalRequest, core::option::Option<&str>, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::Approval>>
 pub fn ai6::directorates::registry::store::FileRegistry::class_authorizations(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ClassAuthorization>>
@@ -9499,6 +9590,12 @@ pub mod ai6::directorates::section_00
 pub mod ai6::directorates::section_00::acp
 pub use ai6::directorates::section_00::acp::Authenticate
 pub use ai6::directorates::section_00::acp::Channel
+pub use ai6::directorates::section_00::acp::Elicitation
+pub use ai6::directorates::section_00::acp::ElicitationAnswer
+pub use ai6::directorates::section_00::acp::ElicitationChoice
+pub use ai6::directorates::section_00::acp::ElicitationField
+pub use ai6::directorates::section_00::acp::ElicitationFieldKind
+pub use ai6::directorates::section_00::acp::Elicitor
 pub use ai6::directorates::section_00::acp::Exchange
 pub use ai6::directorates::section_00::acp::PermissionDecider
 pub use ai6::directorates::section_00::acp::PermissionDecision
@@ -9508,6 +9605,7 @@ pub use ai6::directorates::section_00::acp::RefuseAll
 pub use ai6::directorates::section_00::acp::RpcFailure
 pub struct ai6::directorates::section_00::acp::AcpFacade
 impl ai6::directorates::section_00::acp::AcpFacade
+pub fn ai6::directorates::section_00::acp::AcpFacade::elicit_form(&self, &str, &str, serde_json::value::Value) -> core::option::Option<core::result::Result<serde_json::value::Value, alloc::string::String>>
 pub fn ai6::directorates::section_00::acp::AcpFacade::new(alloc::sync::Arc<dyn ai6::directorates::section_00::agent::AgentHandler>, ai6::directorates::section_00::acp::TerminalFactory) -> Self
 pub fn ai6::directorates::section_00::acp::AcpFacade::serve(&self, impl agent_client_protocol::component::ConnectTo<agent_client_protocol::role::acp::Agent> + 'static) -> std::thread::join_handle::JoinHandle<()>
 pub fn ai6::directorates::section_00::acp::AcpFacade::with_auth(self, ai6::directorates::section_00::acp::FacadeAuth) -> Self
@@ -9522,10 +9620,13 @@ pub ai6::directorates::section_00::acp::AcpOptions::decider: alloc::sync::Arc<dy
 pub ai6::directorates::section_00::acp::AcpOptions::disconnect_detail: core::option::Option<ai6::directorates::section_00::acp::DisconnectDetail>
 pub ai6::directorates::section_00::acp::AcpOptions::effort: core::option::Option<alloc::string::String>
 pub ai6::directorates::section_00::acp::AcpOptions::effort_option: core::option::Option<alloc::string::String>
+pub ai6::directorates::section_00::acp::AcpOptions::elicitor: core::option::Option<alloc::sync::Arc<dyn coqui_acp::elicit::Elicitor>>
 pub ai6::directorates::section_00::acp::AcpOptions::extensions: core::option::Option<alloc::sync::Arc<dyn ai6::directorates::section_00::acp::ExtensionHandler>>
 pub ai6::directorates::section_00::acp::AcpOptions::fail_on_disconnect: bool
 pub ai6::directorates::section_00::acp::AcpOptions::initialize_timeout_ms: u64
 pub ai6::directorates::section_00::acp::AcpOptions::limit_phrases: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::section_00::acp::AcpOptions::max_elicitation_fields: usize
+pub ai6::directorates::section_00::acp::AcpOptions::max_elicitation_options: usize
 pub ai6::directorates::section_00::acp::AcpOptions::max_tool_kinds: usize
 pub ai6::directorates::section_00::acp::AcpOptions::mcp_servers: alloc::vec::Vec<serde_json::value::Value>
 pub ai6::directorates::section_00::acp::AcpOptions::meta: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
@@ -9563,6 +9664,11 @@ impl ai6::directorates::section_00::acp::GateDecider
 pub fn ai6::directorates::section_00::acp::GateDecider::from_environment(&alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, impl core::convert::Into<std::path::PathBuf>) -> Self
 impl coqui_acp::decider::Decider for ai6::directorates::section_00::acp::GateDecider
 pub fn ai6::directorates::section_00::acp::GateDecider::decide(&self, &coqui_acp::decider::PermissionRequest) -> coqui_acp::decider::Decision
+pub struct ai6::directorates::section_00::acp::GateElicitor
+impl ai6::directorates::section_00::acp::GateElicitor
+pub fn ai6::directorates::section_00::acp::GateElicitor::from_environment(&alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::option::Option<Self>
+impl coqui_acp::elicit::Elicitor for ai6::directorates::section_00::acp::GateElicitor
+pub fn ai6::directorates::section_00::acp::GateElicitor::elicit(&self, &coqui_acp::elicit::Elicitation) -> coqui_acp::elicit::ElicitationAnswer
 #[non_exhaustive] pub struct ai6::directorates::section_00::acp::HandlerSpec
 pub ai6::directorates::section_00::acp::HandlerSpec::config: serde_json::value::Value
 pub ai6::directorates::section_00::acp::HandlerSpec::id: alloc::string::String
@@ -9653,6 +9759,7 @@ pub trait ai6::directorates::section_00::acp::ToolGate: core::marker::Send + cor
 pub fn ai6::directorates::section_00::acp::ToolGate::in_force(&self) -> bool
 pub fn ai6::directorates::section_00::acp::ToolGate::wait(&self) -> core::option::Option<core::time::Duration>
 pub fn ai6::directorates::section_00::acp::duplex() -> (agent_client_protocol::jsonrpc::Channel, agent_client_protocol::jsonrpc::Channel)
+pub fn ai6::directorates::section_00::acp::elicitation_to_schema(&coqui_acp::elicit::Elicitation) -> core::option::Option<serde_json::value::Value>
 pub type ai6::directorates::section_00::acp::Credential = (dyn core::ops::function::Fn(&serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> bool + core::marker::Send + core::marker::Sync)
 pub type ai6::directorates::section_00::acp::DisconnectDetail = alloc::boxed::Box<(dyn core::ops::function::FnOnce() -> core::option::Option<alloc::string::String> + core::marker::Send)>
 pub type ai6::directorates::section_00::acp::TerminalFactory = alloc::sync::Arc<(dyn core::ops::function::Fn() -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal>, guatiao::library::kind::ProviderError> + core::marker::Send + core::marker::Sync)>
@@ -10027,6 +10134,7 @@ pub ai6::directorates::section_00::gate::GateVerdict::Allow
 pub ai6::directorates::section_00::gate::GateVerdict::Hold(alloc::string::String)
 pub struct ai6::directorates::section_00::gate::GateClient
 impl ai6::directorates::section_00::gate::GateClient
+pub fn ai6::directorates::section_00::gate::GateClient::call_tool(&self, &str, serde_json::value::Value) -> core::result::Result<alloc::string::String, alloc::string::String>
 pub fn ai6::directorates::section_00::gate::GateClient::check(&self, &[ai6::directorates::m::approvals::ActionScope]) -> core::result::Result<ai6::directorates::section_00::gate::Answers, alloc::string::String>
 pub fn ai6::directorates::section_00::gate::GateClient::from_environment(&alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::option::Option<Self>
 pub fn ai6::directorates::section_00::gate::GateClient::from_process_environment(core::option::Option<alloc::string::String>) -> core::option::Option<Self>
@@ -10897,6 +11005,22 @@ pub fn ai6::directorates::registry::agent_records::AgentOutcome::as_str(self) ->
 pub fn ai6::directorates::registry::agent_records::AgentOutcome::from_name(&str) -> core::option::Option<Self>
 pub fn ai6::directorates::registry::agent_records::AgentOutcome::is_incident(self) -> bool
 pub fn ai6::directorates::registry::agent_records::AgentOutcome::is_run_outcome(self) -> bool
+#[non_exhaustive] pub enum ai6::Amendment
+pub ai6::Amendment::Reply
+pub ai6::Amendment::Reply::at: f64
+pub ai6::Amendment::Reply::by: alloc::string::String
+pub ai6::Amendment::Reply::text: alloc::string::String
+pub ai6::Amendment::Revise(ai6::directorates::registry::approvals::Revising)
+pub ai6::Amendment::Rework
+pub ai6::Amendment::Rework::at: f64
+pub ai6::Amendment::Rework::by: alloc::string::String
+pub ai6::Amendment::Rework::note: alloc::string::String
+pub ai6::Amendment::Say
+pub ai6::Amendment::Say::at: f64
+pub ai6::Amendment::Say::by: alloc::string::String
+pub ai6::Amendment::Say::text: alloc::string::String
+pub ai6::Amendment::Told
+pub ai6::Amendment::Told::at: f64
 pub enum ai6::Answer<T>
 pub ai6::Answer::Known
 pub ai6::Answer::Known::value: T
@@ -10914,6 +11038,11 @@ pub ai6::ApprovalStatus::Pending(ai6::directorates::registry::approvals::Approva
 impl ai6::directorates::registry::approvals::ApprovalStatus
 pub fn ai6::directorates::registry::approvals::ApprovalStatus::name(&self) -> &'static str
 pub fn ai6::directorates::registry::approvals::ApprovalStatus::request(&self) -> &ai6::directorates::registry::approvals::ApprovalRequest
+#[non_exhaustive] pub enum ai6::Awaiting
+pub ai6::Awaiting::Agent
+pub ai6::Awaiting::Person
+impl ai6::directorates::registry::approvals::Awaiting
+pub fn ai6::directorates::registry::approvals::Awaiting::as_str(self) -> &'static str
 #[non_exhaustive] pub enum ai6::BriefAuthority
 pub ai6::BriefAuthority::Outside
 pub ai6::BriefAuthority::Person
@@ -11504,6 +11633,10 @@ pub ai6::TheaterKind::Ssh
 pub ai6::TheaterKind::Transport
 impl ai6::directorates::m::theaters::TheaterKind
 pub fn ai6::directorates::m::theaters::TheaterKind::as_str(self) -> &'static str
+#[non_exhaustive] pub enum ai6::ThreadKind
+pub ai6::ThreadKind::Reply
+pub ai6::ThreadKind::Rework
+pub ai6::ThreadKind::Say
 #[non_exhaustive] pub enum ai6::TierKind
 pub ai6::TierKind::Chief
 pub ai6::TierKind::Global
@@ -11897,11 +12030,13 @@ pub ai6::AppliedPolicy::ignored: core::option::Option<ai6::directorates::m::revi
 pub ai6::AppliedPolicy::name: core::option::Option<alloc::string::String>
 pub ai6::AppliedPolicy::weakens: core::option::Option<alloc::string::String>
 #[non_exhaustive] pub struct ai6::Approval
+pub ai6::Approval::answers: core::option::Option<serde_json::map::Map<alloc::string::String, serde_json::value::Value>>
 pub ai6::Approval::at: f64
 pub ai6::Approval::decision: ai6::directorates::registry::approvals::Decision
 pub ai6::Approval::expires_at: core::option::Option<f64>
 pub ai6::Approval::note: core::option::Option<alloc::string::String>
 pub ai6::Approval::notified_at: core::option::Option<f64>
+pub ai6::Approval::option: core::option::Option<alloc::string::String>
 pub ai6::Approval::request: ai6::directorates::registry::approvals::ApprovalRequest
 pub ai6::Approval::revoked: core::option::Option<ai6::directorates::registry::approvals::Revocation>
 pub ai6::Approval::signer: alloc::string::String
@@ -11913,6 +12048,7 @@ pub fn ai6::directorates::registry::approvals::Approval::is_live(&self, f64) -> 
 pub ai6::ApprovalLimits::class_authorizations: ai6::bounds::Limit
 pub ai6::ApprovalLimits::class_entries: ai6::bounds::Limit
 pub ai6::ApprovalLimits::expired_listed: ai6::bounds::Limit
+pub ai6::ApprovalLimits::form_fields: ai6::bounds::Limit
 pub ai6::ApprovalLimits::idempotency_key_bytes: ai6::bounds::Limit
 pub ai6::ApprovalLimits::link_label_bytes: ai6::bounds::Limit
 pub ai6::ApprovalLimits::link_url_bytes: ai6::bounds::Limit
@@ -11920,11 +12056,13 @@ pub ai6::ApprovalLimits::links: ai6::bounds::Limit
 pub ai6::ApprovalLimits::mission_requests: ai6::bounds::Limit
 pub ai6::ApprovalLimits::name_bytes: ai6::bounds::Limit
 pub ai6::ApprovalLimits::note_bytes: ai6::bounds::Limit
+pub ai6::ApprovalLimits::options: ai6::bounds::Limit
 pub ai6::ApprovalLimits::pattern_bytes: ai6::bounds::Limit
 pub ai6::ApprovalLimits::pending: ai6::bounds::Limit
 pub ai6::ApprovalLimits::reason_bytes: ai6::bounds::Limit
 pub ai6::ApprovalLimits::record_bytes: ai6::bounds::Limit
 pub ai6::ApprovalLimits::signer_bytes: ai6::bounds::Limit
+pub ai6::ApprovalLimits::thread_bytes: ai6::bounds::Limit
 impl core::default::Default for ai6::directorates::registry::limits::ApprovalLimits
 pub fn ai6::directorates::registry::limits::ApprovalLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::ApprovalLink
@@ -11932,24 +12070,42 @@ pub ai6::ApprovalLink::label: alloc::string::String
 pub ai6::ApprovalLink::url: alloc::string::String
 impl ai6::directorates::registry::approvals::ApprovalLink
 pub fn ai6::directorates::registry::approvals::ApprovalLink::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
+#[non_exhaustive] pub struct ai6::ApprovalOption
+pub ai6::ApprovalOption::detail: alloc::string::String
+pub ai6::ApprovalOption::id: alloc::string::String
+pub ai6::ApprovalOption::target: alloc::string::String
+pub ai6::ApprovalOption::title: alloc::string::String
+impl ai6::directorates::registry::approvals::ApprovalOption
+pub fn ai6::directorates::registry::approvals::ApprovalOption::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
 #[non_exhaustive] pub struct ai6::ApprovalRequest
 pub ai6::ApprovalRequest::agent: alloc::string::String
+pub ai6::ApprovalRequest::awaiting: ai6::directorates::registry::approvals::Awaiting
+pub ai6::ApprovalRequest::earlier: alloc::vec::Vec<ai6::directorates::registry::approvals::Revision>
 pub ai6::ApprovalRequest::expires_at: f64
+pub ai6::ApprovalRequest::form: core::option::Option<serde_json::value::Value>
 pub ai6::ApprovalRequest::id: alloc::string::String
 pub ai6::ApprovalRequest::links: alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalLink>
 pub ai6::ApprovalRequest::mission: ai6::directorates::m::identity::MissionId
 pub ai6::ApprovalRequest::operation: alloc::string::String
+pub ai6::ApprovalRequest::options: alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalOption>
 pub ai6::ApprovalRequest::proposed_role: core::option::Option<alloc::string::String>
+pub ai6::ApprovalRequest::question: bool
 pub ai6::ApprovalRequest::rearmed: core::option::Option<ai6::directorates::registry::approvals::Rearming>
 pub ai6::ApprovalRequest::reason: alloc::string::String
 pub ai6::ApprovalRequest::requested_at: f64
+pub ai6::ApprovalRequest::revision: u32
 pub ai6::ApprovalRequest::run: ai6::directorates::m::identity::RunId
 pub ai6::ApprovalRequest::scope: ai6::directorates::m::approvals::ActionScope
+pub ai6::ApprovalRequest::thread: alloc::vec::Vec<ai6::directorates::registry::approvals::ThreadEntry>
+pub ai6::ApprovalRequest::title: core::option::Option<alloc::string::String>
 impl ai6::directorates::registry::approvals::ApprovalRequest
+pub fn ai6::directorates::registry::approvals::ApprovalRequest::asking_question(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::approvals::ApprovalRequest::expiring(self, f64, core::time::Duration) -> Self
 pub fn ai6::directorates::registry::approvals::ApprovalRequest::proposing_role(self, core::option::Option<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::approvals::ApprovalRequest::try_new(impl core::convert::Into<alloc::string::String>, ai6::directorates::m::identity::MissionId, ai6::directorates::m::identity::RunId, impl core::convert::Into<alloc::string::String>, ai6::directorates::m::approvals::ActionScope, impl core::convert::Into<alloc::string::String>, &str, &ai6::directorates::registry::limits::ApprovalLimits) -> core::io::error::Result<Self>
+pub fn ai6::directorates::registry::approvals::ApprovalRequest::with_form(self, serde_json::value::Value) -> Self
 pub fn ai6::directorates::registry::approvals::ApprovalRequest::with_links(self, alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalLink>) -> Self
+pub fn ai6::directorates::registry::approvals::ApprovalRequest::with_options(self, alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalOption>) -> Self
 pub struct ai6::AssistantCable
 pub ai6::AssistantCable::body: core::option::Option<alloc::string::String>
 pub ai6::AssistantCable::cable_id: core::option::Option<alloc::string::String>
@@ -13127,6 +13283,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::put_api_key(&self, &ai6
 pub fn ai6::directorates::registry::store::FileRegistry::remove_api_key(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::api_keys::ApiKeyRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::touch_api_key(&self, &str, f64, f64) -> core::io::error::Result<bool>
 impl ai6::directorates::registry::approvals::ApprovalStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::amend_approval(&self, &str, &str, &ai6::directorates::registry::approvals::Amendment, f64) -> core::io::error::Result<ai6::directorates::registry::approvals::ApprovalRequest>
 pub fn ai6::directorates::registry::store::FileRegistry::approval(&self, &str, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::directorates::registry::store::FileRegistry::approve_by_class(&self, &ai6::directorates::registry::approvals::ApprovalRequest, core::option::Option<&str>, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::Approval>>
 pub fn ai6::directorates::registry::store::FileRegistry::class_authorizations(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ClassAuthorization>>
@@ -14354,6 +14511,27 @@ pub ai6::Reviewer::role: core::option::Option<alloc::string::String>
 pub ai6::Reviewer::seat: usize
 pub ai6::Reviewer::veto: bool
 pub ai6::Reviewer::weight: u32
+#[non_exhaustive] pub struct ai6::Revising
+pub ai6::Revising::at: f64
+pub ai6::Revising::expires_at: f64
+pub ai6::Revising::form: core::option::Option<serde_json::value::Value>
+pub ai6::Revising::links: alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalLink>
+pub ai6::Revising::options: alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalOption>
+pub ai6::Revising::reason: alloc::string::String
+pub ai6::Revising::run: ai6::directorates::m::identity::RunId
+pub ai6::Revising::target: alloc::string::String
+impl ai6::directorates::registry::approvals::Revising
+pub fn ai6::directorates::registry::approvals::Revising::new(ai6::directorates::m::identity::RunId, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalLink>, f64, f64) -> Self
+pub fn ai6::directorates::registry::approvals::Revising::with_form(self, core::option::Option<serde_json::value::Value>) -> Self
+pub fn ai6::directorates::registry::approvals::Revising::with_options(self, alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalOption>) -> Self
+#[non_exhaustive] pub struct ai6::Revision
+pub ai6::Revision::at: f64
+pub ai6::Revision::form: core::option::Option<serde_json::value::Value>
+pub ai6::Revision::links: alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalLink>
+pub ai6::Revision::options: alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalOption>
+pub ai6::Revision::reason: alloc::string::String
+pub ai6::Revision::revision: u32
+pub ai6::Revision::target: alloc::string::String
 pub struct ai6::Revocation
 pub ai6::Revocation::at: f64
 pub ai6::Revocation::by: alloc::string::String
@@ -14463,15 +14641,19 @@ pub ai6::RuleDef::subject: alloc::string::String
 impl ai6::RuleDef
 pub fn ai6::RuleDef::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
 #[non_exhaustive] pub struct ai6::Ruling
+pub ai6::Ruling::answers: core::option::Option<serde_json::map::Map<alloc::string::String, serde_json::value::Value>>
 pub ai6::Ruling::at: f64
 pub ai6::Ruling::decision: ai6::directorates::registry::approvals::Decision
 pub ai6::Ruling::expires_at: core::option::Option<f64>
 pub ai6::Ruling::note: core::option::Option<alloc::string::String>
+pub ai6::Ruling::option: core::option::Option<alloc::string::String>
 pub ai6::Ruling::signer: alloc::string::String
 impl ai6::directorates::registry::approvals::Ruling
 pub fn ai6::directorates::registry::approvals::Ruling::approve(impl core::convert::Into<alloc::string::String>, f64, f64) -> Self
 pub fn ai6::directorates::registry::approvals::Ruling::reject(impl core::convert::Into<alloc::string::String>, f64, core::option::Option<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::approvals::Ruling::with_answers(self, serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> Self
 pub fn ai6::directorates::registry::approvals::Ruling::with_note(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::approvals::Ruling::with_option(self, impl core::convert::Into<alloc::string::String>) -> Self
 #[non_exhaustive] pub struct ai6::RunContext
 pub ai6::RunContext::content: alloc::string::String
 pub ai6::RunContext::cut_from: core::option::Option<u64>
@@ -15100,6 +15282,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::put_api_key(&self, &ai6::d
 pub fn ai6::directorates::registry::sql::SqlRegistry::remove_api_key(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::api_keys::ApiKeyRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::touch_api_key(&self, &str, f64, f64) -> core::io::error::Result<bool>
 impl ai6::directorates::registry::approvals::ApprovalStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::amend_approval(&self, &str, &str, &ai6::directorates::registry::approvals::Amendment, f64) -> core::io::error::Result<ai6::directorates::registry::approvals::ApprovalRequest>
 pub fn ai6::directorates::registry::sql::SqlRegistry::approval(&self, &str, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::approve_by_class(&self, &ai6::directorates::registry::approvals::ApprovalRequest, core::option::Option<&str>, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::Approval>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::class_authorizations(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ClassAuthorization>>
@@ -15624,6 +15807,13 @@ pub fn ai6::directorates::m::theaters::Theaters::merge(&mut self, ai6::directora
 pub fn ai6::directorates::m::theaters::Theaters::parse(&str) -> core::result::Result<Self, ai6::directorates::m::theaters::TheaterError>
 pub fn ai6::directorates::m::theaters::Theaters::reachable(&self) -> alloc::vec::Vec<ai6::directorates::m::theaters::Theater>
 pub fn ai6::directorates::m::theaters::Theaters::summaries(&self) -> alloc::vec::Vec<ai6::directorates::m::theaters::TheaterSummary>
+#[non_exhaustive] pub struct ai6::ThreadEntry
+pub ai6::ThreadEntry::at: f64
+pub ai6::ThreadEntry::by: alloc::string::String
+pub ai6::ThreadEntry::kind: ai6::directorates::registry::approvals::ThreadKind
+pub ai6::ThreadEntry::revision: u32
+pub ai6::ThreadEntry::text: alloc::string::String
+pub ai6::ThreadEntry::told_at: core::option::Option<f64>
 pub struct ai6::TimeLimit(_)
 impl ai6::bounds::TimeLimit
 pub const ai6::bounds::TimeLimit::UNBOUNDED: Self
@@ -16081,6 +16271,7 @@ pub const ai6::PREFER_KIND: &str
 pub const ai6::PROJECT_DIRECTORIES: [&str; 4]
 pub const ai6::PROJECT_FILES: [&str; 5]
 pub const ai6::PROPOSAL_SOURCE: &str
+pub const ai6::QUESTION_KIND: &str
 pub const ai6::READ_CLEARANCE: &str
 pub const ai6::READ_TIMED_OUT: i64
 pub const ai6::RESERVED_ROLES: [&str; 4]
@@ -16273,6 +16464,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::put_api_key(&self, &ai6
 pub fn ai6::directorates::registry::store::FileRegistry::remove_api_key(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::api_keys::ApiKeyRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::touch_api_key(&self, &str, f64, f64) -> core::io::error::Result<bool>
 pub trait ai6::ApprovalStore
+pub fn ai6::ApprovalStore::amend_approval(&self, &str, &str, &ai6::directorates::registry::approvals::Amendment, f64) -> core::io::error::Result<ai6::directorates::registry::approvals::ApprovalRequest>
 pub fn ai6::ApprovalStore::approval(&self, &str, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::ApprovalStore::approve_by_class(&self, &ai6::directorates::registry::approvals::ApprovalRequest, core::option::Option<&str>, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::Approval>>
 pub fn ai6::ApprovalStore::class_authorizations(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ClassAuthorization>>
@@ -16294,6 +16486,7 @@ pub fn ai6::ApprovalStore::revoke_class_authorization(&self, &str, &str, &str, f
 pub fn ai6::ApprovalStore::spend_approval(&self, &str, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::ApprovalStore::step_requests(&self, &str, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalStatus>>
 impl ai6::directorates::registry::approvals::ApprovalStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::amend_approval(&self, &str, &str, &ai6::directorates::registry::approvals::Amendment, f64) -> core::io::error::Result<ai6::directorates::registry::approvals::ApprovalRequest>
 pub fn ai6::directorates::registry::sql::SqlRegistry::approval(&self, &str, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::approve_by_class(&self, &ai6::directorates::registry::approvals::ApprovalRequest, core::option::Option<&str>, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::Approval>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::class_authorizations(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ClassAuthorization>>
@@ -16315,6 +16508,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_class_authorization
 pub fn ai6::directorates::registry::sql::SqlRegistry::spend_approval(&self, &str, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::step_requests(&self, &str, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ApprovalStatus>>
 impl ai6::directorates::registry::approvals::ApprovalStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::amend_approval(&self, &str, &str, &ai6::directorates::registry::approvals::Amendment, f64) -> core::io::error::Result<ai6::directorates::registry::approvals::ApprovalRequest>
 pub fn ai6::directorates::registry::store::FileRegistry::approval(&self, &str, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::ApprovalStatus>>
 pub fn ai6::directorates::registry::store::FileRegistry::approve_by_class(&self, &ai6::directorates::registry::approvals::ApprovalRequest, core::option::Option<&str>, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::approvals::Approval>>
 pub fn ai6::directorates::registry::store::FileRegistry::class_authorizations(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::approvals::ClassAuthorization>>
@@ -17154,6 +17348,8 @@ pub fn ai6::tool_source(&str, ai6::bounds::Limit) -> alloc::string::String
 pub fn ai6::unsupported(&str) -> guatiao::library::kind::ProviderError
 pub fn ai6::utc_day(i64) -> alloc::string::String
 pub fn ai6::valid_handle(&str) -> bool
+pub fn ai6::validate_form_answers(&serde_json::value::Value, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<()>
+pub fn ai6::validate_form_schema(&serde_json::value::Value, &ai6::directorates::registry::limits::ApprovalLimits) -> core::io::error::Result<()>
 pub fn ai6::validate_operation_access(&str, &ai6::OperationAccess, &ai6::AccessSet<'_>) -> core::result::Result<(), ai6::Refusal>
 pub fn ai6::vet(&ai6::directorates::registry::store::Brief, &ai6::directorates::m::vetting::VettingPolicy, &ai6::directorates::m::vetting::VettingContext) -> ai6::directorates::m::vetting::Vetting
 pub fn ai6::window_label(i64) -> alloc::string::String
