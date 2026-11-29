@@ -361,6 +361,7 @@ const activeMissionStates = [
   'stalled',
   'parked',
   'quarantined',
+  'held',
   'verifying',
 ];
 

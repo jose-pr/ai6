@@ -2,6 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/held/held_briefs_page.dart';
 import 'package:outer_office/main.dart';
+import 'package:outer_office/routes/oo_route.dart';
+import 'package:outer_office/shell/oo_link.dart';
 import 'package:outer_office/shell/oo_shell.dart';
 import 'package:outer_office/shell/overview_page.dart';
 import 'package:outer_office/theme/oo_decor.dart';
@@ -110,6 +112,55 @@ double _pageScroll(WidgetTester tester) => tester
     .maxScrollExtent;
 
 void main() {
+  testWidgets('the Missions tile counts a held Mission and opens it', (
+    tester,
+  ) async {
+    final board = _board(operations: 2, stations: 2);
+    board.runs = const [
+      RunSummary(
+        operationId: 'op-00',
+        missionId: 'mission-1',
+        runId: 'run-1',
+        state: 'held',
+        sequence: 1,
+      ),
+    ];
+    final routes = <OoRoute>[];
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ooTheme(OoThemeId.light),
+        home: Scaffold(
+          body: OoLinks(
+            pages: OoPage.values,
+            onRoute: routes.add,
+            child: OverviewPage(
+              board: board,
+              pages: OoPage.values,
+              onOpen: (_) {},
+              onRoute: routes.add,
+              activityEvery: null,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final tile = find
+        .ancestor(of: find.text('Missions'), matching: find.byType(InkWell))
+        .first;
+    expect(
+      find.descendant(of: tile, matching: find.text('1')),
+      findsOneWidget,
+      reason: 'the held Mission is on the tile',
+    );
+    await tester.tap(find.text('Missions').first);
+    await tester.pumpAndSettle();
+    expect(routes.last.states, contains('held'));
+  });
   for (final (name, size) in [
     ('desktop', const Size(1400, 900)),
     ('phone', const Size(390, 844)),

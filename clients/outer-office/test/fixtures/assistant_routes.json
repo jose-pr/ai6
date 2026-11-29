@@ -27,6 +27,8 @@
       "uri": "app:/runs?state=working&sort=state&order=asc&run_id=s-1"
     },
     {"json": {"page": "runs", "sort": "run", "order": "desc"}, "uri": "app:/runs?sort=run&order=desc"},
+    {"json": {"page": "missions", "operation_id": "G", "state": ["held", "verifying"]}, "uri": "app:/missions?operation_id=G&state=held,verifying"},
+    {"json": {"page": "green_ink", "tab": "expired", "operation_id": "G"}, "uri": "app:/green_ink?tab=expired&operation_id=G"},
     {"json": {"page": "missions", "sort": "operation"}, "uri": "app:/missions?sort=operation"},
     {
       "json": {"page": "stations", "station_id": "worker", "tab": "theaters", "theater_id": "local"},
@@ -103,11 +105,11 @@
     {"json": {"page": "missions", "operation_id": ""}, "reason": "operation_id is not an identifier"},
     {"json": {"page": "missions", "operation_id": "G\u0007"}, "reason": "operation_id is not an identifier"},
     {"json": {"page": "missions", "state": "failed"}, "reason": "state is a list of board states"},
-    {"json": {"page": "missions", "state": []}, "reason": "state lists 1 to 10 distinct board states"},
-    {"json": {"page": "missions", "state": ["failed", "failed"]}, "reason": "state lists 1 to 10 distinct board states"},
+    {"json": {"page": "missions", "state": []}, "reason": "state lists 1 to 11 distinct board states"},
+    {"json": {"page": "missions", "state": ["failed", "failed"]}, "reason": "state lists 1 to 11 distinct board states"},
     {"json": {"page": "missions", "state": ["lost"]}, "reason": "lost is not a board state"},
     {"json": {"page": "runs", "state": ["working"]}, "reason": "state is a string"},
-    {"json": {"page": "runs", "state": "lost"}, "reason": "state is one of queued, working, blocked, stalled, parked, quarantined, verifying, done, failed, abandoned"},
+    {"json": {"page": "runs", "state": "lost"}, "reason": "state is one of queued, working, blocked, stalled, parked, quarantined, held, verifying, done, failed, abandoned"},
     {"json": {"page": "missions", "sort": "priority"}, "reason": "sort is one of updated, created, state, operation, mission"},
     {"json": {"page": "missions", "sort": "run"}, "reason": "sort is one of updated, created, state, operation, mission"},
     {"json": {"page": "runs", "sort": "agent"}, "reason": "sort is one of updated, created, state, operation, mission, run"},
@@ -144,7 +146,7 @@
     {"uri": "app:/missions?operation_id=G%2", "reason": "operation_id is not percent-encoded UTF-8"},
     {"uri": "app:/missions?operation_id=G%FF", "reason": "operation_id is not percent-encoded UTF-8"},
     {"uri": "app:/missions?state=failed,", "reason": " is not a board state"},
-    {"uri": "app:/missions?state=failed,failed", "reason": "state lists 1 to 10 distinct board states"},
+    {"uri": "app:/missions?state=failed,failed", "reason": "state lists 1 to 11 distinct board states"},
     {"uri": "app:/missions?operation_id=G%0A", "reason": "operation_id is not an identifier"},
     {"uri": "app:/missions?text=%E2%80%8B", "reason": "text is 1 to 128 bytes without control or invisible characters"},
     {"uri": "app:/missions?mission_id=m-1", "reason": "mission_id needs operation_id"}

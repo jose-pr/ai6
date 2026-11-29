@@ -15,6 +15,7 @@ const boardStates = [
   'stalled',
   'parked',
   'quarantined',
+  'held',
   'verifying',
   'done',
   'failed',

@@ -33,13 +33,14 @@ impl Default for Limits {
 }
 
 /// The states of a Mission or Run on the board, in the board's order.
-pub(crate) const STATES: [&str; 10] = [
+pub(crate) const STATES: [&str; 11] = [
     "queued",
     "working",
     "blocked",
     "stalled",
     "parked",
     "quarantined",
+    "held",
     "verifying",
     "done",
     "failed",
@@ -67,7 +68,7 @@ const ACCESS_SORTS: &[&str] = &[
 const CHARGE_TABS: &[&str] = &["live", "decisions", "logbook"];
 const STATION_TABS: &[&str] = &["overview", "theaters", "settings", "placement"];
 const AGENT_TABS: &[&str] = &["agents", "roles"];
-const GREEN_INK_TABS: &[&str] = &["inbox", "classes"];
+const GREEN_INK_TABS: &[&str] = &["inbox", "expired", "classes"];
 const BRIEFING_TABS: &[&str] = &["proposals", "held"];
 const ACCESS_TABS: &[&str] = &["roles", "rules", "accounts", "check"];
 const ROSTER_KINDS: &[&str] = &[
@@ -101,7 +102,7 @@ enum Kind {
     Identifier,
     /// Free text of 1 to [`Limits::text_bytes`] bytes, without control or invisible characters.
     Text,
-    /// 1 to 10 distinct board states: a JSON array, comma-joined in a link.
+    /// 1 to 11 distinct board states: a JSON array, comma-joined in a link.
     States,
     /// Distinct identifiers, one or more: a JSON array, comma-joined in a link. A table's facet.
     List,

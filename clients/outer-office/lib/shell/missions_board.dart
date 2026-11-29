@@ -163,9 +163,11 @@ class BoardHeader extends StatelessWidget {
                       if ((counts[state] ?? 0) > 0 ||
                           selectedStates.contains(state))
                         _CountChip(
-                          label: state == 'verifying'
-                              ? 'verifying (waiting for a decision)'
-                              : state,
+                          label: switch (state) {
+                            'verifying' => 'verifying (waiting for a decision)',
+                            'held' => 'held (waiting for a verdict)',
+                            _ => state,
+                          },
                           count: counts[state] ?? 0,
                           state: state,
                           selected: selectedStates.contains(state),
@@ -219,6 +221,7 @@ class _CountChip extends StatelessWidget {
     tooltip: switch (state) {
       null => 'Show every Mission',
       'verifying' => 'Missions waiting for a decision',
+      'held' => 'Missions waiting for a verdict',
       _ => 'Missions that are $label',
     },
   );
