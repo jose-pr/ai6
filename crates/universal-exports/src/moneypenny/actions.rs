@@ -8,8 +8,8 @@
 //! audit record (`moneypenny.confirmed`) names the person, the conversation and the
 //! proposal. Moneypenny reads untrusted text, so nothing she reads can act on its own.
 //!
-//! Irreversible steps keep green ink: there is no tool to sign it; she can only point the
-//! person to the Green ink page.
+//! Irreversible steps keep green ink: she can only propose the person's decision
+//! (`propose_green_ink`); the person's Confirm is the signature, made as theirs.
 
 use axum::http::Method;
 use serde_json::{Map, Value, json};
@@ -322,15 +322,22 @@ fn assistant_record(input: &Map<String, Value>) -> Result<ai6::AssistantSettings
 }
 
 /// Every write tool, sorted by name.
-pub(crate) fn write_tools() -> &'static [WriteTool] {
-    WRITE_TOOLS
+pub(crate) fn write_tools() -> &'static [&'static WriteTool] {
+    static ALL: std::sync::LazyLock<Vec<&'static WriteTool>> = std::sync::LazyLock::new(|| {
+        let mut all: Vec<&'static WriteTool> = WRITE_TOOLS.iter().chain(more::MORE).collect();
+        all.sort_by_key(|tool| tool.name);
+        all
+    });
+    &ALL
 }
+
+mod more;
 
 static WRITE_TOOLS: &[WriteTool] = &[
     WriteTool {
         name: "propose_access_change",
         description: "Propose one change of the access policy: set or remove a role, replace \
-                      the whole ordered rule list, or set the delegation cap (global only). \
+                      the whole ordered rule list, set the delegation cap or the chief list (global only). \
                       With operation_id it is that Operation's own policy, else the global \
                       one. Name the revision you read with the access tool. The server \
                       refuses what the person could not grant themselves, and a stale \
@@ -346,7 +353,8 @@ static WRITE_TOOLS: &[WriteTool] = &[
                     (
                         "change",
                         json!({"type": "string",
-                               "enum": ["set_role", "remove_role", "set_rules", "set_delegable"],
+                               "enum": ["set_role", "remove_role", "set_rules", "set_delegable",
+                                        "set_chief"],
                                "description": "What to change."}),
                     ),
                     ("revision", text("The revision the access tool showed.")),
@@ -358,6 +366,10 @@ static WRITE_TOOLS: &[WriteTool] = &[
                         ),
                     ),
                     ("description", text("What the role is for, for set_role.")),
+                    (
+                        "chief",
+                        strings("The whole chief list, for set_chief (global only)."),
+                    ),
                     (
                         "rules",
                         json!({"type": "array", "description": "The whole ordered list.",
@@ -422,6 +434,16 @@ static WRITE_TOOLS: &[WriteTool] = &[
                         Method::PUT,
                         "/delegable".to_owned(),
                         Some(json!({ "actions": actions })),
+                        summary,
+                    )
+                }
+                "set_chief" if operation.is_none() => {
+                    let chief = input.get("chief").cloned().ok_or("chief is required")?;
+                    let summary = format!("Set the chief list to {chief}");
+                    (
+                        Method::PUT,
+                        "/chief".to_owned(),
+                        Some(json!({ "chief": chief })),
                         summary,
                     )
                 }
@@ -1461,6 +1483,72 @@ mod tests {
                 json!({"operation_id": "G", "proposal": "ip-1", "decision": "approve"}),
                 Some("app:/briefings?tab=proposals&operation_id=G&item_id=ip-1"),
             ),
+            (
+                "propose_agent_change",
+                json!({"operation_id": "G", "change": "lift_hold", "agent": "007"}),
+                Some("app:/agents?operation_id=G&agent=007"),
+            ),
+            (
+                "propose_account_pins",
+                json!({"name": "ann", "body": {}}),
+                Some("app:/access?tab=accounts"),
+            ),
+            (
+                "propose_charge_change",
+                json!({"scope": "operation:G", "change": "restart"}),
+                Some("app:/charges?operation_id=G"),
+            ),
+            (
+                "propose_class_authorization_revoke",
+                json!({"operation_id": "G", "id": "c1"}),
+                Some("app:/green_ink?tab=classes&operation_id=G"),
+            ),
+            (
+                "propose_compartment_change",
+                json!({"id": "c1", "change": "remove"}),
+                Some("app:/compartments?compartment_id=c1"),
+            ),
+            (
+                "propose_green_ink",
+                json!({"operation_id": "G", "request_id": "r1", "change": "reject"}),
+                Some("app:/green_ink?operation_id=G&request_id=r1"),
+            ),
+            ("propose_key_revoke", json!({"id": "k1"}), None),
+            (
+                "propose_library_approval",
+                json!({"station_id": "hq", "body": {"file": "a", "digest": "d"}}),
+                Some("app:/stations?station_id=hq&tab=overview"),
+            ),
+            (
+                "propose_mission_decision",
+                json!({"operation_id": "G", "mission_id": "m-1", "change": "probe"}),
+                Some("app:/missions?operation_id=G&mission_id=m-1"),
+            ),
+            (
+                "propose_pool_change",
+                json!({"operation_id": "G", "pool": "p", "account": "a", "change": "clear_limit"}),
+                Some("app:/pools?operation_id=G"),
+            ),
+            (
+                "propose_report_change",
+                json!({"change": "revoke_clearance", "subject": "person:a"}),
+                Some("app:/reports"),
+            ),
+            (
+                "propose_resources_apply",
+                json!({"records": [{"kind": "agents", "key": "k", "definition": {}}]}),
+                Some("app:/roster"),
+            ),
+            (
+                "propose_sign_in_policy",
+                json!({"change": "remove", "revision": "r"}),
+                Some("app:/access?tab=accounts"),
+            ),
+            (
+                "propose_sleeper",
+                json!({"operation_id": "G", "name": "n", "change": "enable"}),
+                Some("app:/sleepers?operation_id=G&sleeper=n"),
+            ),
         ];
         for tool in write_tools() {
             assert!(
@@ -1472,7 +1560,10 @@ mod tests {
         for (name, input, expected) in cases {
             let tool = write_tools().iter().find(|tool| tool.name == name).unwrap();
             let draft = tool.draft(&input, "p", None).unwrap();
-            let route = opens(name, &draft.call).unwrap_or_else(|| panic!("{name} opens"));
+            let Some(route) = opens(name, &draft.call) else {
+                assert_eq!(expected, None, "{name} opens");
+                continue;
+            };
             assert_eq!(Some(route.to_uri().as_str()), expected, "{name}");
             assert_eq!(
                 Route::parse_uri(&route.to_uri(), limits),

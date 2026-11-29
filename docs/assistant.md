@@ -300,7 +300,20 @@ Moneypenny changes nothing herself. Her write tools only propose:
 | `propose_access_change` | A role, the rule list or the delegation cap, global or of one Operation | `access.manage` there |
 | `propose_account_change` | An account made, disabled, enabled, given groups or its password reset | `account.manage` |
 | `propose_charge_wake` | A charge asked to run its next turn now, as if its timer had fired | `mission.control` on an Operation's charge, `station.configure` on a Station's or M's |
-| `propose_class_authorization` | A class authorisation | `approval.class` |
+| `propose_class_authorization`, `propose_class_authorization_revoke` | A class authorisation made or revoked | `approval.class` |
+| `propose_green_ink` | Your decision on a request waiting for green ink: approve, answer, reject, rework, say, rearm or revoke. Your Confirm is the signature, made as you | `approval.decide` |
+| `propose_mission_decision` | Settling, withdrawing or renaming a Mission, a verdict, a verification or a probe, overruling a review gate | `mission.control`, `mission.verify` or `mission.review` |
+| `propose_sleeper` | Authorizing, revoking, firing, disabling or enabling a Sleeper | `mission.control` |
+| `propose_agent_change` | An Agent role set or removed, a hold lifted, a clearance held down or restored, an Agent quarantined or released | `agent.configure` |
+| `propose_pool_change` | An account's limit lifted, its usage read again, its login forgotten or its login Stations changed | `pool.manage` (`pool.read` for the usage read; `config.manage` for her own pools) |
+| `propose_charge_change` | A charge acknowledged after failing, or restarted | the control of the charge's scope, as `propose_charge_wake` |
+| `propose_report_change` | A Report reopened, marked or assessed, a person's Report clearance granted or revoked | `mission.control` on its Operation (`station.configure` on a Station or M); `access.manage` for clearances |
+| `propose_compartment_change` | A compartment set or removed, a cover or a read-in added or removed | `compartment.manage` |
+| `propose_sign_in_policy` | How people may sign in, set or removed | `access.manage` |
+| `propose_account_pins` | The pins of an account | `account.manage` |
+| `propose_key_revoke` | One of your own API keys revoked (an account manager's: anyone's) | none to propose; the route decides when you confirm |
+| `propose_library_approval` | A library a Station found, approved by its digest | `plugin.manage` |
+| `propose_resources_apply` | Several roster records applied at once | `roster.manage` |
 | `propose_shared_change` | One file of a group's shared repository ([workspace](#her-workspace)) | membership of the group |
 
 A drafted Mission shows as its own card: the title and brief as editable fields, where the Mission would
@@ -337,7 +350,9 @@ proposed.
 
 So text she reads cannot act through her: an issue body that tells her to change the roster
 can at most make her propose it, in plain view, to a person who decides. Irreversible steps
-keep [green ink](missions.md#green-ink): she cannot sign it, only point you to the Green ink page.
+keep [green ink](missions.md#green-ink): she cannot sign it. She may propose your decision
+(`propose_green_ink`), and your Confirm in the app is the signature, made as you; the Green ink
+page shows the request.
 
 ## Her workspace
 

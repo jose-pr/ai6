@@ -280,7 +280,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn green_ink_stays_a_persons_she_only_reads_what_waits_for_it() {
+    fn green_ink_stays_a_persons_she_reads_it_and_only_proposes_the_decision() {
         let listed = listed(&views::ViewLimits::default());
         let green: Vec<&Value> = listed["tools"]
             .as_array()
@@ -288,16 +288,27 @@ mod tests {
             .iter()
             .filter(|tool| tool["name"].as_str().unwrap().contains("green"))
             .collect();
-        assert_eq!(green.len(), 1, "{green:?}");
-        assert_eq!(green[0]["name"], "green_ink");
+        let names: Vec<&str> = green
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["green_ink", "propose_green_ink"], "{green:?}");
         assert_eq!(green[0]["annotations"]["readOnlyHint"], true);
+        assert_eq!(green[1]["annotations"]["readOnlyHint"], false);
+        for tool in &green {
+            let description = tool["description"].as_str().unwrap();
+            assert!(
+                description.contains("Only the person signs"),
+                "{description}"
+            );
+        }
         assert!(
-            green[0]["description"]
-                .as_str()
+            listed["tools"]
+                .as_array()
                 .unwrap()
-                .contains("Only the person signs them"),
-            "{}",
-            green[0]
+                .iter()
+                .all(|tool| !tool["name"].as_str().unwrap().contains("confirm")),
+            "no tool confirms"
         );
     }
 

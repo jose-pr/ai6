@@ -15,6 +15,7 @@
 
 use std::collections::BTreeSet;
 
+use super::super::actions::Scope;
 use super::*;
 
 /// How a route is covered.
@@ -23,8 +24,6 @@ enum Cover {
     Tool(&'static str),
     Propose(&'static str),
     Exempt(&'static str),
-    /// A route whose proposal tool a later phase adds.
-    Todo,
 }
 
 /// Routes under these paths have no tool, each for its reason.
@@ -83,8 +82,16 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         "/v1/reports/clearances",
         Cover::Tool("report_clearances"),
     ),
-    ("DELETE", "/v1/reports/clearances/{subject}", Cover::Todo),
-    ("PUT", "/v1/reports/clearances/{subject}", Cover::Todo),
+    (
+        "DELETE",
+        "/v1/reports/clearances/{subject}",
+        Cover::Propose("propose_report_change"),
+    ),
+    (
+        "PUT",
+        "/v1/reports/clearances/{subject}",
+        Cover::Propose("propose_report_change"),
+    ),
     (
         "POST",
         "/v1/reports/import",
@@ -100,10 +107,22 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     ("DELETE", "/v1/reports/{id}", Cover::Tool("forget_report")),
     ("GET", "/v1/reports/{id}", Cover::Tool("read_report")),
     ("PUT", "/v1/reports/{id}", Cover::Tool("file_report")),
-    ("PUT", "/v1/reports/{id}/assessment", Cover::Todo),
+    (
+        "PUT",
+        "/v1/reports/{id}/assessment",
+        Cover::Propose("propose_report_change"),
+    ),
     ("GET", "/v1/reports/{id}/document", Cover::Tool("document")),
-    ("PUT", "/v1/reports/{id}/markings", Cover::Todo),
-    ("POST", "/v1/reports/{id}/reopen", Cover::Todo),
+    (
+        "PUT",
+        "/v1/reports/{id}/markings",
+        Cover::Propose("propose_report_change"),
+    ),
+    (
+        "POST",
+        "/v1/reports/{id}/reopen",
+        Cover::Propose("propose_report_change"),
+    ),
     (
         "GET",
         "/v1/reports/{id}/versions",
@@ -112,7 +131,11 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     ("GET", "/v1/stations", Cover::Tool("board")),
     ("GET", "/v1/user/access", Cover::Tool("access")),
     ("GET", "/v1/user/access/check", Cover::Tool("access")),
-    ("PUT", "/v1/user/access/chief", Cover::Todo),
+    (
+        "PUT",
+        "/v1/user/access/chief",
+        Cover::Propose("propose_access_change"),
+    ),
     (
         "PUT",
         "/v1/user/access/delegable",
@@ -140,13 +163,21 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         "/v1/user/access/rules",
         Cover::Propose("propose_access_change"),
     ),
-    ("DELETE", "/v1/user/access/sign-in", Cover::Todo),
+    (
+        "DELETE",
+        "/v1/user/access/sign-in",
+        Cover::Propose("propose_sign_in_policy"),
+    ),
     (
         "GET",
         "/v1/user/access/sign-in",
         Cover::Tool("sign_in_policy"),
     ),
-    ("PUT", "/v1/user/access/sign-in", Cover::Todo),
+    (
+        "PUT",
+        "/v1/user/access/sign-in",
+        Cover::Propose("propose_sign_in_policy"),
+    ),
     ("GET", "/v1/user/accounts", Cover::Tool("accounts")),
     (
         "PUT",
@@ -158,7 +189,11 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         "/v1/user/accounts/{name}/pins",
         Cover::Tool("account_pins"),
     ),
-    ("POST", "/v1/user/accounts/{name}/pins", Cover::Todo),
+    (
+        "POST",
+        "/v1/user/accounts/{name}/pins",
+        Cover::Propose("propose_account_pins"),
+    ),
     (
         "POST",
         "/v1/user/accounts/{name}/secret",
@@ -189,7 +224,7 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     (
         "POST",
         "/v1/user/assistant/pools/{pool}/{account}/clear-limit",
-        Cover::Todo,
+        Cover::Propose("propose_pool_change"),
     ),
     (
         "POST",
@@ -202,13 +237,21 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     ("GET", "/v1/user/audit", Cover::Tool("audit")),
     ("GET", "/v1/user/charges", Cover::Tool("charges")),
     ("GET", "/v1/user/charges/{scope}", Cover::Tool("charges")),
-    ("POST", "/v1/user/charges/{scope}/acknowledge", Cover::Todo),
+    (
+        "POST",
+        "/v1/user/charges/{scope}/acknowledge",
+        Cover::Propose("propose_charge_change"),
+    ),
     (
         "GET",
         "/v1/user/charges/{scope}/document",
         Cover::Tool("document"),
     ),
-    ("POST", "/v1/user/charges/{scope}/restart", Cover::Todo),
+    (
+        "POST",
+        "/v1/user/charges/{scope}/restart",
+        Cover::Propose("propose_charge_change"),
+    ),
     (
         "POST",
         "/v1/user/charges/{scope}/wake",
@@ -220,32 +263,40 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         Cover::Tool("record_form"),
     ),
     ("GET", "/v1/user/compartments", Cover::Tool("compartments")),
-    ("DELETE", "/v1/user/compartments/{id}", Cover::Todo),
+    (
+        "DELETE",
+        "/v1/user/compartments/{id}",
+        Cover::Propose("propose_compartment_change"),
+    ),
     (
         "GET",
         "/v1/user/compartments/{id}",
         Cover::Tool("compartments"),
     ),
-    ("PUT", "/v1/user/compartments/{id}", Cover::Todo),
+    (
+        "PUT",
+        "/v1/user/compartments/{id}",
+        Cover::Propose("propose_compartment_change"),
+    ),
     (
         "DELETE",
         "/v1/user/compartments/{id}/covers/{resource}",
-        Cover::Todo,
+        Cover::Propose("propose_compartment_change"),
     ),
     (
         "PUT",
         "/v1/user/compartments/{id}/covers/{resource}",
-        Cover::Todo,
+        Cover::Propose("propose_compartment_change"),
     ),
     (
         "DELETE",
         "/v1/user/compartments/{id}/read-in/{subject}",
-        Cover::Todo,
+        Cover::Propose("propose_compartment_change"),
     ),
     (
         "PUT",
         "/v1/user/compartments/{id}/read-in/{subject}",
-        Cover::Todo,
+        Cover::Propose("propose_compartment_change"),
     ),
     (
         "GET",
@@ -276,7 +327,11 @@ const ROUTES: &[(&str, &str, Cover)] = &[
             "the answer is the new key, a secret value shown once; a secret never goes through the chat",
         ),
     ),
-    ("DELETE", "/v1/user/keys/{id}", Cover::Todo),
+    (
+        "DELETE",
+        "/v1/user/keys/{id}",
+        Cover::Propose("propose_key_revoke"),
+    ),
     ("GET", "/v1/user/models", Cover::Tool("models")),
     (
         "GET",
@@ -327,12 +382,12 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     (
         "DELETE",
         "/v1/user/operations/{operation_id}/agent-roles/{role_id}",
-        Cover::Todo,
+        Cover::Propose("propose_agent_change"),
     ),
     (
         "PUT",
         "/v1/user/operations/{operation_id}/agent-roles/{role_id}",
-        Cover::Todo,
+        Cover::Propose("propose_agent_change"),
     ),
     (
         "GET",
@@ -347,17 +402,17 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     (
         "DELETE",
         "/v1/user/operations/{operation_id}/agents/{agent}/clearance",
-        Cover::Todo,
+        Cover::Propose("propose_agent_change"),
     ),
     (
         "PUT",
         "/v1/user/operations/{operation_id}/agents/{agent}/clearance",
-        Cover::Todo,
+        Cover::Propose("propose_agent_change"),
     ),
     (
         "DELETE",
         "/v1/user/operations/{operation_id}/agents/{agent}/hold",
-        Cover::Todo,
+        Cover::Propose("propose_agent_change"),
     ),
     (
         "GET",
@@ -372,7 +427,7 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     (
         "DELETE",
         "/v1/user/operations/{operation_id}/class-authorizations/{id}",
-        Cover::Todo,
+        Cover::Propose("propose_class_authorization_revoke"),
     ),
     (
         "GET",
@@ -402,12 +457,12 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     (
         "POST",
         "/v1/user/operations/{operation_id}/green-ink/{request_id}/answer",
-        Cover::Todo,
+        Cover::Propose("propose_green_ink"),
     ),
     (
         "POST",
         "/v1/user/operations/{operation_id}/green-ink/{request_id}/approve",
-        Cover::Todo,
+        Cover::Propose("propose_green_ink"),
     ),
     (
         "GET",
@@ -417,27 +472,27 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     (
         "POST",
         "/v1/user/operations/{operation_id}/green-ink/{request_id}/rearm",
-        Cover::Todo,
+        Cover::Propose("propose_green_ink"),
     ),
     (
         "POST",
         "/v1/user/operations/{operation_id}/green-ink/{request_id}/reject",
-        Cover::Todo,
+        Cover::Propose("propose_green_ink"),
     ),
     (
         "POST",
         "/v1/user/operations/{operation_id}/green-ink/{request_id}/revoke",
-        Cover::Todo,
+        Cover::Propose("propose_green_ink"),
     ),
     (
         "POST",
         "/v1/user/operations/{operation_id}/green-ink/{request_id}/rework",
-        Cover::Todo,
+        Cover::Propose("propose_green_ink"),
     ),
     (
         "POST",
         "/v1/user/operations/{operation_id}/green-ink/{request_id}/say",
-        Cover::Todo,
+        Cover::Propose("propose_green_ink"),
     ),
     (
         "GET",
@@ -522,7 +577,7 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     (
         "GET",
         "/v1/user/operations/{operation_id}/missions/{mission_id}/ledger",
-        Cover::Todo,
+        Cover::Exempt("no tool reads it yet"),
     ),
     (
         "GET",
@@ -537,12 +592,12 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     (
         "DELETE",
         "/v1/user/operations/{operation_id}/missions/{mission_id}/issues/{reference}",
-        Cover::Todo,
+        Cover::Propose("propose_issue_link"),
     ),
     (
         "POST",
         "/v1/user/operations/{operation_id}/missions/{mission_id}/issues/{reference}/accept",
-        Cover::Todo,
+        Cover::Propose("propose_issue_link"),
     ),
     (
         "POST",
@@ -557,12 +612,12 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     (
         "POST",
         "/v1/user/operations/{operation_id}/missions/{mission_id}/probe",
-        Cover::Todo,
+        Cover::Propose("propose_mission_decision"),
     ),
     (
         "POST",
         "/v1/user/operations/{operation_id}/missions/{mission_id}/rename",
-        Cover::Todo,
+        Cover::Propose("propose_mission_decision"),
     ),
     (
         "GET",
@@ -577,7 +632,7 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     (
         "POST",
         "/v1/user/operations/{operation_id}/missions/{mission_id}/reviews/{gate}/overrule",
-        Cover::Todo,
+        Cover::Propose("propose_mission_decision"),
     ),
     (
         "GET",
@@ -587,22 +642,22 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     (
         "POST",
         "/v1/user/operations/{operation_id}/missions/{mission_id}/settle",
-        Cover::Todo,
+        Cover::Propose("propose_mission_decision"),
     ),
     (
         "POST",
         "/v1/user/operations/{operation_id}/missions/{mission_id}/verdict",
-        Cover::Todo,
+        Cover::Propose("propose_mission_decision"),
     ),
     (
         "POST",
         "/v1/user/operations/{operation_id}/missions/{mission_id}/verify",
-        Cover::Todo,
+        Cover::Propose("propose_mission_decision"),
     ),
     (
         "POST",
         "/v1/user/operations/{operation_id}/missions/{mission_id}/withdraw",
-        Cover::Todo,
+        Cover::Propose("propose_mission_decision"),
     ),
     (
         "GET",
@@ -617,27 +672,27 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     (
         "POST",
         "/v1/user/operations/{operation_id}/pools/{pool}/{account}/clear-limit",
-        Cover::Todo,
+        Cover::Propose("propose_pool_change"),
     ),
     (
         "DELETE",
         "/v1/user/operations/{operation_id}/pools/{pool}/{account}/login",
-        Cover::Todo,
+        Cover::Propose("propose_pool_change"),
     ),
     (
         "POST",
         "/v1/user/operations/{operation_id}/pools/{pool}/{account}/login/stations",
-        Cover::Todo,
+        Cover::Propose("propose_pool_change"),
     ),
     (
         "DELETE",
         "/v1/user/operations/{operation_id}/pools/{pool}/{account}/login/stations/{station}",
-        Cover::Todo,
+        Cover::Propose("propose_pool_change"),
     ),
     (
         "POST",
         "/v1/user/operations/{operation_id}/pools/{pool}/{account}/usage",
-        Cover::Todo,
+        Cover::Propose("propose_pool_change"),
     ),
     (
         "GET",
@@ -647,18 +702,22 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     (
         "POST",
         "/v1/user/operations/{operation_id}/quarantine/{agent_id}",
-        Cover::Todo,
+        Cover::Propose("propose_agent_change"),
     ),
     (
         "POST",
         "/v1/user/operations/{operation_id}/quarantine/{agent_id}/release",
-        Cover::Todo,
+        Cover::Propose("propose_agent_change"),
     ),
-    ("GET", "/v1/user/quarantine", Cover::Todo),
+    (
+        "GET",
+        "/v1/user/quarantine",
+        Cover::Exempt("no tool reads it yet"),
+    ),
     (
         "POST",
         "/v1/user/quarantine/{agent_id}/release",
-        Cover::Todo,
+        Cover::Exempt("no tool proposes it yet"),
     ),
     (
         "GET",
@@ -673,27 +732,27 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     (
         "POST",
         "/v1/user/operations/{operation_id}/sleepers/{name}/authorize",
-        Cover::Todo,
+        Cover::Propose("propose_sleeper"),
     ),
     (
         "POST",
         "/v1/user/operations/{operation_id}/sleepers/{name}/disable",
-        Cover::Todo,
+        Cover::Propose("propose_sleeper"),
     ),
     (
         "POST",
         "/v1/user/operations/{operation_id}/sleepers/{name}/enable",
-        Cover::Todo,
+        Cover::Propose("propose_sleeper"),
     ),
     (
         "POST",
         "/v1/user/operations/{operation_id}/sleepers/{name}/fire",
-        Cover::Todo,
+        Cover::Propose("propose_sleeper"),
     ),
     (
         "POST",
         "/v1/user/operations/{operation_id}/sleepers/{name}/revoke",
-        Cover::Todo,
+        Cover::Propose("propose_sleeper"),
     ),
     (
         "GET",
@@ -750,20 +809,32 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     ("GET", "/v1/user/providers", Cover::Tool("providers")),
     ("GET", "/v1/user/reports/unassessed", Cover::Tool("reports")),
     ("GET", "/v1/user/resources", Cover::Tool("resources")),
-    ("POST", "/v1/user/resources/apply", Cover::Todo),
+    (
+        "POST",
+        "/v1/user/resources/apply",
+        Cover::Propose("propose_resources_apply"),
+    ),
     (
         "GET",
         "/v1/user/roster/operation/{id}/effective",
         Cover::Tool("roster_effective"),
     ),
     ("GET", "/v1/user/roster/{kind}", Cover::Tool("roster")),
-    ("DELETE", "/v1/user/roster/{kind}/schema", Cover::Todo),
+    (
+        "DELETE",
+        "/v1/user/roster/{kind}/schema",
+        Cover::Propose("propose_roster_removal"),
+    ),
     (
         "GET",
         "/v1/user/roster/{kind}/schema",
         Cover::Tool("record_form"),
     ),
-    ("PUT", "/v1/user/roster/{kind}/schema", Cover::Todo),
+    (
+        "PUT",
+        "/v1/user/roster/{kind}/schema",
+        Cover::Propose("propose_roster_edit"),
+    ),
     (
         "DELETE",
         "/v1/user/roster/{kind}/{key}",
@@ -797,7 +868,7 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     (
         "POST",
         "/v1/user/stations/{station_id}/libraries/approve",
-        Cover::Todo,
+        Cover::Propose("propose_library_approval"),
     ),
     (
         "GET",
@@ -973,7 +1044,6 @@ fn every_covering_tool_exists_and_every_exclusion_has_a_reason() {
                 reason.split_whitespace().count() >= 5,
                 "{method} {path}: say why"
             ),
-            Cover::Todo => {}
         }
     }
     for (prefix, reason) in EXEMPT_PREFIXES {
@@ -1018,13 +1088,12 @@ fn the_extractor_reads_chained_methods_constants_and_nested_calls() {
 /// The inventory, printed with `--nocapture`.
 #[test]
 fn the_inventory_counts() {
-    let (mut tools, mut proposals, mut exempt, mut todo) = (0, 0, 0, 0);
+    let (mut tools, mut proposals, mut exempt) = (0, 0, 0);
     for (_, _, cover) in ROUTES {
         match cover {
             Cover::Tool(_) => tools += 1,
             Cover::Propose(_) => proposals += 1,
             Cover::Exempt(_) => exempt += 1,
-            Cover::Todo => todo += 1,
         }
     }
     let listed = super::super::mcp::listed(&views::ViewLimits::default());
@@ -1038,7 +1107,7 @@ fn the_inventory_counts() {
     }
     eprintln!(
         "coverage: {} routes served, {} excluded by prefix, {} in the table: {tools} by a tool, \
-         {proposals} by a proposal, {exempt} excluded, {todo} to do; tools/list is {} tools, {bytes} bytes",
+         {proposals} by a proposal, {exempt} excluded; tools/list is {} tools, {bytes} bytes",
         served_routes().len(),
         served_routes()
             .iter()
@@ -1099,4 +1168,349 @@ async fn the_new_reads_reach_what_the_person_may_read() {
             "{name}"
         );
     }
+}
+
+/// A proposal tool's draft for an input: the exact request, where the person needs the action,
+/// and the action.
+type DraftCase = (
+    &'static str,
+    Value,
+    &'static str,
+    &'static str,
+    Scope,
+    &'static str,
+);
+
+fn drafts() -> Vec<DraftCase> {
+    let on = |operation: &str| Scope::Operation(operation.to_owned());
+    let at = |resource: &str| Scope::Resource(resource.to_owned());
+    vec![
+        (
+            "propose_agent_change",
+            json!({"operation_id": "G", "change": "lift_hold", "agent": "007", "handler": "claude"}),
+            "DELETE",
+            "/v1/user/operations/G/agents/007/hold?handler=claude",
+            on("G"),
+            "agent.configure",
+        ),
+        (
+            "propose_agent_change",
+            json!({"operation_id": "G", "change": "lower_clearance", "agent": "007",
+                   "clearance": "desk", "reason": "r", "expires_in_secs": 60}),
+            "PUT",
+            "/v1/user/operations/G/agents/007/clearance",
+            on("G"),
+            "agent.configure",
+        ),
+        (
+            "propose_agent_change",
+            json!({"operation_id": "G", "change": "quarantine", "agent": "007", "reason": "r"}),
+            "POST",
+            "/v1/user/operations/G/quarantine/007",
+            on("G"),
+            "agent.configure",
+        ),
+        (
+            "propose_account_pins",
+            json!({"name": "ann", "body": {"add": ["x"]}}),
+            "POST",
+            "/v1/user/accounts/ann/pins",
+            at("config:accounts"),
+            "account.manage",
+        ),
+        (
+            "propose_charge_change",
+            json!({"scope": "operation:G", "change": "restart"}),
+            "POST",
+            "/v1/user/charges/operation%3AG/restart",
+            on("G"),
+            "mission.control",
+        ),
+        (
+            "propose_class_authorization_revoke",
+            json!({"operation_id": "G", "id": "c1"}),
+            "DELETE",
+            "/v1/user/operations/G/class-authorizations/c1",
+            on("G"),
+            "approval.class",
+        ),
+        (
+            "propose_compartment_change",
+            json!({"id": "c1", "change": "put_read_in", "subject": "person:a", "propagate": true}),
+            "PUT",
+            "/v1/user/compartments/c1/read-in/person%3Aa",
+            at("compartment:c1"),
+            "compartment.manage",
+        ),
+        (
+            "propose_green_ink",
+            json!({"operation_id": "G", "request_id": "r1", "change": "approve",
+                   "body": {"note": "ok"}}),
+            "POST",
+            "/v1/user/operations/G/green-ink/r1/approve",
+            on("G"),
+            "approval.decide",
+        ),
+        (
+            "propose_key_revoke",
+            json!({"id": "k1"}),
+            "DELETE",
+            "/v1/user/keys/k1",
+            at("config:accounts"),
+            "",
+        ),
+        (
+            "propose_library_approval",
+            json!({"station_id": "hq", "body": {"file": "a.so", "digest": "d", "trust": "unsigned"}}),
+            "POST",
+            "/v1/user/stations/hq/libraries/approve",
+            at("config:plugin"),
+            "plugin.manage",
+        ),
+        (
+            "propose_mission_decision",
+            json!({"operation_id": "G", "mission_id": "m1", "change": "overrule", "gate": "plan",
+                   "decision": "approve", "reason": "r"}),
+            "POST",
+            "/v1/user/operations/G/missions/m1/reviews/plan/overrule",
+            on("G"),
+            "mission.review",
+        ),
+        (
+            "propose_mission_decision",
+            json!({"operation_id": "G", "mission_id": "m1", "change": "verify", "decision": "pass",
+                   "reason": "r"}),
+            "POST",
+            "/v1/user/operations/G/missions/m1/verify",
+            on("G"),
+            "mission.verify",
+        ),
+        (
+            "propose_pool_change",
+            json!({"pool": "p", "account": "a", "change": "clear_limit"}),
+            "POST",
+            "/v1/user/assistant/pools/p/a/clear-limit",
+            at("config:assistant"),
+            "config.manage",
+        ),
+        (
+            "propose_pool_change",
+            json!({"operation_id": "G", "pool": "p", "account": "a",
+                   "change": "remove_login_station", "station": "hq"}),
+            "DELETE",
+            "/v1/user/operations/G/pools/p/a/login/stations/hq",
+            on("G"),
+            "pool.manage",
+        ),
+        (
+            "propose_report_change",
+            json!({"change": "grant_clearance", "subject": "person:a", "classification": "secret"}),
+            "PUT",
+            "/v1/reports/clearances/person%3Aa",
+            at("config:reports"),
+            "access.manage",
+        ),
+        (
+            "propose_report_change",
+            json!({"change": "reopen", "id": "r1", "scope": "station:hq", "reason": "r"}),
+            "POST",
+            "/v1/reports/r1/reopen",
+            at("station:hq"),
+            "station.configure",
+        ),
+        (
+            "propose_resources_apply",
+            json!({"records": [{"kind": "agents", "key": "009", "definition": {}}]}),
+            "POST",
+            "/v1/user/resources/apply",
+            at("config:roster"),
+            "roster.manage",
+        ),
+        (
+            "propose_sign_in_policy",
+            json!({"change": "set", "revision": "r1", "body": {"provider": "p"}}),
+            "PUT",
+            "/v1/user/access/sign-in?revision=r1",
+            at("config:access"),
+            "access.manage",
+        ),
+        (
+            "propose_sleeper",
+            json!({"operation_id": "G", "name": "nightly", "change": "fire", "supersede": true}),
+            "POST",
+            "/v1/user/operations/G/sleepers/nightly/fire",
+            on("G"),
+            "mission.control",
+        ),
+        (
+            "propose_access_change",
+            json!({"change": "set_chief", "revision": "r", "chief": ["person:a"]}),
+            "PUT",
+            "/v1/user/access/chief?revision=r",
+            at("config:access"),
+            "access.manage",
+        ),
+    ]
+}
+
+fn write_tool(name: &str) -> &'static super::super::actions::WriteTool {
+    super::super::actions::write_tools()
+        .iter()
+        .find(|tool| tool.name == name)
+        .unwrap()
+}
+
+#[test]
+fn each_proposal_drafts_the_exact_request_and_names_what_the_person_needs() {
+    for (tool, input, method, path, scope, action) in drafts() {
+        let draft = write_tool(tool)
+            .draft(&input, "p1", None)
+            .unwrap_or_else(|refused| panic!("{tool}: {}", refused.text));
+        assert_eq!(draft.call.method.as_str(), method, "{tool}");
+        assert_eq!(draft.call.path, path, "{tool}");
+        assert_eq!(draft.scope, scope, "{tool}");
+        assert_eq!(draft.action, action, "{tool}");
+    }
+    let approve = write_tool("propose_green_ink")
+        .draft(
+            &json!({"operation_id": "G", "request_id": "r1", "change": "approve",
+                    "body": {"note": "ok"}}),
+            "p1",
+            None,
+        )
+        .unwrap();
+    assert_eq!(approve.call.body, Some(json!({"note": "ok"})));
+    assert!(approve.summary.contains("approve"), "{}", approve.summary);
+}
+
+#[test]
+fn a_proposal_missing_what_its_route_needs_is_refused_before_anything_is_recorded() {
+    let refused = [
+        (
+            "propose_agent_change",
+            json!({"operation_id": "G", "change": "lower_clearance", "agent": "007",
+                   "clearance": "desk"}),
+        ),
+        (
+            "propose_agent_change",
+            json!({"operation_id": "G", "change": "set_role", "role": "r"}),
+        ),
+        (
+            "propose_mission_decision",
+            json!({"operation_id": "G", "mission_id": "m", "change": "settle"}),
+        ),
+        (
+            "propose_green_ink",
+            json!({"operation_id": "G", "request_id": "r", "change": "bless"}),
+        ),
+        (
+            "propose_charge_change",
+            json!({"scope": "bogus", "change": "restart"}),
+        ),
+        (
+            "propose_pool_change",
+            json!({"pool": "p", "account": "a", "change": "read_usage"}),
+        ),
+        (
+            "propose_report_change",
+            json!({"change": "reopen", "id": "r", "scope": "m"}),
+        ),
+        (
+            "propose_report_change",
+            json!({"change": "mark", "id": "r", "scope": "m"}),
+        ),
+        (
+            "propose_sign_in_policy",
+            json!({"change": "set", "revision": "r"}),
+        ),
+        ("propose_resources_apply", json!({"records": []})),
+        (
+            "propose_green_ink",
+            json!({"operation_id": "G", "request_id": "r", "change": "reject",
+                   "body": {"reason": "a\u{202e}b"}}),
+        ),
+        (
+            "propose_sleeper",
+            json!({"operation_id": "G", "name": "n", "change": "delete"}),
+        ),
+        (
+            "propose_access_change",
+            json!({"operation_id": "G", "change": "set_chief", "revision": "r", "chief": []}),
+        ),
+    ];
+    for (tool, input) in refused {
+        let outcome = write_tool(tool).draft(&input, "p1", None);
+        assert!(outcome.is_err(), "{tool} {input}");
+    }
+}
+
+#[tokio::test]
+async fn a_person_lacking_the_action_gets_no_proposal_from_any_new_tool() {
+    let served = served(AssistantConfig::default()).await;
+    let (mut app, job) = accepted(&served, &served.viewer, "Do it all.").await;
+    for (tool, input, _, _, _, action) in drafts() {
+        if action.is_empty() {
+            continue;
+        }
+        let refused = call_tool(&served, &job.mcp_token, tool, input).await;
+        assert_eq!(refused["isError"], true, "{tool}: {refused}");
+        let text = refused["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.starts_with(&format!("Refused: the person may not {action}")),
+            "{tool}: {text}"
+        );
+    }
+    let frames = finish(&served, &mut app, &job).await;
+    assert!(
+        frames.iter().all(|frame| frame["type"] != "proposal"),
+        "{frames:?}"
+    );
+    assert!(audits(&served, "moneypenny.confirmed").is_empty());
+}
+
+#[tokio::test]
+async fn a_confirmed_key_revocation_goes_through_the_route_and_is_audited_as_theirs() {
+    let served = served(AssistantConfig::default()).await;
+    let (mut app, job) = accepted(&served, &served.operator, "Revoke my old key.").await;
+    let proposed = call_tool(
+        &served,
+        &job.mcp_token,
+        "propose_key_revoke",
+        json!({"id": "key-that-is-not-there"}),
+    )
+    .await;
+    assert_eq!(proposed["isError"], false, "{proposed}");
+    let frames = finish(&served, &mut app, &job).await;
+    let proposal = proposal_of(&frames);
+    assert_eq!(proposal["status"], "pending");
+    assert_eq!(proposal["request"]["method"], "DELETE");
+    assert_eq!(
+        proposal["request"]["path"],
+        "/v1/user/keys/key-that-is-not-there"
+    );
+    assert!(audits(&served, "moneypenny.confirmed").is_empty());
+    app.send(WsMessage::Text(
+        json!({"type": "confirm", "proposal": proposal["id"]})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let frames = receive_until(&mut app, |frame| {
+        frame["type"] == "proposal"
+            && frame["proposal"]["status"] != "pending"
+            && frame["proposal"]["status"] != "confirming"
+    })
+    .await;
+    let settled = proposal_of(&frames);
+    assert!(
+        settled["result"]
+            .as_str()
+            .unwrap()
+            .starts_with("AI6 answered"),
+        "{settled}"
+    );
+    let confirmed = audits(&served, "moneypenny.confirmed");
+    assert_eq!(confirmed.len(), 1);
+    assert_eq!(confirmed[0].actor, "operator-007");
 }

@@ -1341,9 +1341,12 @@ impl Assistant {
         let Ok(person) = resolve_signed_in(gateway, &granted.bearer).await else {
             return tools::Outcome::error("The person's sign-in has ended; nothing was proposed.");
         };
-        if authorize_resource_action(gateway, person, draft.scope.resource(), draft.action)
-            .await
-            .is_err()
+        // An empty action is a change the route lets the person make of their own, such as
+        // revoking their own key: the route decides when it is confirmed.
+        if !draft.action.is_empty()
+            && authorize_resource_action(gateway, person, draft.scope.resource(), draft.action)
+                .await
+                .is_err()
         {
             return tools::Outcome::error(format!(
                 "Refused: the person may not {} on {}, so nothing was proposed. Tell them so; \

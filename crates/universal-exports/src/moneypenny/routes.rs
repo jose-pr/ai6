@@ -913,7 +913,7 @@ pub(crate) fn opens(tool: &str, call: &Call) -> Option<Route> {
                 "actions",
             ],
         ) => json!({"page": "missions", "operation_id": operation, "mission_id": mission}),
-        ("propose_charge_wake", ["v1", "user", "charges", scope, "wake"]) => {
+        ("propose_charge_wake" | "propose_charge_change", ["v1", "user", "charges", scope, _]) => {
             match scope.split_once(':') {
                 Some(("operation", id)) => json!({"page": "charges", "operation_id": id}),
                 Some(("station", id)) => json!({"page": "charges", "station_id": id}),
@@ -930,8 +930,85 @@ pub(crate) fn opens(tool: &str, call: &Call) -> Option<Route> {
             "propose_access_change",
             ["v1", "user", "operations", operation, "access", change, ..],
         ) => json!({"page": "access", "tab": access_tab(change), "operation_id": operation}),
-        ("propose_account_change", ["v1", "user", "accounts", ..]) => {
+        ("propose_account_change" | "propose_account_pins", ["v1", "user", "accounts", ..]) => {
             json!({"page": "access", "tab": "accounts"})
+        }
+        ("propose_sign_in_policy", ["v1", "user", "access", "sign-in"]) => {
+            json!({"page": "access", "tab": "accounts"})
+        }
+        ("propose_agent_change", ["v1", "user", "operations", operation, "agent-roles", role]) => {
+            json!({"page": "agents", "tab": "roles", "operation_id": operation, "role": role})
+        }
+        (
+            "propose_agent_change",
+            [
+                "v1",
+                "user",
+                "operations",
+                operation,
+                "agents" | "quarantine",
+                agent,
+                ..,
+            ],
+        ) => json!({"page": "agents", "operation_id": operation, "agent": agent}),
+        (
+            "propose_class_authorization_revoke",
+            [
+                "v1",
+                "user",
+                "operations",
+                operation,
+                "class-authorizations",
+                _,
+            ],
+        ) => json!({"page": "green_ink", "tab": "classes", "operation_id": operation}),
+        ("propose_compartment_change", ["v1", "user", "compartments", id, ..]) => {
+            json!({"page": "compartments", "compartment_id": id})
+        }
+        (
+            "propose_green_ink",
+            [
+                "v1",
+                "user",
+                "operations",
+                operation,
+                "green-ink",
+                request,
+                _,
+            ],
+        ) => json!({"page": "green_ink", "operation_id": operation, "request_id": request}),
+        ("propose_library_approval", ["v1", "user", "stations", station, ..]) => {
+            json!({"page": "stations", "station_id": station, "tab": "overview"})
+        }
+        (
+            "propose_mission_decision",
+            [
+                "v1",
+                "user",
+                "operations",
+                operation,
+                "missions",
+                mission,
+                ..,
+            ],
+        ) => json!({"page": "missions", "operation_id": operation, "mission_id": mission}),
+        ("propose_pool_change", ["v1", "user", "operations", operation, "pools", ..]) => {
+            json!({"page": "pools", "operation_id": operation})
+        }
+        ("propose_pool_change", ["v1", "user", "assistant", "pools", ..]) => {
+            json!({"page": "pools"})
+        }
+        ("propose_report_change", ["v1", "reports", "clearances", ..]) => {
+            json!({"page": "reports"})
+        }
+        ("propose_report_change", ["v1", "reports", report, ..]) => {
+            json!({"page": "reports", "report_id": report})
+        }
+        ("propose_resources_apply", ["v1", "user", "resources", "apply"]) => {
+            json!({"page": "roster"})
+        }
+        ("propose_sleeper", ["v1", "user", "operations", operation, "sleepers", name, _]) => {
+            json!({"page": "sleepers", "operation_id": operation, "sleeper": name})
         }
         _ => return None,
     };

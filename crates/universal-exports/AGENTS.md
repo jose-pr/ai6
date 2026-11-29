@@ -606,7 +606,12 @@ Write tools only propose (an input whose text holds a character AI6 vetting coun
 `propose_mission_control` (cancel, retry, resume, interrupt; mission.control; the proposal ID
 is the idempotency key), `propose_mission_proposal_decision` (mission.create),
 `propose_roster_edit` and `propose_roster_removal` (roster.manage on `config:roster`; kind `assistant`, key `assistant`, is her own settings: the edit is checked as `AssistantSettings` before it is proposed, and its summary ends `Weakens: …` with `AssistantSettings::changes_from` the settings in force, read from the roster as she proposes; none is proposed when they cannot be read),
-`propose_station_settings` (station.configure on `station:<id>`). Each checks its input and
+`propose_station_settings` (station.configure on `station:<id>`), and, in `moneypenny/actions/more.rs`,
+`propose_account_pins`, `propose_agent_change`, `propose_charge_change`, `propose_class_authorization_revoke`,
+`propose_compartment_change`, `propose_green_ink` (the person's Confirm is the signature), `propose_key_revoke`
+(empty action: the route decides), `propose_library_approval`, `propose_mission_decision`, `propose_pool_change`,
+`propose_report_change`, `propose_resources_apply`, `propose_sign_in_policy` and `propose_sleeper`; a tool that takes
+a `body` sends the route's own JSON, which the route reads strictly when it is confirmed. Each checks its input and
 the person's permission through the Authorizer first: without it the tool answers "Refused"
 and records nothing. Otherwise it records a proposal (ID `proposal-<hex>`, the exact method,
 path and body, a summary, the permission it needs) and shows it as a `proposal` entry; the
