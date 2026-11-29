@@ -1302,6 +1302,7 @@ pub ai6::directorates::m::config::StationRuntime::harness: ai6::station::limits:
 pub ai6::directorates::m::config::StationRuntime::head_of_station: ai6::station::limits::HeadOfStationLimits
 pub ai6::directorates::m::config::StationRuntime::history: core::option::Option<usize>
 pub ai6::directorates::m::config::StationRuntime::labels: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub ai6::directorates::m::config::StationRuntime::load_sample_every: core::option::Option<f64>
 pub ai6::directorates::m::config::StationRuntime::loop_min_lines: core::option::Option<usize>
 pub ai6::directorates::m::config::StationRuntime::loop_timeout: core::option::Option<f64>
 pub ai6::directorates::m::config::StationRuntime::max_concurrent_missions: core::option::Option<usize>
@@ -10830,6 +10831,7 @@ pub fn ai6::station::server::StationConfig::with_bootstrap_weakenings(self, allo
 pub fn ai6::station::server::StationConfig::with_config_poll(self, core::time::Duration) -> Self
 pub fn ai6::station::server::StationConfig::with_headquarters_lease(self, core::time::Duration) -> Self
 pub fn ai6::station::server::StationConfig::with_label(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::station::server::StationConfig::with_load_sample_every(self, core::time::Duration) -> Self
 pub fn ai6::station::server::StationConfig::with_loadouts(self, ai6::directorates::q::LoadoutCatalog) -> Self
 pub fn ai6::station::server::StationConfig::with_protected_path(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn ai6::station::server::StationConfig::with_resources_every(self, core::time::Duration) -> Self
@@ -10844,6 +10846,7 @@ pub fn ai6::station::server::StationConfig::default() -> Self
 pub const ai6::station::server::API_TOKEN_FILE: &str
 pub const ai6::station::server::DEFAULT_CONFIG_POLL: core::time::Duration
 pub const ai6::station::server::DEFAULT_LISTEN: core::net::socket_addr::SocketAddr
+pub const ai6::station::server::DEFAULT_LOAD_SAMPLE_EVERY: core::time::Duration
 pub const ai6::station::server::DEFAULT_MAX_CONCURRENT_MISSIONS: usize
 pub const ai6::station::server::DEFAULT_RESOURCES_EVERY: core::time::Duration
 pub fn ai6::station::server::open_sealing_vault(&std::path::Path, &alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>, &str) -> core::io::error::Result<alloc::sync::Arc<ai6::directorates::q::sealing::Vault>>
@@ -15396,6 +15399,7 @@ pub fn ai6::station::server::StationConfig::with_bootstrap_weakenings(self, allo
 pub fn ai6::station::server::StationConfig::with_config_poll(self, core::time::Duration) -> Self
 pub fn ai6::station::server::StationConfig::with_headquarters_lease(self, core::time::Duration) -> Self
 pub fn ai6::station::server::StationConfig::with_label(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::station::server::StationConfig::with_load_sample_every(self, core::time::Duration) -> Self
 pub fn ai6::station::server::StationConfig::with_loadouts(self, ai6::directorates::q::LoadoutCatalog) -> Self
 pub fn ai6::station::server::StationConfig::with_protected_path(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn ai6::station::server::StationConfig::with_resources_every(self, core::time::Duration) -> Self
@@ -15471,6 +15475,7 @@ pub ai6::StationRuntime::harness: ai6::station::limits::HarnessLimits
 pub ai6::StationRuntime::head_of_station: ai6::station::limits::HeadOfStationLimits
 pub ai6::StationRuntime::history: core::option::Option<usize>
 pub ai6::StationRuntime::labels: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub ai6::StationRuntime::load_sample_every: core::option::Option<f64>
 pub ai6::StationRuntime::loop_min_lines: core::option::Option<usize>
 pub ai6::StationRuntime::loop_timeout: core::option::Option<f64>
 pub ai6::StationRuntime::max_concurrent_missions: core::option::Option<usize>

@@ -8880,6 +8880,15 @@
           "title": "Sample a Theater's resources every",
           "description": "Seconds between samples of each remote Theater's resources; 0 leaves only the requirements probe. Default: 60."
         },
+        "load_sample_every": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "seconds",
+          "title": "Sample this host's load every",
+          "description": "Seconds between samples of this host's load on a Windows Station, which has no load average of its own and estimates one from the processor queue and the busy CPUs; 0 leaves the load unknown. Other hosts ignore it. Default: 5."
+        },
         "safe_house_caches": {
           "type": [
             "array",
