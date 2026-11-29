@@ -1538,6 +1538,43 @@ mod tests {
         let hand_off = latest_hand_off(&mission_id).expect("the second attempt is briefed");
         assert!(hand_off.contains(&reason), "{hand_off}");
         assert!(hand_off.contains("- text: tick"), "{hand_off}");
+        // What the first Run said went into the ledger as it ran, not only the prompts.
+        let ledger = a
+            .intake
+            .run_ledger(&mission_id)
+            .unwrap()
+            .expect("the Mission has a ledger");
+        assert!(
+            ledger
+                .lines
+                .iter()
+                .any(|line| line.contains("agent_message_chunk") && line.contains("tick")),
+            "{:?}",
+            ledger.lines
+        );
+        // The second attempt starts from the Mission's ledger too: the first Run's events,
+        // replayed and quoted, and the timeline says so.
+        let seeded = RECORDED_STARTS
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|start| start.mission_id.as_str() == mission_id.as_str())
+            .map(|start| start.initial_context.clone())
+            .unwrap();
+        assert!(
+            seeded.iter().any(|text| text
+                .lines()
+                .any(|line| line.starts_with('|') && line.contains("tick"))),
+            "{seeded:?}"
+        );
+        assert!(
+            seeded
+                .iter()
+                .any(|text| text
+                    .starts_with("The history above is what this Mission's earlier Runs")),
+            "{seeded:?}"
+        );
         assert_eq!(finish(&a, &mission_id).await.len(), DRIP_TICKS as usize);
         a.stopping.store(true, Ordering::Release);
     }

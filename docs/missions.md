@@ -924,6 +924,21 @@ What it was last seen doing, oldest first:
 - tool: Edit
 ```
 
+The note is joined by the Mission's **Run ledger** ([Run ledger](#run-ledger)): the new Run's
+initial context also holds the ledger's current context (the latest compaction summary and the
+turns after it, newest whole turns first when `[ledger] seed_bytes` is smaller than the
+history), replayed with every line quoted, so a history cannot pass for an instruction and no
+tool is run again. A note after it lists what did not carry over and, when the window left
+turns out, asks the Run to compact its conversation before it goes on. Because the Registry
+holds the ledger, a Station other than the one that lost the Run seeds it the same way. A Run
+that moves to another Agent's route, or that a person moves, is a new run of the same Mission
+and starts the same way. What was done goes on the Operation's timeline (`ledger`, `seeded`).
+`[ledger] seed_new_runs` off leaves the hand-off note alone; the Antigravity CLI has no writer
+for its transcript yet, so its Runs always do. The handler crates `coqui-acp-claude` and
+`coqui-acp-codex` can write a harness's own transcript from the ledger
+(`ai6::directorates::section_00::ledger_seed`); the Station gives every handler the replay for
+now.
+
 The work survives only if it was **checkpointed**. With `workspace.settings.checkpoint_remote` set
 (see [Operations](operations.md#workspace)), the Station saves each running Run's safe
 house every `checkpoint_secs`: one commit on top of the branch's own commits that also

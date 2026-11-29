@@ -12256,6 +12256,12 @@
               "title": "Ledger given to a new Run",
               "description": "Bytes of a Mission's ledger a new Run is given, its newest whole turns after the latest compaction summary; the rest is left out, said so in the loss report, and the Run is asked to compact first. `none` gives it the whole current context.",
               "default": 393216
+            },
+            "seed_new_runs": {
+              "type": "boolean",
+              "title": "Start new Runs from the ledger",
+              "description": "Whether a Run that continues a lost one, moves to another route or is moved by a person starts from the Mission's ledger. Off, it gets the hand-off note alone.",
+              "default": true
             }
           },
           "additionalProperties": false,
@@ -12266,7 +12272,8 @@
             "batch_lines": 32,
             "batch_wait": 2.0,
             "redact_issued_secrets": true,
-            "seed_bytes": 393216
+            "seed_bytes": 393216,
+            "seed_new_runs": true
           }
         },
         "ops": {

@@ -5739,6 +5739,15 @@ async fn start_mission(
         };
         initial_context.push(recovery::hand_off(lost, work));
     }
+    // A Run that continues an earlier one starts from the Mission's ledger as well as the note.
+    if earlier.is_some() {
+        initial_context.extend(ledger::new_run_context(
+            &state,
+            mission.operation_id.as_deref(),
+            mission_id.as_str(),
+            &handler_provider,
+        ));
+    }
     initial_context.extend(request.initial_context);
     let configured = credentials::run_environment(&state, &agent.id, &agent.env);
     let mut environment = if review {

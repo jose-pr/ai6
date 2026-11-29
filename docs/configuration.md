@@ -1639,6 +1639,7 @@ Turning `redact_issued_secrets` off is reported as a weakening when the Station 
 | `batch_wait` | 2 | **Longest wait before a ledger write.** Seconds the oldest gathered line waits before the batch is written. |
 | `redact_issued_secrets` | `true` | **Redact issued secrets in ledgers.** Whether the values of the secrets the Station issued to a Run (its environment, at least `[secrets] min_matched_bytes` long) are replaced in the ledger, which records how many it replaced. Off keeps them as the Run saw them, a weakening: anyone who can read the ledger can read them. |
 | `seed_bytes` | 384 KiB | **Ledger given to a new Run.** Bytes of a Mission's ledger a new Run is given, its newest whole turns after the latest compaction summary; the rest is left out, said so in the loss report, and the Run is asked to compact first. `none` gives it the whole current context. |
+| `seed_new_runs` | `true` | **Start new Runs from the ledger.** Whether a Run that continues a lost one, moves to another route or is moved by a person starts from the Mission's ledger. Off, it gets the hand-off note alone. |
 <!-- schema:record.station.ledger:end -->
 
 The `cables` record takes `grants`, `inbound` and `channels`, and the relay's limits:

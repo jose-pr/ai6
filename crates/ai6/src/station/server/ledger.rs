@@ -26,6 +26,7 @@ use serde_json::json;
 
 use super::{DaemonState, unix_now};
 use crate::directorates::registry::ledgers::{LedgerWrite, RunLedgerStore};
+use crate::directorates::registry::timeline::TimelineEvent;
 use crate::directorates::section_00::session_command::{COMPACTED_EVENT, SessionChange};
 use crate::station::limits::LedgerSettings;
 
@@ -351,6 +352,93 @@ fn withheld(line: &Line, why: &str) -> Line {
     replacement
 }
 
+/// What a Run that continues Mission `mission` is given of the Mission's ledger, as pieces of
+/// initial context: the history replayed and quoted, and a note of what did not carry. Nothing
+/// when the Station keeps no ledger, `[ledger] seed_new_runs` is off, the ledger is empty or the
+/// handler cannot start from one; what it did is put on the Operation's timeline.
+pub(super) fn new_run_context(
+    state: &DaemonState,
+    operation: Option<&str>,
+    mission: &str,
+    handler: &str,
+) -> Vec<String> {
+    let settings = state.station.limits().ledger.clone();
+    if !settings.keep || !settings.seed_new_runs {
+        return Vec::new();
+    }
+    let ledger = match state.intake.run_ledger(mission) {
+        Ok(Some(ledger)) if !ledger.lines.is_empty() => ledger,
+        Ok(_) => return Vec::new(),
+        Err(error) => {
+            eprintln!("ai6: Mission {mission}: its Run ledger could not be read: {error}");
+            return Vec::new();
+        }
+    };
+    let (context, said) = context_of(&ledger, handler, settings.seed_bytes.get());
+    if let Some(operation) = operation {
+        let event = TimelineEvent::new("ledger", "seeded", operation, state.clock.now() as f64)
+            .mission(mission)
+            .detail("detail", said);
+        let _ = state.intake.record_event(&event);
+    }
+    context
+}
+
+/// The context a ledger gives a new Run of `handler`, and a sentence for the timeline.
+fn context_of(
+    ledger: &crate::directorates::registry::ledgers::RunLedger,
+    handler: &str,
+    window: Option<u64>,
+) -> (Vec<String>, String) {
+    use crate::directorates::section_00::ledger_seed::{ANTIGRAVITY, SeedRequest, Seeding, seed};
+    let session = derived_uuid(&ledger.mission, "ai6-seed", 0);
+    // The ledger is replayed as context for every handler that can take it: a harness's own
+    // transcript is the handlers' to write, and each reads the quoted history the same way.
+    let target = if handler == ANTIGRAVITY {
+        ANTIGRAVITY
+    } else {
+        "acp"
+    };
+    let seeded = match seed(
+        ledger,
+        &SeedRequest::new(target, "/", &session).window(window),
+    ) {
+        Ok(seeded) => seeded,
+        Err(error) => return (Vec::new(), format!("the ledger was not used: {error}")),
+    };
+    match &seeded.seeding {
+        Seeding::Context { text } => {
+            let mut pieces = vec![text.clone()];
+            let mut note = String::from(
+                "The history above is what this Mission's earlier Runs were asked and answered.",
+            );
+            if seeded.dropped_turns > 0 {
+                note.push_str(&format!(
+                    " It holds only the newest turns: {} older ones did not fit, so compact your \
+                     conversation before you go on.",
+                    seeded.dropped_turns
+                ));
+            }
+            if !seeded.losses.is_empty() {
+                note.push_str(&format!(" Not carried over: {}.", seeded.losses.join("; ")));
+            }
+            pieces.push(note);
+            let said = format!(
+                "started from the ledger ({} turns left out); not carried: {}",
+                seeded.dropped_turns,
+                if seeded.losses.is_empty() {
+                    "nothing reported".to_owned()
+                } else {
+                    seeded.losses.join("; ")
+                }
+            );
+            (pieces, said)
+        }
+        Seeding::Refused { reason } => (Vec::new(), format!("the ledger was not used: {reason}")),
+        _ => (Vec::new(), "the ledger was not used".to_owned()),
+    }
+}
+
 /// Every Mission's ledger this Station is writing.
 #[derive(Default)]
 pub(super) struct LedgerBook {
@@ -493,6 +581,79 @@ mod tests {
 
     fn done() -> AgentEvent {
         AgentEvent::new(COMPLETED_EVENT, None)
+    }
+
+    fn held(lines: Vec<String>) -> crate::directorates::registry::ledgers::RunLedger {
+        crate::directorates::registry::ledgers::RunLedger {
+            mission: MISSION.into(),
+            operation: "G".into(),
+            header: format!(
+                r#"{{"format":"coqui-acp-history","version":1,"id":"{MISSION}","origin":{{"harness":"ai6"}}}}"#
+            ),
+            lines,
+            cut: 0,
+            updated_at: 1.0,
+        }
+    }
+
+    fn turn(question: &str, answer: &str) -> Vec<String> {
+        [
+            Line::text_prompt(question),
+            Line::update(json!({
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": answer},
+            })),
+            Line::turn_end(Stop::Acp(StopReason::EndTurn)),
+        ]
+        .iter()
+        .map(|line| line.to_json().unwrap())
+        .collect()
+    }
+
+    #[test]
+    fn a_new_run_is_given_the_history_quoted_and_what_did_not_carry() {
+        let ledger = held([turn("first question", "an answer"), turn("second", "more")].concat());
+        let (pieces, said) = context_of(&ledger, "claude", None);
+        assert_eq!(pieces.len(), 2, "{pieces:?}");
+        assert!(
+            pieces[0]
+                .lines()
+                .any(|line| line.starts_with('|') && line.contains("first question")),
+            "{}",
+            pieces[0]
+        );
+        assert!(pieces[1].starts_with("The history above is what this Mission's earlier Runs"));
+        assert!(said.starts_with("started from the ledger"), "{said}");
+    }
+
+    #[test]
+    fn a_ledger_past_the_window_says_so_and_asks_for_a_compaction() {
+        let ledger = held(
+            [
+                turn("first question", &"x".repeat(2_000)),
+                turn("second", "ok"),
+            ]
+            .concat(),
+        );
+        let (pieces, said) = context_of(&ledger, "codex", Some(1_500));
+        assert!(pieces[0].contains("second") && !pieces[0].contains("first question"));
+        assert!(
+            pieces[1].contains("compact your conversation"),
+            "{}",
+            pieces[1]
+        );
+        assert!(said.contains("1 turns left out"), "{said}");
+    }
+
+    #[test]
+    fn antigravity_is_refused_and_a_broken_ledger_is_not_used() {
+        let ledger = held(turn("q", "a"));
+        let (pieces, said) = context_of(&ledger, "antigravity", None);
+        assert!(pieces.is_empty());
+        assert!(said.contains("no writer"), "{said}");
+        let broken = held(vec!["not json".into()]);
+        let (pieces, said) = context_of(&broken, "claude", None);
+        assert!(pieces.is_empty() && said.contains("not used"), "{said}");
     }
 
     fn stored(registry: &FileRegistry) -> coqui_acp_history::Document {

@@ -1603,6 +1603,11 @@ pub struct LedgerSettings {
     #[schema(title = "Ledger given to a new Run", format = "bytes")]
     #[map(default = LedgerSettings::default().seed_bytes)]
     pub seed_bytes: Limit,
+    /// Whether a Run that continues a lost one, moves to another route or is moved by a person
+    /// starts from the Mission's ledger. Off, it gets the hand-off note alone.
+    #[schema(title = "Start new Runs from the ledger")]
+    #[map(default = LedgerSettings::default().seed_new_runs)]
+    pub seed_new_runs: bool,
 }
 
 impl Default for LedgerSettings {
@@ -1613,6 +1618,7 @@ impl Default for LedgerSettings {
             batch_wait: Seconds(std::time::Duration::from_secs(2)),
             redact_issued_secrets: true,
             seed_bytes: Limit::at(384 * KIB),
+            seed_new_runs: true,
         }
     }
 }
