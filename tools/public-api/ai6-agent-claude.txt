@@ -18,6 +18,7 @@ impl core::default::Default for ai6_agent_claude::ClaudeConfig
 pub fn ai6_agent_claude::ClaudeConfig::default() -> Self
 pub struct ai6_agent_claude::ClaudeHandler
 impl ai6::directorates::section_00::agent::AgentHandler for ai6_agent_claude::ClaudeHandler
+pub fn ai6_agent_claude::ClaudeHandler::assistant_network(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6_agent_claude::ClaudeHandler::assistant_scripts(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6_agent_claude::ClaudeHandler::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6_agent_claude::ClaudeHandler::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>

@@ -1305,6 +1305,7 @@ pub ai6::directorates::m::config::StationRuntime::harness: ai6::station::limits:
 pub ai6::directorates::m::config::StationRuntime::head_of_station: ai6::station::limits::HeadOfStationLimits
 pub ai6::directorates::m::config::StationRuntime::history: core::option::Option<usize>
 pub ai6::directorates::m::config::StationRuntime::labels: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub ai6::directorates::m::config::StationRuntime::ledger: ai6::station::limits::LedgerSettings
 pub ai6::directorates::m::config::StationRuntime::load_sample_every: core::option::Option<f64>
 pub ai6::directorates::m::config::StationRuntime::loop_min_lines: core::option::Option<usize>
 pub ai6::directorates::m::config::StationRuntime::loop_timeout: core::option::Option<f64>
@@ -4537,6 +4538,9 @@ impl ai6::AccountPool
 pub fn ai6::AccountPool::account(self, ai6::Account) -> Self
 pub fn ai6::AccountPool::accounts(&self) -> impl core::iter::traits::iterator::Iterator<Item = &ai6::Account>
 pub fn ai6::AccountPool::admits(&self, core::option::Option<&str>, &[alloc::string::String]) -> bool
+pub fn ai6::AccountPool::assistant_hosts(&self) -> &[alloc::string::String]
+pub fn ai6::AccountPool::assistant_network(self, core::option::Option<ai6::directorates::m::assistant::NetworkPolicy>, impl core::iter::traits::collect::IntoIterator<Item = impl core::convert::Into<alloc::string::String>>) -> Self
+pub fn ai6::AccountPool::assistant_network_policy(&self) -> core::option::Option<ai6::directorates::m::assistant::NetworkPolicy>
 pub fn ai6::AccountPool::balancing(&self) -> ai6::PoolStrategy
 pub fn ai6::AccountPool::get(&self, &str) -> core::option::Option<&ai6::Account>
 pub fn ai6::AccountPool::handler(&self) -> &str
@@ -4550,6 +4554,7 @@ pub fn ai6::AccountPool::operation_globs(&self) -> &[alloc::string::String]
 pub fn ai6::AccountPool::operations(self, impl core::iter::traits::collect::IntoIterator<Item = impl core::convert::Into<alloc::string::String>>) -> Self
 pub fn ai6::AccountPool::strategy(self, ai6::PoolStrategy) -> Self
 pub fn ai6::AccountPool::validate(&self) -> core::result::Result<(), alloc::string::String>
+pub fn ai6::AccountPool::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
 pub struct ai6::directorates::q::CommandLogin
 impl ai6::CommandLogin
 pub fn ai6::CommandLogin::with_timeout(self, core::time::Duration) -> Self
@@ -6057,8 +6062,8 @@ pub fn ai6::directorates::registry::store::FileRegistry::quarantine_agent(&self,
 pub fn ai6::directorates::registry::store::FileRegistry::quarantines(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::quarantine::Quarantine>>
 pub fn ai6::directorates::registry::store::FileRegistry::record_incident(&self, &str, ai6::directorates::medical::quarantine::Incident) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::directorates::registry::store::FileRegistry::release_quarantine(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
-pub trait ai6::directorates::registry::backend::RegistryBackend: ai6::directorates::registry::backend::Limited + ai6::directorates::registry::accounts::AccountStore + ai6::directorates::registry::agent_records::AgentRecordStore + ai6::directorates::registry::api_keys::ApiKeyStore + ai6::directorates::registry::principals::PrincipalStore + ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::store::StationStore + ai6::directorates::registry::store::AccessTokenStore + ai6::directorates::registry::store::CableStore + ai6::directorates::registry::store::AuditStore + ai6::directorates::registry::store::AgentRoleStore + ai6::directorates::registry::approvals::ApprovalStore + ai6::directorates::registry::assistant_log::AssistantLogStore + ai6::directorates::registry::clearance::ClearanceStore + ai6::directorates::registry::factors::FactorStore + ai6::directorates::registry::controls::ControlStore + ai6::directorates::registry::holds::HoldStore + ai6::directorates::registry::knowledge::KnowledgeStore + ai6::directorates::registry::logbook::LogbookStore + ai6::directorates::registry::mission_issues::MissionIssueStore + ai6::directorates::registry::reviews::MissionReviewStore + ai6::directorates::registry::quarantine::QuarantineStore + ai6::directorates::registry::reports::ReportStore + ai6::directorates::registry::sealed::SealedStore + ai6::directorates::registry::contexts::RunContextStore + ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::sleepers::SleeperStore + ai6::directorates::registry::sources::SourceStore + ai6::directorates::registry::timeline::TimelineStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::vetting::VettingStore + ai6::directorates::registry::charges::ChargeStore + core::marker::Send + core::marker::Sync
-impl<T> ai6::directorates::registry::backend::RegistryBackend for T where T: ai6::directorates::registry::backend::Limited + ai6::directorates::registry::accounts::AccountStore + ai6::directorates::registry::agent_records::AgentRecordStore + ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::store::StationStore + ai6::directorates::registry::store::AccessTokenStore + ai6::directorates::registry::store::CableStore + ai6::directorates::registry::store::AuditStore + ai6::directorates::registry::store::AgentRoleStore + ai6::directorates::registry::approvals::ApprovalStore + ai6::directorates::registry::assistant_log::AssistantLogStore + ai6::directorates::registry::clearance::ClearanceStore + ai6::directorates::registry::factors::FactorStore + ai6::directorates::registry::controls::ControlStore + ai6::directorates::registry::holds::HoldStore + ai6::directorates::registry::knowledge::KnowledgeStore + ai6::directorates::registry::api_keys::ApiKeyStore + ai6::directorates::registry::principals::PrincipalStore + ai6::directorates::registry::logbook::LogbookStore + ai6::directorates::registry::mission_issues::MissionIssueStore + ai6::directorates::registry::reviews::MissionReviewStore + ai6::directorates::registry::quarantine::QuarantineStore + ai6::directorates::registry::reports::ReportStore + ai6::directorates::registry::sealed::SealedStore + ai6::directorates::registry::contexts::RunContextStore + ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::sleepers::SleeperStore + ai6::directorates::registry::sources::SourceStore + ai6::directorates::registry::timeline::TimelineStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::vetting::VettingStore + ai6::directorates::registry::charges::ChargeStore + core::marker::Send + core::marker::Sync
+pub trait ai6::directorates::registry::backend::RegistryBackend: ai6::directorates::registry::backend::Limited + ai6::directorates::registry::accounts::AccountStore + ai6::directorates::registry::agent_records::AgentRecordStore + ai6::directorates::registry::api_keys::ApiKeyStore + ai6::directorates::registry::principals::PrincipalStore + ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::store::StationStore + ai6::directorates::registry::store::AccessTokenStore + ai6::directorates::registry::store::CableStore + ai6::directorates::registry::store::AuditStore + ai6::directorates::registry::store::AgentRoleStore + ai6::directorates::registry::approvals::ApprovalStore + ai6::directorates::registry::assistant_log::AssistantLogStore + ai6::directorates::registry::clearance::ClearanceStore + ai6::directorates::registry::factors::FactorStore + ai6::directorates::registry::controls::ControlStore + ai6::directorates::registry::holds::HoldStore + ai6::directorates::registry::knowledge::KnowledgeStore + ai6::directorates::registry::logbook::LogbookStore + ai6::directorates::registry::mission_issues::MissionIssueStore + ai6::directorates::registry::reviews::MissionReviewStore + ai6::directorates::registry::quarantine::QuarantineStore + ai6::directorates::registry::reports::ReportStore + ai6::directorates::registry::sealed::SealedStore + ai6::directorates::registry::contexts::RunContextStore + ai6::directorates::registry::ledgers::RunLedgerStore + ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::sleepers::SleeperStore + ai6::directorates::registry::sources::SourceStore + ai6::directorates::registry::timeline::TimelineStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::vetting::VettingStore + ai6::directorates::registry::charges::ChargeStore + core::marker::Send + core::marker::Sync
+impl<T> ai6::directorates::registry::backend::RegistryBackend for T where T: ai6::directorates::registry::backend::Limited + ai6::directorates::registry::accounts::AccountStore + ai6::directorates::registry::agent_records::AgentRecordStore + ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::store::StationStore + ai6::directorates::registry::store::AccessTokenStore + ai6::directorates::registry::store::CableStore + ai6::directorates::registry::store::AuditStore + ai6::directorates::registry::store::AgentRoleStore + ai6::directorates::registry::approvals::ApprovalStore + ai6::directorates::registry::assistant_log::AssistantLogStore + ai6::directorates::registry::clearance::ClearanceStore + ai6::directorates::registry::factors::FactorStore + ai6::directorates::registry::controls::ControlStore + ai6::directorates::registry::holds::HoldStore + ai6::directorates::registry::knowledge::KnowledgeStore + ai6::directorates::registry::api_keys::ApiKeyStore + ai6::directorates::registry::principals::PrincipalStore + ai6::directorates::registry::logbook::LogbookStore + ai6::directorates::registry::mission_issues::MissionIssueStore + ai6::directorates::registry::reviews::MissionReviewStore + ai6::directorates::registry::quarantine::QuarantineStore + ai6::directorates::registry::reports::ReportStore + ai6::directorates::registry::sealed::SealedStore + ai6::directorates::registry::contexts::RunContextStore + ai6::directorates::registry::ledgers::RunLedgerStore + ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::sleepers::SleeperStore + ai6::directorates::registry::sources::SourceStore + ai6::directorates::registry::timeline::TimelineStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::vetting::VettingStore + ai6::directorates::registry::charges::ChargeStore + core::marker::Send + core::marker::Sync
 pub trait ai6::directorates::registry::backend::ReportStore
 pub fn ai6::directorates::registry::backend::ReportStore::change_report(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
 pub fn ai6::directorates::registry::backend::ReportStore::change_report_rated(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>, ai6::directorates::registry::reports::SourceRating<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
@@ -6104,6 +6109,15 @@ impl ai6::directorates::registry::contexts::RunContextStore for ai6::directorate
 pub fn ai6::directorates::registry::store::FileRegistry::conversation_contexts(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::contexts::RunContext>>
 pub fn ai6::directorates::registry::store::FileRegistry::file_run_context(&self, &ai6::directorates::registry::contexts::RunContext) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::run_context(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::contexts::RunContext>>
+pub trait ai6::directorates::registry::backend::RunLedgerStore
+pub fn ai6::directorates::registry::backend::RunLedgerStore::append_run_ledger(&self, &ai6::directorates::registry::ledgers::LedgerWrite<'_>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::backend::RunLedgerStore::run_ledger(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::ledgers::RunLedger>>
+impl ai6::directorates::registry::ledgers::RunLedgerStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::append_run_ledger(&self, &ai6::directorates::registry::ledgers::LedgerWrite<'_>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::run_ledger(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::ledgers::RunLedger>>
+impl ai6::directorates::registry::ledgers::RunLedgerStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::append_run_ledger(&self, &ai6::directorates::registry::ledgers::LedgerWrite<'_>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::run_ledger(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::ledgers::RunLedger>>
 pub trait ai6::directorates::registry::backend::RunStore
 pub fn ai6::directorates::registry::backend::RunStore::file_final_report(&self, &ai6::directorates::registry::runs::FinalReport) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::backend::RunStore::final_report(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::FinalReport>>
@@ -7026,6 +7040,41 @@ pub fn ai6::directorates::registry::store::FileRegistry::report_versions(&self, 
 pub fn ai6::directorates::registry::store::FileRegistry::write_report(&self, &ai6::directorates::registry::reports::Report, u64) -> core::result::Result<ai6::directorates::registry::reports::Report, ai6::directorates::registry::knowledge::ReportWriteError>
 pub fn ai6::directorates::registry::knowledge::matching(alloc::vec::Vec<ai6::directorates::registry::reports::Report>, &ai6::directorates::registry::knowledge::ReportQuery) -> alloc::vec::Vec<ai6::directorates::registry::reports::Report>
 pub fn ai6::directorates::registry::knowledge::search_terms(&str) -> alloc::vec::Vec<alloc::string::String>
+pub mod ai6::directorates::registry::ledgers
+#[non_exhaustive] pub struct ai6::directorates::registry::ledgers::LedgerContext
+pub ai6::directorates::registry::ledgers::LedgerContext::first_line: u64
+pub ai6::directorates::registry::ledgers::LedgerContext::lines: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::registry::ledgers::LedgerContext::mid_turn: bool
+pub ai6::directorates::registry::ledgers::LedgerContext::summary: core::option::Option<alloc::string::String>
+#[non_exhaustive] pub struct ai6::directorates::registry::ledgers::LedgerWrite<'a>
+pub ai6::directorates::registry::ledgers::LedgerWrite::at: f64
+pub ai6::directorates::registry::ledgers::LedgerWrite::header: &'a str
+pub ai6::directorates::registry::ledgers::LedgerWrite::lines: &'a [alloc::string::String]
+pub ai6::directorates::registry::ledgers::LedgerWrite::mission: &'a str
+pub ai6::directorates::registry::ledgers::LedgerWrite::operation: &'a str
+impl<'a> ai6::directorates::registry::ledgers::LedgerWrite<'a>
+pub fn ai6::directorates::registry::ledgers::LedgerWrite<'a>::new(&'a str, &'a str, &'a str, &'a [alloc::string::String], f64) -> Self
+#[non_exhaustive] pub struct ai6::directorates::registry::ledgers::RunLedger
+pub ai6::directorates::registry::ledgers::RunLedger::cut: u64
+pub ai6::directorates::registry::ledgers::RunLedger::header: alloc::string::String
+pub ai6::directorates::registry::ledgers::RunLedger::lines: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::registry::ledgers::RunLedger::mission: alloc::string::String
+pub ai6::directorates::registry::ledgers::RunLedger::operation: alloc::string::String
+pub ai6::directorates::registry::ledgers::RunLedger::updated_at: f64
+impl ai6::directorates::registry::ledgers::RunLedger
+pub fn ai6::directorates::registry::ledgers::RunLedger::context(&self) -> core::result::Result<ai6::directorates::registry::ledgers::LedgerContext, coqui_acp_history::error::HistoryError>
+impl ai6::directorates::registry::ledgers::RunLedger
+pub fn ai6::directorates::registry::ledgers::RunLedger::document(&self) -> core::result::Result<coqui_acp_history::document::Document, coqui_acp_history::error::HistoryError>
+pub fn ai6::directorates::registry::ledgers::RunLedger::text(&self) -> alloc::string::String
+pub trait ai6::directorates::registry::ledgers::RunLedgerStore
+pub fn ai6::directorates::registry::ledgers::RunLedgerStore::append_run_ledger(&self, &ai6::directorates::registry::ledgers::LedgerWrite<'_>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::ledgers::RunLedgerStore::run_ledger(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::ledgers::RunLedger>>
+impl ai6::directorates::registry::ledgers::RunLedgerStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::append_run_ledger(&self, &ai6::directorates::registry::ledgers::LedgerWrite<'_>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::run_ledger(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::ledgers::RunLedger>>
+impl ai6::directorates::registry::ledgers::RunLedgerStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::append_run_ledger(&self, &ai6::directorates::registry::ledgers::LedgerWrite<'_>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::run_ledger(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::ledgers::RunLedger>>
 pub mod ai6::directorates::registry::limits
 #[non_exhaustive] pub struct ai6::directorates::registry::limits::AccountLimits
 pub ai6::directorates::registry::limits::AccountLimits::claims: ai6::bounds::Limit
@@ -7143,6 +7192,12 @@ pub ai6::directorates::registry::limits::IssueLimits::replies_per_mission: ai6::
 pub ai6::directorates::registry::limits::IssueLimits::reply_bytes: ai6::bounds::Limit
 impl core::default::Default for ai6::directorates::registry::limits::IssueLimits
 pub fn ai6::directorates::registry::limits::IssueLimits::default() -> Self
+#[non_exhaustive] pub struct ai6::directorates::registry::limits::LedgerLimits
+pub ai6::directorates::registry::limits::LedgerLimits::ledger_bytes: ai6::bounds::Limit
+pub ai6::directorates::registry::limits::LedgerLimits::ledgers: ai6::bounds::Limit
+pub ai6::directorates::registry::limits::LedgerLimits::line_bytes: ai6::bounds::Limit
+impl core::default::Default for ai6::directorates::registry::limits::LedgerLimits
+pub fn ai6::directorates::registry::limits::LedgerLimits::default() -> Self
 pub struct ai6::directorates::registry::limits::LiveLimits(_)
 impl ai6::directorates::registry::limits::LiveLimits
 pub fn ai6::directorates::registry::limits::LiveLimits::get(&self) -> alloc::sync::Arc<ai6::directorates::registry::limits::RegistryLimits>
@@ -7198,6 +7253,7 @@ pub ai6::directorates::registry::limits::RegistryLimits::files: ai6::directorate
 pub ai6::directorates::registry::limits::RegistryLimits::held: ai6::directorates::registry::limits::HeldLimits
 pub ai6::directorates::registry::limits::RegistryLimits::holds: ai6::directorates::registry::limits::HoldLimits
 pub ai6::directorates::registry::limits::RegistryLimits::issues: ai6::directorates::registry::limits::IssueLimits
+pub ai6::directorates::registry::limits::RegistryLimits::ledgers: ai6::directorates::registry::limits::LedgerLimits
 pub ai6::directorates::registry::limits::RegistryLimits::logbook: ai6::directorates::registry::limits::LogbookLimits
 pub ai6::directorates::registry::limits::RegistryLimits::principals: ai6::directorates::registry::limits::PrincipalLimits
 pub ai6::directorates::registry::limits::RegistryLimits::proposals: ai6::directorates::registry::limits::ProposalLimits
@@ -8657,6 +8713,9 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::report_candidates(&self, &
 pub fn ai6::directorates::registry::sql::SqlRegistry::report_scopes(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::reports::ReportScope>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::report_versions(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::reports::Report>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::write_report(&self, &ai6::directorates::registry::reports::Report, u64) -> core::result::Result<ai6::directorates::registry::reports::Report, ai6::directorates::registry::knowledge::ReportWriteError>
+impl ai6::directorates::registry::ledgers::RunLedgerStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::append_run_ledger(&self, &ai6::directorates::registry::ledgers::LedgerWrite<'_>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::run_ledger(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::ledgers::RunLedger>>
 impl ai6::directorates::registry::logbook::LogbookStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::file_station_report(&self, &ai6::directorates::registry::logbook::StationReport) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::logbook(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::logbook::StationReport>>
@@ -8994,6 +9053,9 @@ pub fn ai6::directorates::registry::store::FileRegistry::report_candidates(&self
 pub fn ai6::directorates::registry::store::FileRegistry::report_scopes(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::reports::ReportScope>>
 pub fn ai6::directorates::registry::store::FileRegistry::report_versions(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::reports::Report>>
 pub fn ai6::directorates::registry::store::FileRegistry::write_report(&self, &ai6::directorates::registry::reports::Report, u64) -> core::result::Result<ai6::directorates::registry::reports::Report, ai6::directorates::registry::knowledge::ReportWriteError>
+impl ai6::directorates::registry::ledgers::RunLedgerStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::append_run_ledger(&self, &ai6::directorates::registry::ledgers::LedgerWrite<'_>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::run_ledger(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::ledgers::RunLedger>>
 impl ai6::directorates::registry::logbook::LogbookStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::file_station_report(&self, &ai6::directorates::registry::logbook::StationReport) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::logbook(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::logbook::StationReport>>
@@ -9943,6 +10005,7 @@ pub fn ai6::directorates::section_00::agent::StartOptions::any_known(&self) -> b
 pub fn ai6::directorates::section_00::agent::StartOptions::unknown(impl core::convert::Into<alloc::string::String>) -> Self
 pub const ai6::directorates::section_00::agent::READ_CLEARANCE: &str
 pub trait ai6::directorates::section_00::agent::AgentHandler: core::marker::Send + core::marker::Sync
+pub fn ai6::directorates::section_00::agent::AgentHandler::assistant_network(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::assistant_scripts(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
@@ -9959,6 +10022,7 @@ pub fn ai6::directorates::section_00::agent::AgentHandler::usage(&self, alloc::c
 pub fn ai6::directorates::section_00::agent::AgentHandler::usage_support(&self) -> core::result::Result<coqui_acp_api::usage::UsageSupport, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::weakenings(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
 impl ai6::directorates::section_00::agent::AgentHandler for guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_network(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_scripts(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
@@ -9975,6 +10039,7 @@ pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::usage_support(&self) -> core::result::Result<coqui_acp_api::usage::UsageSupport, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::weakenings(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
 impl ai6::directorates::section_00::agent::AgentHandler for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_network(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_scripts(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
@@ -10298,6 +10363,35 @@ pub fn ai6::directorates::section_00::hub::RunHub::detach(&self, &ai6::directora
 pub fn ai6::directorates::section_00::hub::RunHub::interrupt(&self, &ai6::directorates::section_00::hub::RunTarget, &str, &str) -> core::result::Result<(), ai6::directorates::section_00::hub::HubError>
 pub fn ai6::directorates::section_00::hub::RunHub::prompt(&self, &ai6::directorates::section_00::hub::RunTarget, &str, &str, &str) -> core::result::Result<(), ai6::directorates::section_00::hub::HubError>
 pub fn ai6::directorates::section_00::hub::frame_queue(core::option::Option<usize>) -> (ai6::directorates::section_00::hub::FrameSender, ai6::directorates::section_00::hub::FrameStream)
+pub mod ai6::directorates::section_00::ledger_seed
+#[non_exhaustive] pub enum ai6::directorates::section_00::ledger_seed::Seeding
+pub ai6::directorates::section_00::ledger_seed::Seeding::Context
+pub ai6::directorates::section_00::ledger_seed::Seeding::Context::text: alloc::string::String
+pub ai6::directorates::section_00::ledger_seed::Seeding::Refused
+pub ai6::directorates::section_00::ledger_seed::Seeding::Refused::reason: alloc::string::String
+pub ai6::directorates::section_00::ledger_seed::Seeding::Transcript
+pub ai6::directorates::section_00::ledger_seed::Seeding::Transcript::harness: &'static str
+pub ai6::directorates::section_00::ledger_seed::Seeding::Transcript::session: alloc::string::String
+pub ai6::directorates::section_00::ledger_seed::Seeding::Transcript::text: alloc::string::String
+#[non_exhaustive] pub struct ai6::directorates::section_00::ledger_seed::SeedRequest<'a>
+pub ai6::directorates::section_00::ledger_seed::SeedRequest::cwd: &'a str
+pub ai6::directorates::section_00::ledger_seed::SeedRequest::handler: &'a str
+pub ai6::directorates::section_00::ledger_seed::SeedRequest::session: &'a str
+pub ai6::directorates::section_00::ledger_seed::SeedRequest::window_bytes: core::option::Option<u64>
+impl<'a> ai6::directorates::section_00::ledger_seed::SeedRequest<'a>
+pub fn ai6::directorates::section_00::ledger_seed::SeedRequest<'a>::new(&'a str, &'a str, &'a str) -> Self
+pub fn ai6::directorates::section_00::ledger_seed::SeedRequest<'a>::window(self, core::option::Option<u64>) -> Self
+#[non_exhaustive] pub struct ai6::directorates::section_00::ledger_seed::Seeded
+pub ai6::directorates::section_00::ledger_seed::Seeded::dropped_turns: u64
+pub ai6::directorates::section_00::ledger_seed::Seeded::losses: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::section_00::ledger_seed::Seeded::seeding: ai6::directorates::section_00::ledger_seed::Seeding
+impl ai6::directorates::section_00::ledger_seed::Seeded
+pub fn ai6::directorates::section_00::ledger_seed::Seeded::compact_first(&self) -> bool
+pub const ai6::directorates::section_00::ledger_seed::ANTIGRAVITY: &str
+pub const ai6::directorates::section_00::ledger_seed::CLAUDE: &str
+pub const ai6::directorates::section_00::ledger_seed::CODEX: &str
+pub fn ai6::directorates::section_00::ledger_seed::seed(&ai6::directorates::registry::ledgers::RunLedger, &ai6::directorates::section_00::ledger_seed::SeedRequest<'_>) -> core::result::Result<ai6::directorates::section_00::ledger_seed::Seeded, alloc::string::String>
+pub fn ai6::directorates::section_00::ledger_seed::write_transcript(&ai6::directorates::registry::ledgers::RunLedger, &ai6::directorates::section_00::ledger_seed::SeedRequest<'_>, &std::path::Path) -> core::result::Result<ai6::directorates::section_00::ledger_seed::Seeded, alloc::string::String>
 pub mod ai6::directorates::section_00::listing
 pub struct ai6::directorates::section_00::listing::Harness
 impl ai6::directorates::section_00::listing::Harness
@@ -10536,6 +10630,17 @@ pub ai6::station::limits::HeadOfStationLimits::reason_bytes: ai6::bounds::Limit
 pub ai6::station::limits::HeadOfStationLimits::survey_entries: ai6::bounds::Limit
 impl core::default::Default for ai6::station::limits::HeadOfStationLimits
 pub fn ai6::station::limits::HeadOfStationLimits::default() -> Self
+#[non_exhaustive] pub struct ai6::station::limits::LedgerSettings
+pub ai6::station::limits::LedgerSettings::batch_lines: u32
+pub ai6::station::limits::LedgerSettings::batch_wait: ai6::bounds::Seconds
+pub ai6::station::limits::LedgerSettings::keep: bool
+pub ai6::station::limits::LedgerSettings::redact_issued_secrets: bool
+pub ai6::station::limits::LedgerSettings::seed_bytes: ai6::bounds::Limit
+pub ai6::station::limits::LedgerSettings::seed_new_runs: bool
+impl ai6::station::limits::LedgerSettings
+pub fn ai6::station::limits::LedgerSettings::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
+impl core::default::Default for ai6::station::limits::LedgerSettings
+pub fn ai6::station::limits::LedgerSettings::default() -> Self
 #[non_exhaustive] pub struct ai6::station::limits::OverlayLimits
 pub ai6::station::limits::OverlayLimits::bytes: ai6::bounds::Limit
 pub ai6::station::limits::OverlayLimits::context_bytes: ai6::bounds::Limit
@@ -10699,6 +10804,7 @@ pub ai6::station::limits::StationLimits::detached: ai6::station::limits::Detache
 pub ai6::station::limits::StationLimits::green_ink: ai6::station::limits::GreenInkLimits
 pub ai6::station::limits::StationLimits::harness: ai6::station::limits::HarnessLimits
 pub ai6::station::limits::StationLimits::head_of_station: ai6::station::limits::HeadOfStationLimits
+pub ai6::station::limits::StationLimits::ledger: ai6::station::limits::LedgerSettings
 pub ai6::station::limits::StationLimits::overlays: ai6::station::limits::OverlayLimits
 pub ai6::station::limits::StationLimits::oversight: ai6::station::limits::OversightLimits
 pub ai6::station::limits::StationLimits::placement: ai6::station::limits::PlacementLimits
@@ -11816,6 +11922,9 @@ impl ai6::AccountPool
 pub fn ai6::AccountPool::account(self, ai6::Account) -> Self
 pub fn ai6::AccountPool::accounts(&self) -> impl core::iter::traits::iterator::Iterator<Item = &ai6::Account>
 pub fn ai6::AccountPool::admits(&self, core::option::Option<&str>, &[alloc::string::String]) -> bool
+pub fn ai6::AccountPool::assistant_hosts(&self) -> &[alloc::string::String]
+pub fn ai6::AccountPool::assistant_network(self, core::option::Option<ai6::directorates::m::assistant::NetworkPolicy>, impl core::iter::traits::collect::IntoIterator<Item = impl core::convert::Into<alloc::string::String>>) -> Self
+pub fn ai6::AccountPool::assistant_network_policy(&self) -> core::option::Option<ai6::directorates::m::assistant::NetworkPolicy>
 pub fn ai6::AccountPool::balancing(&self) -> ai6::PoolStrategy
 pub fn ai6::AccountPool::get(&self, &str) -> core::option::Option<&ai6::Account>
 pub fn ai6::AccountPool::handler(&self) -> &str
@@ -11829,6 +11938,7 @@ pub fn ai6::AccountPool::operation_globs(&self) -> &[alloc::string::String]
 pub fn ai6::AccountPool::operations(self, impl core::iter::traits::collect::IntoIterator<Item = impl core::convert::Into<alloc::string::String>>) -> Self
 pub fn ai6::AccountPool::strategy(self, ai6::PoolStrategy) -> Self
 pub fn ai6::AccountPool::validate(&self) -> core::result::Result<(), alloc::string::String>
+pub fn ai6::AccountPool::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
 #[non_exhaustive] pub struct ai6::AccountProfile
 pub ai6::AccountProfile::handler: alloc::string::String
 pub ai6::AccountProfile::kind: alloc::string::String
@@ -13411,6 +13521,9 @@ pub fn ai6::directorates::registry::store::FileRegistry::report_candidates(&self
 pub fn ai6::directorates::registry::store::FileRegistry::report_scopes(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::reports::ReportScope>>
 pub fn ai6::directorates::registry::store::FileRegistry::report_versions(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::reports::Report>>
 pub fn ai6::directorates::registry::store::FileRegistry::write_report(&self, &ai6::directorates::registry::reports::Report, u64) -> core::result::Result<ai6::directorates::registry::reports::Report, ai6::directorates::registry::knowledge::ReportWriteError>
+impl ai6::directorates::registry::ledgers::RunLedgerStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::append_run_ledger(&self, &ai6::directorates::registry::ledgers::LedgerWrite<'_>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::run_ledger(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::ledgers::RunLedger>>
 impl ai6::directorates::registry::logbook::LogbookStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::file_station_report(&self, &ai6::directorates::registry::logbook::StationReport) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::logbook(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::logbook::StationReport>>
@@ -13755,6 +13868,25 @@ pub fn ai6::directorates::registry::store::Lease::number(&self) -> u32
 pub fn ai6::directorates::registry::store::Lease::station(&self) -> &str
 impl core::cmp::PartialEq for ai6::directorates::registry::store::Lease
 pub fn ai6::directorates::registry::store::Lease::eq(&self, &Self) -> bool
+#[non_exhaustive] pub struct ai6::LedgerContext
+pub ai6::LedgerContext::first_line: u64
+pub ai6::LedgerContext::lines: alloc::vec::Vec<alloc::string::String>
+pub ai6::LedgerContext::mid_turn: bool
+pub ai6::LedgerContext::summary: core::option::Option<alloc::string::String>
+#[non_exhaustive] pub struct ai6::LedgerLimits
+pub ai6::LedgerLimits::ledger_bytes: ai6::bounds::Limit
+pub ai6::LedgerLimits::ledgers: ai6::bounds::Limit
+pub ai6::LedgerLimits::line_bytes: ai6::bounds::Limit
+impl core::default::Default for ai6::directorates::registry::limits::LedgerLimits
+pub fn ai6::directorates::registry::limits::LedgerLimits::default() -> Self
+#[non_exhaustive] pub struct ai6::LedgerWrite<'a>
+pub ai6::LedgerWrite::at: f64
+pub ai6::LedgerWrite::header: &'a str
+pub ai6::LedgerWrite::lines: &'a [alloc::string::String]
+pub ai6::LedgerWrite::mission: &'a str
+pub ai6::LedgerWrite::operation: &'a str
+impl<'a> ai6::directorates::registry::ledgers::LedgerWrite<'a>
+pub fn ai6::directorates::registry::ledgers::LedgerWrite<'a>::new(&'a str, &'a str, &'a str, &'a [alloc::string::String], f64) -> Self
 #[non_exhaustive] pub struct ai6::LibraryPin
 pub ai6::LibraryPin::file: alloc::string::String
 pub ai6::LibraryPin::pin: core::option::Option<coqui_peer::id::PeerId>
@@ -14454,6 +14586,7 @@ pub ai6::RegistryLimits::files: ai6::directorates::registry::limits::FileLimits
 pub ai6::RegistryLimits::held: ai6::directorates::registry::limits::HeldLimits
 pub ai6::RegistryLimits::holds: ai6::directorates::registry::limits::HoldLimits
 pub ai6::RegistryLimits::issues: ai6::directorates::registry::limits::IssueLimits
+pub ai6::RegistryLimits::ledgers: ai6::directorates::registry::limits::LedgerLimits
 pub ai6::RegistryLimits::logbook: ai6::directorates::registry::limits::LogbookLimits
 pub ai6::RegistryLimits::principals: ai6::directorates::registry::limits::PrincipalLimits
 pub ai6::RegistryLimits::proposals: ai6::directorates::registry::limits::ProposalLimits
@@ -14777,6 +14910,18 @@ pub fn ai6::directorates::registry::runs::RunLaunch::with_model(self, core::opti
 pub fn ai6::directorates::registry::runs::RunLaunch::with_overlays(self, alloc::vec::Vec<ai6::directorates::q::overlays::IssuedDigest>) -> Self
 pub fn ai6::directorates::registry::runs::RunLaunch::with_pool(self, core::option::Option<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::runs::RunLaunch::with_runner(self, impl core::convert::Into<alloc::string::String>) -> Self
+#[non_exhaustive] pub struct ai6::RunLedger
+pub ai6::RunLedger::cut: u64
+pub ai6::RunLedger::header: alloc::string::String
+pub ai6::RunLedger::lines: alloc::vec::Vec<alloc::string::String>
+pub ai6::RunLedger::mission: alloc::string::String
+pub ai6::RunLedger::operation: alloc::string::String
+pub ai6::RunLedger::updated_at: f64
+impl ai6::directorates::registry::ledgers::RunLedger
+pub fn ai6::directorates::registry::ledgers::RunLedger::context(&self) -> core::result::Result<ai6::directorates::registry::ledgers::LedgerContext, coqui_acp_history::error::HistoryError>
+impl ai6::directorates::registry::ledgers::RunLedger
+pub fn ai6::directorates::registry::ledgers::RunLedger::document(&self) -> core::result::Result<coqui_acp_history::document::Document, coqui_acp_history::error::HistoryError>
+pub fn ai6::directorates::registry::ledgers::RunLedger::text(&self) -> alloc::string::String
 #[non_exhaustive] pub struct ai6::RunLimits
 pub ai6::RunLimits::amendment_bytes: ai6::bounds::Limit
 pub ai6::RunLimits::deliverables: ai6::bounds::Limit
@@ -15412,6 +15557,9 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::report_candidates(&self, &
 pub fn ai6::directorates::registry::sql::SqlRegistry::report_scopes(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::reports::ReportScope>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::report_versions(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::reports::Report>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::write_report(&self, &ai6::directorates::registry::reports::Report, u64) -> core::result::Result<ai6::directorates::registry::reports::Report, ai6::directorates::registry::knowledge::ReportWriteError>
+impl ai6::directorates::registry::ledgers::RunLedgerStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::append_run_ledger(&self, &ai6::directorates::registry::ledgers::LedgerWrite<'_>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::run_ledger(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::ledgers::RunLedger>>
 impl ai6::directorates::registry::logbook::LogbookStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::file_station_report(&self, &ai6::directorates::registry::logbook::StationReport) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::logbook(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::logbook::StationReport>>
@@ -15719,6 +15867,7 @@ pub ai6::StationRuntime::harness: ai6::station::limits::HarnessLimits
 pub ai6::StationRuntime::head_of_station: ai6::station::limits::HeadOfStationLimits
 pub ai6::StationRuntime::history: core::option::Option<usize>
 pub ai6::StationRuntime::labels: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub ai6::StationRuntime::ledger: ai6::station::limits::LedgerSettings
 pub ai6::StationRuntime::load_sample_every: core::option::Option<f64>
 pub ai6::StationRuntime::loop_min_lines: core::option::Option<usize>
 pub ai6::StationRuntime::loop_timeout: core::option::Option<f64>
@@ -16417,6 +16566,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::renew_account_claims(&s
 pub fn ai6::directorates::registry::store::FileRegistry::report_quota(&self, &ai6::directorates::registry::accounts::AccountRef, &[ai6::directorates::registry::accounts::QuotaWindow]) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::withdraw_account(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub trait ai6::AgentHandler: core::marker::Send + core::marker::Sync
+pub fn ai6::AgentHandler::assistant_network(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::assistant_scripts(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
@@ -16433,6 +16583,7 @@ pub fn ai6::AgentHandler::usage(&self, alloc::collections::btree::map::BTreeMap<
 pub fn ai6::AgentHandler::usage_support(&self) -> core::result::Result<coqui_acp_api::usage::UsageSupport, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::weakenings(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
 impl ai6::directorates::section_00::agent::AgentHandler for guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_network(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_scripts(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
@@ -16449,6 +16600,7 @@ pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::usage_support(&self) -> core::result::Result<coqui_acp_api::usage::UsageSupport, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::weakenings(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
 impl ai6::directorates::section_00::agent::AgentHandler for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_network(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_scripts(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
@@ -16903,8 +17055,8 @@ pub fn ai6::directorates::registry::store::FileRegistry::quarantine_agent(&self,
 pub fn ai6::directorates::registry::store::FileRegistry::quarantines(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::quarantine::Quarantine>>
 pub fn ai6::directorates::registry::store::FileRegistry::record_incident(&self, &str, ai6::directorates::medical::quarantine::Incident) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::directorates::registry::store::FileRegistry::release_quarantine(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
-pub trait ai6::RegistryBackend: ai6::directorates::registry::backend::Limited + ai6::directorates::registry::accounts::AccountStore + ai6::directorates::registry::agent_records::AgentRecordStore + ai6::directorates::registry::api_keys::ApiKeyStore + ai6::directorates::registry::principals::PrincipalStore + ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::store::StationStore + ai6::directorates::registry::store::AccessTokenStore + ai6::directorates::registry::store::CableStore + ai6::directorates::registry::store::AuditStore + ai6::directorates::registry::store::AgentRoleStore + ai6::directorates::registry::approvals::ApprovalStore + ai6::directorates::registry::assistant_log::AssistantLogStore + ai6::directorates::registry::clearance::ClearanceStore + ai6::directorates::registry::factors::FactorStore + ai6::directorates::registry::controls::ControlStore + ai6::directorates::registry::holds::HoldStore + ai6::directorates::registry::knowledge::KnowledgeStore + ai6::directorates::registry::logbook::LogbookStore + ai6::directorates::registry::mission_issues::MissionIssueStore + ai6::directorates::registry::reviews::MissionReviewStore + ai6::directorates::registry::quarantine::QuarantineStore + ai6::directorates::registry::reports::ReportStore + ai6::directorates::registry::sealed::SealedStore + ai6::directorates::registry::contexts::RunContextStore + ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::sleepers::SleeperStore + ai6::directorates::registry::sources::SourceStore + ai6::directorates::registry::timeline::TimelineStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::vetting::VettingStore + ai6::directorates::registry::charges::ChargeStore + core::marker::Send + core::marker::Sync
-impl<T> ai6::directorates::registry::backend::RegistryBackend for T where T: ai6::directorates::registry::backend::Limited + ai6::directorates::registry::accounts::AccountStore + ai6::directorates::registry::agent_records::AgentRecordStore + ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::store::StationStore + ai6::directorates::registry::store::AccessTokenStore + ai6::directorates::registry::store::CableStore + ai6::directorates::registry::store::AuditStore + ai6::directorates::registry::store::AgentRoleStore + ai6::directorates::registry::approvals::ApprovalStore + ai6::directorates::registry::assistant_log::AssistantLogStore + ai6::directorates::registry::clearance::ClearanceStore + ai6::directorates::registry::factors::FactorStore + ai6::directorates::registry::controls::ControlStore + ai6::directorates::registry::holds::HoldStore + ai6::directorates::registry::knowledge::KnowledgeStore + ai6::directorates::registry::api_keys::ApiKeyStore + ai6::directorates::registry::principals::PrincipalStore + ai6::directorates::registry::logbook::LogbookStore + ai6::directorates::registry::mission_issues::MissionIssueStore + ai6::directorates::registry::reviews::MissionReviewStore + ai6::directorates::registry::quarantine::QuarantineStore + ai6::directorates::registry::reports::ReportStore + ai6::directorates::registry::sealed::SealedStore + ai6::directorates::registry::contexts::RunContextStore + ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::sleepers::SleeperStore + ai6::directorates::registry::sources::SourceStore + ai6::directorates::registry::timeline::TimelineStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::vetting::VettingStore + ai6::directorates::registry::charges::ChargeStore + core::marker::Send + core::marker::Sync
+pub trait ai6::RegistryBackend: ai6::directorates::registry::backend::Limited + ai6::directorates::registry::accounts::AccountStore + ai6::directorates::registry::agent_records::AgentRecordStore + ai6::directorates::registry::api_keys::ApiKeyStore + ai6::directorates::registry::principals::PrincipalStore + ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::store::StationStore + ai6::directorates::registry::store::AccessTokenStore + ai6::directorates::registry::store::CableStore + ai6::directorates::registry::store::AuditStore + ai6::directorates::registry::store::AgentRoleStore + ai6::directorates::registry::approvals::ApprovalStore + ai6::directorates::registry::assistant_log::AssistantLogStore + ai6::directorates::registry::clearance::ClearanceStore + ai6::directorates::registry::factors::FactorStore + ai6::directorates::registry::controls::ControlStore + ai6::directorates::registry::holds::HoldStore + ai6::directorates::registry::knowledge::KnowledgeStore + ai6::directorates::registry::logbook::LogbookStore + ai6::directorates::registry::mission_issues::MissionIssueStore + ai6::directorates::registry::reviews::MissionReviewStore + ai6::directorates::registry::quarantine::QuarantineStore + ai6::directorates::registry::reports::ReportStore + ai6::directorates::registry::sealed::SealedStore + ai6::directorates::registry::contexts::RunContextStore + ai6::directorates::registry::ledgers::RunLedgerStore + ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::sleepers::SleeperStore + ai6::directorates::registry::sources::SourceStore + ai6::directorates::registry::timeline::TimelineStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::vetting::VettingStore + ai6::directorates::registry::charges::ChargeStore + core::marker::Send + core::marker::Sync
+impl<T> ai6::directorates::registry::backend::RegistryBackend for T where T: ai6::directorates::registry::backend::Limited + ai6::directorates::registry::accounts::AccountStore + ai6::directorates::registry::agent_records::AgentRecordStore + ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::store::StationStore + ai6::directorates::registry::store::AccessTokenStore + ai6::directorates::registry::store::CableStore + ai6::directorates::registry::store::AuditStore + ai6::directorates::registry::store::AgentRoleStore + ai6::directorates::registry::approvals::ApprovalStore + ai6::directorates::registry::assistant_log::AssistantLogStore + ai6::directorates::registry::clearance::ClearanceStore + ai6::directorates::registry::factors::FactorStore + ai6::directorates::registry::controls::ControlStore + ai6::directorates::registry::holds::HoldStore + ai6::directorates::registry::knowledge::KnowledgeStore + ai6::directorates::registry::api_keys::ApiKeyStore + ai6::directorates::registry::principals::PrincipalStore + ai6::directorates::registry::logbook::LogbookStore + ai6::directorates::registry::mission_issues::MissionIssueStore + ai6::directorates::registry::reviews::MissionReviewStore + ai6::directorates::registry::quarantine::QuarantineStore + ai6::directorates::registry::reports::ReportStore + ai6::directorates::registry::sealed::SealedStore + ai6::directorates::registry::contexts::RunContextStore + ai6::directorates::registry::ledgers::RunLedgerStore + ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::sleepers::SleeperStore + ai6::directorates::registry::sources::SourceStore + ai6::directorates::registry::timeline::TimelineStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::vetting::VettingStore + ai6::directorates::registry::charges::ChargeStore + core::marker::Send + core::marker::Sync
 pub trait ai6::RunContextStore
 pub fn ai6::RunContextStore::conversation_contexts(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::contexts::RunContext>>
 pub fn ai6::RunContextStore::file_run_context(&self, &ai6::directorates::registry::contexts::RunContext) -> core::io::error::Result<()>
@@ -16917,6 +17069,15 @@ impl ai6::directorates::registry::contexts::RunContextStore for ai6::directorate
 pub fn ai6::directorates::registry::store::FileRegistry::conversation_contexts(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::contexts::RunContext>>
 pub fn ai6::directorates::registry::store::FileRegistry::file_run_context(&self, &ai6::directorates::registry::contexts::RunContext) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::run_context(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::contexts::RunContext>>
+pub trait ai6::RunLedgerStore
+pub fn ai6::RunLedgerStore::append_run_ledger(&self, &ai6::directorates::registry::ledgers::LedgerWrite<'_>) -> core::io::error::Result<()>
+pub fn ai6::RunLedgerStore::run_ledger(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::ledgers::RunLedger>>
+impl ai6::directorates::registry::ledgers::RunLedgerStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::append_run_ledger(&self, &ai6::directorates::registry::ledgers::LedgerWrite<'_>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::run_ledger(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::ledgers::RunLedger>>
+impl ai6::directorates::registry::ledgers::RunLedgerStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::append_run_ledger(&self, &ai6::directorates::registry::ledgers::LedgerWrite<'_>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::run_ledger(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::ledgers::RunLedger>>
 pub trait ai6::RunStore
 pub fn ai6::RunStore::file_final_report(&self, &ai6::directorates::registry::runs::FinalReport) -> core::io::error::Result<()>
 pub fn ai6::RunStore::final_report(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::FinalReport>>
