@@ -2032,6 +2032,7 @@ async fn scheduler_loop(base: DaemonState) {
                 check_in_round(&tick);
             }
             medical::enforce_quarantines(&tick);
+            agents::repost_unqualified_all(&tick);
             verdicts::settle_held(&tick);
             verdicts::settle_ended_claims(&tick);
             assessing::settle(&tick);
@@ -4018,12 +4019,7 @@ fn resolve_brief_assignment(
         return Err(format!("Agent {:?} is quarantined", agent.id));
     }
     if let Some(role) = &role
-        && !agent.roles.iter().any(|capability| {
-            role.id == *capability
-                || role
-                    .id
-                    .starts_with(&format!("{}/", capability.trim_end_matches('/')))
-        })
+        && !agent.has_role(&role.id)
     {
         return Err(format!(
             "Agent {:?} does not have role {:?}",
@@ -5047,10 +5043,7 @@ async fn create_mission(
         None
     };
     if let (Some(agent), Some(role)) = (&agent, &role_id)
-        && !agent.roles.iter().any(|capability| {
-            role == capability
-                || role.starts_with(&format!("{}/", capability.trim_end_matches('/')))
-        })
+        && !agent.has_role(role)
     {
         return Err(configuration_error(format!(
             "Agent {:?} does not have role {role:?}",
@@ -5420,14 +5413,10 @@ async fn start_mission(
         .transpose()
         .map_err(configuration_error)?;
     if let Some(role) = &role
-        && !agent.roles.iter().any(|capability| {
-            role.id == *capability
-                || role
-                    .id
-                    .starts_with(&format!("{}/", capability.trim_end_matches('/')))
-        })
+        && !agent.has_role(&role.id)
     {
-        return Err(configuration_error(format!(
+        // A Mission whose Agent lost its role is re-posted by the scheduler, never failed.
+        return Err(conflict(&format!(
             "Agent {agent_id:?} does not have role {:?}",
             role.id
         )));

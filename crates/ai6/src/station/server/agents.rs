@@ -204,7 +204,8 @@ pub(super) fn retired(state: &DaemonState, agent: &Agent) -> Option<String> {
     })
 }
 
-/// Gives a queued Mission whose Agent is quarantined, retired or held to the next qualified Agent.
+/// Gives a queued Mission whose Agent is quarantined, retired, held or no longer holds the Mission's role to
+/// the next qualified Agent.
 ///
 /// Returns `false` when it must wait: its Agent may not work and no other can take it.
 pub(super) fn reassign_if_unavailable(state: &DaemonState, mission: &Mission) -> bool {
@@ -218,6 +219,7 @@ pub(super) fn reassign_if_unavailable(state: &DaemonState, mission: &Mission) ->
         .ok()
         .and_then(|agent| retired(state, &agent));
     let unavailable = retired
+        .or_else(|| role_lost(state, mission))
         .or_else(|| {
             medical::is_quarantined(state, agent, operation)
                 .then(|| format!("Agent {agent:?} is quarantined"))
@@ -262,6 +264,138 @@ pub(super) fn reassign_if_unavailable(state: &DaemonState, mission: &Mission) ->
             .reassign(mission.mission_id.as_str(), backup.id)
             .is_ok()
     })
+}
+
+/// Why the Mission's pinned Agent no longer holds the Mission's role, when it does not.
+fn role_lost(state: &DaemonState, mission: &Mission) -> Option<String> {
+    let role = mission.role_id.as_deref()?;
+    let agent = mission.agent_id.as_deref()?;
+    let held = state
+        .roster
+        .agent(mission.operation_id.as_deref(), agent)
+        .ok()?;
+    (!held.has_role(role)).then(|| format!("Agent {agent:?} no longer holds role {role:?}"))
+}
+
+/// What became of a Mission whose Agent lost its role.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Repost {
+    /// Queued again for the next qualified Agent, which is named.
+    Moved(String),
+    /// No Agent holds the role: the Mission is blocked, re-postable, with the reason.
+    Blocked,
+    /// Nothing to do: its Agent holds the role, or it is not in a state this moves.
+    Unchanged,
+}
+
+/// Marks a Mission blocked because no Agent holds its role, so a later pass finds it again.
+const NO_QUALIFIED: &str = "no Agent holds role ";
+
+/// Moves a Mission that is claimed or working, whose pinned Agent no longer holds its role, to
+/// the next qualified Agent as at mint, or blocks it re-postable when none qualifies; it is
+/// never failed for this. A blocked one is re-posted when an Agent holds the role again.
+pub(super) fn repost_unqualified(state: &DaemonState, mission: &Mission) -> Repost {
+    let waiting_for_agent = mission.state == MissionState::Blocked
+        && mission
+            .blocked_reason
+            .as_deref()
+            .is_some_and(|reason| reason.starts_with(NO_QUALIFIED));
+    if !waiting_for_agent
+        && !matches!(
+            mission.state,
+            MissionState::Working | MissionState::Stalled | MissionState::Parked
+        )
+    {
+        return Repost::Unchanged;
+    }
+    let Some(role) = mission.role_id.as_deref() else {
+        return Repost::Unchanged;
+    };
+    let Some(was) = mission.agent_id.as_deref() else {
+        return Repost::Unchanged;
+    };
+    if !waiting_for_agent && role_lost(state, mission).is_none() {
+        return Repost::Unchanged;
+    }
+    let mission_id = mission.mission_id.as_str();
+    let handlers = super::available_handlers(state);
+    match select(
+        state,
+        mission.operation_id.as_deref(),
+        Some(role),
+        &[],
+        Some(&handlers),
+        &[],
+    ) {
+        Ok(backup) => {
+            if !waiting_for_agent {
+                medical::halt_run(state, mission_id);
+            }
+            let moved = state.missions.lock().ok().is_some_and(|mut missions| {
+                missions.requeue_for(mission_id, backup.id.clone()).is_ok()
+            });
+            if !moved {
+                return Repost::Unchanged;
+            }
+            super::sync_run_record(state, mission_id);
+            tell(
+                state,
+                mission,
+                "reposted",
+                format!(
+                    "Agent {was:?} no longer holds role {role:?}; moved to {}",
+                    backup.id
+                ),
+            );
+            Repost::Moved(backup.id)
+        }
+        Err(_) => {
+            if waiting_for_agent {
+                return Repost::Blocked;
+            }
+            medical::halt_run(state, mission_id);
+            let reason = format!("{NO_QUALIFIED}{role:?} (was {was}): re-post when one does");
+            let blocked = state
+                .missions
+                .lock()
+                .ok()
+                .is_some_and(|mut missions| missions.block_for(mission_id, &reason).is_ok());
+            if blocked {
+                super::sync_run_record(state, mission_id);
+                tell(state, mission, "blocked", reason);
+                Repost::Blocked
+            } else {
+                Repost::Unchanged
+            }
+        }
+    }
+}
+
+/// Re-posts every Mission of this Station whose Agent lost its role, or blocks it.
+pub(super) fn repost_unqualified_all(state: &DaemonState) {
+    let missions = state
+        .missions
+        .lock()
+        .map(|missions| missions.list())
+        .unwrap_or_default();
+    for mission in missions {
+        repost_unqualified(state, &mission);
+    }
+}
+
+fn tell(state: &DaemonState, mission: &Mission, action: &str, reason: String) {
+    let mission_id = mission.mission_id.as_str();
+    eprintln!("ai6: Mission {mission_id:?} {action}: {reason}");
+    let Some(operation) = &mission.operation_id else {
+        return;
+    };
+    let event = TimelineEvent::new("mission", action, operation, state.clock.now() as f64)
+        .station(state.station_id.clone())
+        .mission(mission_id)
+        .detail("reason", reason);
+    if let Err(error) = state.intake.record_event(&event) {
+        eprintln!("ai6: timeline event of Mission {mission_id:?} was not written: {error}");
+    }
 }
 
 /// Records on the Mission why it waits, and tells the timeline once per new reason.
@@ -1009,5 +1143,129 @@ mod tests {
             0,
             "a review is not the Agent's own work"
         );
+    }
+
+    const LOST_ROLE: &str = "[role.case-officer]\npurpose = \"Run a Mission.\"\npolicy = \"Report back.\"\n[role.reviewer]\npurpose = \"Review.\"\npolicy = \"Report back.\"\n[agent.007]\nhandler = \"mock-agent\"\nroles = [\"reviewer\"]\npriority = 10\n[agent.008]\nhandler = \"mock-agent\"\nroles = [\"case-officer\"]\npriority = 5\n";
+
+    /// A Mission of Operation G for `case-officer`, pinned to 007 and working.
+    fn working_for_007(state: &super::super::DaemonState) {
+        let mut missions = state.missions.lock().unwrap();
+        missions
+            .create(
+                MissionId::try_new("m-role").unwrap(),
+                Some("G".to_owned()),
+                "work".to_owned(),
+                Some("007".to_owned()),
+                Some("case-officer".to_owned()),
+            )
+            .unwrap();
+        missions
+            .transition("m-role", MissionState::Working)
+            .unwrap();
+    }
+
+    fn held(state: &super::super::DaemonState) -> crate::directorates::m::mission::Mission {
+        state
+            .missions
+            .lock()
+            .unwrap()
+            .get("m-role")
+            .cloned()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_claimed_mission_whose_agent_lost_its_role_is_reposted_to_the_next_qualified_agent_not_failed()
+     {
+        let root = tempfile::tempdir().unwrap();
+        let state = test_state(root.path(), "", LOST_ROLE);
+        working_for_007(&state);
+        super::repost_unqualified_all(&state);
+        let moved = held(&state);
+        assert_eq!(moved.state, MissionState::Queued);
+        assert_eq!(moved.agent_id.as_deref(), Some("008"));
+        assert!(moved.failure.is_none());
+        let told: Vec<_> = state
+            .intake
+            .timeline_events("G")
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.action == "reposted")
+            .collect();
+        assert_eq!(told.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_queued_missions_start_with_an_agent_that_lost_its_role_is_a_conflict_not_a_failure()
+    {
+        use super::super::{ApiErrorResponse, StartMission, start_mission};
+        let root = tempfile::tempdir().unwrap();
+        let state = test_state(root.path(), "", LOST_ROLE);
+        state
+            .missions
+            .lock()
+            .unwrap()
+            .create(
+                MissionId::try_new("m-q").unwrap(),
+                Some("G".to_owned()),
+                "work".to_owned(),
+                Some("007".to_owned()),
+                Some("case-officer".to_owned()),
+            )
+            .unwrap();
+        let refused = start_mission(
+            axum::extract::State(state.clone()),
+            axum::extract::Path("m-q".to_owned()),
+            axum::Json(StartMission {
+                working_directory: None,
+                initial_context: Vec::new(),
+                environment: Default::default(),
+            }),
+        )
+        .await;
+        assert!(matches!(
+            refused,
+            Err(ApiErrorResponse(axum::http::StatusCode::CONFLICT, _))
+        ));
+        let queued = state.missions.lock().unwrap().get("m-q").cloned().unwrap();
+        assert!(super::reassign_if_unavailable(&state, &queued));
+        let queued = state.missions.lock().unwrap().get("m-q").cloned().unwrap();
+        assert_eq!(queued.agent_id.as_deref(), Some("008"));
+    }
+
+    #[test]
+    fn with_no_qualified_agent_it_is_blocked_re_postable_with_the_reason_and_leaves_working() {
+        let root = tempfile::tempdir().unwrap();
+        let only = LOST_ROLE.replace("[agent.008]", "[agent.009]");
+        let only = only.replace("roles = [\"case-officer\"]", "roles = [\"reviewer\"]");
+        let mut state = test_state(root.path(), "", &only);
+        working_for_007(&state);
+        super::repost_unqualified_all(&state);
+        let blocked = held(&state);
+        assert_eq!(blocked.state, MissionState::Blocked);
+        assert!(blocked.failure.is_none());
+        assert_eq!(
+            blocked.blocked_reason.as_deref(),
+            Some("no Agent holds role \"case-officer\" (was 007): re-post when one does")
+        );
+        // Again, it tells nothing new.
+        super::repost_unqualified_all(&state);
+        super::repost_unqualified_all(&state);
+        let told = state
+            .intake
+            .timeline_events("G")
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.action == "blocked")
+            .count();
+        assert_eq!(told, 1);
+
+        // An Agent that holds the role again takes it on the next pass.
+        std::fs::write(root.path().join("agents.toml"), LOST_ROLE).unwrap();
+        state.roster = Arc::new(crate::directorates::m::roster::Roster::load(root.path()).unwrap());
+        super::repost_unqualified_all(&state);
+        let moved = held(&state);
+        assert_eq!(moved.state, MissionState::Queued);
+        assert_eq!(moved.agent_id.as_deref(), Some("008"));
     }
 }

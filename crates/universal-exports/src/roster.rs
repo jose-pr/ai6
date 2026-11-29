@@ -809,6 +809,10 @@ struct Applied {
     /// What the records loosen or redirect against what is in force.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     weakened: Vec<String>,
+    /// Pins the stored records leave unable to take what they are pinned to (a sleeper's Agent
+    /// that lost the role it asks for); the records are stored all the same.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    warnings: Vec<String>,
 }
 
 /// `POST /v1/user/resources/apply`: stores records of any served families in one transaction,
@@ -932,7 +936,7 @@ pub(crate) async fn apply(
             }
         }
         if stored.is_empty() {
-            return Ok(Applying::Done(changes, None, weakened));
+            return Ok(Applying::Done(changes, None, weakened, Vec::new()));
         }
         if dry_run {
             source.check_all(&read_scope, &stored)?;
@@ -942,8 +946,32 @@ pub(crate) async fn apply(
             source.check_all(&read_scope, &stored)?;
             return Ok(Applying::Held(changes, weakened));
         }
+        let now = i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_secs()),
+        )
+        .unwrap_or(0);
+        let lines = |roster: &ai6::Roster| -> Vec<String> {
+            roster
+                .pin_problems(now)
+                .iter()
+                .map(ai6::PinProblem::line)
+                .collect()
+        };
+        let before = source
+            .load("")
+            .map(|held| lines(&held.roster))
+            .unwrap_or_default();
         let revision = source.put_all(&read_scope, &stored)?;
-        Ok(Applying::Done(changes, revision, weakened))
+        let warnings = source
+            .load("")
+            .map(|held| lines(&held.roster))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|line| !before.contains(line))
+            .collect();
+        Ok(Applying::Done(changes, revision, weakened, warnings))
     })
     .await
     .map_err(|_| ApiError::internal())?;
@@ -973,9 +1001,10 @@ pub(crate) async fn apply(
             revision: None,
             records: view(changes),
             weakened,
+            warnings: Vec::new(),
         })
         .into_response()),
-        Ok(Applying::Done(changes, revision, weakened)) => {
+        Ok(Applying::Done(changes, revision, weakened, warnings)) => {
             for ((resource, target), (_, _, change, _)) in targets.iter().zip(&changes) {
                 if *change != "unchanged" {
                     audit(&gateway, &person, resource, "roster.update", target).await?;
@@ -986,6 +1015,7 @@ pub(crate) async fn apply(
                 revision: revision.map(|revision| revision.get().to_string()),
                 records: view(changes),
                 weakened,
+                warnings,
             })
             .into_response())
         }
@@ -1025,6 +1055,7 @@ enum Applying {
     Done(
         Vec<(ConfigRecord, String, &'static str, String)>,
         Option<ai6::ConfigRevision>,
+        Vec<String>,
         Vec<String>,
     ),
 }
@@ -2257,6 +2288,71 @@ mod tests {
             let bad = apply(served.operator.clone(), body.clone()).await;
             assert_eq!(bad.status(), StatusCode::BAD_REQUEST, "{body}");
         }
+    }
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn an_apply_that_removes_a_pinned_agents_role_answers_a_warning_and_still_applies() {
+        use ai6::{ConfigProvider, SqlProvider};
+
+        let directory = tempfile::tempdir().unwrap();
+        let (source, location) = sql_source(&directory);
+        let station = SqlProvider::open(&location).unwrap();
+        let roles = format!("{ROLES}{CONFIG_ROLES}");
+        let served = served_with_roster(&roles, Some(source)).await;
+        let apply = |body: serde_json::Value| {
+            let served = &served;
+            async move {
+                call(
+                    served,
+                    &served.operator,
+                    reqwest::Method::POST,
+                    "resources/apply",
+                    Some(body),
+                )
+                .await
+                .json::<serde_json::Value>()
+                .await
+                .unwrap()
+            }
+        };
+        let agent = |roles: &[&str]| {
+            json!({"kind": "agent", "key": "007", "definition":
+                {"handler": "mock-agent", "roles": roles}})
+        };
+        let first = apply(json!({"records": [
+            {"kind": "role", "key": "intake", "definition": {"purpose": "Take in.", "policy": "Report."}},
+            {"kind": "role", "key": "review", "definition": {"purpose": "Review.", "policy": "Report."}},
+            agent(&["intake"]),
+            {"kind": "operations", "key": "G", "definition": {"roster": ["007"], "sleepers": {
+                "nightly": {"schedule": "0 3 * * *", "title": "Night", "agent": "007", "role": "intake"}}}},
+        ]}))
+        .await;
+        assert_eq!(first["applied"], true, "{first}");
+        assert!(first.get("warnings").is_none(), "{first}");
+
+        let second = apply(json!({"records": [agent(&["review"])]})).await;
+        assert_eq!(second["applied"], true, "the records are applied: {second}");
+        let warning = second["warnings"][0].as_str().unwrap();
+        assert!(
+            warning.contains("Agent 007")
+                && warning.contains("role intake")
+                && warning.contains("sleeper nightly of G"),
+            "{warning}"
+        );
+        assert!(
+            station
+                .load("")
+                .unwrap()
+                .roster
+                .agent(None, "007")
+                .unwrap()
+                .has_role("review"),
+            "stored all the same"
+        );
+        // Said once: the same pin is not news the next time.
+        let third = apply(json!({"records": [agent(&["review"])]})).await;
+        assert!(third.get("warnings").is_none(), "{third}");
     }
 
     #[cfg(feature = "cli")]

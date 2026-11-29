@@ -506,6 +506,23 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
                 log_record_notes(&snapshot);
                 live.unreadable = snapshot.refused.clone();
             }
+            // A change that leaves a pinned Agent unable to take what it is pinned to is applied,
+            // and said: its Missions are re-posted or parked, not failed.
+            let now = state.clock.now();
+            let before: std::collections::BTreeSet<String> = live
+                .roster
+                .as_ref()
+                .unwrap_or(&state.roster)
+                .pin_problems(now)
+                .iter()
+                .map(|problem| problem.line())
+                .collect();
+            for problem in snapshot.roster.pin_problems(now) {
+                let line = problem.line();
+                if !before.contains(&line) {
+                    eprintln!("ai6: {line}");
+                }
+            }
             live.roster = Some(Arc::new(snapshot.roster));
             live.revision = Some(snapshot.revision);
             live.refused = None;

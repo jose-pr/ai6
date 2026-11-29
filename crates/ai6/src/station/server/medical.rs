@@ -563,8 +563,8 @@ pub(super) fn enforce_quarantines(state: &DaemonState) {
     }
 }
 
-fn stop_for_quarantine(state: &DaemonState, mission: &Mission, records: &[Quarantine]) {
-    let mission_id = mission.mission_id.as_str();
+/// Takes the Mission's Run off this Station: closes its gate, interrupts and closes it.
+pub(super) fn halt_run(state: &DaemonState, mission_id: &str) -> Option<super::AgentOperation> {
     let operation = state
         .runs
         .lock()
@@ -577,6 +577,12 @@ fn stop_for_quarantine(state: &DaemonState, mission: &Mission, records: &[Quaran
         let _ = run.interrupt();
         let _ = run.close();
     }
+    operation
+}
+
+fn stop_for_quarantine(state: &DaemonState, mission: &Mission, records: &[Quarantine]) {
+    let mission_id = mission.mission_id.as_str();
+    let _operation = halt_run(state, mission_id);
     let quarantined = state
         .missions
         .lock()
@@ -586,7 +592,7 @@ fn stop_for_quarantine(state: &DaemonState, mission: &Mission, records: &[Quaran
         return;
     }
     #[cfg(feature = "publisher")]
-    if let Some(telemetry) = operation
+    if let Some(telemetry) = _operation
         .as_ref()
         .and_then(|operation| operation.telemetry.as_ref())
     {

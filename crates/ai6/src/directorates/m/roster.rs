@@ -524,6 +524,53 @@ impl Agent {
             wakes_per_hour: DEFAULT_WAKES_PER_HOUR,
         }
     }
+
+    /// Whether the Agent holds `role`: the role itself or a parent of it (`review` holds
+    /// `review/security`).
+    pub fn has_role(&self, role: &str) -> bool {
+        self.roles.iter().any(|held| {
+            role == held || role.starts_with(&format!("{}/", held.trim_end_matches('/')))
+        })
+    }
+}
+
+/// An Agent a standing order, brief or Mission names that cannot take it, and why.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PinProblem {
+    /// The Operation the holder belongs to.
+    pub operation: String,
+    /// Who holds the pin: `sleeper <name>`, `brief <key>` or `mission <id>`.
+    pub holder: String,
+    /// The Agent it names.
+    pub agent: String,
+    /// Why the Agent cannot take it.
+    pub reason: String,
+}
+
+impl PinProblem {
+    /// A problem of `holder` in `operation` pinned to `agent`.
+    pub fn new(
+        operation: impl Into<String>,
+        holder: impl Into<String>,
+        agent: impl Into<String>,
+        reason: impl Into<String>,
+    ) -> Self {
+        Self {
+            operation: operation.into(),
+            holder: holder.into(),
+            agent: agent.into(),
+            reason: reason.into(),
+        }
+    }
+
+    /// The problem as one line: `Agent 007 does not hold role intake: sleeper nightly of G`.
+    pub fn line(&self) -> String {
+        format!(
+            "Agent {} {}: {} of {}",
+            self.agent, self.reason, self.holder, self.operation
+        )
+    }
 }
 
 /// A job an Agent can be qualified for: its purpose and the policy it works under.
@@ -1654,12 +1701,7 @@ impl Roster {
             let Ok(agent) = self.agent(operation_key, &key) else {
                 continue;
             };
-            let role_matches = role.is_none_or(|requested| {
-                agent.roles.iter().any(|candidate| {
-                    requested == candidate
-                        || requested.starts_with(&format!("{}/", candidate.trim_end_matches('/')))
-                })
-            });
+            let role_matches = role.is_none_or(|requested| agent.has_role(requested));
             let tags_match = tags.iter().all(|tag| agent.tags.contains(tag));
             if !role_matches || !tags_match || excluded.contains(&agent.id) {
                 continue;
@@ -1753,6 +1795,63 @@ impl Roster {
                 rebase(path);
             }
         }
+    }
+
+    /// Why `agent` cannot take work of `operation` that asks for `role` at `now`, or `None`
+    /// when it can: it does not resolve, is not posted to the Operation, is retired, or lacks
+    /// the role (the reason names what it holds).
+    pub fn pin_problem(
+        &self,
+        operation: &str,
+        agent: &str,
+        role: Option<&str>,
+        now: i64,
+    ) -> Option<String> {
+        let found = match self.agent(Some(operation), agent) {
+            Ok(found) => found,
+            Err(failure) => return Some(format!("is not available: {failure}")),
+        };
+        if found.is_retired(now) {
+            return Some(format!(
+                "is retired (on {})",
+                found.retire_on.as_deref().unwrap_or_default()
+            ));
+        }
+        let role = role?;
+        (!found.has_role(role)).then(|| {
+            format!(
+                "does not hold role {role} (it holds: {})",
+                if found.roles.is_empty() {
+                    "none".to_owned()
+                } else {
+                    found.roles.join(", ")
+                }
+            )
+        })
+    }
+
+    /// The pins of every Operation's sleepers that name an Agent that cannot take them.
+    /// A sleeper with a role and no Agent has no pin to check.
+    pub fn pin_problems(&self, now: i64) -> Vec<PinProblem> {
+        let mut problems = Vec::new();
+        for operation in self.operations.values() {
+            for (name, sleeper) in &operation.sleepers {
+                let Some(agent) = sleeper.agent.as_deref() else {
+                    continue;
+                };
+                if let Some(reason) =
+                    self.pin_problem(&operation.id, agent, sleeper.role.as_deref(), now)
+                {
+                    problems.push(PinProblem::new(
+                        &operation.id,
+                        format!("sleeper {name}"),
+                        agent,
+                        reason,
+                    ));
+                }
+            }
+        }
+        problems
     }
 
     /// Lists registered Operations in stable codename order.

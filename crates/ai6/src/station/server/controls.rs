@@ -329,10 +329,7 @@ fn qualified_agent(state: &DaemonState, mission: &Mission, key: &str) -> Result<
         .agent(operation, key)
         .map_err(|_| format!("Agent {key:?} is not configured for this Operation"))?;
     if let Some(role) = &mission.role_id
-        && !agent.roles.iter().any(|capability| {
-            role == capability
-                || role.starts_with(&format!("{}/", capability.trim_end_matches('/')))
-        })
+        && !agent.has_role(role)
     {
         return Err(format!(
             "Agent {:?} is not qualified for role {role:?}",
