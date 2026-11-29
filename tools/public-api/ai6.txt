@@ -918,6 +918,8 @@ pub ai6::directorates::m::charges::ChargeDefinition::max_text_chars: ai6::bounds
 pub ai6::directorates::m::charges::ChargeDefinition::max_turns_per_hour: ai6::bounds::Limit
 pub ai6::directorates::m::charges::ChargeDefinition::max_waiting_events: ai6::bounds::Limit
 pub ai6::directorates::m::charges::ChargeDefinition::operation: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::charges::ChargeDefinition::orders: alloc::string::String
+pub ai6::directorates::m::charges::ChargeDefinition::orders_chars: ai6::bounds::Limit
 pub ai6::directorates::m::charges::ChargeDefinition::poll_frozen_after: ai6::bounds::TimeLimit
 pub ai6::directorates::m::charges::ChargeDefinition::sleeper_unsettled_after: ai6::bounds::TimeLimit
 pub ai6::directorates::m::charges::ChargeDefinition::stall_after: ai6::bounds::TimeLimit
@@ -933,6 +935,7 @@ pub ai6::directorates::m::charges::ChargeDefinition::triage_turns_per_hour: ai6:
 pub ai6::directorates::m::charges::ChargeDefinition::turn_timeout: ai6::bounds::TimeLimit
 pub ai6::directorates::m::charges::ChargeDefinition::wake_every: ai6::bounds::TimeLimit
 pub ai6::directorates::m::charges::ChargeDefinition::wake_every_idle: ai6::bounds::TimeLimit
+pub ai6::directorates::m::charges::ChargeDefinition::wake_missed_after: ai6::bounds::TimeLimit
 pub ai6::directorates::m::charges::ChargeDefinition::wake_restarts_timer: bool
 impl ai6::directorates::m::charges::ChargeDefinition
 pub const ai6::directorates::m::charges::ChargeDefinition::DEFAULTS: Self
@@ -2867,6 +2870,7 @@ pub fn ai6::directorates::m::unex_limits::TextLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::unex_limits::UnexAttachLimits
 pub ai6::directorates::m::unex_limits::UnexAttachLimits::backlog: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::UnexAttachLimits::clients: ai6::bounds::Limit
+pub ai6::directorates::m::unex_limits::UnexAttachLimits::detach_wait: ai6::bounds::TimeLimit
 pub ai6::directorates::m::unex_limits::UnexAttachLimits::frame_slack: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::UnexAttachLimits::hello_timeout: ai6::bounds::Seconds
 pub ai6::directorates::m::unex_limits::UnexAttachLimits::max_wait: ai6::bounds::Seconds
@@ -5786,6 +5790,7 @@ pub fn ai6::directorates::registry::backend::ChargeStore::charge(&self, &str) ->
 pub fn ai6::directorates::registry::backend::ChargeStore::charges(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::backend::ChargeStore::claim_charge(&self, &str, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::backend::ChargeStore::request_charge_wake(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
+pub fn ai6::directorates::registry::backend::ChargeStore::restart_charge(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::backend::ChargeStore::update_charge(&self, &str, &str, u64, core::option::Option<core::time::Duration>, ai6::directorates::registry::charges::ChargeUpdate) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::backend::ChargeStore::wake_charge_now(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 impl ai6::directorates::registry::charges::ChargeStore for ai6::directorates::registry::sql::SqlRegistry
@@ -5794,6 +5799,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::charge(&self, &str) -> cor
 pub fn ai6::directorates::registry::sql::SqlRegistry::charges(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::claim_charge(&self, &str, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::request_charge_wake(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::restart_charge(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::update_charge(&self, &str, &str, u64, core::option::Option<core::time::Duration>, ai6::directorates::registry::charges::ChargeUpdate) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::wake_charge_now(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 impl ai6::directorates::registry::charges::ChargeStore for ai6::directorates::registry::store::FileRegistry
@@ -5802,6 +5808,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::charge(&self, &str) -> 
 pub fn ai6::directorates::registry::store::FileRegistry::charges(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::claim_charge(&self, &str, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::store::FileRegistry::request_charge_wake(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
+pub fn ai6::directorates::registry::store::FileRegistry::restart_charge(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::store::FileRegistry::update_charge(&self, &str, &str, u64, core::option::Option<core::time::Duration>, ai6::directorates::registry::charges::ChargeUpdate) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::store::FileRegistry::wake_charge_now(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 pub trait ai6::directorates::registry::backend::ClearanceStore
@@ -6674,6 +6681,7 @@ pub ai6::directorates::registry::charges::ChargeControl::at: f64
 pub ai6::directorates::registry::charges::ChargeControl::by: alloc::string::String
 pub ai6::directorates::registry::charges::ChargeControl::id: alloc::string::String
 pub ai6::directorates::registry::charges::ChargeControl::note: alloc::string::String
+pub ai6::directorates::registry::charges::ChargeControl::restart: bool
 #[non_exhaustive] pub struct ai6::directorates::registry::charges::ChargeLimits
 pub ai6::directorates::registry::charges::ChargeLimits::controls: ai6::bounds::Limit
 pub ai6::directorates::registry::charges::ChargeLimits::entry_bytes: ai6::bounds::Limit
@@ -6701,6 +6709,7 @@ pub ai6::directorates::registry::charges::ChargeRecord::handler: core::option::O
 pub ai6::directorates::registry::charges::ChargeRecord::last_wake: core::option::Option<f64>
 pub ai6::directorates::registry::charges::ChargeRecord::lease_expires: f64
 pub ai6::directorates::registry::charges::ChargeRecord::logbook: alloc::vec::Vec<ai6::directorates::registry::charges::ChargeLogEntry>
+pub ai6::directorates::registry::charges::ChargeRecord::next_wake: core::option::Option<f64>
 pub ai6::directorates::registry::charges::ChargeRecord::opened_at: f64
 pub ai6::directorates::registry::charges::ChargeRecord::provider_id: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::charges::ChargeRecord::running_since: core::option::Option<f64>
@@ -6723,6 +6732,7 @@ pub ai6::directorates::registry::charges::ChargeUpdate::context_tokens: core::op
 pub ai6::directorates::registry::charges::ChargeUpdate::idle: bool
 pub ai6::directorates::registry::charges::ChargeUpdate::last_wake: core::option::Option<f64>
 pub ai6::directorates::registry::charges::ChargeUpdate::log: alloc::vec::Vec<ai6::directorates::registry::charges::ChargeLogEntry>
+pub ai6::directorates::registry::charges::ChargeUpdate::next_wake: core::option::Option<core::option::Option<f64>>
 pub ai6::directorates::registry::charges::ChargeUpdate::run: core::option::Option<core::option::Option<(alloc::string::String, alloc::string::String)>>
 pub ai6::directorates::registry::charges::ChargeUpdate::running_since: core::option::Option<f64>
 pub ai6::directorates::registry::charges::ChargeUpdate::seen: core::option::Option<alloc::vec::Vec<alloc::string::String>>
@@ -6736,6 +6746,7 @@ impl ai6::directorates::registry::charges::ChargeUpdate
 pub fn ai6::directorates::registry::charges::ChargeUpdate::forget_run(self) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::idle(self) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::log(self, ai6::directorates::registry::charges::ChargeLogEntry) -> Self
+pub fn ai6::directorates::registry::charges::ChargeUpdate::next_wake(self, core::option::Option<f64>) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::run(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::running(self, f64) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::seen(self, alloc::vec::Vec<alloc::string::String>) -> Self
@@ -6751,6 +6762,7 @@ pub fn ai6::directorates::registry::charges::ChargeStore::charge(&self, &str) ->
 pub fn ai6::directorates::registry::charges::ChargeStore::charges(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::charges::ChargeStore::claim_charge(&self, &str, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::charges::ChargeStore::request_charge_wake(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
+pub fn ai6::directorates::registry::charges::ChargeStore::restart_charge(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::charges::ChargeStore::update_charge(&self, &str, &str, u64, core::option::Option<core::time::Duration>, ai6::directorates::registry::charges::ChargeUpdate) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::charges::ChargeStore::wake_charge_now(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 impl ai6::directorates::registry::charges::ChargeStore for ai6::directorates::registry::sql::SqlRegistry
@@ -6759,6 +6771,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::charge(&self, &str) -> cor
 pub fn ai6::directorates::registry::sql::SqlRegistry::charges(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::claim_charge(&self, &str, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::request_charge_wake(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::restart_charge(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::update_charge(&self, &str, &str, u64, core::option::Option<core::time::Duration>, ai6::directorates::registry::charges::ChargeUpdate) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::wake_charge_now(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 impl ai6::directorates::registry::charges::ChargeStore for ai6::directorates::registry::store::FileRegistry
@@ -6767,6 +6780,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::charge(&self, &str) -> 
 pub fn ai6::directorates::registry::store::FileRegistry::charges(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::claim_charge(&self, &str, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::store::FileRegistry::request_charge_wake(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
+pub fn ai6::directorates::registry::store::FileRegistry::restart_charge(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::store::FileRegistry::update_charge(&self, &str, &str, u64, core::option::Option<core::time::Duration>, ai6::directorates::registry::charges::ChargeUpdate) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::store::FileRegistry::wake_charge_now(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 pub mod ai6::directorates::registry::clearance
@@ -7792,6 +7806,8 @@ pub ai6::directorates::registry::reports::Report::tearline: core::option::Option
 pub ai6::directorates::registry::reports::Report::text: alloc::string::String
 pub ai6::directorates::registry::reports::Report::title: alloc::string::String
 pub ai6::directorates::registry::reports::Report::topics: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::registry::reports::Report::untold: core::option::Option<f64>
+pub ai6::directorates::registry::reports::Report::untold_reason: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::reports::Report::updated: f64
 pub ai6::directorates::registry::reports::Report::updated_by: core::option::Option<alloc::string::String>
 impl ai6::directorates::registry::reports::Report
@@ -8605,6 +8621,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::charge(&self, &str) -> cor
 pub fn ai6::directorates::registry::sql::SqlRegistry::charges(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::claim_charge(&self, &str, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::request_charge_wake(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::restart_charge(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::update_charge(&self, &str, &str, u64, core::option::Option<core::time::Duration>, ai6::directorates::registry::charges::ChargeUpdate) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::wake_charge_now(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 impl ai6::directorates::registry::clearance::ClearanceStore for ai6::directorates::registry::sql::SqlRegistry
@@ -8941,6 +8958,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::charge(&self, &str) -> 
 pub fn ai6::directorates::registry::store::FileRegistry::charges(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::claim_charge(&self, &str, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::store::FileRegistry::request_charge_wake(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
+pub fn ai6::directorates::registry::store::FileRegistry::restart_charge(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::store::FileRegistry::update_charge(&self, &str, &str, u64, core::option::Option<core::time::Duration>, ai6::directorates::registry::charges::ChargeUpdate) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::store::FileRegistry::wake_charge_now(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 impl ai6::directorates::registry::clearance::ClearanceStore for ai6::directorates::registry::store::FileRegistry
@@ -10252,6 +10270,7 @@ impl core::ops::drop::Drop for ai6::directorates::section_00::hub::FrameStream
 pub fn ai6::directorates::section_00::hub::FrameStream::drop(&mut self)
 #[non_exhaustive] pub struct ai6::directorates::section_00::hub::HubCommand
 pub ai6::directorates::section_00::hub::HubCommand::client: alloc::string::String
+pub ai6::directorates::section_00::hub::HubCommand::id: core::option::Option<u64>
 pub ai6::directorates::section_00::hub::HubCommand::op: ai6::directorates::section_00::hub::HubOp
 pub ai6::directorates::section_00::hub::HubCommand::person: alloc::string::String
 pub ai6::directorates::section_00::hub::HubCommand::target: ai6::directorates::section_00::hub::RunTarget
@@ -10664,6 +10683,7 @@ pub ai6::station::limits::SourceLimits::replies_read: ai6::bounds::Limit
 pub ai6::station::limits::SourceLimits::reply_every: ai6::bounds::Seconds
 pub ai6::station::limits::SourceLimits::report_every: ai6::bounds::Seconds
 pub ai6::station::limits::SourceLimits::retry_backoff: ai6::bounds::Seconds
+pub ai6::station::limits::SourceLimits::retry_untold_every: ai6::bounds::TimeLimit
 pub ai6::station::limits::SourceLimits::send_attempts: ai6::bounds::Limit
 pub ai6::station::limits::SourceLimits::sleeper_every: ai6::bounds::Seconds
 impl core::default::Default for ai6::station::limits::SourceLimits
@@ -12870,6 +12890,8 @@ pub ai6::ChargeDefinition::max_text_chars: ai6::bounds::Limit
 pub ai6::ChargeDefinition::max_turns_per_hour: ai6::bounds::Limit
 pub ai6::ChargeDefinition::max_waiting_events: ai6::bounds::Limit
 pub ai6::ChargeDefinition::operation: core::option::Option<alloc::string::String>
+pub ai6::ChargeDefinition::orders: alloc::string::String
+pub ai6::ChargeDefinition::orders_chars: ai6::bounds::Limit
 pub ai6::ChargeDefinition::poll_frozen_after: ai6::bounds::TimeLimit
 pub ai6::ChargeDefinition::sleeper_unsettled_after: ai6::bounds::TimeLimit
 pub ai6::ChargeDefinition::stall_after: ai6::bounds::TimeLimit
@@ -12885,6 +12907,7 @@ pub ai6::ChargeDefinition::triage_turns_per_hour: ai6::bounds::Limit
 pub ai6::ChargeDefinition::turn_timeout: ai6::bounds::TimeLimit
 pub ai6::ChargeDefinition::wake_every: ai6::bounds::TimeLimit
 pub ai6::ChargeDefinition::wake_every_idle: ai6::bounds::TimeLimit
+pub ai6::ChargeDefinition::wake_missed_after: ai6::bounds::TimeLimit
 pub ai6::ChargeDefinition::wake_restarts_timer: bool
 impl ai6::directorates::m::charges::ChargeDefinition
 pub const ai6::directorates::m::charges::ChargeDefinition::DEFAULTS: Self
@@ -13352,6 +13375,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::charge(&self, &str) -> 
 pub fn ai6::directorates::registry::store::FileRegistry::charges(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::claim_charge(&self, &str, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::store::FileRegistry::request_charge_wake(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
+pub fn ai6::directorates::registry::store::FileRegistry::restart_charge(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::store::FileRegistry::update_charge(&self, &str, &str, u64, core::option::Option<core::time::Duration>, ai6::directorates::registry::charges::ChargeUpdate) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::store::FileRegistry::wake_charge_now(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 impl ai6::directorates::registry::clearance::ClearanceStore for ai6::directorates::registry::store::FileRegistry
@@ -15352,6 +15376,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::charge(&self, &str) -> cor
 pub fn ai6::directorates::registry::sql::SqlRegistry::charges(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::claim_charge(&self, &str, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::request_charge_wake(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::restart_charge(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::update_charge(&self, &str, &str, u64, core::option::Option<core::time::Duration>, ai6::directorates::registry::charges::ChargeUpdate) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::wake_charge_now(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 impl ai6::directorates::registry::clearance::ClearanceStore for ai6::directorates::registry::sql::SqlRegistry
@@ -15973,6 +15998,7 @@ pub fn ai6::directorates::q::transport::TransportClient::write_file(&self, &ai6:
 #[non_exhaustive] pub struct ai6::UnexAttachLimits
 pub ai6::UnexAttachLimits::backlog: ai6::bounds::Limit
 pub ai6::UnexAttachLimits::clients: ai6::bounds::Limit
+pub ai6::UnexAttachLimits::detach_wait: ai6::bounds::TimeLimit
 pub ai6::UnexAttachLimits::frame_slack: ai6::bounds::Limit
 pub ai6::UnexAttachLimits::hello_timeout: ai6::bounds::Seconds
 pub ai6::UnexAttachLimits::max_wait: ai6::bounds::Seconds
