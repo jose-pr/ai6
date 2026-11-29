@@ -1844,3 +1844,69 @@ fn api_token_rotate_replaces_the_token_and_the_running_station_refuses_the_old_o
     );
     assert_eq!(status("nothing"), Some(401));
 }
+
+#[test]
+fn secret_trust_revoke_signs_for_the_root_and_publishes_to_the_registry() {
+    use ai6::directorates::q::sealing::{PublicKey, Revocation, Trust};
+    let dir = tempfile::tempdir().unwrap();
+    let config = bootstrap(
+        dir.path(),
+        "id = \"host-a\"\n[registry]\nlocation = \"registry\"\n",
+    );
+    let secret_trust = |args: &[&str]| {
+        let output = ai6()
+            .arg("secret-trust")
+            .args(args)
+            .output()
+            .expect("the AI6 command should start");
+        assert!(
+            output.status.success(),
+            "secret-trust {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let root_key = dir.path().join("root.key");
+    let root = secret_trust(&["keygen", "--out", root_key.to_str().unwrap()])
+        .trim()
+        .to_owned();
+    let printed = secret_trust(&[
+        "revoke",
+        "--root",
+        root_key.to_str().unwrap(),
+        "--subject",
+        "station:b",
+        "--serial",
+        "1",
+        "--publish",
+        "--config",
+        config.to_str().unwrap(),
+    ]);
+    assert!(printed.contains("Stored the revocation"), "{printed}");
+    // What it stored is read from the Registry by a Trust that pins the root, and by no other.
+    let registry =
+        ai6::directorates::registry::store::FileRegistry::open(dir.path().join("registry"));
+    let pinned = Trust::strict(vec![PublicKey::parse(&root).unwrap()]).with_revocation_refresh(0.0);
+    assert_eq!(pinned.refresh_revocations(&registry, 1.0).unwrap(), 1);
+    assert!(pinned.is_revoked("station:b", 1));
+    assert!(!pinned.is_revoked("station:b", 2));
+    let other = Trust::strict(vec![
+        ai6::directorates::q::sealing::SigningKey::generate().public_key(),
+    ])
+    .with_revocation_refresh(0.0);
+    assert_eq!(other.refresh_revocations(&registry, 1.0).unwrap(), 0);
+    assert!(!other.is_revoked("station:b", 1));
+    // Without --publish it prints the signed revocation.
+    let text = secret_trust(&[
+        "revoke",
+        "--root",
+        root_key.to_str().unwrap(),
+        "--subject",
+        "m",
+        "--serial",
+        "3",
+    ]);
+    let revocation = Revocation::from_json(text.trim()).unwrap();
+    assert!(pinned.revoke(&revocation).unwrap());
+    assert!(pinned.is_revoked("m", 3));
+}

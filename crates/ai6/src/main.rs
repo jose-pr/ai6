@@ -210,6 +210,26 @@ enum SecretTrustCommand {
         #[arg(long)]
         publish: bool,
     },
+    /// Revoke a certificate: the root signs that serial N of a subject's certificate no longer
+    /// holds. Every Station and the gateway that read the Registry refuse it from then on, before
+    /// it expires; one that never reads the record is bounded only by the certificate's expiry.
+    Revoke {
+        /// The root's key file.
+        #[arg(long, value_name = "PATH")]
+        root: PathBuf,
+        /// Whose certificate: `m`, `gateway`, `station:ID`.
+        #[arg(long)]
+        subject: String,
+        /// The serial of the certificate that is revoked.
+        #[arg(long)]
+        serial: u64,
+        /// Write the revocation here.
+        #[arg(long, value_name = "PATH")]
+        out: Option<PathBuf>,
+        /// Store it in the Registry this host's bootstrap file reaches.
+        #[arg(long)]
+        publish: bool,
+    },
     /// Write this Station's trust file: the roots it pins, or that it accepts records unsigned.
     Pin {
         /// The file to write (`sealing.trust` in the Station's sealing directory).
@@ -238,6 +258,12 @@ enum SecretTrustCommand {
         /// writes, instead of the key sealed in the Registry.
         #[arg(long, value_name = "PATH")]
         signer_file: Option<String>,
+        /// Do not refuse a certificate a root revoked (a weakening the Station reports).
+        #[arg(long)]
+        ignore_revocations: bool,
+        /// How often the Registry's revocations are read again, in seconds (default 5).
+        #[arg(long, value_name = "SECONDS")]
+        revocation_refresh: Option<f64>,
     },
     /// Seal M's key to the Headquarters-eligible Stations in the Registry, with its certificate:
     /// each to the sealing key a certificate with `--headquarters` names, and none without one.
@@ -2185,6 +2211,8 @@ fn secret_trust_command(
             clock_skew,
             request_lifetime_max,
             signer_file,
+            ignore_revocations,
+            revocation_refresh,
         } => {
             let file = TrustFile {
                 roots,
@@ -2193,6 +2221,8 @@ fn secret_trust_command(
                 clock_skew,
                 request_lifetime_max,
                 signer_file,
+                ignore_revocations,
+                revocation_refresh,
             };
             file.trust().map_err(|e| e.to_string())?;
             file.save(&out)
@@ -2201,6 +2231,42 @@ fn secret_trust_command(
                 "Wrote {} (the Station reads it at start)\n",
                 out.display()
             ))
+        }
+        SecretTrustCommand::Revoke {
+            root,
+            subject,
+            serial,
+            out,
+            publish,
+        } => {
+            let root = read_key(&root)?;
+            let revocation =
+                ai6::directorates::q::sealing::Revocation::issue(&root, &subject, serial, now);
+            let mut said = String::new();
+            if let Some(out) = &out {
+                std::fs::write(out, revocation.to_json())
+                    .map_err(|e| format!("{}: {e}", out.display()))?;
+                said.push_str(&format!("Wrote {}\n", out.display()));
+            }
+            if publish {
+                let located = load_bootstrap(bootstrap)?;
+                let opened = open_station(&located)?;
+                let writer = station_of(&located, &opened);
+                ai6::directorates::q::sealing::publish_revocation(
+                    opened.registry.as_ref(),
+                    &revocation,
+                    &writer,
+                    now,
+                )
+                .map_err(|e| e.to_string())?;
+                said.push_str(&format!(
+                    "Stored the revocation of {subject}'s serial {serial} in the Registry\n"
+                ));
+            }
+            if said.is_empty() {
+                said = format!("{}\n", revocation.to_json());
+            }
+            Ok(said)
         }
         SecretTrustCommand::SealKey {
             key,

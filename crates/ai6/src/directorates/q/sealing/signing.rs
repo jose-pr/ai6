@@ -35,6 +35,10 @@ use super::envelope::{hex, put, unhex};
 use super::{VaultError, base64_text, from_base64};
 use crate::directorates::registry::sealed::SealedCopy;
 
+mod revocation;
+use revocation::Revocations;
+pub use revocation::{DEFAULT_REVOCATION_REFRESH, REVOKED_FILE, Revocation, publish_revocation};
+
 /// The file beside a Station's sealing key that holds its trust.
 pub const TRUST_FILE: &str = "sealing.trust";
 /// The file beside a Station's sealing key that holds the key it signs its answers with.
@@ -389,6 +393,9 @@ pub struct Trust {
     uncertified_stations: bool,
     skew: f64,
     request_lifetime_max: f64,
+    ignore_revocations: bool,
+    revocation_refresh: f64,
+    revoked: Revocations,
 }
 
 impl Default for Trust {
@@ -407,6 +414,9 @@ impl Trust {
             uncertified_stations: false,
             skew: DEFAULT_CLOCK_SKEW,
             request_lifetime_max: DEFAULT_REQUEST_LIFETIME_MAX,
+            ignore_revocations: false,
+            revocation_refresh: DEFAULT_REVOCATION_REFRESH,
+            revoked: Revocations::default(),
         }
     }
 
@@ -439,6 +449,22 @@ impl Trust {
     #[must_use]
     pub fn with_request_lifetime_max(mut self, seconds: f64) -> Self {
         self.request_lifetime_max = seconds;
+        self
+    }
+
+    /// Does not refuse a certificate a root revoked: the weakening an operator chooses when no
+    /// root revokes anything, or a Registry's revocations cannot be trusted to arrive.
+    #[must_use]
+    pub fn with_revocations_ignored(mut self) -> Self {
+        self.ignore_revocations = true;
+        self
+    }
+
+    /// Reads the Registry's revocations again only when `seconds` have passed since it last did;
+    /// 0 reads them each time.
+    #[must_use]
+    pub fn with_revocation_refresh(mut self, seconds: f64) -> Self {
+        self.revocation_refresh = seconds;
         self
     }
 
@@ -476,6 +502,15 @@ impl Trust {
                 "this Station pins no root, so it refuses every scope-key record and secret \
                  request: add one to sealing.trust"
                     .to_owned(),
+            );
+        }
+        if self.ignore_revocations && !self.unsigned {
+            weakenings.push(
+                concat!(
+                    "revoked certificates are not refused: a key a root revoked still signs ",
+                    "and is still sealed to until its certificate expires"
+                )
+                .to_owned(),
             );
         }
         if self.accepts_uncertified_stations() {
@@ -517,6 +552,9 @@ impl Trust {
             .any(|root| root.to_text() == certificate.issuer && root.verify(&message, &signature));
         if !vouched {
             return Err("its certificate is not signed by a root this Station pins".to_owned());
+        }
+        if self.is_revoked(&certificate.subject, certificate.serial) {
+            return Err("its certificate is revoked".to_owned());
         }
         if !certificate.purposes.contains(&purpose) {
             return Err(format!(
@@ -576,6 +614,9 @@ impl Trust {
                 return Err("its certificate is not signed by a root this Station pins".to_owned());
             }
         }
+        if self.is_revoked(&certificate.subject, certificate.serial) {
+            return Err("its certificate is revoked".to_owned());
+        }
         if !certificate.purposes.contains(&Purpose::SecretAnswers) {
             return Err("its certificate is no Station's".to_owned());
         }
@@ -618,6 +659,13 @@ pub struct TrustFile {
     /// where it is sealed to the Headquarters-eligible Stations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signer_file: Option<String>,
+    /// Does not refuse a certificate a root revoked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ignore_revocations: bool,
+    /// How often the Registry's revocations are read again, in seconds;
+    /// [`DEFAULT_REVOCATION_REFRESH`] when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revocation_refresh: Option<f64>,
 }
 
 /// The file beside `path` a new version of it is written to before it replaces it.
@@ -690,6 +738,14 @@ impl TrustFile {
                 "request_lifetime_max {lifetime} is not a number of seconds above zero"
             )));
         }
+        let refresh = self
+            .revocation_refresh
+            .unwrap_or(DEFAULT_REVOCATION_REFRESH);
+        if !(refresh.is_finite() && refresh >= 0.0) {
+            return Err(invalid(format!(
+                "revocation_refresh {refresh} is not a number of seconds at or above zero"
+            )));
+        }
         let trust = if self.unsigned {
             Trust::unsigned()
         } else {
@@ -708,9 +764,15 @@ impl TrustFile {
                 trust
             }
         };
-        Ok(trust
+        let trust = trust
             .with_clock_skew(skew)
-            .with_request_lifetime_max(lifetime))
+            .with_request_lifetime_max(lifetime)
+            .with_revocation_refresh(refresh);
+        Ok(if self.ignore_revocations {
+            trust.with_revocations_ignored()
+        } else {
+            trust
+        })
     }
 }
 

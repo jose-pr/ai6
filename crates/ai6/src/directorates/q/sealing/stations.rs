@@ -92,6 +92,7 @@ pub(super) fn certified_key_of(
 ) -> Result<(SealingPublicKey, Option<StationCertificate>), VaultError> {
     let station = recipient.station();
     let uncertified = |why: &str| VaultError::Uncertified(station.to_owned(), why.to_owned());
+    trust.refresh_revocations(registry, now)?;
     if trust.accepts_uncertified_stations() {
         return Ok((super::published_key_of(registry, recipient)?, None));
     }
@@ -202,6 +203,8 @@ impl Vault {
     ///
     /// The words to report.
     pub fn own_certificate(&self, now: f64) -> Result<StationCertificate, String> {
+        // A Registry that cannot be read leaves what this Station already knows of revocations.
+        let _ = self.trust.refresh_revocations(self.registry.as_ref(), now);
         let identity = self
             .identity
             .as_ref()

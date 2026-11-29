@@ -236,6 +236,7 @@ pub fn ask(
     if stations.is_empty() || !valid_id(id) {
         return Err(VaultError::Sealing);
     }
+    trust.refresh_revocations(registry, now)?;
     let plain = Zeroizing::new(serde_json::to_vec(request).map_err(|_| VaultError::Sealing)?);
     let mut copies = BTreeMap::new();
     for recipient in stations {
@@ -279,6 +280,7 @@ pub fn status(
     if !valid_id(id) {
         return Err(VaultError::NotFound);
     }
+    trust.refresh_revocations(registry, now)?;
     if let Some(record) = registry.sealed_value(&format!("{RESULT_PREFIX}{id}"))? {
         return Ok(answer_status(registry, trust, id, &record, now));
     }
@@ -376,6 +378,8 @@ impl Vault {
     /// The Registry's, when the requests cannot be listed, and the marks', when this Station cannot
     /// remember a request it is about to act on.
     pub fn serve_requests(&self, now: f64) -> Result<Vec<String>, VaultError> {
+        self.trust
+            .refresh_revocations(self.registry.as_ref(), now)?;
         let mut answered = Vec::new();
         for name in self.registry.sealed_revisions()?.into_keys() {
             let Some(id) = name.strip_prefix(REQUEST_PREFIX) else {

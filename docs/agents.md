@@ -985,6 +985,19 @@ Station's certificate from then on, as it does M's. `uncertified_stations` in th
 before. What a Station's trust gives up is named at each check-in (`secrets_weakened`), journaled once at start
 (`secret.trust.weakened`) and printed to standard error.
 
+**Revoking a certificate.** A serial floor retires a key only when the root certifies the subject's next one; to retire
+one with no successor, before it expires, the root signs a revocation (`ai6 secret-trust revoke --root root.key
+--subject station:ID --serial N --publish`; `--subject m` revokes M's certificate, `--out FILE` writes it instead). It is
+kept in the Registry as `secret-revoked/SUBJECT/N`. Each Station and the gateway read those records (at most every
+`revocation_refresh` seconds, default 5), take only the ones a pinned root signed, and from then on refuse that
+certificate: a scope key record or request M's revoked key signed, a revoked Station's answers, and wrapping, sealing or
+granting to it (a Station whose own certificate is revoked says so at check-in). What a Station or gateway read is kept in
+`sealing.revoked` beside its trust file, so deleting the record from the Registry does not unrevoke it there. A Registry
+writer can still withhold or delete a record before a Station reads it, so a certificate's short validity stays the bound.
+`ignore_revocations` in the trust file (`ai6 secret-trust pin --ignore-revocations`) is the reported weakening that
+passes over them. A Registry with no revocation records behaves as before, and a Station or gateway built before this
+ignores the records, so upgrade the gateway and every Station for a revocation to hold everywhere.
+
 **What a Registry writer can still do.** Value records and the request, claim and answer records are not signed, so a
 Station that writes the Registry can delete or tombstone a value, or remove a request before it is served: every reader
 then gets "not found" and nothing of the value is read or changed. This is availability, not secrecy, and it is the limit

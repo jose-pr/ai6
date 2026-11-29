@@ -311,6 +311,13 @@ async fn run(cli: Cli) -> Result<(), String> {
         Some(path) => {
             let trust = ai6::directorates::q::sealing::TrustFile::open(std::path::Path::new(&path))
                 .and_then(|file| file.trust())
+                // What it reads of revocations is kept beside the trust file.
+                .and_then(|trust| {
+                    trust.with_revocations_kept(
+                        &std::path::Path::new(&path)
+                            .with_file_name(ai6::directorates::q::sealing::REVOKED_FILE),
+                    )
+                })
                 .map_err(|error| format!("AI6_EXPORTS_SECRET_TRUST: {error}"))?;
             for weakening in trust.weakenings() {
                 eprintln!("universal-exports: secrets: {weakening}");

@@ -436,6 +436,8 @@ fn value_name(name: &str) -> String {
 
 impl Vault {
     fn load_key(&self, scope: &Scope) -> Result<StoredKey, VaultError> {
+        self.trust
+            .refresh_revocations(self.registry.as_ref(), self.trust_time())?;
         let label = key_name(scope);
         let record = self
             .registry
@@ -1236,6 +1238,7 @@ pub fn list_scopes(
     trust: &super::Trust,
     now: f64,
 ) -> Result<Vec<ScopeKeyInfo>, VaultError> {
+    trust.refresh_revocations(registry, now)?;
     let mut infos = Vec::new();
     for stored_name in registry.sealed_revisions()?.into_keys() {
         let Some(text) = stored_name.strip_prefix(KEY_PREFIX) else {

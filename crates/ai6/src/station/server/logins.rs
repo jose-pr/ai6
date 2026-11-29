@@ -13,7 +13,7 @@ use crate::directorates::q::logins::{
     sealed_name,
 };
 use crate::directorates::q::sealing::{
-    CERTIFICATE_FILE, EPOCH_FILE, EpochStore, MARKS_FILE, Marks, SEALING_KEY_FILE,
+    CERTIFICATE_FILE, EPOCH_FILE, EpochStore, MARKS_FILE, Marks, REVOKED_FILE, SEALING_KEY_FILE,
     SIGNING_KEY_FILE, SealingKey, Signer, SigningKey, StationIdentity, TRUST_FILE, TrustFile,
     Vault,
 };
@@ -78,7 +78,9 @@ pub(crate) fn open_vault(
     let answers = Arc::new(SigningKey::open_or_create(&dir.join(SIGNING_KEY_FILE))?);
     let marks = Arc::new(Marks::open(&dir.join(MARKS_FILE))?);
     let trust_file = TrustFile::open(&dir.join(TRUST_FILE))?;
-    let trust = trust_file.trust()?;
+    let trust = trust_file
+        .trust()?
+        .with_revocations_kept(&dir.join(REVOKED_FILE))?;
     let mut weakenings = trust.weakenings();
     let signs = !trust.accepts_unsigned();
     let now = unix_seconds();

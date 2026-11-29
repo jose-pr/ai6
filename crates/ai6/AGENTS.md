@@ -4604,6 +4604,12 @@ pub enum Purpose { ScopeKeyRecords, SecretRequests }
 pub struct Certificate { pub subject, pub key, pub purposes, pub serial, pub not_before, pub not_after, pub issuer, pub signature }   // ::issue(root, subject, key, purposes, serial, (from, until)) .to_json() ::from_json(text); a lower serial than one a Station accepted retires the key
 pub struct Trust;   // ::strict(roots) ::unsigned() (the reported weakening) .weakening(); Default is strict with no root
 pub struct TrustFile { pub roots, pub unsigned, pub signer_file }   // sealing.trust (TRUST_FILE) beside sealing.key: ::open(path) .save(path) .trust(); a Registry writer cannot reach it
+pub struct Revocation { pub subject, pub serial, pub revoked_at, pub issuer, pub signature }   // ::issue(root, subject, serial, at) .to_json() ::from_json(text); a pinned root's statement that one serial no longer holds
+pub fn publish_revocation(registry, &Revocation, writer, now) -> Result<(), VaultError>;   // `secret-revoked/SUBJECT/SERIAL`
+impl Trust { pub fn is_revoked(&self, subject, serial) -> bool; pub fn revoke(&self, &Revocation) -> io::Result<bool>;   // false unless a pinned root signed it
+    pub fn with_revocations_kept(self, path) -> io::Result<Self>;   // REVOKED_FILE: what was read survives the record; entries are re-checked on load
+    pub fn refresh_revocations(&self, registry, now) -> Result<usize, VaultError>;   // at most every DEFAULT_REVOCATION_REFRESH (5 s) seconds; Vault, ask, status, list_scopes do it
+    pub fn with_revocations_ignored(self) -> Self; pub fn ignores_revocations(&self) -> bool; pub fn with_revocation_refresh(self, seconds) -> Self; }   // TrustFile { ignore_revocations, revocation_refresh }
 pub struct Signer;   // ::new(Arc<SigningKey>, Certificate) .with_term(|| Option<u64>) ::from_file(path) (key, and FILE.cert); no term, nothing signed
 impl Vault { pub fn with_trust(self, Trust) -> Self; pub fn with_signer(self, Signer) -> Self; pub fn with_clock(self, impl Fn() -> f64) -> Self; pub fn can_sign(&self) -> bool;
     pub fn seal_m_key(&self, &SigningKey, &Certificate, eligible: &[Recipient], now) -> Result<(), VaultError>;   // the registry fallback: sealed to the Headquarters-eligible Stations

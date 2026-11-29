@@ -60,7 +60,7 @@ impl Authority {
     }
 
     fn trust(&self) -> Trust {
-        Trust::strict(vec![self.root.public_key()])
+        Trust::strict(vec![self.root.public_key()]).with_revocation_refresh(0.0)
     }
 
     fn certificate(&self, key: &SigningKey, serial: u64, window: (f64, f64)) -> Certificate {
@@ -624,6 +624,7 @@ fn trust_files_and_certificates_round_trip_and_a_changed_certificate_is_refused(
     assert_eq!(TrustFile::open(&path).unwrap(), TrustFile::default());
     let file = TrustFile {
         roots: vec![authority.root.public_key().to_text()],
+        revocation_refresh: Some(0.0),
         ..TrustFile::default()
     };
     file.save(&path).unwrap();
@@ -717,4 +718,213 @@ fn m_cannot_certify_a_station_as_a_signer() {
         .certified_station("d", &claims, false, NOW)
         .unwrap_err();
     assert!(refused.contains("more than M may certify"), "{refused}");
+}
+
+fn revoke(registry: &Arc<dyn RegistryBackend>, authority: &Authority, subject: &str, serial: u64) {
+    crate::directorates::q::sealing::publish_revocation(
+        registry.as_ref(),
+        &Revocation::issue(&authority.root, subject, serial, NOW),
+        "root",
+        NOW,
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_revoked_m_certificate_is_refused_by_a_station_and_by_the_gateway() {
+    let dir = tempfile::tempdir().unwrap();
+    let authority = Authority::new();
+    let (registry, a, b, _c) = fleet(dir.path(), &authority);
+    let gateway = authority.trust();
+    assert!(b.read_value("forge").is_ok());
+    let before =
+        crate::directorates::q::sealing::list_scopes(registry.as_ref(), &gateway, NOW).unwrap();
+    assert!(before[0].refused.is_none() && !before[0].stations.is_empty());
+    // The root revokes M's serial 1; M's certificate would hold for a day more.
+    revoke(&registry, &authority, "m", 1);
+    let refused = b.read_value("forge").unwrap_err();
+    assert!(
+        matches!(&refused, VaultError::Untrusted(_, why) if why.contains("revoked")),
+        "{refused}"
+    );
+    let after =
+        crate::directorates::q::sealing::list_scopes(registry.as_ref(), &gateway, NOW).unwrap();
+    assert!(after[0].stations.is_empty(), "{after:?}");
+    assert!(after[0].refused.as_deref().unwrap().contains("revoked"));
+    // A request M's revoked key signed is refused too, not served.
+    ask(
+        registry.as_ref(),
+        &gateway,
+        "late",
+        &grant("operation:alpha", "c"),
+        &named(&["a"]),
+        Some((&requester(&authority), 600.0)),
+        NOW,
+    )
+    .unwrap();
+    let _ = a.serve_requests(NOW);
+    assert!(failure(&registry, &authority, "late").contains("revoked"));
+}
+
+#[test]
+fn a_revoked_station_certificate_is_no_longer_sealed_to_and_the_station_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let authority = Authority::new();
+    let (registry, a, _b, c) = fleet(dir.path(), &authority);
+    let gateway = authority.trust();
+    let recipients = named(&["c"]);
+    let request = grant("operation:alpha", "b");
+    ask(
+        registry.as_ref(),
+        &gateway,
+        "one",
+        &request,
+        &recipients,
+        None,
+        NOW,
+    )
+    .unwrap();
+    assert!(c.weakenings(NOW).is_empty());
+    revoke(&registry, &authority, "station:c", 1);
+    let refused = ask(
+        registry.as_ref(),
+        &gateway,
+        "two",
+        &request,
+        &recipients,
+        None,
+        NOW,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&refused, VaultError::Uncertified(_, why) if why.contains("revoked")),
+        "{refused}"
+    );
+    // c reads its own certificate as revoked, and reports it.
+    let said = c.weakenings(NOW).join("\n");
+    assert!(said.contains("revoked"), "{said}");
+    // The grant to a revoked Station is refused as well.
+    let refused = a
+        .grant_station(&op(), &Recipient::named("c"), NOW)
+        .unwrap_err();
+    assert!(matches!(refused, VaultError::Uncertified(..)), "{refused}");
+}
+
+#[test]
+fn a_revocation_no_pinned_root_signed_is_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let authority = Authority::new();
+    let (registry, _a, b, _c) = fleet(dir.path(), &authority);
+    let stranger = SigningKey::generate();
+    crate::directorates::q::sealing::publish_revocation(
+        registry.as_ref(),
+        &Revocation::issue(&stranger, "m", 1, NOW),
+        "c",
+        NOW,
+    )
+    .unwrap();
+    // Altered after signing, and filed under another name than its own.
+    let mut altered = Revocation::issue(&authority.root, "m", 2, NOW);
+    altered.serial = 1;
+    crate::directorates::q::sealing::publish_revocation(registry.as_ref(), &altered, "c", NOW)
+        .unwrap();
+    let genuine = Revocation::issue(&authority.root, "m", 1, NOW);
+    let copies = BTreeMap::from([(
+        "revocation".to_owned(),
+        SealedCopy {
+            key: String::new(),
+            sealed: base64_text(genuine.to_json().as_bytes()),
+        },
+    )]);
+    registry
+        .store_sealed("secret-revoked/m/9", &copies, "c", SealedExpect::Any, NOW)
+        .unwrap();
+    assert!(b.read_value("forge").is_ok());
+    assert!(!authority.trust().is_revoked("m", 1));
+}
+
+#[test]
+fn what_a_station_read_of_revocations_outlives_the_record_and_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let authority = Authority::new();
+    let (registry, _a, _b, _c) = fleet(dir.path(), &authority);
+    let kept = dir.path().join(REVOKED_FILE);
+    let trust = authority.trust().with_revocations_kept(&kept).unwrap();
+    revoke(&registry, &authority, "m", 1);
+    assert_eq!(
+        trust.refresh_revocations(registry.as_ref(), NOW).unwrap(),
+        1
+    );
+    assert!(trust.is_revoked("m", 1));
+    // A fresh process with an empty Registry still has it; an edited file keeps only what proves.
+    let empty = tempfile::tempdir().unwrap();
+    let nothing = self::registry(empty.path());
+    let restarted = authority.trust().with_revocations_kept(&kept).unwrap();
+    restarted
+        .refresh_revocations(nothing.as_ref(), NOW)
+        .unwrap();
+    assert!(restarted.is_revoked("m", 1));
+    let text = std::fs::read_to_string(&kept)
+        .unwrap()
+        .replace("\"serial\": 1", "\"serial\": 7");
+    std::fs::write(&kept, text).unwrap();
+    let edited = authority.trust().with_revocations_kept(&kept).unwrap();
+    assert!(!edited.is_revoked("m", 7) && !edited.is_revoked("m", 1));
+    // A file that is no revocations is refused, naming it.
+    std::fs::write(&kept, "not json").unwrap();
+    assert!(authority.trust().with_revocations_kept(&kept).is_err());
+}
+
+#[test]
+fn ignoring_revocations_is_the_weakening_an_operator_chooses_and_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let authority = Authority::new();
+    let (registry, _a, b, _c) = fleet(dir.path(), &authority);
+    revoke(&registry, &authority, "m", 1);
+    assert!(b.read_value("forge").is_err());
+    let weak = authority.trust().with_revocations_ignored();
+    assert!(weak.weakenings().iter().any(|w| w.contains("revoked")));
+    assert!(
+        authority
+            .trust()
+            .weakenings()
+            .iter()
+            .all(|w| !w.contains("revoked"))
+    );
+    let lenient = Vault::new(registry.clone(), "b", b.key.clone())
+        .with_trust(weak)
+        .with_marks(Arc::new(Marks::in_memory()))
+        .with_clock(|| NOW);
+    assert!(lenient.read_value("forge").is_ok());
+    // The trust file spells it, and refuses a refresh interval that cannot work.
+    let file = TrustFile {
+        ignore_revocations: true,
+        revocation_refresh: Some(30.0),
+        ..TrustFile::default()
+    };
+    let round: TrustFile = serde_json::from_str(&serde_json::to_string(&file).unwrap()).unwrap();
+    assert_eq!(round, file);
+    assert!(round.trust().unwrap().ignores_revocations());
+    for bad in [-1.0, f64::NAN] {
+        let file = TrustFile {
+            revocation_refresh: Some(bad),
+            ..TrustFile::default()
+        };
+        assert!(file.trust().is_err());
+    }
+}
+
+#[test]
+fn certificates_nobody_revoked_are_unaffected() {
+    // A Registry with no revocation records, as every deployed one is now.
+    let dir = tempfile::tempdir().unwrap();
+    let authority = Authority::new();
+    let (registry, _a, b, _c) = fleet(dir.path(), &authority);
+    assert!(b.read_value("forge").is_ok());
+    let trust = authority.trust();
+    assert_eq!(
+        trust.refresh_revocations(registry.as_ref(), NOW).unwrap(),
+        0
+    );
+    assert!(!trust.is_revoked("m", 1));
 }
