@@ -45,6 +45,18 @@ const hubEntityFields = <OoPage, String>{
   OoPage.operations: 'operation_id',
 };
 
+/// The tabs of a Station's hub, in order; the gateway's route table (`STATION_TABS`) has the
+/// same list, and `test/fixtures/assistant_routes.json` (`hub_tabs`) holds both to it.
+const stationHubTabWords = [
+  'overview',
+  'theaters',
+  'charge',
+  'settings',
+  'overrides',
+  'placement',
+  'audit',
+];
+
 const _missionSorts = ['updated', 'created', 'state', 'operation', 'mission'];
 const _runSorts = [..._missionSorts, 'run'];
 const _orders = ['asc', 'desc'];
@@ -113,12 +125,7 @@ const _fields = <OoPage, List<_Field>>{
   ],
   OoPage.stations: [
     _Field('station_id', _Kind.identifier),
-    _Field('tab', _Kind.oneOf, [
-      'overview',
-      'theaters',
-      'settings',
-      'placement',
-    ]),
+    _Field('tab', _Kind.oneOf, stationHubTabWords),
     _Field('theater_id', _Kind.identifier),
   ],
   OoPage.agents: [

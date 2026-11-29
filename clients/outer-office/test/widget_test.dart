@@ -135,6 +135,23 @@ String userProfileResponse({
   'stations': stations,
 });
 
+/// A board that has Station `station-alpha` alone, whose hub the settings tests open.
+const _alphaOnly = StationBoardSummary(
+  headquartersStation: 'station-alpha',
+  stations: [
+    StationSummary(
+      stationId: 'station-alpha',
+      healthy: true,
+      headquarters: true,
+      seen: 1000,
+      roles: ['execution'],
+      running: 0,
+      capacity: 4,
+      operations: [],
+    ),
+  ],
+);
+
 void main() {
   test('a brief origin says who asked for the Mission', () {
     BriefOrigin origin(Map<String, dynamic> json) =>
@@ -336,8 +353,10 @@ void main() {
     await tester.pumpWidget(
       OuterOfficeApp(board: board, desktopWindows: false),
     );
+    board.stationBoard = _alphaOnly;
     await openPage(tester, 'Stations');
-    await tester.tap(find.widgetWithText(Tab, 'Settings'));
+    await openStationHub(tester, 'station-alpha');
+    await tester.tap(find.widgetWithText(Tab, 'Runtime settings'));
     await tester.pumpAndSettle();
     expect(find.text('Maximum concurrent Missions'), findsOneWidget);
     expect(find.textContaining('Current Station value.'), findsOneWidget);
@@ -422,8 +441,10 @@ void main() {
     await tester.pumpWidget(
       OuterOfficeApp(board: board, desktopWindows: false),
     );
+    board.stationBoard = _alphaOnly;
     await openPage(tester, 'Stations');
-    await tester.tap(find.widgetWithText(Tab, 'Settings'));
+    await openStationHub(tester, 'station-alpha');
+    await tester.tap(find.widgetWithText(Tab, 'Runtime settings'));
     await tester.pumpAndSettle();
 
     for (final (key, value, message) in [
@@ -1122,7 +1143,9 @@ void main() {
       ),
       findsOneWidget,
     );
-    await tester.tap(find.widgetWithText(Tab, 'Placement'));
+    await openStationHub(tester, 'station-alpha');
+    await tester.ensureVisible(find.widgetWithText(Tab, 'Runs and placement'));
+    await tester.tap(find.widgetWithText(Tab, 'Runs and placement'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Preview placement'));
     await tester.pumpAndSettle();

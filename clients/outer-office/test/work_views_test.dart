@@ -442,7 +442,13 @@ void main() {
       // The Station Watch lists the Mission whose run runs there.
       expect(find.text('RUNS HERE'), findsOneWidget);
       expect(find.text('G › mission-007 · preview-run-007'), findsOneWidget);
-      expect(find.text('Online'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(StationCard),
+          matching: find.text('Online'),
+        ),
+        findsOneWidget,
+      );
 
       await tester.tap(find.text('G › mission-007 · preview-run-007'));
       await tester.pumpAndSettle();
@@ -539,7 +545,13 @@ void main() {
     tester,
   ) async {
     await openAt(tester, demoBoard(), '/stations?station_id=station-remote-02');
-    expect(find.text('Dark'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(StationCard),
+        matching: find.text('Dark'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('Resources: Not reported'), findsOneWidget);
     expect(find.textContaining('Last check-in'), findsOneWidget);
     expect(find.text('No active run is on this Station.'), findsOneWidget);

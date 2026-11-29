@@ -14,6 +14,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/assistant/assistant_controller.dart';
 import 'package:outer_office/controls/mission_actions.dart';
 import 'package:outer_office/main.dart';
+import 'package:outer_office/shell/station_watch.dart' show StationCard;
 import 'package:outer_office/shell/oo_freshness.dart';
 import 'package:outer_office/shell/top_bar.dart';
 
@@ -568,7 +569,13 @@ void main() {
     addTearDown(board.dispose);
     await board.login('operator', 'secret');
     await openAt(tester, board, '/stations?station_id=hq');
-    expect(find.text('Online'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(StationCard),
+        matching: find.text('Online'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('No check-in for 50 s'), findsOneWidget);
     expect(find.text('Last check-in 50 s ago'), findsOneWidget);
 

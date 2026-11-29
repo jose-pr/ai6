@@ -70,6 +70,12 @@ Future<void> atSize(WidgetTester tester, Size size) async {
   addTearDown(tester.view.resetDevicePixelRatio);
 }
 
+/// The ID chip of the Station hub that is open, by the Station it names.
+Finder _hubOf(String station) => find.descendant(
+  of: find.byKey(const ValueKey('hub-id')),
+  matching: find.text(station),
+);
+
 void main() {
   // The chat asks the device for its last conversation before it says hello.
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -146,7 +152,7 @@ void main() {
     expect(item, findsOneWidget);
     await tester.tap(item);
     await tester.pumpAndSettle();
-    expect(find.text('station-remote-02'), findsOneWidget);
+    expect(_hubOf('station-remote-02'), findsOneWidget);
   });
 
   testWidgets('search finds what the board holds and opens its page', (
@@ -161,8 +167,8 @@ void main() {
     await tester.tap(find.text('Station station-remote-02'));
     await tester.pumpAndSettle();
     // It opens that Station, not just the page of Stations.
-    expect(find.text('station-remote-02'), findsWidgets);
-    expect(find.text('station-control-01'), findsNothing);
+    expect(_hubOf('station-remote-02'), findsOneWidget);
+    expect(_hubOf('station-control-01'), findsNothing);
   });
 
   testWidgets('the user chip shows initials, name and directory group', (

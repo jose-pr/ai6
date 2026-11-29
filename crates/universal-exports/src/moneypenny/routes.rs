@@ -66,7 +66,15 @@ const ACCESS_SORTS: &[&str] = &[
     "priority", "subject", "scope", "role", "name", "groups", "status",
 ];
 const CHARGE_TABS: &[&str] = &["live", "decisions", "logbook"];
-const STATION_TABS: &[&str] = &["overview", "theaters", "settings", "placement"];
+const STATION_TABS: &[&str] = &[
+    "overview",
+    "theaters",
+    "charge",
+    "settings",
+    "overrides",
+    "placement",
+    "audit",
+];
 const AGENT_TABS: &[&str] = &["agents", "roles"];
 const GREEN_INK_TABS: &[&str] = &["inbox", "expired", "classes"];
 const BRIEFING_TABS: &[&str] = &["proposals", "held"];

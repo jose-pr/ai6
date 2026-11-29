@@ -59,6 +59,7 @@ import 'roster/roster_page.dart';
 import 'routes/oo_filters.dart';
 import 'routes/oo_route.dart';
 import 'routes/oo_router.dart';
+import 'stations/station_hub.dart';
 import 'settings/connection_settings.dart';
 import 'settings/oo_settings_section.dart';
 import 'settings/oo_config.dart';
@@ -81,7 +82,6 @@ import 'shell/oo_link.dart';
 import 'shell/overview_page.dart';
 import 'shell/runs_page.dart';
 import 'shell/sign_in_page.dart';
-import 'shell/station_watch.dart';
 import 'shell/top_bar.dart';
 import 'theme/oo_appearance.dart';
 import 'theme/oo_art.dart';
@@ -6653,38 +6653,10 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
                   ),
               ],
             ),
-            OoPage.stations => OoTabs(
-              empty: 'No Stations are available to this account.',
-              selected: route['tab'],
-              onSelect: (tab) => _tab(route, tab),
-              tabs: [
-                ('overview', 'Stations', _stationsTab(context, route)),
-                (
-                  'theaters',
-                  'Theaters',
-                  _TheatersTab(
-                    board: board.stationBoard,
-                    stationId: route['station_id'],
-                    theaterId: route['theater_id'],
-                  ),
-                ),
-                if (board.demo || board.readableStations.isNotEmpty)
-                  (
-                    'settings',
-                    'Settings',
-                    StationSettingsPage(
-                      board: board,
-                      route: route,
-                      onRoute: onRoute,
-                    ),
-                  ),
-                if (board.previewOperations.isNotEmpty)
-                  (
-                    'placement',
-                    'Placement',
-                    ListView(children: [_PlacementPanel(board: board)]),
-                  ),
-              ],
+            OoPage.stations => StationsPage(
+              board: board,
+              route: route,
+              onRoute: onRoute,
             ),
             OoPage.greenInk => OoTabs(
               empty: 'No green ink is available to this account.',
@@ -6814,46 +6786,6 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
             route: route,
           );
         };
-
-  Widget _stationsTab(BuildContext context, OoRoute route) {
-    final stationBoard = widget.board.stationBoard;
-    final stationId = route['station_id'];
-    return ListView(
-      children: [
-        OoFilterBar(
-          route: route,
-          onRoute: widget.onRoute,
-          padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
-        ),
-        StationOverview(
-          board: widget.board,
-          onRoute: widget.onRoute,
-          detailed: stationId != null,
-          stations: stationId == null
-              ? stationBoard
-              : StationBoardSummary(
-                  headquartersStation: stationBoard.headquartersStation,
-                  stations: [
-                    for (final station in stationBoard.stations)
-                      if (station.stationId == stationId) station,
-                  ],
-                ),
-          empty: stationId == null
-              ? 'No Station to show. A Station is a machine running ai6 serve: once one checks '
-                    'in that you may see, it appears here.'
-              : 'Station $stationId is not on this board.',
-          canCreateMission: (operationId) =>
-              !widget.board.demo && widget.board.canCreateMission(operationId),
-        ),
-        if (widget.board.demo) const DemoBanner(),
-        if (widget.board.error != null)
-          ErrorBanner(
-            apiOrigin: widget.board.apiOrigin,
-            onRetry: widget.board.refresh,
-          ),
-      ],
-    );
-  }
 
   /// Copies the web link of the current page, `<OO_API origin>/#<route>`: the web app is
   /// served from the gateway's origin.
@@ -6987,8 +6919,13 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
 }
 
 /// Every Theater each Station reports, with what it can do and why it may not be used.
-class _TheatersTab extends StatelessWidget {
-  const _TheatersTab({required this.board, this.stationId, this.theaterId});
+class StationTheatersTab extends StatelessWidget {
+  const StationTheatersTab({
+    required this.board,
+    this.stationId,
+    this.theaterId,
+    super.key,
+  });
 
   final StationBoardSummary board;
 
@@ -7019,7 +6956,8 @@ class _TheatersTab extends StatelessWidget {
             'its own in theaters.toml.',
       );
     }
-    final muted = OoTokens.of(context).muted;
+    final tokens = OoTokens.of(context);
+    final muted = tokens.muted;
     return ListView.separated(
       padding: const EdgeInsets.all(24),
       itemCount: theaters.length,
@@ -7038,6 +6976,18 @@ class _TheatersTab extends StatelessWidget {
                   route: OoLinkTo.station(station.stationId),
                 ),
                 Text(theater.description, style: TextStyle(color: muted)),
+                if (theater.unavailable case final reason?)
+                  Text(
+                    'Unavailable: $reason',
+                    key: Key('theater-unavailable-${theater.id}'),
+                    style: TextStyle(color: tokens.danger),
+                  ),
+                for (final line in theater.weakened)
+                  Text(
+                    'Weakened: $line',
+                    key: Key('theater-weakened-${theater.id}'),
+                    style: TextStyle(color: tokens.warning),
+                  ),
               ],
             ),
             isThreeLine: true,
@@ -7427,6 +7377,7 @@ class StationSettingsPage extends StatefulWidget {
     required this.board,
     required this.route,
     required this.onRoute,
+    this.embedded = false,
     super.key,
   });
 
@@ -7435,6 +7386,10 @@ class StationSettingsPage extends StatefulWidget {
   /// A Stations route: its `station_id` picks the Station.
   final OoRoute route;
   final ValueChanged<OoRoute> onRoute;
+
+  /// Whether a Station's hub shows it: the route's Station is the one, so there is no choice
+  /// of Station.
+  final bool embedded;
 
   @override
   State<StationSettingsPage> createState() => _StationSettingsPageState();
@@ -7577,21 +7532,23 @@ class _StationSettingsPageState extends State<StationSettingsPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: DropdownButtonFormField<String>(
-              // Keyed so that a route change replaces the field's first value.
-              key: ValueKey(_stationId),
-              initialValue: _stationId,
-              decoration: const InputDecoration(labelText: 'Station'),
-              items: [
-                for (final station in stations)
-                  DropdownMenuItem(value: station, child: Text(station)),
-              ],
-              onChanged: _selectStation,
+          if (!widget.embedded) ...[
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: DropdownButtonFormField<String>(
+                // Keyed so that a route change replaces the field's first value.
+                key: ValueKey(_stationId),
+                initialValue: _stationId,
+                decoration: const InputDecoration(labelText: 'Station'),
+                items: [
+                  for (final station in stations)
+                    DropdownMenuItem(value: station, child: Text(station)),
+                ],
+                onChanged: _selectStation,
+              ),
             ),
-          ),
-          const SizedBox(height: 20),
+            const SizedBox(height: 20),
+          ],
           Expanded(
             child: FutureBuilder<StationSettingsSummary>(
               future: _settings,
@@ -8323,16 +8280,16 @@ const moneypennyOffNote =
 
 /// Asks the gateway where a Mission for an Operation would run and shows the
 /// reason for every Station, Theater or Agent it would not.
-class _PlacementPanel extends StatefulWidget {
-  const _PlacementPanel({required this.board});
+class PlacementPanel extends StatefulWidget {
+  const PlacementPanel({required this.board, super.key});
 
   final MissionBoard board;
 
   @override
-  State<_PlacementPanel> createState() => _PlacementPanelState();
+  State<PlacementPanel> createState() => _PlacementPanelState();
 }
 
-class _PlacementPanelState extends State<_PlacementPanel> {
+class _PlacementPanelState extends State<PlacementPanel> {
   String? _operationId;
   Future<PlacementPreview>? _preview;
 

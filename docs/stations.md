@@ -204,6 +204,31 @@ traits (one per kind of record: briefs, Stations, Runs, Cables, approvals and so
 which the directory (`FileRegistry`) and the database (`SqlRegistry`) implement; a program
 embedding the Station can pass another store with `ServeConfig::with_registry`.
 
+## A Station's page in Outer Office
+
+Outer Office's Stations page lists the Stations (a card each; once one is open, a row each) and opens the
+one you pick as its page, at `#/stations?station_id=ID`. Its tabs have addresses of their own
+(`tab=overview`, `theaters`, `charge`, `settings`, `overrides`, `placement`, `audit`), so a link or
+Moneypenny can land on one and Back returns to the tab before. The header shows whether the Station is
+online, degraded or dark, whether it is the Headquarters, and its configuration status (the revision it
+runs, a refusal, or files that wait for a restart).
+
+- **Overview** is the Station Watch: health, load, resources, roles, the Chief of Station's report, the
+  Runs running there, and its configuration. A Station keeps only its newest refusal and clears it when
+  it accepts a later revision, so a refusal it no longer reports is listed from the audit log, labelled
+  historical.
+- **Theaters** lists each Theater with what it can do, why it cannot be used, and any setting looser than
+  its default.
+- **Charge** is the Station's charge, as the Charges page draws it: live, decisions and logbook.
+- **Runtime settings** is the Station's capacity and resource limits, and its full `station` record.
+- **Overrides** lists, for each kind of record a Station may have of its own, which records every Station
+  reads and which this Station overrides. It shows what an override changes, edits it for this Station and
+  reverts it to the global record (a person with `config.manage` on the family).
+- **Runs and placement** lists the Runs running here and previews where an Operation's Mission would go.
+- **Audit** is the audit log of this Station.
+
+A tab shows only to a person who may read what it holds.
+
 ## Capacity and visibility
 
 Operators granted `station.configure` can change a Station's maximum concurrent Missions

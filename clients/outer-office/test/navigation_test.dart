@@ -316,7 +316,13 @@ void main() {
     await tester.tap(find.descendant(of: card, matching: find.text('Open')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('opened-by-moneypenny')), findsOneWidget);
-    expect(find.byKey(const ValueKey('filter-station_id')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('hub-id')),
+        matching: find.text('station-remote-02'),
+      ),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 

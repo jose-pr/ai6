@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart'
     show
@@ -7,6 +8,7 @@ import 'package:material_ui/material_ui.dart'
         ScaffoldState,
         Scrollable,
         Tooltip;
+import 'package:outer_office/shell/oo_link.dart' show OoLink;
 import 'package:outer_office/shell/oo_shell.dart';
 import 'package:outer_office/theme/oo_backdrop.dart';
 
@@ -104,4 +106,17 @@ void expectNoBackdrop(Finder target) {
     find.descendant(of: target, matching: find.byType(OoBackdrop)),
     findsNothing,
   );
+}
+
+/// Opens the hub of Station [id] from the Stations page, by its card's link.
+Future<void> openStationHub(WidgetTester tester, String id) async {
+  final link = find
+      .descendant(
+        of: find.byKey(ValueKey('station-row-$id')),
+        matching: find.byType(OoLink),
+      )
+      .first;
+  await tester.ensureVisible(link);
+  await tester.tap(link);
+  await tester.pumpAndSettle();
 }

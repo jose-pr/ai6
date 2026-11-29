@@ -229,7 +229,7 @@ class StationCard extends StatelessWidget {
               style: text.bodySmall,
             ),
             if (detailed)
-              _RunsHere(station: station, board: board, onRoute: onRoute),
+              StationRunsHere(station: station, board: board, onRoute: onRoute),
             if (station.theaters.isNotEmpty) ...[
               const SizedBox(height: 10),
               Wrap(
@@ -464,11 +464,12 @@ class _StationStatus extends StatelessWidget {
 }
 
 /// The Missions with an active run on a Station, each opening its detail.
-class _RunsHere extends StatelessWidget {
-  const _RunsHere({
+class StationRunsHere extends StatelessWidget {
+  const StationRunsHere({
     required this.station,
     required this.board,
     required this.onRoute,
+    super.key,
   });
 
   final StationSummary station;

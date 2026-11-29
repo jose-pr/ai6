@@ -628,3 +628,63 @@ class _RunNowState extends State<_RunNow> {
     );
   }
 }
+
+/// The charge of one [scope] (`station:ID`, `operation:ID` or `m`) where a hub shows it: its
+/// Run live, what it decided and its logbook, the way the Charges page draws them. The tab
+/// inside is the widget's own, so the hub's `tab=` stays the hub's.
+class ChargeOfScope extends StatefulWidget {
+  const ChargeOfScope({required this.board, required this.scope, super.key});
+
+  final MissionBoard board;
+  final String scope;
+
+  @override
+  State<ChargeOfScope> createState() => _ChargeOfScopeState();
+}
+
+class _ChargeOfScopeState extends State<ChargeOfScope> {
+  late Future<List<ChargeSummary>> _charges = widget.board.loadCharges();
+  String _tab = 'live';
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<List<ChargeSummary>>(
+    future: _charges,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return OoEmptyState(
+          icon: OoIconName.runs,
+          title: 'The charge could not be read.',
+          body: '${snapshot.error}',
+          action: (
+            'Try again',
+            () => setState(() => _charges = widget.board.loadCharges()),
+          ),
+        );
+      }
+      final charges = snapshot.data;
+      if (charges == null) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      final charge = charges
+          .where((charge) => charge.scope == widget.scope)
+          .firstOrNull;
+      if (charge == null) {
+        return const OoEmptyState(
+          icon: OoIconName.runs,
+          title: 'No charge keeps this area.',
+          body:
+              "A charge is a standing Run that keeps an area. The Roster's "
+              'Charges records set them up.',
+        );
+      }
+      return _ChargeDetail(
+        key: ValueKey(charge.scope),
+        board: widget.board,
+        charge: charge,
+        tab: _tab,
+        onTab: (tab) => setState(() => _tab = tab),
+        onClose: null,
+      );
+    },
+  );
+}

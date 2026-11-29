@@ -122,7 +122,7 @@ void main() {
         false,
       ), reason: 'a pick of a tab pushes');
       await browserBackTo(tester, '/stations?station_id=station-control-01');
-      expect(find.widgetWithText(Tab, 'Stations'), findsOneWidget);
+      expect(find.widgetWithText(Tab, 'Overview'), findsOneWidget);
       expect(
         tester.widget<TabBar>(find.byType(TabBar)).controller!.index,
         0,

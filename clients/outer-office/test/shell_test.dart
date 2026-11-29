@@ -2,7 +2,7 @@ import 'dart:ui' show Size;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart'
-    show NavigationDrawer, NavigationDrawerDestination;
+    show ListTile, NavigationDrawer, NavigationDrawerDestination, Tab, ValueKey;
 import 'package:outer_office/main.dart';
 import 'package:outer_office/widgets/oo_data_table.dart';
 import 'package:outer_office/shell/missions_board.dart';
@@ -138,7 +138,13 @@ void main() {
     await tester.ensureVisible(find.text('station-remote-02'));
     await tester.tap(find.text('station-remote-02'));
     await tester.pumpAndSettle();
-    expect(find.text('station-remote-02'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('hub-id')),
+        matching: find.text('station-remote-02'),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('Operations counts each Operation\'s Missions by state', (
@@ -218,9 +224,17 @@ void main() {
   testWidgets('Theaters are a tab of Stations', (tester) async {
     await demoAt(tester, const Size(1400, 900));
     await openPage(tester, 'Stations');
-    await tester.tap(find.text('Theaters'));
+    await openStationHub(tester, 'station-control-01');
+    await tester.tap(find.widgetWithText(Tab, 'Theaters'));
     await tester.pumpAndSettle();
-    expect(find.text('Theater build-box'), findsOneWidget);
+    // The Theaters tab lists them as rows; the Station's card beside it has them as chips.
+    expect(
+      find.descendant(
+        of: find.byType(ListTile),
+        matching: find.text('Theater build-box'),
+      ),
+      findsOneWidget,
+    );
     expect(find.textContaining('Station station-control-01'), findsWidgets);
   });
 }

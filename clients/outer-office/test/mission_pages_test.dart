@@ -272,12 +272,11 @@ void main() {
       final board = await boardWith(tester, execution: true);
       await open(tester, board, '/stations?tab=settings');
       expect(
-        tester
-            .widget<DropdownButtonFormField<String>>(
-              find.byType(DropdownButtonFormField<String>),
-            )
-            .initialValue,
-        'worker',
+        find.descendant(
+          of: find.byKey(const ValueKey('hub-id')),
+          matching: find.text('worker'),
+        ),
+        findsOneWidget,
       );
       expect(find.byKey(const Key('station-capacity')), findsOneWidget);
     });
@@ -290,12 +289,16 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('station-settings-control')));
       await tester.pumpAndSettle();
       expect(
-        tester
-            .widget<DropdownButtonFormField<String>>(
-              find.byType(DropdownButtonFormField<String>),
-            )
-            .initialValue,
-        'control',
+        find.descendant(
+          of: find.byKey(const ValueKey('hub-id')),
+          matching: find.text('control'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('station-capacity')),
+        findsOneWidget,
+        reason: "its settings are the open tab, and the field is not the other Station's",
       );
     });
   });
