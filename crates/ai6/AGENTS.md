@@ -5051,12 +5051,18 @@ over its selected `Terminal` provider. `AgentHandler::stdio(&self) -> Result<Har
 ProviderError>` is an appended slot (default `Ok(HarnessStdio::Terminal)`): a handler whose
 harness speaks JSON over standard input and output answers `Json` (the `claude` and `codex`
 handlers do), and the Station gives it a provider without a terminal.
-`AgentHandler::models(&self, environment: BTreeMap<String, String>) -> Result<ModelListing, ProviderError>`
-lists the models the account behind `environment` may use with no model turn; the default answers
-`ModelListing::unknown("this handler has no way to list models")`, and a handler that cannot never
-guesses. `ModelListing { known: bool, unknown_because: Option<String>, models: Vec<ModelInfo { id,
-name: Option<String>, description: Option<String> }> }` (`ModelListing::unknown(reason)`,
-`::of(models)`). `section_00::listing::ask(program, args, environment, wait, |harness| ...)` runs a
+`AgentHandler::start_options(&self, environment: BTreeMap<String, String>) -> Result<StartOptions, ProviderError>`
+says what a Run on the account behind `environment` can start with, with no model turn; the default answers every
+part `Unknown("this handler does not describe its options")`. `StartOptions { models: Answer<Vec<ModelInfo { id,
+name?, description?, efforts: Vec<String> }>>, efforts: Answer<Vec<ChoiceInfo { id, name?, description? }>>, modes:
+Answer<Vec<ChoiceInfo>>, config: Answer<Vec<ConfigInfo { id, name, description?, category?, current?, values }>>,
+sessions: Answer<SessionList { sessions: Vec<SessionInfo { id, title?, directory?, updated_at? }>, incomplete? }> }`
+(`StartOptions::unknown(reason)`, `any_known()`); `Answer<T>` is `Known { value }`, `Unknown { reason }` or
+`NotSupported` (serde and Guatiao tag `state`: `known`, `unknown`, `not_supported`; `Answer::known`, `::unknown`,
+`is_known`, `value`). `Unknown` is a question the harness can answer and did not; `NotSupported` is only ever the
+handler declaring, or an ACP agent not advertising the question, never inferred from a missing report. The handler
+kind's floor hash moved (see the test), so every handler library is rebuilt.
+`section_00::listing::ask(program, args, environment, wait, |harness| ...)` runs a
 harness that speaks JSON lines with exactly `environment`, kills it afterwards and returns what the
 closure reads (`Harness::send`, `Harness::next_where`); no credential of `environment` is ever part
 of a listing. The Station asks it for each pool account (the account's credential leased as for a
@@ -5066,7 +5072,7 @@ own beside the check-in beat, asking `[accounts] model_probes` (`Limit`, 4; 0 no
 waiting `model_probe_timeout` (`TimeLimit`, 20 s) for each; one that takes longer keeps the last
 answer for its source, or is unknown. It keeps the answers
 (`station::server::models::ModelBoard`) and reports them at check-in under `models` (`Found
-{ source, pool, account, agent, route, handler, listing, at }`). Universal Exports serves them at
+{ source, pool, account, agent, route, handler, options, at }`). Universal Exports serves them at
 `GET /v1/user/models` (`roster.read`), `ai6ctl models` prints them, and the Pools page shows them.
 `AgentHandler::clearance_refusal(&self, clearance: String) -> Result<Option<String>, ProviderError>`
 says why the handler, with its settings, would refuse a Mission's Run at that clearance; a route

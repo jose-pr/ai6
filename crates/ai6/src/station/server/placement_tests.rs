@@ -13,7 +13,9 @@ use crate::directorates::q::terminal::AgentTerminal;
 use crate::directorates::registry::limits::RegistryLimits;
 use crate::directorates::registry::store::FileRegistry;
 use crate::directorates::registry::timeline::TimelineEvent;
-use crate::directorates::section_00::agent::{AgentHandler, AgentResume, AgentStart, ModelListing};
+use crate::directorates::section_00::agent::{
+    AgentHandler, AgentResume, AgentStart, Answer, StartOptions,
+};
 
 /// What a [`MockProgramHandler`] is built with: an Agent's or route's `handler_settings`.
 #[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema, Debug, Clone, Default)]
@@ -101,10 +103,10 @@ impl AgentHandler for MockProgramHandler {
         Ok(self.program.clone())
     }
 
-    fn models(
+    fn start_options(
         &self,
         _environment: BTreeMap<String, String>,
-    ) -> Result<ModelListing, ProviderError> {
+    ) -> Result<StartOptions, ProviderError> {
         counts(&self.key, |counts| {
             counts.listing += 1;
             counts.most_listing = counts.most_listing.max(counts.listing);
@@ -114,7 +116,10 @@ impl AgentHandler for MockProgramHandler {
             std::thread::sleep(Duration::from_millis(5));
         }
         counts(&self.key, |counts| counts.listing -= 1);
-        Ok(ModelListing::of(Vec::new()))
+        Ok(StartOptions {
+            models: Answer::known(Vec::new()),
+            ..StartOptions::unknown("the mock lists nothing")
+        })
     }
 }
 
@@ -743,7 +748,7 @@ fn a_listing_that_does_not_answer_in_time_keeps_what_was_found_before() {
     models::look(&state);
     let before = state.models.found();
     assert_eq!(before.len(), 1);
-    assert!(before[0].listing.known);
+    assert!(before[0].options.models.is_known());
 
     let mut limits = state.station.limits().clone();
     limits.accounts.model_probe_timeout = TimeLimit::at(Duration::from_millis(50));
@@ -764,13 +769,12 @@ fn a_listing_that_does_not_answer_in_time_keeps_what_was_found_before() {
     models::look(&fresh);
     HELD.lock().unwrap().remove("slow-unknown");
     let found = fresh.models.found();
-    assert!(!found[0].listing.known);
+    assert!(!found[0].options.any_known());
     assert!(
-        found[0]
-            .listing
-            .unknown_because
-            .as_deref()
-            .is_some_and(|why| why.contains("did not answer within")),
+        matches!(
+            &found[0].options.models,
+            Answer::Unknown { reason } if reason.contains("did not answer within")
+        ),
         "{found:?}"
     );
 }

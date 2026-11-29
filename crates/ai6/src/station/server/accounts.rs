@@ -1438,16 +1438,17 @@ pub(super) mod testing {
 
     impl AgentHandler for MockPooledHandler {
         /// Lists one model, and keeps the environment it was asked with.
-        fn models(
+        fn start_options(
             &self,
             environment: BTreeMap<String, String>,
-        ) -> Result<crate::directorates::section_00::agent::ModelListing, ProviderError> {
+        ) -> Result<crate::directorates::section_00::agent::StartOptions, ProviderError> {
+            use crate::directorates::section_00::agent::{Answer, StartOptions};
             let had_credential = environment.contains_key("CLAUDE_CODE_OAUTH_TOKEN")
                 || environment.contains_key("ANTHROPIC_API_KEY")
                 || environment.contains_key("ANTHROPIC_AUTH_TOKEN");
             LISTED.lock().unwrap().push(environment);
-            Ok(crate::directorates::section_00::agent::ModelListing::of(
-                vec![crate::directorates::section_00::agent::ModelInfo {
+            Ok(StartOptions {
+                models: Answer::known(vec![crate::directorates::section_00::agent::ModelInfo {
                     id: "mock-model".to_owned(),
                     name: None,
                     description: Some(
@@ -1458,8 +1459,10 @@ pub(super) mod testing {
                         }
                         .to_owned(),
                     ),
-                }],
-            ))
+                    efforts: Vec::new(),
+                }]),
+                ..StartOptions::unknown("the mock describes only its models")
+            })
         }
 
         /// Stands for a handler that cannot hold a `desk` Run, as `acp` cannot.
@@ -1504,6 +1507,7 @@ pub(super) mod testing {
 
 #[cfg(test)]
 mod tests {
+    use crate::directorates::section_00::agent::Answer;
     use std::collections::BTreeMap;
     use std::fs;
     use std::path::Path;
@@ -1788,10 +1792,10 @@ priority = 2
         let sources: Vec<_> = found.iter().map(|found| found.source.as_str()).collect();
         assert_eq!(sources, ["elsewhere/gamma", "team/alpha", "team/beta"]);
         for entry in &found {
-            assert!(entry.listing.known, "{entry:?}");
-            assert_eq!(entry.listing.models[0].id, "mock-model");
+            let models = entry.options.models.value().expect("the models are known");
+            assert_eq!(models[0].id, "mock-model");
             assert_eq!(
-                entry.listing.models[0].description.as_deref(),
+                models[0].description.as_deref(),
                 Some("listed with a credential"),
                 "the handler was given the account's credential: {entry:?}"
             );
@@ -1857,7 +1861,7 @@ env = { GATEWAY_URL = "https://llm.example", SHARED = "route" }
             .iter()
             .find(|found| found.agent.as_deref() == Some("007"))
             .expect("its route is looked at");
-        assert!(route.listing.known, "{route:?}");
+        assert!(route.options.models.is_known(), "{route:?}");
         assert_eq!(
             route.route.as_ref().unwrap().model.as_deref(),
             Some("anthropic/name")
@@ -1942,14 +1946,11 @@ secret = "env-alpha"
             .iter()
             .find(|found| found.source == "absent/a")
             .expect("the account is looked at");
-        assert!(!absent.listing.known && absent.listing.models.is_empty());
-        assert!(
-            absent
-                .listing
-                .unknown_because
-                .as_deref()
-                .is_some_and(|reason| reason.contains("not on this Station"))
-        );
+        assert!(!absent.options.any_known());
+        assert!(matches!(
+            &absent.options.models,
+            Answer::Unknown { reason } if reason.contains("not on this Station")
+        ));
     }
 
     /// Agent `models` are routes of one handler, so the one whose model's quota window has room

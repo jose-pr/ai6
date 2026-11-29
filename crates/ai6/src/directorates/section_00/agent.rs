@@ -356,38 +356,169 @@ pub struct ModelInfo {
     pub name: Option<String>,
     /// The harness's one-line description, when it gives one.
     pub description: Option<String>,
+    /// The efforts this model takes, by [`ChoiceInfo::id`]; empty when the harness does not say
+    /// per model (the handler's own `efforts` then apply to every model).
+    #[map(default)]
+    #[serde(default)]
+    pub efforts: Vec<String>,
 }
 
-/// What a handler can say about the models an account may use, with no model turn.
-///
-/// A handler that cannot list says so ([`ModelListing::unknown`]); it never guesses.
+/// One value a person may pick for an effort or a mode.
 #[derive(ToValue, FromValue, Schema, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[map(crate = ::guatiao)]
-pub struct ModelListing {
-    /// Whether the harness listed them. `false`: unknown, and `models` is empty.
-    pub known: bool,
-    /// Why it could not, when `known` is `false`.
-    pub unknown_because: Option<String>,
-    /// The models, in the order the harness gave them.
-    pub models: Vec<ModelInfo>,
+pub struct ChoiceInfo {
+    /// What a roster or a Run names it.
+    pub id: String,
+    /// What the harness shows a person, when it has a name apart from the identifier.
+    pub name: Option<String>,
+    /// The harness's one-line description, when it gives one.
+    pub description: Option<String>,
 }
 
-impl ModelListing {
-    /// A listing the harness could not give, with the reason.
-    pub fn unknown(reason: impl Into<String>) -> Self {
+impl ChoiceInfo {
+    /// A value with only its identifier.
+    pub fn of(id: impl Into<String>) -> Self {
         Self {
-            known: false,
-            unknown_because: Some(reason.into()),
-            models: Vec::new(),
+            id: id.into(),
+            name: None,
+            description: None,
+        }
+    }
+}
+
+/// One option a session starts with that is neither the model, the effort nor the mode, with the
+/// values it takes.
+#[derive(ToValue, FromValue, Schema, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[map(crate = ::guatiao)]
+pub struct ConfigInfo {
+    /// What a Run names it.
+    pub id: String,
+    /// What the harness shows a person.
+    pub name: String,
+    /// The harness's one-line description, when it gives one.
+    pub description: Option<String>,
+    /// The harness's category for it (`model`, `mode`, `thought_level` or its own), when it has one.
+    pub category: Option<String>,
+    /// The value it starts at, when the harness says.
+    pub current: Option<String>,
+    /// The values it takes, in the order the harness gave them.
+    pub values: Vec<ChoiceInfo>,
+}
+
+/// One session a harness holds, which a Run may resume.
+#[derive(ToValue, FromValue, Schema, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[map(crate = ::guatiao)]
+pub struct SessionInfo {
+    /// The harness's own session identifier (not an AI6 Run ID).
+    pub id: String,
+    /// Its title or first words, when the harness has them.
+    pub title: Option<String>,
+    /// The directory it ran in, when the harness says.
+    pub directory: Option<String>,
+    /// When it last changed, as the harness wrote it.
+    pub updated_at: Option<String>,
+}
+
+/// The sessions a harness lists, and whether they are all of them.
+#[derive(ToValue, FromValue, Schema, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[map(crate = ::guatiao)]
+pub struct SessionList {
+    /// The sessions, in the harness's order.
+    pub sessions: Vec<SessionInfo>,
+    /// `None` when these are all the harness listed; otherwise why the list stops short.
+    pub incomplete: Option<String>,
+}
+
+/// What a handler says of one thing a Run can start with: the values, why it could not tell, or
+/// that it has no such thing.
+///
+/// The three are different answers. `Unknown` is a question the harness can answer and did not
+/// (or could not just now); `NotSupported` is the handler declaring that the harness has no such
+/// question. A missing report is never read as `NotSupported`.
+#[derive(ToValue, FromValue, Schema, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[map(crate = ::guatiao, tag = "state", rename_all = "snake_case")]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Answer<T> {
+    /// What the harness said.
+    Known {
+        /// The values, in the order the harness gave them.
+        value: T,
+    },
+    /// The harness can be asked and did not say, for this reason.
+    Unknown {
+        /// Why, in a sentence.
+        reason: String,
+    },
+    /// The harness has no such thing to ask about.
+    NotSupported,
+}
+
+impl<T> Answer<T> {
+    /// What the harness said.
+    pub fn known(value: T) -> Self {
+        Self::Known { value }
+    }
+
+    /// A question the harness could not answer, with the reason.
+    pub fn unknown(reason: impl Into<String>) -> Self {
+        Self::Unknown {
+            reason: reason.into(),
         }
     }
 
-    /// The models a harness listed.
-    pub fn of(models: Vec<ModelInfo>) -> Self {
+    /// Whether the harness said.
+    pub fn is_known(&self) -> bool {
+        matches!(self, Self::Known { .. })
+    }
+
+    /// What the harness said, if it did.
+    pub fn value(&self) -> Option<&T> {
+        match self {
+            Self::Known { value } => Some(value),
+            _ => None,
+        }
+    }
+}
+
+/// What a handler can say about what a Run can start with (the model, the effort, the mode,
+/// the other options and the sessions to resume), with no model turn.
+///
+/// Each part is its own [`Answer`]: a handler that cannot tell says why ([`Answer::unknown`]),
+/// one whose harness has no such thing says so ([`Answer::NotSupported`]), and none guesses.
+#[derive(ToValue, FromValue, Schema, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[map(crate = ::guatiao)]
+pub struct StartOptions {
+    /// The models, in the order the harness gave them.
+    pub models: Answer<Vec<ModelInfo>>,
+    /// The efforts a Run may ask for.
+    pub efforts: Answer<Vec<ChoiceInfo>>,
+    /// The modes a Run may start in.
+    pub modes: Answer<Vec<ChoiceInfo>>,
+    /// Every other option a session starts with, with its values.
+    pub config: Answer<Vec<ConfigInfo>>,
+    /// The sessions the harness holds, which a Run may resume.
+    pub sessions: Answer<SessionList>,
+}
+
+impl StartOptions {
+    /// Whether the harness said at least one part.
+    pub fn any_known(&self) -> bool {
+        self.models.is_known()
+            || self.efforts.is_known()
+            || self.modes.is_known()
+            || self.config.is_known()
+            || self.sessions.is_known()
+    }
+
+    /// Every part unknown for one reason.
+    pub fn unknown(reason: impl Into<String>) -> Self {
+        let reason = reason.into();
         Self {
-            known: true,
-            unknown_because: None,
-            models,
+            models: Answer::unknown(reason.clone()),
+            efforts: Answer::unknown(reason.clone()),
+            modes: Answer::unknown(reason.clone()),
+            config: Answer::unknown(reason.clone()),
+            sessions: Answer::unknown(reason),
         }
     }
 }
@@ -490,13 +621,19 @@ pub trait AgentHandler: Send + Sync {
         ))
     }
 
-    /// The models the account behind `environment` (the variables a Run would start with)
-    /// may use, if the harness can say without a model turn. The default: it cannot, and says
-    /// so. A handler never puts a credential from `environment` in its answer.
-    fn models(&self, environment: BTreeMap<String, String>) -> Result<ModelListing, ProviderError> {
+    /// What a Run on the account behind `environment` (the variables a Run would start with)
+    /// can start with: the models, efforts, modes, other options and sessions, each as the
+    /// harness says it with no model turn. The default answers every part unknown, saying the
+    /// handler does not describe its options; a handler declares [`Answer::NotSupported`] for
+    /// what its harness has no such thing as, and never infers it from a missing report. A
+    /// handler never puts a credential from `environment` in its answer.
+    fn start_options(
+        &self,
+        environment: BTreeMap<String, String>,
+    ) -> Result<StartOptions, ProviderError> {
         let _ = environment;
-        Ok(ModelListing::unknown(
-            "this handler has no way to list models",
+        Ok(StartOptions::unknown(
+            "this handler does not describe its options",
         ))
     }
 
@@ -564,6 +701,42 @@ mod tests {
             coqui_acp_provider::AgentSessionVtable::FLOOR_HASH,
             1414216972
         );
+    }
+
+    #[test]
+    fn the_three_outcomes_are_told_apart_on_the_wire_and_cross_guatiao_whole() {
+        let options = StartOptions {
+            models: Answer::known(vec![ModelInfo {
+                id: "m".to_owned(),
+                name: None,
+                description: None,
+                efforts: vec!["low".to_owned()],
+            }]),
+            efforts: Answer::unknown("it did not say"),
+            modes: Answer::NotSupported,
+            config: Answer::known(Vec::new()),
+            sessions: Answer::known(SessionList {
+                sessions: Vec::new(),
+                incomplete: Some("cut".to_owned()),
+            }),
+        };
+        let json = serde_json::to_value(&options).unwrap();
+        assert_eq!(json["models"]["state"], "known");
+        assert_eq!(json["models"]["value"][0]["efforts"][0], "low");
+        assert_eq!(
+            json["efforts"],
+            serde_json::json!({"state": "unknown", "reason": "it did not say"})
+        );
+        assert_eq!(json["modes"], serde_json::json!({"state": "not_supported"}));
+        assert_eq!(
+            serde_json::from_value::<StartOptions>(json).unwrap(),
+            options
+        );
+        assert!(!StartOptions::unknown("why").any_known());
+        assert!(options.any_known());
+
+        let value = options.to_value_in(guatiao::Alloc::rust()).unwrap();
+        assert_eq!(StartOptions::from_value(&value).unwrap(), options);
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! What the Station learns of the models each account and route may use.
 //!
 //! Each look asks a handler, with the credentials a Run on that account or route would get,
-//! to list its models ([`AgentHandler::models`]): no model turn is spent and no pool account is
+//! what a Run can start with ([`AgentHandler::start_options`]: models, efforts, modes, other
+//! options and sessions): no model turn is spent and no pool account is
 //! claimed. A handler that cannot list says so, and the answer stays "unknown"; nothing is
 //! guessed. The credentials come from the same leases a Run's do and are revoked as soon as
 //! the question is over; none is ever part of an answer. The board is rebuilt every
@@ -23,7 +24,7 @@ use super::{DaemonState, accounts, credentials};
 use crate::bounds::{Limit, TimeLimit};
 use crate::directorates::m::roster::{Agent, AgentRoute, RouteRef};
 use crate::directorates::q::{Account, AccountPool};
-use crate::directorates::section_00::agent::{AgentHandler, ModelListing};
+use crate::directorates::section_00::agent::{AgentHandler, StartOptions};
 
 /// What one account or route may use, as its handler said.
 #[non_exhaustive]
@@ -49,7 +50,7 @@ pub struct Found {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_cap: Option<u64>,
     /// What it said.
-    pub listing: ModelListing,
+    pub options: StartOptions,
     /// When, as Unix seconds.
     pub at: f64,
 }
@@ -143,15 +144,15 @@ fn ask(
     handler: &str,
     settings: &serde_json::Map<String, serde_json::Value>,
     environment: BTreeMap<String, String>,
-) -> ModelListing {
+) -> StartOptions {
     let built = state.plugins.handler_with(handler, settings);
     let handler: Box<dyn AgentHandler> = match built {
         Ok(handler) => handler,
-        Err(_) => return ModelListing::unknown("this handler is not on this Station"),
+        Err(_) => return StartOptions::unknown("this handler is not on this Station"),
     };
     handler
-        .models(environment)
-        .unwrap_or_else(|error| ModelListing::unknown(format!("the handler failed: {error}")))
+        .start_options(environment)
+        .unwrap_or_else(|error| StartOptions::unknown(format!("the handler failed: {error}")))
 }
 
 /// One account or route to ask: its source, and the question, asked on a thread of its own.
@@ -262,8 +263,8 @@ fn ask_all(
                         .find(|found| found.source == source)
                         .cloned()
                         .unwrap_or_else(|| Found::unknown(source.clone(), now));
-                    if !kept.listing.known {
-                        kept.listing = ModelListing::unknown(format!(
+                    if !kept.options.any_known() {
+                        kept.options = StartOptions::unknown(format!(
                             "the handler did not answer within {} s",
                             timeout.as_secs_f64()
                         ));
@@ -301,7 +302,7 @@ impl Found {
             route: None,
             handler: String::new(),
             token_cap: None,
-            listing: ModelListing::unknown("the handler did not answer"),
+            options: StartOptions::unknown("the handler did not answer"),
             at,
         }
     }
@@ -317,7 +318,7 @@ fn unanswered(pool: &AccountPool, account: &Account, now: f64) -> Found {
         route: None,
         handler: pool.handler().to_owned(),
         token_cap: None,
-        listing: ModelListing::unknown("this Station has no loadouts to lease its credential"),
+        options: StartOptions::unknown("this Station has no loadouts to lease its credential"),
         at: now,
     }
 }
@@ -364,11 +365,11 @@ fn of_account(
     now: f64,
 ) -> Found {
     let holder = format!("models-{}-{}", pool.id(), account.name());
-    let listing = match with_account(state, broker, pool, account, &holder, |environment| {
+    let options = match with_account(state, broker, pool, account, &holder, |environment| {
         ask(state, pool.handler(), &serde_json::Map::new(), environment)
     }) {
-        Ok(listing) => listing,
-        Err(reason) => ModelListing::unknown(reason),
+        Ok(options) => options,
+        Err(reason) => StartOptions::unknown(reason),
     };
     Found {
         source: format!("{}/{}", pool.id(), account.name()),
@@ -378,7 +379,7 @@ fn of_account(
         route: None,
         token_cap: None,
         handler: pool.handler().to_owned(),
-        listing,
+        options,
         at: now,
     }
 }
@@ -389,14 +390,14 @@ fn of_route(state: &DaemonState, agent: &Agent, route: &AgentRoute, now: f64) ->
     let routed = agent.on_route(route);
     let mut environment = base(state);
     environment.extend(routed.env.clone());
-    let listing =
+    let options =
         match credentials::issue_for_listing(state, &holder, &routed, route, &mut environment) {
             Ok(()) => {
-                let listing = ask(state, &route.handler, &route.handler_settings, environment);
+                let options = ask(state, &route.handler, &route.handler_settings, environment);
                 credentials::release(state, &holder);
-                listing
+                options
             }
-            Err(reason) => ModelListing::unknown(reason),
+            Err(reason) => StartOptions::unknown(reason),
         };
     Found {
         source: route_source(agent, route),
@@ -406,7 +407,7 @@ fn of_route(state: &DaemonState, agent: &Agent, route: &AgentRoute, now: f64) ->
         route: Some(reference),
         token_cap: route.token_cap,
         handler: route.handler.clone(),
-        listing,
+        options,
         at: now,
     }
 }

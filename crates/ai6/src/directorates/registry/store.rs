@@ -4309,6 +4309,7 @@ mod tests {
     backend_tests!(
         operation_agent_role_overrides_are_validated_and_isolated,
         check_ins_replace_reserved_keys_and_list_recent_stations,
+        station_check_in_keeps_start_options_models_across_backends,
         headquarters_election_has_one_winner_and_renews_the_winner,
         the_headquarters_term_grows_on_takeover_and_survives_renewal,
         site_check_in_rejects_invalid_identity_and_oversized_metadata,
@@ -4399,6 +4400,47 @@ mod tests {
                 .is_empty(),
             "a check-in replaces the last one"
         );
+    }
+
+    fn station_check_in_keeps_start_options_models_across_backends(store: &dyn Store) {
+        let registry = store.handle();
+        let reported = serde_json::json!([
+            {
+                "source": "team/alpha",
+                "pool": "team",
+                "account": "alpha",
+                "handler": "codex",
+                "at": 20.0,
+                "options": {
+                    "models": {
+                        "state": "known",
+                        "value": [{"id": "gpt-6.1-sol", "name": null, "description": null, "efforts": ["low", "high"]}]
+                    },
+                    "efforts": {"state": "known", "value": [{"id": "low", "name": null, "description": null}]},
+                    "modes": {"state": "unknown", "reason": "Codex 0.1 did not say"},
+                    "config": {"state": "not_supported"},
+                    "sessions": {
+                        "state": "known",
+                        "value": {
+                            "sessions": [{"id": "t-1", "title": "Fix", "directory": "/work", "updated_at": null}],
+                            "incomplete": "the page limit was reached"
+                        }
+                    }
+                }
+            }
+        ]);
+        registry
+            .check_in(
+                "station-options",
+                BTreeMap::from([("models".to_owned(), reported.clone())]),
+            )
+            .unwrap();
+        let stations = registry.stations(DEFAULT_LEASE).unwrap();
+        let found = stations
+            .iter()
+            .find(|station| station.station() == "station-options")
+            .expect("the checked-in station is returned");
+        assert_eq!(found.info()["models"], reported);
     }
 
     fn headquarters_election_has_one_winner_and_renews_the_winner(store: &dyn Store) {
