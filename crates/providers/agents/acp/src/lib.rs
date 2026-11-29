@@ -466,16 +466,17 @@ fn option_of<'a>(options: &'a [Value], category: &str) -> Option<&'a Value> {
         .find(|option| option["category"] == category && option["type"] == "select")
 }
 
-/// The models, efforts and other options among the options an agent listed. An agent that lists
-/// its options and has none of a category leaves that part unknown, with a reason: only the
-/// agent's own `NotSupported` is passed on as not supported.
-fn options_of(
-    options: &[Value],
-) -> (
+/// Models, efforts and other options, as [`options_of`] reads them.
+type OptionParts = (
     Answer<Vec<ModelInfo>>,
     Answer<Vec<ChoiceInfo>>,
     Answer<Vec<ConfigInfo>>,
-) {
+);
+
+/// The models, efforts and other options among the options an agent listed. An agent that lists
+/// its options and has none of a category leaves that part unknown, with a reason: only the
+/// agent's own `NotSupported` is passed on as not supported.
+fn options_of(options: &[Value]) -> OptionParts {
     let models = match option_of(options, "model") {
         Some(option) => Answer::known(
             values_of(option)
