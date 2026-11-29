@@ -108,8 +108,10 @@ pub enum Ingest {
     Unchanged,
     /// A Station already claimed the brief; the running Mission is left alone.
     InFlight,
-    /// The brief already finished; it is not queued again.
+    /// The brief already finished successfully; it is not queued again.
     Finished,
+    /// The brief already finished and failed; it is not queued again by an ingest.
+    Failed,
 }
 
 /// A source brief whose Mission ended, with the outcome the Station filed.
@@ -577,9 +579,9 @@ impl SourceStore for FileRegistry {
         brief.enter_as(self.allot_locked(&source_entry(operation, provider, item))?);
         brief.provenance = Some(source_provenance(provider, item, &brief, received_by));
         let name = format!("{}.json", brief.key());
-        for state in ["done", "failed"] {
+        for (state, ingest) in [("done", Ingest::Finished), ("failed", Ingest::Failed)] {
             if self.root.join(state).join(&name).exists() {
-                return Ok(Ingest::Finished);
+                return Ok(ingest);
             }
         }
         if self.root.join("claimed").join(&name).exists()

@@ -230,6 +230,7 @@ lists its own (`reply_authors` and `labels` on all three, `reply_min_access` on 
 | `agent_transitions` | none | **Transitions Agents may make.** The workflow transitions an Agent may make without green ink. |
 | `priority_map` | none | **Priority map.** The priority a mirrored issue takes here, by the priority it has where it comes from. |
 | `reopen` | `label` | **Reopen a settled item on.** What queues an item whose Mission settled again, as the Mission's next run. |
+| `retakes` | 1 | **Retakes of a failed Mission.** How many times an item whose Mission failed is queued again while it is still labeled for work; `0` leaves a failed Mission failed. Past the count the item stays failed. |
 | `comments` | none | **Status comments.** Which comments AI6 writes on this instance's issues; unset, the Operation's `updates` decides. |
 | `allowed_hidden` | none | **Hidden comments to allow.** Regular expressions for hidden HTML comments in this instance's issues that vetting does not hold, beside the ones its issue templates carry. A pattern matches the comment's text as written. |
 <!-- schema:record.source:end -->
@@ -248,6 +249,12 @@ the Mission, its branch and its Agent.
 `decisions = { approvers = ["ACCOUNT-ID"] }` lets those accounts decide a Mission's green ink with
 a `/approve` or `/reject REASON` comment on its linked item; it is off without approvers
 ([Missions](missions.md#deciding-green-ink-from-the-tracker)).
+
+`retakes` (default 1; `0` turns it off; no upper limit) bounds how many times an item whose Mission
+failed is queued again, as the same Mission's next run, while the item still reads as labeled for work. A
+retake needs no new label. Past the count the item stays failed and one line is journaled; a Mission that
+ended `done` is never retaken this way, and a label added since still reopens a settled item as `reopen`
+says. Each retake is audited as `mission.reopened` and on the timeline with the reason "its Mission failed".
 
 Credentials are never configured: a source names the environment variable that holds its
 token (`token_env`), and the Station reads it when it polls. A bare string is shorthand for

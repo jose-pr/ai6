@@ -538,3 +538,80 @@ fn a_poll_that_cannot_deliver_an_item_fails_at_deliver_and_keeps_its_cursor() {
         "the cursor does not pass an item that was not taken"
     );
 }
+
+/// Queues `item` (an item with a label), claims its brief and finishes it as `ok` says; the
+/// brief's state is then `done` or `failed`.
+fn run_to_the_end(registry: &FileRegistry, ok: bool) {
+    let lease = registry
+        .claim_with_lease(None, "station-a", crate::DEFAULT_LEASE, BTreeMap::new())
+        .unwrap()
+        .expect("the item's brief is queued");
+    let brief = registry.read_claimed(lease.key()).unwrap().unwrap();
+    registry
+        .finish(&brief, &serde_json::json!({}), ok, None, None)
+        .unwrap();
+}
+
+fn poll_with(registry: &FileRegistry, source: &Items, retakes: u64) -> PollSummary {
+    poll_source(
+        registry,
+        "station-a",
+        ("G", "github"),
+        false,
+        source,
+        &Reopening {
+            retakes,
+            ..Reopening::never()
+        },
+        &Intake::direct(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_failed_mission_of_a_still_labeled_item_is_queued_again_within_its_retakes() {
+    let state = tempfile::tempdir().unwrap();
+    let registry = FileRegistry::open(state.path());
+    let source = Items::of(vec![item("o/r#1", "Fix it.")]);
+    assert_eq!(poll_with(&registry, &source, 1).queued, 1);
+    run_to_the_end(&registry, false);
+
+    // The item still reads the same, with its label: the failed Mission is taken again once.
+    let again = poll_with(&registry, &source, 1);
+    assert_eq!((again.reopened, again.skipped), (1, 0), "{again:?}");
+    assert_eq!(registry.list_new().unwrap().len(), 1);
+    run_to_the_end(&registry, false);
+
+    // That was the one retake: the item stays failed.
+    let stays = poll_with(&registry, &source, 1);
+    assert_eq!((stays.reopened, stays.skipped), (0, 1), "{stays:?}");
+    assert!(registry.list_new().unwrap().is_empty());
+
+    // An operator who raises the count gets another.
+    let more = poll_with(&registry, &source, 2);
+    assert_eq!(more.reopened, 1, "{more:?}");
+}
+
+#[test]
+fn retakes_zero_leaves_a_failed_item_failed() {
+    let state = tempfile::tempdir().unwrap();
+    let registry = FileRegistry::open(state.path());
+    let source = Items::of(vec![item("o/r#1", "Fix it.")]);
+    poll_with(&registry, &source, 0);
+    run_to_the_end(&registry, false);
+    let summary = poll_with(&registry, &source, 0);
+    assert_eq!((summary.reopened, summary.skipped), (0, 1));
+    assert!(registry.list_new().unwrap().is_empty());
+}
+
+#[test]
+fn a_done_mission_is_not_retaken() {
+    let state = tempfile::tempdir().unwrap();
+    let registry = FileRegistry::open(state.path());
+    let source = Items::of(vec![item("o/r#1", "Fix it.")]);
+    poll_with(&registry, &source, 5);
+    run_to_the_end(&registry, true);
+    let summary = poll_with(&registry, &source, 5);
+    assert_eq!((summary.reopened, summary.skipped), (0, 1));
+    assert!(registry.list_new().unwrap().is_empty());
+}

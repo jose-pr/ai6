@@ -1204,7 +1204,8 @@ impl SourceStore for SqlRegistry {
                 return Ok(Ingest::Queued);
             };
             match row.text(0)?.as_str() {
-                "done" | "failed" => return Ok(Ingest::Finished),
+                "done" => return Ok(Ingest::Finished),
+                "failed" => return Ok(Ingest::Failed),
                 "claimed" | "held" => return Ok(Ingest::InFlight),
                 _ => {}
             }

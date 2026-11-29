@@ -407,7 +407,7 @@ pub(super) fn source_polls(state: &DaemonState) -> Vec<serde_json::Value> {
         .snapshot()
         .into_iter()
         .map(|(source, health)| {
-            let state = match (&health.failed, health.started, health.completed) {
+            let phase = match (&health.failed, health.started, health.completed) {
                 (_, None, None) => "never_ran",
                 (Some(_), None, _) => "failed",
                 (_, Some(_), _) => "running",
@@ -425,7 +425,7 @@ pub(super) fn source_polls(state: &DaemonState) -> Vec<serde_json::Value> {
                 "source": source,
                 "every": health.every,
                 "last_completed": health.completed,
-                "state": state,
+                "state": phase,
                 "failed": health.failed,
                 "cursor_updated": cursor_updated,
                 "cursor_age_secs": cursor_updated.map(|updated| (now - updated).max(0.0)),
@@ -874,7 +874,7 @@ mod tests {
         let age = info["source_polls"][0]["cursor_age_secs"].as_f64().unwrap();
         assert!((0.0..60.0).contains(&age), "{age}");
 
-        assert!(info.get("charges").is_none(), "no charge runs here");
+        assert!(!info.contains_key("charges"), "no charge runs here");
     }
 
     #[test]

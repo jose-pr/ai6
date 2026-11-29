@@ -69,7 +69,7 @@ pub(crate) struct StatusWords {
 
 /// What the Station itself reads of `[operation.ID.sources.NAME]`; the rest of the table goes
 /// to the provider.
-#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
 #[map(deny_unknown_fields)]
 pub(crate) struct InstanceKeys {
     /// The labels a Mission's milestones write.
@@ -96,6 +96,11 @@ pub(crate) struct InstanceKeys {
     #[schema(title = "Reopen a settled item on")]
     #[map(default)]
     pub reopen: Reopen,
+    /// How many times an item whose Mission failed is queued again while it is still labeled for
+    /// work; `0` leaves a failed Mission failed. Past the count the item stays failed.
+    #[schema(title = "Retakes of a failed Mission")]
+    #[map(default = DEFAULT_RETAKES)]
+    pub retakes: u64,
     /// Who may decide green ink by a comment on a linked item. Off by default.
     #[schema(title = "Decisions by comment")]
     #[map(default)]
@@ -163,14 +168,38 @@ pub(crate) fn instance_comments(operation: &Operation, name: &str) -> Option<Sta
     })
 }
 
+/// How many times a failed Mission of a still-labeled item is taken again unless the instance says.
+const DEFAULT_RETAKES: u64 = 1;
+
+/// The brief datum that counts the retakes a Mission has had.
+const RETAKES_KEY: &str = "retakes";
+
+impl Default for InstanceKeys {
+    fn default() -> Self {
+        Self {
+            status_labels: StatusWords::default(),
+            status_transitions: StatusWords::default(),
+            agent_labels: Vec::new(),
+            agent_transitions: Vec::new(),
+            priority_map: BTreeMap::new(),
+            reopen: Reopen::default(),
+            retakes: DEFAULT_RETAKES,
+            decisions: Decisions::default(),
+            comments: None,
+            allowed_hidden: Vec::new(),
+        }
+    }
+}
+
 impl InstanceKeys {
-    const NAMES: [&str; 9] = [
+    const NAMES: [&str; 10] = [
         "status_labels",
         "status_transitions",
         "agent_labels",
         "agent_transitions",
         "priority_map",
         "reopen",
+        "retakes",
         "decisions",
         "comments",
         "allowed_hidden",
@@ -345,6 +374,8 @@ pub(crate) struct SourceSetup {
     pub priority_map: BTreeMap<String, String>,
     /// What reopens an item whose Mission settled.
     pub reopen: Reopen,
+    /// How many times a failed Mission of a still-labeled item is queued again.
+    pub retakes: u64,
     /// Who may decide green ink from a comment on a linked item.
     pub decisions: Decisions,
     /// Which status comments are written here; `None` leaves it to the Operation's `updates`.
@@ -369,6 +400,7 @@ impl SourceSetup {
             agent_transitions: Vec::new(),
             priority_map: BTreeMap::new(),
             reopen: Reopen::default(),
+            retakes: DEFAULT_RETAKES,
             decisions: Decisions::default(),
             comments: None,
             allowed_hidden: Vec::new(),
@@ -387,6 +419,7 @@ impl SourceSetup {
         Reopening {
             on: self.reopen,
             own,
+            retakes: self.retakes,
         }
     }
 }
@@ -398,6 +431,8 @@ pub(crate) struct Reopening {
     pub on: Reopen,
     /// Labels AI6 or its Agents write, which reopen nothing.
     pub own: BTreeSet<String>,
+    /// How many times a failed Mission is queued again; `0` never.
+    pub retakes: u64,
 }
 
 impl Reopening {
@@ -407,6 +442,7 @@ impl Reopening {
         Self {
             on: Reopen::Never,
             own: BTreeSet::new(),
+            retakes: 0,
         }
     }
 }
@@ -491,6 +527,7 @@ pub(crate) fn source_setups(
                 agent_transitions: keys.agent_transitions,
                 priority_map: keys.priority_map,
                 reopen: keys.reopen,
+                retakes: keys.retakes,
                 decisions: keys.decisions,
                 comments: keys.comments,
                 allowed_hidden: keys.allowed_hidden,
@@ -885,7 +922,13 @@ fn queue_item(
                 );
             }
         }
-        Ok(Ingest::Finished) => summary.skipped += 1,
+        Ok(Ingest::Failed)
+            if reopen_on_labels(registry, station, (operation, provider), item, reopening)
+                || retake_failed(registry, station, (operation, provider), item, reopening) =>
+        {
+            summary.reopened += 1;
+        }
+        Ok(Ingest::Finished | Ingest::Failed) => summary.skipped += 1,
         Err(error) => {
             eprintln!(
                 "ai6: source {provider}: item {:?} not queued: {error}",
@@ -1057,26 +1100,98 @@ fn reopen_on_labels(
     reopened
 }
 
+/// Queues the failed `item`'s Mission again, as its next run, while it has had fewer than
+/// `reopening.retakes` retakes; past that the item stays failed and says so once. Whether it was
+/// queued.
+fn retake_failed(
+    registry: &dyn RegistryBackend,
+    station: &str,
+    (operation, provider): (&str, &str),
+    item: &crate::directorates::registry::sources::SourceItem,
+    reopening: &Reopening,
+) -> bool {
+    use crate::directorates::registry::sources::{reopened_brief, source_entry};
+    static SAID: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    if reopening.retakes == 0 {
+        return false;
+    }
+    let Ok(Some(mission)) = registry.entered_mission_id(&source_entry(operation, provider, item))
+    else {
+        return false;
+    };
+    let mut probe = reopened_brief(
+        (operation, provider),
+        item,
+        &[],
+        &registry.limits().sources,
+        station,
+    );
+    probe.mission_id = Some(mission);
+    let had = registry
+        .filed_brief(&probe.key())
+        .ok()
+        .flatten()
+        .and_then(|filed| filed.brief.data.get(RETAKES_KEY)?.as_u64())
+        .unwrap_or(0);
+    if had >= reopening.retakes {
+        let first = SAID
+            .lock()
+            .is_ok_and(|mut said| said.insert(format!("{operation}/{provider}/{}", item.id)));
+        if first {
+            eprintln!(
+                "ai6: source {provider}: item {:?} stays failed after {had} retake(s)",
+                item.id
+            );
+        }
+        return false;
+    }
+    reopen_with(
+        registry,
+        station,
+        (operation, provider),
+        item,
+        (&[], "its Mission failed"),
+        Some(had + 1),
+    )
+}
+
 /// Queues the settled `item` again as its Mission's next run, from the item as it reads now
 /// and the `comments` made on it since, and records `why` on the timeline and in the audit log.
 /// Whether it was queued: a run in flight, or an item that never entered, is left alone.
 pub(crate) fn reopen_item(
     registry: &dyn RegistryBackend,
     station: &str,
-    (operation, provider): (&str, &str),
+    ids: (&str, &str),
     item: &crate::directorates::registry::sources::SourceItem,
     comments: &[crate::Reply],
     why: &str,
 ) -> bool {
+    reopen_with(registry, station, ids, item, (comments, why), None)
+}
+
+/// [`reopen_item`], noting `retakes` on the brief when it is a retake of a failed Mission.
+fn reopen_with(
+    registry: &dyn RegistryBackend,
+    station: &str,
+    (operation, provider): (&str, &str),
+    item: &crate::directorates::registry::sources::SourceItem,
+    (comments, why): (&[crate::Reply], &str),
+    retakes: Option<u64>,
+) -> bool {
     use crate::directorates::registry::sources::{reopened_brief, source_entry};
     use crate::directorates::registry::store::{AuditRecord, Reentry};
-    let brief = reopened_brief(
+    let mut brief = reopened_brief(
         (operation, provider),
         item,
         comments,
         &registry.limits().sources,
         station,
     );
+    if let Some(retakes) = retakes {
+        brief
+            .data
+            .insert(RETAKES_KEY.to_owned(), serde_json::json!(retakes));
+    }
     // Only the item's own brief: a person's Mission created with the issue stays theirs.
     let queued =
         match registry.reenter_brief(&brief, &source_entry(operation, provider, item), &|filed| {

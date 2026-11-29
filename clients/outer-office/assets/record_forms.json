@@ -992,7 +992,7 @@
               "maximum": 18446744073709551615,
               "format": "seconds",
               "title": "A title stays a duplicate for",
-              "description": "Seconds a title stays a duplicate of an issue AI6 created. Shorter is looser.",
+              "description": "Seconds a title stays a duplicate of an issue AI6 created, and a comment stays a duplicate of an identical one on the same issue. Shorter is looser; 0 allows repeats.",
               "default": 2592000
             },
             "creation_approval_secs": {
@@ -1687,6 +1687,17 @@
                 ],
                 "title": "Reopen a settled item on",
                 "description": "What reopens an item whose Mission settled.",
+                "x-advanced": true
+              },
+              "retakes": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 18446744073709551615,
+                "title": "Retakes of a failed Mission",
+                "description": "How many times a failed Mission of a still-labeled item is queued again; 0 never.",
                 "x-advanced": true
               },
               "settings": {

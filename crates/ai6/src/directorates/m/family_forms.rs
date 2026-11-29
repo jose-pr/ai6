@@ -863,6 +863,9 @@ pub(crate) struct SourceInstanceForm {
     /// What reopens an item whose Mission settled.
     #[schema(title = "Reopen a settled item on", advanced)]
     reopen: Option<SourceReopenForm>,
+    /// How many times a failed Mission of a still-labeled item is queued again; 0 never.
+    #[schema(title = "Retakes of a failed Mission", advanced)]
+    retakes: Option<u64>,
     /// The chosen provider's settings, written beside the provider's name.
     #[schema(title = "Provider settings", format = "flat-settings-of:provider")]
     #[map(with = guatiao_serde::adapt::object, default)]

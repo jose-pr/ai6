@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - A Windows Station reports a load average. Windows keeps none (sysinfo answered zeros, so the Stations view showed `load unknown`), so the Station now estimates one as psutil does: it samples the processor queue, adds the busy CPUs so the figure compares with a Linux host's load, and folds each sample into an average with a one-minute window. It is unknown until a full sample exists. One sampler thread serves the process, paced by `load_sample_every` in the `station` record (default 5 seconds, `0` leaves the load unknown, applied without a restart).
 
+- A tracker item whose Mission failed is taken again while it is still labeled for work: each Source instance has `retakes` (default 1, `0` turns it off, no hard cap), counted on the Mission's brief, and the retake is audited as a reopen with the reason "its Mission failed". Before, the item stayed labeled and owned while nothing ran.
+
 - The check-in carries ages: each `source_polls` entry has `cursor_updated` and `cursor_age_secs` (the Registry now keeps when a Source's cursor was stored), and `charges` lists each charge a Station runs with `last_turn_ended` and `age_secs`. They are data; no limit flags them.
 
 - A Station that does not hold the Headquarters lease no longer reports its Sources as silent: it clears its poll board each round, and a Station that takes the lease again starts from a fresh one, so a `source-poll` degradation does not outlive the role.
