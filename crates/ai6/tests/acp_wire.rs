@@ -1111,3 +1111,104 @@ fn launch_meta_round_trips_and_never_prints_the_environment() {
     let back: ResumeMeta = serde_json::from_value(resume.to_value()).unwrap();
     assert_eq!(back, resume);
 }
+
+/// What a client written on the SDK saw of the façade's form elicitation.
+struct ElicitSeen {
+    requests: Mutex<Vec<Value>>,
+}
+
+/// Opens a session on `facade` as a raw client that declares `elicitation.form` or not, answers
+/// every `elicitation/create` it gets with an accepted form, and asks the façade to elicit once.
+/// Returns what the façade returned and what the client received.
+fn elicit_once(
+    facade: &AcpFacade,
+    declares_form: bool,
+) -> (Option<Result<Value, String>>, Vec<Value>) {
+    let (agent_end, client_end) = duplex();
+    facade.serve(agent_end);
+    let seen = Arc::new(ElicitSeen {
+        requests: Mutex::new(Vec::new()),
+    });
+    let for_requests = seen.clone();
+    let meta = LaunchMeta::from_start(&start()).to_value();
+    let outcome = futures::executor::block_on(async {
+        Client
+            .builder()
+            .on_receive_request(
+                async move |message: UntypedMessage,
+                            responder: Responder<Value>,
+                            _cx: ConnectionTo<Agent>| {
+                    if message.method() == "elicitation/create" {
+                        for_requests
+                            .requests
+                            .lock()
+                            .unwrap()
+                            .push(message.params().clone());
+                        responder
+                            .respond(json!({"action": "accept", "content": {"env": "staging"}}))
+                    } else {
+                        responder
+                            .respond_with_error(agent_client_protocol::Error::method_not_found())
+                    }
+                },
+                on_receive_request!(),
+            )
+            .connect_with(client_end, async |cx| {
+                let capabilities = if declares_form {
+                    json!({"elicitation": {"form": {}}})
+                } else {
+                    json!({})
+                };
+                raw_call(
+                    &cx,
+                    "initialize",
+                    json!({"protocolVersion": 1, "clientCapabilities": capabilities}),
+                )
+                .await?;
+                let new = raw_call(
+                    &cx,
+                    "session/new",
+                    json!({"cwd": "/work", "mcpServers": [], "_meta": {LAUNCH_META_KEY: meta}}),
+                )
+                .await?;
+                let id = new["sessionId"].as_str().unwrap().to_owned();
+                // `elicit_form` blocks until the client answers, so it runs off the connection's task.
+                let (done_tx, done) = futures::channel::oneshot::channel();
+                let asking = facade.clone();
+                std::thread::spawn(move || {
+                    let schema = json!({
+                        "type": "object",
+                        "properties": {"env": {"type": "string", "enum": ["staging", "prod"]}},
+                        "required": ["env"]
+                    });
+                    let _ = done_tx.send(asking.elicit_form(&id, "Deploy target?", schema));
+                });
+                Ok(done.await.unwrap())
+            })
+            .await
+    })
+    .unwrap();
+    let received = seen.requests.lock().unwrap().clone();
+    (outcome, received)
+}
+
+#[test]
+fn a_client_that_declares_form_elicitation_is_asked_the_agents_form() {
+    let (facade, _log) = facade(Vec::new());
+    let (outcome, received) = elicit_once(&facade, true);
+    assert_eq!(received.len(), 1, "{received:?}");
+    assert_eq!(received[0]["mode"], "form");
+    assert_eq!(received[0]["message"], "Deploy target?");
+    assert_eq!(received[0]["requestedSchema"]["required"], json!(["env"]));
+    let answer = outcome.expect("the client declared forms").unwrap();
+    assert_eq!(answer["action"], "accept");
+    assert_eq!(answer["content"]["env"], "staging");
+}
+
+#[test]
+fn a_client_that_does_not_declare_form_elicitation_is_never_sent_a_form() {
+    let (facade, _log) = facade(Vec::new());
+    let (outcome, received) = elicit_once(&facade, false);
+    assert!(received.is_empty(), "{received:?}");
+    assert!(outcome.is_none(), "{outcome:?}");
+}
