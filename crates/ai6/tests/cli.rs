@@ -1073,7 +1073,8 @@ fn theater_provision_names_what_is_missing_before_contacting_anything() {
     let config = tempfile::tempdir().unwrap();
     std::fs::write(
         config.path().join("theaters.toml"),
-        "[theater.box]\naccess = { ssh = { host = \"b.example\" } }\n",
+        // ssh is built into the Station, so the provider that is missing is one nothing loads.
+        "[theater.box]\naccess = { transport = { provider = \"nonesuch\", config = {} } }\n",
     )
     .unwrap();
     let run = |theater: &str| {
@@ -1091,7 +1092,7 @@ fn theater_provision_names_what_is_missing_before_contacting_anything() {
     assert!(!ok && error.contains("declares no Theater \"absent\""));
     let (ok, error) = run("box");
     assert!(
-        !ok && error.contains("no provider `ssh` is loaded"),
+        !ok && error.contains("no provider `nonesuch` is loaded"),
         "{error}"
     );
 }
