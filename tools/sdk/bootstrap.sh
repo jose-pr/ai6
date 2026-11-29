@@ -174,8 +174,8 @@ fi
 
 for group in $(printf '%s' "$groups" | tr ',' ' '); do
   case $group in
-    core | app | api | docs | test) ;;
-    *) die "unknown group: $group (core, app, api, docs, test)" ;;
+    core | app | offline | api | docs | test) ;;
+    *) die "unknown group: $group (core, app, offline, api, docs, test)" ;;
   esac
 done
 case $prefix in
@@ -554,6 +554,56 @@ group_app() {
   install_flutter
 }
 
+# A python3 that can run crates.py (3.11.4 or later), printed; fails when there is none.
+python_for_crates() {
+  for candidate in python3 python; do
+    if command -v "$candidate" >/dev/null 2>&1 &&
+      "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11, 4) else 1)' >/dev/null 2>&1; then
+      printf '%s' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Points CARGO_HOME at the deps checkout's crates/, so that every cargo of a shell that sourced env.sh
+# builds with no network. AI6_OFFLINE: auto (the default) does it when the mirror covers Cargo.lock
+# and says what is missing when it does not, on makes a miss an error, off leaves cargo online.
+group_offline() {
+  offline_mode=${AI6_OFFLINE:-auto}
+  case $offline_mode in
+    auto | on | off) ;;
+    *) die "AI6_OFFLINE is '$offline_mode'; it is auto, on or off" ;;
+  esac
+  commit=$(lock_field app deps 3)
+  if ! deps_ready "$commit"; then
+    if wants app; then
+      report offline "waits for the deps checkout"
+    elif [ "$mode" = check ]; then
+      need offline "needs the deps checkout; install the app group"
+    else
+      die "the offline group needs the deps checkout; install the app group first"
+    fi
+    return 0
+  fi
+  if ! python=$(python_for_crates); then
+    case $offline_mode in
+      on) die "AI6_OFFLINE=on needs python3 3.11.4 or later to point cargo at the mirror" ;;
+      auto) report offline "NOT SET: no python3 3.11.4 or later, so cargo uses the network; install one, or set AI6_OFFLINE=off" ;;
+      *) report offline "off (AI6_OFFLINE=off); cargo uses the network" ;;
+    esac
+    return 0
+  fi
+  dry_run=
+  [ "$mode" != check ] || dry_run=--dry-run
+  # shellcheck disable=SC2086
+  if ! "$python" "$here/crates.py" offline "$(deps_dir_of "$commit")" --cargo-home "$CARGO_HOME" \
+    --mode "$offline_mode" $dry_run; then
+    [ "$mode" = check ] || exit 1
+    missing=1
+  fi
+}
+
 group_docs() {
   version=$(lock_field docs mkdocs 3)
   venv=$prefix/docs/mkdocs-$version
@@ -715,6 +765,7 @@ report prefix "$prefix"
 report platform "$platform"
 ! wants core || group_core
 ! wants app || group_app
+if wants app || wants offline; then group_offline; fi
 ! wants api || group_api
 ! wants docs || group_docs
 ! wants test || group_test

@@ -261,7 +261,7 @@ file sets `FLUTTER_WINDOWING`, which turns the windowing API on for this shell o
 this directory:
 
 ```sh
-flutter pub get --offline
+flutter pub get --offline --enforce-lockfile   # with AI6_OFFLINE=off in .env: flutter pub get
 flutter analyze --fatal-infos
 flutter test
 flutter build linux --debug        # or: flutter build windows --debug
@@ -269,6 +269,10 @@ dart run tool/build_guatiao_wasm.dart
 flutter build web --release
 dart run tool/cdn_files.dart fill --deps "$AI6_SDK_DEPS"   # PowerShell: "$env:AI6_SDK_DEPS"
 ```
+
+The first command is what keeps the rest offline: pub's own `--offline` is a flag, not a setting, so a
+`flutter build` or `flutter test` would otherwise run a `pub get` that may reach the network; it skips
+it once `pub get` has written newer files than `pubspec.yaml`. `tools/sdk/README.md` has the rest.
 
 Every web build, a release one included, runs `tool/cdn_files.dart fill` after
 `flutter build web`: it puts the fallback fonts into `build/web` (below).

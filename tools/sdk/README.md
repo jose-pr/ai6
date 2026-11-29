@@ -59,6 +59,7 @@ The same on both scripts:
 | Group | What |
 | --- | --- |
 | `core` | rustup, the locked stable and minimum Rust with clippy, rustfmt and the wasm target; on Windows ARM64, clang if none is found |
+| `offline` | Points `CARGO_HOME` at the `deps` checkout's `crates/` (see below); `app` includes it, and it can be run alone to redo it |
 | `app` | Flutter at the locked commit and its engine for this host and the web, and the `deps` branch at the locked commit: its `pub/` (copied, since pub writes to its cache), `cdn/` and `crates/`. `AI6_SDK_DEPS` names that checkout |
 | `api` | The nightly and `cargo-public-api` of the public API snapshots; the install compiles it |
 | `docs` | A virtual environment with the documentation tooling, from a `python3` already here |
@@ -102,14 +103,43 @@ The `windows_*_msvc` crates' import libraries (`lib/*.lib`) are kept the same wa
 their `build.rs` decodes them into `OUT_DIR` and links from there, so an offline MSVC build needs no binary in git.
 `refresh` makes the same tree every time. `crates.py`, which needs
 Python 3.11.4 or later, works on a checkout of that branch. Installing the SDKs needs the network once;
-the build after this does not:
+the build after this does not, and nothing else has to be run for it:
 
 ```sh
-sh tools/sdk/bootstrap.sh --groups core,app; . ~/.ai6-sdk/env.sh
+sh tools/sdk/bootstrap.sh; . ~/.ai6-sdk/env.sh
+cargo build --locked -p ai6 --features ai6/cli
+```
+
+The bootstrap's `app` group ends by running `crates.py offline`, which writes the source replacement
+into the `config.toml` of the `CARGO_HOME` that `env.sh` and `env.ps1` export. Every cargo of a shell
+that sourced one then builds from the mirror, and no file of the repository names a machine path.
+`AI6_OFFLINE` (environment or `.env`) says what it does:
+
+| `AI6_OFFLINE` | Meaning |
+| --- | --- |
+| `auto` (default) | Offline when the mirror covers `Cargo.lock`. Otherwise it removes a replacement it wrote earlier, writes none, and prints one line naming what is missing and what to run: cargo then uses the network, and says so rather than failing |
+| `on` | The same, but a mirror that does not cover `Cargo.lock`, or no Python 3.11.4 to check it, stops the bootstrap with an error |
+| `off` | No replacement; cargo uses the network. A replacement written earlier is removed |
+
+The mirror goes stale when a branch changes `Cargo.lock` without a refreshed `deps` commit, or
+after `sdk.lock` moves to a new one. Then cargo's own offline error names the package: run the
+bootstrap again (`sh tools/sdk/bootstrap.sh --groups offline` redoes just this step and
+`--check` reports it), or set `AI6_OFFLINE=off` to build online. `crates.py offline` never
+replaces a `config.toml` it did not write.
+
+`crates.py use` is the by-hand route, for a `CARGO_HOME` of your own or a worktree:
+
+```sh
 python3 tools/sdk/crates.py use "$AI6_SDK_DEPS"
 # prints the CARGO_HOME to set, then:
 cargo build --locked -p ai6 --features ai6/cli
 ```
+
+The app's packages are offline too, from `PUB_CACHE`, which `env.sh` points at the mirror's copy.
+Pub has no environment switch for it, and a command's own `pub get` passes no `--offline`, so run
+one yourself first: `flutter pub get --offline --enforce-lockfile` in `clients/outer-office`. Its
+output is newer than `pubspec.yaml`, so the `flutter build`, `test` and `run` that follow skip their own
+`pub get`. With `AI6_OFFLINE=off`, run a plain `flutter pub get`.
 
 | Command | Does |
 | --- | --- |

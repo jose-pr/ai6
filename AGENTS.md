@@ -41,6 +41,10 @@ A gitignored `.env` at the root holds this machine's SDK paths and switches (`.e
 `AI6_SDK_DEPS`, the mirror URLs, `AI6_OFFLINE`); `tools/sdk/bootstrap.*`, `crates.py` and `check_lock.py` read it, and a
 variable already in the environment wins. `tools/sdk/README.md` has the rules.
 
+Builds are offline by default: the bootstrap points the `CARGO_HOME` that `env.sh` / `env.ps1` export at the `deps`
+mirror (`AI6_OFFLINE=auto|on|off`; `off` builds online), so cargo needs no flags. A stale mirror says what to run, and
+the app starts with `flutter pub get --offline --enforce-lockfile` in `clients/outer-office`.
+
 `sh tools/sdk/bootstrap.sh` (`pwsh -File tools/sdk/bootstrap.ps1` on Windows) installs every SDK
 at the versions `tools/sdk/sdk.lock` names; `tools/sdk/README.md` has the flags. The Flutter app
 needs the Flutter `main` commit named there (from the Boriken-Dev/flutter mirror), because native desktop windowing is not in stable

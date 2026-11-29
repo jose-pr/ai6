@@ -12,6 +12,9 @@ Usage:
   crates.py use DEPS_DIR [--out DIR] [--repo-config]
                                write a cargo config that replaces every source by DEPS_DIR/crates,
                                and print how to use it
+  crates.py offline DEPS_DIR --cargo-home DIR [--mode auto|on|off] [--dry-run]
+                               write DIR/config.toml so that cargo builds from DEPS_DIR/crates, or
+                               say why not (AI6_OFFLINE picks the mode; the bootstrap runs this)
   crates.py refresh DEPS_DIR   sync; commit on DEPS_DIR's branch; repin its Dockerfiles and
                                tools/sdk/sdk.lock, each in a commit of its own
 
@@ -1001,6 +1004,58 @@ def use(deps_dir: Path, lock: Lock, lock_path: Path, out: Path | None, repo_conf
     print(f"  or one command, keeping your CARGO_HOME:  cargo --config '{config}' build --locked")
 
 
+OFFLINE_MODES = ("auto", "on", "off")
+
+
+def ours(config: Path) -> bool:
+    """Whether a cargo config is one this command wrote, so that it may replace or remove it."""
+    return config.is_file() and config.read_text(encoding="utf-8").startswith(CONFIG_MARK)
+
+
+def offline(deps_dir: Path, lock: Lock, cargo_home: Path, mode: str, dry_run: bool) -> None:
+    """Makes `cargo_home` build from deps_dir/crates with no network, or says why it does not.
+
+    `auto` does it when the mirror covers Cargo.lock; otherwise it removes a config it wrote before,
+    so a stale one cannot linger, and prints one line naming what is missing, and cargo uses the
+    network. `on` turns that miss into an error, and `off` only removes a config it wrote. A config
+    in cargo_home that this command did not write is never replaced.
+    """
+    config = cargo_home / "config.toml"
+    if mode not in OFFLINE_MODES:
+        raise Problem(f"AI6_OFFLINE is {mode!r}; it is one of {', '.join(OFFLINE_MODES)}")
+
+    def withdraw() -> None:
+        if not dry_run and ours(config):
+            config.unlink()
+
+    if mode == "off":
+        withdraw()
+        print("offline: off (AI6_OFFLINE=off); cargo uses the network")
+        return
+    crates = (deps_dir / "crates").resolve()
+    found = problems(lock, read_dir(crates)) if crates.is_dir() else [f"{crates} is not there"]
+    if found:
+        withdraw()
+        miss = (
+            f"the mirror at {deps_dir} does not cover Cargo.lock: {found[0]} ({len(found)} in all). "
+            "Rerun tools/sdk/bootstrap, or set AI6_OFFLINE=off to build online"
+        )
+        if mode == "on":
+            raise Problem(f"offline is required (AI6_OFFLINE=on) and {miss}")
+        print(f"offline: {miss}; cargo uses the network until then", file=sys.stderr)
+        return
+    if config.exists() and not ours(config):
+        message = f"{config} is not one this command wrote, so cargo is not set to build offline from it"
+        if mode == "on":
+            raise Problem(message)
+        print(f"offline: {message}; move it aside or set AI6_OFFLINE=off", file=sys.stderr)
+        return
+    if not dry_run:
+        cargo_home.mkdir(parents=True, exist_ok=True)
+        config.write_bytes(config_text(lock, crates).encode("utf-8"))
+    print(f"offline: cargo builds from {crates} ({len(lock.crates)} crates, {len(lock.repos)} git repositories) through {config}")
+
+
 def refresh(deps_dir: Path, lock: Lock, lock_path: Path) -> None:
     """Sync, then the commits that keep a pin true: deps' crates/, its Dockerfiles, then sdk.lock.
 
@@ -1087,7 +1142,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Keep crates/ on the deps branch equal to Cargo.lock."
     )
-    parser.add_argument("command", choices=("sync", "check", "use", "refresh"))
+    parser.add_argument("command", choices=("sync", "check", "use", "offline", "refresh"))
     parser.add_argument(
         "deps_dir",
         type=Path,
@@ -1098,6 +1153,19 @@ def main() -> int:
     parser.add_argument("--cargo-lock", type=Path, default=ROOT / "Cargo.lock")
     parser.add_argument(
         "--out", type=Path, help="use: where to write the config (default: a new temporary directory)"
+    )
+    parser.add_argument(
+        "--cargo-home",
+        type=Path,
+        help="offline: the CARGO_HOME whose config.toml gets the source replacement",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=OFFLINE_MODES,
+        help="offline: auto, on or off (default: AI6_OFFLINE, from the environment or .env, else auto)",
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true", help="offline: report what it would do and write nothing"
     )
     parser.add_argument(
         "--repo-config",
@@ -1132,6 +1200,16 @@ def main() -> int:
             )
         elif args.command == "use":
             use(args.deps_dir, lock, args.cargo_lock, args.out, args.repo_config)
+        elif args.command == "offline":
+            if args.cargo_home is None:
+                parser.error("offline needs --cargo-home")
+            offline(
+                args.deps_dir,
+                lock,
+                args.cargo_home,
+                args.mode or os.environ.get("AI6_OFFLINE") or "auto",
+                args.dry_run,
+            )
         else:
             refresh(args.deps_dir, lock, args.cargo_lock)
     except Problem as problem:

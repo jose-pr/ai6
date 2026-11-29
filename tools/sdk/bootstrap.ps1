@@ -113,8 +113,8 @@ if ($mode -eq 'print-dotenv') {
 if ($env:OS -ne 'Windows_NT') { Die 'use bootstrap.sh on Linux and macOS' }
 if (-not $prefix) { $prefix = if ($env:AI6_SDK_HOME) { $env:AI6_SDK_HOME } else { Join-Path $HOME '.ai6-sdk' } }
 foreach ($group in $groups) {
-    if ($group -notin 'core', 'app', 'api', 'docs', 'test') {
-        Die "unknown group: $group (core, app, api, docs, test)"
+    if ($group -notin 'core', 'app', 'offline', 'api', 'docs', 'test') {
+        Die "unknown group: $group (core, app, offline, api, docs, test)"
     }
 }
 if ($prefix.Contains("'")) { Die "a prefix containing a single quote cannot be written to env.ps1: $prefix" }
@@ -484,6 +484,58 @@ function GroupApp {
     InstallFlutter
 }
 
+# A python that can run crates.py (3.11.4 or later), as the command and its leading arguments.
+function PythonForCrates {
+    $probe = 'import sys; sys.exit(0 if sys.version_info >= (3, 11, 4) else 1)'
+    foreach ($candidate in @(@('python3'), @('python'), @('py', '-3'))) {
+        if (-not (Get-Command $candidate[0] -ErrorAction SilentlyContinue)) { continue }
+        $rest = @($candidate | Select-Object -Skip 1)
+        $saved = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        & $candidate[0] @rest -c $probe 2>&1 | Out-Null
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = $saved
+        if ($code -eq 0) { return , $candidate }
+    }
+    return $null
+}
+
+# Points CARGO_HOME at the deps checkout's crates/, so that every cargo of a shell that sourced env.ps1
+# (or env.sh in Git Bash) builds with no network. AI6_OFFLINE: auto (the default) does it when the
+# mirror covers Cargo.lock and says what is missing when it does not, on makes a miss an error, off
+# leaves cargo online.
+function GroupOffline {
+    $offlineMode = if ($env:AI6_OFFLINE) { $env:AI6_OFFLINE } else { 'auto' }
+    if ($offlineMode -cnotin 'auto', 'on', 'off') { Die "AI6_OFFLINE is '$offlineMode'; it is auto, on or off" }
+    $commit = (LockItem app deps).Version
+    if (-not (DepsReady $commit)) {
+        if ($groups -contains 'app') { Report 'offline' 'waits for the deps checkout' }
+        elseif ($mode -eq 'check') { Need 'offline' 'needs the deps checkout; install the app group' }
+        else { Die 'the offline group needs the deps checkout; install the app group first' }
+        return
+    }
+    $python = PythonForCrates
+    if (-not $python) {
+        if ($offlineMode -eq 'on') { Die 'AI6_OFFLINE=on needs python3 3.11.4 or later to point cargo at the mirror' }
+        elseif ($offlineMode -eq 'auto') { Report 'offline' 'NOT SET: no python3 3.11.4 or later, so cargo uses the network; install one, or set AI6_OFFLINE=off' }
+        else { Report 'offline' 'off (AI6_OFFLINE=off); cargo uses the network' }
+        return
+    }
+    $exe = $python[0]
+    $rest = @($python | Select-Object -Skip 1)
+    $more = @()
+    if ($mode -eq 'check') { $more = @('--dry-run') }
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    & $exe @rest (Join-Path $here 'crates.py') offline (DepsDir $commit) --cargo-home $cargoHome --mode $offlineMode @more
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = $saved
+    if ($code -ne 0) {
+        if ($mode -ne 'check') { exit 1 }
+        $script:missing = $true
+    }
+}
+
 function GroupDocs {
     $version = (LockItem docs mkdocs).Version
     $venv = Join-Path $prefix "docs\mkdocs-$version"
@@ -669,6 +721,7 @@ try {
     Report 'platform' $platform
     if ($groups -contains 'core') { GroupCore }
     if ($groups -contains 'app') { GroupApp }
+    if ($groups -contains 'app' -or $groups -contains 'offline') { GroupOffline }
     if ($groups -contains 'api') { GroupApi }
     if ($groups -contains 'docs') { GroupDocs }
     if ($groups -contains 'test') { GroupTest }
