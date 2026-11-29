@@ -322,7 +322,10 @@ impl Hands {
             tools.add_environment(environment);
         }
         if self.served.is_some() {
-            environment.insert(crate::station::served::SERVED_ENV.to_owned(), "1".to_owned());
+            environment.insert(
+                crate::station::served::SERVED_ENV.to_owned(),
+                "1".to_owned(),
+            );
         }
         if let Some((server, cwd)) = &self.native {
             let registered = server.environment(NATIVE_ENVIRONMENT_ID, cwd);

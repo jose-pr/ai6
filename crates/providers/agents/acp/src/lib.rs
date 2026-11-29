@@ -14,7 +14,7 @@ use std::time::Duration;
 use ai6::directorates::q::terminal::{AgentTerminal, ExitInfo, STREAM_COLS, Spec, TerminalRun};
 use ai6::directorates::section_00::acp::{
     AcpOptions, AcpRun, DEFAULT_MAX_TOOL_KINDS, DEFAULT_TEXT_FLUSH_BYTES, Exchange, GateDecider,
-    TerminalIo, THEATER_SERVED_ENV, UNBOUNDED_LINE_BYTES, UNBOUNDED_MS,
+    THEATER_SERVED_ENV, TerminalIo, UNBOUNDED_LINE_BYTES, UNBOUNDED_MS,
 };
 use ai6::directorates::section_00::agent::{
     AgentHandler, AgentResume, AgentStart, AssistantMode, clearance_runs_commands,

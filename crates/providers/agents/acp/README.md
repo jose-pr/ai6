@@ -21,7 +21,7 @@ handler_settings = { command = "npx", args = ["-y", "@agentclientprotocol/claude
 `session/new._meta`, for an adapter's options), `model_option` and `effort_option` (config option
 ids), `protocol` (`"v1"`), and the timeouts `initialize_timeout_ms` (20000), `request_timeout_ms`
 (30000), `start_timeout_ms` (60000) and `close_grace_ms` (2000), `abort_wait_ms` (5000), `diagnostic_lines` (20),
-`exit_wait_ms` (1000) and `poll_ms` (200), `unconfined_desk` (false), and `limit_phrases` (the words
+`exit_wait_ms` (1000) and `poll_ms` (200), `unconfined_desk` (false), `client_tools` (false), and `limit_phrases` (the words
 that mark a failed turn as a provider's limit). Unknown keys are refused when the handler loads.
 
 ## Behaviour
@@ -34,7 +34,7 @@ that mark a failed turn as a provider's limit). Unknown keys are refused when th
 - A Mission's Run at `desk` clearance is refused, because AI6 does not choose an external
   agent's tools, unless `unconfined_desk = true`, reported as a weakening.
 - Cable and assistant MCP servers are passed as HTTP `mcpServers`; an agent without HTTP MCP
-  support is refused when the Run needs it. Remote-hands mode is refused.
+  support is refused when the Run needs it. Theater tools are refused; on a remote Theater the agent works through the client's `fs/*` and `terminal/*` requests, answered from the Theater, and only with `client_tools = true`.
 - The Agent's context and a restricted Run's limits go in front of the first prompt (ACP v1
   has no system prompt).
 - No token counts or quota windows: cost is reported when the agent sends it. A failed turn whose

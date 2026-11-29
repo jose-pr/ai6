@@ -24,6 +24,7 @@ pub struct AcpSettings {
     pub exit_wait_ms: i64,                      // 1000
     pub poll_ms: i64,                           // 200
     pub unconfined_desk: bool,                  // false
+    pub client_tools: bool,                     // false: the agent works through the client's fs/terminal requests; a Run on a remote Theater starts only with it
     pub limit_phrases: Vec<String>,             // "rate limited", "rate limit exceeded", "usage-exhausted", "usage limit", "quota exceeded", "spending-limit", "run out of credits", "402 payment required"
     pub text_flush_bytes: usize,                // 65536: agent text delivered mid-message
     pub max_tool_kinds: usize,                  // 4096: tool calls whose kind is kept
@@ -46,7 +47,8 @@ pub struct AcpHandler;                           // AgentHandler provider id "ac
   The first prompt is `initial_context`, a read-only notice for answer-only/assistant Runs,
   and the task; `resume` uses `session/resume`, else `session/load`, else fails.
 - MCP servers: `AI6_CABLE_MCP_{URL,TOKEN}` and an assistant's `<prefix>_{URL,TOKEN}` become HTTP
-  `mcpServers`; `AI6_THEATER_MCP_URL` (remote hands) is refused, so `AI6_THEATER_MCP_TIMEOUT_MS` is never used.
+  `mcpServers`; `AI6_THEATER_MCP_URL` (remote hands with Theater tools) is refused, so `AI6_THEATER_MCP_TIMEOUT_MS` is never used.
+- Remote Theater: the Station sets `AI6_THEATER_SERVED` and wraps the agent's terminal in `ai6::station::served::ServedTerminal`, which answers the agent's `fs/*` and `terminal/*` requests from the Theater. Without `client_tools = true` such a Run is refused (`GUATIAO_ERR_UNSUPPORTED`) before the agent starts; `weakenings` names the opt-in.
 - Permissions: `GateDecider` (green ink); restricted Runs refuse all but reading and the tools
   of their own MCP servers. A tool the agent runs without asking is out of reach of this: on Grok
   an agent profile takes those away (`docs/acp.md`).

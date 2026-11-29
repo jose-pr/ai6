@@ -71,6 +71,7 @@ key; every number is a setting. They can also be set for every Agent in `[provid
 | `exit_wait_ms` | `1000` | How long the report of a lost agent waits for its exit status. |
 | `poll_ms` | `200` | How often a silent agent's output is checked for a stop request. |
 | `unconfined_desk` | `false` | Starts a `desk` Run with whatever tools the agent has, in place of refusing it. A weakening. |
+| `client_tools` | `false` | Says the agent does its file and shell work through the client's `fs/*` and `terminal/*` requests when the client offers them, never itself. A Run on a remote Theater (remote hands) starts only with it: the Station answers those requests from the Theater, and cannot tell such an agent from one that works on the Station's own machine. A weakening. See [A remote Theater](#a-remote-theater). |
 | `limit_phrases` | Grok's words and those other agents commonly use | What marks a failed turn as a limit; see [Grok](#grok). |
 | `text_flush_bytes` | `65536` | UTF-8 bytes of agent text gathered before they are delivered mid-message. |
 | `max_tool_kinds` | `4096` | Tool calls whose kind is kept, by which a later request that does not say its kind is judged. Past it the oldest is forgotten, said once as a `notice`, and such a request is of unknown kind. |
@@ -121,6 +122,12 @@ external agent's tools. Give the Agent `field` clearance, or set `unconfined_des
 starts it with whatever tools the agent has and is reported as a weakening (`Agent "009" is
 weakened: …`, `agents_weakened`). Green ink still decides what the agent asks permission for; a tool
 it runs without asking is not stopped.
+
+### A remote Theater
+
+On a Theater whose harness runs on the Station (remote hands), an `acp` agent is started with no Theater tools. The Station tells it, in `initialize`, that its client has `fs/read_text_file`, `fs/write_text_file` and `terminal/*` (whichever the Theater offers), and answers those requests from the Theater, each call put to green ink first; the agent's first prompt gains a note saying so. An agent that uses them acts on the Theater and never on the Station's machine.
+
+The Station cannot see an agent that does its work itself: such a Run would act on the Station's own machine. So the Run is refused unless the Agent's `handler_settings` set `client_tools = true`, which is reported as a weakening, and a Run whose agent names itself (`agentInfo.name`) as one of AI6's own harnesses (Claude Code, Codex, Gemini CLI, Antigravity CLI), which have handlers that turn their tools to a Theater, is refused whatever the record says. A call the agent makes on its own, with no request to the client, is not seen. Local Theaters and field mode (the harness on the Theater) are unchanged.
 
 ### Resume
 

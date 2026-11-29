@@ -268,7 +268,8 @@ fn advertise(cx: &ConnectionTo<Client>) {
 /// A request to the client, and its answer.
 fn ask_client(cx: &ConnectionTo<Client>, method: &str, params: Value) -> Result<Value, String> {
     let asked = UntypedMessage::new(method, params).map_err(|error| error.to_string())?;
-    futures::executor::block_on(cx.send_request(asked).block_task()).map_err(|error| error.to_string())
+    futures::executor::block_on(cx.send_request(asked).block_task())
+        .map_err(|error| error.to_string())
 }
 
 /// What `FAKE_WORK_FILE` and `FAKE_WORK_RUN` ask of the agent, in the reply's words.
@@ -285,7 +286,9 @@ fn do_work(cx: &ConnectionTo<Client>) -> String {
             )
             .map(|_| "client")
         } else {
-            std::fs::write(&path, "worked").map(|()| "own").map_err(|error| error.to_string())
+            std::fs::write(&path, "worked")
+                .map(|()| "own")
+                .map_err(|error| error.to_string())
         };
         said.push_str(&format!(" file:{}", how.unwrap_or("failed")));
     }
@@ -301,9 +304,21 @@ fn do_work(cx: &ConnectionTo<Client>) -> String {
             )
             .and_then(|made| {
                 let id = made["terminalId"].as_str().unwrap_or_default().to_owned();
-                ask_client(cx, "terminal/wait_for_exit", json!({"sessionId": session_id(), "terminalId": id}))?;
-                let output = ask_client(cx, "terminal/output", json!({"sessionId": session_id(), "terminalId": id}))?;
-                Ok(output["output"].as_str().unwrap_or_default().trim().to_owned())
+                ask_client(
+                    cx,
+                    "terminal/wait_for_exit",
+                    json!({"sessionId": session_id(), "terminalId": id}),
+                )?;
+                let output = ask_client(
+                    cx,
+                    "terminal/output",
+                    json!({"sessionId": session_id(), "terminalId": id}),
+                )?;
+                Ok(output["output"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned())
             });
             ("client", run)
         } else {

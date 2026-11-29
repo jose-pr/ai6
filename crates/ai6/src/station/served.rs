@@ -20,8 +20,8 @@ use std::time::{Duration, Instant};
 use coqui_acp_env::{EnvLayer, Link};
 use coqui_transport::{Channel, Failure};
 use guatiao::Status;
+use guatiao::Value;
 use guatiao::library::{Object, ProviderError};
-use serde_json::Value;
 
 use crate::directorates::q::terminal::{AgentTerminal, READ_TIMED_OUT, TerminalRun};
 
@@ -195,7 +195,11 @@ impl Drop for ServedRun {
 }
 
 /// The agent's output as lines, to the pump; ends when the agent's output does.
-fn read_lines(process: &Object<dyn TerminalRun>, port: &Port, lines: &std::sync::mpsc::Sender<Vec<u8>>) {
+fn read_lines(
+    process: &Object<dyn TerminalRun>,
+    port: &Port,
+    lines: &std::sync::mpsc::Sender<Vec<u8>>,
+) {
     let mut buffer = [0_u8; 8192];
     let mut held: Vec<u8> = Vec::new();
     while !port.is_closed() {
@@ -225,7 +229,12 @@ fn read_lines(process: &Object<dyn TerminalRun>, port: &Port, lines: &std::sync:
 }
 
 /// Moves lines between the agent and the client through the link until either ends.
-fn pump(process: &Object<dyn TerminalRun>, port: &Port, link: &Arc<Link>, heard: &Receiver<Vec<u8>>) {
+fn pump(
+    process: &Object<dyn TerminalRun>,
+    port: &Port,
+    link: &Arc<Link>,
+    heard: &Receiver<Vec<u8>>,
+) {
     let layer = EnvLayer::new(port, Some(link));
     'run: loop {
         loop {
@@ -260,7 +269,10 @@ impl TerminalRun for ServedRun {
     }
 
     fn read(&self, dst: &mut [u8], timeout_ms: i64) -> Result<i64, ProviderError> {
-        let mut unread = self.unread.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut unread = self
+            .unread
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if unread.is_empty() {
             let wait = Duration::from_millis(u64::try_from(timeout_ms).unwrap_or(0));
             match self.port.for_client(wait) {
@@ -285,7 +297,10 @@ impl TerminalRun for ServedRun {
                 "the agent's connection is closed",
             ));
         }
-        let mut partial = self.partial.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut partial = self
+            .partial
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         partial.extend_from_slice(data);
         while let Some(end) = partial.iter().position(|byte| *byte == b'\n') {
             let line: Vec<u8> = partial.drain(..=end).take(end).collect();

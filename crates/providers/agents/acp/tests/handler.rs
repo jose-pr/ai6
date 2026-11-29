@@ -691,10 +691,13 @@ fn an_agent_that_uses_the_clients_tools_works_on_the_theater_not_the_station() {
     let (memory, link) = theater();
     let station_side = std::env::temp_dir().join(format!("ai6-acp-served-{}", std::process::id()));
     let _ = std::fs::remove_file(&station_side);
-    let path = station_side.to_str().unwrap().replace('\', "/");
+    let path = station_side.to_str().unwrap().to_owned();
     let (run, events) = on_theater_with(
         "client_tools = true\n",
-        &[("FAKE_WORK_FILE", &path), ("FAKE_WORK_RUN", "echo served-hello")],
+        &[
+            ("FAKE_WORK_FILE", &path),
+            ("FAKE_WORK_RUN", "echo served-hello"),
+        ],
         link,
     )
     .expect("the agent starts");
@@ -741,6 +744,9 @@ fn an_agent_known_to_work_for_itself_is_refused_even_when_its_record_opts_in() {
 #[test]
 fn the_opt_in_is_a_weakening() {
     let weak = handler("client_tools = true\n").weakenings().unwrap();
-    assert!(weak.iter().any(|line| line.contains("client_tools")), "{weak:?}");
+    assert!(
+        weak.iter().any(|line| line.contains("client_tools")),
+        "{weak:?}"
+    );
     assert!(handler("").weakenings().unwrap().is_empty());
 }

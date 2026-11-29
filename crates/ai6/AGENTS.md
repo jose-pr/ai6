@@ -34,7 +34,7 @@ owns loadouts, secret leases, terminal contracts and the safe-house contract; `d
 AgentHandler contract; `directorates::medical` owns Run monitoring. `station` holds the
 node that runs them: `station::server` (daemon service and `serve*`), `station::limits` (the
 `station` record's tables), `station::plugins`
-(provider host), `station::safehouse` (opens a Mission's safe house through a provider),
+(provider host), `station::served` (`daemon`: `ServedTerminal::wrap(terminal, link)` serves an ACP agent's `fs/*` and `terminal/*` requests from a Theater through a `coqui_acp_env::Link`; `own_work(name)` names AI6's own harnesses; `SERVED_ENV`), `station::safehouse` (opens a Mission's safe house through a provider),
 `station::runner` (the field runner), `station::publisher` (`publisher` feature) and
 `station::identity` (`station-tls` feature). The command exposes `ai6 serve`,
 `ai6 runner serve|connect`, `ai6 theater provision|dial`, `ai6 identity`, `ai6 peer waiting|accept`
@@ -4295,6 +4295,7 @@ own (a `futures` executor), so it needs no async runtime and works inside or out
 
 ```rust
 pub const LAUNCH_META_KEY: &str = "dev.coqui.ai6/launch";   // _meta of session/new|load|resume
+pub const THEATER_SERVED_ENV: &str = "AI6_THEATER_SERVED";   // set on a Run whose ACP agent the Station serves from a remote Theater; the `acp` handler starts it only with `client_tools = true`
 pub const EVENTS_CAPABILITY: &str = "dev.coqui.ai6/events"; // agentCapabilities._meta key
 pub const EVENT_NOTIFICATION: &str = "_ai6/event";          // {sessionId, providerId, event?}
 pub const RUNNER_TOKEN_METHOD: &str = "ai6-runner-token";   // authenticate._meta.token
