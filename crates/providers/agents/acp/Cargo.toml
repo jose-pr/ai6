@@ -33,3 +33,4 @@ ureq.workspace = true
 [dev-dependencies]
 ai6-terminal-pipe = { path = "../../terminals/pipe" }
 ai6 = { path = "../../../ai6", features = ["daemon"] }
+coqui-acp-env = { workspace = true, features = ["testing"] }

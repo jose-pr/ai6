@@ -3477,7 +3477,7 @@ async fn start_theater_tools(
     (mission, agent): (&Mission, &str),
     commands_get: Option<BTreeMap<String, String>>,
     way: theater_mcp::OwnWay,
-) -> Result<(theater_mcp::Hands, String), String> {
+) -> Result<(theater_mcp::Hands, Option<String>), String> {
     let client = state.transports.client(theater_id)?;
     let capabilities = client
         .capabilities()
@@ -3498,7 +3498,12 @@ async fn start_theater_tools(
     .await
     .map_err(|error| format!("Theater MCP listener failed: {error}"))?;
     endpoint.add_environment(environment);
-    Ok((endpoint, theater_mcp::instructions(root, &capabilities)))
+    // An agent served by a link is told what it has by the link, in its first prompt.
+    let instructions = endpoint
+        .served()
+        .is_none()
+        .then(|| theater_mcp::instructions(root, &capabilities));
+    Ok((endpoint, instructions))
 }
 
 /// A start or resume request's environment without what only an Agent's roster may set: the
@@ -5851,7 +5856,7 @@ async fn start_mission(
         )
         .await
         .map_err(configuration_error)?;
-        initial_context.push(instructions);
+        initial_context.extend(instructions);
         Some(endpoint)
     } else {
         None
@@ -6139,6 +6144,12 @@ async fn start_mission(
             #[cfg(not(feature = "publisher"))]
             let terminal_handle =
                 TerminalBridge::agent_terminal_with_watchdog(terminal, watchdog.clone());
+            // An agent the Station serves from the Theater speaks through its link.
+            #[cfg(feature = "cables-mcp")]
+            let terminal_handle = match theater_mcp.as_ref().and_then(theater_mcp::Hands::served) {
+                Some(link) => crate::station::served::ServedTerminal::wrap(terminal_handle, link),
+                None => terminal_handle,
+            };
             let deciding = attach::HubDecider::refusing(
                 &state.hub,
                 crate::directorates::section_00::hub::RunTarget::Mission {
@@ -7181,6 +7192,12 @@ async fn resume_mission(
             #[cfg(not(feature = "publisher"))]
             let terminal_handle =
                 TerminalBridge::agent_terminal_with_watchdog(terminal, watchdog.clone());
+            // An agent the Station serves from the Theater speaks through its link.
+            #[cfg(feature = "cables-mcp")]
+            let terminal_handle = match theater_mcp.as_ref().and_then(theater_mcp::Hands::served) {
+                Some(link) => crate::station::served::ServedTerminal::wrap(terminal_handle, link),
+                None => terminal_handle,
+            };
             let deciding = attach::HubDecider::refusing(
                 &state.hub,
                 crate::directorates::section_00::hub::RunTarget::Mission {

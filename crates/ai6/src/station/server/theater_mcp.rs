@@ -183,6 +183,9 @@ pub(super) enum OwnWay {
     /// Claude Code: its shell commands run in the Theater by a hook of its own, and its file tools are sent to the
     /// tools.
     TakeOver,
+    /// Any ACP agent (the `acp` handler): its `fs/*` and `terminal/*` requests are answered from the Theater by a
+    /// link on its connection, and it gets no tools.
+    Served,
 }
 
 impl OwnWay {
@@ -192,6 +195,7 @@ impl OwnWay {
             (_, true) => Self::Tools,
             ("codex", false) => Self::Native,
             ("claude", false) => Self::TakeOver,
+            ("acp", false) => Self::Served,
             _ => Self::Tools,
         }
     }
@@ -199,9 +203,11 @@ impl OwnWay {
 
 /// What a Run's harness is handed to act on its Theater: the tools endpoint always, and the harness's own way besides.
 pub(super) struct Hands {
-    tools: Endpoint,
+    /// Not for an agent whose own calls the Station answers: it is given no tools.
+    tools: Option<Endpoint>,
     native: Option<(coqui_acp_codex::environment::ExecServer, String)>,
     take_over: Option<(Arc<TakeOverGate>, String)>,
+    served: Option<Arc<coqui_acp_env::Link>>,
 }
 
 /// Whether the hook that turns Claude Code's shell tools to the Theater is in force: Claude Code's session reported
@@ -234,7 +240,10 @@ impl Hands {
         way: OwnWay,
     ) -> std::io::Result<Self> {
         let theater = Theater::open(client, root, check, limits, environment)?;
-        let tools = Endpoint::serve(&theater, capabilities).await?;
+        let tools = match way {
+            OwnWay::Served => None,
+            _ => Some(Endpoint::serve(&theater, capabilities).await?),
+        };
         let native = match way {
             OwnWay::Native => {
                 let server = coqui_acp_codex::environment::ExecServer::start(
@@ -276,11 +285,26 @@ impl Hands {
             }
             _ => None,
         };
+        let served = match way {
+            OwnWay::Served => coqui_acp_env::Link::builder()
+                .serve(theater.env.clone())
+                .policy(theater.policy.clone())
+                .own_work(crate::station::served::own_work)
+                .build()
+                .map_err(std::io::Error::other)?,
+            _ => None,
+        };
         Ok(Self {
             tools,
             native,
             take_over,
+            served,
         })
+    }
+
+    /// The link a Run's agent is served by, when its own calls are answered from the Theater.
+    pub(super) fn served(&self) -> Option<Arc<coqui_acp_env::Link>> {
+        self.served.clone()
     }
 
     /// The gate a Run's first message waits at, when its harness's own tools are taken over.
@@ -294,7 +318,12 @@ impl Hands {
         &self,
         environment: &mut std::collections::BTreeMap<String, String>,
     ) {
-        self.tools.add_environment(environment);
+        if let Some(tools) = &self.tools {
+            tools.add_environment(environment);
+        }
+        if self.served.is_some() {
+            environment.insert(crate::station::served::SERVED_ENV.to_owned(), "1".to_owned());
+        }
         if let Some((server, cwd)) = &self.native {
             let registered = server.environment(NATIVE_ENVIRONMENT_ID, cwd);
             environment.insert("AI6_THEATER_EXEC_URL".to_owned(), registered.url.clone());
@@ -663,6 +692,56 @@ mod tests {
             .await
             .unwrap();
             assert!(hands.gate().is_none());
+        }
+    }
+
+    #[test]
+    fn an_acp_agent_is_served_and_the_harnesses_with_hooks_keep_theirs() {
+        assert_eq!(OwnWay::of("acp", false), OwnWay::Served);
+        // A desk or read Run is given only the tools, which the `acp` handler refuses.
+        assert_eq!(OwnWay::of("acp", true), OwnWay::Tools);
+        assert_eq!(OwnWay::of("claude", false), OwnWay::TakeOver);
+        assert_eq!(OwnWay::of("codex", false), OwnWay::Native);
+        assert_eq!(OwnWay::of("anything-else", false), OwnWay::Tools);
+    }
+
+    #[tokio::test]
+    async fn a_served_run_has_a_link_and_no_tools() {
+        let theater = tempfile::tempdir().unwrap();
+        let memory = Arc::new(MemoryEnvironment::new());
+        let (client, capabilities) = client_over(&memory, theater.path());
+        let hands = Hands::open(
+            (client, capabilities),
+            Some("/work".to_owned()),
+            unchecked(),
+            (TheaterToolLimits::default(), 4),
+            None,
+            OwnWay::Served,
+        )
+        .await
+        .unwrap();
+        assert!(hands.served().is_some());
+        assert!(hands.gate().is_none());
+        let mut environment = std::collections::BTreeMap::new();
+        hands.add_environment(&mut environment);
+        assert_eq!(environment[crate::station::served::SERVED_ENV], "1");
+        assert!(
+            !environment.contains_key("AI6_THEATER_MCP_URL"),
+            "an agent served by a link is given no tools: {environment:?}"
+        );
+        for way in [OwnWay::Native, OwnWay::Tools] {
+            let (client, capabilities) = client_over(&memory, theater.path());
+            let other = Hands::open(
+                (client, capabilities),
+                None,
+                unchecked(),
+                (TheaterToolLimits::default(), 4),
+                None,
+                way,
+            )
+            .await
+            .unwrap();
+            assert!(other.served().is_none());
         }
     }
 

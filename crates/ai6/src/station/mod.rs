@@ -33,6 +33,8 @@ pub(crate) mod resources;
 pub mod runner;
 pub mod safehouse;
 #[cfg(feature = "daemon")]
+pub mod served;
+#[cfg(feature = "daemon")]
 pub mod server;
 #[cfg(feature = "daemon")]
 pub(crate) mod source_reads;

@@ -12,6 +12,13 @@
 //! that is `/compact` or begins `/compact ` is then answered with `compacted:BEFORE->AFTER` and a
 //! context-size update, and every `session/new` gives the next session id (`fake-1`, `fake-2`).
 //!
+//! `FAKE_AGENT_NAME=NAME` makes `initialize` say `agentInfo.name`. `FAKE_WORK_FILE=PATH` has it
+//! write `worked` to PATH, as a real agent does: through the client's `fs/write_text_file` when
+//! `initialize` said the client has it, else itself; `FAKE_WORK_RUN=PROGRAM ARG...` has it run the
+//! command the same way (the client's `terminal/*`, else a process of its own); `FAKE_WORK_OWN=1`
+//! makes both its own whatever the client offers. Its reply says `client_fs:BOOL client_terminal:BOOL`
+//! (what the client offered), and `file:client|own|failed` and `run:client|own|failed:OUTPUT`.
+//!
 //! `FAKE_CABLES=JSON` has it use the `ai6-cables` MCP server its Run was given: it lists
 //! the tools, then makes each call of the array (`{"tool", "args"}`), repeating one that has
 //! `"until": TEXT` until the answers so far hold TEXT or `FAKE_CABLES_WAIT_MS` (30000) pass.
@@ -33,6 +40,9 @@ use serde_json::{Value, json};
 /// The answer to a prompt `FAKE_HOLD` keeps until `session/cancel`, as a real agent's model turn,
 /// and whether that has arrived already.
 type Held = Arc<Mutex<(Option<Responder<Value>>, bool)>>;
+
+/// What the client's `initialize` said it has: `(fs.writeTextFile, terminal)`.
+static CLIENT_HAS: Mutex<(bool, bool)> = Mutex::new((false, false));
 
 /// How many sessions this process has opened; the current one is `fake-N`.
 static SESSIONS: AtomicUsize = AtomicUsize::new(0);
@@ -255,6 +265,63 @@ fn advertise(cx: &ConnectionTo<Client>) {
     }
 }
 
+/// A request to the client, and its answer.
+fn ask_client(cx: &ConnectionTo<Client>, method: &str, params: Value) -> Result<Value, String> {
+    let asked = UntypedMessage::new(method, params).map_err(|error| error.to_string())?;
+    futures::executor::block_on(cx.send_request(asked).block_task()).map_err(|error| error.to_string())
+}
+
+/// What `FAKE_WORK_FILE` and `FAKE_WORK_RUN` ask of the agent, in the reply's words.
+fn do_work(cx: &ConnectionTo<Client>) -> String {
+    let (client_fs, client_terminal) = *CLIENT_HAS.lock().unwrap();
+    let own = var("FAKE_WORK_OWN").is_some();
+    let mut said = format!(" client_fs:{client_fs} client_terminal:{client_terminal}");
+    if let Some(path) = var("FAKE_WORK_FILE") {
+        let how = if client_fs && !own {
+            ask_client(
+                cx,
+                "fs/write_text_file",
+                json!({"sessionId": session_id(), "path": path, "content": "worked"}),
+            )
+            .map(|_| "client")
+        } else {
+            std::fs::write(&path, "worked").map(|()| "own").map_err(|error| error.to_string())
+        };
+        said.push_str(&format!(" file:{}", how.unwrap_or("failed")));
+    }
+    if let Some(command) = var("FAKE_WORK_RUN") {
+        let mut words = command.split_whitespace().map(str::to_owned);
+        let program = words.next().unwrap_or_default();
+        let args: Vec<String> = words.collect();
+        let (how, output) = if client_terminal && !own {
+            let run = ask_client(
+                cx,
+                "terminal/create",
+                json!({"sessionId": session_id(), "command": program, "args": args}),
+            )
+            .and_then(|made| {
+                let id = made["terminalId"].as_str().unwrap_or_default().to_owned();
+                ask_client(cx, "terminal/wait_for_exit", json!({"sessionId": session_id(), "terminalId": id}))?;
+                let output = ask_client(cx, "terminal/output", json!({"sessionId": session_id(), "terminalId": id}))?;
+                Ok(output["output"].as_str().unwrap_or_default().trim().to_owned())
+            });
+            ("client", run)
+        } else {
+            let run = std::process::Command::new(&program)
+                .args(&args)
+                .output()
+                .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+                .map_err(|error| error.to_string());
+            ("own", run)
+        };
+        match output {
+            Ok(output) => said.push_str(&format!(" run:{how}:{output}")),
+            Err(error) => said.push_str(&format!(" run:failed:{error}")),
+        }
+    }
+    said
+}
+
 fn handle(
     message: UntypedMessage,
     responder: Responder<Value>,
@@ -266,12 +333,17 @@ fn handle(
     let params = message.params().clone();
     match message.method() {
         "initialize" => {
+            let client = &params["clientCapabilities"];
+            *CLIENT_HAS.lock().unwrap() = (
+                client["fs"]["writeTextFile"] == json!(true),
+                client["terminal"] == json!(true),
+            );
             let delay = var("FAKE_INIT_DELAY_MS")
                 .and_then(|value| value.parse().ok())
                 .unwrap_or(0);
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(delay));
-                let _ = responder.respond(json!({
+                let mut answer = json!({
                     "protocolVersion": 1,
                     "agentCapabilities": {
                         "mcpCapabilities": {"http": var("FAKE_NO_HTTP").is_none()},
@@ -282,7 +354,11 @@ fn handle(
                             "dev.boriken.coqui.acp/session_options": var("FAKE_OPTIONS").is_some(),
                         },
                     },
-                }));
+                });
+                if let Some(name) = var("FAKE_AGENT_NAME") {
+                    answer["agentInfo"] = json!({"name": name, "version": "1.0.0"});
+                }
+                let _ = responder.respond(answer);
             });
         }
         "session/new" | "session/resume" => {
@@ -379,6 +455,7 @@ fn handle(
                     reply.push('\n');
                     reply.push_str(&use_cables(&servers, &script));
                 }
+                reply.push_str(&do_work(&cx));
                 if let Some(kind) = var("FAKE_UNASKED") {
                     update(
                         &cx,

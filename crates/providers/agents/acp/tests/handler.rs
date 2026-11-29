@@ -618,3 +618,129 @@ fn a_clear_ends_a_turn_still_running() {
     let kinds: Vec<_> = events.iter().map(|event| event.kind.as_str()).collect();
     assert_eq!(kinds, ["cleared", "completed"], "{events:?}");
 }
+
+/// A Theater with one scripted environment, and a link that serves the agent's `fs/*` and `terminal/*`
+/// requests from it (every call allowed).
+fn theater() -> (
+    std::sync::Arc<coqui_acp_env::testing::MemoryEnvironment>,
+    std::sync::Arc<coqui_acp_env::Link>,
+) {
+    let memory = std::sync::Arc::new(coqui_acp_env::testing::MemoryEnvironment::new());
+    let env = std::sync::Arc::new(coqui_acp_env::Env::new("theater", memory.clone()));
+    let link = coqui_acp_env::Link::builder()
+        .serve(env)
+        .own_work(ai6::station::served::own_work)
+        .build()
+        .expect("a link")
+        .expect("a link that serves");
+    (memory, link)
+}
+
+/// Starts the agent of a Run on a remote Theater: the Station's own terminal behind the link.
+fn on_theater(
+    extra: &str,
+    vars: &[(&str, &str)],
+) -> Result<(Object<dyn AgentSession>, Vec<AgentEvent>), String> {
+    on_theater_with(extra, vars, theater().1)
+}
+
+fn on_theater_with(
+    extra: &str,
+    vars: &[(&str, &str)],
+    link: std::sync::Arc<coqui_acp_env::Link>,
+) -> Result<(Object<dyn AgentSession>, Vec<AgentEvent>), String> {
+    let mut vars = vars.to_vec();
+    vars.push((ai6::directorates::section_00::acp::THEATER_SERVED_ENV, "1"));
+    let run = handler(extra)
+        .start(
+            start(environment(&vars)),
+            ai6::station::served::ServedTerminal::wrap(terminal(), link),
+        )
+        .map_err(|error| error.to_string())?;
+    let events = until(&run, &["completed", "failed"]);
+    Ok((run, events))
+}
+
+#[test]
+fn an_agent_that_may_work_for_itself_is_not_started_on_a_remote_theater() {
+    let own = std::env::temp_dir().join(format!("ai6-acp-own-{}", std::process::id()));
+    let _ = std::fs::remove_file(&own);
+    let error = handler("")
+        .start(
+            start(environment(&[
+                (ai6::directorates::section_00::acp::THEATER_SERVED_ENV, "1"),
+                ("FAKE_WORK_FILE", own.to_str().unwrap()),
+                ("FAKE_WORK_OWN", "1"),
+            ])),
+            terminal(),
+        )
+        .map(|_| ())
+        .expect_err("the Run is refused");
+    assert!(
+        error.to_string().contains("client_tools"),
+        "the refusal says what to set: {error}"
+    );
+    assert!(
+        !own.exists(),
+        "the agent never ran, so nothing was written on the Station's machine"
+    );
+}
+
+#[test]
+fn an_agent_that_uses_the_clients_tools_works_on_the_theater_not_the_station() {
+    let (memory, link) = theater();
+    let station_side = std::env::temp_dir().join(format!("ai6-acp-served-{}", std::process::id()));
+    let _ = std::fs::remove_file(&station_side);
+    let path = station_side.to_str().unwrap().replace('\', "/");
+    let (run, events) = on_theater_with(
+        "client_tools = true\n",
+        &[("FAKE_WORK_FILE", &path), ("FAKE_WORK_RUN", "echo served-hello")],
+        link,
+    )
+    .expect("the agent starts");
+    let said = text(&events);
+    assert!(
+        said.contains("client_fs:true client_terminal:true"),
+        "the client offers what the Theater has: {said}"
+    );
+    assert!(said.contains("file:client"), "{said}");
+    assert!(said.contains("run:client:served-hello"), "{said}");
+    assert_eq!(memory.file(&path).as_deref(), Some(b"worked".as_slice()));
+    assert!(
+        !station_side.exists(),
+        "nothing landed on the Station's machine"
+    );
+    assert_eq!(events.last().unwrap().kind, "completed");
+    run.close().unwrap();
+}
+
+#[test]
+fn an_agent_known_to_work_for_itself_is_refused_even_when_its_record_opts_in() {
+    let own = std::env::temp_dir().join(format!("ai6-acp-known-{}", std::process::id()));
+    let _ = std::fs::remove_file(&own);
+    let outcome = on_theater(
+        "client_tools = true\n",
+        &[
+            ("FAKE_AGENT_NAME", "claude-code"),
+            ("FAKE_WORK_FILE", own.to_str().unwrap()),
+            ("FAKE_WORK_OWN", "1"),
+        ],
+    );
+    let refused = match outcome {
+        Err(error) => error,
+        Ok((_, events)) => {
+            let last = events.last().unwrap();
+            assert_eq!(last.kind, "failed", "{events:?}");
+            last.text.clone().unwrap_or_default()
+        }
+    };
+    assert!(refused.contains("Claude Code"), "{refused}");
+    assert!(!own.exists(), "the agent's own write never happened");
+}
+
+#[test]
+fn the_opt_in_is_a_weakening() {
+    let weak = handler("client_tools = true\n").weakenings().unwrap();
+    assert!(weak.iter().any(|line| line.contains("client_tools")), "{weak:?}");
+    assert!(handler("").weakenings().unwrap().is_empty());
+}

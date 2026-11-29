@@ -14,7 +14,7 @@ use std::time::Duration;
 use ai6::directorates::q::terminal::{AgentTerminal, ExitInfo, STREAM_COLS, Spec, TerminalRun};
 use ai6::directorates::section_00::acp::{
     AcpOptions, AcpRun, DEFAULT_MAX_TOOL_KINDS, DEFAULT_TEXT_FLUSH_BYTES, Exchange, GateDecider,
-    TerminalIo, UNBOUNDED_LINE_BYTES, UNBOUNDED_MS,
+    TerminalIo, THEATER_SERVED_ENV, UNBOUNDED_LINE_BYTES, UNBOUNDED_MS,
 };
 use ai6::directorates::section_00::agent::{
     AgentHandler, AgentResume, AgentStart, AssistantMode, clearance_runs_commands,
@@ -98,6 +98,14 @@ pub struct AcpSettings {
     #[schema(section = "agent")]
     #[map(default)]
     pub unconfined_desk: bool,
+    /// Says the agent does its file and shell work through the client's `fs/*` and `terminal/*`
+    /// requests when the client offers them, and never itself. On a remote Theater the Station
+    /// answers those requests from the Theater, so a Run there starts only with this set: AI6 cannot
+    /// tell such an agent from one that works on the Station's own machine, and without this the
+    /// Run is refused. Reported as a weakening.
+    #[schema(section = "agent")]
+    #[map(default)]
+    pub client_tools: bool,
     /// What marks a failed turn as a provider's usage or rate limit, found in its error without
     /// regard to case: such a Run stops as limited rather than failed, so its route or account
     /// is passed over until the limit is likely over.
@@ -189,6 +197,7 @@ impl TryFrom<AcpSettings> for AcpHandler {
                 || !settings.env.is_empty()
                 || !settings.meta.is_empty()
                 || settings.unconfined_desk
+                || settings.client_tools
             {
                 return Err(refuse("acp handler settings: `command` is required"));
             }
@@ -267,7 +276,8 @@ fn mcp_servers(
 ) -> Result<Vec<Value>, ProviderError> {
     if environment.contains_key("AI6_THEATER_MCP_URL") {
         return Err(refuse(
-            "remote-hands mode replaces the agent's own shell and file tools, which an ACP agent cannot be made to do",
+            "a Theater's tools replace the agent's own shell and file tools, which an ACP agent cannot be made to do: \
+             it works there through the client's fs and terminal requests (`client_tools`)",
         ));
     }
     let mut servers = Vec::new();
@@ -323,6 +333,16 @@ impl AcpHandler {
         terminal: Object<dyn AgentTerminal>,
     ) -> Result<Object<dyn AgentSession>, ProviderError> {
         let settings = self.settings()?;
+        if launch.environment.contains_key(THEATER_SERVED_ENV) && !settings.client_tools {
+            return Err(ProviderError::new(
+                Status::GUATIAO_ERR_UNSUPPORTED,
+                "this Run works on a remote Theater, and AI6 cannot tell whether this ACP agent \
+                 does its file and shell work through the client's fs and terminal requests, which \
+                 the Station answers from the Theater, or itself, on the Station's own machine: the \
+                 Run was not started. Set client_tools = true in the Agent's handler_settings when \
+                 the agent uses the client's tools",
+            ));
+        }
         if launch.desk && !settings.unconfined_desk {
             return Err(ProviderError::new(
                 Status::GUATIAO_ERR_UNSUPPORTED,
@@ -553,19 +573,29 @@ impl AgentHandler for AcpHandler {
         )
     }
 
-    /// `unconfined_desk`: a `desk` Run runs with the agent's own tools.
+    /// `unconfined_desk`: a `desk` Run runs with the agent's own tools. `client_tools`: a Run on a
+    /// remote Theater trusts the agent to work only through the client.
     fn weakenings(&self) -> Result<Vec<String>, ProviderError> {
-        Ok(self
-            .settings
-            .as_ref()
-            .filter(|settings| settings.unconfined_desk)
-            .map(|_| {
+        let Some(settings) = &self.settings else {
+            return Ok(Vec::new());
+        };
+        let mut weakenings = Vec::new();
+        if settings.unconfined_desk {
+            weakenings.push(
                 "unconfined_desk starts its desk Runs with whatever tools the ACP agent has, \
                  commands among them"
-                    .to_owned()
-            })
-            .into_iter()
-            .collect())
+                    .to_owned(),
+            );
+        }
+        if settings.client_tools {
+            weakenings.push(
+                "client_tools starts the ACP agent's Runs on a remote Theater on the word that it \
+                 does its file and shell work only through the client's fs and terminal requests; \
+                 one that does its own acts on the Station's machine"
+                    .to_owned(),
+            );
+        }
+        Ok(weakenings)
     }
 
     fn start(

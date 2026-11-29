@@ -60,6 +60,11 @@ pub const UNBOUNDED_MS: u64 = u64::MAX;
 /// would be new behaviour.
 pub const UNBOUNDED_LINE_BYTES: u64 = u64::MAX;
 
+/// The Run's environment variable that says the Station answers the agent's `fs/*` and `terminal/*`
+/// requests from the Run's remote Theater. The `acp` handler starts such a Run only for an Agent
+/// that says it does its file and shell work through them (`client_tools`).
+pub const THEATER_SERVED_ENV: &str = "AI6_THEATER_SERVED";
+
 /// The authentication method a field runner advertises: its bearer token, in
 /// `authenticate._meta.token`.
 pub const RUNNER_TOKEN_METHOD: &str = "ai6-runner-token";

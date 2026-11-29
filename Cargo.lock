@@ -284,6 +284,7 @@ dependencies = [
  "ai6",
  "ai6-terminal-pipe",
  "coqui-acp",
+ "coqui-acp-env",
  "futures",
  "serde",
  "serde_json",
