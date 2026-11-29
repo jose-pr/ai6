@@ -201,7 +201,26 @@ impl OwnWay {
 pub(super) struct Hands {
     tools: Endpoint,
     native: Option<(coqui_acp_codex::environment::ExecServer, String)>,
-    take_over: Option<(coqui_acp_env::intercept::Interception, String)>,
+    take_over: Option<(Arc<TakeOverGate>, String)>,
+}
+
+/// Whether the hook that turns Claude Code's shell tools to the Theater is in force: Claude Code's session reported
+/// that it started with the plugin. A Run's first message waits for it, so no tool runs on the Station first.
+pub(super) struct TakeOverGate {
+    interception: coqui_acp_env::intercept::Interception,
+    /// The name the interception knows the Run's plugin by.
+    session: String,
+    wait: crate::bounds::TimeLimit,
+}
+
+impl crate::directorates::section_00::acp::ToolGate for TakeOverGate {
+    fn in_force(&self) -> bool {
+        self.interception.started(&self.session)
+    }
+
+    fn wait(&self) -> Option<Duration> {
+        self.wait.get()
+    }
 }
 
 impl Hands {
@@ -238,17 +257,22 @@ impl Hands {
                     theater.policy.clone(),
                     &[],
                 )?;
+                let session = Uuid::new_v4().to_string();
                 let meta = interception
-                    .plugin_for(
-                        &Uuid::new_v4().to_string(),
-                        theater.root.as_deref().unwrap_or("/"),
-                    )
+                    .plugin_for(&session, theater.root.as_deref().unwrap_or("/"))
                     .map_err(std::io::Error::other)?;
+                // The Run's own name for the plugin: the start report and the policy's answers are found by it.
+                interception.answered(&session, Some(&session));
                 let folder = meta["claudeCode"]["options"]["plugins"][0]["path"]
                     .as_str()
                     .map(str::to_owned)
                     .ok_or_else(|| std::io::Error::other("the hook's plugin names no folder"))?;
-                Some((interception, folder))
+                let gate = TakeOverGate {
+                    interception,
+                    session,
+                    wait: theater.limits.take_over_wait,
+                };
+                Some((Arc::new(gate), folder))
             }
             _ => None,
         };
@@ -257,6 +281,12 @@ impl Hands {
             native,
             take_over,
         })
+    }
+
+    /// The gate a Run's first message waits at, when its harness's own tools are taken over.
+    pub(super) fn gate(&self) -> Option<Arc<dyn crate::directorates::section_00::acp::ToolGate>> {
+        let (gate, _) = self.take_over.as_ref()?;
+        Some(gate.clone())
     }
 
     /// What the harness needs to reach each way: the tools' endpoint, Codex's exec-server, Claude Code's plugin.
@@ -275,8 +305,15 @@ impl Hands {
             environment.insert("AI6_THEATER_EXEC_ID".to_owned(), registered.id.clone());
             environment.insert("AI6_THEATER_EXEC_CWD".to_owned(), registered.cwd.clone());
         }
-        if let Some((_, folder)) = &self.take_over {
+        if let Some((gate, folder)) = &self.take_over {
             environment.insert("AI6_THEATER_PLUGIN_DIR".to_owned(), folder.clone());
+            // The oldest Claude Code whose hook refuses a call when it fails; the handler refuses an older one.
+            if let Some(version) = gate.interception.min_version() {
+                environment.insert(
+                    "AI6_THEATER_PLUGIN_MIN_VERSION".to_owned(),
+                    version.to_owned(),
+                );
+            }
         }
     }
 }
@@ -550,6 +587,83 @@ mod tests {
         endpoint.add_environment(&mut environment);
         assert_eq!(environment["AI6_THEATER_MCP_TIMEOUT_MS"], "630000");
         assert_eq!(environment["AI6_THEATER_MCP_URL"], endpoint.url);
+    }
+
+    #[tokio::test]
+    async fn a_taken_over_runs_gate_opens_only_when_the_hook_reports_it_started() {
+        let theater = tempfile::tempdir().unwrap();
+        let memory = Arc::new(MemoryEnvironment::new());
+        let (client, capabilities) = client_over(&memory, theater.path());
+        let limits = TheaterToolLimits {
+            take_over_wait: crate::bounds::TimeLimit::secs(7),
+            ..TheaterToolLimits::default()
+        };
+        let hands = Hands::open(
+            (client, capabilities),
+            Some("/work".to_owned()),
+            unchecked(),
+            (limits, 4),
+            None,
+            OwnWay::TakeOver,
+        )
+        .await
+        .unwrap();
+        let gate = hands.gate().expect("a taken-over Run has a gate");
+        assert!(!gate.in_force(), "nothing reported yet");
+        assert_eq!(gate.wait(), Some(Duration::from_secs(7)));
+
+        let mut environment = std::collections::BTreeMap::new();
+        hands.add_environment(&mut environment);
+        assert_eq!(
+            environment["AI6_THEATER_PLUGIN_MIN_VERSION"],
+            coqui_acp_claude::environment::ClaudeHooks::hook()
+                .min_version
+                .unwrap()
+        );
+        let folder = std::path::PathBuf::from(&environment["AI6_THEATER_PLUGIN_DIR"]);
+        let hooks = std::fs::read_to_string(folder.join("hooks/hooks.json")).unwrap();
+        assert!(
+            hooks.contains("SessionStart") && hooks.contains("env-start"),
+            "the plugin reports the start: {hooks}"
+        );
+
+        // What Claude Code's start hook runs: the forwarder, with the session's payload.
+        let channel = folder.join("channel.json");
+        let code = tokio::task::spawn_blocking(move || {
+            coqui_acp_env::intercept::forward(
+                "ai6",
+                coqui_acp_env::intercept::KIND_START,
+                &channel,
+                None,
+                std::io::empty(),
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )
+        })
+        .await
+        .unwrap();
+        assert_eq!(code, 0);
+        assert!(gate.in_force(), "the hook reported");
+    }
+
+    #[tokio::test]
+    async fn only_a_taken_over_run_has_a_gate() {
+        let theater = tempfile::tempdir().unwrap();
+        let memory = Arc::new(MemoryEnvironment::new());
+        for way in [OwnWay::Native, OwnWay::Tools] {
+            let (client, capabilities) = client_over(&memory, theater.path());
+            let hands = Hands::open(
+                (client, capabilities),
+                None,
+                unchecked(),
+                (TheaterToolLimits::default(), 4),
+                None,
+                way,
+            )
+            .await
+            .unwrap();
+            assert!(hands.gate().is_none());
+        }
     }
 
     #[tokio::test]

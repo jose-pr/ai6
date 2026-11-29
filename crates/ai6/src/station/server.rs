@@ -6146,19 +6146,26 @@ async fn start_mission(
                     mission: mission_id.to_string(),
                 },
             );
+            // A harness whose own tools are taken over gets its first message once the hook is in force.
+            #[cfg(feature = "cables-mcp")]
+            let gate = theater_mcp.as_ref().and_then(theater_mcp::Hands::gate);
+            #[cfg(not(feature = "cables-mcp"))]
+            let gate = None;
             tokio::task::spawn_blocking(move || {
                 match launch {
-                    Launch::Start(request) => crate::station::acp::start_deciding(
+                    Launch::Start(request) => crate::station::acp::start_gated(
                         handler,
                         terminal_handle,
                         request,
                         Some(deciding),
+                        gate,
                     ),
-                    Launch::Resume(request) => crate::station::acp::resume_deciding(
+                    Launch::Resume(request) => crate::station::acp::resume_gated(
                         handler,
                         terminal_handle,
                         request,
                         Some(deciding),
+                        gate,
                     ),
                 }
                 .map_err(|error| error.to_string())
@@ -7181,13 +7188,18 @@ async fn resume_mission(
                     mission: mission_id.to_string(),
                 },
             );
+            #[cfg(feature = "cables-mcp")]
+            let gate = theater_mcp.as_ref().and_then(theater_mcp::Hands::gate);
+            #[cfg(not(feature = "cables-mcp"))]
+            let gate = None;
             tokio::task::spawn_blocking(move || {
                 let expected_run_id = resume_request.run_id.clone();
-                let resumed = crate::station::acp::resume_deciding(
+                let resumed = crate::station::acp::resume_gated(
                     handler,
                     terminal_handle,
                     resume_request,
                     Some(deciding),
+                    gate,
                 )
                 .map_err(|error| error.to_string())?;
                 let reported =

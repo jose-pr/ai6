@@ -1440,6 +1440,12 @@ pub struct TheaterToolLimits {
     #[schema(title = "A git command may take")]
     #[map(default = TheaterToolLimits::default().git_timeout)]
     pub git_timeout: Seconds,
+    /// Seconds a Run whose harness's own tools are taken over waits, before its first message, for
+    /// the harness's hook to report that it is in force; past it the Run does not start. None waits
+    /// as long as it takes. A Run never goes on without the take-over.
+    #[schema(title = "A take-over hook may take to start")]
+    #[map(default = TheaterToolLimits::default().take_over_wait)]
+    pub take_over_wait: TimeLimit,
 }
 
 impl Default for TheaterToolLimits {
@@ -1450,6 +1456,7 @@ impl Default for TheaterToolLimits {
             timeout: Seconds::new(120),
             max_timeout: TimeLimit::secs(3_600),
             git_timeout: Seconds::new(30),
+            take_over_wait: TimeLimit::secs(30),
         }
     }
 }

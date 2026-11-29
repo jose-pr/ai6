@@ -35,7 +35,7 @@ pub use coqui_acp::{
     Authenticate, Decider as PermissionDecider, Decision as PermissionDecision, Exchange,
     PermissionOption, PermissionRequest, RefuseAll, RpcFailure,
 };
-pub use facade::{AcpFacade, Credential, FacadeAuth, TerminalFactory};
+pub use facade::{AcpFacade, Credential, FacadeAuth, TerminalFactory, ToolGate};
 #[cfg(feature = "gate")]
 pub use gate_decider::GateDecider;
 pub use lines::TerminalIo;

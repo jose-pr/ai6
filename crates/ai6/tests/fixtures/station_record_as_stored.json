@@ -146,6 +146,7 @@
     "max_timeout": 3600.0,
     "output_bytes": 262144,
     "read_bytes": 262144,
+    "take_over_wait": 30.0,
     "timeout": 120.0
   },
   "theaters": {

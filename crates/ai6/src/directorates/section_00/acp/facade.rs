@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use super::{EVENT_NOTIFICATION, EVENTS_CAPABILITY, LAUNCH_META_KEY, LaunchMeta, ResumeMeta};
 use crate::directorates::q::terminal::AgentTerminal;
@@ -35,6 +36,19 @@ pub struct FacadeAuth {
     pub check: Arc<Credential>,
 }
 
+/// Holds a Run's messages until the harness's own tools act on the Theater.
+///
+/// A harness that does its own shell and file work runs those tools where it runs, on the Station, unless a
+/// hook turns them to the Theater. The façade starts such a Run with no message, waits until the gate says the
+/// hook is in force, and only then sends the first one. A tool the harness calls before that ends the start.
+pub trait ToolGate: Send + Sync {
+    /// Whether the hook is in force: the harness reported that its session started with it.
+    fn in_force(&self) -> bool;
+
+    /// How long a start waits for the hook; `None` waits as long as it takes, and never goes on without it.
+    fn wait(&self) -> Option<Duration>;
+}
+
 struct Operation {
     id: String,
     cwd: String,
@@ -50,6 +64,7 @@ struct Inner {
     handler: Arc<dyn AgentHandler>,
     terminal: TerminalFactory,
     auth: Option<FacadeAuth>,
+    gate: Option<Arc<dyn ToolGate>>,
     operations: Mutex<HashMap<String, Arc<Operation>>>,
 }
 
@@ -68,6 +83,7 @@ impl AcpFacade {
                 handler,
                 terminal,
                 auth: None,
+                gate: None,
                 operations: Mutex::new(HashMap::new()),
             }),
         }
@@ -82,6 +98,23 @@ impl AcpFacade {
                 handler: inner.handler.clone(),
                 terminal: inner.terminal.clone(),
                 auth: Some(auth),
+                gate: inner.gate.clone(),
+                operations: Mutex::new(HashMap::new()),
+            }),
+        }
+    }
+
+    /// Holds each run's messages until `gate` says the harness's own tools are taken over, and ends a run whose
+    /// harness calls a tool before.
+    #[must_use]
+    pub fn with_gate(self, gate: Arc<dyn ToolGate>) -> Self {
+        let inner = &*self.inner;
+        Self {
+            inner: Arc::new(Inner {
+                handler: inner.handler.clone(),
+                terminal: inner.terminal.clone(),
+                auth: inner.auth.clone(),
+                gate: Some(gate),
                 operations: Mutex::new(HashMap::new()),
             }),
         }
@@ -329,13 +362,78 @@ fn send_or_start(
         .take()
         .ok_or_else(|| Error::internal_error().data("the operation is already starting"))?;
     let terminal = (inner.terminal)().map_err(|error| failure(&error))?;
-    let start = launch.into_start(text, operation.cwd.clone());
+    // Under a gate the handler starts with nothing to send: the first message goes once the hook is in force.
+    let first = if inner.gate.is_some() {
+        String::new()
+    } else {
+        text.clone()
+    };
+    let start = launch.into_start(first, operation.cwd.clone());
     let run = inner
         .handler
         .start(start, terminal)
         .map_err(|error| failure(&error))?;
-    attach(inner, operation, run);
+    let run = Arc::new(run);
+    let backlog = hold(inner, &run)?;
+    attach(inner, operation, run.clone(), backlog);
+    if inner.gate.is_some() {
+        run.send_message(AgentMessage { text })
+            .map_err(|error| failure(&error))?;
+    }
     Ok(())
+}
+
+/// How often a held start looks at the harness and at the gate.
+const HOLD_POLL: Duration = Duration::from_millis(50);
+
+/// Under a gate, waits until the harness's tools are taken over, answering the events that arrive meanwhile
+/// (to be told after the start). Ends `run` and fails when the harness calls a tool first, when it fails, or
+/// when the wait ends; no message has reached it.
+fn hold(inner: &Inner, run: &Arc<Object<dyn AgentSession>>) -> Result<Vec<AgentEvent>, Error> {
+    let Some(gate) = &inner.gate else {
+        return Ok(Vec::new());
+    };
+    let deadline = gate
+        .wait()
+        .and_then(|wait| Instant::now().checked_add(wait));
+    let mut backlog = Vec::new();
+    let refused = |why: String| {
+        eprintln!("ai6: {why}");
+        let _ = run.interrupt();
+        let _ = run.close();
+        Error::internal_error().data(why)
+    };
+    while !gate.in_force() {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            return Err(refused(
+                "the hook that turns the harness's tools to the Theater did not report within the \
+                 wait; the Run was not started, and nothing ran on the Station"
+                    .to_owned(),
+            ));
+        }
+        match run.next_event(HOLD_POLL.as_millis() as i64) {
+            Ok(Some(event)) if !event.tools.is_empty() || event.kind == "tool" => {
+                return Err(refused(format!(
+                    "the harness called {} before the take-over of its tools was in force; the \
+                     Run was ended",
+                    if event.tools.is_empty() {
+                        "a tool".to_owned()
+                    } else {
+                        event.tools.join(", ")
+                    }
+                )));
+            }
+            Ok(Some(event)) if matches!(event.kind.as_str(), "failed" | "blown") => {
+                return Err(refused(event.text.unwrap_or_else(|| {
+                    "the harness failed before it was ready".to_owned()
+                })));
+            }
+            Ok(Some(event)) => backlog.push(event),
+            Ok(None) => {}
+            Err(error) => return Err(refused(error.to_string())),
+        }
+    }
+    Ok(backlog)
 }
 
 fn resume(
@@ -364,7 +462,13 @@ fn resume(
                 }
                 return Ok(json!({}));
             }
-            let meta: ResumeMeta = meta_of(&params)?;
+            let mut meta: ResumeMeta = meta_of(&params)?;
+            // Under a gate its message goes once the hook is in force, as the first message of a start does.
+            let held = if inner.gate.is_some() {
+                meta.message.take()
+            } else {
+                None
+            };
             let cwd = params
                 .get("cwd")
                 .and_then(Value::as_str)
@@ -375,6 +479,8 @@ fn resume(
                 .handler
                 .resume(meta.into_resume(cwd.clone()), terminal)
                 .map_err(|error| failure(&error))?;
+            let run = Arc::new(run);
+            let backlog = hold(&inner, &run)?;
             let operation = Arc::new(Operation {
                 id: id.clone(),
                 cwd,
@@ -389,7 +495,11 @@ fn resume(
                 .lock()
                 .map_err(|_| Error::internal_error())?
                 .insert(id, operation.clone());
-            attach(&inner, &operation, run);
+            attach(&inner, &operation, run.clone(), backlog);
+            if let Some(text) = held {
+                run.send_message(AgentMessage { text })
+                    .map_err(|error| failure(&error))?;
+            }
             Ok(json!({}))
         })();
         let _ = match outcome {
@@ -437,8 +547,12 @@ fn answer_all(operation: &Operation, answer: impl Fn(Responder<Value>) -> Result
 }
 
 /// Keeps the started operation and pumps its events to the client until it is closed.
-fn attach(inner: &Arc<Inner>, operation: &Arc<Operation>, run: Object<dyn AgentSession>) {
-    let run = Arc::new(run);
+fn attach(
+    inner: &Arc<Inner>,
+    operation: &Arc<Operation>,
+    run: Arc<Object<dyn AgentSession>>,
+    backlog: Vec<AgentEvent>,
+) {
     if let Ok(mut slot) = operation.run.lock() {
         *slot = Some(run.clone());
     }
@@ -449,8 +563,12 @@ fn attach(inner: &Arc<Inner>, operation: &Arc<Operation>, run: Object<dyn AgentS
     std::thread::Builder::new()
         .name("ai6-acp-pump".to_owned())
         .spawn(move || {
+            let mut backlog = backlog.into_iter();
             while !operation.stop.load(Ordering::SeqCst) {
-                let polled = run.next_event(100);
+                let polled = match backlog.next() {
+                    Some(event) => Ok(Some(event)),
+                    None => run.next_event(100),
+                };
                 // After the read: a harness's first event may be what reports its Run, and
                 // nothing else may follow it for a whole model turn.
                 let provider = run.session_id().ok().flatten();

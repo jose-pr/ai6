@@ -357,6 +357,10 @@ impl AgentHandler for ClaudeHandler {
         request: AgentStart,
         terminal: Object<dyn AgentTerminal>,
     ) -> Result<Object<dyn ai6::AgentSession>, ProviderError> {
+        let minimum_version = request
+            .environment
+            .get(THEATER_PLUGIN_MIN_VERSION_ENV)
+            .cloned();
         let mut argv = Vec::new();
         let private = add_context(
             &mut argv,
@@ -401,8 +405,13 @@ impl AgentHandler for ClaudeHandler {
             expected_run_id: None,
             restricted: restriction(request.answer_only, request.assistant.as_ref()),
             private,
+            minimum_version,
         })?;
-        operation.send(&request.prompt)?;
+        // An empty prompt is the Station holding the first message until the hook that turns this Run's tools to
+        // its Theater is in force; it sends the message itself then.
+        if !request.prompt.is_empty() {
+            operation.send(&request.prompt)?;
+        }
         Ok(operation.into_object())
     }
 
@@ -411,6 +420,10 @@ impl AgentHandler for ClaudeHandler {
         request: AgentResume,
         terminal: Object<dyn AgentTerminal>,
     ) -> Result<Object<dyn ai6::AgentSession>, ProviderError> {
+        let minimum_version = request
+            .environment
+            .get(THEATER_PLUGIN_MIN_VERSION_ENV)
+            .cloned();
         let expected_run_id = request.run_id.clone();
         let mut argv = Vec::new();
         // Claude Code 2.1.310 reuses the system prompt it recorded with the Run
@@ -461,6 +474,7 @@ impl AgentHandler for ClaudeHandler {
             expected_run_id: Some(expected_run_id),
             restricted: restriction(request.answer_only, request.assistant.as_ref()),
             private,
+            minimum_version,
         })?;
         if let Some(message) = request.message
             && let Err(error) = operation.send(&message)
@@ -556,6 +570,10 @@ fn add_launch_options(argv: &mut Vec<String>, model: Option<&str>, effort: Optio
 /// The environment variable that names the plugin whose hook turns Claude Code's shell tools to the Theater: the
 /// take-over. The Station writes the plugin and its hook command; Claude Code only loads it.
 const THEATER_PLUGIN_ENV: &str = "AI6_THEATER_PLUGIN_DIR";
+
+/// The oldest Claude Code whose hook refuses a call when it fails, which the Station names beside the plugin: an
+/// older one lets a call go on when the hook cannot start, so a Run on it is refused.
+const THEATER_PLUGIN_MIN_VERSION_ENV: &str = "AI6_THEATER_PLUGIN_MIN_VERSION";
 
 /// Claude's shell tools: with the take-over they stay on in remote-hands mode, since the plugin's hook runs each
 /// command in the Theater.
@@ -1648,6 +1666,8 @@ struct Opening<'a> {
     expected_run_id: Option<RunId>,
     /// For a restricted (answer-only or assistant) Run, what it may call.
     restricted: Option<Allowed>,
+    /// The oldest Claude Code the Run may use, when its tools are taken over by a hook.
+    minimum_version: Option<String>,
     /// The directory of the context file in `flags`, removed when the Run is dropped.
     private: Option<tempfile::TempDir>,
 }
@@ -1665,6 +1685,7 @@ fn open(opening: Opening<'_>) -> Result<ClaudeRun, ProviderError> {
         expected_run_id,
         restricted,
         private,
+        minimum_version,
     } = opening;
     let mut launch = ClaudeLaunch::new(cwd);
     launch.executable = config.executable.clone().into();
@@ -1715,11 +1736,45 @@ fn open(opening: Opening<'_>) -> Result<ClaudeRun, ProviderError> {
             ));
         }
     };
+    if let (Some(minimum), Some(running)) = (&minimum_version, &session) {
+        let found = running.version();
+        if found
+            .as_deref()
+            .is_none_or(|found| older_than(found, minimum))
+        {
+            running.close();
+            return Err(refuse(
+                Status::GUATIAO_ERR_UNSUPPORTED,
+                format!(
+                    "Claude Code {} cannot take over its tools: its hook must refuse a call when it fails, \n                     which needs {minimum} or later",
+                    found.as_deref().unwrap_or("of an unknown version"),
+                ),
+            ));
+        }
+    }
     Ok(ClaudeRun {
         session,
         shared,
         _private: private,
     })
+}
+
+/// Whether the Claude Code version `found` (`2.1.326`, as it reports itself) is older than `minimum`. A version that
+/// is not dotted numbers counts as older: nothing is known of its hooks.
+fn older_than(found: &str, minimum: &str) -> bool {
+    fn numbers(version: &str) -> Option<Vec<u64>> {
+        let words = version.split_whitespace().next()?;
+        let mut parts = words
+            .split('.')
+            .map(|part| part.parse::<u64>().ok())
+            .collect::<Option<Vec<_>>>()?;
+        parts.resize(parts.len().max(3), 0);
+        Some(parts)
+    }
+    match (numbers(found), numbers(minimum)) {
+        (Some(found), Some(minimum)) => found < minimum,
+        _ => true,
+    }
 }
 
 /// An exit reason in the words of a Run: how the driver words it, with a negative exit code also
@@ -3100,6 +3155,8 @@ mod tests {
         eof: bool,
         /// While set, the stream is not read: only the answers to what was written.
         hold: Arc<AtomicBool>,
+        /// The version Claude Code's answer to `initialize` reports.
+        version: Option<String>,
     }
 
     impl ResumeTerminalRun {
@@ -3115,6 +3172,7 @@ mod tests {
                 writes,
                 eof,
                 hold: Arc::new(AtomicBool::new(false)),
+                version: None,
             }
         }
     }
@@ -3168,7 +3226,8 @@ mod tests {
                 }
                 let mut script = self.script.lock().unwrap();
                 let answer = json!({"type": "control_response", "response": {
-                    "subtype": "success", "request_id": message["request_id"], "response": {}}});
+                    "subtype": "success", "request_id": message["request_id"],
+                    "response": {"claude_code_version": self.version}}});
                 script.answers.extend(format!("{answer}\n").into_bytes());
                 if !script.released {
                     script.released = true;
@@ -3208,6 +3267,7 @@ mod tests {
             expected_run_id: None,
             restricted: allowed,
             private: None,
+            minimum_version: None,
         })
         .unwrap()
     }
@@ -3222,6 +3282,141 @@ mod tests {
             },
             allowed,
         )
+    }
+
+    /// A terminal whose Claude Code reports `version` and writes what it is sent to `writes`.
+    struct VersionedTerminal {
+        version: Option<&'static str>,
+        writes: Arc<Mutex<Vec<u8>>>,
+    }
+
+    impl AgentTerminal for VersionedTerminal {
+        fn spawn_private(
+            &self,
+            value: &ai6::guatiao::Value,
+        ) -> Result<Object<dyn TerminalRun>, ProviderError> {
+            self.spawn(value)
+        }
+
+        fn spawn(
+            &self,
+            _value: &ai6::guatiao::Value,
+        ) -> Result<Object<dyn TerminalRun>, ProviderError> {
+            let mut run = ResumeTerminalRun::new(Vec::new(), self.writes.clone(), false);
+            run.version = self.version.map(str::to_owned);
+            Ok(run.into_object())
+        }
+    }
+
+    fn start_request(prompt: &str, minimum: Option<&str>) -> AgentStart {
+        let mut environment = BTreeMap::new();
+        if let Some(minimum) = minimum {
+            environment.insert(
+                THEATER_PLUGIN_MIN_VERSION_ENV.to_owned(),
+                minimum.to_owned(),
+            );
+        }
+        AgentStart {
+            mission_id: "mission-42".parse().unwrap(),
+            agent_id: "007".to_owned(),
+            prompt: prompt.to_owned(),
+            initial_context: Vec::new(),
+            working_directory: "/work".to_owned(),
+            clearance: "field".to_owned(),
+            environment,
+            model: None,
+            effort: None,
+            max_cost_micro_usd: None,
+            project_settings: false,
+            project_mcp: false,
+            answer_only: false,
+            assistant: None,
+            overlays: Default::default(),
+        }
+    }
+
+    /// A start's outcome and the bytes Claude Code was sent.
+    type Started = (
+        Result<Object<dyn ai6::AgentSession>, ProviderError>,
+        Arc<Mutex<Vec<u8>>>,
+    );
+
+    fn start_on(version: Option<&'static str>, request: AgentStart) -> Started {
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let handler = ClaudeHandler::try_from(ClaudeConfig {
+            executable: "claude-test".to_owned(),
+            ..ClaudeConfig::default()
+        })
+        .unwrap();
+        let started = handler.start(
+            request,
+            VersionedTerminal {
+                version,
+                writes: writes.clone(),
+            }
+            .into_object(),
+        );
+        (started, writes)
+    }
+
+    /// What Claude Code was sent so far, after giving the driver's writer a moment.
+    fn written(writes: &Arc<Mutex<Vec<u8>>>) -> String {
+        std::thread::sleep(Duration::from_millis(300));
+        String::from_utf8_lossy(&writes.lock().unwrap()).into_owned()
+    }
+
+    #[test]
+    fn versions_are_compared_by_their_numbers() {
+        assert!(older_than("2.1.294", "2.1.295"));
+        assert!(older_than("2.0.999", "2.1.295"));
+        assert!(older_than("1.9.9", "2.1.295"));
+        assert!(!older_than("2.1.295", "2.1.295"));
+        assert!(!older_than("2.1.326 (Claude Code)", "2.1.295"));
+        assert!(!older_than("2.10.0", "2.9.9"));
+        assert!(older_than("not a version", "2.1.295"), "unknown is refused");
+    }
+
+    #[test]
+    fn a_taken_over_run_on_a_claude_code_below_the_hooks_minimum_is_refused() {
+        let (started, writes) = start_on(Some("2.1.294"), start_request("go", Some("2.1.295")));
+        let Err(error) = started else {
+            panic!("an old Claude Code is refused");
+        };
+        assert!(error.to_string().contains("2.1.295"), "{error}");
+        let written = written(&writes);
+        assert!(
+            !written.contains("\"type\":\"user\""),
+            "nothing was sent: {written}"
+        );
+        // Its version unknown is as bad: the hook's behaviour on failure is not known.
+        let (started, _) = start_on(None, start_request("go", Some("2.1.295")));
+        assert!(started.is_err());
+        // A new enough one starts, and so does any version when no hook is taking over.
+        assert!(
+            start_on(Some("2.1.295"), start_request("go", Some("2.1.295")))
+                .0
+                .is_ok()
+        );
+        assert!(start_on(Some("1.0.0"), start_request("go", None)).0.is_ok());
+    }
+
+    #[test]
+    fn an_empty_prompt_sends_nothing_and_a_prompt_is_sent() {
+        let (started, writes) = start_on(Some("2.1.326"), start_request("", None));
+        let run = started.unwrap();
+        assert!(!written(&writes).contains("\"type\":\"user\""));
+        run.send_message(AgentMessage {
+            text: "now".to_owned(),
+        })
+        .unwrap();
+        // The positive control: a prompt is seen written, so the silence above means nothing was sent.
+        let (started, writes) = start_on(Some("2.1.326"), start_request("hello", None));
+        started.unwrap();
+        let written = written(&writes);
+        assert!(
+            written.contains("\"type\":\"user\"") && written.contains("hello"),
+            "{written}"
+        );
     }
 
     #[test]

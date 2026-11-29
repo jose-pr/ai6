@@ -10,15 +10,19 @@ use guatiao::library::{Object, ProviderError};
 use crate::directorates::q::terminal::AgentTerminal;
 use crate::directorates::section_00::acp::{
     AcpFacade, AcpOptions, AcpRun, LAUNCH_META_KEY, LaunchMeta, PermissionDecider, ResumeMeta,
-    UNBOUNDED_MS, duplex,
+    ToolGate, UNBOUNDED_MS, duplex,
 };
 use crate::directorates::section_00::agent::{AgentHandler, AgentResume, AgentStart};
 use coqui_acp_provider::AgentSession;
 
-/// A façade over `handler` whose operation spawns through `terminal`, once.
-fn facade(handler: Box<dyn AgentHandler>, terminal: Object<dyn AgentTerminal>) -> AcpFacade {
+/// A façade over `handler` whose operation spawns through `terminal`, once, holding its messages for `gate`.
+fn facade(
+    handler: Box<dyn AgentHandler>,
+    terminal: Object<dyn AgentTerminal>,
+    gate: Option<Arc<dyn ToolGate>>,
+) -> AcpFacade {
     let slot = Mutex::new(Some(terminal));
-    AcpFacade::new(
+    let facade = AcpFacade::new(
         Arc::from(handler),
         Arc::new(move || {
             slot.lock()
@@ -31,7 +35,11 @@ fn facade(handler: Box<dyn AgentHandler>, terminal: Object<dyn AgentTerminal>) -
                     )
                 })
         }),
-    )
+    );
+    match gate {
+        Some(gate) => facade.with_gate(gate),
+        None => facade,
+    }
 }
 
 /// What the Station waits for: a handler's start, resume and close have never had a limit
@@ -63,7 +71,18 @@ pub(crate) fn start_deciding(
     request: AgentStart,
     decider: Option<Arc<dyn PermissionDecider>>,
 ) -> Result<Object<dyn AgentSession>, ProviderError> {
-    let facade = facade(handler, terminal);
+    start_gated(handler, terminal, request, decider, None)
+}
+
+/// [`start_deciding`], holding the first message until `gate` says the harness's own tools are taken over.
+pub(crate) fn start_gated(
+    handler: Box<dyn AgentHandler>,
+    terminal: Object<dyn AgentTerminal>,
+    request: AgentStart,
+    decider: Option<Arc<dyn PermissionDecider>>,
+    gate: Option<Arc<dyn ToolGate>>,
+) -> Result<Object<dyn AgentSession>, ProviderError> {
+    let facade = facade(handler, terminal, gate);
     let (agent_end, client_end) = duplex();
     facade.serve(agent_end);
     let mut options = options(
@@ -97,7 +116,18 @@ pub(crate) fn resume_deciding(
     request: AgentResume,
     decider: Option<Arc<dyn PermissionDecider>>,
 ) -> Result<Object<dyn AgentSession>, ProviderError> {
-    let facade = facade(handler, terminal);
+    resume_gated(handler, terminal, request, decider, None)
+}
+
+/// [`resume_deciding`], holding the resume's message until `gate` says the harness's own tools are taken over.
+pub(crate) fn resume_gated(
+    handler: Box<dyn AgentHandler>,
+    terminal: Object<dyn AgentTerminal>,
+    request: AgentResume,
+    decider: Option<Arc<dyn PermissionDecider>>,
+    gate: Option<Arc<dyn ToolGate>>,
+) -> Result<Object<dyn AgentSession>, ProviderError> {
+    let facade = facade(handler, terminal, gate);
     let (agent_end, client_end) = duplex();
     facade.serve(agent_end);
     let mut options = options(
