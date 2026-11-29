@@ -1389,6 +1389,177 @@ async fn green_ink_is_listed_signed_refused_and_revoked_and_class_authorisations
 }
 
 #[tokio::test]
+async fn green_ink_rework_say_options_and_answer_work_through_ai6ctl() {
+    let (server, shutdown, token, directory) = start_gateway().await;
+    let registry = FileRegistry::open(directory.path());
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+
+    // 1. A request with offered options is talked over, sent back for rework, and one option
+    // is approved.
+    let mut with_options = ai6::ApprovalRequest::try_new(
+        "operation-01",
+        ai6::MissionId::try_new("mission-007").unwrap(),
+        ai6::RunId::try_new("run-opt").unwrap(),
+        "007",
+        ai6::ActionScope::try_new("push", "origin:refs/heads/main").unwrap(),
+        "need to push release branch",
+        "opt-key",
+        &ai6::ApprovalLimits::default(),
+    )
+    .unwrap()
+    .expiring(now, std::time::Duration::from_secs(3600));
+    with_options.options = vec![
+        ai6::ApprovalOption::new(
+            "staging",
+            "Push staging",
+            "Staging release branch",
+            "origin:refs/heads/staging",
+        ),
+        ai6::ApprovalOption::new("main", "Push main", "Main branch", "origin:refs/heads/main"),
+    ];
+    registry.request_approval(&with_options).unwrap();
+
+    let said = lines(
+        &ai6ctl(
+            server.clone(),
+            Some(token.clone()),
+            &[
+                "green-ink",
+                "say",
+                with_options.id.as_str(),
+                "--operation",
+                "operation-01",
+                "why main instead of staging?",
+            ],
+        )
+        .await,
+    );
+    assert!(said[1].contains("[awaiting agent]"), "{said:?}");
+
+    // Agent replies via Registry amendment, bringing it back to `awaiting = person`.
+    registry
+        .amend_approval(
+            "operation-01",
+            &with_options.id,
+            &ai6::Amendment::Reply {
+                by: "007".to_owned(),
+                text: "Staging is enough for tonight.".to_owned(),
+                at: now + 1.0,
+            },
+            now + 1.0,
+        )
+        .unwrap();
+
+    let reworked = lines(
+        &ai6ctl(
+            server.clone(),
+            Some(token.clone()),
+            &[
+                "green-ink",
+                "rework",
+                with_options.id.as_str(),
+                "--operation",
+                "operation-01",
+                "--note",
+                "Drop main from the options.",
+            ],
+        )
+        .await,
+    );
+    assert!(reworked[1].contains("[awaiting agent]"), "{reworked:?}");
+
+    registry
+        .amend_approval(
+            "operation-01",
+            &with_options.id,
+            &ai6::Amendment::Revise(
+                ai6::Revising::new(
+                    ai6::RunId::try_new("run-opt").unwrap(),
+                    "push staging only",
+                    "origin:refs/heads/staging",
+                    Vec::new(),
+                    now + 2.0,
+                    now + 3600.0,
+                )
+                .with_options(with_options.options[..1].to_vec()),
+            ),
+            now + 2.0,
+        )
+        .unwrap();
+
+    let approved = lines(
+        &ai6ctl(
+            server.clone(),
+            Some(token.clone()),
+            &[
+                "green-ink",
+                "approve",
+                with_options.id.as_str(),
+                "--operation",
+                "operation-01",
+                "--option",
+                "staging",
+            ],
+        )
+        .await,
+    );
+    assert!(
+        approved[1].contains("origin:refs/heads/staging\tapproved\tviewer-007"),
+        "{approved:?}"
+    );
+
+    // 2. An `ask_person` question is answered from a TOML file via `green-ink answer -f`.
+    let mut question = ai6::ApprovalRequest::try_new(
+        "operation-01",
+        ai6::MissionId::try_new("mission-007").unwrap(),
+        ai6::RunId::try_new("run-q").unwrap(),
+        "007",
+        ai6::ActionScope::try_new(ai6::QUESTION_KIND, "Deploy target").unwrap(),
+        "Which target should I verify?",
+        "q-key",
+        &ai6::ApprovalLimits::default(),
+    )
+    .unwrap()
+    .expiring(now, std::time::Duration::from_secs(3600));
+    question.question = true;
+    question.title = Some("Deploy target".to_owned());
+    question.form = Some(serde_json::json!({
+        "type": "object",
+        "required": ["env"],
+        "properties": {
+            "env": {"type": "string"},
+            "retries": {"type": "integer"}
+        }
+    }));
+    registry.request_approval(&question).unwrap();
+
+    let answers_dir = tempfile::tempdir().unwrap();
+    let answers_path = answers_dir.path().join("answers.toml");
+    std::fs::write(&answers_path, "env = \"staging\"\nretries = 2\n").unwrap();
+    let answered = lines(
+        &ai6ctl(
+            server,
+            Some(token),
+            &[
+                "green-ink",
+                "answer",
+                question.id.as_str(),
+                "--operation",
+                "operation-01",
+                "-f",
+                answers_path.to_str().unwrap(),
+            ],
+        )
+        .await,
+    );
+    assert!(answered[1].contains("approved\tviewer-007"), "{answered:?}");
+    let _ = shutdown.send(());
+}
+
+#[tokio::test]
 async fn a_class_authorisation_is_granted_from_ai6ctl_signed_and_audited() {
     let (server, shutdown, token, directory) = start_gateway().await;
     let registry = FileRegistry::open(directory.path());

@@ -2407,6 +2407,10 @@ impl Gateway {
                 get(green_ink::sources),
             )
             .route(
+                "/v1/user/operations/{operation_id}/green-ink/questions",
+                get(green_ink::questions),
+            )
+            .route(
                 "/v1/user/operations/{operation_id}/green-ink/{request_id}/rearm",
                 post(green_ink::rearm),
             )
@@ -2415,8 +2419,20 @@ impl Gateway {
                 post(green_ink::approve),
             )
             .route(
+                "/v1/user/operations/{operation_id}/green-ink/{request_id}/answer",
+                post(green_ink::answer),
+            )
+            .route(
                 "/v1/user/operations/{operation_id}/green-ink/{request_id}/reject",
                 post(green_ink::reject),
+            )
+            .route(
+                "/v1/user/operations/{operation_id}/green-ink/{request_id}/rework",
+                post(green_ink::rework),
+            )
+            .route(
+                "/v1/user/operations/{operation_id}/green-ink/{request_id}/say",
+                post(green_ink::say),
             )
             .route(
                 "/v1/user/operations/{operation_id}/green-ink/{request_id}/revoke",

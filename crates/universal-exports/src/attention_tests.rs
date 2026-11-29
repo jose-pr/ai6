@@ -992,3 +992,70 @@ async fn an_acknowledged_failed_turn_is_no_longer_an_item_until_the_next_one_fai
     let summary = fixture.summary(&fixture.served.operator).await;
     assert_eq!(items(&summary, "charge_failed").len(), 1, "{summary}");
 }
+
+#[tokio::test]
+async fn requests_waiting_on_the_agent_are_omitted_and_questions_are_shown_under_mission_read() {
+    let fixture = fixture().await;
+    fixture.report(json!({"revision": "79"}));
+
+    let mut waiting_on_agent = ApprovalRequest::try_new(
+        "G",
+        ai6::MissionId::try_new("mission-rework").unwrap(),
+        ai6::RunId::try_new("run-rework").unwrap(),
+        "007",
+        ActionScope::try_new("push", "origin main").unwrap(),
+        "release",
+        "rework-1",
+        &ApprovalLimits::default(),
+    )
+    .unwrap()
+    .expiring(now(), Duration::from_secs(3600));
+    waiting_on_agent.awaiting = ai6::Awaiting::Agent;
+    fixture
+        .served
+        .registry
+        .request_approval(&waiting_on_agent)
+        .unwrap();
+
+    let mut question = ApprovalRequest::try_new(
+        "G",
+        ai6::MissionId::try_new("mission-q").unwrap(),
+        ai6::RunId::try_new("run-q").unwrap(),
+        "007",
+        ActionScope::try_new(ai6::QUESTION_KIND, "Pick environment").unwrap(),
+        "Which environment should be verified?",
+        "q-1",
+        &ApprovalLimits::default(),
+    )
+    .unwrap()
+    .expiring(now(), Duration::from_secs(3600));
+    question.question = true;
+    question.title = Some("Pick environment".to_owned());
+    question.form = Some(json!({
+        "type": "object",
+        "required": ["env"],
+        "properties": {
+            "env": {"type": "string"}
+        }
+    }));
+    fixture.served.registry.request_approval(&question).unwrap();
+
+    // Operator sees only the question waiting on a person, not the request awaiting the Agent.
+    let summary = fixture.summary(&fixture.served.operator).await;
+    let asked = items(&summary, "green_ink");
+    assert_eq!(asked.len(), 1, "{summary}");
+    assert_eq!(asked[0]["entity"]["id"], question.id);
+    assert!(
+        asked[0]["title"]
+            .as_str()
+            .unwrap()
+            .contains("Pick environment"),
+        "{summary}"
+    );
+
+    // Viewer lacks `approval.decide`, holds `mission.read`: sees the `ask_person` question.
+    let viewer_summary = fixture.summary(&fixture.served.viewer).await;
+    let viewer_asked = items(&viewer_summary, "green_ink");
+    assert_eq!(viewer_asked.len(), 1, "{viewer_summary}");
+    assert_eq!(viewer_asked[0]["entity"]["id"], question.id);
+}

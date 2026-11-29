@@ -13,8 +13,9 @@ use std::time::Duration;
 
 use ai6::directorates::registry::backend::*;
 use ai6::{
-    Approval, ApprovalRequest, ApprovalStatus, AuditRecord, CLEARANCE_KIND, ClassAuthorization,
-    DEFAULT_APPROVAL_TTL, Decision, Rearming, Revocation, Ruling, TimelineEvent,
+    Amendment, Approval, ApprovalRequest, ApprovalStatus, AuditRecord, CLEARANCE_KIND,
+    ClassAuthorization, DEFAULT_APPROVAL_TTL, Decision, Rearming, Revocation, Ruling, ThreadKind,
+    TimelineEvent,
 };
 use ai6_diptel::OperationId;
 use axum::Json;
@@ -35,6 +36,23 @@ pub(crate) struct ApproveRequest {
     expires_in_secs: Option<u64>,
     /// What to tell the Agent.
     note: Option<String>,
+    /// Which offered option to approve, when the request offers options.
+    option: Option<String>,
+    /// Typed answers for the request's form, if any.
+    answers: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AnswerRequest {
+    /// Typed answers matching the request's form schema.
+    answers: serde_json::Map<String, serde_json::Value>,
+    /// Seconds an approved step lasts when answering a green ink request with a form.
+    expires_in_secs: Option<u64>,
+    /// What to tell the Agent, when deciding a green ink request.
+    note: Option<String>,
+    /// Which offered option to approve, when the request also offers options.
+    option: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -49,6 +67,20 @@ pub(crate) struct RejectRequest {
 pub(crate) struct RevokeRequest {
     /// Why, for the record.
     reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReworkRequest {
+    /// What the Agent is to change before it asks again.
+    note: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SayRequest {
+    /// What to say to the Agent about the request.
+    text: String,
 }
 
 #[derive(Deserialize)]
@@ -202,6 +234,27 @@ pub(crate) async fn pending(
         .await
         .map_err(|_| ApiError::internal())?
         .map_err(registry_error)?;
+    Ok(Json(requests))
+}
+
+/// `GET /v1/user/operations/{operation_id}/green-ink/questions`: pending `ask_person` questions,
+/// oldest first, readable by anyone with `mission.read` on the Operation.
+pub(crate) async fn questions(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path(operation_id): Path<String>,
+) -> Result<Json<Vec<ApprovalRequest>>, ApiError> {
+    let (_, operation, registry) =
+        authorized(&gateway, &headers, operation_id, "mission.read").await?;
+    let now = unix_timestamp()?;
+    let operation = operation.to_string();
+    let requests = tokio::task::spawn_blocking(move || registry.pending_approvals(&operation, now))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(registry_error)?
+        .into_iter()
+        .filter(|request| request.question)
+        .collect();
     Ok(Json(requests))
 }
 
@@ -470,17 +523,35 @@ pub(crate) async fn approve(
         .await
         .map_err(|_| ApiError::internal())?
         .map_err(registry_error)?;
-    if status.is_some_and(|status| {
-        matches!(
-            status.request().scope.kind.as_str(),
-            CLEARANCE_KIND | ai6::HOLD_KIND
-        )
-    }) {
-        authorize_operation_action(&gateway, person.clone(), &operation, "agent.configure").await?;
+    if let Some(ref status) = status {
+        let req = status.request();
+        if req.question {
+            return Err(ApiError::bad_request_message(
+                "use /answer to answer a question",
+            ));
+        }
+        if matches!(req.scope.kind.as_str(), CLEARANCE_KIND | ai6::HOLD_KIND) {
+            authorize_operation_action(&gateway, person.clone(), &operation, "agent.configure")
+                .await?;
+        }
+        if let Some(answers) = &request.answers {
+            let schema = req.form.as_ref().ok_or_else(|| {
+                ApiError::bad_request_message("this request has no form to answer")
+            })?;
+            ai6::validate_form_answers(schema, answers)
+                .map_err(|error| ApiError::bad_request_message(error.to_string()))?;
+        }
     }
     let mut ruling = Ruling::approve(person.id.clone(), now, now + lasts);
     if let Some(note) = note {
         ruling = ruling.with_note(note);
+    }
+    if let Some(option) = request.option {
+        valid_id(&option)?;
+        ruling = ruling.with_option(option);
+    }
+    if let Some(answers) = request.answers {
+        ruling = ruling.with_answers(answers);
     }
     decide(
         registry,
@@ -491,6 +562,106 @@ pub(crate) async fn approve(
         "green_ink.approved",
     )
     .await
+}
+
+/// `POST /v1/user/operations/{operation_id}/green-ink/{request_id}/answer`: validates `answers`
+/// against the request's form schema before recording the answer. `ask_person` questions require
+/// `mission.read`; green ink requests with a form also require `approval.decide`.
+pub(crate) async fn answer(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path((operation_id, request_id)): Path<(String, String)>,
+    Json(request): Json<AnswerRequest>,
+) -> Result<Json<Approval>, ApiError> {
+    valid_id(&request_id)?;
+    let given = request
+        .expires_in_secs
+        .map(|seconds| grant(seconds, gateway.config.unex().text.green_ink_max_grant))
+        .transpose()?;
+    let note = note(
+        request.note,
+        gateway.config.unex().text.green_ink_note_chars,
+    )?;
+    let (person, operation, registry) =
+        authorized(&gateway, &headers, operation_id, "mission.read").await?;
+    let now = unix_timestamp()?;
+    let lasts = match given {
+        Some(lasts) => lasts,
+        None => default_lifetime(&gateway, operation.as_str()).await,
+    };
+    let (store, key, id) = (registry.clone(), operation.to_string(), request_id.clone());
+    let status = tokio::task::spawn_blocking(move || store.approval(&key, &id, now))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(registry_error)?;
+    let current = match status {
+        Some(ApprovalStatus::Pending(req)) => req,
+        Some(_) => return Err(ApiError::from(GatewayError::Conflict)),
+        None => return Err(ApiError::not_found()),
+    };
+    if !current.question {
+        authorize_operation_action(&gateway, person.clone(), &operation, "approval.decide").await?;
+        if matches!(current.scope.kind.as_str(), CLEARANCE_KIND | ai6::HOLD_KIND) {
+            authorize_operation_action(&gateway, person.clone(), &operation, "agent.configure")
+                .await?;
+        }
+    }
+    let schema = current
+        .form
+        .as_ref()
+        .ok_or_else(|| ApiError::bad_request_message("this request has no form to answer"))?;
+    ai6::validate_form_answers(schema, &request.answers)
+        .map_err(|error| ApiError::bad_request_message(error.to_string()))?;
+
+    let mut ruling =
+        Ruling::approve(person.id.clone(), now, now + lasts).with_answers(request.answers);
+    if !current.question {
+        if let Some(note) = note {
+            ruling = ruling.with_note(note);
+        }
+        if let Some(option) = request.option {
+            valid_id(&option)?;
+            ruling = ruling.with_option(option);
+        }
+    } else if note.is_some() || request.option.is_some() {
+        return Err(ApiError::bad_request_message(
+            "a question takes only answers",
+        ));
+    }
+    let action = if current.question {
+        "green_ink.answered"
+    } else {
+        "green_ink.approved"
+    };
+    // Audited first with the request's step target only, never the form answers.
+    audit(
+        registry.clone(),
+        person.id.clone(),
+        action,
+        &operation,
+        step_target(&current),
+        now,
+    )
+    .await?;
+    let (store, key, id) = (registry.clone(), operation.to_string(), request_id.clone());
+    let approval = tokio::task::spawn_blocking(move || store.decide_approval(&key, &id, &ruling))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(registry_error)?;
+    let event = if current.question {
+        "answered"
+    } else {
+        "approved"
+    };
+    let timeline = TimelineEvent::new("green_ink", event, operation.to_string(), now)
+        .mission(approval.request.mission.to_string())
+        .run(approval.request.run.to_string())
+        .actor(person.id)
+        .detail("request", approval.request.id.clone())
+        .detail("step", approval.request.scope.kind.clone())
+        .detail("target", approval.request.scope.target.clone());
+    let _ = tokio::task::spawn_blocking(move || registry.record_event(&timeline)).await;
+    Ok(Json(approval))
 }
 
 /// `POST /v1/user/operations/{operation_id}/green-ink/{request_id}/reject`.
@@ -518,6 +689,115 @@ pub(crate) async fn reject(
         "green_ink.rejected",
     )
     .await
+}
+
+/// `POST /v1/user/operations/{operation_id}/green-ink/{request_id}/rework`: sends a pending
+/// request back to its Agent with notes, under `approval.decide`. The step is not approved; the
+/// Agent may ask again as the next revision. Audited as `green_ink.reworked`.
+pub(crate) async fn rework(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path((operation_id, request_id)): Path<(String, String)>,
+    Json(request): Json<ReworkRequest>,
+) -> Result<Json<ApprovalRequest>, ApiError> {
+    speak(
+        gateway,
+        headers,
+        operation_id,
+        request_id,
+        request.note,
+        ThreadKind::Rework,
+    )
+    .await
+}
+
+/// `POST /v1/user/operations/{operation_id}/green-ink/{request_id}/say`: a message to the
+/// Agent about a pending request, which answers on the request. The request stays pending.
+/// Under `approval.decide`; audited as `green_ink.said`.
+pub(crate) async fn say(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path((operation_id, request_id)): Path<(String, String)>,
+    Json(request): Json<SayRequest>,
+) -> Result<Json<ApprovalRequest>, ApiError> {
+    speak(
+        gateway,
+        headers,
+        operation_id,
+        request_id,
+        request.text,
+        ThreadKind::Say,
+    )
+    .await
+}
+
+async fn speak(
+    gateway: Gateway,
+    headers: HeaderMap,
+    operation_id: String,
+    request_id: String,
+    text: String,
+    kind: ThreadKind,
+) -> Result<Json<ApprovalRequest>, ApiError> {
+    valid_id(&request_id)?;
+    let text = note(Some(text), gateway.config.unex().text.green_ink_note_chars)?
+        .ok_or_else(ApiError::bad_request)?;
+    let (person, operation, registry) =
+        authorized(&gateway, &headers, operation_id, "approval.decide").await?;
+    let now = unix_timestamp()?;
+    let (store, key, id) = (registry.clone(), operation.to_string(), request_id.clone());
+    let status = tokio::task::spawn_blocking(move || store.approval(&key, &id, now))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(registry_error)?;
+    let current = match status {
+        Some(ApprovalStatus::Pending(request)) => request,
+        Some(_) => return Err(ApiError::from(GatewayError::Conflict)),
+        None => return Err(ApiError::not_found()),
+    };
+    let (action, event) = match kind {
+        ThreadKind::Rework => ("green_ink.reworked", "reworked"),
+        _ => ("green_ink.said", "said"),
+    };
+    // Audited first: what cannot be recorded is not done.
+    audit(
+        registry.clone(),
+        person.id.clone(),
+        action,
+        &operation,
+        step_target(&current),
+        now,
+    )
+    .await?;
+    let amendment = match kind {
+        ThreadKind::Rework => Amendment::Rework {
+            by: person.id.clone(),
+            note: text,
+            at: now,
+        },
+        _ => Amendment::Say {
+            by: person.id.clone(),
+            text,
+            at: now,
+        },
+    };
+    let (store, key) = (registry.clone(), operation.to_string());
+    let amended = tokio::task::spawn_blocking(move || {
+        store.amend_approval(&key, &request_id, &amendment, now)
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(registry_error)?;
+    let timeline = TimelineEvent::new("green_ink", event, operation.to_string(), now)
+        .mission(amended.mission.to_string())
+        .run(amended.run.to_string())
+        .actor(person.id)
+        .detail("request", amended.id.clone())
+        .detail("step", amended.scope.kind.clone())
+        .detail("target", amended.scope.target.clone());
+    // A timeline entry that fails is left out; the audit record and the request stand.
+    let _ = tokio::task::spawn_blocking(move || registry.record_event(&timeline)).await;
+    Ok(Json(amended))
 }
 
 async fn decide(
@@ -1315,6 +1595,282 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_operator_sends_a_request_back_and_talks_it_over() {
+        let served = served_with(ROLES).await;
+        let request = asked(&served, "push-rework", 3600);
+        let reworked = call(
+            &served,
+            &served.operator,
+            reqwest::Method::POST,
+            &format!("G/green-ink/{}/rework", request.id),
+            Some(serde_json::json!({ "note": "split the release in two" })),
+        )
+        .await;
+        assert_eq!(reworked.status(), 200);
+        let reworked: serde_json::Value = reworked.json().await.unwrap();
+        assert_eq!(reworked["awaiting"], "agent");
+        assert_eq!(reworked["thread"][0]["kind"], "rework");
+        assert_eq!(reworked["thread"][0]["by"], "operator-007");
+        assert_eq!(reworked["thread"][0]["text"], "split the release in two");
+        let said = call(
+            &served,
+            &served.operator,
+            reqwest::Method::POST,
+            &format!("G/green-ink/{}/say", request.id),
+            Some(serde_json::json!({ "text": "start with the docs" })),
+        )
+        .await;
+        assert_eq!(said.status(), 200);
+        let said: serde_json::Value = said.json().await.unwrap();
+        assert_eq!(said["thread"][1]["kind"], "say");
+        let inbox: serde_json::Value = call(
+            &served,
+            &served.operator,
+            reqwest::Method::GET,
+            "G/green-ink",
+            None,
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(inbox[0]["id"], request.id.as_str(), "it stays pending");
+        assert_eq!(inbox[0]["thread"].as_array().unwrap().len(), 2);
+        for body in [
+            serde_json::json!({ "note": "  " }),
+            serde_json::json!({ "note": "a", "extra": 1 }),
+        ] {
+            let refused = call(
+                &served,
+                &served.operator,
+                reqwest::Method::POST,
+                &format!("G/green-ink/{}/rework", request.id),
+                Some(body),
+            )
+            .await;
+            assert_eq!(refused.status(), 400);
+        }
+        let unknown = call(
+            &served,
+            &served.operator,
+            reqwest::Method::POST,
+            "G/green-ink/green-ink-none/say",
+            Some(serde_json::json!({ "text": "hello" })),
+        )
+        .await;
+        assert_eq!(unknown.status(), 404);
+        // Each change is audited with the step, never the words.
+        let audit = served.registry.audit_records().unwrap();
+        for action in ["green_ink.reworked", "green_ink.said"] {
+            let record = audit.iter().find(|record| record.action == action).unwrap();
+            assert_eq!(record.actor, "operator-007");
+            assert!(record.target.starts_with(&request.id), "{}", record.target);
+            assert!(!record.target.contains("docs") && !record.target.contains("split"));
+        }
+        // Approving after the talk signs the request as it stands; a decided request is closed to both.
+        let approved = call(
+            &served,
+            &served.operator,
+            reqwest::Method::POST,
+            &format!("G/green-ink/{}/approve", request.id),
+            Some(serde_json::json!({})),
+        )
+        .await;
+        assert_eq!(approved.status(), 200);
+        for (verb, body) in [
+            ("rework", serde_json::json!({ "note": "late" })),
+            ("say", serde_json::json!({ "text": "late" })),
+        ] {
+            let late = call(
+                &served,
+                &served.operator,
+                reqwest::Method::POST,
+                &format!("G/green-ink/{}/{verb}", request.id),
+                Some(body),
+            )
+            .await;
+            assert_eq!(late.status(), 409, "{verb}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_operator_approves_one_offered_option() {
+        let served = served_with(ROLES).await;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64();
+        let request = ai6::ApprovalRequest::try_new(
+            "G",
+            MissionId::try_new("mission-g").unwrap(),
+            RunId::try_new("run-g").unwrap(),
+            "007",
+            ActionScope::try_new("push", "origin:refs/heads/main").unwrap(),
+            "pick one branch",
+            "opts-gw",
+            &Default::default(),
+        )
+        .unwrap()
+        .with_options(vec![
+            ai6::ApprovalOption::new("a", "Main", "Direct push", "origin:refs/heads/main"),
+            ai6::ApprovalOption::new(
+                "b",
+                "Release",
+                "Release branch",
+                "origin:refs/heads/release",
+            ),
+        ])
+        .expiring(now, std::time::Duration::from_secs(3600));
+        served.registry.request_approval(&request).unwrap();
+
+        let missing = call(
+            &served,
+            &served.operator,
+            reqwest::Method::POST,
+            &format!("G/green-ink/{}/approve", request.id),
+            Some(serde_json::json!({})),
+        )
+        .await;
+        assert_eq!(missing.status(), 400);
+
+        let approved = call(
+            &served,
+            &served.operator,
+            reqwest::Method::POST,
+            &format!("G/green-ink/{}/approve", request.id),
+            Some(serde_json::json!({ "option": "b" })),
+        )
+        .await;
+        assert_eq!(approved.status(), 200);
+        let approved: serde_json::Value = approved.json().await.unwrap();
+        assert_eq!(approved["option"], "b");
+        assert_eq!(
+            approved["request"]["scope"]["target"],
+            "origin:refs/heads/release"
+        );
+    }
+
+    #[tokio::test]
+    async fn answering_a_form_validates_schema_and_authorizes_questions_with_mission_read() {
+        let served = served_with(ROLES).await;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64();
+        let form = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "channel": {
+                    "type": "string",
+                    "oneOf": [
+                        { "const": "beta", "title": "Beta" },
+                        { "const": "stable", "title": "Stable" }
+                    ]
+                },
+                "rollout_percent": {
+                    "type": "number",
+                    "minimum": 1,
+                    "maximum": 100
+                }
+            },
+            "required": ["channel", "rollout_percent"]
+        });
+        let question = ai6::ApprovalRequest::try_new(
+            "G",
+            MissionId::try_new("mission-g").unwrap(),
+            RunId::try_new("run-g").unwrap(),
+            "007",
+            ActionScope::try_new(ai6::QUESTION_KIND, "Rollout settings").unwrap(),
+            "Choose channel and rollout percentage",
+            "q-form-1",
+            &Default::default(),
+        )
+        .unwrap()
+        .asking_question("Rollout settings")
+        .with_form(form.clone())
+        .expiring(now, std::time::Duration::from_secs(3600));
+        served.registry.request_approval(&question).unwrap();
+
+        // A viewer with `mission.read` sees questions on `/green-ink/questions`.
+        let list: serde_json::Value = call(
+            &served,
+            &served.viewer,
+            reqwest::Method::GET,
+            "G/green-ink/questions",
+            None,
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(list.as_array().unwrap().len(), 1);
+        assert_eq!(list[0]["id"], question.id.as_str());
+
+        // Answers failing the schema are refused (400) before auditing or deciding.
+        let bad = call(
+            &served,
+            &served.viewer,
+            reqwest::Method::POST,
+            &format!("G/green-ink/{}/answer", question.id),
+            Some(serde_json::json!({
+                "answers": { "channel": "alpha", "rollout_percent": 50 }
+            })),
+        )
+        .await;
+        assert_eq!(bad.status(), 400);
+        assert!(
+            served.registry.audit_records().unwrap().is_empty(),
+            "invalid answers are refused before audit or decision"
+        );
+
+        // Answering with valid typed values succeeds with `mission.read` and audits without values.
+        let ok = call(
+            &served,
+            &served.viewer,
+            reqwest::Method::POST,
+            &format!("G/green-ink/{}/answer", question.id),
+            Some(serde_json::json!({
+                "answers": { "channel": "beta", "rollout_percent": 25.5 }
+            })),
+        )
+        .await;
+        assert_eq!(ok.status(), 200);
+        let ok: serde_json::Value = ok.json().await.unwrap();
+        assert_eq!(ok["answers"]["channel"], "beta");
+        assert_eq!(ok["answers"]["rollout_percent"], 25.5);
+        let audit = served.registry.audit_records().unwrap();
+        assert_eq!(audit[0].action, "green_ink.answered");
+        assert!(!audit[0].target.contains("beta"));
+
+        // Answering a green ink step with a form still requires `approval.decide`.
+        let step_form = ai6::ApprovalRequest::try_new(
+            "G",
+            MissionId::try_new("mission-g").unwrap(),
+            RunId::try_new("run-g").unwrap(),
+            "007",
+            ActionScope::try_new("push", "origin:refs/heads/main").unwrap(),
+            "confirm push tag",
+            "step-form-1",
+            &Default::default(),
+        )
+        .unwrap()
+        .with_form(form)
+        .expiring(now, std::time::Duration::from_secs(3600));
+        served.registry.request_approval(&step_form).unwrap();
+        let forbidden = call(
+            &served,
+            &served.viewer,
+            reqwest::Method::POST,
+            &format!("G/green-ink/{}/answer", step_form.id),
+            Some(serde_json::json!({
+                "answers": { "channel": "stable", "rollout_percent": 100 }
+            })),
+        )
+        .await;
+        assert_eq!(forbidden.status(), 403);
+    }
+
+    #[tokio::test]
     async fn deciding_needs_approval_decide_and_stays_in_its_operation() {
         let served = served_with(ROLES).await;
         let request = asked(&served, "push-2", 3600);
@@ -1334,6 +1890,16 @@ mod tests {
                 reqwest::Method::POST,
                 format!("G/green-ink/{}/revoke", request.id),
                 None,
+            ),
+            (
+                reqwest::Method::POST,
+                format!("G/green-ink/{}/rework", request.id),
+                Some(serde_json::json!({ "note": "split it" })),
+            ),
+            (
+                reqwest::Method::POST,
+                format!("G/green-ink/{}/say", request.id),
+                Some(serde_json::json!({ "text": "why now?" })),
             ),
             (
                 reqwest::Method::GET,

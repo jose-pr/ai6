@@ -542,6 +542,9 @@ enum GreenInkCommand {
         /// What to tell the Agent; up to the Operation's note limit (1,024 characters by default).
         #[arg(long)]
         note: Option<String>,
+        /// Which offered option to approve, when the request offers choices.
+        #[arg(long)]
+        option: Option<String>,
     },
     /// Refuse a waiting step.
     Reject {
@@ -553,6 +556,41 @@ enum GreenInkCommand {
         /// Why, for the Agent.
         #[arg(long)]
         reason: Option<String>,
+    },
+    /// Send a waiting request back to the Agent to revise and ask again.
+    Rework {
+        /// Green ink request ID.
+        request_id: String,
+        /// AI6 Operation ID.
+        #[arg(long)]
+        operation: String,
+        /// What the Agent is to change before asking again.
+        #[arg(long)]
+        note: String,
+    },
+    /// Talk over a waiting request with the Agent without deciding it.
+    Say {
+        /// Green ink request ID.
+        request_id: String,
+        /// AI6 Operation ID.
+        #[arg(long)]
+        operation: String,
+        /// What to say to the Agent about the request.
+        text: String,
+    },
+    /// Answer an ask_person question or fill a waiting request's form from a file or stdin.
+    Answer {
+        /// Green ink request ID.
+        request_id: String,
+        /// AI6 Operation ID.
+        #[arg(long)]
+        operation: String,
+        /// Answers file (TOML, JSON, YAML, or `.cfg`), or `-` for stdin.
+        #[arg(short = 'f', long = "filename")]
+        filename: std::path::PathBuf,
+        /// Input format when `-` is used or to override the file extension.
+        #[arg(long, value_enum)]
+        format: Option<AnswerFormat>,
     },
     /// Withdraw an approval before it expires.
     Revoke {
@@ -580,6 +618,23 @@ enum GreenInkCommand {
         #[arg(long)]
         note: Option<String>,
     },
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum AnswerFormat {
+    Toml,
+    Json,
+    Yaml,
+}
+
+impl From<AnswerFormat> for ai6::bootstrap::format::Format {
+    fn from(value: AnswerFormat) -> Self {
+        match value {
+            AnswerFormat::Toml => Self::Toml,
+            AnswerFormat::Json => Self::Json,
+            AnswerFormat::Yaml => Self::Yaml,
+        }
+    }
 }
 
 /// Class authorisations of one Operation.
@@ -1588,6 +1643,14 @@ struct WaitingStep {
     scope: Scope,
     reason: String,
     expires_at: f64,
+    #[serde(default)]
+    revision: u32,
+    #[serde(default)]
+    awaiting: String,
+    #[serde(default)]
+    question: bool,
+    #[serde(default)]
+    title: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3321,7 +3384,22 @@ async fn green_ink(
                 Method::GET,
                 &[&operation, "green-ink"],
             )?;
-            let steps: Vec<WaitingStep> = send(request, PERMISSION, "green ink list").await?;
+            let response = request
+                .send()
+                .await
+                .map_err(|error| crate::contact_failure(&error))?;
+            let steps: Vec<WaitingStep> = if response.status() == StatusCode::FORBIDDEN {
+                let fallback = operation_request(
+                    client,
+                    server,
+                    token,
+                    Method::GET,
+                    &[&operation, "green-ink", "questions"],
+                )?;
+                send(fallback, "mission.read", "green ink questions").await?
+            } else {
+                finish_response(response, PERMISSION, "green ink list").await?
+            };
             print_waiting(&steps);
             return Ok(());
         }
@@ -3355,6 +3433,7 @@ async fn green_ink(
             operation,
             expires_in,
             note,
+            option,
         } => {
             let mut body = serde_json::json!({});
             if let Some(seconds) = expires_in {
@@ -3362,6 +3441,9 @@ async fn green_ink(
             }
             if let Some(note) = note {
                 body["note"] = note.into();
+            }
+            if let Some(option) = option {
+                body["option"] = option.into();
             }
             (operation, request_id, "approve", body)
         }
@@ -3375,6 +3457,64 @@ async fn green_ink(
                 body["reason"] = reason.into();
             }
             (operation, request_id, "reject", body)
+        }
+        GreenInkCommand::Rework {
+            request_id,
+            operation,
+            note,
+        } => {
+            let request = operation_request(
+                client,
+                server,
+                token,
+                Method::POST,
+                &[&operation, "green-ink", &request_id, "rework"],
+            )?
+            .json(&serde_json::json!({ "note": note }));
+            let step: WaitingStep = send(request, PERMISSION, "green ink rework").await?;
+            print_waiting(std::slice::from_ref(&step));
+            return Ok(());
+        }
+        GreenInkCommand::Say {
+            request_id,
+            operation,
+            text,
+        } => {
+            let request = operation_request(
+                client,
+                server,
+                token,
+                Method::POST,
+                &[&operation, "green-ink", &request_id, "say"],
+            )?
+            .json(&serde_json::json!({ "text": text }));
+            let step: WaitingStep = send(request, PERMISSION, "green ink message").await?;
+            print_waiting(std::slice::from_ref(&step));
+            return Ok(());
+        }
+        GreenInkCommand::Answer {
+            request_id,
+            operation,
+            filename,
+            format,
+        } => {
+            let answers = read_answers(&filename, format.map(Into::into))?;
+            let request = operation_request(
+                client,
+                server,
+                token,
+                Method::POST,
+                &[&operation, "green-ink", &request_id, "answer"],
+            )?
+            .json(&serde_json::json!({ "answers": answers }));
+            let decided: Decided = send(
+                request,
+                "mission.read (or approval.decide for a step form)",
+                "green ink answer",
+            )
+            .await?;
+            print_decided(&decided);
+            return Ok(());
         }
         GreenInkCommand::Revoke {
             request_id,
@@ -3959,6 +4099,60 @@ fn operation_request(
     Ok(client.request(method, url).bearer_auth(access_token))
 }
 
+fn read_answers(
+    path: &std::path::Path,
+    explicit: Option<ai6::bootstrap::format::Format>,
+) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    use ai6::bootstrap::format::{Format, from_str};
+
+    let raw = if path == std::path::Path::new("-") {
+        std::io::read_to_string(std::io::stdin()).map_err(|error| format!("stdin: {error}"))?
+    } else {
+        std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?
+    };
+    let text = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+    let (format, body) = match explicit {
+        Some(format) => (format, text),
+        None => {
+            let is_cfg = path == std::path::Path::new("-")
+                || path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("cfg"));
+            if is_cfg {
+                let first_line = text.lines().next().unwrap_or("").trim();
+                if let Some(directive) = first_line.strip_prefix("#!") {
+                    let rest = text.split_once('\n').map_or("", |(_, tail)| tail);
+                    match directive.trim().to_ascii_lowercase().as_str() {
+                        "json" => (Format::Json, rest),
+                        "yaml" | "yml" => (Format::Yaml, rest),
+                        "toml" => (Format::Toml, rest),
+                        other => {
+                            return Err(format!(
+                                "{}: unknown `#!{other}` directive (expected json, toml, or yaml)",
+                                path.display()
+                            ));
+                        }
+                    }
+                } else if first_line.starts_with("%YAML") {
+                    (Format::Yaml, text)
+                } else {
+                    (Format::Toml, text)
+                }
+            } else {
+                (
+                    Format::for_path(path).map_err(|error| error.to_string())?,
+                    text,
+                )
+            }
+        }
+    };
+    if body.trim().is_empty() {
+        return Ok(serde_json::Map::new());
+    }
+    from_str(format, body).map_err(|error| format!("{}: {error}", path.display()))
+}
+
 /// Sends `request` and reads its JSON answer, naming what the refusals usually mean.
 async fn send<T: DeserializeOwned>(
     request: reqwest::RequestBuilder,
@@ -3969,6 +4163,14 @@ async fn send<T: DeserializeOwned>(
         .send()
         .await
         .map_err(|error| crate::contact_failure(&error))?;
+    finish_response(response, permission, what).await
+}
+
+async fn finish_response<T: DeserializeOwned>(
+    response: reqwest::Response,
+    permission: &str,
+    what: &str,
+) -> Result<T, String> {
     let status = response.status();
     if !status.is_success() {
         // A 400 carries the gateway's own reason (a bound it names); an empty body keeps the
@@ -4686,15 +4888,27 @@ fn unix_now() -> f64 {
 fn print_waiting(steps: &[WaitingStep]) {
     println!("REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRES_UNIX\tREASON");
     for step in steps {
+        let kind = if step.revision > 1 {
+            format!("{}#r{}", plain(&step.scope.kind), step.revision)
+        } else {
+            plain(&step.scope.kind)
+        };
+        let target = if step.question {
+            plain(step.title.as_deref().unwrap_or(&step.scope.target))
+        } else {
+            plain(&step.scope.target)
+        };
+        let reason = if step.awaiting == "agent" {
+            format!("[awaiting agent] {}", plain(&step.reason))
+        } else {
+            plain(&step.reason)
+        };
         println!(
-            "{}\t{}\t{}\t{}\t{}\t{:.0}\t{}",
+            "{}\t{}\t{}\t{kind}\t{target}\t{:.0}\t{reason}",
             plain(&step.id),
             plain(&step.mission),
             plain(&step.agent),
-            plain(&step.scope.kind),
-            plain(&step.scope.target),
             step.expires_at,
-            plain(&step.reason),
         );
     }
 }
@@ -5877,6 +6091,8 @@ mod tests {
             "G",
             "--expires-in",
             "600",
+            "--option",
+            "staging",
         ])
         .unwrap();
         assert!(matches!(
@@ -5884,10 +6100,77 @@ mod tests {
             Command::GreenInk {
                 command: GreenInkCommand::Approve {
                     expires_in: Some(600),
+                    option: Some(_),
                     ..
                 }
             }
         ));
+        assert!(matches!(
+            Cli::try_parse_from([
+                "ai6ctl",
+                "green-ink",
+                "rework",
+                "green-ink-1",
+                "--operation",
+                "G",
+                "--note",
+                "narrow branch",
+            ])
+            .unwrap()
+            .command,
+            Command::GreenInk {
+                command: GreenInkCommand::Rework { .. }
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from([
+                "ai6ctl",
+                "green-ink",
+                "say",
+                "green-ink-1",
+                "--operation",
+                "G",
+                "why main instead of staging?",
+            ])
+            .unwrap()
+            .command,
+            Command::GreenInk {
+                command: GreenInkCommand::Say { .. }
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from([
+                "ai6ctl",
+                "green-ink",
+                "answer",
+                "green-ink-1",
+                "--operation",
+                "G",
+                "-f",
+                "-",
+                "--format",
+                "json",
+            ])
+            .unwrap()
+            .command,
+            Command::GreenInk {
+                command: GreenInkCommand::Answer { .. }
+            }
+        ));
+        let dir = tempfile::tempdir().unwrap();
+        let toml_file = dir.path().join("answers.toml");
+        std::fs::write(&toml_file, "env = \"staging\"\ncount = 2\n").unwrap();
+        let parsed = read_answers(&toml_file, None).unwrap();
+        assert_eq!(parsed["env"], "staging");
+        assert_eq!(parsed["count"], 2);
+        let cfg_json = dir.path().join("answers.cfg");
+        std::fs::write(&cfg_json, "#!json\n{\"env\": \"staging\", \"ok\": true}\n").unwrap();
+        let parsed_cfg = read_answers(&cfg_json, None).unwrap();
+        assert_eq!(parsed_cfg["ok"], true);
+        let yaml_file = dir.path().join("answers.yaml");
+        std::fs::write(&yaml_file, "env: staging\ncount: 3\n").unwrap();
+        let parsed_yaml = read_answers(&yaml_file, None).unwrap();
+        assert_eq!(parsed_yaml["count"], 3);
         assert!(Cli::try_parse_from(["ai6ctl", "green-ink", "list"]).is_err());
         assert!(
             Cli::try_parse_from([

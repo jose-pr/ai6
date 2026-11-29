@@ -395,39 +395,25 @@ pub(crate) async fn read(
         match Read::of(requests) {
             Read::Done(Json(requests)) => {
                 green_read.checked.push(scope.clone());
-                for request in requests {
-                    asked.insert((operation.clone(), request.run.to_string()));
-                    let (title, entity) = (
-                        format!(
-                            "Agent {} waits for green ink to {} {} in Operation {}",
-                            plain(&request.agent),
-                            plain(&request.scope.kind),
-                            plain(&request.scope.target),
-                            called(&names, operation)
-                        ),
-                        Entity {
-                            kind: "approval",
-                            id: request.id.clone(),
-                            operation_id: Some(operation.clone()),
-                            station_id: None,
-                        },
+                push_green_ink(
+                    requests, operation, &names, &scope, now, &mut asked, &mut found,
+                );
+            }
+            Read::NotPermitted => {
+                green_read.not_permitted.push(scope.clone());
+                if let Read::Done(Json(questions)) = Read::of(
+                    green_ink::questions(
+                        State(gateway.clone()),
+                        headers.clone(),
+                        Path(operation.clone()),
+                    )
+                    .await,
+                ) {
+                    push_green_ink(
+                        questions, operation, &names, &scope, now, &mut asked, &mut found,
                     );
-                    found.push(item(
-                        format!("green_ink:{operation}:{}", request.id),
-                        "green_ink",
-                        Condition::Current,
-                        title,
-                        None,
-                        entity,
-                        json!({"page": "green_ink", "operation_id": operation, "request_id": request.id}),
-                        &scope,
-                        now,
-                        None,
-                        Some(request.requested_at),
-                    ));
                 }
             }
-            Read::NotPermitted => green_read.not_permitted.push(scope.clone()),
             Read::Unavailable => green_read.unavailable.push(scope.clone()),
         }
         match Read::of(briefs) {
@@ -1029,6 +1015,60 @@ pub(crate) fn operations_of(board: &StationBoard, wanted: Option<&str>) -> BTree
         }
     }
     operations
+}
+
+/// Turns readable green-ink requests waiting on a person into attention items, skipping ones
+/// currently waiting on the Agent.
+fn push_green_ink(
+    requests: Vec<ai6::ApprovalRequest>,
+    operation: &str,
+    names: &BTreeMap<String, String>,
+    scope: &str,
+    now: f64,
+    asked: &mut BTreeSet<(String, String)>,
+    found: &mut Vec<Item>,
+) {
+    for request in requests {
+        asked.insert((operation.to_owned(), request.run.to_string()));
+        if request.awaiting == ai6::Awaiting::Agent {
+            continue;
+        }
+        let title = if request.question {
+            format!(
+                "Agent {} asks {} in Operation {}",
+                plain(&request.agent),
+                plain(request.title.as_deref().unwrap_or(&request.scope.target)),
+                called(names, operation)
+            )
+        } else {
+            format!(
+                "Agent {} waits for green ink to {} {} in Operation {}",
+                plain(&request.agent),
+                plain(&request.scope.kind),
+                plain(&request.scope.target),
+                called(names, operation)
+            )
+        };
+        let entity = Entity {
+            kind: "approval",
+            id: request.id.clone(),
+            operation_id: Some(operation.to_owned()),
+            station_id: None,
+        };
+        found.push(item(
+            format!("green_ink:{operation}:{}", request.id),
+            "green_ink",
+            Condition::Current,
+            title,
+            None,
+            entity,
+            json!({"page": "green_ink", "operation_id": operation, "request_id": request.id}),
+            scope,
+            now,
+            None,
+            Some(request.requested_at),
+        ));
+    }
 }
 
 /// Text from a record or an Agent on one line, with nothing that renders as nothing.
