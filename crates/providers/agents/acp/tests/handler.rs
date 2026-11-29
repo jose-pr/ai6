@@ -11,7 +11,7 @@ use ai6::directorates::section_00::assistant::{ASSISTANT_MCP_TOKEN_ENV, ASSISTAN
 use ai6::guatiao::FromValue;
 use ai6::guatiao::library::Object;
 use ai6::station::plugins::Plugins;
-use ai6::{AgentEvent, AgentSession};
+use ai6::{AgentEvent, AgentSession, Answer, ChoiceInfo};
 use ai6_agent_acp::{AcpHandler, AcpSettings};
 
 /// The handler for settings written as TOML text, which the Station would read from a record.
@@ -213,42 +213,160 @@ fn an_agent_that_dies_saying_it_is_limited_has_failed_not_reached_a_limit() {
     assert!(said.contains("Rate limited"), "{said}");
 }
 
-#[test]
-fn the_models_are_what_the_agent_offers_before_any_run() {
-    let listed = handler("")
-        .models(environment(&[("FAKE_OPTIONS", "1")]))
-        .unwrap();
-    assert!(listed.known, "{listed:?}");
-    let ids: Vec<_> = listed
-        .models
+fn choice_ids(choices: &Answer<Vec<ChoiceInfo>>) -> Vec<&str> {
+    choices
+        .value()
+        .expect("the part is known")
         .iter()
-        .map(|model| model.id.as_str())
-        .collect();
+        .map(|choice| choice.id.as_str())
+        .collect()
+}
+
+#[test]
+fn the_models_efforts_and_other_options_are_what_the_agent_offers_before_any_run() {
+    let options = handler("")
+        .start_options(environment(&[("FAKE_OPTIONS", "1")]))
+        .unwrap();
+    let models = options.models.value().expect("the models are known");
+    let ids: Vec<_> = models.iter().map(|model| model.id.as_str()).collect();
     assert_eq!(ids, ["fast", "deep"]);
+    assert_eq!(models[1].description.as_deref(), Some("Thinks longer"));
+    assert_eq!(choice_ids(&options.efforts), ["low", "high"]);
+    let config = options.config.value().expect("the other options are known");
     assert_eq!(
-        listed.models[1].description.as_deref(),
-        Some("Thinks longer")
+        config.len(),
+        1,
+        "the model and effort are not repeated: {config:?}"
     );
+    assert_eq!(config[0].id, "style");
+    assert_eq!(config[0].current.as_deref(), Some("terse"));
+    assert_eq!(config[0].values.len(), 2);
 
     let kept = handler("describe_values = 1\n")
-        .models(environment(&[("FAKE_OPTIONS", "1")]))
+        .start_options(environment(&[("FAKE_OPTIONS", "1")]))
         .unwrap();
     assert_eq!(
-        kept.models.len(),
+        kept.models.value().unwrap().len(),
         1,
         "the values kept are a setting: {kept:?}"
     );
+}
 
-    let silent = handler("").models(environment(&[])).unwrap();
-    assert!(!silent.known);
+#[test]
+fn what_the_agent_could_not_tell_is_unknown_with_its_reason_and_the_rest_is_still_known() {
+    let options = handler("")
+        .start_options(environment(&[("FAKE_OPTIONS", "1")]))
+        .unwrap();
     assert!(
-        silent
-            .unknown_because
-            .as_deref()
-            .unwrap()
-            .contains("does not say"),
-        "{silent:?}"
+        matches!(&options.modes, Answer::Unknown { reason } if reason == "the fake agent has no modes"),
+        "{:?}",
+        options.modes
     );
+    assert!(options.models.is_known() && options.efforts.is_known());
+
+    let told = handler("")
+        .start_options(environment(&[("FAKE_OPTIONS", "1"), ("FAKE_MODES", "1")]))
+        .unwrap();
+    assert_eq!(choice_ids(&told.modes), ["ask", "plan"]);
+    assert_eq!(
+        told.modes.value().unwrap()[1].description.as_deref(),
+        Some("Plans first")
+    );
+}
+
+#[test]
+fn an_agent_that_does_not_offer_a_question_is_not_supported_never_unknown() {
+    let silent = handler("").start_options(environment(&[])).unwrap();
+    assert_eq!(silent.models, Answer::NotSupported);
+    assert_eq!(silent.efforts, Answer::NotSupported);
+    assert_eq!(silent.modes, Answer::NotSupported);
+    assert_eq!(silent.config, Answer::NotSupported);
+    assert_eq!(silent.sessions, Answer::NotSupported);
+
+    // Options are offered here, its session list is not: only that part is not supported.
+    let partial = handler("")
+        .start_options(environment(&[("FAKE_OPTIONS", "1")]))
+        .unwrap();
+    assert_eq!(partial.sessions, Answer::NotSupported);
+}
+
+#[test]
+fn the_sessions_an_agent_lists_arrive_with_whether_the_list_is_whole() {
+    let whole = handler("")
+        .start_options(environment(&[("FAKE_SESSIONS", "1")]))
+        .unwrap();
+    let list = whole.sessions.value().expect("the sessions are known");
+    assert_eq!(list.incomplete, None);
+    assert_eq!(list.sessions.len(), 1);
+    assert_eq!(list.sessions[0].id, "s-1");
+    assert_eq!(list.sessions[0].title.as_deref(), Some("Find the leak"));
+    assert_eq!(list.sessions[0].directory.as_deref(), Some("/work"));
+    assert_eq!(
+        list.sessions[0].updated_at.as_deref(),
+        Some("2026-11-01T10:00:00Z")
+    );
+    assert_eq!(
+        whole.models,
+        Answer::NotSupported,
+        "no options were offered"
+    );
+
+    let cut = handler("describe_pages = 1\n")
+        .start_options(environment(&[("FAKE_SESSIONS", "more")]))
+        .unwrap();
+    let list = cut.sessions.value().expect("the sessions are known");
+    assert_eq!(list.sessions.len(), 1);
+    assert_eq!(
+        list.incomplete.as_deref(),
+        Some("the page limit was reached")
+    );
+}
+
+#[test]
+fn an_agent_that_cannot_be_started_is_unknown_in_every_part() {
+    let options = from_text("command = 'ai6-no-such-agent'\n")
+        .unwrap()
+        .start_options(environment(&[]))
+        .unwrap();
+    assert!(!options.any_known(), "{options:?}");
+    for part in [
+        matches!(options.models, Answer::Unknown { .. }),
+        matches!(options.efforts, Answer::Unknown { .. }),
+        matches!(options.modes, Answer::Unknown { .. }),
+        matches!(options.config, Answer::Unknown { .. }),
+        matches!(options.sessions, Answer::Unknown { .. }),
+    ] {
+        assert!(part, "{options:?}");
+    }
+}
+
+/// Through the built library and Guatiao's own boundary, as the Station asks: the three outcomes
+/// survive the crossing.
+#[test]
+fn the_three_outcomes_cross_the_plugin_boundary() {
+    let plugins = {
+        let deps = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_owned();
+        Plugins::scan(&[deps])
+    };
+    let fake = env!("CARGO_BIN_EXE_ai6-acp-fake-agent");
+    let settings = serde_json::json!({"command": fake})
+        .as_object()
+        .unwrap()
+        .clone();
+    let built = plugins.handler_with("acp", &settings).expect("builds");
+    let options = built
+        .start_options(environment(&[("FAKE_OPTIONS", "1")]))
+        .unwrap();
+    assert!(options.models.is_known(), "{options:?}");
+    assert!(
+        matches!(options.modes, Answer::Unknown { .. }),
+        "{options:?}"
+    );
+    assert_eq!(options.sessions, Answer::NotSupported);
 }
 
 #[test]

@@ -7,7 +7,9 @@
 //! `FAKE_NO_HTTP=1` leaves out HTTP MCP support, `FAKE_INIT_DELAY_MS=N` delays `initialize`,
 //! `FAKE_RESUME=1` advertises `session/resume`, `FAKE_DIE=1` exits mid-turn after writing
 //! `FAKE_LAST_WORDS` (or its own) to standard error, and `FAKE_OPTIONS=1` says what a Run
-//! can start with before any Run: a model option of two values. `FAKE_COMMANDS=NAME,...`
+//! can start with before any Run: a model option of two values, an effort option of two, and one
+//! other option (`FAKE_MODES=1` adds two modes, else it says it has none to tell; `FAKE_SESSIONS=1`
+//! lists one session, `FAKE_SESSIONS=more` gives a next page each time). `FAKE_COMMANDS=NAME,...`
 //! advertises those slash commands (`available_commands_update`) when a session opens; a prompt
 //! that is `/compact` or begins `/compact ` is then answered with `compacted:BEFORE->AFTER` and a
 //! context-size update, and every `session/new` gives the next session id (`fake-1`, `fake-2`).
@@ -364,6 +366,7 @@ fn handle(
                         "mcpCapabilities": {"http": var("FAKE_NO_HTTP").is_none()},
                         "sessionCapabilities": {
                             "resume": if var("FAKE_RESUME").is_some() { json!({}) } else { Value::Null },
+                            "list": if var("FAKE_SESSIONS").is_some() { json!({}) } else { Value::Null },
                         },
                         "_meta": {
                             "dev.boriken.coqui.acp/session_options": var("FAKE_OPTIONS").is_some(),
@@ -391,20 +394,65 @@ fn handle(
             let _ = responder.respond(json!({}));
         }
         "_coqui_acp/session_options" if var("FAKE_OPTIONS").is_some() => {
-            let _ = responder.respond(json!({
-                "configOptions": [{
-                    "id": "model",
-                    "name": "Model",
-                    "category": "model",
-                    "type": "select",
-                    "currentValue": "fast",
-                    "options": [
-                        {"value": "fast", "name": "Fast"},
-                        {"value": "deep", "name": "Deep", "description": "Thinks longer"},
+            let mut answer = json!({
+                "configOptions": [
+                    {
+                        "id": "model",
+                        "name": "Model",
+                        "category": "model",
+                        "type": "select",
+                        "currentValue": "fast",
+                        "options": [
+                            {"value": "fast", "name": "Fast"},
+                            {"value": "deep", "name": "Deep", "description": "Thinks longer"},
+                        ],
+                    },
+                    {
+                        "id": "effort",
+                        "name": "Effort",
+                        "category": "thought_level",
+                        "type": "select",
+                        "currentValue": "low",
+                        "options": [
+                            {"value": "low", "name": "Low"},
+                            {"value": "high", "name": "High"},
+                        ],
+                    },
+                    {
+                        "id": "style",
+                        "name": "Style",
+                        "type": "select",
+                        "currentValue": "terse",
+                        "options": [{"value": "terse", "name": "Terse"}, {"value": "plain"}],
+                    },
+                ],
+            });
+            if var("FAKE_MODES").is_some() {
+                answer["modes"] = json!({
+                    "currentModeId": "ask",
+                    "availableModes": [
+                        {"id": "ask", "name": "Ask"},
+                        {"id": "plan", "name": "Plan", "description": "Plans first"},
                     ],
+                });
+            } else {
+                answer["unknown"] = json!({"modes": "the fake agent has no modes"});
+            }
+            let _ = responder.respond(answer);
+        }
+        "session/list" if var("FAKE_SESSIONS").is_some() => {
+            let mut answer = json!({
+                "sessions": [{
+                    "sessionId": "s-1",
+                    "cwd": "/work",
+                    "title": "Find the leak",
+                    "updatedAt": "2026-11-01T10:00:00Z",
                 }],
-                "unknown": {"modes": "the fake agent has no modes"},
-            }));
+            });
+            if var("FAKE_SESSIONS").as_deref() == Some("more") {
+                answer["nextCursor"] = json!("next");
+            }
+            let _ = responder.respond(answer);
         }
         "session/prompt" => {
             let cwd = cwd.lock().unwrap().clone();

@@ -63,11 +63,16 @@ pub struct AcpHandler;                           // AgentHandler provider id "ac
   agent's reason, from a string `data` or an object `data`'s `message` (Grok out of credits:
   `Internal error: API error (status 402 Payment Required): ...`). A lost connection is never a
   limit, whatever the agent last wrote.
-- `models(environment)` starts `command args` itself, with exactly the settings' `env` under
+- `start_options(environment)` starts `command args` itself, with exactly the settings' `env` under
   `environment`, asks what the agent offers before any Run (`coqui_acp`'s `describe`, bounded by
   the `describe_*` settings, under `initialize_timeout_ms` and `request_timeout_ms`), and ends it.
-  The values of the option of category `model` are the listing; an agent that advertises no such
-  answer, or offers no model option, is unknown with the reason.
+  Each part keeps the outcome the agent gave: `models` are the values of the option of category
+  `model`, `efforts` those of `thought_level`, `config` every other option with its values, `modes`
+  the agent's modes and `sessions` its `session/list` (with `incomplete` when the list stops
+  short). An agent that does not advertise the options request has `models`, `efforts` and `config`
+  `NotSupported`, one that advertises it and could not tell is `Unknown` with its words, and an
+  agent that lists options but has no model (or effort) option is `Unknown` for that part with the
+  reason. An agent that cannot be started is `Unknown` in every part.
 - An overlay's skill (`AgentStart::overlays`) is a routing line naming its `SKILL.md` in the first
   prompt, after `initial_context`: an ACP agent is any program, and the protocol has no skills.
 - `assistant_scripts` and `assistant_skills` keep the trait defaults (none).

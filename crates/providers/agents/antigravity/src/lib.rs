@@ -17,7 +17,7 @@ use ai6::HarnessStdio;
 use ai6::directorates::q::terminal::{AgentTerminal, STREAM_COLS, Spec, TerminalRun};
 use ai6::directorates::section_00::agent::{
     AgentHandler, AgentResume, AgentStart, AssistantMode, RunOverlays, RunRecordFile,
-    RunRecordQuery, clearance_runs_commands,
+    RunRecordQuery, StartOptions, clearance_runs_commands,
 };
 use ai6::directorates::section_00::gate::{CABLE_TOKEN_ENV, CABLE_URL_ENV, GATE_PROGRAM_ENV};
 use ai6::directorates::section_00::records;
@@ -28,6 +28,10 @@ use serde_json::{Value, json};
 
 use files::RunFiles;
 use run::{AntigravityRun, Respawn, Restriction};
+
+/// Why the Antigravity CLI's options are not listed.
+const UNMEASURED_OPTIONS: &str =
+    "the Antigravity CLI's `agy acp` describe is not measured, so its options are not listed";
 
 /// Antigravity CLI AgentHandler configuration.
 #[derive(Debug, Clone, ToValue, FromValue, Schema)]
@@ -339,6 +343,17 @@ impl AgentHandler for AntigravityHandler {
 
     fn program(&self) -> Result<Option<String>, ProviderError> {
         Ok(Some(self.config.executable.clone()))
+    }
+
+    /// Every part is unknown, each with the same reason: `agy acp` is the one command that might
+    /// describe what a Run can start with, and what it answers before a session has not been
+    /// measured, so nothing is said and nothing is declared not supported.
+    fn start_options(
+        &self,
+        environment: BTreeMap<String, String>,
+    ) -> Result<StartOptions, ProviderError> {
+        let _ = environment;
+        Ok(StartOptions::unknown(UNMEASURED_OPTIONS))
     }
 
     /// agy reports the account's quota as figures it serves itself, with no turn. A turn's own
@@ -978,6 +993,16 @@ fn refuse(status: Status, error: impl std::fmt::Display) -> ProviderError {
 #[cfg(test)]
 mod record_tests {
     use super::*;
+
+    #[test]
+    fn every_part_of_the_options_is_unknown_with_the_reason_and_none_is_declared_unsupported() {
+        let options = AntigravityHandler::try_from(AntigravityConfig::default())
+            .unwrap()
+            .start_options(BTreeMap::new())
+            .unwrap();
+        assert_eq!(options, StartOptions::unknown(UNMEASURED_OPTIONS));
+        assert!(!options.any_known());
+    }
 
     #[test]
     fn a_conversations_transcript_is_found_under_its_home() {

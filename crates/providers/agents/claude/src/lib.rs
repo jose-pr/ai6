@@ -17,8 +17,9 @@ use ai6::directorates::m::assistant::SKILLS_PLUGIN;
 use ai6::directorates::m::identity::RunId;
 use ai6::directorates::q::terminal::{AgentTerminal, exit_code_text};
 use ai6::directorates::section_00::agent::{
-    AgentHandler, AgentResume, AgentStart, AssistantMode, ModelInfo, ModelListing, RunOverlays,
-    RunRecordFile, RunRecordQuery, clearance_reads_only, clearance_runs_commands,
+    AgentHandler, AgentResume, AgentStart, Answer, AssistantMode, ChoiceInfo, ModelInfo,
+    RunOverlays, RunRecordFile, RunRecordQuery, StartOptions, clearance_reads_only,
+    clearance_runs_commands,
 };
 use ai6::directorates::section_00::assistant::{SCRIPT_ENVIRONMENT, credential_dir_var};
 use ai6::directorates::section_00::denied::DenyList;
@@ -35,6 +36,7 @@ use ai6::{
     infer_limit,
 };
 use coqui_acp_claude::harness::event::{Content, Event as ClaudeEvent};
+use coqui_acp_claude::harness::mode::Mode;
 use coqui_acp_claude::{
     ClaudeLaunch, ClaudeSession as Session, ClaudeSettings as DriverSettings, Error as ClaudeError,
     SessionStart,
@@ -158,25 +160,29 @@ fn claude_record(query: &RunRecordQuery) -> Option<RunRecordFile> {
     })
 }
 
-/// The models in Claude Code's answer to `initialize`; unknown when the answer has none. The
-/// answer's `account` is never read.
-fn models_of(answer: &Value) -> ModelListing {
+/// The efforts `--effort` takes (Claude Code 2.1.318); a model takes them only where it says so.
+const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// The models in Claude Code's answer to `initialize`, as `coqui_acp_claude` reads them; unknown
+/// when the answer has none. The answer's `account` is never read.
+fn models_of(answer: &Value) -> Answer<Vec<ModelInfo>> {
     let response = &answer["response"];
     if response["subtype"] != "success" {
-        return ModelListing::unknown("Claude Code refused the request to list its models");
+        return Answer::unknown("Claude Code refused the request to list its models");
     }
-    let Some(models) = response["response"]["models"].as_array() else {
-        return ModelListing::unknown("this Claude Code does not list its models");
+    let Some(models) = coqui_acp_claude::models_of(&response["response"]) else {
+        return Answer::unknown("this Claude Code does not list its models");
     };
-    ModelListing::of(
+    let raw = response["response"]["models"].as_array();
+    Answer::known(
         models
-            .iter()
-            .filter_map(|model| {
-                let id = model["value"].as_str()?;
-                let resolved = model["resolvedModel"]
-                    .as_str()
-                    .filter(|resolved| *resolved != id);
-                let description = match (model["description"].as_str(), resolved) {
+            .into_iter()
+            .map(|model| {
+                let resolved = model
+                    .resolved
+                    .as_deref()
+                    .filter(|resolved| *resolved != model.id);
+                let description = match (model.description.as_deref(), resolved) {
                     (Some(text), Some(resolved)) => {
                         Some(format!("{text} (resolves to {resolved})"))
                     }
@@ -184,14 +190,50 @@ fn models_of(answer: &Value) -> ModelListing {
                     (None, Some(resolved)) => Some(format!("resolves to {resolved}")),
                     (None, None) => None,
                 };
-                Some(ModelInfo {
-                    id: id.to_owned(),
-                    name: model["displayName"].as_str().map(str::to_owned),
+                // A model that says it takes effort and names no levels takes the CLI's own.
+                let takes_effort = raw
+                    .into_iter()
+                    .flatten()
+                    .any(|entry| entry["value"] == model.id && entry["supportsEffort"] == true);
+                let efforts = if !model.efforts.is_empty() {
+                    model.efforts
+                } else if takes_effort {
+                    EFFORTS.iter().map(|effort| (*effort).to_owned()).collect()
+                } else {
+                    Vec::new()
+                };
+                ModelInfo {
+                    name: (model.name != model.id).then_some(model.name),
+                    id: model.id,
                     description,
-                })
+                    efforts,
+                }
             })
             .collect(),
     )
+}
+
+/// What Claude Code can start with: its models from `initialize` (each with the efforts it
+/// takes), the efforts its command line takes, the modes `coqui-acp-claude` maps to its
+/// permission modes, and nothing else, since it has no other option to choose and no command
+/// that lists its sessions.
+fn start_options_of(models: Answer<Vec<ModelInfo>>) -> StartOptions {
+    StartOptions {
+        models,
+        efforts: Answer::known(EFFORTS.iter().map(|id| ChoiceInfo::of(*id)).collect()),
+        modes: Answer::known(
+            Mode::ALL
+                .into_iter()
+                .map(|mode| ChoiceInfo {
+                    id: mode.id().to_owned(),
+                    name: Some(mode.name().to_owned()),
+                    description: Some(mode.description().to_owned()),
+                })
+                .collect(),
+        ),
+        config: Answer::NotSupported,
+        sessions: Answer::NotSupported,
+    }
 }
 
 /// Starts and resumes Claude Code streams for AI6 Agent Runs.
@@ -323,10 +365,15 @@ impl AgentHandler for ClaudeHandler {
     }
 
     /// Claude Code answers an `initialize` control request with the models its account may
-    /// pick (`models[].value`, `displayName`, `resolvedModel`), before any model turn and with
-    /// no network. The list follows the kind of login the environment gives it (an API key, a
-    /// subscription, a gateway), not a check of the account's standing.
-    fn models(&self, environment: BTreeMap<String, String>) -> Result<ModelListing, ProviderError> {
+    /// pick (`models[].value`, `displayName`, `resolvedModel`, the efforts each takes), before
+    /// any model turn and with no network. The list follows the kind of login the environment
+    /// gives it (an API key, a subscription, a gateway), not a check of the account's standing.
+    /// Its efforts and permission modes are what its command line takes; it has no other
+    /// option to choose and no command that lists its sessions, so those are not supported.
+    fn start_options(
+        &self,
+        environment: BTreeMap<String, String>,
+    ) -> Result<StartOptions, ProviderError> {
         let wait = std::time::Duration::from_millis(self.config.models_wait_ms);
         let asked = listing::ask(
             &self.config.executable,
@@ -352,10 +399,10 @@ impl AgentHandler for ClaudeHandler {
                 })
             },
         );
-        Ok(match asked {
+        Ok(start_options_of(match asked {
             Ok(answer) => models_of(&answer),
-            Err(reason) => ModelListing::unknown(reason),
-        })
+            Err(reason) => Answer::unknown(reason),
+        }))
     }
 
     fn start(
@@ -2534,6 +2581,8 @@ mod tests {
                          "description": "Use the default model", "supportsEffort": true},
                         {"value": "claude-haiku-5-5", "resolvedModel": "claude-haiku-5-5",
                          "displayName": "Haiku"},
+                        {"value": "opus", "displayName": "Opus", "supportsEffort": true,
+                         "supportedEffortLevels": ["low", "high"]},
                         {"displayName": "no value: not a model"}
                     ]
                 }
@@ -2543,30 +2592,33 @@ mod tests {
 
     #[test]
     fn the_models_claude_code_lists_are_read_from_its_initialize_answer() {
-        let listing = models_of(&initialize_answer());
-        assert!(listing.known);
-        let ids: Vec<_> = listing
-            .models
-            .iter()
-            .map(|model| model.id.as_str())
-            .collect();
-        assert_eq!(ids, ["default", "claude-haiku-5-5"]);
+        let answer = models_of(&initialize_answer());
+        let models = answer.value().expect("the models are known");
+        let ids: Vec<_> = models.iter().map(|model| model.id.as_str()).collect();
+        assert_eq!(ids, ["default", "claude-haiku-5-5", "opus"]);
+        assert_eq!(models[0].name.as_deref(), Some("Default (recommended)"));
         assert_eq!(
-            listing.models[0].name.as_deref(),
-            Some("Default (recommended)")
-        );
-        assert_eq!(
-            listing.models[0].description.as_deref(),
+            models[0].description.as_deref(),
             Some("Use the default model (resolves to claude-opus-5-5)")
         );
+        assert_eq!(models[1].description, None, "an id that resolves to itself");
         assert_eq!(
-            listing.models[1].description, None,
-            "an id that resolves to itself"
-        );
-        assert!(
-            !format!("{listing:?}").contains("someone@example"),
+            format!("{answer:?}").contains("someone@example"),
+            false,
             "the account is never read"
         );
+    }
+
+    #[test]
+    fn a_model_lists_the_efforts_it_takes_and_none_where_it_takes_none() {
+        let answer = models_of(&initialize_answer());
+        let models = answer.value().unwrap();
+        assert_eq!(
+            models[0].efforts, EFFORTS,
+            "it says it takes effort and names no levels: the command line's own"
+        );
+        assert!(models[1].efforts.is_empty(), "it does not take effort");
+        assert_eq!(models[2].efforts, ["low", "high"], "the levels it names");
     }
 
     #[test]
@@ -2575,10 +2627,57 @@ mod tests {
             json!({"type": "control_response", "response": {"subtype": "error", "request_id": "ai6-models"}}),
             json!({"type": "control_response", "response": {"subtype": "success", "response": {"commands": []}}}),
         ] {
-            let listing = models_of(&answer);
-            assert!(!listing.known && listing.models.is_empty(), "{listing:?}");
-            assert!(listing.unknown_because.is_some());
+            let models = models_of(&answer);
+            assert!(
+                matches!(&models, Answer::Unknown { reason } if !reason.is_empty()),
+                "{models:?}"
+            );
         }
+    }
+
+    #[test]
+    fn what_the_command_line_takes_is_known_and_what_claude_code_has_no_such_thing_as_is_declared()
+    {
+        let options = start_options_of(Answer::unknown("it did not answer"));
+        assert!(
+            matches!(&options.models, Answer::Unknown { reason } if reason == "it did not answer")
+        );
+        let efforts: Vec<_> = options
+            .efforts
+            .value()
+            .unwrap()
+            .iter()
+            .map(|choice| choice.id.as_str())
+            .collect();
+        assert_eq!(efforts, ["low", "medium", "high", "xhigh", "max"]);
+        let modes: Vec<_> = options
+            .modes
+            .value()
+            .unwrap()
+            .iter()
+            .map(|choice| choice.id.as_str())
+            .collect();
+        assert_eq!(modes, ["manual", "accept_edits", "auto", "plan", "bypass"]);
+        assert_eq!(options.config, Answer::NotSupported);
+        assert_eq!(options.sessions, Answer::NotSupported);
+    }
+
+    #[test]
+    fn a_claude_code_that_cannot_run_has_unknown_models_and_the_rest_as_declared() {
+        let config = ClaudeConfig {
+            executable: "ai6-no-such-claude".to_owned(),
+            ..ClaudeConfig::default()
+        };
+        let options = ClaudeHandler::try_from(config)
+            .unwrap()
+            .start_options(BTreeMap::new())
+            .unwrap();
+        assert!(
+            matches!(options.models, Answer::Unknown { .. }),
+            "{options:?}"
+        );
+        assert!(options.efforts.is_known() && options.modes.is_known());
+        assert_eq!(options.sessions, Answer::NotSupported);
     }
 
     /// Against the real Claude Code on this machine, with no login and no network: the harness
@@ -2613,12 +2712,12 @@ mod tests {
             ),
         ]);
         let handler = ClaudeHandler::try_from(ClaudeConfig::default()).unwrap();
-        let listing = handler.models(environment).unwrap();
-        assert!(listing.known, "{listing:?}");
-        assert!(
-            listing.models.iter().any(|model| model.id == "opus"),
-            "{listing:?}"
-        );
+        let options = handler.start_options(environment).unwrap();
+        let models = options
+            .models
+            .value()
+            .unwrap_or_else(|| panic!("{options:?}"));
+        assert!(models.iter().any(|model| model.id == "opus"), "{options:?}");
     }
     use std::io::{BufRead, BufReader, Read, Write};
     use std::process::{Child, ChildStdin, Command, Stdio};

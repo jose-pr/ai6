@@ -22,9 +22,12 @@ use ai6::directorates::section_00::agent::{
 use ai6::directorates::section_00::gate::{CABLE_TOKEN_ENV, CABLE_URL_ENV};
 use ai6::guatiao::library::{Object, ProviderError};
 use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
-use ai6::{AgentSession, HarnessStdio, ModelInfo, ModelListing};
+use ai6::{
+    AgentSession, Answer, ChoiceInfo, ConfigInfo, HarnessStdio, ModelInfo, SessionInfo,
+    SessionList, StartOptions,
+};
+use coqui_acp::DescribeLimits;
 use coqui_acp::lines::{Diagnostics, over_io};
-use coqui_acp::{Answer, DescribeLimits};
 use serde_json::{Map, Value, json};
 
 /// What an `acp` handler is configured with, in the `station` record's `[providers.acp]` and
@@ -121,7 +124,7 @@ pub struct AcpSettings {
     #[schema(section = "agent")]
     #[map(default = DEFAULT_MAX_TOOL_KINDS)]
     pub max_tool_kinds: usize,
-    /// What asking the agent for its models, before any Run, keeps of its answer: options.
+    /// What asking the agent what a Run can start with keeps of its answer: options.
     #[schema(section = "agent")]
     #[map(default = DescribeLimits::new().options)]
     pub describe_options: usize,
@@ -434,37 +437,167 @@ fn wait_of(ms: u64) -> Option<Duration> {
     (ms != UNBOUNDED_MS).then(|| Duration::from_millis(ms))
 }
 
-/// The models the agent's option of category `model` offers, from its values or its groups'.
-fn models_of(options: &[Value]) -> ModelListing {
-    let Some(option) = options
-        .iter()
-        .find(|option| option["category"] == "model" && option["type"] == "select")
-    else {
-        return ModelListing::unknown("the agent offers no model to choose before a Run");
-    };
-    let value = |entry: &Value| {
-        Some(ModelInfo {
-            id: entry["value"].as_str()?.to_owned(),
-            name: entry["name"].as_str().map(str::to_owned),
-            description: entry["description"].as_str().map(str::to_owned),
-        })
-    };
-    let models = option["options"]
+/// One value of a select option, from its entry's `value`, `name` and `description`.
+fn choice_of(entry: &Value) -> Option<ChoiceInfo> {
+    Some(ChoiceInfo {
+        id: entry["value"].as_str()?.to_owned(),
+        name: entry["name"].as_str().map(str::to_owned),
+        description: entry["description"].as_str().map(str::to_owned),
+    })
+}
+
+/// The values of a select option, from its values or its groups'.
+fn values_of(option: &Value) -> Vec<ChoiceInfo> {
+    option["options"]
         .as_array()
         .into_iter()
         .flatten()
         .flat_map(|entry| match entry["options"].as_array() {
-            Some(group) => group.iter().filter_map(value).collect(),
-            None => value(entry).into_iter().collect::<Vec<_>>(),
+            Some(group) => group.iter().filter_map(choice_of).collect(),
+            None => choice_of(entry).into_iter().collect::<Vec<_>>(),
+        })
+        .collect()
+}
+
+/// The select option of `category`, the first the agent lists.
+fn option_of<'a>(options: &'a [Value], category: &str) -> Option<&'a Value> {
+    options
+        .iter()
+        .find(|option| option["category"] == category && option["type"] == "select")
+}
+
+/// The models, efforts and other options among the options an agent listed. An agent that lists
+/// its options and has none of a category leaves that part unknown, with a reason: only the
+/// agent's own `NotSupported` is passed on as not supported.
+fn options_of(
+    options: &[Value],
+) -> (
+    Answer<Vec<ModelInfo>>,
+    Answer<Vec<ChoiceInfo>>,
+    Answer<Vec<ConfigInfo>>,
+) {
+    let models = match option_of(options, "model") {
+        Some(option) => Answer::known(
+            values_of(option)
+                .into_iter()
+                .map(|choice| ModelInfo {
+                    id: choice.id,
+                    name: choice.name,
+                    description: choice.description,
+                    efforts: Vec::new(),
+                })
+                .collect(),
+        ),
+        None => Answer::unknown("the agent offers no model to choose before a Run"),
+    };
+    let efforts = match option_of(options, "thought_level") {
+        Some(option) => Answer::known(values_of(option)),
+        None => Answer::unknown("the agent offers no effort to choose before a Run"),
+    };
+    let config = options
+        .iter()
+        .filter(|option| {
+            !(option["type"] == "select"
+                && (option["category"] == "model" || option["category"] == "thought_level"))
+        })
+        .filter_map(|option| {
+            let current = match &option["currentValue"] {
+                Value::String(text) => Some(text.clone()),
+                Value::Bool(flag) => Some(flag.to_string()),
+                _ => None,
+            };
+            Some(ConfigInfo {
+                id: option["id"].as_str()?.to_owned(),
+                name: option["name"].as_str()?.to_owned(),
+                description: option["description"].as_str().map(str::to_owned),
+                category: option["category"].as_str().map(str::to_owned),
+                current,
+                values: values_of(option),
+            })
         })
         .collect();
-    ModelListing::of(models)
+    (models, efforts, Answer::known(config))
+}
+
+/// A part of the agent's answer as the handler gives it: its own three outcomes, passed on.
+fn passed<T, U>(answer: coqui_acp::Answer<T>, known: impl FnOnce(T) -> U) -> Answer<U> {
+    match answer {
+        coqui_acp::Answer::Known(value) => Answer::known(known(value)),
+        coqui_acp::Answer::Unknown(reason) => Answer::unknown(reason),
+        coqui_acp::Answer::NotSupported => Answer::NotSupported,
+    }
+}
+
+/// The modes of the agent's `SessionModeState`, read as the JSON it serialises to.
+fn modes_of(state: &agent_client_protocol::schema::v1::SessionModeState) -> Vec<ChoiceInfo> {
+    let state = serde_json::to_value(state).unwrap_or(Value::Null);
+    state["availableModes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|mode| {
+            Some(ChoiceInfo {
+                id: mode["id"].as_str()?.to_owned(),
+                name: mode["name"].as_str().map(str::to_owned),
+                description: mode["description"].as_str().map(str::to_owned),
+            })
+        })
+        .collect()
+}
+
+/// The sessions of the agent's `session/list`, read as the JSON they serialise to.
+fn sessions_of(list: &coqui_acp::SessionList) -> SessionList {
+    SessionList {
+        sessions: list
+            .sessions
+            .iter()
+            .filter_map(|session| {
+                let session = serde_json::to_value(session).ok()?;
+                Some(SessionInfo {
+                    id: session["sessionId"].as_str()?.to_owned(),
+                    title: session["title"].as_str().map(str::to_owned),
+                    directory: session["cwd"].as_str().map(str::to_owned),
+                    updated_at: session["updatedAt"].as_str().map(str::to_owned),
+                })
+            })
+            .collect(),
+        incomplete: list.incomplete.clone(),
+    }
+}
+
+/// What the agent said, as the handler gives it: each part keeps the outcome the agent gave.
+fn start_options_of(described: coqui_acp::Description) -> StartOptions {
+    let (models, efforts, config) = match described.options {
+        coqui_acp::Answer::Known(options) => options_of(
+            &options
+                .iter()
+                .filter_map(|option| serde_json::to_value(option).ok())
+                .collect::<Vec<_>>(),
+        ),
+        coqui_acp::Answer::Unknown(reason) => (
+            Answer::unknown(reason.clone()),
+            Answer::unknown(reason.clone()),
+            Answer::unknown(reason),
+        ),
+        coqui_acp::Answer::NotSupported => (
+            Answer::NotSupported,
+            Answer::NotSupported,
+            Answer::NotSupported,
+        ),
+    };
+    StartOptions {
+        models,
+        efforts,
+        modes: passed(described.modes, |state| modes_of(&state)),
+        config,
+        sessions: passed(described.sessions, |list| sessions_of(&list)),
+    }
 }
 
 impl AcpHandler {
     /// Starts the agent with exactly `environment` over the settings' own, as a Run would
     /// be, and asks what it offers before any Run; the agent is ended once it has answered.
-    fn describe(&self, environment: BTreeMap<String, String>) -> Result<ModelListing, String> {
+    fn describe(&self, environment: BTreeMap<String, String>) -> Result<StartOptions, String> {
         let settings = self.settings().map_err(|error| error.to_string())?;
         let mut merged = settings.env.clone();
         merged.extend(environment);
@@ -507,18 +640,7 @@ impl AcpHandler {
             });
         let _ = child.kill();
         let _ = child.wait();
-        Ok(match described?.options {
-            Answer::Known(options) => models_of(
-                &options
-                    .iter()
-                    .filter_map(|option| serde_json::to_value(option).ok())
-                    .collect::<Vec<_>>(),
-            ),
-            Answer::Unknown(reason) => ModelListing::unknown(reason),
-            Answer::NotSupported => {
-                ModelListing::unknown("the agent does not say what it offers before a Run")
-            }
-        })
+        Ok(start_options_of(described?))
     }
 }
 
@@ -553,12 +675,17 @@ impl AgentHandler for AcpHandler {
             .map(|settings| settings.command().to_owned()))
     }
 
-    /// What the agent's model option offers, asked before any Run; an agent that does not
-    /// say is unknown, with its reason.
-    fn models(&self, environment: BTreeMap<String, String>) -> Result<ModelListing, ProviderError> {
+    /// What the agent offers before any Run, asked of it: its model, effort and other options,
+    /// its modes and its sessions, each with the outcome the agent gave (it said, it could not
+    /// tell and why, or it does not offer the question). An agent that cannot be started is
+    /// unknown in every part, with the reason.
+    fn start_options(
+        &self,
+        environment: BTreeMap<String, String>,
+    ) -> Result<StartOptions, ProviderError> {
         Ok(self
             .describe(environment)
-            .unwrap_or_else(ModelListing::unknown))
+            .unwrap_or_else(StartOptions::unknown))
     }
 
     /// AI6 does not choose an ACP agent's tools, so it cannot keep commands from a `desk` Run.

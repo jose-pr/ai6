@@ -481,9 +481,19 @@ stream-json input against a loopback stand-in (no model reached):
   for is still the wrong Run. A real resumed `/clear` was not run (stand-in lines only).
 - Not run: either command against a real login (it would spend quota).
 
+## What a Run can start with
+
+`ClaudeHandler::start_options(environment)` answers `models` from the request below (each model with the
+efforts it takes: `supportedEffortLevels`, or the command line's `low`, `medium`, `high`, `xhigh`, `max` for a
+model that says only `supportsEffort`), `efforts` and `modes` as `Known` (the five efforts `--effort` takes and
+`coqui_acp_harness::mode::Mode::ALL`, which `coqui-acp-claude` maps to Claude Code's permission modes), and
+`config` and `sessions` as `NotSupported`: a Claude Code Run starts with a model and an effort and nothing else,
+and the CLI has no command that lists its sessions. A Claude Code that cannot be asked leaves `models` `Unknown`
+and the rest as declared.
+
 ## Listing models
 
-`ClaudeHandler::models(environment)` starts `claude -p --input-format stream-json --output-format
+`ClaudeHandler::start_options(environment)` starts `claude -p --input-format stream-json --output-format
 stream-json --verbose` with exactly that environment, writes an `initialize` control request and reads
 the `control_response`: `response.response.models[]` holds `value` (the id a roster names, such as
 `opus` or `default`), `displayName`, `description` and `resolvedModel`. No model turn and no network
@@ -492,8 +502,8 @@ are involved. Measured with Claude Code 2.1.316 on Windows with an empty `CLAUDE
 and the others the build knows. So the list follows the kind of login the environment gives (an
 API key, a subscription, a gateway) and is not a check of the account's standing, and a gateway's own
 model names (`gemini-free`) are not in it. The answer's `account` is never read. `models_wait_ms`
-(30000) bounds the wait; a Claude Code that does not answer, or answers without `models`, is
-`unknown` with the reason. `cargo test -p ai6-agent-claude -- --ignored live_` with
+(30000) bounds the wait; a Claude Code that does not answer, or answers without `models`, has `models`
+`Unknown` with the reason. `cargo test -p ai6-agent-claude -- --ignored live_` with
 `AI6_TEST_LIVE_HARNESSES=1` runs it against the installed program.
 
 ## A login kept in the Registry

@@ -375,15 +375,25 @@ whatever the launch resumed): the session then prompts, interrupts and steers th
 `session_id()` is the new thread's id, the `cleared` event carries it, and the old thread's token count is
 forgotten. The old thread is left as it is, not closed. Not run: a compaction or a clear against a real login.
 
+## What a Run can start with
+
+`CodexHandler::start_options(environment)` answers `models` and `efforts` from `model/list` (each model with the
+`supportedReasoningEfforts` it takes; `efforts` is their union), `sessions` from `thread/list` (the first page:
+`incomplete` says when Codex has a next page; a Codex that does not know the method answers an error, and
+`sessions` is `Unknown` naming its version), `modes` as `Known` (`coqui_acp_harness::mode::Mode::ALL`, which
+`coqui-acp-codex` maps to an approval policy and a sandbox) and `config` as `NotSupported`. A thread's `id`,
+`name` or `preview`, `cwd` and `updatedAt` are read as the app server writes them; a non-empty thread list was
+not measured here (Codex 0.166.0 with an empty `CODEX_HOME` answers `data: []`).
+
 ## Listing models
 
-`CodexHandler::models(environment)` starts `codex app-server` with exactly that environment, answers
+`CodexHandler::start_options(environment)` starts `codex app-server` with exactly that environment, answers
 `initialize`, sends `initialized` and asks `model/list`: `result.data[]` holds `id`, `model`,
 `displayName`, `description` and `hidden`; a hidden model is left out, as Codex does not offer it. No
 model turn is involved. Measured with Codex 0.164.0 on Windows with an empty `CODEX_HOME`, no login
 and an unreachable proxy: it answered from the catalog it ships with (`gpt-6.1-sol` default,
 `gpt-6-astra`, and others). With a login it may refresh from the account; that was not measured. The
-wait is `start_timeout_ms` plus `request_timeout_ms`; no answer, or one without `data`, is `unknown`
+wait is `start_timeout_ms` plus two `request_timeout_ms`; no answer, or one without `data`, is `Unknown`
 with the reason. `cargo test -p ai6-agent-codex -- --ignored live_` with `AI6_TEST_LIVE_HARNESSES=1`
 runs it against the installed program.
 

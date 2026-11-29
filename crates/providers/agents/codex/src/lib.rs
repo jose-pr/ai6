@@ -21,8 +21,9 @@ use std::time::{Duration, Instant};
 use ai6::directorates::m::identity::RunId;
 use ai6::directorates::q::terminal::{AgentTerminal, exit_code_text};
 use ai6::directorates::section_00::agent::{
-    AgentHandler, AgentResume, AgentStart, AssistantMode, ModelInfo, ModelListing, RunRecordFile,
-    RunRecordQuery, clearance_reads_only, clearance_runs_commands,
+    AgentHandler, AgentResume, AgentStart, Answer, AssistantMode, ChoiceInfo, ModelInfo,
+    RunRecordFile, RunRecordQuery, SessionInfo, SessionList, StartOptions, clearance_reads_only,
+    clearance_runs_commands,
 };
 use ai6::directorates::section_00::gate::{GateClient, GateVerdict, gate};
 use ai6::directorates::section_00::listing;
@@ -35,6 +36,7 @@ use ai6::{
 };
 use coqui_acp_codex::harness::PlainSpawn;
 use coqui_acp_codex::harness::event::{Content, Event as CodexEvent, Outcome, PermissionRequest};
+use coqui_acp_codex::harness::mode::Mode;
 use coqui_acp_codex::{
     ClientInfo, CodexLaunch, CodexSession as AppServer, CodexSettings, Error as CodexError,
     ThreadStart,
@@ -43,25 +45,106 @@ use serde_json::{Value, json};
 
 use terminal::{Link, TerminalSpawn};
 
-/// The models in the app server's answer to `model/list`; unknown when it has none. A model the
-/// catalog hides (`hidden`) is left out: Codex does not offer it.
-fn models_of(answer: &Value) -> ModelListing {
-    let Some(models) = answer["result"]["data"].as_array() else {
-        return ModelListing::unknown("this Codex does not list its models");
+/// The models in the app server's answer to `model/list`, as `coqui_acp_codex` reads them (a
+/// model the catalog hides is left out), each with the reasoning efforts it takes; unknown when
+/// the answer has none.
+fn models_of(answer: &Value) -> Answer<Vec<ModelInfo>> {
+    let Some(models) = coqui_acp_codex::models_of(&answer["result"]) else {
+        return Answer::unknown("this Codex does not list its models");
     };
-    ModelListing::of(
+    Answer::known(
         models
-            .iter()
-            .filter(|model| model["hidden"] != true)
-            .filter_map(|model| {
-                Some(ModelInfo {
-                    id: model["model"].as_str().or(model["id"].as_str())?.to_owned(),
-                    name: model["displayName"].as_str().map(str::to_owned),
-                    description: model["description"].as_str().map(str::to_owned),
-                })
+            .into_iter()
+            .map(|model| ModelInfo {
+                name: (model.name != model.id).then_some(model.name),
+                id: model.id,
+                description: model.description,
+                efforts: model.efforts,
             })
             .collect(),
     )
+}
+
+/// The efforts of every model, once each, in the order they first appear.
+fn efforts_of(models: &Answer<Vec<ModelInfo>>) -> Answer<Vec<ChoiceInfo>> {
+    match models {
+        Answer::Known { value } => {
+            let mut seen: Vec<&str> = Vec::new();
+            for effort in value.iter().flat_map(|model| &model.efforts) {
+                if !seen.contains(&effort.as_str()) {
+                    seen.push(effort);
+                }
+            }
+            Answer::known(seen.into_iter().map(ChoiceInfo::of).collect())
+        }
+        Answer::Unknown { reason } => Answer::unknown(reason.clone()),
+        Answer::NotSupported => Answer::NotSupported,
+    }
+}
+
+/// A thread's time as the app server wrote it: Unix seconds or text.
+fn time_text(time: &Value) -> Option<String> {
+    match time {
+        Value::String(text) => Some(text.clone()),
+        Value::Number(seconds) => Some(seconds.to_string()),
+        _ => None,
+    }
+}
+
+/// The threads in the app server's answer to `thread/list`. An answer that is an error is
+/// unknown, saying which Codex was asked (`version`) and what it said.
+fn sessions_of(answer: &Value, version: Option<&str>) -> Answer<SessionList> {
+    let Some(threads) = answer["result"]["data"].as_array() else {
+        let said = answer["error"]["message"].as_str().unwrap_or("no list");
+        let which = version.map_or_else(
+            || "this Codex".to_owned(),
+            |version| format!("Codex {version}"),
+        );
+        return Answer::unknown(format!("{which} did not list its threads: {said}"));
+    };
+    Answer::known(SessionList {
+        sessions: threads
+            .iter()
+            .filter_map(|thread| {
+                Some(SessionInfo {
+                    id: thread["id"].as_str()?.to_owned(),
+                    title: thread["name"]
+                        .as_str()
+                        .or(thread["preview"].as_str())
+                        .filter(|title| !title.is_empty())
+                        .map(str::to_owned),
+                    directory: thread["cwd"].as_str().map(str::to_owned),
+                    updated_at: time_text(&thread["updatedAt"]),
+                })
+            })
+            .collect(),
+        incomplete: answer["result"]["nextCursor"]
+            .as_str()
+            .filter(|cursor| !cursor.is_empty())
+            .map(|_| "Codex has more threads than its first page".to_owned()),
+    })
+}
+
+/// What Codex can start with: its models and their efforts from `model/list`, the harness-neutral
+/// modes `coqui-acp-codex` maps to its approval policy and sandbox, its threads from
+/// `thread/list`, and no other option.
+fn start_options_of(models: Answer<Vec<ModelInfo>>, sessions: Answer<SessionList>) -> StartOptions {
+    StartOptions {
+        efforts: efforts_of(&models),
+        models,
+        modes: Answer::known(
+            Mode::ALL
+                .into_iter()
+                .map(|mode| ChoiceInfo {
+                    id: mode.id().to_owned(),
+                    name: Some(mode.name().to_owned()),
+                    description: Some(mode.description().to_owned()),
+                })
+                .collect(),
+        ),
+        config: Answer::NotSupported,
+        sessions,
+    }
 }
 
 /// Codex app-server AgentHandler configuration.
@@ -230,20 +313,23 @@ impl AgentHandler for CodexHandler {
         Ok(codex_record(&query))
     }
 
-    /// The app server's `model/list`: the models Codex offers the account behind `environment`
-    /// (its `CODEX_HOME` login or API key), before any model turn. With no login it answers from
-    /// the catalog it ships with, so the list is what Codex offers, not a check of the account.
-    fn models(
+    /// The app server's `model/list` and `thread/list`: the models Codex offers the account
+    /// behind `environment` (its `CODEX_HOME` login or API key) with the efforts each takes, and
+    /// the threads it holds, before any model turn. With no login it answers from the catalog it
+    /// ships with, so the list is what Codex offers, not a check of the account. Its modes are
+    /// the harness-neutral ones `coqui-acp-codex` maps to an approval policy and a sandbox;
+    /// Codex has no other option to choose.
+    fn start_options(
         &self,
         environment: std::collections::BTreeMap<String, String>,
-    ) -> Result<ModelListing, ProviderError> {
+    ) -> Result<StartOptions, ProviderError> {
         let start = self.config.millis(self.config.start_timeout_ms);
         let request = self.config.millis(self.config.request_timeout_ms);
         let asked = listing::ask(
             &self.config.executable,
             &["app-server"],
             &environment,
-            start + request,
+            start + request * 2,
             |harness| {
                 harness.send(&json!({
                     "id": 1,
@@ -253,15 +339,32 @@ impl AgentHandler for CodexHandler {
                         "capabilities": {}
                     }
                 }))?;
-                harness.next_where(|line| line["id"] == 1)?;
+                let initialized = harness.next_where(|line| line["id"] == 1)?;
                 harness.send(&json!({ "method": "initialized", "params": {} }))?;
                 harness.send(&json!({ "id": 2, "method": "model/list", "params": {} }))?;
-                harness.next_where(|line| line["id"] == 2)
+                let models = harness.next_where(|line| line["id"] == 2)?;
+                harness.send(&json!({ "id": 3, "method": "thread/list", "params": {} }))?;
+                // A Codex that does not know the method answers an error with no id.
+                let threads = harness.next_where(|line| {
+                    line["id"] == 3 || (line["id"].is_null() && line["error"].is_object())
+                })?;
+                Ok((initialized, models, threads))
             },
         );
         Ok(match asked {
-            Ok(answer) => models_of(&answer),
-            Err(reason) => ModelListing::unknown(reason),
+            Ok((initialized, models, threads)) => {
+                let version = coqui_acp_codex::version_of(&initialized["result"]);
+                start_options_of(
+                    models_of(&models),
+                    sessions_of(&threads, version.as_deref()),
+                )
+            }
+            Err(reason) => StartOptions {
+                models: Answer::unknown(reason.clone()),
+                efforts: Answer::unknown(reason.clone()),
+                sessions: Answer::unknown(reason),
+                ..start_options_of(Answer::NotSupported, Answer::NotSupported)
+            },
         })
     }
 
@@ -2104,27 +2207,124 @@ mod tests {
     fn the_models_codex_lists_are_read_from_model_list_and_hidden_ones_are_left_out() {
         let answer = json!({"id": 2, "result": {"data": [
             {"id": "gpt-6.1-sol", "model": "gpt-6.1-sol", "displayName": "GPT-6.1-Sol",
-             "description": "Latest workhorse model", "hidden": false, "isDefault": true},
+             "description": "Latest workhorse model", "hidden": false, "isDefault": true,
+             "supportedReasoningEfforts": [
+                 {"reasoningEffort": "low", "description": "Fast"},
+                 {"reasoningEffort": "high", "description": "Deep"}]},
             {"id": "internal", "model": "internal", "hidden": true},
-            {"id": "gpt-6-astra", "displayName": "Astra"}
+            {"id": "gpt-6-astra", "displayName": "Astra",
+             "supportedReasoningEfforts": [{"reasoningEffort": "high"}, {"reasoningEffort": "xhigh"}]}
         ]}});
-        let listing = models_of(&answer);
-        assert!(listing.known);
-        let ids: Vec<_> = listing
-            .models
-            .iter()
-            .map(|model| model.id.as_str())
-            .collect();
+        let models = models_of(&answer);
+        let listed = models.value().expect("the models are known");
+        let ids: Vec<_> = listed.iter().map(|model| model.id.as_str()).collect();
         assert_eq!(ids, ["gpt-6.1-sol", "gpt-6-astra"]);
-        assert_eq!(listing.models[0].name.as_deref(), Some("GPT-6.1-Sol"));
+        assert_eq!(listed[0].name.as_deref(), Some("GPT-6.1-Sol"));
+        assert_eq!(listed[0].efforts, ["low", "high"]);
+        let efforts = efforts_of(&models);
+        let ids: Vec<_> = efforts
+            .value()
+            .unwrap()
+            .iter()
+            .map(|choice| choice.id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            ["low", "high", "xhigh"],
+            "each once, in order of appearance"
+        );
     }
 
     #[test]
     fn an_answer_without_data_is_unknown_never_empty() {
-        let listing =
+        let models =
             models_of(&json!({"id": 2, "error": {"code": -32601, "message": "no such method"}}));
-        assert!(!listing.known && listing.models.is_empty());
-        assert!(listing.unknown_because.is_some());
+        assert!(
+            matches!(&models, Answer::Unknown { reason } if !reason.is_empty()),
+            "{models:?}"
+        );
+        assert!(matches!(efforts_of(&models), Answer::Unknown { .. }));
+    }
+
+    #[test]
+    fn the_threads_codex_lists_are_sessions_and_a_next_page_says_the_list_is_cut() {
+        let answer = json!({"id": 3, "result": {"data": [
+            {"id": "0195-a", "preview": "Fix the leak", "cwd": "/work", "updatedAt": 1770000000},
+            {"id": "0195-b", "name": "Named", "preview": "ignored", "updatedAt": "2026-11-01T10:00:00Z"},
+            {"preview": "no id: not a session"}
+        ], "nextCursor": "more"}});
+        let sessions = sessions_of(&answer, Some("0.166.0"));
+        let list = sessions.value().expect("the threads are known");
+        assert_eq!(list.sessions.len(), 2);
+        assert_eq!(list.sessions[0].title.as_deref(), Some("Fix the leak"));
+        assert_eq!(list.sessions[0].directory.as_deref(), Some("/work"));
+        assert_eq!(list.sessions[0].updated_at.as_deref(), Some("1770000000"));
+        assert_eq!(list.sessions[1].title.as_deref(), Some("Named"));
+        assert!(list.incomplete.is_some());
+
+        let whole = sessions_of(
+            &json!({"id": 3, "result": {"data": [], "nextCursor": null}}),
+            None,
+        );
+        assert_eq!(whole.value().unwrap().incomplete, None);
+    }
+
+    #[test]
+    fn a_codex_that_does_not_list_threads_is_unknown_with_its_version() {
+        let refused =
+            json!({"error": {"code": -32600, "message": "unknown variant `thread/list`"}});
+        let sessions = sessions_of(&refused, Some("0.100.0"));
+        match sessions {
+            Answer::Unknown { reason } => {
+                assert!(reason.contains("Codex 0.100.0"), "{reason}");
+                assert!(reason.contains("unknown variant"), "{reason}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn what_codex_has_no_such_thing_as_is_declared_and_its_modes_are_the_adapters() {
+        let options = start_options_of(
+            Answer::known(vec![ModelInfo {
+                id: "m".to_owned(),
+                name: None,
+                description: None,
+                efforts: vec!["low".to_owned()],
+            }]),
+            Answer::NotSupported,
+        );
+        assert_eq!(options.config, Answer::NotSupported);
+        let modes: Vec<_> = options
+            .modes
+            .value()
+            .unwrap()
+            .iter()
+            .map(|choice| choice.id.as_str())
+            .collect();
+        assert_eq!(modes, ["manual", "accept_edits", "auto", "plan", "bypass"]);
+        assert_eq!(options.sessions, Answer::NotSupported);
+        assert!(options.efforts.is_known());
+    }
+
+    #[test]
+    fn a_codex_that_cannot_run_has_unknown_models_efforts_and_sessions_and_its_declared_modes() {
+        let config = CodexConfig {
+            executable: "ai6-no-such-codex".to_owned(),
+            ..CodexConfig::default()
+        };
+        let options = CodexHandler::try_from(config)
+            .unwrap()
+            .start_options(Default::default())
+            .unwrap();
+        assert!(
+            matches!(options.models, Answer::Unknown { .. }),
+            "{options:?}"
+        );
+        assert!(matches!(options.efforts, Answer::Unknown { .. }));
+        assert!(matches!(options.sessions, Answer::Unknown { .. }));
+        assert!(options.modes.is_known());
+        assert_eq!(options.config, Answer::NotSupported);
     }
 
     /// Against the real Codex on this machine, with an empty `CODEX_HOME`, no login and no
@@ -2156,9 +2356,16 @@ mod tests {
         ]);
         std::fs::create_dir_all(home.path().join(".codex")).unwrap();
         let handler = CodexHandler::try_from(CodexConfig::default()).unwrap();
-        let listing = handler.models(environment).unwrap();
-        assert!(listing.known, "{listing:?}");
-        assert!(!listing.models.is_empty(), "{listing:?}");
+        let options = handler.start_options(environment).unwrap();
+        let models = options
+            .models
+            .value()
+            .unwrap_or_else(|| panic!("{options:?}"));
+        assert!(!models.is_empty(), "{options:?}");
+        assert!(
+            options.sessions.is_known(),
+            "thread/list answers with no login: {options:?}"
+        );
     }
     use std::io::{BufRead, BufReader, Read, Write};
     use std::process::{Child, ChildStdin, Command, Stdio};
