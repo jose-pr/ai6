@@ -176,6 +176,15 @@ class AssistantController extends ChangeNotifier {
   /// A message asked before the conversation was ready, sent when it is.
   ({String text, OoRoute? route})? _pending;
 
+  /// The last message sent while connected, kept until the conversation shows it: a socket that
+  /// dies before the log has it would lose it, so a `ready` whose entries lack it sends it once more.
+  Map<String, Object?>? _unanswered;
+  int _saidBefore = 0;
+
+  int _said(Object? text) => entries
+      .where((entry) => entry.role == 'person' && entry.text == text)
+      .length;
+
   /// Opens the socket and says hello, resuming the last conversation when there is one.
   void open() {
     if (_channel != null) return;
@@ -315,6 +324,7 @@ class AssistantController extends ChangeNotifier {
           for (final entry in message['entries'] as List? ?? const [])
             AssistantEntry.fromJson((entry as Map).cast<String, Object?>()),
         ];
+        _resendUnanswered();
         if (_pending case final pending?) {
           _pending = null;
           _channel?.send(
@@ -330,6 +340,9 @@ class AssistantController extends ChangeNotifier {
           (message['entry'] as Map).cast<String, Object?>(),
         );
         entries = [...entries, entry];
+        if (entry.role == 'person' && entry.text == _unanswered?['text']) {
+          _unanswered = null;
+        }
         if (entry.role == 'person' && _noticeAfterEcho != null) {
           entries = [
             ...entries,
@@ -394,13 +407,29 @@ class AssistantController extends ChangeNotifier {
   }) {
     if (text.trim().isEmpty) return;
     _noticeAfterEcho = notice;
-    _send({
+    final frame = <String, Object?>{
       'type': 'message',
       'text': text,
       if (route != null) 'route': route.toJson(),
       if (images.isNotEmpty)
         'images': [for (final image in images) image.toJson()],
-    });
+    };
+    if (connected) {
+      _unanswered = frame;
+      _saidBefore = _said(text);
+    }
+    _send(frame);
+  }
+
+  /// Sends the last message again, once, when the conversation `ready` just read does not end
+  /// with it: the socket died before it was logged.
+  void _resendUnanswered() {
+    final frame = _unanswered;
+    if (frame == null) return;
+    _unanswered = null;
+    // The same words said before are not this message: it is logged when there are more of them.
+    if (_said(frame['text']) > _saidBefore) return;
+    _channel?.send(jsonEncode(frame));
   }
 
   String? _noticeAfterEcho;

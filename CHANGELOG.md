@@ -332,6 +332,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An open Moneypenny conversation survives a gateway roll. A message sent as the socket dies is sent once more when the conversation is ready again and does not show it, and a conversation the restarted gateway takes back from its log shows a turn that was in flight as ended with the notice "The gateway restarted during this turn." instead of leaving it waiting; the next message mints fresh tools.
 
 - A person is shown as `Given M. Surname`, not the directory's raw display string. When the directory supplies `givenName` and `sn` (and `initials`), the gateway composes the name for the profile, the principals the Registry keeps, the picker and Moneypenny, and sends `initials` (first letter of each) for the avatar; without them it shows the display name as before, and Outer Office derives the letters from it. A directory that gives `Surname, Given M` no longer shows the wrong initials.
 

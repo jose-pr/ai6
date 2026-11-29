@@ -6843,3 +6843,109 @@ fn the_deltas_of_one_answer_are_one_entry_until_a_tool_comes_between() {
     let roles: Vec<_> = conversation.entries.iter().map(|e| e.role).collect();
     assert_eq!(roles, [Role::Moneypenny, Role::Tools, Role::Moneypenny]);
 }
+
+/// Opens the socket resuming `conversation`, as the app does after a reconnect.
+async fn reopen(served: &Served, token: &str, conversation: &str) -> (Socket, Value) {
+    let url = format!(
+        "{}/v1/user/moneypenny",
+        served.base.replacen("http", "ws", 1)
+    );
+    let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    socket
+        .send(WsMessage::Text(
+            json!({"type": "hello", "token": token, "conversation": conversation})
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+    let ready = receive(&mut socket).await;
+    (socket, ready)
+}
+
+/// The text of the entries of a `ready` frame, by role.
+fn ready_entries(ready: &Value) -> Vec<(String, String)> {
+    ready["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            (
+                entry["role"].as_str().unwrap().to_owned(),
+                entry["text"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_conversation_resumes_with_its_entries_after_a_gateway_restart() {
+    let mut served = served(AssistantConfig::default()).await;
+    let (mut app, job) = accepted(&served, &served.operator, "how is the board").await;
+    finish(&served, &mut app, &job).await;
+    let conversation = job.conversation_id.clone();
+    served.assistant.flush_log().await;
+    drop(app);
+
+    served.restart().await;
+    let (_socket, ready) = reopen(&served, &served.operator, &conversation).await;
+    assert_eq!(ready["conversation"], conversation.as_str(), "{ready}");
+    assert_eq!(ready["busy"], false, "{ready}");
+    let entries = ready_entries(&ready);
+    assert_eq!(
+        entries.first(),
+        Some(&("person".to_owned(), "how is the board".to_owned())),
+        "{ready}"
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|(role, text)| role == "moneypenny" && text == "Done."),
+        "{ready}"
+    );
+}
+
+#[tokio::test]
+async fn the_next_message_after_a_restart_gets_fresh_tools() {
+    let mut served = served(AssistantConfig::default()).await;
+    let (mut app, first) = accepted(&served, &served.operator, "first").await;
+    finish(&served, &mut app, &first).await;
+    let conversation = first.conversation_id.clone();
+    served.assistant.flush_log().await;
+    drop(app);
+
+    served.restart().await;
+    let (mut app, _) = reopen(&served, &served.operator, &conversation).await;
+    say(&mut app, "second", None).await;
+    let job = take(&served, "hq").await;
+    assert_eq!(job.conversation_id, conversation);
+    assert!(!job.mcp_token.is_empty());
+    // The tools of the old gateway's token are gone with its memory; the new one works.
+    let listed = mcp(&served, &job.mcp_token, "tools/list", json!({})).await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let board = call_tool(&served, &job.mcp_token, "board", json!({})).await;
+    assert_eq!(board["isError"], false, "{board}");
+}
+
+#[tokio::test]
+async fn a_turn_in_flight_at_the_restart_is_shown_ended_with_a_notice() {
+    let mut served = served(AssistantConfig::default()).await;
+    // Accepted, never answered: the gateway goes away mid-turn.
+    let (app, job) = accepted(&served, &served.operator, "slow question").await;
+    let conversation = job.conversation_id.clone();
+    served.assistant.flush_log().await;
+    drop(app);
+
+    served.restart().await;
+    let (_socket, ready) = reopen(&served, &served.operator, &conversation).await;
+    assert_eq!(ready["busy"], false, "{ready}");
+    let entries = ready_entries(&ready);
+    assert_eq!(
+        entries.last(),
+        Some(&(
+            "notice".to_owned(),
+            "The gateway restarted during this turn.".to_owned()
+        )),
+        "{ready}"
+    );
+}

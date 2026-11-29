@@ -975,6 +975,44 @@ void main() {
       expect(channels, hasLength(before + 1), reason: 'ready starts over');
     });
 
+    testWidgets('a message sent as the socket dies is sent once when the '
+        'conversation is ready again', (tester) async {
+      await panel(tester);
+      ready(channels.last);
+      await tester.pump();
+      controller.say('check the board');
+      expect(channels.last.sent.last['text'], 'check the board');
+
+      // The socket dies before the log has the message.
+      channels.last.dropped();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(channels, hasLength(2));
+      ready(channels.last);
+      await tester.pump();
+      final sent = channels.last.sent.where((f) => f['type'] == 'message');
+      expect(sent.map((f) => f['text']), ['check the board']);
+
+      // Once the conversation shows it, a later reconnect does not send it again.
+      channels.last.answer({
+        'type': 'entry',
+        'entry': {'role': 'person', 'text': 'check the board', 'at': 1.0},
+      });
+      await tester.pump();
+      channels.last.dropped();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      channels.last.answer({
+        'type': 'ready',
+        'conversation': 'c-1',
+        'entries': [
+          {'role': 'person', 'text': 'check the board', 'at': 1.0},
+        ],
+      });
+      await tester.pump();
+      expect(channels.last.sent.where((f) => f['type'] == 'message'), isEmpty);
+    });
+
     testWidgets('a socket that never says ready counts as dropped', (
       tester,
     ) async {

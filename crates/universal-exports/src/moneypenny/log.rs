@@ -215,6 +215,22 @@ pub(crate) fn rebuild(
             bounds,
         );
     }
+    // A log that ends on the person's words, or on tools with no answer after them, is a turn the
+    // gateway lost: it is shown ended, never left waiting.
+    if let Some(last) = conversation.entries.back()
+        && matches!(last.role, Role::Person | Role::Tools)
+    {
+        let at = last.at;
+        conversation.push(
+            Entry {
+                role: Role::Notice,
+                text: "The gateway restarted during this turn.".to_owned(),
+                at,
+                data: None,
+            },
+            bounds,
+        );
+    }
     for entry in &mut conversation.entries {
         if entry.role == Role::Proposal
             && let Some(data) = entry.data.as_mut()
