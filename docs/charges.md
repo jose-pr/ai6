@@ -538,6 +538,12 @@ A Source never starts work. A tracker or CI item the Operation's Sources poll is
 it is `new`, `changed` or `due`. The Cable is untrusted text like any other. The charge needs the
 Cable grant to receive in its Operation; without one the Report is still filed and waits open.
 
+A notice that could not be delivered (no charge Agent may receive it, or the Registry did not take it)
+is not lost: the Report records when and why (`untold`, `untold_reason`), and the Headquarters poll tick
+tells the charge again, with the charge's roster Agent as it is then, once `[sources] retry_untold_every`
+seconds (60 by default) have passed since the failure. The notice is keyed, so one that went through
+meanwhile is the Cable already sent. `none` retells only when the item changes.
+
 The charge has these tools for them, beside its Mission tools; `reports` and `read_report` (see
 [Reports](reports.md)) list and read any Report of its Operation it may read, and `assess_report` and
 `reopen_report` take any of them, not only items:

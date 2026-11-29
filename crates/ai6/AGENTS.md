@@ -2885,7 +2885,9 @@ pub struct ReportLink { pub kind: ReportLinkKind, pub id: String } // new(kind, 
     pub revision: u64 /* 1 when new; a write to a known kind names the one it read */,
     pub updated_by: Option<String> /* person:ID, agent:CODENAME or moneypenny:ID */,
     pub exposures: Vec<String> /* how the writing Run was exposed */,
-    pub proposes: Option<ReportProposes> /* what an open proposal changes */ }
+    pub proposes: Option<ReportProposes> /* what an open proposal changes */,
+    pub untold: Option<f64> /* a Source item's charge could not be told: when the last try failed */,
+    pub untold_reason: Option<String> }
 pub const KNOWN_KINDS: [&str; 4] /* memory, tradecraft, rule, contact */; pub const RETIRED: &str;
 pub fn is_known_kind(&str) -> bool;
 #[non_exhaustive] pub struct ReportProposes { pub target: String, pub revision: u64, pub forget: bool }

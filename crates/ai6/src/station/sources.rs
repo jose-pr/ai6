@@ -770,17 +770,93 @@ fn notice_of(instance: &str, change: &str, report: &Report) -> (String, String) 
     )
 }
 
-fn tell(intake: &Intake<'_>, instance: &str, change: &str, report: &Report) {
+fn tell(
+    registry: &dyn RegistryBackend,
+    intake: &Intake<'_>,
+    instance: &str,
+    change: &str,
+    report: &Report,
+) {
     let Some(notify) = intake.notify else {
         return;
     };
     let (body, key) = notice_of(instance, change, report);
-    if let Err(error) = notify(instance, &body, &key) {
-        eprintln!(
-            "ai6: source {instance}: the charge was not told of item {:?}: {error}",
-            report.id
-        );
+    match notify(instance, &body, &key) {
+        Err(error) => {
+            eprintln!(
+                "ai6: source {instance}: the charge was not told of item {:?}: {error}",
+                report.id
+            );
+            note_untold(registry, &report.id, Some(error));
+        }
+        Ok(()) if report.untold.is_some() => note_untold(registry, &report.id, None),
+        Ok(()) => {}
     }
+}
+
+/// Marks the Report `id` as one its charge was not told of, with why, or as told.
+fn note_untold(registry: &dyn RegistryBackend, id: &str, failed: Option<String>) {
+    let now = unix_seconds() as f64;
+    let result = registry.change_report(id, &mut |report| {
+        match &failed {
+            Some(why) => {
+                report.untold = Some(now);
+                report.untold_reason = Some(why.chars().take(500).collect());
+            }
+            None => {
+                report.untold = None;
+                report.untold_reason = None;
+            }
+        }
+        Ok(())
+    });
+    if let Err(error) = result {
+        eprintln!("ai6: Report {id}: its notice state was not kept: {error}");
+    }
+}
+
+/// Tells the charge again of each open item of `operation` whose last notice failed, once
+/// `every` has passed since that failure; how many it tried. The notice is keyed, so one that
+/// went through meanwhile is the Cable already sent and is not sent twice.
+pub(crate) fn retell_untold(
+    registry: &dyn RegistryBackend,
+    operation: &str,
+    intake: &Intake<'_>,
+    every: crate::bounds::TimeLimit,
+    now: f64,
+) -> usize {
+    use crate::directorates::registry::reports::{ReportFilter, ReportScope, ReportState};
+    let Some(every) = every.get() else {
+        return 0;
+    };
+    if intake.notify.is_none() {
+        return 0;
+    }
+    let reports = match registry.reports(
+        &ReportFilter::all()
+            .in_scope(ReportScope::Operation(operation.to_owned()))
+            .of_kind(source_items::ITEM_KIND)
+            .in_state(ReportState::Open),
+    ) {
+        Ok(reports) => reports,
+        Err(error) => {
+            eprintln!("ai6: Operation {operation}: its untold items are unreadable: {error}");
+            return 0;
+        }
+    };
+    let mut tried = 0;
+    for report in reports {
+        let (ReportFiler::Source { source, .. }, Some(failed)) = (&report.filer, report.untold)
+        else {
+            continue;
+        };
+        if now - failed < every.as_secs_f64() {
+            continue;
+        }
+        tell(registry, intake, source, "retold", &report);
+        tried += 1;
+    }
+    tried
 }
 
 /// Polls one source once and takes what it found; the cursor advances after the items
@@ -825,11 +901,11 @@ pub(crate) fn poll_source(
         match source_items::offer(registry, operation, provider, item, unix_seconds() as f64) {
             Ok(Offered::Filed(report)) => {
                 summary.reported += 1;
-                tell(intake, provider, "new", &report);
+                tell(registry, intake, provider, "new", &report);
             }
             Ok(Offered::Changed { report, .. }) => {
                 summary.reported += 1;
-                tell(intake, provider, "changed", &report);
+                tell(registry, intake, provider, "changed", &report);
                 if source_items::is_mission(&report) {
                     let roles = assessed_roles(&report, intake);
                     queue_item(registry, station, ids, item, reopening, roles, &mut summary);
@@ -984,7 +1060,7 @@ pub(crate) fn settle_items(
         Ok(opened) => {
             for report in opened {
                 if let ReportFiler::Source { source, .. } = &report.filer {
-                    tell(intake, source, "due", &report);
+                    tell(registry, intake, source, "due", &report);
                 }
             }
         }
@@ -2236,7 +2312,16 @@ impl SourceDesk {
             relay
                 .notice(&from, &operation.id, agent, body.to_owned(), key)
                 .map(|_| ())
-                .map_err(|error| format!("{error:?}"))
+                .map_err(|error| match error {
+                    crate::directorates::registry::cables::CableRelayError::Unavailable => {
+                        "no charge Agent may receive it: its grant or inbound mode refuses the notice"
+                            .to_owned()
+                    }
+                    crate::directorates::registry::cables::CableRelayError::RegistryUnavailable => {
+                        "the Registry could not take the notice".to_owned()
+                    }
+                    other => format!("the notice was refused: {other}"),
+                })
         }))
     }
 
@@ -2291,6 +2376,13 @@ impl SourceDesk {
             };
             if intake.mode == SourceIntake::Charge && !polled.is_empty() {
                 settle_items(registry, &self.station, &operation.id, &polled, &intake);
+                retell_untold(
+                    registry,
+                    &operation.id,
+                    &intake,
+                    self.limits().retry_untold_every,
+                    unix_seconds() as f64,
+                );
             }
             for setup in &setups {
                 let setup = match setup {

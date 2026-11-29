@@ -432,6 +432,11 @@ pub struct SourceLimits {
     #[schema(title = "Check a tracker's write path every")]
     #[map(default = SourceLimits::default().canary_every)]
     pub canary_every: TimeLimit,
+    /// Seconds before an item whose charge could not be told of it is told again, each pass of the
+    /// Headquarters poll tick; `none` tells it again only when the item changes.
+    #[schema(title = "Tell a missed item again after")]
+    #[map(default = SourceLimits::default().retry_untold_every)]
+    pub retry_untold_every: TimeLimit,
 }
 
 impl Default for SourceLimits {
@@ -453,6 +458,7 @@ impl Default for SourceLimits {
             read_bytes: Limit::at(16 * 1024),
             missed_polls: Limit::at(3),
             canary_every: TimeLimit::secs(15 * 60),
+            retry_untold_every: TimeLimit::secs(60),
         }
     }
 }

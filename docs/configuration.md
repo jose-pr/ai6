@@ -1328,6 +1328,7 @@ provider applied before it was a key; the provider's API header lists them with 
 | `read_bytes` | 16 KiB | **Longest live tracker read asked for.** The most bytes of one live tracker read Universal Exports asks for. |
 | `missed_polls` | 3 | **Polls a Source may miss.** Poll intervals a Source may go without a finished poll before the Station is degraded and names it; `none` never flags one. |
 | `canary_every` | 900 | **Check a tracker's write path every.** Seconds between checks that each tracker instance still takes writes; `none` never checks. |
+| `retry_untold_every` | 60 | **Tell a missed item again after.** Seconds before an item whose charge could not be told of it is told again, each pass of the Headquarters poll tick; `none` tells it again only when the item changes. |
 <!-- schema:record.station.sources:end -->
 
 `[transports]`

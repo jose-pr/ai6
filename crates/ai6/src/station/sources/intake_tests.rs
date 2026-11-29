@@ -615,3 +615,102 @@ fn a_done_mission_is_not_retaken() {
     assert_eq!((summary.reopened, summary.skipped), (0, 1));
     assert!(registry.list_new().unwrap().is_empty());
 }
+
+/// A notifier that fails while `healthy` is clear, as a charge no Agent can receive for does.
+fn flaky<'a>(
+    healthy: &'a std::sync::atomic::AtomicBool,
+    told: &'a Told,
+) -> impl Fn(&str, &str, &str) -> Result<(), String> + 'a {
+    move |instance, body, key| {
+        if !healthy.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("no charge Agent may receive it".to_owned());
+        }
+        told.lock()
+            .unwrap()
+            .push((instance.to_owned(), body.to_owned(), key.to_owned()));
+        Ok(())
+    }
+}
+
+#[test]
+fn an_item_whose_notice_failed_is_told_again_on_the_next_tick_and_only_once() {
+    use crate::bounds::TimeLimit;
+    let state = tempfile::tempdir().unwrap();
+    let registry = FileRegistry::open(state.path());
+    let healthy = std::sync::atomic::AtomicBool::new(false);
+    let told = Told::default();
+    let notify = flaky(&healthy, &told);
+    let intake = Intake {
+        mode: SourceIntake::Charge,
+        notify: Some(&notify),
+        role: None,
+        events: &[],
+    };
+    let source = Items::of(vec![item("o/r#1", "It fails.")]);
+    poll(&registry, &source, &intake);
+    assert!(told.lock().unwrap().is_empty());
+    let found = reports(&registry);
+    assert!(found[0].untold.is_some(), "the failure is on the Report");
+    assert!(
+        found[0]
+            .untold_reason
+            .as_deref()
+            .is_some_and(|why| why.contains("no charge Agent")),
+        "{:?}",
+        found[0].untold_reason
+    );
+
+    // A tick while it is still unavailable tries again and keeps it untold.
+    let later = unix_seconds() as f64 + 5.0;
+    let every = TimeLimit::secs(1);
+    assert_eq!(retell_untold(&registry, "G", &intake, every, later), 1);
+    assert!(reports(&registry)[0].untold.is_some());
+    assert!(told.lock().unwrap().is_empty());
+
+    // The charge becomes available: the next tick tells it, once, and clears the mark.
+    healthy.store(true, std::sync::atomic::Ordering::Release);
+    assert_eq!(
+        retell_untold(&registry, "G", &intake, every, later + 5.0),
+        1
+    );
+    assert_eq!(told.lock().unwrap().len(), 1);
+    assert_eq!(reports(&registry)[0].untold, None);
+    assert_eq!(reports(&registry)[0].untold_reason, None);
+    assert_eq!(
+        retell_untold(&registry, "G", &intake, every, later + 10.0),
+        0
+    );
+    assert_eq!(told.lock().unwrap().len(), 1, "told only once");
+}
+
+#[test]
+fn a_retry_untold_every_of_none_leaves_the_failed_notice_for_the_next_change() {
+    use crate::bounds::TimeLimit;
+    let state = tempfile::tempdir().unwrap();
+    let registry = FileRegistry::open(state.path());
+    let healthy = std::sync::atomic::AtomicBool::new(false);
+    let told = Told::default();
+    let notify = flaky(&healthy, &told);
+    let intake = Intake {
+        mode: SourceIntake::Charge,
+        notify: Some(&notify),
+        role: None,
+        events: &[],
+    };
+    let source = Items::of(vec![item("o/r#1", "It fails.")]);
+    poll(&registry, &source, &intake);
+    healthy.store(true, std::sync::atomic::Ordering::Release);
+    let later = unix_seconds() as f64 + 600.0;
+    assert_eq!(
+        retell_untold(&registry, "G", &intake, TimeLimit::UNBOUNDED, later),
+        0
+    );
+    assert!(told.lock().unwrap().is_empty(), "nothing retried");
+    assert!(reports(&registry)[0].untold.is_some());
+
+    // A change to the item is told, and that clears the mark.
+    source.set(vec![item("o/r#1", "It fails on macOS.")]);
+    poll(&registry, &source, &intake);
+    assert_eq!(told.lock().unwrap().len(), 1);
+    assert_eq!(reports(&registry)[0].untold, None);
+}

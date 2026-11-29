@@ -9572,6 +9572,28 @@
               "title": "Check a tracker's write path every",
               "description": "Seconds between checks that each tracker instance still takes writes; `none` never checks.",
               "default": 900.0
+            },
+            "retry_untold_every": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "format": "seconds"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "seconds",
+              "title": "Tell a missed item again after",
+              "description": "Seconds before an item whose charge could not be told of it is told again, each pass of the Headquarters poll tick; `none` tells it again only when the item changes.",
+              "default": 60.0
             }
           },
           "additionalProperties": false,
@@ -9593,7 +9615,8 @@
             "read_wait": 20.0,
             "read_bytes": 16384,
             "missed_polls": 3,
-            "canary_every": 900.0
+            "canary_every": 900.0,
+            "retry_untold_every": 60.0
           }
         },
         "transports": {

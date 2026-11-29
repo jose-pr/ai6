@@ -601,6 +601,13 @@ pub struct Report {
     /// What it asks to change in another Report, for a proposal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proposes: Option<ReportProposes>,
+    /// For a Source item whose charge was not told of it: when the last try failed, as Unix
+    /// seconds. A retry pass tells it again, and a notice that goes through clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub untold: Option<f64>,
+    /// Why that try failed, in AI6's own words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub untold_reason: Option<String>,
 }
 
 impl Report {
@@ -646,6 +653,8 @@ impl Report {
             updated_by: None,
             exposures: Vec::new(),
             proposes: None,
+            untold: None,
+            untold_reason: None,
         }
     }
 
