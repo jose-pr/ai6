@@ -2793,3 +2793,57 @@ async fn a_charge_is_restarted_from_the_command_line_once_and_a_second_ask_is_pe
     );
     let _ = shutdown.send(());
 }
+
+#[tokio::test]
+async fn quarantine_list_prints_the_reason_and_lift_needs_one() {
+    let (server, shutdown, access_token, registry_dir) = start_gateway().await;
+    let registry = FileRegistry::open(registry_dir.path());
+    registry
+        .quarantine_agent(&ai6::Quarantine::new(
+            "007",
+            None,
+            "turned by a hostile page",
+            "operator",
+            1_000.0,
+        ))
+        .unwrap();
+    let run =
+        |args: &'static [&'static str]| ai6ctl(server.clone(), Some(access_token.clone()), args);
+
+    let listed = run(&["quarantine", "list"]).await;
+    assert!(
+        listed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    let text = String::from_utf8(listed.stdout).unwrap();
+    assert!(
+        text.starts_with("AGENT\tSCOPE\tBY\tAT\tREASON\tMISSIONS\n")
+            && text.contains("007\t(all)\toperator\t1000\tturned by a hostile page\t"),
+        "{text}"
+    );
+
+    let unexplained = run(&["quarantine", "lift", "007", "--all"]).await;
+    assert!(!unexplained.status.success(), "a lift states why");
+    assert!(
+        String::from_utf8_lossy(&unexplained.stderr).contains("--reason"),
+        "{}",
+        String::from_utf8_lossy(&unexplained.stderr)
+    );
+    let unnamed = run(&["quarantine", "lift", "007", "--reason", "checked"]).await;
+    assert!(!unnamed.status.success(), "a lift names its scope");
+    assert!(registry.is_quarantined("007", Some("G")).unwrap());
+
+    let lifted = run(&["quarantine", "lift", "007", "--all", "--reason", "checked"]).await;
+    assert!(
+        lifted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&lifted.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(lifted.stdout).unwrap(),
+        "AGENT\tLIFTED\tMISSIONS\n007\tyes\t0\n"
+    );
+    assert!(!registry.is_quarantined("007", Some("G")).unwrap());
+    let _ = shutdown.send(());
+}

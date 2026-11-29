@@ -298,6 +298,12 @@ enum Command {
         #[command(subcommand)]
         command: ledger::LedgerCommand,
     },
+    /// List the quarantined Agents with why and which Missions they hold, or lift a quarantine
+    /// with a stated reason.
+    Quarantine {
+        #[command(subcommand)]
+        command: QuarantineCommand,
+    },
     /// List Runs, optionally filtered by Operation, Mission or state.
     Runs {
         /// Keep Runs from this Operation.
@@ -1168,6 +1174,33 @@ impl AttachOptions {
             answer: limit(self.answer_wait),
         }
     }
+}
+
+#[derive(Debug, Subcommand)]
+enum QuarantineCommand {
+    /// Every quarantine you may read: the Agent, its scope, why, who raised it, when, and the
+    /// Missions it holds by ID.
+    List {
+        /// Only the quarantines of this Operation (default: every record you may read).
+        #[arg(long)]
+        operation: Option<String>,
+    },
+    /// Lift a quarantine (needs agent.configure on the Operation, or on config:agent for the
+    /// record of every Operation); its Missions return to their queues at the next pass of
+    /// the Stations that hold them.
+    Lift {
+        /// The Agent codename.
+        agent: String,
+        /// Why it is lifted, 1 to 512 characters; audited with who lifted it.
+        #[arg(long)]
+        reason: String,
+        /// Lift the record of this Operation.
+        #[arg(long, conflicts_with = "all")]
+        operation: Option<String>,
+        /// Lift the record that covers every Operation.
+        #[arg(long)]
+        all: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -2599,6 +2632,10 @@ async fn run() -> Result<(), String> {
                 plain(woken["scope"].as_str().unwrap_or(&scope)),
                 plain(woken["state"].as_str().unwrap_or("unknown"))
             );
+        }
+        Command::Quarantine { command } => {
+            let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
+            quarantine(&client, &server, &token, command).await?;
         }
         Command::Charge {
             command: ChargeCommand::Restart { scope },
@@ -4253,6 +4290,121 @@ async fn finish_response<T: DeserializeOwned>(
 
 /// Posts `verb` (`acknowledge`, `wake` or `restart`) to the charge `scope` on Universal Exports and reads its
 /// answer, naming what each refusal means.
+/// `ai6ctl quarantine`: lists the records with the Missions they hold, or lifts one with a reason.
+async fn quarantine(
+    client: &Client,
+    server: &Url,
+    access_token: &str,
+    command: QuarantineCommand,
+) -> Result<(), String> {
+    let mut url = server.clone();
+    {
+        let mut segments = url
+            .path_segments_mut()
+            .map_err(|_| "Universal Exports URL cannot contain path segments".to_owned())?;
+        match &command {
+            QuarantineCommand::List {
+                operation: Some(operation),
+            } => {
+                segments.extend(["v1", "user", "operations", operation, "quarantine"]);
+            }
+            QuarantineCommand::List { operation: None } => {
+                segments.extend(["v1", "user", "quarantine"]);
+            }
+            QuarantineCommand::Lift {
+                agent,
+                operation: Some(operation),
+                all: false,
+                ..
+            } => {
+                segments.extend([
+                    "v1",
+                    "user",
+                    "operations",
+                    operation,
+                    "quarantine",
+                    agent,
+                    "release",
+                ]);
+            }
+            QuarantineCommand::Lift {
+                agent,
+                operation: None,
+                all: true,
+                ..
+            } => {
+                segments.extend(["v1", "user", "quarantine", agent, "release"]);
+            }
+            QuarantineCommand::Lift { .. } => {
+                return Err("name an Operation with --operation, or pass --all".to_owned());
+            }
+        }
+    }
+    let request = match &command {
+        QuarantineCommand::List { .. } => client.get(url),
+        QuarantineCommand::Lift { reason, .. } => client
+            .post(url)
+            .json(&serde_json::json!({ "reason": reason })),
+    };
+    let response = request
+        .bearer_auth(access_token)
+        .send()
+        .await
+        .map_err(|error| crate::contact_failure(&error))?;
+    let status = response.status();
+    if !status.is_success() {
+        let detail = match status {
+            StatusCode::FORBIDDEN => {
+                " (agent.configure on the Operation, or on config:agent, is required)"
+            }
+            StatusCode::NOT_FOUND => " (no such quarantine)",
+            StatusCode::BAD_REQUEST => {
+                " (the reason is 1 to 512 characters without control characters)"
+            }
+            _ => "",
+        };
+        return Err(format!("Universal Exports returned HTTP {status}{detail}"));
+    }
+    let body: serde_json::Value = response
+        .json()
+        .await
+        .map_err(|_| "Universal Exports returned an invalid answer".to_owned())?;
+    match command {
+        QuarantineCommand::List { .. } => {
+            println!("AGENT\tSCOPE\tBY\tAT\tREASON\tMISSIONS");
+            for record in body.as_array().into_iter().flatten() {
+                let text = |field: &str| plain(record[field].as_str().unwrap_or(""));
+                let missions: Vec<String> = record["missions"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|id| id.as_str().map(plain))
+                    .collect();
+                println!(
+                    "{}\t{}\t{}\t{}\t{}\t{}",
+                    text("agent"),
+                    record["operation"]
+                        .as_str()
+                        .map_or("(all)".to_owned(), plain),
+                    text("by"),
+                    record["at"].as_f64().unwrap_or_default(),
+                    text("reason"),
+                    missions.join(",")
+                );
+            }
+        }
+        QuarantineCommand::Lift { agent, .. } => {
+            println!("AGENT\tLIFTED\tMISSIONS");
+            println!(
+                "{}\tyes\t{}",
+                plain(&agent),
+                body["missions"].as_u64().unwrap_or_default()
+            );
+        }
+    }
+    Ok(())
+}
+
 async fn post_to_charge(
     client: &Client,
     server: &Url,

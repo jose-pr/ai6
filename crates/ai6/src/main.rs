@@ -554,6 +554,9 @@ enum QuarantineCommand {
         /// Release the quarantine that covers every Operation.
         #[arg(long)]
         all: bool,
+        /// Why it is lifted, 1 to 512 characters; kept with the lifter in the audit history.
+        #[arg(long)]
+        reason: String,
     },
 }
 
@@ -2536,11 +2539,36 @@ fn quarantine_command(
             agent,
             operation,
             all,
+            reason,
         } => {
             let scope = scope(operation, all)?;
+            let reason = reason.trim().to_owned();
+            if reason.is_empty()
+                || reason.chars().count() > 512
+                || reason.chars().any(char::is_control)
+            {
+                return Err("--reason is 1 to 512 characters without control characters".to_owned());
+            }
             let had = registry
                 .release_quarantine(&agent, scope.as_deref())
                 .map_err(|e| e.to_string())?;
+            if had {
+                let by = std::env::var("USER")
+                    .or_else(|_| std::env::var("USERNAME"))
+                    .unwrap_or_else(|_| "operator".to_owned());
+                let audit = ai6::directorates::registry::store::AuditRecord {
+                    id: format!("agent.quarantine.release-{}", uuid::Uuid::new_v4().simple()),
+                    actor: format!("operator:{by}"),
+                    action: "agent.quarantine.release".to_owned(),
+                    operation: scope.clone().unwrap_or_default(),
+                    resource: scope.is_none().then(|| "config:agent".to_owned()),
+                    target: format!("{agent}: {reason}").chars().take(512).collect(),
+                    at: std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(1.0, |elapsed| elapsed.as_secs_f64()),
+                };
+                registry.record_audit(&audit).map_err(|e| e.to_string())?;
+            }
             Ok(if had {
                 format!("Released {agent}\n")
             } else {

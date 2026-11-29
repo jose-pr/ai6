@@ -1322,12 +1322,16 @@ location = \"registry\"
         "a release names an Operation or --all"
     );
     assert!(
-        run(&["release", "007", "--all"])
+        run(&["release", "007", "--all", "--reason", "checked"])
             .1
             .contains("not quarantined")
     );
     assert!(
-        run(&["release", "007", "--operation", "G"])
+        !run(&["release", "007", "--operation", "G"]).0,
+        "a release states why"
+    );
+    assert!(
+        run(&["release", "007", "--operation", "G", "--reason", "checked"])
             .1
             .contains("Released 007")
     );

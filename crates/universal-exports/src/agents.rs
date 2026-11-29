@@ -70,6 +70,24 @@ pub struct AgentView {
     pub holds: Vec<RosterHold>,
     /// Its grant could not be read: Stations work it at `desk`, and so does this view.
     pub grant_unreadable: bool,
+    /// Why it is quarantined here, who quarantined it and when, while it is: the record of this
+    /// Operation or of every Operation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quarantined: Option<QuarantineNotice>,
+}
+
+/// A quarantine as the Agent's view states it.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct QuarantineNotice {
+    /// Why it was quarantined.
+    pub reason: String,
+    /// Who quarantined it: a person, or `station:ID`.
+    pub by: String,
+    /// When, as Unix seconds.
+    pub at: f64,
+    /// Whether the record covers every Operation.
+    pub every_operation: bool,
 }
 
 /// One way an Agent's roster record says it reaches its model.
@@ -119,6 +137,7 @@ impl AgentView {
             promotion: None,
             holds: Vec::new(),
             grant_unreadable: false,
+            quarantined: None,
         }
     }
 }
@@ -312,7 +331,17 @@ pub(crate) async fn list(
         let holds = registry
             .holds(&operation)
             .map_err(|_| ApiError::internal())?;
+        let quarantines = registry.quarantines().map_err(|_| ApiError::internal())?;
         for view in views.values_mut() {
+            view.quarantined = quarantines
+                .iter()
+                .find(|record| record.covers(&view.agent, Some(&operation)))
+                .map(|record| QuarantineNotice {
+                    reason: record.reason.clone(),
+                    by: record.by.clone(),
+                    at: record.at,
+                    every_operation: record.operation.is_none(),
+                });
             view.holds = holds
                 .iter()
                 .filter(|hold| hold.agent == view.agent && (reads_roster || hold.holds_agent()))
@@ -1339,6 +1368,49 @@ mod tests {
             .unwrap();
         assert_eq!(all["window_days"], 0, "the request's window wins");
         assert!(all["from"].is_null());
+    }
+
+    #[tokio::test]
+    async fn a_mission_held_by_a_quarantine_shows_the_reason_in_its_detail() {
+        let served = served_with(CONFIGURERS).await;
+        served
+            .registry
+            .check_in(
+                "hq",
+                BTreeMap::from([(
+                    "operation_policies".to_owned(),
+                    serde_json::json!({"G": {"operation": "G", "agents": [{"id": "007"}]}}),
+                )]),
+            )
+            .unwrap();
+        let before: serde_json::Value = agents(&served.base, &served.operator)
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert!(before[0].get("quarantined").is_none());
+        served
+            .registry
+            .quarantine_agent(&ai6::Quarantine::new(
+                "007",
+                None,
+                "turned by a page",
+                "station:hq",
+                1_000.0,
+            ))
+            .unwrap();
+        let views: serde_json::Value = agents(&served.base, &served.operator)
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            views[0]["quarantined"],
+            serde_json::json!({
+                "reason": "turned by a page", "by": "station:hq", "at": 1000.0,
+                "every_operation": true,
+            })
+        );
     }
 
     #[tokio::test]

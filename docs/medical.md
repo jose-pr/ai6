@@ -129,6 +129,7 @@ stalls = 3          # stalls or loops within the window; 0 turns the trigger off
 budget_stops = 2    # budget hard stops within the window; 0 turns it off
 blown = true        # one blown cover
 window_hours = 24
+reroute = true      # move its Missions to the next qualified Agent for their role
 ```
 
 An operator can quarantine an Agent at any time:
@@ -136,7 +137,7 @@ An operator can quarantine an Agent at any time:
 ```console
 ai6 quarantine add 007 "writes outside its brief" --operation G
 ai6 quarantine list
-ai6 quarantine release 007 --operation G
+ai6 quarantine release 007 --operation G --reason "checked its page history"
 ```
 
 or through Universal Exports (needs `agent.configure` on the Operation):
@@ -144,11 +145,25 @@ or through Universal Exports (needs `agent.configure` on the Operation):
 ```console
 POST /v1/user/operations/G/quarantine/007           { "reason": "..." }
 GET  /v1/user/operations/G/quarantine
-POST /v1/user/operations/G/quarantine/007/release
+POST /v1/user/operations/G/quarantine/007/release   { "reason": "..." }
+GET  /v1/user/quarantine                                 (every record, with the Missions it holds)
+POST /v1/user/quarantine/007/release                     { "reason": "..." }   (the record of every Operation)
 ```
+
+The last two need `agent.configure` on `config:agent`. A lift states why (1 to 512 characters): the
+reason and who lifted it are audited as `agent.quarantine.release` and kept in the Registry's audit
+history. `ai6ctl quarantine list [--operation OP]` and `ai6ctl quarantine lift AGENT --reason TEXT
+(--operation OP | --all)` do the same from a workstation, and the Agents view of an Operation shows
+`quarantined` (why, who, when) for an Agent held.
+
+By default a quarantine reroutes: a Mission of the Agent that has a role moves to the next qualified
+Agent (the timeline says `rerouted`), and a brief pinned to the Agent is placed on the next one. With
+`reroute = false`, or when nobody else qualifies, the Mission stays `quarantined` with
+`Agent "007" quarantined: <reason>` on it and the Station reports `quarantine-held` until an operator
+lifts the quarantine.
 
 Only an operator releases a quarantine. Releasing it returns each stopped Mission to the
 queue, assigned to the next qualified Agent when there is one; an operator can instead
 abandon the Mission. A quarantine of every Operation (`ai6 quarantine add` without
-`--operation`) is released with `ai6 quarantine release AGENT --all` on a Station, since no
-single Operation's permission covers it.
+`--operation`) is released with `ai6 quarantine release AGENT --all --reason TEXT` on a Station, or
+with the gateway route above.
