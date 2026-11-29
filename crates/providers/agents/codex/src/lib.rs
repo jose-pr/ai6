@@ -413,6 +413,11 @@ impl AgentHandler for CodexHandler {
         Ok(Some(NO_SKILL_LIST.to_owned()))
     }
 
+    /// An assistant has no web tool, and its scripts have no network under any policy.
+    fn assistant_network(&self) -> Result<Option<String>, ProviderError> {
+        Ok(None)
+    }
+
     fn start(
         &self,
         request: AgentStart,
@@ -5061,6 +5066,7 @@ mod tests {
             std::env::temp_dir().join(format!("ai6-codex-context-{}.md", std::process::id()));
         std::fs::write(&context, "CONTEXT-FILE-MARKER: her memory\n").unwrap();
         let mut mode = AssistantMode::moneypenny();
+        mode.network.policy = "limited".to_owned();
         mode.interpreters.push("python3".to_owned());
         mode.files = vec!["personal".to_owned(), "scratch".to_owned()];
         mode.context_file = Some(context.to_string_lossy().into_owned());
@@ -5781,6 +5787,17 @@ mod tests {
             handler.assistant_skills().unwrap().is_some(),
             "a Station installs no skill for it"
         );
+    }
+
+    #[test]
+    fn her_default_network_is_denied_and_the_handler_keeps_to_it() {
+        assert_eq!(AssistantMode::moneypenny().network.policy, "denied");
+        let handler = CodexHandler::try_from(CodexConfig {
+            executable: "codex".to_owned(),
+            ..CodexConfig::default()
+        })
+        .unwrap();
+        assert_eq!(handler.assistant_network().unwrap(), None);
     }
 
     #[test]

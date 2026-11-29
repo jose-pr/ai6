@@ -2880,7 +2880,7 @@
           "title": "Network",
           "description": "What her web tools and scripts may reach besides her own tools.",
           "x-section": "reach",
-          "default": "limited"
+          "default": "denied"
         },
         "allowed_hosts": {
           "type": "array",
@@ -7116,6 +7116,37 @@
           "title": "Named accounts only",
           "description": "Only a route or Mission that names an account may draw from it.",
           "default": false
+        },
+        "assistant_network": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "denied",
+                "limited",
+                "open"
+              ],
+              "x-enum-labels": {
+                "denied": "None: no web tools, and scripts reach no host",
+                "limited": "Limited: only the hosts listed",
+                "open": "Open: all the Station reaches, and web search"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Moneypenny's network",
+          "description": "What Moneypenny's runs on this pool's accounts reach, in place of the `assistant` record's network: `limited` and `open` are reported weakenings. Unset: the `assistant` record's."
+        },
+        "assistant_allowed_hosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "title": "Moneypenny's hosts",
+          "description": "The hosts a `limited` Moneypenny network reaches.",
+          "default": []
         },
         "account": {
           "type": "object",

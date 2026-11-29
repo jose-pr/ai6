@@ -965,7 +965,7 @@ impl AssistantSettings {
     pub fn changes_from(&self, current: &AssistantSettings) -> Vec<String>;
 }
 #[non_exhaustive] #[derive(Default, PartialOrd, Ord)] // serde lowercase; Denied < Limited < Open
-pub enum NetworkPolicy { Denied, #[default] Limited, Open }
+pub enum NetworkPolicy { #[default] Denied, Limited, Open }
 impl NetworkPolicy { pub fn as_str(self) -> &'static str; }
 #[derive(Default, Serialize, Deserialize)] // serde: unknown keys refused; every key optional
 pub struct AssistantNarrowing;  // interpreters, network, allowed_hosts, denied_networks,
@@ -4567,7 +4567,10 @@ impl Account { pub fn name(&self) -> &str; pub fn kind(&self) -> AccountKind;
     pub fn variable(&self, handler: &str) -> Option<String>;   // env, else the kind's, else CLAUDE_CONFIG_DIR/CODEX_HOME
     pub fn weakening(&self, pool: &str) -> Option<String> }    // ConfigDir and the Codex login kinds
 pub struct AccountPool;   // AccountPool::new(id, handler) .operations(globs) .strategy(s) .account(a) .login_command(argv)
+                          // .assistant_network(Option<NetworkPolicy>, hosts): Moneypenny's network on its accounts
 impl AccountPool { pub fn id(&self) -> &str; pub fn handler(&self) -> &str;
+    pub fn assistant_network_policy(&self) -> Option<NetworkPolicy>; pub fn assistant_hosts(&self) -> &[String];
+    pub fn weakenings(&self) -> Vec<String>;   // pool.<id>.assistant_network, when looser than denied
     pub fn operation_globs(&self) -> &[String]; pub fn balancing(&self) -> PoolStrategy;
     pub fn accounts(&self) -> impl Iterator<Item = &Account>; pub fn get(&self, name: &str) -> Option<&Account>;
     pub fn login(&self) -> &[String];                  // default ["codex"]
@@ -5093,7 +5096,7 @@ sessions: Answer<SessionList { sessions: Vec<SessionInfo { id, title?, directory
 `NotSupported` (serde and Guatiao tag `state`: `known`, `unknown`, `not_supported`; `Answer::known`, `::unknown`,
 `is_known`, `value`). `Unknown` is a question the harness can answer and did not; `NotSupported` is only ever the
 handler declaring, or an ACP agent not advertising the question, never inferred from a missing report. The handler
-kind's floor hash is now 2096905737 (pinned in a test), so every handler library is rebuilt.
+kind's floor hash became 2096905737 there (it has moved since, below), so every handler library is rebuilt.
 `section_00::listing::ask(program, args, environment, wait, |harness| ...)` runs a
 harness that speaks JSON lines with exactly `environment`, kills it afterwards and returns what the
 closure reads (`Harness::send`, `Harness::next_where`); no credential of `environment` is ever part
@@ -5109,6 +5112,12 @@ answer for its source, or is unknown. It keeps the answers
 `AgentHandler::clearance_refusal(&self, clearance: String) -> Result<Option<String>, ProviderError>`
 says why the handler, with its settings, would refuse a Mission's Run at that clearance; a route
 that would be refused is passed over (default: `None`).
+`AgentHandler::assistant_network(&self) -> Result<Option<String>, ProviderError>` is appended too:
+`None` when the harness can be kept to an assistant's MCP servers and the network its mode
+allows, else why not; the default answers that it cannot, so a Station starts Moneypenny on such
+a handler only when her network is `open`. Claude, Codex and Antigravity answer `None`; `acp`
+keeps the default. The slot moved the handler kind's floor hash to 50925675 (pinned in a
+test), so every handler library is rebuilt.
 `AgentHandler::assistant_scripts(&self, environment: BTreeMap<String, String>) ->
 Result<Option<String>, ProviderError>` is another appended slot: `None` when the harness,
 started with `environment`, can run an assistant's interpreters inside its own sandbox on this
@@ -5204,7 +5213,7 @@ pub struct AssistantMode { pub mcp_servers: Vec<McpServerRef>,
                            pub context_file: Option<String> /* serde default; absolute, outside the working directory */ }
 pub struct McpServerRef { pub name: String /* moneypenny */,
                           pub env_prefix: String /* AI6_MONEYPENNY_MCP: <prefix>_URL, <prefix>_TOKEN */ }
-pub struct AssistantNetwork { pub policy: String /* limited (default) | denied | open */,
+pub struct AssistantNetwork { pub policy: String /* denied (default) | limited | open */,
                               pub allowed_hosts: Vec<String>,
                               pub denied: Vec<String> /* serde default; denied::DenyEntry
                                                          strings; empty denies nothing */ }

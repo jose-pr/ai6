@@ -755,6 +755,9 @@ struct RawPool {
     login_command: Option<Vec<String>>,
     #[serde(default)]
     named_only: bool,
+    assistant_network: Option<crate::NetworkPolicy>,
+    #[serde(default)]
+    assistant_allowed_hosts: Vec<String>,
     #[serde(default)]
     account: BTreeMap<String, RawAccount>,
 }
@@ -785,7 +788,8 @@ impl RawPool {
     fn into_pool(self, id: String) -> Result<AccountPool, String> {
         let mut pool = AccountPool::new(&id, self.handler)
             .operations(self.operations)
-            .named_only(self.named_only);
+            .named_only(self.named_only)
+            .assistant_network(self.assistant_network, self.assistant_allowed_hosts);
         if let Some(strategy) = self.strategy {
             pool = pool.strategy(PoolStrategy::parse(&strategy).ok_or_else(|| {
                 format!(

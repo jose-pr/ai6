@@ -898,6 +898,9 @@ pub(super) fn declare(state: &DaemonState) {
     let mut declared = std::collections::BTreeSet::new();
     let pools = state.station.credentials.catalog().into_iter();
     for pool in pools.flat_map(|catalog| catalog.pools()) {
+        for weakening in pool.weakenings() {
+            eprintln!("ai6: {weakening}");
+        }
         let operations: Vec<String> = state
             .roster
             .operations()

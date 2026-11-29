@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 
 use super::harness_accounts;
 use super::pool_pick;
+use crate::directorates::m::assistant::{NetworkPolicy, network_weakening};
+use crate::directorates::section_00::assistant::host_pattern;
 
 /// How a harness reads an account's credential.
 #[non_exhaustive]
@@ -368,6 +370,8 @@ pub struct AccountPool {
     accounts: BTreeMap<String, Account>,
     login_command: Vec<String>,
     named_only: bool,
+    assistant_network: Option<NetworkPolicy>,
+    assistant_allowed_hosts: Vec<String>,
 }
 
 impl AccountPool {
@@ -382,7 +386,48 @@ impl AccountPool {
             accounts: BTreeMap::new(),
             login_command: vec!["codex".to_owned()],
             named_only: false,
+            assistant_network: None,
+            assistant_allowed_hosts: Vec::new(),
         }
+    }
+
+    /// Sets what Moneypenny's runs on this pool's accounts reach, in place of the `assistant`
+    /// record's network: `policy` and, for [`NetworkPolicy::Limited`], `hosts`. Looser than
+    /// `denied` is a reported weakening ([`AccountPool::weakenings`]).
+    #[must_use]
+    pub fn assistant_network(
+        mut self,
+        policy: Option<NetworkPolicy>,
+        hosts: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        self.assistant_network = policy;
+        self.assistant_allowed_hosts = hosts.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// The network policy the pool sets for Moneypenny's runs on its accounts; `None` leaves the
+    /// `assistant` record's.
+    pub fn assistant_network_policy(&self) -> Option<NetworkPolicy> {
+        self.assistant_network
+    }
+
+    /// The hosts a `limited` [`AccountPool::assistant_network_policy`] reaches.
+    pub fn assistant_hosts(&self) -> &[String] {
+        &self.assistant_allowed_hosts
+    }
+
+    /// Each way the pool lets Moneypenny reach more than AI6's tools, one line each.
+    pub fn weakenings(&self) -> Vec<String> {
+        self.assistant_network
+            .and_then(|policy| {
+                network_weakening(
+                    &format!("pool.{}.assistant_network", self.id),
+                    policy,
+                    &self.assistant_allowed_hosts,
+                )
+            })
+            .into_iter()
+            .collect()
     }
 
     /// Serves only an Agent or route that names the pool, so a pool of one source is not drawn
@@ -506,6 +551,15 @@ impl AccountPool {
         {
             return Err(format!(
                 "pool {id:?}: operations entry {pattern:?} is not a glob"
+            ));
+        }
+        if let Some(host) = self
+            .assistant_allowed_hosts
+            .iter()
+            .find(|host| !host_pattern(host))
+        {
+            return Err(format!(
+                "pool {id:?}: assistant_allowed_hosts entry {host:?} is not a host name"
             ));
         }
         if self.accounts.is_empty() {
@@ -831,6 +885,36 @@ mod tests {
 
     fn pool(id: &str, handler: &str) -> AccountPool {
         AccountPool::new(id, handler).account(Account::new("a", AccountKind::ClaudeOauthToken))
+    }
+
+    #[test]
+    fn a_pools_looser_limit_is_a_weakening() {
+        assert!(pool("team", "claude").weakenings().is_empty());
+        assert_eq!(pool("team", "claude").assistant_network_policy(), None);
+        let denied = pool("team", "claude").assistant_network(Some(NetworkPolicy::Denied), [""; 0]);
+        assert!(denied.weakenings().is_empty());
+        // Limited with no host reaches nothing.
+        let bare = pool("team", "claude").assistant_network(Some(NetworkPolicy::Limited), [""; 0]);
+        assert!(bare.weakenings().is_empty());
+        let limited = pool("team", "claude")
+            .assistant_network(Some(NetworkPolicy::Limited), ["docs.example.com"]);
+        limited.validate().unwrap();
+        let lines = limited.weakenings();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0]
+                .starts_with("pool.team.assistant_network = \"limited\": Moneypenny's web tools"),
+            "{lines:?}"
+        );
+        let open = pool("team", "claude").assistant_network(Some(NetworkPolicy::Open), [""; 0]);
+        assert!(open.weakenings()[0].starts_with("pool.team.assistant_network = \"open\""));
+        let bad =
+            pool("team", "claude").assistant_network(Some(NetworkPolicy::Limited), ["not a host"]);
+        assert!(
+            bad.validate()
+                .unwrap_err()
+                .contains("assistant_allowed_hosts")
+        );
     }
 
     #[test]

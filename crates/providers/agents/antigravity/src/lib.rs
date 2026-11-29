@@ -326,6 +326,12 @@ fn antigravity_record(query: &RunRecordQuery) -> Option<RunRecordFile> {
 }
 
 impl AgentHandler for AntigravityHandler {
+    /// An assistant on this handler gets reading and its MCP servers only: any network but
+    /// nothing is refused at start.
+    fn assistant_network(&self) -> Result<Option<String>, ProviderError> {
+        Ok(None)
+    }
+
     /// agy runs `/compact` as a turn in the live conversation. It refuses `/clear` in this mode, so
     /// a clear is a new agy on a new conversation of the same Run.
     fn session_commands(&self) -> Result<ai6::SessionCommands, ProviderError> {

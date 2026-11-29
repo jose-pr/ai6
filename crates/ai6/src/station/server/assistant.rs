@@ -57,7 +57,9 @@ use super::cables_mcp::{AssistantEndpoint, AssistantIdentity, CableGate, Standin
 use super::routes::{self, OnRoute};
 use super::{DaemonState, credentials, medical, station_terminal, unix_now, vetting};
 use crate::bounds::TimeLimit;
-use crate::directorates::m::assistant::{AssistantDeskLimits, AssistantLimits, AssistantSettings};
+use crate::directorates::m::assistant::{
+    AssistantDeskLimits, AssistantLimits, AssistantSettings, NetworkPolicy, network_weakening,
+};
 use crate::directorates::m::identity::{MissionId, RunId};
 use crate::directorates::m::roster::{Agent, RouteRef};
 use crate::directorates::medical::usage::UsageTracker;
@@ -437,6 +439,12 @@ pub(super) trait Harness: Send + Sync {
         let _ = handler;
         None
     }
+    /// Why `handler`'s harness cannot be kept to AI6's MCP servers and a network no wider than
+    /// the reach; `None` when it can.
+    fn network(&self, handler: &str) -> Option<String> {
+        let _ = handler;
+        None
+    }
     /// Why `handler`'s harness cannot be shown images; `None` when it reads a message in the
     /// content form.
     fn images(&self, handler: &str) -> Option<String> {
@@ -544,6 +552,15 @@ impl Harness for StationHarness {
         handler
             .assistant_scripts(environment.clone())
             .unwrap_or_else(|error| Some(error.to_string()))
+    }
+
+    fn network(&self, handler: &str) -> Option<String> {
+        match self.0.plugins.handler(handler, None) {
+            Ok(handler) => handler
+                .assistant_network()
+                .unwrap_or_else(|error| Some(error.to_string())),
+            Err(error) => Some(error.to_string()),
+        }
     }
 
     fn skills(&self, handler: &str) -> Option<String> {
@@ -1218,13 +1235,11 @@ impl Desk {
             mode.skills_dir = Some(dir.to_string_lossy().into_owned());
             mode.skill_commands = state.roster.assistant().skills_allow_tools();
         }
-        let reach = match self.capped_reach(job) {
-            Ok(reach) => reach,
-            Err(reason) => {
-                remove_area(&area, retry, false);
-                return Err(reason);
-            }
-        };
+        // A job whose groups cannot be resolved is refused before an account is claimed.
+        if let Err(reason) = self.capped_reach(job) {
+            remove_area(&area, retry, false);
+            return Err(reason);
+        }
         // As a Chief of Staff review, the harness keeps only what reaches its model.
         let mut environment = vetting::review_environment(&credentials::run_environment(
             &state, &agent.id, &agent.env,
@@ -1258,6 +1273,33 @@ impl Desk {
             run: run_key.clone(),
             running: false,
         };
+        // The account is claimed now, so a pool's own network for her applies.
+        let reach = match self.capped_reach(job) {
+            Ok(reach) => reach,
+            Err(reason) => {
+                remove_area(&area, retry, false);
+                return Err(reason);
+            }
+        };
+        if let Some(pool) = accounts::held(&state, &run_key)
+            .and_then(|account| state.station.credentials.catalog()?.pool(&account.pool))
+        {
+            for weakening in pool.weakenings() {
+                (self.log)(&format!("weakening: {weakening}"));
+            }
+        }
+        // A harness that cannot be kept to AI6's tools and the reach does not start her, unless
+        // the reach is `open`, which asks for nothing to be kept.
+        if !reach.network.open()
+            && let Some(reason) = self.harness.network(&handler)
+        {
+            remove_area(&area, retry, false);
+            *failing = on.as_ref().map(|on| on.route.reference());
+            return Err(format!(
+                "Moneypenny does not start on handler {handler:?}: {reason}; an operator who \
+                 accepts that sets assistant.network = \"open\" (a reported weakening)"
+            ));
+        }
         environment.insert(ASSISTANT_MCP_URL_ENV.to_owned(), self.mcp_url.clone());
         environment.insert(ASSISTANT_MCP_TOKEN_ENV.to_owned(), job.mcp_token.clone());
         // Her own Claude Code configuration directory, beside the working directory: the
@@ -1526,10 +1568,27 @@ impl Desk {
     /// the Station refuses rather than skip a narrowing and widen. A job with no `person_id`
     /// takes the strictest reach: nothing runs, nothing is reached.
     ///
+    /// A pool that sets its own network for Moneypenny ([`AccountPool::assistant_network_policy`])
+    /// replaces the roster's network as the base for a run on one of its accounts, the account
+    /// the run holds; the person's and groups' tables still narrow it. The job's own network
+    /// is then not the gateway's view of the roster's, which would cap the pool's back to it.
+    ///
     /// [`AssistantSettings::reach_for`]: crate::directorates::m::assistant::AssistantSettings::reach_for
+    /// [`AccountPool::assistant_network_policy`]: crate::directorates::q::pools::AccountPool::assistant_network_policy
     fn capped_reach(&self, job: &AssistantJob) -> Result<AssistantReach, String> {
-        let settings = self.state.current().roster.assistant().clone();
-        let job_reach = job.reach.capped_by(&settings.deployment_reach());
+        let state = self.state.current();
+        let mut settings = state.roster.assistant().clone();
+        let mut job_reach = job.reach.clone();
+        let pool = accounts::held(&state, &run_name(&job.conversation_id))
+            .and_then(|account| state.station.credentials.catalog()?.pool(&account.pool));
+        if let Some(pool) = pool
+            && let Some(policy) = pool.assistant_network_policy()
+        {
+            settings = settings.with_network(policy, pool.assistant_hosts().to_vec());
+            job_reach.network.policy = policy.as_str().to_owned();
+            job_reach.network.allowed_hosts = pool.assistant_hosts().to_vec();
+        }
+        let job_reach = job_reach.capped_by(&settings.deployment_reach());
         let Some(person) = job.person_id.as_deref() else {
             // No person: the strictest reach, whatever the roster allows anyone.
             return Ok(job_reach.capped_by(&AssistantReach::default()));
@@ -1592,12 +1651,12 @@ impl Desk {
         environment: &BTreeMap<String, String>,
     ) -> Option<String> {
         let digest = conversation_digest(&job.conversation_id);
-        if reach.network.open() {
-            (self.log)(
-                "weakening: assistant.network = \"open\": Moneypenny's web tools and scripts \
-                 reach every host the Station reaches, the Station's own machine and its network \
-                 included, but what assistant.denied_networks names",
-            );
+        if let Some(weakening) = network_weakening(
+            "assistant.network",
+            NetworkPolicy::from_reach(&reach.network.policy),
+            &reach.network.allowed_hosts,
+        ) {
+            (self.log)(&format!("weakening: {weakening}"));
         }
         mode.network = reach.network.clone();
         if reach.interpreters.is_empty() {
@@ -4301,6 +4360,8 @@ env = { ANTHROPIC_BASE_URL = "https://llm.example", ANTHROPIC_SMALL_FAST_MODEL =
         logged_out: Arc<Mutex<Vec<String>>>,
         /// An event a handler in `limited` shows before its limit: text, or a tool call.
         before_limit: Arc<Mutex<Option<AgentEvent>>>,
+        /// Handlers that cannot be kept to AI6's MCP servers and a network.
+        unlimited: Arc<Mutex<Vec<String>>>,
         /// Handlers whose start waits until `release` is set.
         slow: Arc<Mutex<Vec<String>>>,
         release: Arc<AtomicBool>,
@@ -4392,6 +4453,15 @@ env = { ANTHROPIC_BASE_URL = "https://llm.example", ANTHROPIC_SMALL_FAST_MODEL =
                 .unwrap()
                 .iter()
                 .any(|name| name == handler)
+        }
+
+        fn network(&self, handler: &str) -> Option<String> {
+            self.unlimited
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|name| name == handler)
+                .then(|| "it has tools of its own that reach the network".to_owned())
         }
 
         fn start(
@@ -5098,6 +5168,85 @@ secret = "gateway-key"
                 .active
                 .is_empty()
         );
+    }
+
+    use crate::directorates::section_00::agent::AssistantNetwork as NetOf;
+
+    /// The network a pool's account hands the assistant's harness, for a pool whose record is
+    /// `pool` (the keys after its handler), as the harness was asked to keep it.
+    async fn network_on_pool(pool: &str, unlimited: bool) -> (NetOf, Vec<String>) {
+        let agents = "[agent.moneypenny]\nhandler = \"mock-claude\"\n";
+        let loadouts = format!(
+            "[pool.gateway]\nhandler = \"mock-claude\"\n{pool}\n\
+             [pool.gateway.account.key]\nkind = \"anthropic-auth-token\"\nsecret = \"gateway-key\"\n"
+        );
+        let fixture = routed_fixture(agents, &loadouts, &["mock-claude"]);
+        if unlimited {
+            *fixture.harness.unlimited.lock().unwrap() = vec!["mock-claude".to_owned()];
+        }
+        let named = AssistantJob {
+            person_id: Some("eve".to_owned()),
+            ..job("c-net", "hello")
+        };
+        fixture.desk.handle(named).await;
+        until(|| {
+            let kinds = fixture.kinds("c-net");
+            kinds.contains(&EVENT_COMPLETED.to_owned())
+                || kinds.contains(&EVENT_REJECTED.to_owned())
+        })
+        .await;
+        let asked = fixture.harness.asked.lock().unwrap().clone();
+        let network = asked
+            .iter()
+            .find_map(|ask| match ask {
+                RoutedAsk::Start(_, _, start) => {
+                    start.assistant.as_ref().map(|mode| mode.network.clone())
+                }
+                RoutedAsk::Resume(..) => None,
+            })
+            .unwrap_or_else(|| NetOf {
+                policy: "none started".to_owned(),
+                ..NetOf::default()
+            });
+        let rejected = fixture.texts("c-net", EVENT_REJECTED);
+        if !asked.is_empty() {
+            fixture.closed("c-net").await;
+        }
+        (network, rejected)
+    }
+
+    #[tokio::test]
+    async fn a_pool_limit_applies_to_its_accounts_runs() {
+        let (default, _) = network_on_pool("", false).await;
+        assert_eq!(
+            default.policy, "denied",
+            "a pool that sets none leaves the record's"
+        );
+        let (limited, _) = network_on_pool(
+            "assistant_network = \"limited\"\nassistant_allowed_hosts = [\"docs.example.com\"]",
+            false,
+        )
+        .await;
+        assert_eq!(limited.policy, "limited");
+        assert_eq!(limited.allowed_hosts, ["docs.example.com"]);
+        let (open, _) = network_on_pool("assistant_network = \"open\"", false).await;
+        assert_eq!(open.policy, "open");
+    }
+
+    #[tokio::test]
+    async fn a_harness_that_cannot_be_limited_does_not_start_her_unless_the_reach_is_open() {
+        let (started, rejected) = network_on_pool("", true).await;
+        assert_eq!(started.policy, "none started", "{started:?}");
+        assert!(
+            rejected
+                .iter()
+                .any(|text| text.contains("does not start on handler")
+                    && text.contains("it has tools of its own")
+                    && text.contains("assistant.network")),
+            "{rejected:?}"
+        );
+        let (open, rejected) = network_on_pool("assistant_network = \"open\"", true).await;
+        assert_eq!(open.policy, "open", "{rejected:?}");
     }
 
     #[tokio::test]
@@ -7348,7 +7497,7 @@ event_bytes = 7
         let people = tempfile::tempdir().unwrap();
         let agents = station_agents_with(
             people.path(),
-            "interpreters = ['python3', 'node']\nallowed_hosts = ['docs.python.org', 'pypi.org']\n",
+            "interpreters = ['python3', 'node']\nnetwork = 'limited'\nallowed_hosts = ['docs.python.org', 'pypi.org']\n",
         );
         let mut fixture = on_station(
             &agents,
@@ -7409,8 +7558,9 @@ event_bytes = 7
                 .lock()
                 .unwrap()
                 .iter()
-                .all(|line| !line.contains("weakening")),
-            "nothing weakened"
+                .filter(|line| line.contains("weakening"))
+                .all(|line| line.starts_with("weakening: assistant.network = \"limited\"")),
+            "only the hosts she may reach are a weakening"
         );
 
         let files = git(&bare, &["ls-tree", "-r", "--name-only", "main"]);

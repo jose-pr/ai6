@@ -332,6 +332,12 @@ impl AgentHandler for ClaudeHandler {
         ))
     }
 
+    /// An assistant's web tools are offered only to the hosts its network lists, and its scripts
+    /// run in the sandbox with those hosts and no other.
+    fn assistant_network(&self) -> Result<Option<String>, ProviderError> {
+        Ok(None)
+    }
+
     /// Under `--restricted`, Claude Code 2.1.311 loads skills only from a `--plugin-dir`
     /// plugin, which holds exactly the assistant's.
     fn assistant_skills(&self) -> Result<Option<String>, ProviderError> {
@@ -3136,6 +3142,21 @@ mod tests {
         let mut none = Vec::new();
         assert!(add_context(&mut none, &[], None).unwrap().is_none());
         assert!(none.is_empty());
+    }
+
+    /// Her default network is `denied`: no web tool is offered, and the harness says it can be
+    /// kept to AI6's tools.
+    #[test]
+    fn her_default_network_offers_no_web_tool() {
+        let mode = AssistantMode::moneypenny();
+        assert_eq!(mode.network.policy, "denied");
+        let tools = offered_tools(&mode);
+        assert!(
+            !tools.contains(&"WebFetch") && !tools.contains(&"WebSearch"),
+            "{tools:?}"
+        );
+        let handler = ClaudeHandler::try_from(ClaudeConfig::default()).unwrap();
+        assert_eq!(handler.assistant_network().unwrap(), None);
     }
 
     /// The Run's file holds the context and the assistant mode's file, in that order, and the

@@ -604,7 +604,7 @@ void main() {
         ),
       );
       expect(
-        find.textContaining('Limited: only the hosts listed'),
+        find.textContaining('None: no web tools, and scripts reach no host'),
         findsOneWidget,
       );
       await tester.tap(find.text('Limits'));
@@ -664,6 +664,12 @@ void main() {
           ),
         ),
       );
+      expect(_field('allowed_hosts'), findsNothing);
+      expect(_field('denied_networks'), findsNothing);
+      await tester.tap(_field('network'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Limited: only the hosts listed').last);
+      await tester.pumpAndSettle();
       expect(_field('allowed_hosts'), findsOneWidget);
       expect(_field('denied_networks'), findsNothing);
       await tester.tap(_field('network'));

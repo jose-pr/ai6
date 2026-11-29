@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use guatiao::{FromValue, Schema, ToValue};
 use guatiao_intake::Form;
 
+use crate::directorates::m::assistant::NetworkPolicy;
 use crate::directorates::q::RunEnv;
 
 /// How a Station reaches a Theater: one of the groups below.
@@ -464,6 +465,14 @@ pub(crate) struct PoolForm {
     #[schema(title = "Named accounts only")]
     #[map(default)]
     named_only: bool,
+    /// What Moneypenny's runs on this pool's accounts reach, in place of the `assistant` record's
+    /// network: `limited` and `open` are reported weakenings. Unset: the `assistant` record's.
+    #[schema(title = "Moneypenny's network")]
+    assistant_network: Option<NetworkPolicy>,
+    /// The hosts a `limited` Moneypenny network reaches.
+    #[schema(title = "Moneypenny's hosts")]
+    #[map(default)]
+    assistant_allowed_hosts: Vec<String>,
     /// Its accounts, by name.
     #[schema(title = "Accounts")]
     #[map(default)]

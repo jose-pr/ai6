@@ -613,6 +613,8 @@ fn family_example(record: ConfigRecord) -> Value {
             "strategy": "round_robin",
             "login_command": ["claude", "login"],
             "named_only": true,
+            "assistant_network": "limited",
+            "assistant_allowed_hosts": ["docs.example.com"],
             "account": {
                 "main": {
                     "kind": "claude-oauth-token",

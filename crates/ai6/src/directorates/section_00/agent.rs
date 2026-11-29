@@ -197,12 +197,12 @@ pub struct AssistantMode {
     pub station_paths: Vec<String>,
 }
 
-/// The assistant's network policy. `limited` with no hosts, the default, reaches nothing
-/// but its MCP servers.
+/// The assistant's network policy. `denied`, the default, reaches nothing but its MCP servers; so
+/// does `limited` with no hosts.
 #[derive(ToValue, FromValue, Schema, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[map(crate = ::guatiao)]
 pub struct AssistantNetwork {
-    /// `limited` (only `allowed_hosts`), `denied` (nothing) or `open` (everything the Station
+    /// `denied` (nothing, the default), `limited` (only `allowed_hosts`) or `open` (everything the Station
     /// reaches, the Station itself included; a weakening).
     pub policy: String,
     /// Host names a `limited` policy reaches; ignored otherwise.
@@ -219,7 +219,7 @@ pub struct AssistantNetwork {
 impl Default for AssistantNetwork {
     fn default() -> Self {
         Self {
-            policy: "limited".to_owned(),
+            policy: "denied".to_owned(),
             allowed_hosts: Vec::new(),
             denied: Vec::new(),
         }
@@ -596,6 +596,17 @@ pub trait AgentHandler: Send + Sync {
         ))
     }
 
+    /// Whether the harness can be kept to an assistant's MCP servers and the network its
+    /// [`AssistantMode::network`] allows (nothing, for `denied`): `None` when it can, else why
+    /// not, in a sentence. The Station starts an assistant on a handler that cannot only when the
+    /// network is `open`, which asks nothing to be kept. The default: it cannot.
+    fn assistant_network(&self) -> Result<Option<String>, ProviderError> {
+        Ok(Some(
+            "this handler cannot be kept to an assistant's MCP servers and no other network"
+                .to_owned(),
+        ))
+    }
+
     /// Each way this handler's settings are looser than its default, one line each, for the
     /// Station to report. The default: none.
     fn weakenings(&self) -> Result<Vec<String>, ProviderError> {
@@ -696,7 +707,7 @@ mod tests {
     // shared kind's, whose header names the same value.
     #[test]
     fn floor_hashes_are_pinned() {
-        assert_eq!(AgentHandlerVtable::FLOOR_HASH, 2096905737);
+        assert_eq!(AgentHandlerVtable::FLOOR_HASH, 50925675);
         assert_eq!(
             coqui_acp_provider::AgentSessionVtable::FLOOR_HASH,
             1414216972

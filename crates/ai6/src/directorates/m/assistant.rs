@@ -18,7 +18,8 @@
 //! repo = "https://git.example/org/handbook.git"
 //! ```
 //!
-//! Her scripts, network and skills are set there too, and per directory group or person a
+//! Her scripts, network and skills are set there too (the network is `denied` unless set), and
+//! per directory group or person a
 //! table may narrow them, never widen them. Her skills come only from a catalog of skill
 //! directories, each pinned by the digest `ai6 assistant pin-skill DIR` prints:
 //!
@@ -208,7 +209,7 @@ impl Default for AssistantSettings {
             allow_elevated: false,
             allow_beside_local_missions: false,
             interpreters: vec![DEFAULT_INTERPRETER.to_owned()],
-            network: NetworkPolicy::Limited,
+            network: NetworkPolicy::Denied,
             allowed_hosts: Vec::new(),
             denied_networks: Vec::new(),
             unsandboxed_scripts: false,
@@ -378,11 +379,11 @@ pub const DEFAULT_INTERPRETER: &str = "python3";
 #[map(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum NetworkPolicy {
-    /// Nothing: no web tool, and scripts reach no host.
+    /// Nothing: no web tool, and scripts reach no host. The default.
+    #[default]
     #[schema(label = "None: no web tools, and scripts reach no host")]
     Denied,
-    /// Only the hosts in `allowed_hosts`; with none, nothing.
-    #[default]
+    /// Only the hosts in `allowed_hosts`; with none, nothing. A weakening when it lists hosts.
     #[schema(label = "Limited: only the hosts listed")]
     Limited,
     /// Everything the Station reaches, the Station itself and its network included, less
@@ -392,6 +393,17 @@ pub enum NetworkPolicy {
 }
 
 impl NetworkPolicy {
+    /// The policy a [`AssistantNetwork::policy`] spells; anything but `limited` and `open` is
+    /// `denied`.
+    #[cfg_attr(not(feature = "daemon"), allow(dead_code))]
+    pub(crate) fn from_reach(policy: &str) -> Self {
+        match policy {
+            "limited" => Self::Limited,
+            "open" => Self::Open,
+            _ => Self::Denied,
+        }
+    }
+
     /// The policy as `[assistant]` and [`AssistantNetwork::policy`] spell it.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -399,6 +411,29 @@ impl NetworkPolicy {
             Self::Limited => "limited",
             Self::Open => "open",
         }
+    }
+}
+
+/// The sentence a network policy looser than the default gives, naming `key` (`assistant.network`
+/// or a pool's `pool.<id>.assistant_network`); `None` for `denied`, and for `limited` with no
+/// host, which reaches nothing.
+pub(crate) fn network_weakening(
+    key: &str,
+    policy: NetworkPolicy,
+    allowed_hosts: &[String],
+) -> Option<String> {
+    match policy {
+        NetworkPolicy::Denied => None,
+        NetworkPolicy::Limited if allowed_hosts.is_empty() => None,
+        NetworkPolicy::Limited => Some(format!(
+            "{key} = \"limited\": Moneypenny's web tools and scripts reach the listed hosts, \
+             which do not go through AI6's tools"
+        )),
+        NetworkPolicy::Open => Some(format!(
+            "{key} = \"open\": Moneypenny's web tools and scripts reach every host the Station \
+             reaches, the Station's own machine and its network included but what \
+             assistant.denied_networks names, and she may search the web"
+        )),
     }
 }
 
@@ -595,8 +630,7 @@ impl AssistantNarrowing {
                         "{prefix}.allowed_hosts: {host:?} is not a host name"
                     ));
                 }
-                if settings.network == NetworkPolicy::Limited
-                    && !settings.allowed_hosts.contains(host)
+                if settings.network != NetworkPolicy::Open && !settings.allowed_hosts.contains(host)
                 {
                     return Err(format!(
                         "{prefix}.allowed_hosts: {host:?} is not in assistant.allowed_hosts; a \
@@ -1325,14 +1359,11 @@ impl AssistantSettings {
                     .to_owned(),
             );
         }
-        if self.network == NetworkPolicy::Open {
-            weakened.push(
-                "assistant.network = \"open\": Moneypenny's web tools and scripts reach every \
-                 host the Station reaches, the Station's own machine and its network included \
-                 but what assistant.denied_networks names, and she may search the web"
-                    .to_owned(),
-            );
-        }
+        weakened.extend(network_weakening(
+            "assistant.network",
+            self.network,
+            &self.allowed_hosts,
+        ));
         if self.unsandboxed_scripts {
             weakened.push(
                 "assistant.unsandboxed_scripts = true: on a Station whose harness has no \
@@ -1522,7 +1553,7 @@ mod tests {
     fn scripts_default_to_python3_in_the_sandbox_reaching_no_host() {
         let settings = AssistantSettings::default();
         assert_eq!(settings.interpreters(), ["python3"]);
-        assert_eq!(settings.network(), NetworkPolicy::Limited);
+        assert_eq!(settings.network(), NetworkPolicy::Denied);
         assert!(!settings.unsandboxed_scripts());
         let reach = settings.reach_for("007", &[]);
         assert_eq!(reach.interpreters, ["python3"]);
@@ -1530,6 +1561,61 @@ mod tests {
         assert!(!reach.unsandboxed_scripts);
         let empty: AssistantSettings = crate::directorates::m::records::from_toml("").unwrap();
         assert_eq!(empty, settings, "an empty table is the default");
+    }
+
+    #[test]
+    fn the_default_reach_denies_every_host() {
+        let settings = AssistantSettings::default();
+        assert_eq!(settings.network(), NetworkPolicy::Denied);
+        assert_eq!(NetworkPolicy::default(), NetworkPolicy::Denied);
+        assert!(settings.allowed_hosts().is_empty());
+        for reach in [
+            settings.deployment_reach(),
+            settings.reach_for("007", &[]),
+            AssistantReach::default(),
+        ] {
+            assert_eq!(reach.network.policy, "denied");
+            assert!(reach.network.reaches_nothing());
+            assert!(!reach.network.open());
+        }
+        assert_eq!(AssistantNetwork::default().policy, "denied");
+        assert!(settings.weakenings().is_empty());
+    }
+
+    #[test]
+    fn a_table_asking_for_limited_under_the_default_is_refused_naming_the_key() {
+        let refused = crate::directorates::m::records::from_toml::<AssistantSettings>(
+            "[group.ops]\nnetwork = \"limited\"",
+        )
+        .unwrap()
+        .validate()
+        .unwrap_err()
+        .to_string();
+        assert!(refused.contains("assistant.group.ops.network"), "{refused}");
+    }
+
+    #[test]
+    fn limited_with_hosts_is_a_weakening() {
+        let limited: AssistantSettings = crate::directorates::m::records::from_toml(
+            "network = \"limited\"\nallowed_hosts = [\"docs.example.com\"]",
+        )
+        .unwrap();
+        let weakened = limited.weakenings();
+        assert_eq!(weakened.len(), 1, "{weakened:?}");
+        assert!(
+            weakened[0].starts_with("assistant.network = \"limited\": Moneypenny's web tools"),
+            "{weakened:?}"
+        );
+        // Limited with no host reaches nothing, so it gives nothing up.
+        let bare: AssistantSettings =
+            crate::directorates::m::records::from_toml("network = \"limited\"").unwrap();
+        assert!(bare.weakenings().is_empty());
+        // Hosts alone, under the default, are not reached.
+        let hosts_only: AssistantSettings =
+            crate::directorates::m::records::from_toml("allowed_hosts = [\"docs.example.com\"]")
+                .unwrap();
+        assert!(hosts_only.weakenings().is_empty());
+        assert!(hosts_only.reach_for("007", &[]).network.reaches_nothing());
     }
 
     #[test]
@@ -1768,7 +1854,7 @@ mod tests {
         let next: AssistantSettings = crate::directorates::m::records::from_toml(
             "personal_repo = \"/srv/elsewhere/{person_digest}.git\"\n\
              network = \"limited\"\n\
-             allowed_hosts = [\"docs.python.org\"]\n\
+             allowed_hosts = [\"docs.example.com\"]\n\
              allow_elevated = true\n\
              [shared.ops]\nrepo = \"/srv/ops-2.git\"\n\
              [org]\nrepo = \"/srv/org.git\"\n\
@@ -1780,14 +1866,15 @@ mod tests {
         assert!(
             next.weakenings()
                 .iter()
-                .all(|weakened| weakened.contains("allow_elevated")),
+                .all(|weakened| weakened.contains("allow_elevated")
+                    || weakened.starts_with("assistant.network = \"limited\"")),
             "{:?}",
             next.weakenings()
         );
         let changes = next.changes_from(&current);
         for expected in [
             "assistant.network loosens from \"denied\" to \"limited\"",
-            "assistant.allowed_hosts adds \"docs.python.org\"",
+            "assistant.allowed_hosts adds \"docs.example.com\"",
             "assistant.personal_repo changes from \"/srv/mp/{person_digest}.git\" to",
             "assistant.shared.ops.repo changes from \"/srv/ops.git\" to \"/srv/ops-2.git\"",
             "assistant.org.repo is added",
@@ -1808,7 +1895,7 @@ mod tests {
                 .any(|change| change.contains("allow_elevated")),
             "{changes:#?}"
         );
-        assert_eq!(changes.len(), 9, "{changes:#?}");
+        assert_eq!(changes.len(), 10, "{changes:#?}");
     }
 
     #[test]

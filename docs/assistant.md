@@ -474,7 +474,7 @@ what she may run and reach:
 ```toml
 [assistant]
 interpreters = ["python3"]        # the default; [] runs no script
-network = "limited"               # the default; or "denied", or "open"
+network = "denied"                # the default; or "limited", or "open"
 allowed_hosts = ["docs.python.org", "*.pypi.org"]   # the default is none
 denied_networks = []              # the default: nothing denied (see below)
 unsandboxed_scripts = false       # the default
@@ -538,9 +538,25 @@ only the shell, so the Station logs it as a weakening; prefer a single scripting
 Her web tools follow the same policy. Under `limited` she may fetch pages from the hosts
 listed (`*.example.com` covers every name under `example.com`), and a hook refuses every other
 host, including the documentation sites Claude Code would otherwise fetch without asking.
-Under `denied`, and under `limited` with no host, she has no web tool at all. Under `open` she
-may fetch any page and search the web. Her MCP servers are the harness's own connections and
-need no entry.
+Under `denied`, the default, and under `limited` with no host, she has no web tool at all.
+Under `open` she may fetch any page and search the web. Her MCP servers are the harness's own
+connections and need no entry.
+
+On an account of a pool, her network is the pool's own when the pool sets one
+(`assistant_network`, and `assistant_allowed_hosts` for `limited`), and the `[assistant]`
+record's otherwise; a Pool Manager sets it with `pool.manage`. The group and person tables
+narrow it as they narrow the record's, and a table asking for more than the record is still
+refused. `limited` with hosts and `open` are each reported as a weakening (`assistant.network`,
+`pool.<id>.assistant_network`) when the configuration is loaded and each time her harness
+starts.
+
+A harness that cannot be kept to AI6's MCP servers and no other network is not started for her
+unless the network is `open`: Claude Code, Codex and the Antigravity CLI handler can be kept to
+it, an `acp` agent cannot (it has tools and a network of its own that AI6 cannot cut), so with
+`handler = "acp"` her conversation is refused, naming the handler and why, until the operator
+sets `network = "open"` and accepts the weakening it is reported as. What no setting covers is
+the harness's link to its own model, the model's server-side tools and the harness's other
+traffic (telemetry, update checks): those are the harness's own.
 
 Claude Code's sandbox runs on macOS, and on Linux and WSL2 with `bubblewrap` and `socat`
 installed. On native Windows, or a Linux Station without them, she starts without scripts:
@@ -1367,7 +1383,7 @@ person's or everyone's for someone who holds both actions.
 | Run on an elevated Station | no | `[assistant] allow_elevated` |
 | Run beside Missions on the Station's own host | no | `[assistant] allow_beside_local_missions` |
 | Interpreters her scripts may run | `python3`, in the harness's sandbox | `[assistant] interpreters` |
-| Hosts her web tools and scripts reach | none (`limited` with no host) | `[assistant] network`, `allowed_hosts` |
+| Hosts her web tools and scripts reach | none (`denied`) | `[assistant] network`, `allowed_hosts`; a pool's `assistant_network`, `assistant_allowed_hosts` |
 | Scripts where the harness has no sandbox | none | `[assistant] unsandboxed_scripts` |
 | Skills | none | `[assistant.skills.<name>]` (`path`, `pin`) |
 | Narrower scripts, network and skills for a group or a person | none | `[assistant.group.<group>]`, `[assistant.person.<id>]` |
