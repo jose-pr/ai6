@@ -308,6 +308,8 @@ impl IssueDesk {
         let policy = self.policy(caller)?.clone();
         self.allow_write(caller, &policy)?;
         let text = self.prepared(caller, &link, &setup, body, &policy)?;
+        let plain = collapsed(body);
+        self.refuse_repeat(&link, &plain, &policy)?;
         self.take_post_quota(caller, &policy)?;
         let gate = if caller
             .exposure
@@ -333,10 +335,50 @@ impl IssueDesk {
             &link,
             OutboxKind::Comment,
             text,
-            json!({}),
+            json!({"plain": plain}),
             retry_key,
             gate.into_iter().collect(),
         )
+    }
+
+    /// Refuses a comment whose words equal one already queued or posted on the same issue, by this
+    /// Mission or any other, within `[issues] duplicate_window_secs` (`0` allows repeats). `plain`
+    /// is the body with its whitespace collapsed, before the footer.
+    fn refuse_repeat(
+        &self,
+        link: &IssueLink,
+        plain: &str,
+        policy: &IssuePolicy,
+    ) -> Result<(), Refusal> {
+        if policy.duplicate_window_secs == 0 {
+            return Ok(());
+        }
+        let now = self.now();
+        let window = policy.duplicate_window_secs as f64;
+        let repeated = self
+            .state
+            .intake
+            .outbox_entries(None)
+            .map_err(|error| error.to_string())?
+            .iter()
+            .any(|entry| {
+                entry.kind == OutboxKind::Comment
+                    && entry.state != OutboxState::Refused
+                    && entry.operation == link.operation
+                    && entry.tracker == link.tracker
+                    && entry.item == link.item
+                    && now - entry.at < window
+                    && entry.payload["plain"] == plain
+            });
+        if repeated {
+            Err(format!(
+                "an identical comment was already written on this issue within {} seconds \
+                 ([issues] duplicate_window_secs)",
+                policy.duplicate_window_secs
+            ))
+        } else {
+            Ok(())
+        }
     }
 
     /// Whether the Operation lets this Agent write a comment now: never under `none`, and under
@@ -1555,6 +1597,12 @@ fn allowed_hosts(setup: &SourceSetup, link: &IssueLink, remote: Option<&str>) ->
 /// The footer the cover policy allows: nothing under `covert`, the Mission under `partial`, the
 /// Agent too (`author`: its codename, model and role) under `overt`. The Station writes it; the
 /// Agent never does.
+/// `text` with each run of whitespace made one space, and trimmed: what two comments are
+/// compared by.
+fn collapsed(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn with_footer(text: String, disclosure: Disclosure, mission: &str, author: &str) -> String {
     match disclosure {
         Disclosure::Hidden => text,
@@ -2030,6 +2078,44 @@ mod tests {
     }
 
     #[test]
+    fn an_identical_comment_within_the_window_is_refused_and_a_new_one_posts() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, mission, desk) = station(root.path(), "repeat", "writes = \"any\"");
+        let who = caller(&mission, "007");
+        desk.comment(&who, "gh:o/r#1", "Swept: nothing new.", "k1")
+            .unwrap();
+        // The same words, spaced differently, are the same comment.
+        let again = desk
+            .comment(&who, "gh:o/r#1", "Swept:\n  nothing   new. ", "k2")
+            .unwrap_err();
+        assert!(again.contains("identical comment"), "{again}");
+        assert_eq!(entries(&state, &mission).len(), 1);
+        // The same retry key still answers its first call.
+        assert!(
+            desk.comment(&who, "gh:o/r#1", "Swept: nothing new.", "k1")
+                .is_ok()
+        );
+        // A new comment posts.
+        desk.comment(&who, "gh:o/r#1", "Swept: one thing changed.", "k3")
+            .unwrap();
+        assert_eq!(entries(&state, &mission).len(), 2);
+
+        // A window of `0` allows the repeat.
+        let root = tempfile::tempdir().unwrap();
+        let (state, mission, desk) = station(
+            root.path(),
+            "repeat-off",
+            "writes = \"any\"\nduplicate_window_secs = 0",
+        );
+        let who = caller(&mission, "007");
+        for key in ["k1", "k2"] {
+            desk.comment(&who, "gh:o/r#1", "Swept: nothing new.", key)
+                .unwrap();
+        }
+        assert_eq!(entries(&state, &mission).len(), 2);
+    }
+
+    #[test]
     fn a_field_agent_comments_a_desk_agent_cannot_and_a_link_it_lacks_is_unknown() {
         let root = tempfile::tempdir().unwrap();
         let (state, mission, desk) = station(root.path(), "comment", "");
@@ -2352,7 +2438,8 @@ mod tests {
         // The same call from a Run that read nothing untrusted goes straight through.
         me.exposure = ExposureGate::default();
         assert_eq!(
-            desk.comment(&me, "gh:o/r#2", "status", "e3").unwrap()["status"],
+            desk.comment(&me, "gh:o/r#2", "status, again", "e3")
+                .unwrap()["status"],
             "queued"
         );
     }

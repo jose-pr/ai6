@@ -194,7 +194,8 @@ pub struct IssuePolicy {
     #[schema(title = "Children of a split")]
     #[map(default = IssuePolicy::default().max_split_children)]
     pub max_split_children: Limit,
-    /// Seconds a title stays a duplicate of an issue AI6 created. Shorter is looser.
+    /// Seconds a title stays a duplicate of an issue AI6 created, and a comment stays a duplicate of an
+    /// identical one on the same issue. Shorter is looser; 0 allows repeats.
     #[schema(title = "A title stays a duplicate for", format = "seconds")]
     #[map(default = IssuePolicy::default().duplicate_window_secs)]
     pub duplicate_window_secs: u64,

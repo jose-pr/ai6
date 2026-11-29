@@ -294,7 +294,7 @@ posts_per_hour = 6
 | `max_created_per_day` | 50 | **Issues a day, per Operation.** Issues an Operation's Agents may create per day. |
 | `max_split_depth` | 2 | **Depth of a split.** How deep a split may go (a child of a child is depth 2). |
 | `max_split_children` | 10 | **Children of a split.** Children one split may ask for. |
-| `duplicate_window_secs` | 2,592,000 (30 days) | **A title stays a duplicate for.** Seconds a title stays a duplicate of an issue AI6 created. Shorter is looser. |
+| `duplicate_window_secs` | 2,592,000 (30 days) | **A title stays a duplicate for.** Seconds a title stays a duplicate of an issue AI6 created, and a comment stays a duplicate of an identical one on the same issue. Shorter is looser; 0 allows repeats. |
 | `creation_approval_secs` | 3,600 | **A creation's approval lasts.** Seconds the approval a class authorisation gives an issue creation lasts. Longer is looser. |
 <!-- schema:record.operation.issues:end -->
 
