@@ -419,6 +419,16 @@ it.
 | `records` | 2,000 | **Run contexts kept.** Run contexts kept; the oldest filed go first. |
 <!-- schema:record.registry.limits.contexts:end -->
 
+`[registry.limits.ledgers]`: each Mission's Run ledger.
+
+<!-- schema:record.registry.limits.ledgers:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `ledger_bytes` | 64 MiB | **Largest Run ledger.** Bytes of one Mission's ledger kept; past it the oldest turns go, from a turn's start, so what stays is still a history a reader accepts. |
+| `ledgers` | 2,000 | **Run ledgers kept.** Ledgers kept; the one written to longest ago goes first. |
+| `line_bytes` | 1 MiB | **Largest ledger line.** Bytes of one ledger line; a longer one is cut to a note saying how long it was. |
+<!-- schema:record.registry.limits.ledgers:end -->
+
 `[registry.limits.files]`: how long the file Registry waits. The SQL Registry ignores it.
 
 <!-- schema:record.registry.limits.files:begin -->
@@ -1617,6 +1627,18 @@ a Run. `unpinned = true` is a weakening, named each time such an overlay is issu
 | `poll_slice` | 0.25 | **Between looks while waiting.** Seconds between looks, by something that waits, at whether it should go on: a permission request at who is still attached, a client's delivery at whether the Station stops. |
 | `pause_slice` | 0.05 | **Between looks while pausing.** Seconds between looks at whether the Station stops, while pausing after a failed call. |
 <!-- schema:record.station.attach:end -->
+
+`[ledger]`: the Run ledger the Station keeps in the Registry ([Run ledger](missions.md#run-ledger)).
+Turning `redact_issued_secrets` off is reported as a weakening when the Station starts.
+
+<!-- schema:record.station.ledger:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `keep` | `true` | **Keep Run ledgers.** Whether the Station keeps each Mission's Runs' prompts and answers in the Registry as the Runs go, in the standard history format. |
+| `batch_lines` | 32 | **Ledger lines per write.** Lines gathered before they are written to the Registry; a Station killed mid-turn loses at most this many, and the seconds below. |
+| `batch_wait` | 2 | **Longest wait before a ledger write.** Seconds the oldest gathered line waits before the batch is written. |
+| `redact_issued_secrets` | `true` | **Redact issued secrets in ledgers.** Whether the values of the secrets the Station issued to a Run (its environment, at least `[secrets] min_matched_bytes` long) are replaced in the ledger, which records how many it replaced. Off keeps them as the Run saw them, a weakening: anyone who can read the ledger can read them. |
+<!-- schema:record.station.ledger:end -->
 
 The `cables` record takes `grants`, `inbound` and `channels`, and the relay's limits:
 `max_fanout` (Agent Runs one broadcast may reach, default 100), `sender_rate` and

@@ -663,6 +663,27 @@ CREATE TABLE IF NOT EXISTS ai6_run_contexts (
 CREATE INDEX IF NOT EXISTS ai6_run_contexts_conversation ON ai6_run_contexts (conversation);
 CREATE INDEX IF NOT EXISTS ai6_run_contexts_order ON ai6_run_contexts (filed_micros, run);
 
+-- Each Mission's Run ledger: the history header and counters here, the lines one row each
+-- in order of seq. cut counts the lines the size bound dropped from the front.
+CREATE TABLE IF NOT EXISTS ai6_run_ledgers (
+    mission TEXT PRIMARY KEY,
+    operation TEXT NOT NULL,
+    header TEXT NOT NULL,
+    updated_micros BIGINT NOT NULL,
+    cut BIGINT NOT NULL,
+    next_seq BIGINT NOT NULL,
+    bytes BIGINT NOT NULL,
+    revision BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ai6_run_ledgers_order ON ai6_run_ledgers (updated_micros, mission);
+CREATE TABLE IF NOT EXISTS ai6_run_ledger_lines (
+    mission TEXT NOT NULL,
+    seq BIGINT NOT NULL,
+    line TEXT NOT NULL,
+    revision BIGINT NOT NULL,
+    PRIMARY KEY (mission, seq)
+);
+
 CREATE TABLE IF NOT EXISTS ai6_principals (
     id TEXT PRIMARY KEY,
     record TEXT NOT NULL,

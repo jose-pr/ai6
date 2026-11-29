@@ -210,7 +210,7 @@ pub trait RunContextStore {
 
 /// A Run ID as a file name; IDs that differ only in characters a name cannot hold get a
 /// digest of the whole ID.
-fn run_key(run: &str) -> String {
+pub(super) fn run_key(run: &str) -> String {
     let safe = safe_component(run);
     if safe == run {
         return safe;

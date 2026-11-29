@@ -192,6 +192,7 @@ origin leaves the public roots alone.
   used by several Operations.
 - `ai6ctl runs [--operation <ID>] [--mission <ID>] [--state <STATE>]` filters the
   authorized `GET /v1/board` response.
+- `ai6ctl ledger context <MISSION_ID> --operation <ID> [--full]` prints the Run ledger's current context (a `summary	...` line when the ledger has a compaction summary, then the lines after it), `--full` every line; `ai6ctl ledger export <MISSION_ID> --operation <ID> -o <FILE>` writes the history file (the file must not exist). Needs `run.context` on the Operation.
 - `ai6ctl run <RUN_ID>` prints one Run and, from the Mission's detail, its starts.
 - `ai6ctl mission <ID>` prints a `START` line per start of each run, under it: `AT HANDLER STATION HISTORY
   PROMPT_CHARS PROMPT_SHA256 PROMPT` (`HISTORY` is `fresh`, `resumed PROVIDER_ID` or `hand-off RUN`; `PROMPT` is

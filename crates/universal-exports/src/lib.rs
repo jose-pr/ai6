@@ -2510,6 +2510,10 @@ impl Gateway {
                 get(transcripts::mission_context),
             )
             .route(
+                "/v1/user/operations/{operation_id}/missions/{mission_id}/ledger",
+                get(transcripts::mission_ledger),
+            )
+            .route(
                 "/v1/user/assistant/conversations",
                 get(transcripts::conversations),
             )

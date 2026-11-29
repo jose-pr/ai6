@@ -33,6 +33,7 @@ pub use super::controls::ControlStore;
 pub use super::factors::FactorStore;
 pub use super::holds::HoldStore;
 pub use super::knowledge::KnowledgeStore;
+pub use super::ledgers::RunLedgerStore;
 pub use super::logbook::LogbookStore;
 pub use super::mission_issues::MissionIssueStore;
 pub use super::principals::PrincipalStore;
@@ -97,6 +98,7 @@ pub trait RegistryBackend:
     + ReportStore
     + SealedStore
     + RunContextStore
+    + RunLedgerStore
     + RunStore
     + SleeperStore
     + SourceStore
@@ -187,6 +189,7 @@ impl<T> RegistryBackend for T where
         + ReportStore
         + SealedStore
         + RunContextStore
+        + RunLedgerStore
         + RunStore
         + SleeperStore
         + SourceStore

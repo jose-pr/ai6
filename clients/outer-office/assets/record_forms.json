@@ -12205,6 +12205,48 @@
             "spread": true
           }
         },
+        "ledger": {
+          "type": "object",
+          "properties": {
+            "keep": {
+              "type": "boolean",
+              "title": "Keep Run ledgers",
+              "description": "Whether the Station keeps each Mission's Runs' prompts and answers in the Registry as the Runs go, in the standard history format.",
+              "default": true
+            },
+            "batch_lines": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "title": "Ledger lines per write",
+              "description": "Lines gathered before they are written to the Registry; a Station killed mid-turn loses at most this many, and the seconds below.",
+              "default": 32
+            },
+            "batch_wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Longest wait before a ledger write",
+              "description": "Seconds the oldest gathered line waits before the batch is written.",
+              "default": 2.0
+            },
+            "redact_issued_secrets": {
+              "type": "boolean",
+              "title": "Redact issued secrets in ledgers",
+              "description": "Whether the values of the secrets the Station issued to a Run (its environment, at least `[secrets] min_matched_bytes` long) are replaced in the ledger, which records how many it replaced. Off keeps them as the Run saw them, a weakening: anyone who can read the ledger can read them.",
+              "default": true
+            }
+          },
+          "additionalProperties": false,
+          "title": "Run ledgers",
+          "description": "`[ledger]`: the Run ledger the Station keeps in the Registry.",
+          "default": {
+            "keep": true,
+            "batch_lines": 32,
+            "batch_wait": 2.0,
+            "redact_issued_secrets": true
+          }
+        },
         "ops": {
           "type": "object",
           "properties": {
@@ -14042,6 +14084,81 @@
               "default": {
                 "context_bytes": 8388608,
                 "records": 2000
+              }
+            },
+            "ledgers": {
+              "type": "object",
+              "properties": {
+                "ledger_bytes": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "none"
+                      ],
+                      "x-enum-labels": {
+                        "none": "No limit"
+                      }
+                    }
+                  ],
+                  "format": "bytes",
+                  "title": "Largest Run ledger",
+                  "description": "Bytes of one Mission's ledger kept; past it the oldest turns go, from a turn's start, so what stays is still a history a reader accepts.",
+                  "default": 67108864
+                },
+                "ledgers": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "none"
+                      ],
+                      "x-enum-labels": {
+                        "none": "No limit"
+                      }
+                    }
+                  ],
+                  "title": "Run ledgers kept",
+                  "description": "Ledgers kept; the one written to longest ago goes first.",
+                  "default": 2000
+                },
+                "line_bytes": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "none"
+                      ],
+                      "x-enum-labels": {
+                        "none": "No limit"
+                      }
+                    }
+                  ],
+                  "format": "bytes",
+                  "title": "Largest ledger line",
+                  "description": "Bytes of one ledger line; a longer one is cut to a note saying how long it was.",
+                  "default": 1048576
+                }
+              },
+              "additionalProperties": false,
+              "title": "Run ledgers",
+              "description": "`[registry.limits.ledgers]`: each Mission's Run ledger.",
+              "default": {
+                "ledger_bytes": 67108864,
+                "ledgers": 2000,
+                "line_bytes": 1048576
               }
             },
             "files": {
@@ -16330,6 +16447,11 @@
             "contexts": {
               "context_bytes": 8388608,
               "records": 2000
+            },
+            "ledgers": {
+              "ledger_bytes": 67108864,
+              "ledgers": 2000,
+              "line_bytes": 1048576
             },
             "files": {
               "rename_retry": 2.0,

@@ -786,6 +786,10 @@ pub struct StationRuntime {
     #[schema(title = "Sharing Missions between Agents")]
     #[map(default)]
     pub placement: limits::PlacementLimits,
+    /// `[ledger]`: the Run ledger the Station keeps in the Registry.
+    #[schema(title = "Run ledgers")]
+    #[map(default)]
+    pub ledger: limits::LedgerSettings,
     /// `[ops]`: where this Station keeps Operations.
     #[schema(title = "Where this Station keeps Operations")]
     #[map(default)]
@@ -901,6 +905,7 @@ impl StationRuntime {
             attach: self.attach.clone(),
             denials: self.denials.clone(),
             placement: self.placement.clone(),
+            ledger: self.ledger.clone(),
             providers: self.providers.clone(),
         }
     }

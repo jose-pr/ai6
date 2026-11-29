@@ -78,6 +78,8 @@ pub struct StationLimits {
     pub denials: DenialLimits,
     /// `[placement]`: how Agents of equal priority share Missions.
     pub placement: PlacementLimits,
+    /// `[ledger]`: the Run ledger the Station keeps in the Registry.
+    pub ledger: LedgerSettings,
     /// `[providers.<id>]`: the Guatiao configuration a Station hands provider `<id>` when it
     /// builds it with none of its own (handlers, terminals and safe houses).
     pub providers: BTreeMap<String, serde_json::Value>,
@@ -1566,6 +1568,60 @@ impl Default for DenialLimits {
                 .map(str::to_owned)
                 .to_vec(),
         }
+    }
+}
+
+/// `[ledger]`.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(deny_unknown_fields)]
+pub struct LedgerSettings {
+    /// Whether the Station keeps each Mission's Runs' prompts and answers in the Registry as the
+    /// Runs go, in the standard history format.
+    #[schema(title = "Keep Run ledgers")]
+    #[map(default = LedgerSettings::default().keep)]
+    pub keep: bool,
+    /// Lines gathered before they are written to the Registry; a Station killed mid-turn loses
+    /// at most this many, and the seconds below.
+    #[schema(title = "Ledger lines per write")]
+    #[map(default = LedgerSettings::default().batch_lines)]
+    pub batch_lines: u32,
+    /// Seconds the oldest gathered line waits before the batch is written.
+    #[schema(title = "Longest wait before a ledger write")]
+    #[map(default = LedgerSettings::default().batch_wait)]
+    pub batch_wait: Seconds,
+    /// Whether the values of the secrets the Station issued to a Run (its environment, at least
+    /// `[secrets] min_matched_bytes` long) are replaced in the ledger, which records how many
+    /// it replaced. Off keeps them as the Run saw them, a weakening: anyone who can read the
+    /// ledger can read them.
+    #[schema(title = "Redact issued secrets in ledgers")]
+    #[map(default = LedgerSettings::default().redact_issued_secrets)]
+    pub redact_issued_secrets: bool,
+}
+
+impl Default for LedgerSettings {
+    fn default() -> Self {
+        Self {
+            keep: true,
+            batch_lines: 32,
+            batch_wait: Seconds(std::time::Duration::from_secs(2)),
+            redact_issued_secrets: true,
+        }
+    }
+}
+
+impl LedgerSettings {
+    /// One line per setting looser than its default.
+    pub fn weakenings(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if !self.redact_issued_secrets {
+            lines.push(
+                "station.ledger.redact_issued_secrets = false: a Run ledger keeps the values of \
+                 the secrets the Station issued to the Run, for whoever can read the ledger"
+                    .to_owned(),
+            );
+        }
+        lines
     }
 }
 

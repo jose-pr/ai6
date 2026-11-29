@@ -2036,6 +2036,7 @@ pub trait LogbookStore;      // each Station's charge's reports (logbook.rs)
 pub trait QuarantineStore;   // quarantines and incidents (quarantine.rs)
 pub trait RunStore;      // Run records and fenced leases (runs.rs)
 pub trait RunContextStore; // each Run's harness context (contexts.rs)
+pub trait RunLedgerStore;  // each Mission's Run ledger (ledgers.rs)
 pub trait SleeperStore;      // Sleeper authorizations and fired windows (sleepers.rs)
 pub trait SourceStore;       // Source cursors, ingested items, reports owed (sources.rs)
 pub trait TimelineStore;     // the activity timeline (timeline.rs)
@@ -2050,7 +2051,7 @@ pub trait ChargeStore;        // each charge's record, lease and logbook (charge
 pub trait Limited { fn limits(&self) -> Arc<RegistryLimits>; fn set_limits(&self, limits: RegistryLimits); }
 pub trait RegistryBackend: Limited + AccountStore + AgentRecordStore + BriefStore + StationStore + AccessTokenStore + CableStore
     + AuditStore + AgentRoleStore + ApprovalStore + AssistantLogStore + ClearanceStore + LogbookStore
-    + QuarantineStore + ReportStore + KnowledgeStore + RunContextStore + RunStore + SleeperStore + SourceStore + TimelineStore
+    + QuarantineStore + ReportStore + KnowledgeStore + RunContextStore + RunLedgerStore + RunStore + SleeperStore + SourceStore + TimelineStore
     + UsageStore + VettingStore + ChargeStore + Send + Sync {}
 impl<T: /* every family */ + Send + Sync> RegistryBackend for T {}
 
@@ -4133,6 +4134,27 @@ RunContextStore::file_run_context(&RunContext) -> io::Result<()>   // InvalidInp
 RunContextStore::run_context(run: &str) -> io::Result<Option<RunContext>>
 RunContextStore::conversation_contexts(conversation: &str) -> io::Result<Vec<RunContext>> // oldest filed first
 ```
+
+### Run ledger (`ai6::directorates::registry::ledgers`)
+
+```rust
+#[non_exhaustive] pub struct RunLedger { pub mission: String, pub operation: String, pub header: String,
+    pub lines: Vec<String>, pub cut: u64, pub updated_at: f64 }
+impl RunLedger { pub fn text(&self) -> String;            // header, then each line, each ended by a line feed
+    pub fn document(&self) -> Result<coqui_acp_history::Document, HistoryError>;
+    pub fn context(&self) -> Result<LedgerContext, HistoryError>; }   // latest compaction summary + the lines after it
+#[non_exhaustive] pub struct LedgerContext { pub summary: Option<String>, pub first_line: u64, pub mid_turn: bool, pub lines: Vec<String> }
+#[non_exhaustive] pub struct LedgerWrite<'a> { /* mission, operation, header, lines, at */ }  // LedgerWrite::new(mission, operation, header, &[String], at)
+RunLedgerStore::append_run_ledger(&LedgerWrite) -> io::Result<()>   // appends, replaces the header, then holds `[registry.limits.ledgers]`
+RunLedgerStore::run_ledger(mission: &str) -> io::Result<Option<RunLedger>>
+```
+
+One ledger per Mission across its Runs, in `coqui-acp-history` v1; a line's `_meta` `dev.coqui.ai6/run` names its Run.
+`InvalidInput` for a write without a Mission, Operation, one-line header or time, or with a line that is empty, spans
+lines or is past `line_bytes`. Past `ledger_bytes` the oldest whole turns go (`cut` counts the lines), so what stays is
+a history the format reads; past `ledgers` the one written to longest ago goes. File Registry: `ledgers/<key>.json`
+(header, counters) and `ledgers/<key>.jsonl`; SQL: `ai6_run_ledgers` and `ai6_run_ledger_lines` (no schema step: new
+tables, made by `CREATE TABLE IF NOT EXISTS`).
 
 The Station files a Mission Run's context when its event pump ends, and Moneypenny's after
 each turn and when her harness closes: the file the handler's `run_record` names, else the

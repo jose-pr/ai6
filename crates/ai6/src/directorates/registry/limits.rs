@@ -93,6 +93,10 @@ pub struct RegistryLimits {
     #[schema(title = "Run contexts")]
     #[map(default)]
     pub contexts: ContextLimits,
+    /// `[registry.limits.ledgers]`: each Mission's Run ledger.
+    #[schema(title = "Run ledgers")]
+    #[map(default)]
+    pub ledgers: LedgerLimits,
     /// `[registry.limits.files]`: the file Registry's own waits.
     #[schema(title = "The file Registry's own waits")]
     #[map(default)]
@@ -449,6 +453,36 @@ impl Default for ContextLimits {
         Self {
             context_bytes: Limit::at(8 * MIB),
             records: Limit::at(2_000),
+        }
+    }
+}
+
+/// `[registry.limits.ledgers]`.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(deny_unknown_fields)]
+pub struct LedgerLimits {
+    /// Bytes of one Mission's ledger kept; past it the oldest turns go, from a turn's start, so
+    /// what stays is still a history a reader accepts.
+    #[schema(title = "Largest Run ledger", format = "bytes")]
+    #[map(default = LedgerLimits::default().ledger_bytes)]
+    pub ledger_bytes: Limit,
+    /// Ledgers kept; the one written to longest ago goes first.
+    #[schema(title = "Run ledgers kept")]
+    #[map(default = LedgerLimits::default().ledgers)]
+    pub ledgers: Limit,
+    /// Bytes of one ledger line; a longer one is cut to a note saying how long it was.
+    #[schema(title = "Largest ledger line", format = "bytes")]
+    #[map(default = LedgerLimits::default().line_bytes)]
+    pub line_bytes: Limit,
+}
+
+impl Default for LedgerLimits {
+    fn default() -> Self {
+        Self {
+            ledger_bytes: Limit::at(64 * MIB),
+            ledgers: Limit::at(2_000),
+            line_bytes: Limit::at(MIB),
         }
     }
 }

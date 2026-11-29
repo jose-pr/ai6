@@ -741,6 +741,33 @@ Run of another Operation, or with no context, answers `404`. Outer Office shows 
 Context tab of a Run's page: the turns, each tool call and its result folded, and
 **Download** for the file as kept.
 
+### Run ledger
+
+Beside the harness's own context, the Station keeps each Mission's **Run ledger** in the
+Registry while its Runs run: every prompt it sent and every event it read, in the standard
+history format (`coqui-acp-history`, JSON Lines). A Mission has one ledger across its Runs; a
+line's `_meta` (`dev.coqui.ai6/run`) names the Run it belongs to. It is written in batches
+(`[ledger] batch_lines`, 32, or `batch_wait`, 2 seconds), so a Station killed mid-turn leaves the
+ledger up to its last batch, and a Station that takes the Mission up again continues it.
+
+A tool call is kept as the handler's event reports it, by the tool's name; its input stays in
+the harness's own context. A compaction the harness reports is a boundary line, with the summary
+when the handler's event carries one.
+
+The values of the secrets the Station issued to the Run (its environment, at least
+`[secrets] min_matched_bytes` long) are replaced in the ledger and the header records how many
+(`[ledger] redact_issued_secrets`, on). Turning it off keeps them as the Run saw them and the
+Station reports a weakening at start. Nothing else is altered.
+
+The ledger keeps its newest 64 MiB, dropping the oldest whole turns, and the Registry 2,000 of
+them (`[registry.limits.ledgers]` `ledger_bytes`, `ledgers`; `line_bytes` bounds one line, which a
+longer line replaces with a note saying so). `ai6ctl ledger context MISSION --operation OP` prints the
+current context (the latest compaction summary and what follows it), `--full` every line, and
+`ai6ctl ledger export MISSION --operation OP -o FILE` writes the history file. The route is
+`GET /v1/user/operations/{operation_id}/missions/{mission_id}/ledger[?view=full]`, with
+`run.context` on the Operation, audited `run.ledger.read`.
+
+
 ## Attaching to a Mission's Run
 
 A person with `mission.control` on a Mission's Operation can attach to its live Run the way they can

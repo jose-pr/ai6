@@ -326,6 +326,81 @@ async fn a_missions_run_context_needs_run_context_on_its_operation_and_is_audite
 }
 
 #[tokio::test]
+async fn a_missions_ledger_needs_run_context_on_its_operation_and_is_audited() {
+    let served = served(AssistantConfig::default()).await;
+    let header = r#"{"format":"coqui-acp-history","version":1,"id":"5f0f6d6e-3f3c-4f1a-8a52-1c1e6f0b9a77","origin":{"harness":"ai6"}}"#;
+    let lines: Vec<String> = [
+        r#"{"method":"session/prompt","params":{"prompt":[{"text":"first","type":"text"}]}}"#,
+        r#"{"method":"history/turn_end","params":{"stopReason":"end_turn"}}"#,
+        r#"{"method":"history/compaction","params":{"summary":"SUMMARY"}}"#,
+        r#"{"method":"session/prompt","params":{"prompt":[{"text":"second","type":"text"}]}}"#,
+        r#"{"method":"history/turn_end","params":{"stopReason":"end_turn"}}"#,
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    served
+        .registry
+        .append_run_ledger(&ai6::LedgerWrite::new(
+            "mission-g",
+            "G",
+            header,
+            &lines,
+            100.0,
+        ))
+        .unwrap();
+    let path = "/v1/user/operations/G/missions/mission-g/ledger";
+    let (status, context) = read_as(&served, &served.operator, path).await;
+    assert_eq!(status, StatusCode::OK, "{context}");
+    assert_eq!(context["summary"], "SUMMARY");
+    assert_eq!(context["lines"], 5);
+    let content = context["content"].as_str().unwrap();
+    assert!(
+        content.contains("second") && !content.contains("first"),
+        "{content}"
+    );
+    let (status, full) = read_as(&served, &served.operator, &format!("{path}?view=full")).await;
+    assert_eq!(status, StatusCode::OK, "{full}");
+    assert!(full["content"].as_str().unwrap().starts_with("{\"format\""));
+    assert!(full["content"].as_str().unwrap().contains("first"));
+    assert_eq!(
+        read_as(&served, &served.operator, &format!("{path}?view=other"))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    let read = audits(&served, "run.ledger.read");
+    assert_eq!(read.len(), 2);
+    assert_eq!(read[0].resource.as_deref(), Some("mission:mission-g"));
+    // Who may read the Mission may not read its ledger without the action; another
+    // Operation, or a Mission with none, has nothing.
+    assert_eq!(
+        read_as(&served, &served.viewer, path).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        read_as(
+            &served,
+            &served.admin,
+            "/v1/user/operations/H/missions/mission-g/ledger"
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        read_as(
+            &served,
+            &served.operator,
+            "/v1/user/operations/G/missions/none/ledger"
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(audits(&served, "run.ledger.read").len(), 2);
+}
+
+#[tokio::test]
 async fn a_person_reads_their_own_log_and_another_s_only_with_both_actions_on_the_record() {
     let served = served(AssistantConfig::default()).await;
     let (mut app, ready) = open(&served, &served.operator).await;

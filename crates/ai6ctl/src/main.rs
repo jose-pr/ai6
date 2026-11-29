@@ -9,6 +9,7 @@ mod attach;
 mod audit;
 mod compartments;
 mod keys;
+mod ledger;
 mod liaison;
 mod login;
 mod reports;
@@ -290,6 +291,12 @@ enum Command {
     Charge {
         #[command(subcommand)]
         command: ChargeCommand,
+    },
+    /// Read the Run ledger the Station keeps for a Mission: its current context, or the whole
+    /// history file (needs run.context on the Operation).
+    Ledger {
+        #[command(subcommand)]
+        command: ledger::LedgerCommand,
     },
     /// List Runs, optionally filtered by Operation, Mission or state.
     Runs {
@@ -2384,6 +2391,10 @@ async fn run() -> Result<(), String> {
         Command::Compartments { command } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
             compartments::run(&client, &server, &token, command).await?;
+        }
+        Command::Ledger { command } => {
+            let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
+            ledger::run(&client, &server, &token, command).await?;
         }
         Command::Reports { command } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;

@@ -132,6 +132,67 @@ pub(crate) async fn mission_context(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct LedgerQuery {
+    /// `context` (default): the latest compaction summary and the turns after it; `full`: every
+    /// line the ledger holds.
+    view: Option<String>,
+}
+
+/// `GET /v1/user/operations/{operation_id}/missions/{mission_id}/ledger`.
+pub(crate) async fn mission_ledger(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path((operation_id, mission_id)): Path<(String, String)>,
+    Query(query): Query<LedgerQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let full = match query.view.as_deref() {
+        None | Some("context") => false,
+        Some("full") => true,
+        Some(_) => return Err(ApiError::bad_request()),
+    };
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    let operation = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
+    authorize_operation_action(&gateway, person.clone(), &operation, RUN_CONTEXT).await?;
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let wanted = mission_id.clone();
+    let ledger = tokio::task::spawn_blocking(move || registry.run_ledger(&wanted))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|_| ApiError::internal())?
+        .filter(|ledger| ledger.operation == operation.as_str())
+        .ok_or_else(ApiError::not_found)?;
+    audit(
+        &gateway,
+        &person,
+        "run.ledger.read",
+        Some(operation.as_str()),
+        format!("mission:{mission_id}"),
+        mission_id.clone(),
+    )
+    .await?;
+    let mut shown = json!({
+        "mission": ledger.mission,
+        "operation": ledger.operation,
+        "updated_at": ledger.updated_at,
+        "cut": ledger.cut,
+        "lines": ledger.lines.len(),
+    });
+    if full {
+        let content = ledger.text();
+        shown["bytes"] = Value::from(content.len());
+        shown["content"] = Value::from(content);
+    } else {
+        let context = ledger.context().map_err(|_| ApiError::internal())?;
+        shown["summary"] = json!(context.summary);
+        shown["first_line"] = json!(context.first_line);
+        shown["mid_turn"] = json!(context.mid_turn);
+        shown["content"] = Value::from(context.lines.join("\n"));
+    }
+    Ok(Json(shown))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ConversationsQuery {
     /// Another person's conversations.
     person: Option<String>,

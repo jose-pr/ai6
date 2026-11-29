@@ -37,6 +37,7 @@ mod health;
 mod issues;
 #[cfg(test)]
 mod lease_tests;
+mod ledger;
 mod logins;
 mod medical;
 mod models;
@@ -1089,6 +1090,7 @@ where
         .weakenings()
         .into_iter()
         .chain(config.station.limits.api.weakenings())
+        .chain(config.station.limits.ledger.weakenings())
     {
         eprintln!("ai6: {weakened}");
     }
@@ -1119,6 +1121,7 @@ where
         runs,
         cables: Arc::new(cables),
         station_id,
+        ledgers: Arc::default(),
         hub: Arc::new(attach::LocalHub::new(
             config.station.limits().attach.clone(),
         )),
@@ -1869,6 +1872,8 @@ struct DaemonState {
     charges: Arc<charges::ChargeDesk>,
     /// The people attached to this Station's live Runs.
     hub: Arc<attach::LocalHub>,
+    /// The Run ledgers this Station is writing.
+    ledgers: Arc<ledger::LedgerBook>,
 }
 
 impl DaemonState {
@@ -6135,6 +6140,7 @@ async fn start_mission(
         overlays: issued_overlays,
     };
     let resuming = resume_from.is_some();
+    let ledger_prompt = start_request.prompt.clone();
     let window_task = shorten_first.map(|_| start_request.prompt.clone());
     let launch = match resume_from {
         Some(run_id) => {
@@ -6542,6 +6548,14 @@ async fn start_mission(
             telemetry.bind(run_id);
         }
         telemetry.publish_lifecycle("working");
+    }
+    if !ledger_prompt.is_empty() {
+        state.ledgers.prompt(
+            &state,
+            &mission_id,
+            run_id.as_ref().map(RunId::as_str),
+            &ledger_prompt,
+        );
     }
     spawn_event_pump(state.clone(), mission_id, run);
     if let Some(trying) = &mut trying {
@@ -7139,6 +7153,7 @@ async fn resume_mission(
     let message = request
         .message
         .or_else(|| reattach.is_none().then(|| RESUMED_MESSAGE.to_owned()));
+    let ledger_message = message.clone();
     let resume_prompt = PromptRecord::new(
         message.as_deref().unwrap_or_default(),
         state.intake.limits().runs.prompt_excerpt_chars.or_max(),
@@ -7455,6 +7470,11 @@ async fn resume_mission(
             telemetry.publish_lifecycle("working");
         }
     }
+    if let Some(text) = ledger_message.as_deref().filter(|text| !text.is_empty()) {
+        state
+            .ledgers
+            .prompt(&state, &mission_id, Some(run_id.as_str()), text);
+    }
     spawn_event_pump(state.clone(), mission_id.clone(), resumed);
     close_replaced(&mission_id, replaced).await;
     // A Station that took up a running harness has not read its Agent's clearance since it was
@@ -7597,6 +7617,7 @@ async fn send_message(
             )
         })
         .ok_or_else(|| mission_error(MissionError::NotFound))?;
+    let ledger_text = request.text.clone();
     let worker_gate = gate.clone();
     tokio::task::spawn_blocking(move || {
         worker_gate
@@ -7608,6 +7629,9 @@ async fn send_message(
     .await
     .map_err(|error| runtime_error(format!("message worker failed: {error}")))?
     .map_err(provider_error)?;
+    state
+        .ledgers
+        .prompt(&state, &mission_id, None, &ledger_text);
     watchdog.record_operator_input();
     let revived = {
         let mut missions = state.missions.lock().map_err(|_| internal_error())?;
@@ -7903,6 +7927,12 @@ fn spawn_event_pump_with_monitor(
                     monitor.record_event(&event);
                     attached.room.publish_event(&event);
                     tape.record(&event);
+                    state.ledgers.event(
+                        &state,
+                        &mission_id,
+                        run_id.as_ref().or(last_run.as_ref()).map(RunId::as_str),
+                        &event,
+                    );
                     if run_id.is_some() {
                         last_run.clone_from(&run_id);
                     }
@@ -8002,6 +8032,7 @@ fn spawn_event_pump_with_monitor(
                     queue_event(&state, &mission_id, event);
                 }
                 Ok((None, run_id)) => {
+                    state.ledgers.flush(&state, &mission_id, false);
                     attach_observed_run(&state, &mission_id, &run, run_id);
                     notes.write_if_due(&state, &mission_id);
                     if let Some(reason) = reach.lost() {
@@ -8143,6 +8174,7 @@ fn spawn_event_pump_with_monitor(
                 break;
             }
         }
+        state.ledgers.close(&state, &mission_id);
         if let (Some(launched), Some(run_id)) = (launched, last_run) {
             launched.file_context(&state, &mission_id, run_id.as_str(), &tape);
         }
@@ -8877,7 +8909,11 @@ fn shorten_for_window(
                 "Your conversation was compacted to make room. Continue the task where you left off."
                     .to_owned()
             };
+            let ledger_text = text.clone();
             let sent = guard.send_message(AgentMessage { text });
+            if sent.is_ok() {
+                state.ledgers.prompt(state, mission_id, None, &ledger_text);
+            }
             (
                 done.step,
                 done.says(),
@@ -10091,6 +10127,7 @@ queue = 1
             capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
+            ledgers: Default::default(),
         };
 
         let Json(briefs) = list_intake_briefs(State(state)).await.unwrap();
@@ -10262,6 +10299,7 @@ queue = 1
             capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
+            ledgers: Default::default(),
         };
 
         let response = send_cable(
@@ -11453,6 +11491,7 @@ queue = 1
             capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
+            ledgers: Default::default(),
         }
     }
 
@@ -12230,6 +12269,7 @@ queue = 1
             capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
+            ledgers: Default::default(),
         };
 
         schedule_queued_once(&state).await;
@@ -12365,6 +12405,7 @@ queue = 1
             capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
+            ledgers: Default::default(),
         };
 
         publish_station_check_in(&state);
@@ -12603,6 +12644,7 @@ queue = 1
             capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
+            ledgers: Default::default(),
         };
 
         publish_station_check_in(&state);
@@ -12749,6 +12791,7 @@ queue = 1
             capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
+            ledgers: Default::default(),
         };
 
         publish_station_check_in(&state);
@@ -12811,6 +12854,7 @@ queue = 1
             capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
+            ledgers: Default::default(),
         }
     }
 
@@ -13102,6 +13146,7 @@ theater = \"other-box\"
             capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
+            ledgers: Default::default(),
         };
         let result = create_mission(
             State(state.clone()),
@@ -13225,6 +13270,7 @@ theater = \"other-box\"
             capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
+            ledgers: Default::default(),
         };
         let mission_id = MissionId::try_new("mission-lifecycle").unwrap();
         let result = create_mission(
@@ -13456,6 +13502,7 @@ theater = \"other-box\"
             capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
+            ledgers: Default::default(),
         };
         state.runs.lock().unwrap().insert(
             mission_id.to_string(),
@@ -13566,6 +13613,7 @@ theater = \"other-box\"
             capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
+            ledgers: Default::default(),
         };
         let monitor = Watchdog::with_limits(
             std::time::Duration::from_secs(5),
@@ -13760,6 +13808,7 @@ theater = \"other-box\"
             capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
+            ledgers: Default::default(),
         };
         state.runs.lock().unwrap().insert(
             mission_id.to_string(),
@@ -14288,6 +14337,7 @@ theater = \"other-box\"
             capacity_seen: Default::default(),
             charges: Default::default(),
             hub: Default::default(),
+            ledgers: Default::default(),
         };
         let spec = SafeHouseSpec {
             operation_id: "G".to_owned(),
