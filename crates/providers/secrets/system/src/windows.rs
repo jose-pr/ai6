@@ -55,8 +55,10 @@ impl Store for CredentialManager {
                 Vec::new()
             } else {
                 std::slice::from_raw_parts(credential.CredentialBlob as *const u8, size)
-                    .chunks_exact(2)
-                    .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|pair| u16::from_le_bytes(*pair))
                     .collect()
             });
             // The system's copy of the blob is ours to clear before it is freed.
