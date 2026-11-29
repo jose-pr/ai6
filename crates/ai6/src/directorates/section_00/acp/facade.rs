@@ -538,6 +538,7 @@ fn resume(
                 run: Mutex::new(None),
                 pending: Mutex::new(Vec::new()),
                 sink: Mutex::new(Some(cx.clone())),
+                client_elicits: false,
                 stop: AtomicBool::new(false),
             });
             inner

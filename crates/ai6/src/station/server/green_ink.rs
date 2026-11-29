@@ -311,6 +311,12 @@ impl Desk {
         let clearance = super::agents::effective(state, Some(&asked.operation), &asked.agent)
             .map_err(|_| "the Agent is not configured for this Operation".to_owned())?
             .clearance;
+        let most_options = state.intake.limits().approvals.options;
+        if !most_options.allows(asked.options.len()) {
+            return Err(format!(
+                "a request offers at most {most_options} options (registry.limits.approvals options)"
+            ));
+        }
         let limits = &state.station.limits().approvals;
         let policy = &operation.green_ink;
         let (scope, req, mut parked) =
@@ -522,6 +528,8 @@ impl Desk {
                         request_id: Some(request.id.clone()),
                         status: "rejected",
                         expires_at: None,
+                        option: None,
+                        answers: None,
                         message: Some(format!(
                             "{} rejected this step{}. The rejection stands until an operator \
                              reopens request {}; do not ask again and do not take the step",
@@ -1906,7 +1914,7 @@ mod tests {
 
         // The Agent asks again as the next revision of the same request.
         let mut again = push_main("rework-2");
-        again["target"] = "origin:refs/heads/release".into();
+        again["target"] = "origin:refs/tags/v1.0.0".into();
         again["reason"] = "now the release branch".into();
         again["revises"] = request_id.clone().into();
         let second: serde_json::Value =
@@ -1935,7 +1943,7 @@ mod tests {
         assert_eq!(revised.earlier.len(), 1);
         assert_eq!(revised.earlier[0].target, "origin:refs/heads/main");
         assert_eq!(revised.earlier[0].reason, "the release branch is green");
-        assert_eq!(revised.scope.target, "origin:refs/heads/release");
+        assert_eq!(revised.scope.target, "origin:refs/tags/v1.0.0");
         assert_eq!(revised.awaiting, Awaiting::Person);
         assert_eq!(
             state
@@ -1957,7 +1965,7 @@ mod tests {
             )
             .unwrap();
         let first_step = ActionScope::try_new("push", "origin:refs/heads/main").unwrap();
-        let second_step = ActionScope::try_new("push", "origin:refs/heads/release").unwrap();
+        let second_step = ActionScope::try_new("push", "origin:refs/tags/v1.0.0").unwrap();
         assert!(
             state
                 .intake
@@ -1977,7 +1985,7 @@ mod tests {
             &state,
             &mission_id,
             serde_json::json!({
-                "kind": "push", "target": "origin:refs/heads/other", "reason": "again",
+                "kind": "push", "target": "origin:refs/tags/v2.0.0", "reason": "again",
                 "revises": request_id, "idempotency_key": "rework-3"
             }),
         )

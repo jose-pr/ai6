@@ -333,7 +333,7 @@ mission_capacity`. A logbook's whole size follows from its four keys.
 <!-- schema:record.registry.limits.approvals:begin -->
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `record_bytes` | 16 KiB | **Largest approval record.** Bytes of one approval record. |
+| `record_bytes` | 128 KiB | **Largest approval record.** Bytes of one approval record. |
 | `pending` | 1,000 | Pending approval requests. |
 | `class_authorizations` | 1,000 | Class authorizations. |
 | `mission_requests` | 64 | **Requests per Mission.** Requests one Mission may have. |
@@ -348,6 +348,9 @@ mission_capacity`. A logbook's whole size follows from its four keys.
 | `links` | 8 | **Links per request.** Links one request may carry. |
 | `link_label_bytes` | 128 | **Longest link label.** Bytes of a link's label. |
 | `link_url_bytes` | 1 KiB | **Longest link address.** Bytes of a link's address. |
+| `thread_bytes` | 64 KiB | **Longest thread on a request.** Bytes of what a person and the Agent say on one request, all its messages together. |
+| `options` | 5 | **Options per request.** Options one request may offer. |
+| `form_fields` | 32 | **Form fields per request.** Fields one request's form may ask. |
 <!-- schema:record.registry.limits.approvals:end -->
 
 `[registry.limits.assistant_log]`: Moneypenny's conversation log. How long it is kept, and how

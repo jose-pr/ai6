@@ -13067,7 +13067,7 @@
                   "format": "bytes",
                   "title": "Largest approval record",
                   "description": "Bytes of one approval record.",
-                  "default": 16384
+                  "default": 131072
                 },
                 "pending": {
                   "anyOf": [
@@ -13356,13 +13356,74 @@
                   "title": "Longest link address",
                   "description": "Bytes of a link's address.",
                   "default": 1024
+                },
+                "thread_bytes": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "none"
+                      ],
+                      "x-enum-labels": {
+                        "none": "No limit"
+                      }
+                    }
+                  ],
+                  "format": "bytes",
+                  "title": "Longest thread on a request",
+                  "description": "Bytes of what a person and the Agent say on one request, all its messages together.",
+                  "default": 65536
+                },
+                "options": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "none"
+                      ],
+                      "x-enum-labels": {
+                        "none": "No limit"
+                      }
+                    }
+                  ],
+                  "title": "Options per request",
+                  "description": "Options one request may offer.",
+                  "default": 5
+                },
+                "form_fields": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "none"
+                      ],
+                      "x-enum-labels": {
+                        "none": "No limit"
+                      }
+                    }
+                  ],
+                  "title": "Form fields per request",
+                  "description": "Fields one request's form may ask.",
+                  "default": 32
                 }
               },
               "additionalProperties": false,
               "title": "Green ink requests and class authorizations",
               "description": "`[registry.limits.approvals]`: green ink requests and class authorizations.",
               "default": {
-                "record_bytes": 16384,
+                "record_bytes": 131072,
                 "pending": 1000,
                 "class_authorizations": 1000,
                 "mission_requests": 64,
@@ -13376,7 +13437,10 @@
                 "expired_listed": 200,
                 "links": 8,
                 "link_label_bytes": 128,
-                "link_url_bytes": 1024
+                "link_url_bytes": 1024,
+                "thread_bytes": 65536,
+                "options": 5,
+                "form_fields": 32
               }
             },
             "assistant_log": {
@@ -16075,7 +16139,7 @@
               "text_bytes": 512
             },
             "approvals": {
-              "record_bytes": 16384,
+              "record_bytes": 131072,
               "pending": 1000,
               "class_authorizations": 1000,
               "mission_requests": 64,
@@ -16089,7 +16153,10 @@
               "expired_listed": 200,
               "links": 8,
               "link_label_bytes": 128,
-              "link_url_bytes": 1024
+              "link_url_bytes": 1024,
+              "thread_bytes": 65536,
+              "options": 5,
+              "form_fields": 32
             },
             "assistant_log": {
               "entry_bytes": 1048576

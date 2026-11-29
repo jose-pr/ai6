@@ -777,6 +777,8 @@ impl Ruling {
 
 /// A request waiting for a decision, or its decision.
 #[derive(Debug, Clone, PartialEq)]
+// A decision carries its whole request; boxing it would change every match on this public enum.
+#[allow(clippy::large_enum_variant)]
 pub enum ApprovalStatus {
     /// No decision yet.
     Pending(ApprovalRequest),
@@ -2732,7 +2734,7 @@ mod tests {
         assert_eq!(revised.earlier[0].target, "PR 42");
         assert_eq!(revised.earlier[0].reason, "the release is ready");
         let waiting = registry.pending_approvals("G", NOW + 31.0).unwrap();
-        assert_eq!(waiting, [revised.clone()]);
+        assert_eq!(waiting, std::slice::from_ref(&revised));
 
         // An approval after the thread signs the latest revision only.
         let decided = registry

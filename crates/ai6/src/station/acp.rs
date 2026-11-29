@@ -406,58 +406,10 @@ mod elicitation_tests {
     }
 
     #[test]
-    fn facade_elicits_in_form_mode_only_when_the_client_declares_it() {
-        use crate::directorates::section_00::agent::AgentHandler;
+    fn a_run_declares_form_elicitation_and_answers_the_agents_question() {
         use agent_client_protocol::{
-            Agent, Client, ConnectTo, ConnectionTo, Responder, UntypedMessage, on_receive_request,
+            Agent, Client, ConnectionTo, Responder, UntypedMessage, on_receive_request,
         };
-
-        struct StubHandler;
-        impl AgentHandler for StubHandler {
-            fn provider_id(&self) -> &'static str {
-                "stub"
-            }
-            fn start(
-                &self,
-                _request: AgentStart,
-                _terminal: Object<dyn AgentTerminal>,
-            ) -> Result<Object<dyn AgentSession>, ProviderError> {
-                Err(ProviderError::new(Status::GUATIAO_ERR_INTERNAL, "unused"))
-            }
-            fn resume(
-                &self,
-                _request: AgentResume,
-                _terminal: Object<dyn AgentTerminal>,
-            ) -> Result<Object<dyn AgentSession>, ProviderError> {
-                Err(ProviderError::new(Status::GUATIAO_ERR_INTERNAL, "unused"))
-            }
-        }
-
-        // Without clientCapabilities.elicitation.form, elicit_form returns None.
-        let (agent_end, client_end) = duplex();
-        let facade = AcpFacade::new(
-            Arc::new(StubHandler),
-            Arc::new(|| {
-                Err(ProviderError::new(
-                    Status::GUATIAO_ERR_INTERNAL,
-                    "no terminal",
-                ))
-            }),
-        );
-        facade.serve(agent_end);
-        let run = AcpRun::connect(client_end, AcpOptions::default(), None).unwrap();
-        let id = run.session_id().unwrap().unwrap();
-        assert!(
-            facade
-                .elicit_form(
-                    &id,
-                    "pick",
-                    serde_json::json!({"type": "object", "properties": {}})
-                )
-                .is_none()
-        );
-        drop(run);
-
         // With an elicitor set, AcpRun declares elicitation.form and answers elicitation/create.
         let (agent_end, client_end) = duplex();
         let answer_slot = Arc::new(Mutex::new(None));

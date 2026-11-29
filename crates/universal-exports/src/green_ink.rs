@@ -526,8 +526,8 @@ pub(crate) async fn approve(
     if let Some(ref status) = status {
         let req = status.request();
         if req.question {
-            return Err(ApiError::bad_request_message(
-                "use /answer to answer a question",
+            return Err(ApiError::invalid(
+                "use /answer to answer a question".to_owned(),
             ));
         }
         if matches!(req.scope.kind.as_str(), CLEARANCE_KIND | ai6::HOLD_KIND) {
@@ -536,10 +536,10 @@ pub(crate) async fn approve(
         }
         if let Some(answers) = &request.answers {
             let schema = req.form.as_ref().ok_or_else(|| {
-                ApiError::bad_request_message("this request has no form to answer")
+                ApiError::invalid("this request has no form to answer".to_owned())
             })?;
             ai6::validate_form_answers(schema, answers)
-                .map_err(|error| ApiError::bad_request_message(error.to_string()))?;
+                .map_err(|error| ApiError::invalid(error.to_string()))?;
         }
     }
     let mut ruling = Ruling::approve(person.id.clone(), now, now + lasts);
@@ -609,9 +609,9 @@ pub(crate) async fn answer(
     let schema = current
         .form
         .as_ref()
-        .ok_or_else(|| ApiError::bad_request_message("this request has no form to answer"))?;
+        .ok_or_else(|| ApiError::invalid("this request has no form to answer".to_owned()))?;
     ai6::validate_form_answers(schema, &request.answers)
-        .map_err(|error| ApiError::bad_request_message(error.to_string()))?;
+        .map_err(|error| ApiError::invalid(error.to_string()))?;
 
     let mut ruling =
         Ruling::approve(person.id.clone(), now, now + lasts).with_answers(request.answers);
@@ -624,8 +624,8 @@ pub(crate) async fn answer(
             ruling = ruling.with_option(option);
         }
     } else if note.is_some() || request.option.is_some() {
-        return Err(ApiError::bad_request_message(
-            "a question takes only answers",
+        return Err(ApiError::invalid(
+            "a question takes only answers".to_owned(),
         ));
     }
     let action = if current.question {
@@ -1636,9 +1636,9 @@ mod tests {
         .unwrap();
         assert_eq!(inbox[0]["id"], request.id.as_str(), "it stays pending");
         assert_eq!(inbox[0]["thread"].as_array().unwrap().len(), 2);
-        for body in [
-            serde_json::json!({ "note": "  " }),
-            serde_json::json!({ "note": "a", "extra": 1 }),
+        for (body, status) in [
+            (serde_json::json!({ "note": "  " }), 400),
+            (serde_json::json!({ "note": "a", "extra": 1 }), 422),
         ] {
             let refused = call(
                 &served,
@@ -1648,7 +1648,7 @@ mod tests {
                 Some(body),
             )
             .await;
-            assert_eq!(refused.status(), 400);
+            assert_eq!(refused.status(), status);
         }
         let unknown = call(
             &served,
