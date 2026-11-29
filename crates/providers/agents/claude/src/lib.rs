@@ -36,7 +36,7 @@ use ai6::{
     infer_limit,
 };
 use coqui_acp_claude::harness::event::{Content, Event as ClaudeEvent};
-use coqui_acp_claude::harness::mode::Mode;
+use coqui_acp_claude::harness::mode::Mode as NeutralMode;
 use coqui_acp_claude::{
     ClaudeLaunch, ClaudeSession as Session, ClaudeSettings as DriverSettings, Error as ClaudeError,
     SessionStart,
@@ -222,7 +222,7 @@ fn start_options_of(models: Answer<Vec<ModelInfo>>) -> StartOptions {
         models,
         efforts: Answer::known(EFFORTS.iter().map(|id| ChoiceInfo::of(*id)).collect()),
         modes: Answer::known(
-            Mode::ALL
+            NeutralMode::ALL
                 .into_iter()
                 .map(|mode| ChoiceInfo {
                     id: mode.id().to_owned(),

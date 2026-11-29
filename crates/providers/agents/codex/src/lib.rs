@@ -36,7 +36,7 @@ use ai6::{
 };
 use coqui_acp_codex::harness::PlainSpawn;
 use coqui_acp_codex::harness::event::{Content, Event as CodexEvent, Outcome, PermissionRequest};
-use coqui_acp_codex::harness::mode::Mode;
+use coqui_acp_codex::harness::mode::Mode as NeutralMode;
 use coqui_acp_codex::{
     ClientInfo, CodexLaunch, CodexSession as AppServer, CodexSettings, Error as CodexError,
     ThreadStart,
@@ -133,7 +133,7 @@ fn start_options_of(models: Answer<Vec<ModelInfo>>, sessions: Answer<SessionList
         efforts: efforts_of(&models),
         models,
         modes: Answer::known(
-            Mode::ALL
+            NeutralMode::ALL
                 .into_iter()
                 .map(|mode| ChoiceInfo {
                     id: mode.id().to_owned(),
