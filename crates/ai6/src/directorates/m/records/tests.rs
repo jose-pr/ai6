@@ -105,7 +105,7 @@ fn full_example(record: ConfigRecord) -> Value {
                     "warn_at": 0.5
                 },
                 "exposure": {"preset": "observe", "restrict": ["cables"], "tools": ["WebFetch"]},
-                "quarantine": {"window_hours": 2.5, "stalls": 1, "budget_stops": 1, "blown": false},
+                "quarantine": {"window_hours": 2.5, "stalls": 1, "budget_stops": 1, "blown": false, "reroute": false},
                 "green_ink": {
                     "preset": "licensed",
                     "kinds": ["deploy"],

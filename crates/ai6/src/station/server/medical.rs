@@ -18,6 +18,7 @@ use crate::directorates::registry::quarantine::Quarantine;
 use crate::directorates::registry::runs::RunUpdate;
 use crate::directorates::registry::sources::SOURCE_BRIEF_PREFIX;
 use crate::directorates::registry::store::{AuditRecord, Brief};
+use crate::directorates::registry::timeline::TimelineEvent;
 use coqui_acp_api::Spend;
 use coqui_acp_provider::{AgentEvent, AgentSession};
 
@@ -583,11 +584,21 @@ pub(super) fn halt_run(state: &DaemonState, mission_id: &str) -> Option<super::A
 fn stop_for_quarantine(state: &DaemonState, mission: &Mission, records: &[Quarantine]) {
     let mission_id = mission.mission_id.as_str();
     let _operation = halt_run(state, mission_id);
-    let quarantined = state
-        .missions
-        .lock()
-        .ok()
-        .is_some_and(|mut missions| missions.quarantine(mission_id).is_ok());
+    let reason = records
+        .iter()
+        .find(|record| {
+            mission
+                .agent_id
+                .as_deref()
+                .is_some_and(|agent| record.covers(agent, mission.operation_id.as_deref()))
+        })
+        .map_or("quarantined", |record| record.reason.as_str());
+    let agent = mission.agent_id.as_deref().unwrap_or_default();
+    let held = format!("Agent {agent:?} quarantined: {reason}");
+    let quarantined =
+        state.missions.lock().ok().is_some_and(|mut missions| {
+            missions.quarantine_because(mission_id, Some(&held)).is_ok()
+        });
     if !quarantined {
         return;
     }
@@ -599,15 +610,6 @@ fn stop_for_quarantine(state: &DaemonState, mission: &Mission, records: &[Quaran
         telemetry.publish_lifecycle("quarantined");
     }
     sync_run_record(state, mission_id);
-    let reason = records
-        .iter()
-        .find(|record| {
-            mission
-                .agent_id
-                .as_deref()
-                .is_some_and(|agent| record.covers(agent, mission.operation_id.as_deref()))
-        })
-        .map_or("quarantined", |record| record.reason.as_str());
     queue_event(
         state,
         mission_id,
@@ -620,6 +622,59 @@ fn stop_for_quarantine(state: &DaemonState, mission: &Mission, records: &[Quaran
             report: None,
         },
     );
+    reroute(state, mission, reason);
+}
+
+/// Moves a quarantined Mission to the next qualified Agent for its role, when its Operation
+/// reroutes and one qualifies; otherwise it stays quarantined with the reason on it, until an
+/// operator lifts the quarantine.
+fn reroute(state: &DaemonState, mission: &Mission, reason: &str) {
+    let (Some(agent), Some(role)) = (mission.agent_id.as_deref(), mission.role_id.as_deref())
+    else {
+        return;
+    };
+    let policy = mission
+        .operation_id
+        .as_deref()
+        .and_then(|operation| state.roster.operation(operation).ok())
+        .is_none_or(|operation| operation.quarantine.reroute);
+    if !policy {
+        return;
+    }
+    let handlers = super::available_handlers(state);
+    let Ok(backup) = super::agents::select(
+        state,
+        mission.operation_id.as_deref(),
+        Some(role),
+        &[],
+        Some(&handlers),
+        &[agent.to_owned()],
+    ) else {
+        return;
+    };
+    let mission_id = mission.mission_id.as_str();
+    let moved =
+        state.missions.lock().ok().is_some_and(|mut missions| {
+            missions.requeue_for(mission_id, backup.id.clone()).is_ok()
+        });
+    if !moved {
+        return;
+    }
+    sync_run_record(state, mission_id);
+    let told = format!(
+        "rerouted: Agent {agent:?} quarantined ({reason}); moved to {}",
+        backup.id
+    );
+    eprintln!("ai6: Mission {mission_id:?} {told}");
+    if let Some(operation) = &mission.operation_id {
+        let event = TimelineEvent::new("mission", "rerouted", operation, state.clock.now() as f64)
+            .station(state.station_id.clone())
+            .mission(mission_id)
+            .detail("reason", told);
+        if let Err(error) = state.intake.record_event(&event) {
+            eprintln!("ai6: timeline event of Mission {mission_id:?} was not written: {error}");
+        }
+    }
 }
 
 fn release_mission(state: &DaemonState, mission: &Mission) {

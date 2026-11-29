@@ -1079,6 +1079,7 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
                             "operation": quarantine.operation,
                             "reason": quarantine.reason,
                             "by": quarantine.by,
+                            "lanes": held_lanes(state, &quarantine),
                         }),
                     )
                     .keyed(format!(
@@ -1863,4 +1864,41 @@ async fn person_turn(state: &DaemonState, live: &Arc<Live>, prompt: PersonPrompt
         }
     }
     let _ = write(state, live, update).await;
+}
+
+/// The Missions a quarantine holds on this Station, each with the sleeper whose standing Mission
+/// it is: `[{mission, sleeper?}]`.
+fn held_lanes(
+    state: &DaemonState,
+    quarantine: &crate::directorates::registry::quarantine::Quarantine,
+) -> Vec<serde_json::Value> {
+    let Ok(missions) = state.missions.lock() else {
+        return Vec::new();
+    };
+    missions
+        .list()
+        .into_iter()
+        .filter(|mission| {
+            mission.state == crate::directorates::m::mission::MissionState::Quarantined
+                && mission
+                    .agent_id
+                    .as_deref()
+                    .is_some_and(|agent| quarantine.covers(agent, mission.operation_id.as_deref()))
+        })
+        .map(|mission| {
+            let sleeper = mission
+                .provenance
+                .as_ref()
+                .filter(|provenance| {
+                    provenance.origin == crate::directorates::registry::bona_fides::Origin::Sleeper
+                })
+                .and_then(|provenance| provenance.principal.clone());
+            match sleeper {
+                Some(sleeper) => {
+                    serde_json::json!({"mission": mission.mission_id, "sleeper": sleeper})
+                }
+                None => serde_json::json!({"mission": mission.mission_id}),
+            }
+        })
+        .collect()
 }

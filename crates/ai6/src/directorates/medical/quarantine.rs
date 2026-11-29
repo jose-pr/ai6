@@ -53,6 +53,9 @@ pub struct QuarantinePolicy {
     pub budget_stops: u32,
     /// Whether one blown cover quarantines.
     pub blown: bool,
+    /// Whether a Mission whose Agent is quarantined moves to the next qualified Agent for its
+    /// role instead of waiting for the quarantine to be lifted.
+    pub reroute: bool,
 }
 
 impl Default for QuarantinePolicy {
@@ -62,6 +65,7 @@ impl Default for QuarantinePolicy {
             stalls: DEFAULT_STALLS,
             budget_stops: DEFAULT_BUDGET_STOPS,
             blown: true,
+            reroute: true,
         }
     }
 }
@@ -119,6 +123,10 @@ pub struct QuarantineDefinition {
     /// Take an Agent off work for one blown cover.
     #[schema(title = "A blown cover", default = Some(QuarantinePolicy::default().blown))]
     blown: Option<bool>,
+    /// Move a Mission whose Agent is quarantined to the next qualified Agent for its role; off
+    /// holds it until an operator lifts the quarantine.
+    #[schema(title = "Reroute Missions", default = Some(QuarantinePolicy::default().reroute))]
+    reroute: Option<bool>,
 }
 
 impl QuarantineDefinition {
@@ -138,6 +146,7 @@ impl QuarantineDefinition {
         policy.stalls = self.stalls.unwrap_or(policy.stalls);
         policy.budget_stops = self.budget_stops.unwrap_or(policy.budget_stops);
         policy.blown = self.blown.unwrap_or(policy.blown);
+        policy.reroute = self.reroute.unwrap_or(policy.reroute);
         Ok(policy)
     }
 }

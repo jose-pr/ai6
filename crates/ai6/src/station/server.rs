@@ -4016,7 +4016,21 @@ fn resolve_brief_assignment(
         return Err(retired);
     }
     if medical::is_quarantined(state, &agent.id, Some(&operation.id)) {
-        return Err(format!("Agent {:?} is quarantined", agent.id));
+        // As at mint: a brief with a role goes to the next qualified Agent; one with none to
+        // choose by fails naming the quarantine and why, never waits unsaid.
+        if role.is_some() && operation.quarantine.reroute {
+            brief_agent(state, brief, &operation.id, None)?;
+            return Ok((operation.id.clone(), None, role.map(|role| role.id)));
+        }
+        let why = state
+            .intake
+            .quarantines()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|record| record.covers(&agent.id, Some(&operation.id)))
+            .map(|record| format!(": {}", record.reason))
+            .unwrap_or_default();
+        return Err(format!("Agent {:?} is quarantined{why}", agent.id));
     }
     if let Some(role) = &role
         && !agent.has_role(&role.id)
@@ -14954,6 +14968,98 @@ theater = \"other-box\"
             assert_eq!(mission.agent_id.as_deref(), Some("008"), "{id}");
         }
         assert_eq!(placed_agent(&state), "007");
+    }
+
+    /// A Mission of `case-officer` pinned to 007 and working, as a claimed standing lane is.
+    fn working_lane(state: &DaemonState) {
+        let mut missions = state.missions.lock().unwrap();
+        missions
+            .create(
+                MissionId::try_new("lane-1").unwrap(),
+                Some("G".to_owned()),
+                "work".to_owned(),
+                Some("007".to_owned()),
+                Some("case-officer".to_owned()),
+            )
+            .unwrap();
+        missions
+            .transition("lane-1", MissionState::Working)
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_working_mission_of_a_quarantined_agent_is_rerouted_to_the_next_qualified_agent_and_says_why()
+     {
+        let root = tempfile::tempdir().unwrap();
+        let state = test_state(root.path(), "", QUARANTINE_AGENTS);
+        working_lane(&state);
+        medical::quarantine_agent(&state, "007", Some("G"), "turned", "operator");
+        let lane = mission_state(&state, "lane-1");
+        assert_eq!(lane.state, MissionState::Queued);
+        assert_eq!(lane.agent_id.as_deref(), Some("008"));
+        let told: Vec<_> = state
+            .intake
+            .timeline_events("G")
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.action == "rerouted")
+            .collect();
+        assert_eq!(told.len(), 1);
+        assert_eq!(
+            told[0].detail["reason"],
+            "rerouted: Agent \"007\" quarantined (turned); moved to 008"
+        );
+    }
+
+    #[tokio::test]
+    async fn with_reroute_false_it_stays_quarantined_with_the_reason_on_the_mission() {
+        let root = tempfile::tempdir().unwrap();
+        let state = test_state(
+            root.path(),
+            "[operation.G.quarantine]\nreroute = false\n",
+            QUARANTINE_AGENTS,
+        );
+        working_lane(&state);
+        medical::quarantine_agent(&state, "007", Some("G"), "turned", "operator");
+        let lane = mission_state(&state, "lane-1");
+        assert_eq!(lane.state, MissionState::Quarantined);
+        assert_eq!(lane.agent_id.as_deref(), Some("007"));
+        assert_eq!(
+            lane.blocked_reason.as_deref(),
+            Some("Agent \"007\" quarantined: turned")
+        );
+        let held: Vec<_> = super::health::degradations(&state)
+            .into_iter()
+            .filter(|found| found.kind == "quarantine-held")
+            .collect();
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].subject, "lane-1");
+        // Only an operator lifts it; the Mission goes back to the queue then.
+        assert!(state.intake.release_quarantine("007", Some("G")).unwrap());
+        medical::enforce_quarantines(&state);
+        assert_eq!(mission_state(&state, "lane-1").state, MissionState::Queued);
+    }
+
+    #[tokio::test]
+    async fn a_standing_brief_pinned_to_a_quarantined_agent_with_a_role_is_placed_on_the_next_agent()
+     {
+        let root = tempfile::tempdir().unwrap();
+        let state = test_state(root.path(), "", QUARANTINE_AGENTS);
+        medical::quarantine_agent(&state, "007", Some("G"), "turned", "operator");
+        let pinned = |role: Option<&str>| -> crate::Brief {
+            serde_json::from_value(serde_json::json!({
+                "title": "Night", "id": "night", "operation": "G", "agent": "007", "role": role,
+            }))
+            .unwrap()
+        };
+        let (_, agent, role) = resolve_brief_assignment(&state, &pinned(Some("case-officer")))
+            .expect("a brief with a role falls back as at mint");
+        assert_eq!((agent, role.as_deref()), (None, Some("case-officer")));
+        // With no role to choose by it fails, naming the quarantine and its reason.
+        assert_eq!(
+            resolve_brief_assignment(&state, &pinned(None)).unwrap_err(),
+            "Agent \"007\" is quarantined: turned"
+        );
     }
 
     #[tokio::test]

@@ -772,6 +772,16 @@ impl MissionStore {
     ///
     /// Quarantining again is harmless. Finished Missions are left alone.
     pub fn quarantine(&mut self, mission_id: &str) -> Result<Mission, MissionError> {
+        self.quarantine_because(mission_id, None)
+    }
+
+    /// [`quarantine`](Self::quarantine), keeping `reason` on the Mission (`blocked_reason`) for
+    /// whoever finds it held.
+    pub fn quarantine_because(
+        &mut self,
+        mission_id: &str,
+        reason: Option<&str>,
+    ) -> Result<Mission, MissionError> {
         let mut next = self.missions.clone();
         let mission = next.get_mut(mission_id).ok_or(MissionError::NotFound)?;
         if mission.state == MissionState::Quarantined {
@@ -786,7 +796,7 @@ impl MissionStore {
         mission.state = MissionState::Quarantined;
         mission.parked_until = None;
         mission.parked_on = None;
-        mission.blocked_reason = None;
+        mission.blocked_reason = reason.map(str::to_owned);
         mission.revision += 1;
         let updated = mission.clone();
         self.commit(next)?;

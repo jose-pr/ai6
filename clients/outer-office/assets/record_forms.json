@@ -515,6 +515,15 @@
               "title": "A blown cover",
               "description": "Take an Agent off work for one blown cover.",
               "default": true
+            },
+            "reroute": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "title": "Reroute Missions",
+              "description": "Move a Mission whose Agent is quarantined to the next qualified Agent for its role; off holds it until an operator lifts the quarantine.",
+              "default": true
             }
           },
           "additionalProperties": false,

@@ -500,6 +500,31 @@ pub(super) fn degradations(state: &DaemonState) -> Vec<Degradation> {
             ));
         }
     }
+    // A Mission that stays quarantined has no Agent to move to; only an operator lifts it.
+    let held: Vec<_> = state
+        .missions
+        .lock()
+        .map(|missions| {
+            missions
+                .list()
+                .into_iter()
+                .filter(|mission| {
+                    mission.state == crate::directorates::m::mission::MissionState::Quarantined
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    for mission in held {
+        found.push(Degradation::new(
+            "quarantine-held",
+            mission.mission_id.to_string(),
+            mission
+                .blocked_reason
+                .clone()
+                .unwrap_or_else(|| "its Agent is quarantined".to_owned()),
+            vec!["this Mission until an operator lifts the quarantine".to_owned()],
+        ));
+    }
     found.extend(state.station.bootstrap_refused.iter().cloned());
     found.extend(super::reload::record_degradations(state));
     for ((station, key), failure) in lock(&CLAIM_FAILURES).iter() {
