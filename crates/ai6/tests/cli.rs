@@ -1907,10 +1907,22 @@ fn secret_trust_revoke_signs_for_the_root_and_publishes_to_the_registry() {
     assert!(!other.is_revoked("station:b", 1));
     use ai6::directorates::registry::backend::AuditStore;
     let records = registry.list_audit(10).unwrap();
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].action, "station.certificate.revoked");
-    assert_eq!(records[0].resource.as_deref(), Some("station:b"));
-    assert_eq!(records[0].target, "serial 1");
+    let actions: Vec<&str> = records.iter().map(|entry| entry.action.as_str()).collect();
+    assert_eq!(records.len(), 2, "{actions:?}");
+    assert!(
+        actions.contains(&"station.certificate.revoke.intent"),
+        "{actions:?}"
+    );
+    assert!(
+        actions.contains(&"station.certificate.revoked"),
+        "{actions:?}"
+    );
+    assert!(
+        records
+            .iter()
+            .all(|entry| entry.resource.as_deref() == Some("station:b"))
+    );
+    assert!(records.iter().all(|entry| entry.target == "serial 1"));
     // Without --publish it prints the signed revocation.
     let text = secret_trust(&[
         "revoke",
@@ -2876,7 +2888,102 @@ fn secret_trust_rotation_preserves_the_live_certificate_until_the_gateway_verifi
         Some(next)
     );
     let events = registry.list_audit(10).unwrap();
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0].action, "station.certificate.activated");
-    assert_eq!(events[0].target, "serial 2");
+    let actions: Vec<&str> = events.iter().map(|entry| entry.action.as_str()).collect();
+    assert_eq!(events.len(), 2, "{actions:?}");
+    assert!(
+        actions.contains(&"station.certificate.activate.intent"),
+        "{actions:?}"
+    );
+    assert!(
+        actions.contains(&"station.certificate.activated"),
+        "{actions:?}"
+    );
+    assert!(events.iter().all(|entry| entry.target == "serial 2"));
+}
+
+#[test]
+fn secret_trust_revoke_refuses_the_current_serial_unless_forced() {
+    use ai6::directorates::q::sealing::{
+        Certificate, SealingKey, SigningKey, StationCertificate, TrustFile, create_private_file,
+        previous_station_certificate, publish_station_certificate,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    std::fs::create_dir(&state).unwrap();
+    let config = bootstrap(
+        dir.path(),
+        "id = \"revguard\"\n[registry]\nlocation = \"registry\"\n",
+    );
+    let root_key = dir.path().join("root.key");
+    let root = String::from_utf8(
+        ai6()
+            .args(["secret-trust", "keygen", "--out"])
+            .arg(&root_key)
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let _ = root.trim();
+    let root_parsed = SigningKey::open_existing(&root_key).unwrap();
+    let key = SealingKey::open_or_create(&state.join("sealing.key")).unwrap();
+    let signing = SigningKey::open_or_create(&state.join("sealing.sign")).unwrap();
+    TrustFile {
+        roots: vec![root_parsed.public_key().to_text()],
+        ..Default::default()
+    }
+    .save(&state.join("sealing.trust"))
+    .unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    let first = StationCertificate {
+        certificate: Certificate::issue_station(
+            &root_parsed,
+            "revguard",
+            &key.public_key().to_text(),
+            &signing.public_key(),
+            false,
+            1,
+            (now - 60.0, now + 3600.0),
+        ),
+        issuer: None,
+    };
+    let registry = ai6::FileRegistry::open(dir.path().join("registry"));
+    create_private_file(&state.join("sealing.cert"), first.to_json().as_bytes()).unwrap();
+    publish_station_certificate(&registry, &first, "revguard", now).unwrap();
+
+    let run_revoke = |extra: &[&str]| {
+        ai6()
+            .args(["secret-trust", "revoke", "--root"])
+            .arg(&root_key)
+            .args([
+                "--subject",
+                "station:revguard",
+                "--serial",
+                "1",
+                "--publish",
+                "--config",
+            ])
+            .arg(&config)
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let refused = run_revoke(&[]);
+    assert!(!refused.status.success());
+    let err = text(&refused.stderr);
+    assert!(
+        err.contains("serial 1") && err.contains("revguard"),
+        "{err}"
+    );
+
+    let forced = run_revoke(&["--force"]);
+    assert!(forced.status.success(), "{}", text(&forced.stderr));
+    assert_eq!(
+        previous_station_certificate(&registry, "revguard").unwrap(),
+        None
+    );
 }

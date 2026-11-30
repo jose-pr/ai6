@@ -34,12 +34,17 @@ pub use marks::{MARKS_FILE, Marks};
 pub use requests::{RequestStatus, SecretOutcome, SecretRequest, ask, status};
 pub use signing::{
     CERTIFICATE_FILE, Certificate, DEFAULT_CLOCK_SKEW, DEFAULT_REQUEST_LIFETIME,
-    DEFAULT_REQUEST_LIFETIME_MAX, DEFAULT_REVOCATION_REFRESH, EPOCH_FILE, EpochStore, PublicKey,
-    Purpose, REVOKED_FILE, Revocation, SIGNING_KEY_FILE, STATION_PROOF_HEADER,
-    STATION_PROOF_MAX_BYTES, Signer, SigningKey, StationCertificate, StationCredential, TRUST_FILE,
-    Trust, TrustFile, VerifiedStation, publish_revocation, station_subject,
+    DEFAULT_REQUEST_LIFETIME_MAX, DEFAULT_REVOCATION_REFRESH, EPOCH_FILE, EpochStore,
+    PREVIOUS_CERTIFICATE_FILE, PublicKey, Purpose, REVOKED_FILE, Revocation, SIGNING_KEY_FILE,
+    STATION_PROOF_HEADER, STATION_PROOF_MAX_BYTES, Signer, SigningKey, StationCertificate,
+    StationCredential, TRUST_FILE, Trust, TrustFile, VerifiedStation, publish_revocation,
+    station_subject,
 };
-pub use stations::{StationIdentity, publish_station_certificate, station_certificate};
+pub use stations::{
+    StationIdentity, clear_previous_station_certificate, previous_station_certificate,
+    publish_station_certificate, publish_station_rotation, station_certificate,
+    station_certificate_revision,
+};
 
 use base64::Engine as _;
 use crypto_box::aead::OsRng;

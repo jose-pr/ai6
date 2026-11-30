@@ -52,6 +52,9 @@ pub const TRUST_FILE: &str = "sealing.trust";
 pub const SIGNING_KEY_FILE: &str = "sealing.sign";
 /// The file beside a Station's sealing key where an operator may leave its [`StationCertificate`].
 pub const CERTIFICATE_FILE: &str = "sealing.cert";
+/// The file beside a Station's sealing key holding the certificate the last rotation replaced,
+/// kept until its serial is revoked.
+pub const PREVIOUS_CERTIFICATE_FILE: &str = "sealing.cert.prev";
 /// The file beside a Station's sealing key that keeps M's epoch when M's key comes from a file.
 pub const EPOCH_FILE: &str = "sealing.epoch";
 
@@ -560,6 +563,17 @@ impl Trust {
         purpose: Purpose,
         now: f64,
     ) -> Result<PublicKey, String> {
+        self.certified_with(certificate, purpose, now, true, true)
+    }
+
+    fn certified_with(
+        &self,
+        certificate: &Certificate,
+        purpose: Purpose,
+        now: f64,
+        check_current: bool,
+        check_revoked: bool,
+    ) -> Result<PublicKey, String> {
         let signature =
             unhex(&certificate.signature).ok_or("the certificate's signature is not hex")?;
         let message = certificate.message();
@@ -570,7 +584,7 @@ impl Trust {
         if !vouched {
             return Err("its certificate is not signed by a root this Station pins".to_owned());
         }
-        if self.is_revoked(&certificate.subject, certificate.serial) {
+        if check_revoked && self.is_revoked(&certificate.subject, certificate.serial) {
             return Err("its certificate is revoked".to_owned());
         }
         if !certificate.purposes.contains(&purpose) {
@@ -579,7 +593,9 @@ impl Trust {
                 purpose.as_str()
             ));
         }
-        self.current(certificate, now)?;
+        if check_current {
+            self.current(certificate, now)?;
+        }
         PublicKey::parse(&certificate.key).ok_or_else(|| "its certified key is no key".to_owned())
     }
 
@@ -592,6 +608,18 @@ impl Trust {
         held: &StationCertificate,
         headquarters: bool,
         now: f64,
+    ) -> Result<CertifiedStation, String> {
+        self.certified_station_with(station, held, headquarters, now, true, true)
+    }
+
+    pub(super) fn certified_station_with(
+        &self,
+        station: &str,
+        held: &StationCertificate,
+        headquarters: bool,
+        now: f64,
+        check_current: bool,
+        check_revoked: bool,
     ) -> Result<CertifiedStation, String> {
         let certificate = &held.certificate;
         if certificate.subject != station_subject(station) {
@@ -612,7 +640,13 @@ impl Trust {
             }
             (None, Some(issuer)) => {
                 let key = self
-                    .certified(issuer, Purpose::StationSealing, now)
+                    .certified_with(
+                        issuer,
+                        Purpose::StationSealing,
+                        now,
+                        check_current,
+                        check_revoked,
+                    )
                     .map_err(|why| format!("its issuer is refused: {why}"))?;
                 if key.to_text() != certificate.issuer || !key.verify(&message, &signature) {
                     return Err("its certificate is not signed by the issuer it names".to_owned());
@@ -631,7 +665,7 @@ impl Trust {
                 return Err("its certificate is not signed by a root this Station pins".to_owned());
             }
         }
-        if self.is_revoked(&certificate.subject, certificate.serial) {
+        if check_revoked && self.is_revoked(&certificate.subject, certificate.serial) {
             return Err("its certificate is revoked".to_owned());
         }
         if !certificate.purposes.contains(&Purpose::SecretAnswers) {
@@ -640,7 +674,9 @@ impl Trust {
         if headquarters && !certificate.purposes.contains(&Purpose::Headquarters) {
             return Err("its certificate does not make it Headquarters-eligible".to_owned());
         }
-        self.current(certificate, now)?;
+        if check_current {
+            self.current(certificate, now)?;
+        }
         let sealing = certificate
             .sealing
             .clone()

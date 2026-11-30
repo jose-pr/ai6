@@ -14,19 +14,69 @@
 //! certificate names.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::signing::{CertifiedStation, StationCredential, sign_answer};
+use super::signing::{CertifiedStation, PREVIOUS_CERTIFICATE_FILE, StationCredential, sign_answer};
 use super::{
     Recipient, SealingPublicKey, SigningKey, StationCertificate, Trust, Vault, VaultError,
     base64_text, check_published, from_base64,
 };
 use crate::directorates::registry::backend::RegistryBackend;
-use crate::directorates::registry::sealed::{SealedCopy, SealedExpect};
+use crate::directorates::registry::sealed::{SealedCopy, SealedExpect, SealedRecord};
 
 const STATION_PREFIX: &str = "secret-station/";
 const COPY: &str = "cert";
+const PREV_COPY: &str = "cert.prev";
+
+fn decode_copy(record: &SealedRecord, copy_key: &str) -> Option<StationCertificate> {
+    let copy = record.copies.get(copy_key)?;
+    let text = String::from_utf8(from_base64(&copy.sealed)?).ok()?;
+    StationCertificate::from_json(&text)
+}
+
+fn encode_copy(certificate: &StationCertificate) -> SealedCopy {
+    SealedCopy {
+        key: String::new(),
+        sealed: base64_text(certificate.to_json().as_bytes()),
+    }
+}
+
+fn read_local_certificate(path: &Path) -> Result<Option<StationCertificate>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => match StationCertificate::from_json(&text) {
+            Some(held) => Ok(Some(held)),
+            None => Err(format!("{} holds no certificate", path.display())),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{}: {error}", path.display())),
+    }
+}
+
+/// Reads the Registry's current certificate, previous certificate (`cert.prev`), and CAS
+/// expectation for `station`.
+///
+/// # Errors
+///
+/// The Registry's.
+pub fn station_certificate_revision(
+    registry: &dyn RegistryBackend,
+    station: &str,
+) -> Result<
+    (
+        Option<StationCertificate>,
+        Option<StationCertificate>,
+        SealedExpect,
+    ),
+    VaultError,
+> {
+    let Some(record) = registry.sealed_value(&format!("{STATION_PREFIX}{station}"))? else {
+        return Ok((None, None, SealedExpect::Absent));
+    };
+    let current = decode_copy(&record, COPY);
+    let previous = decode_copy(&record, PREV_COPY);
+    Ok((current, previous, SealedExpect::Revision(record.revision)))
+}
 
 /// The certificate the Registry holds for `station`, or `None`; one that is no certificate is
 /// `None` too, since anyone can write it.
@@ -38,14 +88,50 @@ pub fn station_certificate(
     registry: &dyn RegistryBackend,
     station: &str,
 ) -> Result<Option<StationCertificate>, VaultError> {
-    Ok(registry
-        .sealed_value(&format!("{STATION_PREFIX}{station}"))?
-        .and_then(|record| record.copies.get(COPY).cloned())
-        .and_then(|copy| String::from_utf8(from_base64(&copy.sealed)?).ok())
-        .and_then(|text| StationCertificate::from_json(&text)))
+    Ok(station_certificate_revision(registry, station)?.0)
 }
 
-/// Keeps `certificate` in the Registry for the Station it names, replacing what is there.
+/// The certificate replaced by `station`'s last rotation, kept in the Registry until its serial is
+/// revoked.
+///
+/// # Errors
+///
+/// The Registry's.
+pub fn previous_station_certificate(
+    registry: &dyn RegistryBackend,
+    station: &str,
+) -> Result<Option<StationCertificate>, VaultError> {
+    Ok(station_certificate_revision(registry, station)?.1)
+}
+
+fn store_station_certificates(
+    registry: &dyn RegistryBackend,
+    station: &str,
+    certificate: Option<&StationCertificate>,
+    previous: Option<&StationCertificate>,
+    expect: SealedExpect,
+    writer: &str,
+    now: f64,
+) -> Result<(), VaultError> {
+    let mut copies = BTreeMap::new();
+    if let Some(certificate) = certificate {
+        copies.insert(COPY.to_owned(), encode_copy(certificate));
+    }
+    if let Some(previous) = previous {
+        copies.insert(PREV_COPY.to_owned(), encode_copy(previous));
+    }
+    registry.store_sealed(
+        &format!("{STATION_PREFIX}{station}"),
+        &copies,
+        writer,
+        expect,
+        now,
+    )?;
+    Ok(())
+}
+
+/// Keeps `certificate` in the Registry for the Station it names, replacing what is there with
+/// compare-and-swap while preserving any kept `cert.prev` of another serial.
 ///
 /// # Errors
 ///
@@ -57,21 +143,76 @@ pub fn publish_station_certificate(
     now: f64,
 ) -> Result<(), VaultError> {
     let station = certificate.station().ok_or(VaultError::Sealing)?;
-    let copies = BTreeMap::from([(
-        COPY.to_owned(),
-        SealedCopy {
-            key: String::new(),
-            sealed: base64_text(certificate.to_json().as_bytes()),
-        },
-    )]);
-    registry.store_sealed(
-        &format!("{STATION_PREFIX}{station}"),
-        &copies,
+    let (_, previous, expect) = station_certificate_revision(registry, station)?;
+    let kept_prev =
+        previous.filter(|prev| prev.certificate.serial != certificate.certificate.serial);
+    store_station_certificates(
+        registry,
+        station,
+        Some(certificate),
+        kept_prev.as_ref(),
+        expect,
         writer,
-        SealedExpect::Any,
+        now,
+    )
+}
+
+/// Publishes a rotated certificate together with `previous` (`cert.prev`) using compare-and-swap
+/// on `expect` read before the activation.
+///
+/// # Errors
+///
+/// [`VaultError::Sealing`] for a certificate that names no Station, [`VaultError::Conflict`] when
+/// `expect` no longer matches the Registry revision, or the Registry's error.
+pub fn publish_station_rotation(
+    registry: &dyn RegistryBackend,
+    certificate: &StationCertificate,
+    previous: Option<&StationCertificate>,
+    expect: SealedExpect,
+    writer: &str,
+    now: f64,
+) -> Result<(), VaultError> {
+    let station = certificate.station().ok_or(VaultError::Sealing)?;
+    store_station_certificates(
+        registry,
+        station,
+        Some(certificate),
+        previous,
+        expect,
+        writer,
+        now,
+    )
+}
+
+/// Removes `cert.prev` from `station`'s Registry record if its serial is `serial`.
+///
+/// # Errors
+///
+/// The Registry's.
+pub fn clear_previous_station_certificate(
+    registry: &dyn RegistryBackend,
+    station: &str,
+    serial: u64,
+    writer: &str,
+    now: f64,
+) -> Result<bool, VaultError> {
+    let (current, previous, expect) = station_certificate_revision(registry, station)?;
+    let Some(prev) = previous else {
+        return Ok(false);
+    };
+    if prev.certificate.serial != serial {
+        return Ok(false);
+    }
+    store_station_certificates(
+        registry,
+        station,
+        current.as_ref(),
+        None,
+        expect,
+        writer,
         now,
     )?;
-    Ok(())
+    Ok(true)
 }
 
 /// The sealing key `recipient` may be sealed to at `now`: the one its certificate names, also
@@ -197,7 +338,8 @@ impl Vault {
     }
 
     /// This Station's certificate that holds now for its own keys, newest serial first: the one in
-    /// its sealing directory or the Registry's; else why there is none.
+    /// its sealing directory or the Registry's, falling back to `sealing.cert.prev` (`cert.prev`)
+    /// only when the current one is unusable; else why there is none.
     ///
     /// # Errors
     ///
@@ -209,43 +351,105 @@ impl Vault {
             .identity
             .as_ref()
             .ok_or("this Station holds no key to sign its answers with")?;
-        let mut found = Vec::new();
+        let mut current = Vec::new();
+        let mut why = String::new();
         if let Some(path) = &identity.local {
-            match std::fs::read_to_string(path) {
-                Ok(text) => match StationCertificate::from_json(&text) {
-                    Some(held) => found.push(held),
-                    None => return Err(format!("{} holds no certificate", path.display())),
-                },
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(format!("{}: {error}", path.display())),
+            match read_local_certificate(path) {
+                Ok(Some(held)) => current.push(held),
+                Ok(None) => {}
+                Err(error) => why = error,
             }
         }
         if let Ok(Some(held)) = station_certificate(self.registry.as_ref(), &self.station) {
-            found.push(held);
+            current.push(held);
         }
-        if found.is_empty() {
-            return Err(
-                "no certificate is in the Registry or this Station's sealing directory: run \
-                 `ai6 secret-trust certify-station` for it"
-                    .to_owned(),
-            );
+        if let Some(best) = self.best_certificate(identity, &current, now, &mut why, true, true) {
+            return Ok(best);
+        }
+
+        let mut fallback = Vec::new();
+        if let Some(path) = &identity.local
+            && let Ok(Some(held)) =
+                read_local_certificate(&path.with_file_name(PREVIOUS_CERTIFICATE_FILE))
+        {
+            fallback.push(held);
+        }
+        if let Ok(Some(held)) = previous_station_certificate(self.registry.as_ref(), &self.station)
+        {
+            fallback.push(held);
+        }
+        if let Some(best) = self.best_certificate(identity, &fallback, now, &mut why, true, true) {
+            return Ok(best);
+        }
+        if !why.is_empty() {
+            return Err(why);
+        }
+        Err(
+            "no certificate is in the Registry or this Station's sealing directory: run \
+             `ai6 secret-trust certify-station` for it"
+                .to_owned(),
+        )
+    }
+
+    /// Finds this Station's current certificate (from `sealing.cert` or the Registry) to compare
+    /// against a renewal candidate, allowing already expired or revoked certificates so recovery
+    /// rotation still enforces serial order, purposes, and expiry checks.
+    ///
+    /// # Errors
+    ///
+    /// If this Station holds no answers signing key.
+    pub fn renewable_certificate(&self, now: f64) -> Result<Option<StationCertificate>, String> {
+        let _ = self.trust.refresh_revocations(self.registry.as_ref(), now);
+        let identity = self
+            .identity
+            .as_ref()
+            .ok_or("this Station holds no key to sign its answers with")?;
+        let mut current = Vec::new();
+        if let Some(path) = &identity.local
+            && let Ok(Some(held)) = read_local_certificate(path)
+        {
+            current.push(held);
+        }
+        if let Ok(Some(held)) = station_certificate(self.registry.as_ref(), &self.station) {
+            current.push(held);
         }
         let mut why = String::new();
+        if let Some(best) = self.best_certificate(identity, &current, now, &mut why, true, true) {
+            return Ok(Some(best));
+        }
+        Ok(self.best_certificate(identity, &current, now, &mut why, false, false))
+    }
+
+    fn best_certificate(
+        &self,
+        identity: &StationIdentity,
+        found: &[StationCertificate],
+        now: f64,
+        why: &mut String,
+        check_current: bool,
+        check_revoked: bool,
+    ) -> Option<StationCertificate> {
         let mut best: Option<StationCertificate> = None;
         for held in found {
-            match self.check_station_certificate(identity, &held, now) {
+            match self.check_station_certificate_with(
+                identity,
+                held,
+                now,
+                check_current,
+                check_revoked,
+            ) {
                 Ok(()) => {
                     if best
                         .as_ref()
                         .is_none_or(|kept| kept.certificate.serial < held.certificate.serial)
                     {
-                        best = Some(held);
+                        best = Some(held.clone());
                     }
                 }
-                Err(refused) => why = refused,
+                Err(refused) => *why = refused,
             }
         }
-        best.ok_or(why)
+        best
     }
 
     fn check_station_certificate(
@@ -254,9 +458,25 @@ impl Vault {
         held: &StationCertificate,
         now: f64,
     ) -> Result<(), String> {
-        let certified = self
-            .trust
-            .certified_station(&self.station, held, false, now)?;
+        self.check_station_certificate_with(identity, held, now, true, true)
+    }
+
+    fn check_station_certificate_with(
+        &self,
+        identity: &StationIdentity,
+        held: &StationCertificate,
+        now: f64,
+        check_current: bool,
+        check_revoked: bool,
+    ) -> Result<(), String> {
+        let certified = self.trust.certified_station_with(
+            &self.station,
+            held,
+            false,
+            now,
+            check_current,
+            check_revoked,
+        )?;
         if certified.sealing != self.key.public_key().to_text()
             || certified.answers != identity.key.public_key()
         {

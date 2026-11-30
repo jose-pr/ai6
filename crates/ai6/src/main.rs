@@ -228,6 +228,9 @@ enum SecretTrustCommand {
         /// Certificate issued by certify-station for this Station's existing keys.
         #[arg(long, value_name = "PATH")]
         certificate: PathBuf,
+        /// Activate even when the replacement expires earlier than the current certificate.
+        #[arg(long)]
+        force: bool,
     },
     /// Revoke a certificate: the root signs that serial N of a subject's certificate no longer
     /// holds. Every Station and the gateway that read the Registry refuse it from then on, before
@@ -248,6 +251,9 @@ enum SecretTrustCommand {
         /// Store it in the Registry this host's bootstrap file reaches.
         #[arg(long)]
         publish: bool,
+        /// Revoke even when publishing would revoke the serial a Station currently uses.
+        #[arg(long)]
+        force: bool,
     },
     /// Write this Station's trust file: the roots it pins, or that it accepts records unsigned.
     Pin {
@@ -2358,8 +2364,8 @@ fn secret_trust_command(
             }
             Ok(said)
         }
-        SecretTrustCommand::RotateStation { certificate } => {
-            station_rotation::activate(bootstrap, &certificate, now)
+        SecretTrustCommand::RotateStation { certificate, force } => {
+            station_rotation::activate(bootstrap, &certificate, force, now)
         }
         SecretTrustCommand::Pin {
             out,
@@ -2396,10 +2402,27 @@ fn secret_trust_command(
             serial,
             out,
             publish,
+            force,
         } => {
             let root = read_key(&root)?;
             let revocation =
                 ai6::directorates::q::sealing::Revocation::issue(&root, &subject, serial, now);
+            let target = if publish {
+                let located = load_bootstrap(bootstrap)?;
+                let opened = open_station(&located)?;
+                let writer = station_of(&located, &opened);
+                station_rotation::check_revoke_target(
+                    opened.registry.as_ref(),
+                    &opened.identity_dir,
+                    &writer,
+                    &subject,
+                    serial,
+                    force,
+                )?;
+                Some((opened, writer))
+            } else {
+                None
+            };
             let mut said = String::new();
             if let Some(out) = &out {
                 ai6::directorates::q::sealing::write_sealing_file(
@@ -2409,26 +2432,14 @@ fn secret_trust_command(
                 .map_err(|e| format!("{}: {e}", out.display()))?;
                 said.push_str(&format!("Wrote {}\n", out.display()));
             }
-            if publish {
-                let located = load_bootstrap(bootstrap)?;
-                let opened = open_station(&located)?;
-                let writer = station_of(&located, &opened);
-                ai6::directorates::q::sealing::publish_revocation(
+            if let Some((opened, writer)) = target {
+                station_rotation::publish_revocation_audited(
                     opened.registry.as_ref(),
-                    &revocation,
+                    &opened.identity_dir,
                     &writer,
+                    &revocation,
                     now,
-                )
-                .map_err(|e| e.to_string())?;
-                if let Some(station) = subject.strip_prefix("station:") {
-                    station_rotation::audit(
-                        opened.registry.as_ref(),
-                        station,
-                        "station.certificate.revoked",
-                        &format!("serial {serial}"),
-                        now,
-                    )?;
-                }
+                )?;
                 said.push_str(&format!(
                     "Stored the revocation of {subject}'s serial {serial} in the Registry\n"
                 ));
