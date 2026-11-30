@@ -10656,7 +10656,7 @@ mod tests {
                     "provider_id": null,
                     "predecessor": null, "station": "hq", "theater": "local",
                     "status": "lost", "lost": "Station \"hq\" went dark",
-                    "checkpoint_branch": null, "route": null, "account": null
+                    "checkpoint_branch": null, "route": null, "account": null, "state": "queued"
                 },
                 {
                     "number": 2, "run_id": "attempt-2", "handle": null,
