@@ -504,6 +504,29 @@ impl Stored {
     fn policy(&self) -> Option<&Value> {
         self.unex.as_ref()?.get("sign_in_policy")
     }
+
+    /// The policy as it is shown: every credential literal in its configuration is
+    /// `<redacted>`, as the `unex` record shows it.
+    fn shown(&self) -> Option<Value> {
+        let mut unex = self.unex.clone()?;
+        crate::config_secrets::redact_unex(&mut unex);
+        unex.get_mut("sign_in_policy").map(Value::take)
+    }
+
+    /// `policy` as it is stored: a `<redacted>` the person got from [`Self::shown`] and sent
+    /// back keeps the literal stored.
+    fn kept(&self, policy: Value) -> Value {
+        let mut wrapper = Map::new();
+        wrapper.insert("sign_in_policy".to_owned(), policy);
+        let mut wrapper = Value::Object(wrapper);
+        if let Some(stored) = &self.unex {
+            crate::config_secrets::keep_redacted_unex(&mut wrapper, stored);
+        }
+        wrapper
+            .get_mut("sign_in_policy")
+            .map(Value::take)
+            .unwrap_or_default()
+    }
 }
 
 async fn read_stored(store: Arc<dyn ConfigProvider>) -> Result<Stored, AdminError> {
@@ -555,7 +578,7 @@ pub(crate) async fn read_policy(
     Ok(Json(PolicyView {
         revision: token(stored.policy()),
         writable: stored.writable,
-        policy: stored.policy().cloned(),
+        policy: stored.shown(),
         in_force: live.policy().is_some(),
         offers_nothing: nothing,
         invalid: live.invalid(),
@@ -666,6 +689,16 @@ async fn write(
             "the sign-in policy changed since you read it; reload it".to_owned(),
         ));
     }
+    // What the read showed as `<redacted>` keeps the credential stored.
+    let change = match change {
+        Change::Set(_, value) => {
+            let value = stored.kept(value);
+            let record: SignInPolicyProvider = ai6::directorates::m::records::from_json(&value)
+                .map_err(|reason| AdminError::Refused(format!("sign_in_policy: {reason}")))?;
+            Change::Set(Box::new(record), value)
+        }
+        remove => remove,
+    };
     let target = match &change {
         Change::Set(record, _) => format!("sign_in_policy {}", record.provider),
         Change::Remove => "sign_in_policy".to_owned(),

@@ -2385,3 +2385,38 @@ async fn a_certificate_the_gateways_own_tls_proved_is_the_next_step_of_a_waiting
     );
     tls.abort();
 }
+
+#[tokio::test]
+async fn a_stored_credential_is_never_read_back_and_a_write_that_sends_the_redaction_keeps_it() {
+    const PLANTED: &str = "hunter2-planted";
+    let h = editable().await;
+    let mut config = office_rule();
+    config["token"] = json!(PLANTED);
+    h.provider
+        .put(
+            ConfigRecord::Unex,
+            &ConfigScope::Global,
+            ConfigRecord::SINGLETON_KEY,
+            &json!({"secret_fields": ["token"], "sign_in_policy": {"config": config}}),
+        )
+        .unwrap();
+
+    let (status, view) = call(&h, &h.token, Method::GET, None, None).await;
+    assert_eq!(status, StatusCode::OK, "{view}");
+    assert!(!view.to_string().contains(PLANTED), "{view}");
+    assert_eq!(view["policy"]["config"]["token"], "<redacted>");
+    assert_eq!(view["policy"]["config"]["rule"], office_rule()["rule"]);
+
+    // The person edits what they were shown and sends it back: the stored literal stays.
+    let revision = view["revision"].as_str().unwrap().to_owned();
+    let mut edited = view["policy"].clone();
+    edited["config"]["rule"] = json!([{"allow": [["certificate"]]}]);
+    let (status, changed) = call(&h, &h.token, Method::PUT, Some(&revision), Some(edited)).await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    let kept = stored(&h).unwrap();
+    assert_eq!(kept["config"]["token"], PLANTED);
+    assert_eq!(
+        kept["config"]["rule"],
+        json!([{"allow": [["certificate"]]}])
+    );
+}
