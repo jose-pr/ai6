@@ -150,6 +150,9 @@ pub use directorates::medical::watchdog::{
 pub use directorates::q::ephemeral::{
     MadeTheater, MadeTheaters, TheaterMaker, TheaterProvider, TheaterRequest,
 };
+pub use directorates::q::mcp_listing::{
+    McpServerInfo, McpTool, McpToolsAnswer, McpToolsRequest, OverlayReport,
+};
 pub use directorates::q::provision::{
     DEFAULT_INSTALL_TIMEOUT_SECS, ProbeReport, ProvisionSpec, ProvisionStep, RequiredProgram,
     Requirements, StepStatus, Unmet, probe_resources,

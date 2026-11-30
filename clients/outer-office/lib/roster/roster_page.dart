@@ -115,21 +115,41 @@ class RosterRecords {
           },
         ),
       ],
-      'loadouts' => const [
-        RosterRecord(
-          key: '007',
-          definition: {
-            'mcp': ['docs'],
-            'secrets': ['litellm'],
-            'env': {'LANG': 'en'},
-          },
-        ),
-      ],
       'operations' => const [
         RosterRecord(
           key: 'operation-alpha',
           definition: {
             'roster': ['007'],
+          },
+        ),
+      ],
+      'loadouts' => const [
+        RosterRecord(
+          key: '007',
+          definition: {
+            'sandbox': 'tight',
+            'mcp': ['docs', 'filesystem'],
+            'overlays': ['engineering'],
+            'secrets': ['litellm', 'registry-token'],
+            'env': {'LANG': 'en'},
+          },
+        ),
+      ],
+      'mcps' => const [
+        RosterRecord(
+          key: 'filesystem',
+          definition: {
+            'command': ['mcp-server-filesystem', r'$WORKTREE'],
+            'deny': ['delete_file'],
+          },
+        ),
+      ],
+      'overlays' => const [
+        RosterRecord(
+          key: 'engineering',
+          definition: {
+            'source': 'git+https://example.invalid/engineering@main',
+            'pin': 'sha256:0123abcd',
           },
         ),
       ],

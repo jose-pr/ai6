@@ -79,6 +79,24 @@ enum OoPage {
     OoIconName.pools,
     'The accounts Runs draw from, and how much of each is used.',
   ),
+  loadouts(
+    'loadouts',
+    'Loadouts',
+    OoIconName.roster,
+    'What each Agent\'s Runs are issued: sandbox, MCP servers, overlays and secret names.',
+  ),
+  overlays(
+    'overlays',
+    'Overlays',
+    OoIconName.roster,
+    'Skills, rules and tools issued to Runs: where each comes from, its pin and what each Station fetched.',
+  ),
+  mcpServers(
+    'mcp_servers',
+    'MCP Servers',
+    OoIconName.roster,
+    'The tool servers loadouts issue, and the tools each one lists on request.',
+  ),
   timeline(
     'timeline',
     'Timeline',
@@ -147,9 +165,14 @@ enum OoRailGroup {
     OoPage.operations,
     OoPage.agents,
     OoPage.roster,
-    OoPage.pools,
     OoPage.access,
     OoPage.compartments,
+  ]),
+  quartermaster('Quartermaster', [
+    OoPage.loadouts,
+    OoPage.overlays,
+    OoPage.mcpServers,
+    OoPage.pools,
   ]),
   machines('Machines', [OoPage.stations, OoPage.charges]),
   record('Record', [OoPage.timeline, OoPage.audit]);

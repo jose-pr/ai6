@@ -143,6 +143,42 @@ fn an_overlay_is_stored_by_its_digest_and_needs_no_second_copy() {
 }
 
 #[test]
+fn the_store_reports_what_it_holds_with_what_each_offers_and_no_path() {
+    let case = Case::new();
+    let source = tempfile::tempdir().unwrap();
+    let dir = overlay_dir(
+        source.path(),
+        "tools",
+        &[
+            ("bin/ship", "#!/bin/sh\n"),
+            ("skills/review/SKILL.md", SKILL),
+            ("lib/python/helper.py", "x = 1\n"),
+        ],
+    );
+    let plain = overlay_dir(source.path(), "notes", &[("kb/a.md", "a\n")]);
+    let list = records([record("tools", &dir), record("notes", &plain)]);
+    let empty = Store::new(case.state.path(), None, &case.limits).report(&list, 1.0);
+    assert!(
+        empty.is_empty(),
+        "nothing is fetched by a report: {empty:?}"
+    );
+    case.prepare(&["tools"], &[], &list).unwrap().unwrap();
+    let held = Store::new(case.state.path(), None, &case.limits).report(&list, 7.0);
+    assert_eq!(held.len(), 1, "{held:?}");
+    let tools = &held[0];
+    assert_eq!(tools.name, "tools");
+    assert_eq!(tools.digest, pin_of(&dir).to_string());
+    assert_eq!(tools.skills, ["review"]);
+    assert!(tools.has_bin && tools.has_python);
+    assert_eq!(tools.at, 7.0);
+    let shown = serde_json::to_string(&held).unwrap();
+    assert!(
+        !shown.contains(&case.state.path().display().to_string()),
+        "{shown}"
+    );
+}
+
+#[test]
 fn nothing_issued_is_no_delivery() {
     let case = Case::new();
     assert!(case.prepare(&[], &[], &BTreeMap::new()).unwrap().is_none());

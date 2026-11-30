@@ -23,6 +23,9 @@ const railPages = [
   'Briefings',
   'Reports',
   'Roster',
+  'Loadouts',
+  'Overlays',
+  'MCP Servers',
   'Account Pools',
   'Timeline',
   'Audit',
@@ -48,7 +51,7 @@ void main() {
   testWidgets('a fresh start opens Overview, which lists held briefs', (
     tester,
   ) async {
-    await demoAt(tester, const Size(1400, 900));
+    await demoAt(tester, const Size(1400, 1200));
     expect(find.text('Command overview'), findsOneWidget);
     // The held brief is one row of Upcoming, not also a line of the attention list.
     expect(find.text('Resolve github item org/repo#7'), findsOneWidget);
@@ -70,7 +73,7 @@ void main() {
   testWidgets('a wide window has the labelled rail of twelve pages', (
     tester,
   ) async {
-    await demoAt(tester, const Size(1400, 900));
+    await demoAt(tester, const Size(1400, 1200));
     expect(tester.widget<OoRail>(find.byType(OoRail)).extended, isTrue);
     expect(tester.getSize(find.byType(OoRail)).width, 226);
     for (final page in railPages) {
@@ -82,10 +85,10 @@ void main() {
   testWidgets('a middle-width window has the icon rail, labels on hover', (
     tester,
   ) async {
-    await demoAt(tester, const Size(1000, 900));
+    await demoAt(tester, const Size(1000, 1200));
     final rail = tester.widget<OoRail>(find.byType(OoRail));
     expect(rail.extended, isFalse);
-    expect(rail.pages, hasLength(15));
+    expect(rail.pages, hasLength(18));
     expect(tester.getSize(find.byType(OoRail)).width, OoRail.compactWidth);
     for (final page in railPages) {
       expect(navLabel(page), findsOneWidget, reason: page);
@@ -108,7 +111,7 @@ void main() {
         of: find.byType(NavigationDrawer),
         matching: find.byType(NavigationDrawerDestination),
       ),
-      findsNWidgets(15),
+      findsNWidgets(18),
     );
     await tester.tap(navLabel('Runs'));
     await tester.pumpAndSettle();
@@ -118,7 +121,7 @@ void main() {
 
   testWidgets('Overview counts what the board holds and links what needs '
       'attention', (tester) async {
-    await demoAt(tester, const Size(1400, 900));
+    await demoAt(tester, const Size(1400, 1200));
     await openPage(tester, 'Overview');
     expect(find.text('Command overview'), findsOneWidget);
     // The theme's map is Overview's background; the wallpaper is only for empty pages.
@@ -150,7 +153,7 @@ void main() {
   testWidgets('Operations counts each Operation\'s Missions by state', (
     tester,
   ) async {
-    await demoAt(tester, const Size(1400, 900));
+    await demoAt(tester, const Size(1400, 1200));
     await openPage(tester, 'Operations');
     expect(find.text('Operation G'), findsOneWidget);
     expect(find.text('1 Mission'), findsOneWidget);
@@ -159,7 +162,7 @@ void main() {
 
   testWidgets('Runs sort by state or update time and open without a '
       'wallpaper', (tester) async {
-    final board = await demoAt(tester, const Size(1400, 900));
+    final board = await demoAt(tester, const Size(1400, 1200));
     board.runs = [
       for (final (run, at) in [
         (board.runs[0], 300.0),
@@ -222,7 +225,7 @@ void main() {
   });
 
   testWidgets('Theaters are a tab of Stations', (tester) async {
-    await demoAt(tester, const Size(1400, 900));
+    await demoAt(tester, const Size(1400, 1200));
     await openPage(tester, 'Stations');
     await openStationHub(tester, 'station-control-01');
     await tester.tap(find.widgetWithText(Tab, 'Theaters'));

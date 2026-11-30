@@ -1836,6 +1836,33 @@ Code needs what runs it where the Run runs. Text does not: an overlay with only 
   naming each overlay's `cmds/`, and an empty `AGENTS_HOME` of its own, removed with its Mission. An
   overlay with `cmds/` and no such setting is refused, naming it.
 
+### What a Station holds, and an MCP server's tools
+
+A Station reports at each check-in what its overlay store holds of the overlays its catalog names:
+for each pinned `[overlay.<name>]` whose tree is in the store and still has its digest, the digest,
+the skills, and whether it has a `bin/` or Python (`lib/python/`, `cmds/` or `setup.py`). Nothing is
+fetched to make the report, an overlay without a pin is not in it, and no path or secret is.
+`GET /v1/user/overlays` (needs `config.read` on `config:overlay`) lists it by Station, and
+`ai6ctl overlays list|show NAME` and Outer Office's Quartermaster section read it beside the
+records.
+
+Whether an `[mcp.<name>]` server works, and what it offers an Agent, can be asked before a Mission
+finds out. `POST /v1/user/mcp/{name}/tools` (needs `config.read` on `config:mcp`; audited as
+`mcp.tools`; the body may name one Station as `{"station_id": ID}`) waits until a Station takes the
+request. The Station starts the server's `command` with the private environment a model look gets
+(never its own), leases the secrets of the loadouts that issue the server for this listing alone
+(a secret that waits on green ink is left out) and revokes them after, speaks MCP over the server's
+standard input and output (`initialize`, then `tools/list` for every page), and stops the server.
+The answer is `{server, station_id, at, server_info, tools: [{name, description, input_schema}],
+error}`; a server that cannot be started, refuses, stops or does not answer is the `error`, in its
+own words where it gave any (the end of its error output is included). Every leased value and
+anything shaped like a credential is replaced in the answer. What a server says is its author's
+text and is shown as data, never rendered. `[harness] mcp_tools_timeout` (20 seconds; `none` waits
+as long as the server runs) bounds the listing, and `[harness] mcp_tools_bytes` (4 MiB) each line
+the server sends and the listing together; each refusal names its setting. A Station that has no
+such server answers so; `404` means no `[mcp.<name>]` is configured, `504` that no Station answered
+within `[assistant.gateway] source_wait`. `ai6ctl mcp tools NAME [--station ID]` prints the answer.
+
 ## Commands
 
 Run `ai6 serve --help` to configure a Station and `ai6ctl --help` for the operator

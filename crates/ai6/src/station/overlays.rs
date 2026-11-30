@@ -28,6 +28,7 @@ use coqui_aos::{
 };
 
 use crate::directorates::q::host::run_command;
+use crate::directorates::q::mcp_listing::OverlayReport;
 use crate::directorates::q::overlays::{
     IssuedDigest, IssuedOverlay, OverlayFrom, OverlayRecord, ReadOverlay, issue_overlays,
     read_overlay, skill_description,
@@ -101,6 +102,32 @@ struct Stored {
     read: ReadOverlay,
 }
 
+/// What a stored tree offers, as [`Store::report`] keeps it.
+#[derive(Clone)]
+struct ReadFacts {
+    skills: Vec<String>,
+    has_bin: bool,
+    has_python: bool,
+}
+
+impl ReadFacts {
+    fn of(read: &ReadOverlay) -> Self {
+        let held = |prefix: &str| {
+            read.digest
+                .files
+                .keys()
+                .any(|path| path.starts_with(prefix))
+        };
+        Self {
+            skills: read.skills.iter().map(|(name, _)| name.clone()).collect(),
+            has_bin: held("bin/"),
+            has_python: held("lib/python/")
+                || held("cmds/")
+                || read.digest.files.contains_key("setup.py"),
+        }
+    }
+}
+
 /// The directory of a Station that holds overlays by digest, and how much of one it takes.
 #[derive(Clone)]
 pub(crate) struct Store {
@@ -137,6 +164,52 @@ impl Store {
 
     fn tree_path(&self, digest: &Digest) -> PathBuf {
         self.trees().join(hex_of(digest))
+    }
+
+    /// What this store holds of `records`: each pinned one whose tree is here and still has its
+    /// digest, with what it offers. Nothing is fetched, and no path leaves it. A tree is read
+    /// once, since its name is its digest.
+    pub(crate) fn report(
+        &self,
+        records: &BTreeMap<String, OverlayRecord>,
+        now: f64,
+    ) -> Vec<OverlayReport> {
+        static READ: std::sync::OnceLock<Mutex<BTreeMap<PathBuf, Option<ReadFacts>>>> =
+            std::sync::OnceLock::new();
+        let cache = READ.get_or_init(Mutex::default);
+        let mut report = Vec::new();
+        for (name, record) in records {
+            let Some(pin) = record.pin() else { continue };
+            let root = self.tree_path(&pin);
+            if !root.is_dir() {
+                continue;
+            }
+            let known = cache.lock().ok().and_then(|held| held.get(&root).cloned());
+            let facts = match known {
+                Some(facts) => facts,
+                None => {
+                    let facts = read_overlay(&root, &self.limits)
+                        .ok()
+                        .filter(|read| read.digest.digest == pin)
+                        .map(|read| ReadFacts::of(&read));
+                    if let Ok(mut held) = cache.lock() {
+                        held.insert(root.clone(), facts.clone());
+                    }
+                    facts
+                }
+            };
+            let Some(facts) = facts else { continue };
+            report.push(OverlayReport {
+                name: name.clone(),
+                digest: pin.to_string(),
+                commit: None,
+                skills: facts.skills,
+                has_bin: facts.has_bin,
+                has_python: facts.has_python,
+                at: now,
+            });
+        }
+        report
     }
 
     /// The copy of `digest` in the store, read again: anything else in its place refuses, since

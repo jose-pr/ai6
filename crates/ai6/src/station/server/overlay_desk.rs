@@ -164,3 +164,21 @@ fn record(state: &DaemonState, mission_id: &str, event: &TimelineEvent) {
         eprintln!("ai6: timeline event of Mission {mission_id:?} was not written: {error}");
     }
 }
+
+/// What this Station's store holds of the overlays its catalog names, for the check-in.
+pub(super) fn stored_report(
+    state: &DaemonState,
+) -> Vec<crate::directorates::q::mcp_listing::OverlayReport> {
+    let Some(catalog) = state.station.credentials.catalog() else {
+        return Vec::new();
+    };
+    let Ok(state_dir) = state.station.state_dir() else {
+        return Vec::new();
+    };
+    overlays::Store::new(
+        &state_dir,
+        state.station.overlay_base.as_deref(),
+        &state.station.limits().overlays,
+    )
+    .report(catalog.overlays(), state.clock.now() as f64)
+}

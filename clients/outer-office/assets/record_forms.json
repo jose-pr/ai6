@@ -10620,6 +10620,49 @@
                 "ComSpec",
                 "PATHEXT"
               ]
+            },
+            "mcp_tools_timeout": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "format": "seconds"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "seconds",
+              "title": "Longest MCP tool listing",
+              "description": "Seconds a request to list an MCP server's tools may take, from starting the server to its last page; one that takes longer stops the server and answers with the reason. `none` waits for as long as the server runs.",
+              "default": 20.0
+            },
+            "mcp_tools_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Largest MCP tool listing",
+              "description": "Bytes of one line an MCP server sends while its tools are listed, and of the listing the Station answers with; a longer one is refused with this setting's name.",
+              "default": 4194304
             }
           },
           "additionalProperties": false,
@@ -10638,7 +10681,9 @@
               "windir",
               "ComSpec",
               "PATHEXT"
-            ]
+            ],
+            "mcp_tools_timeout": 20.0,
+            "mcp_tools_bytes": 4194304
           }
         },
         "overlays": {

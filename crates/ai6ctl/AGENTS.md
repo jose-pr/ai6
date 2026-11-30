@@ -178,6 +178,7 @@ origin leaves the public roots alone.
   sign-in). `access delegable set a,b`, `access chief set SUBJECT…` (chief only) and `access check
   SUBJECT ACTION RESOURCE` (prints `allowed|denied`, tier, rule and role). A refusal prints the
   gateway's reason and exits `1`.
+- `ai6ctl overlays list|show NAME` (the overlay records with each Station's held digest, skills, `bin/` and Python: `/v1/user/roster/overlays` and `/v1/user/overlays`) and `ai6ctl mcp list|show NAME|tools NAME [--station ID]` (`/v1/user/roster/mcps`; `tools` is `POST /v1/user/mcp/{name}/tools`, the server's words printed with control characters replaced).
 - `ai6ctl keys create --scope ACTION@SCOPE... [--expires 30d|never] [--name N] [--output FILE]`, `list [--all]` and `revoke ID` use `/v1/user/keys`; a created key's value is the only thing on standard output (or a new mode-600 file), shown once.
 - `ai6ctl accounts [list]`, `create NAME [--groups g,h]`, `disable NAME`, `enable NAME`, `groups
   NAME g,h` and `reset-password NAME` use `/v1/user/accounts`; a generated password is printed

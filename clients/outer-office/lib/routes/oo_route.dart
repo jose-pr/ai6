@@ -287,6 +287,9 @@ const _fields = <OoPage, List<_Field>>{
     _Field('person_id', _Kind.identifier),
   ],
   OoPage.compartments: [_Field('compartment_id', _Kind.identifier)],
+  OoPage.loadouts: [_Field('key', _Kind.identifier)],
+  OoPage.overlays: [_Field('key', _Kind.identifier)],
+  OoPage.mcpServers: [_Field('key', _Kind.identifier)],
   OoPage.sleepers: [
     _Field('operation_id', _Kind.identifier),
     _Field('sleeper', _Kind.identifier),

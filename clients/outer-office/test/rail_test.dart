@@ -61,7 +61,7 @@ void main() {
     testWidgets('at 1440 the labels stand above their pages, in order', (
       tester,
     ) async {
-      await demoAt(tester, wide);
+      await demoAt(tester, const Size(1440, 1200));
       final ordered = tops(tester, [
         'WORK',
         'Overview',
@@ -74,6 +74,10 @@ void main() {
         'Operations',
         'Agents',
         'Roster',
+        'QUARTERMASTER',
+        'Loadouts',
+        'Overlays',
+        'MCP Servers',
         'Account Pools',
         'MACHINES',
         'Stations',
@@ -121,7 +125,7 @@ void main() {
     testWidgets('1024 is icons, each label on hover and to a screen reader', (
       tester,
     ) async {
-      await demoAt(tester, const Size(1024, 900));
+      await demoAt(tester, const Size(1024, 1100));
       expect(tester.getSize(find.byType(OoRail)).width, OoRail.compactWidth);
       expect(find.text('WORK'), findsNothing);
       for (final page in OoRailGroup.values.expand((group) => group.pages)) {
@@ -228,8 +232,8 @@ void main() {
       final drawer = tester.widget<NavigationDrawer>(
         find.byType(NavigationDrawer),
       );
-      // Work holds seven, People and policy four in the demo; Stations is next.
-      expect(drawer.selectedIndex, 11);
+      // Work holds seven, People and policy three and Quartermaster four in the demo; Stations is next.
+      expect(drawer.selectedIndex, 14);
     });
   });
 

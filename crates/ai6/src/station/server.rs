@@ -40,6 +40,7 @@ mod lease_tests;
 mod ledger;
 mod loadout_run;
 mod logins;
+mod mcp_tools;
 mod medical;
 mod models;
 mod observations;
@@ -1215,6 +1216,8 @@ where
             }
         })
     });
+    #[cfg(feature = "publisher")]
+    mcp_tools::spawn(&state)?;
     let stopping = state.stopping.clone();
     let served = axum::serve(listener, app)
         .with_graceful_shutdown(async move {
@@ -2997,6 +3000,10 @@ fn publish_station_check_in(state: &DaemonState) {
     );
     info.insert("agent_clearances".to_owned(), agents::clearances(state));
     info.insert("models".to_owned(), serde_json::json!(state.models.found()));
+    info.insert(
+        "overlays".to_owned(),
+        serde_json::json!(overlay_desk::stored_report(state)),
+    );
     info.insert(
         "config".to_owned(),
         serde_json::json!(state.config.status()),

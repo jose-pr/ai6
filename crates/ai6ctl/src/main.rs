@@ -12,6 +12,7 @@ mod keys;
 mod ledger;
 mod liaison;
 mod login;
+mod quartermaster;
 mod reports;
 mod resources;
 mod reviews;
@@ -251,6 +252,16 @@ enum Command {
     Delete(resources::Delete),
     /// List the kinds of record this gateway manages and the action each needs.
     ApiResources,
+    /// The overlays loadouts issue: each record and what each Station holds of it.
+    Overlays {
+        #[command(subcommand)]
+        command: quartermaster::OverlaysCommand,
+    },
+    /// The MCP servers loadouts issue: each record, and a server's tools listed on a Station.
+    Mcp {
+        #[command(subcommand)]
+        command: quartermaster::McpCommand,
+    },
     /// Secret values and the scope keys that encrypt them: put, rotate, grant a Station, revoke
     /// one. A value comes from standard input and is never printed.
     Secret {
@@ -2416,6 +2427,14 @@ async fn run() -> Result<(), String> {
         Command::ApiResources => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
             resources::api_resources(&resources::Gateway::new(&client, &server, &token)).await?;
+        }
+        Command::Overlays { command } => {
+            let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
+            quartermaster::overlays(&client, &server, &token, command).await?;
+        }
+        Command::Mcp { command } => {
+            let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
+            quartermaster::mcp(&client, &server, &token, command).await?;
         }
         Command::Secret { command } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;

@@ -925,6 +925,17 @@ pub struct HarnessLimits {
     #[schema(title = "Platform variables a harness gets")]
     #[map(default = HarnessLimits::default().os_env)]
     pub os_env: Vec<String>,
+    /// Seconds a request to list an MCP server's tools may take, from starting the server to its
+    /// last page; one that takes longer stops the server and answers with the reason. `none` waits
+    /// for as long as the server runs.
+    #[schema(title = "Longest MCP tool listing")]
+    #[map(default = HarnessLimits::default().mcp_tools_timeout)]
+    pub mcp_tools_timeout: TimeLimit,
+    /// Bytes of one line an MCP server sends while its tools are listed, and of the listing the
+    /// Station answers with; a longer one is refused with this setting's name.
+    #[schema(title = "Largest MCP tool listing", format = "bytes")]
+    #[map(default = HarnessLimits::default().mcp_tools_bytes)]
+    pub mcp_tools_bytes: Limit,
 }
 
 impl Default for HarnessLimits {
@@ -942,6 +953,8 @@ impl Default for HarnessLimits {
             os_env: ["SystemRoot", "windir", "ComSpec", "PATHEXT"]
                 .map(str::to_owned)
                 .to_vec(),
+            mcp_tools_timeout: TimeLimit::secs(20),
+            mcp_tools_bytes: Limit::at(4 * MIB),
         }
     }
 }

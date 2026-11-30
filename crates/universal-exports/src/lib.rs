@@ -31,6 +31,9 @@ mod libraries;
 #[cfg(all(test, feature = "cli"))]
 mod libraries_tests;
 mod login_limit;
+mod mcp_tools;
+#[cfg(test)]
+mod mcp_tools_tests;
 mod models;
 mod moneypenny;
 mod orders;
@@ -823,6 +826,8 @@ pub struct Gateway {
     stand_ins: Arc<std::sync::Mutex<HashMap<String, String>>>,
     /// Live tracker reads waiting for the Headquarters Station.
     source_reads: Arc<source_reads::SourceReads>,
+    /// Requests for an MCP server's tools waiting for a Station.
+    mcp_tools: Arc<mcp_tools::McpTools>,
     /// The people attached to Runs, and what waits for their Stations.
     attach: Arc<run_attach::Relay>,
     /// The images people send Moneypenny, kept beside the pages.
@@ -992,6 +997,7 @@ impl Gateway {
             pages_config: None,
             stand_ins: Arc::default(),
             source_reads: Arc::default(),
+            mcp_tools: Arc::default(),
             attach: Arc::default(),
             images: None,
             liaison: None,
@@ -2539,6 +2545,13 @@ impl Gateway {
             .route(
                 "/v1/user/assistant/conversations/{id}/context",
                 get(transcripts::conversation_context),
+            )
+            .route("/v1/user/mcp/{name}/tools", post(mcp_tools::tools))
+            .route("/v1/user/overlays", get(mcp_tools::overlays))
+            .route("/v1/station/mcp-tools/next", get(mcp_tools::next))
+            .route(
+                "/v1/station/mcp-tools/{id}/result",
+                post(mcp_tools::result),
             )
             .route("/v1/station/source-reads/next", get(source_reads::next))
             .route(

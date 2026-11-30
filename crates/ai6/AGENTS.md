@@ -3711,6 +3711,14 @@ pub struct SourceReadComment { pub author, role /* ai6|answers|other */, at, bod
 impl SourceReadComment { pub fn of(reply: Reply) -> Self; }
 pub struct SourceReadAnswer { pub item: Option<SourceReadItem>, pub comments: Vec<SourceReadComment>,
     pub items: Vec<SourceReadItem>, pub boards: Vec<SourceBoard>, pub error: Option<String> }
+// Listing an MCP server's tools on request (serde): a Station starts `[mcp.<name>]`, calls `tools/list`, stops it.
+pub struct McpToolsRequest { pub id: String, pub server: String, pub station: Option<String> }  // deny_unknown_fields
+pub struct McpTool { pub name: String, pub description: Option<String>, pub input_schema: serde_json::Value }  // server's text, untrusted
+pub struct McpServerInfo { pub name: String, pub version: Option<String> }
+pub struct McpToolsAnswer { pub server, station_id: String, pub at: f64, pub server_info: Option<McpServerInfo>,
+    pub tools: Vec<McpTool>, pub error: Option<String> }  // leased values masked; `[harness] mcp_tools_timeout`, `mcp_tools_bytes`
+pub struct OverlayReport { pub name, digest: String, pub commit: Option<String>, pub skills: Vec<String>,
+    pub has_bin: bool, pub has_python: bool, pub at: f64 }  // a Station's check-in `overlays` entry
 pub struct SourceBoard { pub tracker, provider, url: String }   // `url` is https; one per instance whose provider names a board
 ```
 

@@ -14,6 +14,7 @@ pub mod login_admin;
 pub mod login_standing;
 #[cfg(feature = "daemon")]
 pub mod logins;
+pub mod mcp_listing;
 pub mod outbound;
 pub mod overlays;
 pub mod provision;

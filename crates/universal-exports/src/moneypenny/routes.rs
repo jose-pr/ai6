@@ -179,12 +179,15 @@ pub(crate) enum Page {
     Pages,
     Charges,
     Sleepers,
+    Loadouts,
+    Overlays,
+    McpServers,
     NewMission,
     Profile,
 }
 
 impl Page {
-    const ALL: [Self; 20] = [
+    const ALL: [Self; 23] = [
         Self::Overview,
         Self::Operations,
         Self::Missions,
@@ -203,6 +206,9 @@ impl Page {
         Self::Pages,
         Self::Charges,
         Self::Sleepers,
+        Self::Loadouts,
+        Self::Overlays,
+        Self::McpServers,
         Self::NewMission,
         Self::Profile,
     ];
@@ -228,6 +234,9 @@ impl Page {
             Self::Pages => "pages",
             Self::Charges => "charges",
             Self::Sleepers => "sleepers",
+            Self::Loadouts => "loadouts",
+            Self::Overlays => "overlays",
+            Self::McpServers => "mcp_servers",
             Self::NewMission => "new_mission",
             Self::Profile => "profile",
         }
@@ -355,6 +364,7 @@ impl Page {
             Self::NewMission => &[("operation_id", Identifier)],
             Self::Profile => &[("tab", OneOf(PROFILE_TABS)), ("person_id", Identifier)],
             Self::Sleepers => &[("operation_id", Identifier), ("sleeper", Identifier)],
+            Self::Loadouts | Self::Overlays | Self::McpServers => &[("key", Identifier)],
             Self::Charges => &[
                 ("charge", OneOf(&["m"])),
                 ("operation_id", Identifier),
