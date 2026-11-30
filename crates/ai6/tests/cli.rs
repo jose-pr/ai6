@@ -1985,35 +1985,49 @@ struct PeerStation {
 }
 
 fn peer_station(extra: &str) -> PeerStation {
-    let root = tempfile::tempdir().unwrap();
-    let (api, peer) = (free_port(), free_port());
-    let config = bootstrap(
-        root.path(),
-        &format!(
-            "listen = \"127.0.0.1:{api}\"\n[station.peers]\nlisten = \"127.0.0.1:{peer}\"\n{extra}"
-        ),
-    );
-    let log = std::fs::File::create(root.path().join("station.log")).unwrap();
-    let serving = Running(
-        ai6()
-            .args(["serve", "--config"])
-            .arg(&config)
-            .stdin(std::process::Stdio::null())
-            .stdout(log.try_clone().unwrap())
-            .stderr(log)
-            .spawn()
-            .expect("the AI6 command should start"),
-    );
-    let address = format!("127.0.0.1:{peer}");
-    until("the peer listener to accept", || {
-        std::net::TcpStream::connect(&address).ok()
-    });
-    PeerStation {
-        config,
-        peer: address,
-        root,
-        _serving: serving,
+    // A port found free can be taken before the Station binds it (another test binary, another
+    // process): a Station that exits at start, or a listener that is not its own, is tried again
+    // on fresh ports.
+    for _ in 0..8 {
+        let root = tempfile::tempdir().unwrap();
+        let (api, peer) = (free_port(), free_port());
+        if api == peer {
+            continue;
+        }
+        let config = bootstrap(
+            root.path(),
+            &format!(
+                "listen = \"127.0.0.1:{api}\"\n[station.peers]\nlisten = \"127.0.0.1:{peer}\"\n{extra}"
+            ),
+        );
+        let log = std::fs::File::create(root.path().join("station.log")).unwrap();
+        let mut serving = Running(
+            ai6()
+                .args(["serve", "--config"])
+                .arg(&config)
+                .stdin(std::process::Stdio::null())
+                .stdout(log.try_clone().unwrap())
+                .stderr(log)
+                .spawn()
+                .expect("the AI6 command should start"),
+        );
+        let address = format!("127.0.0.1:{peer}");
+        let listening = until("the peer listener to accept or the Station to exit", || {
+            if serving.0.try_wait().ok().flatten().is_some() {
+                return Some(false);
+            }
+            std::net::TcpStream::connect(&address).ok().map(|_| true)
+        });
+        if listening && serving.0.try_wait().ok().flatten().is_none() {
+            return PeerStation {
+                config,
+                peer: address,
+                root,
+                _serving: serving,
+            };
+        }
     }
+    panic!("no Station kept the ports it was given in eight tries");
 }
 
 /// `ai6 peer ARGS --config CONFIG`: whether it succeeded, what it printed and what it said.
@@ -2065,7 +2079,7 @@ fn device_joiner(
 ) -> (Running, String) {
     let open = format!("ai6-join:{inviter_id}@{}", inviter.peer);
     let err = joiner.root.path().join("join.err");
-    let waiting = Running(
+    let mut waiting = Running(
         ai6()
             .args(["peer", "join", &open, "--label", "lab Station", "--config"])
             .arg(&joiner.config)
@@ -2075,7 +2089,11 @@ fn device_joiner(
             .unwrap(),
     );
     let code = until("the joiner to show its code", || {
-        code_in(&std::fs::read_to_string(&err).ok()?)
+        let shown = std::fs::read_to_string(&err).unwrap_or_default();
+        if waiting.0.try_wait().ok().flatten().is_some() {
+            panic!("the joiner ended before it showed a code: {shown}");
+        }
+        code_in(&shown)
     });
     (waiting, code)
 }
