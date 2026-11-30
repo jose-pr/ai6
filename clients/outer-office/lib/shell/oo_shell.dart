@@ -4,7 +4,7 @@ import '../theme/oo_decor.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_theme.dart';
 
-/// The pages of the rail, in its order.
+/// Addressable pages. [OoRailGroup] defines the order of the rail.
 enum OoPage {
   overview('overview', 'Overview', OoIconName.overview, ''),
   operations(
@@ -97,6 +97,25 @@ enum OoPage {
     OoIconName.roster,
     'The tool servers loadouts issue, and the tools each one lists on request.',
   ),
+  sandboxes(
+    'sandboxes',
+    'Sandboxes',
+    OoIconName.settings,
+    'Sandbox profiles for Runs.',
+  ),
+  secrets(
+    'secrets',
+    'Secrets',
+    OoIconName.settings,
+    'Secret names, values and providers.',
+  ),
+  theaters(
+    'theaters',
+    'Theaters',
+    OoIconName.stations,
+    'The environments Stations use to place Runs.',
+  ),
+  systemSettings('system_settings', 'System settings', OoIconName.settings, ''),
   timeline(
     'timeline',
     'Timeline',
@@ -156,26 +175,32 @@ enum OoRailGroup {
     OoPage.overview,
     OoPage.missions,
     OoPage.runs,
+    OoPage.charges,
     OoPage.greenInk,
     OoPage.briefings,
-    OoPage.sleepers,
     OoPage.reports,
+    OoPage.sleepers,
   ]),
-  peopleAndPolicy('People and policy', [
+  operationsAndPeople('Operations and people', [
     OoPage.operations,
     OoPage.agents,
-    OoPage.roster,
-    OoPage.access,
-    OoPage.compartments,
   ]),
   quartermaster('Quartermaster', [
     OoPage.loadouts,
     OoPage.overlays,
     OoPage.mcpServers,
     OoPage.pools,
+    OoPage.sandboxes,
+    OoPage.secrets,
   ]),
-  machines('Machines', [OoPage.stations, OoPage.charges]),
-  record('Record', [OoPage.timeline, OoPage.audit]);
+  machines('Machines', [OoPage.stations, OoPage.theaters]),
+  administration('Administration', [
+    OoPage.access,
+    OoPage.compartments,
+    OoPage.systemSettings,
+    OoPage.timeline,
+    OoPage.audit,
+  ]);
 
   const OoRailGroup(this.label, this.pages);
 

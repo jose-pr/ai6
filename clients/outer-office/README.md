@@ -126,21 +126,19 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
   refused; one still open after ten seconds is an outcome unknown. While a request is open
   the Mission's action menu is disabled ("A request is in progress"); **Check again** reads
   the same control and never posts a second time. Requests are not kept across a reload.
-- Roster: the Operations, Agents, Agent roles, cover policies and Moneypenny's settings every
-  Station reads, opening on **All records** (each kind's keys under its name, each a link to it in
-  its kind) and narrowed to one kind by its picker, with the revision each Station runs and what any Station refused or waits to
-  restart for (`roster.read`), each row its name (an Agent, Operation or role opens its page), a
-  summary in the fields' own titles and **As
-  configuration** for reading and copying what the files would hold; with `roster.manage` and a
-  roster that takes edits (SQL), add, edit or remove a record in a form the gateway describes
-  (below). The roster checks the whole roster first: a refused edit shows why on the field it
+- Configuration records open from Operations, Agents, the Quartermaster pages, Stations,
+  Theaters or the relevant **System settings** section. Each family uses the gateway's read and
+  manage permissions. The editor shows the revision each Station runs, any refusals and pending
+  restarts, and **As configuration** for reading and copying what the files would hold. With
+  permission to manage a record and a SQL roster, add, edit or remove it in a form the gateway
+  describes (below). The roster checks the whole roster first: a refused edit shows why on the field it
   names and changes nothing; an accepted one reaches every Station at its next poll. A save names
   the revision it read: if the record changed meanwhile, nothing is saved and **Reload** shows what
   it holds now. A removal says first what else names the record. Moneypenny's settings are one
   record; after an edit, each setting it leaves looser than its default is shown. **Add Operation**
   and **Add Agent**, and an edit and a remove on each one, are on those pages too, with which
   Stations run the change and any waiting for a restart.
-- Access (after Audit): the roles (the built-in `chief` is fixed; role editor with a switch per
+- Access: the roles (the built-in `chief` is fixed; role editor with a switch per
   action, greyed with the reason when you do not hold it or the delegation cap withholds it),
   the ordered rules (drag handles or move buttons; Save sends the whole list with the revision
   and a stale one asks to reload), the delegation cap with its weakenings, the chief list
@@ -426,10 +424,11 @@ pages and may load what they need.
 ## Layout
 
 A top bar, a rail of pages and the page, Overview after sign-in. The rail groups its pages by
-what a person is asking: **Work** (Overview, Missions, Runs, Green Ink, Briefings, Reports), **People
-and policy** (Operations, Agents, Roster, Access), **Quartermaster** (Loadouts, Overlays, MCP
-Servers, Account Pools), **Machines** (Stations) and
-**Record** (Timeline, Audit). A page shows only with its permission, and a group with no page
+what a person is asking. **Work** holds Overview, Missions, Runs, Charges, Green Ink, Briefings,
+Reports and Sleepers. **Operations and people** holds Operations and Agents, including Agent roles.
+**Quartermaster** holds Loadouts, Overlays, MCP Servers, Account Pools, Sandboxes and Secrets.
+**Machines** holds Stations and Theaters. **Administration** holds Access, Compartments, System
+settings, Timeline and Audit. A page shows only with its permission, and a group with no page
 left does not show. From 1200 px wide the rail has labels beside its icons; from 900 px it is
 icons with each label on hover, the groups set apart by a line; narrower it opens from a menu
 button, one view at a time, its pages as rows with icon tiles. Below 600 px (a phone) the first

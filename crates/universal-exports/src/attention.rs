@@ -108,8 +108,9 @@ impl Item {
     /// Marks the item as a Station's refusal of `reason`, with the editor for its records.
     fn refusal(mut self, reason: &str, station: &str) -> Self {
         self.revision = revision_of(reason).map(str::to_owned);
-        let (editor, editor_link) =
-            page_link(&json!({"page": "roster", "kind": "station", "station_id": station}));
+        let (editor, editor_link) = page_link(
+            &json!({"page": "stations", "station_id": station, "section": "configuration"}),
+        );
         self.editor = editor;
         self.editor_link = editor_link;
         self

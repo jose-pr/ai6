@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../routes/oo_route.dart';
+import '../routes/oo_router.dart';
 
 /// Whether a condition holds, as the gateway judged it from the Station's report and the audit
 /// log.
@@ -54,7 +55,7 @@ class AttentionEntry {
     }
     try {
       if (json['editor'] case final Object value) {
-        editor = OoRoute.fromJson(value);
+        editor = redirectRosterRoute(OoRoute.fromJson(value));
       }
     } on FormatException {
       editor = null;

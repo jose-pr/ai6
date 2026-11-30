@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Outer Office groups its rail into Work, Operations and people, Quartermaster, Machines and Administration. Configuration records live with their entities or under System settings. Existing Roster links open the corresponding destination.
+
 - Moneypenny previews library approvals as the person and shows the proposed changes and any weakenings. One Confirm applies the approval if the reported library and the Station's plugin record still match the preview.
 
 - Station pairing options (`invitation`, `device`, `pin`, `pin_ttl`, `device_ttl`, `pin_attempts`, `max_connections` and `handshake_timeout`) moved from bootstrap `[station.peers]` in `ai6.cfg` into the `station` record's `[peers]` table, edited live through Universal Exports with weakening confirmation (`station` in `TRUST_ROOT`) and reported at start, on change and at check-in (`peers_weakened`); `pin_ttl` and `device_ttl` take seconds or `"none"`/`null` instead of `0`. Only `[station.peers] listen` stays a bootstrap key. `handshake_timeout` takes effect on the next connection; changing pairing modes, lifetimes, `pin_attempts` or `max_connections` restarts the Station's peer listener loop itself without restarting `ai6 serve`.

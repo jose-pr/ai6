@@ -13,6 +13,9 @@ import 'package:outer_office/main.dart';
 import 'package:outer_office/roster/record_summary.dart';
 
 import 'shell_navigation.dart';
+import 'routes_test.dart' show browserBackTo;
+
+import 'package:outer_office/routes/oo_record_home.dart';
 
 /// The routes' answers, as the gateway's types declare them.
 final _forms = jsonDecode(
@@ -312,7 +315,7 @@ MissionBoard _signedIn(
 Future<void> _open(
   WidgetTester tester,
   MissionBoard board,
-  String page, {
+  Object page, {
   Size size = const Size(1000, 1600),
 }) async {
   tester.view.physicalSize = size;
@@ -320,17 +323,16 @@ Future<void> _open(
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   addTearDown(board.dispose);
+  if (page case final OoRecordHome home) {
+    tester.binding.platformDispatcher.defaultRouteNameTestValue = home
+        .route()
+        .location;
+    addTearDown(
+      tester.binding.platformDispatcher.clearDefaultRouteNameTestValue,
+    );
+  }
   await tester.pumpWidget(OuterOfficeApp(board: board, desktopWindows: false));
-  await openPage(tester, page);
-  await tester.pumpAndSettle();
-  // The roster opens on All records; these cases edit its Agents.
-  if (page == 'Roster') await _rosterKind(tester, 'Agents');
-}
-
-Future<void> _rosterKind(WidgetTester tester, String label) async {
-  await tester.tap(find.byType(DropdownButton<String>).first);
-  await tester.pumpAndSettle();
-  await tester.tap(find.text(label).last);
+  if (page is String) await openPage(tester, page);
   await tester.pumpAndSettle();
 }
 
@@ -696,7 +698,7 @@ void main() {
         'chosen one\'s own settings', (tester) async {
       final roster = FakeRoster();
       final board = _signedIn(roster);
-      await _open(tester, board, 'Roster');
+      await _open(tester, board, OoRecordHome.agent);
       await tester.tap(find.text('Add'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const Key('record-form-key')), '007');
@@ -767,8 +769,7 @@ void main() {
         },
       );
       final board = _signedIn(roster);
-      await _open(tester, board, 'Roster');
-      await _rosterKind(tester, 'Theaters');
+      await _open(tester, board, OoRecordHome.theater);
       await tester.tap(find.byTooltip('Edit box'));
       await tester.pumpAndSettle();
       final settings = find.byKey(
@@ -816,7 +817,7 @@ void main() {
         },
       );
       final board = _signedIn(roster);
-      await _open(tester, board, 'Roster');
+      await _open(tester, board, OoRecordHome.agent);
       await tester.tap(find.byTooltip('Edit 007'));
       await tester.pumpAndSettle();
       final first = find.byKey(
@@ -845,8 +846,7 @@ void main() {
       final roster = FakeRoster()
         ..hold = ['an inline credential in a provider'];
       final board = _signedIn(roster);
-      await _open(tester, board, 'Roster');
-      await _rosterKind(tester, 'Universal Exports settings');
+      await _open(tester, board, OoRecordHome.unex);
       await tester.tap(find.text('Add'));
       await tester.pumpAndSettle();
       await _type(tester, 'directory', 'people');
@@ -871,7 +871,7 @@ void main() {
         roster,
         providers: const {'providers': <Object?>[], 'hosts': <String>[]},
       );
-      await _open(tester, board, 'Roster');
+      await _open(tester, board, OoRecordHome.agent);
       await tester.tap(find.text('Add'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const Key('record-form-key')), '007');
@@ -894,8 +894,7 @@ void main() {
         },
       );
       final board = _signedIn(roster);
-      await _open(tester, board, 'Roster');
-      await _rosterKind(tester, 'Secret providers');
+      await _open(tester, board, OoRecordHome.secretProvider);
       await tester.tap(find.byTooltip('Edit vault'));
       await tester.pumpAndSettle();
       final settings = find.byKey(const Key('provider-settings-settings'));
@@ -925,14 +924,17 @@ void main() {
     });
   });
 
-  group('on the Roster page', () {
+  group('in the configuration sections', () {
     for (final MapEntry(key: kind, value: (label, path, text))
         in _kinds.entries) {
       testWidgets('$label: add, edit and remove', (tester) async {
         final roster = FakeRoster();
         final board = _signedIn(roster);
-        await _open(tester, board, 'Roster');
-        if (kind != 'agents') await _rosterKind(tester, label);
+        await _open(
+          tester,
+          board,
+          OoRecordHome.values.firstWhere((home) => home.kind == kind),
+        );
 
         await tester.tap(find.text('Add'));
         await tester.pumpAndSettle();
@@ -987,18 +989,18 @@ void main() {
         },
       );
       final board = _signedIn(roster, config: const {});
-      await _open(tester, board, 'Roster');
-      await tester.tap(find.byType(DropdownButton<String>).first);
-      await tester.pumpAndSettle();
-      expect(find.text('Charges'), findsNothing);
+      await _open(tester, board, OoRecordHome.charge);
+      expect(
+        find.text('This account may not read this section.'),
+        findsOneWidget,
+      );
+      expect(find.text('Charge defaults'), findsNothing);
       expect(
         roster.requests.where(
           (request) => request.url.path.endsWith('/charges'),
         ),
         isEmpty,
       );
-      await tester.tapAt(const Offset(5, 5));
-      await tester.pumpAndSettle();
 
       final reader = _signedIn(
         roster,
@@ -1006,8 +1008,7 @@ void main() {
           'charges': ['config.read'],
         },
       );
-      await _open(tester, reader, 'Roster');
-      await _rosterKind(tester, 'Charges');
+      await _open(tester, reader, OoRecordHome.charge);
       expect(find.text('operation:G'), findsOneWidget);
       expect(find.text('Add'), findsNothing);
       expect(find.byTooltip('Edit operation:G'), findsNothing);
@@ -1020,7 +1021,7 @@ void main() {
         },
       );
       final board = _signedIn(roster);
-      await _open(tester, board, 'Roster');
+      await _open(tester, board, OoRecordHome.agent);
       await tester.tap(find.byTooltip('Edit 007'));
       await tester.pumpAndSettle();
       roster.refuse = 'Agent "007": clearance is not one of desk, field, 00';
@@ -1043,7 +1044,7 @@ void main() {
     ) async {
       final roster = FakeRoster();
       final board = _signedIn(roster);
-      await _open(tester, board, 'Roster');
+      await _open(tester, board, OoRecordHome.agent);
       await tester.tap(find.text('Add'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const Key('record-form-key')), 'x');
@@ -1063,7 +1064,7 @@ void main() {
         },
       );
       final board = _signedIn(roster);
-      await _open(tester, board, 'Roster');
+      await _open(tester, board, OoRecordHome.agent);
       await tester.tap(find.byTooltip('Edit 007'));
       await tester.pumpAndSettle();
       await _type(tester, 'description', 'yours');
@@ -1099,8 +1100,7 @@ void main() {
         },
       );
       final board = _signedIn(roster);
-      await _open(tester, board, 'Roster');
-      await _rosterKind(tester, 'Agent roles');
+      await _open(tester, board, OoRecordHome.role);
       await tester.tap(find.byTooltip('Remove case-officer'));
       await tester.pumpAndSettle();
       expect(find.text('• Agent 007: Roles'), findsOneWidget);
@@ -1118,7 +1118,7 @@ void main() {
         },
       );
       final board = _signedIn(roster);
-      await _open(tester, board, 'Roster');
+      await _open(tester, board, OoRecordHome.agent);
       await tester.tap(find.text('Add'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const Key('record-form-key')), 'new');
@@ -1219,7 +1219,7 @@ void main() {
           },
         ];
         final board = _signedIn(roster, models: discovered);
-        await _open(tester, board, 'Roster');
+        await _open(tester, board, OoRecordHome.agent);
         await tester.tap(find.byTooltip('Edit 007'));
         await tester.pumpAndSettle();
 
@@ -1300,7 +1300,7 @@ void main() {
         },
       );
       final board = _signedIn(roster);
-      await _open(tester, board, 'Roster');
+      await _open(tester, board, OoRecordHome.agent);
       expect(find.text('Handler: claude · Priority: 5'), findsOneWidget);
       await tester.tap(find.byTooltip('As configuration: 007'));
       await tester.pumpAndSettle();
@@ -1318,7 +1318,12 @@ void main() {
         },
       );
       final board = _signedIn(roster);
-      await _open(tester, board, 'Roster', size: const Size(390, 800));
+      await _open(
+        tester,
+        board,
+        OoRecordHome.agent,
+        size: const Size(390, 800),
+      );
       await tester.tap(find.byTooltip('Edit 007'));
       await tester.pumpAndSettle();
       expect(find.byType(Dialog), findsOneWidget);
@@ -1340,8 +1345,7 @@ void main() {
     testWidgets('the Station form saves the Station record', (tester) async {
       final roster = FakeRoster();
       final board = _signedIn(roster);
-      await _open(tester, board, 'Roster');
-      await _rosterKind(tester, 'Station settings');
+      await _open(tester, board, OoRecordHome.station);
       await tester.tap(find.text('Add'));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('record-form-key')), findsNothing);
@@ -1358,8 +1362,7 @@ void main() {
     ) async {
       final roster = FakeRoster();
       final board = _signedIn(roster);
-      await _open(tester, board, 'Roster');
-      await _rosterKind(tester, 'Registry limits');
+      await _open(tester, board, OoRecordHome.registry);
       await tester.tap(find.text('Add'));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('record-form-key')), findsNothing);
@@ -1378,8 +1381,7 @@ void main() {
     ) async {
       final roster = FakeRoster();
       final board = _signedIn(roster);
-      await _open(tester, board, 'Roster');
-      await _rosterKind(tester, 'Provider libraries');
+      await _open(tester, board, OoRecordHome.plugin);
       await tester.tap(find.text('Add'));
       await tester.pumpAndSettle();
       await tester.enterText(
@@ -1399,8 +1401,7 @@ void main() {
       final roster = FakeRoster()
         ..hold = ['tls.allow_resumption = true (default false)'];
       final board = _signedIn(roster);
-      await _open(tester, board, 'Roster');
-      await _rosterKind(tester, 'TLS policy');
+      await _open(tester, board, OoRecordHome.tls);
       await tester.tap(find.text('Add'));
       await tester.pumpAndSettle();
       await tester.ensureVisible(_field('allow_resumption'));
@@ -1433,8 +1434,7 @@ void main() {
         },
       );
       final board = _signedIn(roster);
-      await _open(tester, board, 'Roster');
-      await _rosterKind(tester, 'Operations');
+      await _open(tester, board, OoRecordHome.operation);
       await tester.tap(find.byTooltip('Edit alpha'));
       await tester.pumpAndSettle();
       final section = find.byKey(
@@ -1464,8 +1464,7 @@ void main() {
         },
       );
       final board = _signedIn(roster);
-      await _open(tester, board, 'Roster');
-      await _rosterKind(tester, 'Theaters');
+      await _open(tester, board, OoRecordHome.theater);
       expect(find.textContaining('/global'), findsOneWidget);
       await tester.tap(find.byKey(const Key('roster-scope')));
       await tester.pumpAndSettle();
@@ -1523,9 +1522,7 @@ void main() {
       );
       expect(find.textContaining('pool main names no account'), findsWidgets);
 
-      await openPage(tester, 'Roster');
-      await tester.pumpAndSettle();
-      await _rosterKind(tester, 'Theaters');
+      await browserBackTo(tester, OoRecordHome.theater.route().location);
       await tester.tap(find.byKey(const Key('roster-scope')));
       await tester.pumpAndSettle();
       await tester.tap(find.textContaining('Station station-a').last);
@@ -1588,7 +1585,7 @@ void main() {
           },
         ),
       );
-      await _open(tester, board, 'Roster');
+      await _open(tester, board, OoRecordHome.agent);
       await tester.tap(find.byTooltip('Edit 007'));
       await tester.pumpAndSettle();
       expect(_field('handler'), findsOneWidget);
@@ -1613,7 +1610,7 @@ void main() {
           },
         ),
       );
-      await _open(tester, board, 'Roster');
+      await _open(tester, board, OoRecordHome.agent);
       await tester.tap(find.byTooltip('Edit 007'));
       await tester.pumpAndSettle();
       expect(find.text('Modified only (1)'), findsOneWidget);
@@ -1639,7 +1636,7 @@ void main() {
           },
         ),
       );
-      await _open(tester, board, 'Roster');
+      await _open(tester, board, OoRecordHome.agent);
       await tester.tap(find.byTooltip('Edit 007'));
       await tester.pumpAndSettle();
       final chip = find.byWidgetPredicate(
@@ -1668,7 +1665,7 @@ void main() {
           },
         ),
       );
-      await _open(tester, board, 'Roster');
+      await _open(tester, board, OoRecordHome.agent);
       await tester.tap(find.byTooltip('Edit 007'));
       await tester.pumpAndSettle();
       await _type(tester, 'description', 'x');
@@ -1692,8 +1689,7 @@ void main() {
           },
         ),
       );
-      await _open(tester, board, 'Roster');
-      await _rosterKind(tester, 'Loadouts');
+      await _open(tester, board, OoRecordHome.loadout);
       await tester.tap(find.text('Add'));
       await tester.pumpAndSettle();
       await tester.ensureVisible(_field('sandbox'));
@@ -1715,7 +1711,7 @@ void main() {
       );
       // The asset arrives on the real clock, which pumping does not advance.
       await tester.runAsync(() => board.loadRecordForm('agents'));
-      await _open(tester, board, 'Roster');
+      await _open(tester, board, OoRecordHome.agent);
       await tester.pumpAndSettle();
       expect(find.textContaining('Handler: claude'), findsOneWidget);
       expect(find.text('Add'), findsNothing);

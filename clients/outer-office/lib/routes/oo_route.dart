@@ -147,12 +147,32 @@ class _Field {
   final List<String> words;
 }
 
+const _recordSection = _Field('section', _Kind.oneOf, ['configuration']);
+const _recordKey = _Field('key', _Kind.identifier);
+const _recordStation = _Field('station_id', _Kind.identifier);
+const _recordFields = [_recordSection, _recordKey];
+const _scopedRecordFields = [..._recordFields, _recordStation];
+
+const systemSettingsSections = [
+  'unex',
+  'registry',
+  'tls',
+  'cables',
+  'plugins',
+  'assistant',
+  'reviews',
+  'covers',
+  'charges',
+  'roster',
+];
+
 /// Each page's fields, in link order. Universal Exports' `routes.rs` has the same table.
 const _fields = <OoPage, List<_Field>>{
   OoPage.overview: [],
   OoPage.operations: [
     _Field('operation_id', _Kind.identifier),
     _Field('tab', _Kind.oneOf, operationHubTabWords),
+    ..._recordFields,
   ],
   OoPage.missions: [
     _Field('operation_id', _Kind.identifier),
@@ -182,6 +202,8 @@ const _fields = <OoPage, List<_Field>>{
     _Field('station_id', _Kind.identifier),
     _Field('tab', _Kind.oneOf, stationHubTabWords),
     _Field('theater_id', _Kind.identifier),
+    _recordSection,
+    _recordKey,
   ],
   OoPage.agents: [
     _Field('tab', _Kind.oneOf, agentHubTabWords),
@@ -193,6 +215,8 @@ const _fields = <OoPage, List<_Field>>{
     _Field('text', _Kind.text),
     _Field('sort', _Kind.oneOf, _agentSorts),
     _Field('order', _Kind.oneOf, _orders),
+    _Field('section', _Kind.oneOf, ['configuration', 'role_configuration']),
+    _recordKey,
   ],
   OoPage.greenInk: [
     _Field('tab', _Kind.oneOf, ['inbox', 'expired', 'classes']),
@@ -227,6 +251,7 @@ const _fields = <OoPage, List<_Field>>{
       'cover',
       'review',
       'assistant',
+      'roster',
       'charge',
       'theater',
       'loadout',
@@ -254,6 +279,7 @@ const _fields = <OoPage, List<_Field>>{
     _Field('text', _Kind.text),
     _Field('sort', _Kind.oneOf, _poolSorts),
     _Field('order', _Kind.oneOf, _orders),
+    ..._scopedRecordFields,
   ],
   OoPage.timeline: [
     _Field('operation_id', _Kind.identifier),
@@ -287,9 +313,21 @@ const _fields = <OoPage, List<_Field>>{
     _Field('person_id', _Kind.identifier),
   ],
   OoPage.compartments: [_Field('compartment_id', _Kind.identifier)],
-  OoPage.loadouts: [_Field('key', _Kind.identifier)],
-  OoPage.overlays: [_Field('key', _Kind.identifier)],
-  OoPage.mcpServers: [_Field('key', _Kind.identifier)],
+  OoPage.loadouts: _scopedRecordFields,
+  OoPage.overlays: _scopedRecordFields,
+  OoPage.mcpServers: _scopedRecordFields,
+  OoPage.theaters: _scopedRecordFields,
+  OoPage.sandboxes: [_recordKey, _recordStation],
+  OoPage.secrets: [
+    _Field('section', _Kind.oneOf, ['secrets', 'secret_providers']),
+    _recordKey,
+    _recordStation,
+  ],
+  OoPage.systemSettings: [
+    _Field('section', _Kind.oneOf, systemSettingsSections),
+    _recordKey,
+    _recordStation,
+  ],
   OoPage.sleepers: [
     _Field('operation_id', _Kind.identifier),
     _Field('sleeper', _Kind.identifier),
@@ -356,7 +394,8 @@ class OoRoute {
   };
 
   /// Whether the route sets any field but `tab`.
-  bool get filtered => _values.keys.any((key) => key != 'tab');
+  bool get filtered =>
+      _values.keys.any((key) => key != 'tab' && key != 'section');
 
   /// Parses the JSON form; a [FormatException] gives the reason it is not a route.
   factory OoRoute.fromJson(Object? json) {
@@ -478,9 +517,11 @@ class OoRoute {
     return OoRoute._(page, values);
   }
 
-  /// This route without its filters; the tab stays.
-  OoRoute get cleared =>
-      OoRoute._(page, {if (_values['tab'] case final Object tab) 'tab': tab});
+  /// This route without its filters, keeping its tab or section.
+  OoRoute get cleared => OoRoute._(page, {
+    for (final key in ['tab', 'section'])
+      if (_values[key] case final Object value) key: value,
+  });
 
   @override
   bool operator ==(Object other) =>

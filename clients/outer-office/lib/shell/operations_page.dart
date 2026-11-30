@@ -9,6 +9,7 @@ import '../main.dart';
 import '../operations/operation_tree.dart';
 import '../routes/oo_filters.dart';
 import '../roster/record_editor.dart';
+import '../routes/oo_record_home.dart';
 import '../routes/oo_route.dart';
 import 'oo_empty.dart';
 import 'oo_link.dart';
@@ -68,15 +69,22 @@ class _OperationsPageState extends State<OperationsPage>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 8,
       children: [
-        if (canChangeRecords)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: FilledButton.icon(
-              onPressed: () => unawaited(editRecord()),
-              icon: const Icon(Icons.add),
-              label: const Text('Add Operation'),
-            ),
-          ),
+        Wrap(
+          spacing: 8,
+          children: [
+            if (canChangeRecords)
+              FilledButton.icon(
+                onPressed: () => unawaited(editRecord()),
+                icon: const Icon(Icons.add),
+                label: const Text('Add Operation'),
+              ),
+            if (board.canReadRoster)
+              TextButton(
+                onPressed: () => onRoute(OoRecordHome.operation.route()),
+                child: const Text('Operation configuration'),
+              ),
+          ],
+        ),
         ?note,
       ],
     );

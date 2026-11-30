@@ -9,7 +9,7 @@ import 'package:outer_office/shell/top_bar.dart';
 
 import 'shell_test.dart' show demoAt;
 
-const wide = Size(1440, 900);
+const wide = Size(1400, 900);
 const compact = Size(1024, 768);
 const phone = Size(390, 844);
 
@@ -38,6 +38,7 @@ void main() {
       expect(
         grouped.toSet(),
         OoPage.values.toSet()
+          ..remove(OoPage.roster)
           ..remove(OoPage.pages)
           ..remove(OoPage.newMission)
           ..remove(OoPage.profile),
@@ -53,79 +54,85 @@ void main() {
       expect(groups.map((group) => group.$1), [
         OoRailGroup.work,
         OoRailGroup.machines,
-        OoRailGroup.record,
+        OoRailGroup.administration,
       ]);
       expect(groups.last.$2, [OoPage.audit]);
     });
 
-    testWidgets('at 1440 the labels stand above their pages, in order', (
+    testWidgets('at 1400 the labels stand above their pages, in order', (
       tester,
     ) async {
-      await demoAt(tester, const Size(1440, 1200));
+      await demoAt(tester, const Size(1400, 1550));
       final ordered = tops(tester, [
         'WORK',
         'Overview',
         'Missions',
         'Runs',
+        'Charges',
         'Green Ink',
         'Briefings',
         'Reports',
-        'PEOPLE AND POLICY',
+        'Sleepers',
+        'OPERATIONS AND PEOPLE',
         'Operations',
         'Agents',
-        'Roster',
         'QUARTERMASTER',
         'Loadouts',
         'Overlays',
         'MCP Servers',
         'Account Pools',
+        'Sandboxes',
+        'Secrets',
         'MACHINES',
         'Stations',
-        'RECORD',
+        'Theaters',
+        'ADMINISTRATION',
+        'System settings',
         'Timeline',
         'Audit',
       ]);
       expect(ordered, [...ordered]..sort());
     });
 
-    testWidgets('a person with no record pages sees no Record label', (
-      tester,
-    ) async {
-      tester.view.physicalSize = wide;
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final board = MissionBoard(
-        apiOrigin: Uri.parse('https://oo.example'),
-        pollInterval: null,
-      );
-      addTearDown(board.dispose);
-      board.accessToken = 't';
-      board.loading = false;
-      board.userSession = const UserSessionSummary(
-        personId: 'ana',
-        name: 'ana',
-        displayName: null,
-        groups: [],
-        expiresAt: 0,
-        operations: [
-          UserOperationAccess(operationId: 'G', actions: ['mission.read']),
-        ],
-      );
-      await tester.pumpWidget(
-        OuterOfficeApp(board: board, desktopWindows: false),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('RECORD'), findsNothing);
-      expect(find.text('WORK'), findsOneWidget);
-      expect(find.text('MACHINES'), findsOneWidget);
-    });
+    testWidgets(
+      'a person with no administration pages sees no Administration label',
+      (tester) async {
+        tester.view.physicalSize = wide;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final board = MissionBoard(
+          apiOrigin: Uri.parse('https://oo.example'),
+          pollInterval: null,
+        );
+        addTearDown(board.dispose);
+        board.accessToken = 't';
+        board.loading = false;
+        board.userSession = const UserSessionSummary(
+          personId: 'ana',
+          name: 'ana',
+          displayName: null,
+          groups: [],
+          expiresAt: 0,
+          operations: [
+            UserOperationAccess(operationId: 'G', actions: ['mission.read']),
+          ],
+        );
+        await tester.pumpWidget(
+          OuterOfficeApp(board: board, desktopWindows: false),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('ADMINISTRATION'), findsNothing);
+        expect(find.text('WORK'), findsOneWidget);
+        expect(find.text('MACHINES'), findsOneWidget);
+      },
+    );
   });
 
   group('per width', () {
     testWidgets('1024 is icons, each label on hover and to a screen reader', (
       tester,
     ) async {
-      await demoAt(tester, const Size(1024, 1100));
+      await demoAt(tester, const Size(1024, 1550));
       expect(tester.getSize(find.byType(OoRail)).width, OoRail.compactWidth);
       expect(find.text('WORK'), findsNothing);
       for (final page in OoRailGroup.values.expand((group) => group.pages)) {
@@ -161,13 +168,7 @@ void main() {
     ) async {
       await demoAt(tester, phone);
       final bar = find.byType(NavigationBar);
-      for (final label in [
-        'Overview',
-        'Missions',
-        'Runs',
-        'Green Ink',
-        'More',
-      ]) {
+      for (final label in ['Overview', 'Missions', 'Runs', 'Charges', 'More']) {
         expect(
           find.descendant(of: bar, matching: find.text(label)),
           findsOneWidget,
@@ -178,10 +179,24 @@ void main() {
       await tester.tap(find.descendant(of: bar, matching: find.text('More')));
       await tester.pumpAndSettle();
       final drawer = find.byType(NavigationDrawer);
-      expect(
-        find.descendant(of: drawer, matching: find.text('PEOPLE AND POLICY')),
-        findsOneWidget,
-      );
+      for (final group in [
+        'WORK',
+        'OPERATIONS AND PEOPLE',
+        'QUARTERMASTER',
+        'MACHINES',
+        'ADMINISTRATION',
+      ]) {
+        final heading = find.descendant(of: drawer, matching: find.text(group));
+        await tester.scrollUntilVisible(
+          heading,
+          160,
+          scrollable: find.descendant(
+            of: drawer,
+            matching: find.byType(Scrollable),
+          ),
+        );
+        expect(heading.hitTestable(), findsOneWidget, reason: group);
+      }
       final audit = find.descendant(of: drawer, matching: find.text('Audit'));
       await tester.scrollUntilVisible(
         audit,
@@ -232,8 +247,7 @@ void main() {
       final drawer = tester.widget<NavigationDrawer>(
         find.byType(NavigationDrawer),
       );
-      // Work holds seven, People and policy three and Quartermaster four in the demo; Stations is next.
-      expect(drawer.selectedIndex, 14);
+      expect(drawer.selectedIndex, 16);
     });
   });
 

@@ -2,10 +2,35 @@ import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:material_ui/material_ui.dart';
 
 import '../shell/oo_shell.dart' show OoPage;
+import '../roster/roster_page.dart' show stationScopedKinds;
+import 'oo_record_home.dart';
 import 'oo_route.dart';
 
 /// What the app says when a web URL is not a route.
 const unknownLinkNotice = 'Outer Office does not know this link';
+
+/// Retains bookmarks and old Moneypenny cards while making the destination
+/// canonical for URL copying, navigation and permission checks.
+OoRoute redirectRosterRoute(OoRoute route) {
+  if (route.page != OoPage.roster) return route;
+  final key = route['key'];
+  final station = route['station_id'];
+  final kind = route['kind'] ?? (key == null ? null : 'agent');
+  if (kind == null) return const OoRoute(OoPage.systemSettings);
+  final home = OoRecordHome.legacy[kind]!;
+  return switch (home) {
+    OoRecordHome.operation when key != null => const OoRoute(
+      OoPage.operations,
+    ).withField('operation_id', key).withField('tab', 'configuration'),
+    OoRecordHome.agent when key != null => const OoRoute(
+      OoPage.agents,
+    ).withField('tab', 'configuration').withField('agent', key),
+    _ => home.route(
+      key: key,
+      stationId: stationScopedKinds.contains(home.kind) ? station : null,
+    ),
+  };
+}
 
 /// Reads a web location (the URL after `#`) as an [OoRoute], and writes one back. A location
 /// that is not a route opens Overview and tells [onUnknown] why.
@@ -17,7 +42,9 @@ class OoRouteParser extends RouteInformationParser<OoRoute> {
   @override
   Future<OoRoute> parseRouteInformation(RouteInformation routeInformation) {
     try {
-      return SynchronousFuture(OoRoute.fromLocation(routeInformation.uri));
+      return SynchronousFuture(
+        redirectRosterRoute(OoRoute.fromLocation(routeInformation.uri)),
+      );
     } on FormatException catch (error) {
       onUnknown(error.message);
       return SynchronousFuture(const OoRoute(OoPage.overview));
@@ -90,6 +117,7 @@ class OoRouterDelegate extends RouterDelegate<OoRoute>
 
   /// Opens [route], from a [context] under the app's [Router].
   void go(BuildContext context, OoRoute route) {
+    route = redirectRosterRoute(route);
     if (route == _route) return;
     final report = route.page == _route.page && !_hubStep(route)
         ? Router.neglect
@@ -103,13 +131,15 @@ class OoRouterDelegate extends RouterDelegate<OoRoute>
   /// Whether [route] picks another entity or tab of the hub the current route is on.
   bool _hubStep(OoRoute route) {
     final entity = hubEntityFields[route.page];
-    return entity != null &&
-        (route[entity] != _route[entity] || route['tab'] != _route['tab']);
+    return route['section'] != _route['section'] ||
+        entity != null &&
+            (route[entity] != _route[entity] || route['tab'] != _route['tab']);
   }
 
   /// Opens [route] from one of Moneypenny's links or cards: always a new history entry, so
   /// Back returns to the page before, and marked [openedByMoneypenny].
   void follow(BuildContext context, OoRoute route) {
+    route = redirectRosterRoute(route);
     if (route == _route) {
       if (_openedByMoneypenny) return;
       _openedByMoneypenny = true;
@@ -123,6 +153,7 @@ class OoRouterDelegate extends RouterDelegate<OoRoute>
   }
 
   void _set(OoRoute route, {bool byMoneypenny = false}) {
+    route = redirectRosterRoute(route);
     if (!_above(route)) _behind = route;
     if (route == _route && byMoneypenny == _openedByMoneypenny) return;
     _route = route;

@@ -126,6 +126,7 @@ const ROSTER_KINDS: &[&str] = &[
     "cover",
     "review",
     "assistant",
+    "roster",
     "charge",
     "theater",
     "loadout",
@@ -141,6 +142,19 @@ const ROSTER_KINDS: &[&str] = &[
     "station",
     "unex",
     "registry",
+];
+
+const SYSTEM_SECTIONS: &[&str] = &[
+    "unex",
+    "registry",
+    "tls",
+    "cables",
+    "plugins",
+    "assistant",
+    "reviews",
+    "covers",
+    "charges",
+    "roster",
 ];
 
 /// What a field holds.
@@ -182,12 +196,16 @@ pub(crate) enum Page {
     Loadouts,
     Overlays,
     McpServers,
+    Sandboxes,
+    Secrets,
+    Theaters,
+    SystemSettings,
     NewMission,
     Profile,
 }
 
 impl Page {
-    const ALL: [Self; 23] = [
+    const ALL: [Self; 27] = [
         Self::Overview,
         Self::Operations,
         Self::Missions,
@@ -209,6 +227,10 @@ impl Page {
         Self::Loadouts,
         Self::Overlays,
         Self::McpServers,
+        Self::Sandboxes,
+        Self::Secrets,
+        Self::Theaters,
+        Self::SystemSettings,
         Self::NewMission,
         Self::Profile,
     ];
@@ -237,6 +259,10 @@ impl Page {
             Self::Loadouts => "loadouts",
             Self::Overlays => "overlays",
             Self::McpServers => "mcp_servers",
+            Self::Sandboxes => "sandboxes",
+            Self::Secrets => "secrets",
+            Self::Theaters => "theaters",
+            Self::SystemSettings => "system_settings",
             Self::NewMission => "new_mission",
             Self::Profile => "profile",
         }
@@ -252,9 +278,17 @@ impl Page {
     /// The page's fields, in link order.
     fn fields(self) -> &'static [(&'static str, Kind)] {
         use Kind::{Identifier, List, OneOf, States, Text};
+        const CONFIGURATION: (&str, Kind) = ("section", OneOf(&["configuration"]));
+        const RECORD_KEY: (&str, Kind) = ("key", Identifier);
+        const STATION: (&str, Kind) = ("station_id", Identifier);
         match self {
             Self::Overview => &[],
-            Self::Operations => &[("operation_id", Identifier), ("tab", OneOf(OPERATION_TABS))],
+            Self::Operations => &[
+                ("operation_id", Identifier),
+                ("tab", OneOf(OPERATION_TABS)),
+                CONFIGURATION,
+                RECORD_KEY,
+            ],
             Self::Missions => &[
                 ("operation_id", Identifier),
                 ("state", States),
@@ -283,6 +317,8 @@ impl Page {
                 ("station_id", Identifier),
                 ("tab", OneOf(STATION_TABS)),
                 ("theater_id", Identifier),
+                CONFIGURATION,
+                RECORD_KEY,
             ],
             Self::Agents => &[
                 ("tab", OneOf(AGENT_TABS)),
@@ -294,6 +330,8 @@ impl Page {
                 ("text", Text),
                 ("sort", OneOf(AGENT_SORTS)),
                 ("order", OneOf(ORDERS)),
+                ("section", OneOf(&["configuration", "role_configuration"])),
+                RECORD_KEY,
             ],
             Self::GreenInk => &[
                 ("tab", OneOf(GREEN_INK_TABS)),
@@ -333,6 +371,9 @@ impl Page {
                 ("text", Text),
                 ("sort", OneOf(POOL_SORTS)),
                 ("order", OneOf(ORDERS)),
+                CONFIGURATION,
+                RECORD_KEY,
+                STATION,
             ],
             Self::Timeline => &[
                 ("operation_id", Identifier),
@@ -364,7 +405,16 @@ impl Page {
             Self::NewMission => &[("operation_id", Identifier)],
             Self::Profile => &[("tab", OneOf(PROFILE_TABS)), ("person_id", Identifier)],
             Self::Sleepers => &[("operation_id", Identifier), ("sleeper", Identifier)],
-            Self::Loadouts | Self::Overlays | Self::McpServers => &[("key", Identifier)],
+            Self::Loadouts | Self::Overlays | Self::McpServers | Self::Theaters => {
+                &[CONFIGURATION, RECORD_KEY, STATION]
+            }
+            Self::Sandboxes => &[RECORD_KEY, STATION],
+            Self::Secrets => &[
+                ("section", OneOf(&["secrets", "secret_providers"])),
+                RECORD_KEY,
+                STATION,
+            ],
+            Self::SystemSettings => &[("section", OneOf(SYSTEM_SECTIONS)), RECORD_KEY, STATION],
             Self::Charges => &[
                 ("charge", OneOf(&["m"])),
                 ("operation_id", Identifier),
@@ -711,12 +761,16 @@ impl Route {
 /// optional. Which fields a page takes, and the rest of the rules, are [`Route::from_json`]'s.
 pub(crate) fn schema() -> Value {
     let mut properties = serde_json::Map::new();
-    let pages: Vec<&str> = Page::ALL.into_iter().map(Page::name).collect();
+    let pages: Vec<&str> = Page::ALL
+        .into_iter()
+        .filter(|page| *page != Page::Roster)
+        .map(Page::name)
+        .collect();
     properties.insert(
         "page".to_owned(),
         serde_json::json!({"type": "string", "enum": pages, "description": "The page."}),
     );
-    for page in Page::ALL {
+    for page in Page::ALL.into_iter().filter(|page| *page != Page::Roster) {
         for (name, kind) in page.fields() {
             let schema = match kind {
                 Kind::Identifier | Kind::Text => serde_json::json!({"type": "string"}),
@@ -766,6 +820,7 @@ pub(crate) fn schema() -> Value {
 pub(crate) fn describe() -> String {
     let pages = Page::ALL
         .into_iter()
+        .filter(|page| *page != Page::Roster)
         .map(|page| {
             let fields = page
                 .fields()
@@ -790,8 +845,8 @@ pub(crate) fn describe() -> String {
     format!(
         "An app page link is app:/<page>?key=value&..., each value percent-encoded, every key \
          optional: {}. mission_id and subtree (true: the Operation and every Operation under it) need \
-         operation_id, theater_id needs station_id, roster's station_id (one Station's own \
-         records) needs kind, and audit takes operation_id or station_id. Board states: {}. Example: \
+         operation_id, theater_id needs station_id, and audit takes operation_id or station_id. \
+         Board states: {}. Example: \
          [failed Missions of G](app:/missions?operation_id=G&state=failed).",
         pages.join("; "),
         STATES.join(", ")
@@ -826,15 +881,18 @@ pub(crate) fn opens(tool: &str, call: &Call) -> Option<Route> {
     let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
     let route = match (tool, parts.as_slice()) {
         ("propose_roster_edit" | "propose_roster_removal", ["v1", "user", "roster", kind, key]) => {
-            let kind = match *kind {
-                "operations" => "operation",
-                "agents" => "agent",
-                "roles" => "role",
-                "covers" => "cover",
-                "assistant" => "assistant",
+            match *kind {
+                "operations" => {
+                    json!({"page": "operations", "operation_id": key, "tab": "configuration"})
+                }
+                "agents" => json!({"page": "agents", "agent": key, "tab": "configuration"}),
+                "roles" => json!({"page": "agents", "section": "role_configuration", "key": key}),
+                "covers" => json!({"page": "system_settings", "section": "covers", "key": key}),
+                "assistant" => {
+                    json!({"page": "system_settings", "section": "assistant", "key": key})
+                }
                 _ => return None,
-            };
-            json!({"page": "roster", "kind": kind, "key": key})
+            }
         }
         (
             "propose_class_authorization",
@@ -1008,7 +1066,7 @@ pub(crate) fn opens(tool: &str, call: &Call) -> Option<Route> {
             json!({"page": "reports", "report_id": report})
         }
         ("propose_resources_apply", ["v1", "user", "resources", "apply"]) => {
-            json!({"page": "roster"})
+            json!({"page": "system_settings"})
         }
         ("propose_sleeper", ["v1", "user", "operations", operation, "sleepers", name, _]) => {
             json!({"page": "sleepers", "operation_id": operation, "sleeper": name})
@@ -1091,7 +1149,13 @@ mod tests {
     fn routes_of_the_fixture_round_trip_between_both_forms() {
         let fixture = fixture();
         let valid = fixture["valid"].as_array().unwrap();
-        assert!(valid.len() >= 13, "every page has a case");
+        for page in Page::ALL {
+            assert!(
+                valid.iter().any(|case| case["json"]["page"] == page.name()),
+                "missing fixture for {}",
+                page.name(),
+            );
+        }
         for case in valid {
             let from_json = Route::from_json(&case["json"], Limits::default())
                 .unwrap_or_else(|reason| panic!("{}: {reason}", case["json"]));

@@ -125,7 +125,7 @@ class _ChargesPageState extends State<ChargesPage> {
           title: 'No charge to show.',
           body:
               'A charge is a standing Run that keeps M\'s area, an Operation '
-              'or a Station. The Roster\'s Charges records set them up.',
+              'or a Station. Charge defaults are in System settings.',
         );
       }
       return _body(context, charges);

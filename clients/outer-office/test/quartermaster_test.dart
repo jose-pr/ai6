@@ -167,8 +167,13 @@ void main() {
         OoPage.overlays,
         OoPage.mcpServers,
         OoPage.pools,
+        OoPage.sandboxes,
+        OoPage.secrets,
       ]);
-      expect(OoRailGroup.peopleAndPolicy.pages, isNot(contains(OoPage.pools)));
+      expect(
+        OoRailGroup.operationsAndPeople.pages,
+        isNot(contains(OoPage.pools)),
+      );
     },
   );
 

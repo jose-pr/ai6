@@ -66,7 +66,7 @@ class OoFilterBar extends StatelessWidget {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           for (final key in route.keys)
-            if (key != 'tab')
+            if (key != 'tab' && key != 'section')
               InputChip(
                 key: ValueKey('filter-$key'),
                 label: Text(routeFieldLabel(route, key)),

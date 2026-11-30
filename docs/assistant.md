@@ -348,7 +348,7 @@ the card's text.
 A proposal shows in the chat with the exact request, a summary and the permission it needs
 ("Proposal · needs `mission.control` on `operation:G`"), what she had read since your last
 message ("Based on: missions (G), mission (G/m-12)", the tools with their identifier
-arguments, never free text), the page it changes as a chip ("Affects: Roster › agent 009"
+arguments, never free text), the page it changes as a chip ("Affects: Agents › configuration › 009"
 that only opens the page, and "Open" once it is applied), how it stands (Waiting for you,
 Applying, Applied, Refused with the reason, Cancelled, Expired) and **Confirm** and
 **Cancel**. **Confirm** answers once; a proposal still applying after thirty seconds says
@@ -421,10 +421,10 @@ A SQL roster (`sqlite:` or `postgres://`, shared by the Stations of an HA deploy
 same keys as one record of kind `assistant`, keyed `settings`, in the table
 `ai6_config_assistant`: the row `settings` holding `{"personal_repo":
 "/srv/moneypenny/{person_digest}.git"}` is the first line above. An administrator with
-`roster.manage` sets it in Outer Office's form (Roster, Moneypenny's settings) or with
+`roster.manage` sets it in Outer Office under **System settings → Moneypenny's settings** or with
 `PUT /v1/user/roster/assistant/settings` (the definition as a
 JSON object, replacing the whole record) or removes it to go back to the defaults, through the
-API or on the app's Roster page under **Moneypenny's settings**. It is
+API or in the same settings section. It is
 checked as the table is: an unknown key, a repository AI6 refuses or a record under another key
 is refused with `422` and changes nothing. The answer lists what the record loosens or
 redirects against the settings it replaced (`weakened`, as her proposals word it), and every
@@ -1296,7 +1296,7 @@ failed and a charge whose lease lapsed (`charge_failed`, `charge_lapsed`: no Sta
 harness login that needs a person (`login_needs_person`: its renewals failed, or none was added; the
 item says what to run). Each opens its page: Reports on that Report, Charges on that charge, Account
 Pools on that pool. A refusal item names its revision and
-offers the record editor on that Station's records (the Roster page's `station_id`), where a change is
+offers the record editor on that Station's records (Stations → Configuration), where a change is
 reviewed and saved; "Why did this Station refuse its configuration?" is answered from her
 `config_refusals` tool with the refusal, its revision and the Station, and she offers that editor and
 changes nothing herself.

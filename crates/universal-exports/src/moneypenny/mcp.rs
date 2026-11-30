@@ -415,7 +415,7 @@ mod tests {
         assert_eq!(to["required"], json!(["page"]));
         assert_eq!(
             to["properties"]["page"]["enum"].as_array().unwrap().len(),
-            23
+            26
         );
         // Every field of every page, and the words of each page's tabs.
         let fixture: Value = serde_json::from_str(include_str!(
@@ -423,6 +423,9 @@ mod tests {
         ))
         .unwrap();
         for case in fixture["valid"].as_array().unwrap() {
+            if case["json"]["page"] == "roster" {
+                continue; // Legacy links are parsed but omitted from the navigate tool.
+            }
             for (key, value) in case["json"].as_object().unwrap() {
                 let property = &to["properties"][key];
                 assert!(property.is_object(), "{key}");

@@ -245,7 +245,7 @@ async fn an_online_station_refusing_a_configuration_now_is_a_current_item() {
     assert_eq!(item["revision"], "78");
     assert_eq!(
         item["editor_link"],
-        "app:/roster?kind=station&station_id=worker"
+        "app:/stations?station_id=worker&section=configuration"
     );
 
     assert_eq!(summary["clear"], false);

@@ -1511,12 +1511,12 @@ mod tests {
             (
                 "propose_roster_edit",
                 json!({"kind": "agents", "key": "007", "definition": {"handler": "claude"}}),
-                Some("app:/roster?kind=agent&key=007"),
+                Some("app:/agents?tab=configuration&agent=007"),
             ),
             (
                 "propose_roster_removal",
                 json!({"kind": "covers", "key": "tourist"}),
-                Some("app:/roster?kind=cover&key=tourist"),
+                Some("app:/system_settings?section=covers&key=tourist"),
             ),
             (
                 "propose_station_settings",
@@ -1607,7 +1607,7 @@ mod tests {
             (
                 "propose_resources_apply",
                 json!({"records": [{"kind": "agents", "key": "k", "definition": {}}]}),
-                Some("app:/roster"),
+                Some("app:/system_settings"),
             ),
             (
                 "propose_sleeper",

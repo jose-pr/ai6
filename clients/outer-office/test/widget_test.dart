@@ -293,7 +293,7 @@ void main() {
       'Agents',
       'Green Ink',
       'Briefings',
-      'Roster',
+      'System settings',
       'Account Pools',
       'Timeline',
       'Audit',

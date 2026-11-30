@@ -63,6 +63,8 @@ import 'roster/reported_providers.dart';
 import 'roster/roster_page.dart';
 import 'routes/oo_filters.dart';
 import 'routes/oo_route.dart';
+import 'routes/oo_record_home.dart';
+import 'settings/system_settings_page.dart';
 import 'routes/oo_router.dart';
 import 'stations/station_hub.dart';
 import 'settings/oo_config.dart';
@@ -6718,7 +6720,7 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
     OoPage.operations,
     OoPage.missions,
     OoPage.runs,
-    if (_canReadRoles) OoPage.agents,
+    if (_canReadRoles || board.canReadRoster) OoPage.agents,
     OoPage.stations,
     if (board.canOpenCharges) OoPage.charges,
     if (board.greenInkOperations.isNotEmpty ||
@@ -6727,12 +6729,20 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
     if (board.proposalOperations.isNotEmpty) OoPage.briefings,
     // What everyone knows is read by whoever signs in, so the page is always there.
     OoPage.reports,
-    if (board.canReadAnyRecords) OoPage.roster,
+    if (board.canReadRecords('sandboxes')) OoPage.sandboxes,
+    if (_secretHomes.any((home) => board.canReadRecords(home.kind)))
+      OoPage.secrets,
+    if (board.canReadRecords('theaters') ||
+        board.stationBoard.stations.isNotEmpty)
+      OoPage.theaters,
+    if (_systemHomes.any((home) => board.canReadRecords(home.kind)))
+      OoPage.systemSettings,
     if (board.proposalOperations.isNotEmpty) OoPage.newMission,
     if (board.canReadRecords('loadouts')) OoPage.loadouts,
     if (board.canReadRecords('overlays')) OoPage.overlays,
     if (board.canReadRecords('mcps')) OoPage.mcpServers,
-    if (board.poolOperations.isNotEmpty) OoPage.pools,
+    if (board.poolOperations.isNotEmpty || board.canReadRecords('pools'))
+      OoPage.pools,
     if (board.sleeperOperations.isNotEmpty) OoPage.sleepers,
     if (board.timelineOperations.isNotEmpty) OoPage.timeline,
     if (board.demo || board.canReadAudit) OoPage.audit,
@@ -6768,7 +6778,7 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
     ],
     OoPage.missions => const [BoardSource.board, BoardSource.missions],
     OoPage.operations || OoPage.runs => const [BoardSource.board],
-    OoPage.stations => const [BoardSource.stations],
+    OoPage.stations || OoPage.theaters => const [BoardSource.stations],
     _ => const [],
   };
 
@@ -6776,217 +6786,381 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
   void _tab(OoRoute route, String tab) =>
       widget.onRoute(route.withField('tab', tab));
 
-  Widget _pageBody(
-    BuildContext context,
+  static Iterable<OoRecordHome> get _systemHomes =>
+      OoRecordHome.values.where((home) => home.page == OoPage.systemSettings);
+  static const _secretHomes = [
+    OoRecordHome.secret,
+    OoRecordHome.secretProvider,
+  ];
+
+  Widget _recordHome(OoRoute route, OoRecordHome home) => RecordHomeView(
+    board: widget.board,
+    home: home,
+    route: route,
+    onRoute: widget.onRoute,
+  );
+
+  /// A family's reported or operational view and its configuration share one page.
+  Widget _withConfiguration(
     OoRoute route,
-    List<OoPage> pages,
-  ) => AnimatedBuilder(
-    animation: Listenable.merge([widget.board, ?widget.chat]),
-    builder: (context, _) {
-      final board = widget.board;
-      final onRoute = widget.onRoute;
-      return switch (route.page) {
-        OoPage.overview || OoPage.pages => OverviewPage(
-          board: board,
-          pages: pages,
-          onOpen: _open,
-          activityEvery: board.limits.refresh.overview,
-          onRoute: _openRoute,
-        ),
-        OoPage.operations => OperationsPage(
-          board: board,
-          route: route,
-          onRoute: onRoute,
-          pages: pages,
-        ),
-        OoPage.missions => MissionsPage(
-          board: board,
-          route: route,
-          onRoute: onRoute,
-          desktopWindows: widget.desktopWindows,
-          pages: pages,
-          onDraftMission: _draftMission(route),
-        ),
-        OoPage.newMission => NewMissionPage(
-          board: board,
-          route: route,
-          onRoute: onRoute,
-          onDraft: _draftMission(route),
-        ),
-        OoPage.runs => RunsPage(
-          board: board,
-          route: route,
-          onRoute: onRoute,
-          onOpen: (run) => _openRun(context, run),
-        ),
-        OoPage.agents => AgentsHost(
-          board: board,
-          route: route,
-          onRoute: onRoute,
-          table: OoTabs(
-            empty: 'No Agents are available to this account.',
-            selected: route['tab'],
-            onSelect: (tab) => _tab(route, tab),
-            tabs: [
-              if (_canReadRoles)
-                (
-                  'agents',
-                  'Agents',
-                  AgentsPage(board: board, route: route, onRoute: onRoute),
+    OoRecordHome home,
+    Widget overview, {
+    String overviewLabel = 'Overview',
+    bool canSeeOverview = true,
+  }) {
+    if (!widget.board.canReadRecords(home.kind) && route['section'] == null) {
+      return overview;
+    }
+    return OoTabs(
+      selected: route['section'],
+      empty: 'This account may not read ${home.label}.',
+      onSelect: (section) => widget.onRoute(
+        section == 'overview' ? OoRoute(route.page) : home.route(),
+      ),
+      tabs: [
+        if (canSeeOverview) ('overview', overviewLabel, overview),
+        if (widget.board.canReadRecords(home.kind) || route['section'] != null)
+          (
+            'configuration',
+            'Configuration',
+            _recordHome(route['section'] != null ? route : home.route(), home),
+          ),
+      ],
+    );
+  }
+
+  Widget _agentPage(OoRoute route) {
+    final board = widget.board;
+    final onRoute = widget.onRoute;
+    final home = route['section'] == 'role_configuration'
+        ? OoRecordHome.role
+        : OoRecordHome.agent;
+    if (route['section'] != null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (_canReadRoles)
+            TextButton(
+              onPressed: () => onRoute(
+                OoRoute(OoPage.agents).withField(
+                  'tab',
+                  home == OoRecordHome.role ? 'roles' : 'agents',
                 ),
-              if (_canReadRoles)
-                (
-                  'roles',
-                  'Roles',
-                  AgentRolesPage(board: board, route: route, onRoute: onRoute),
-                ),
-            ],
+              ),
+              child: Text(
+                home == OoRecordHome.role
+                    ? 'Operational roles'
+                    : 'Operational Agents',
+              ),
+            ),
+          Expanded(child: _recordHome(route, home)),
+        ],
+      );
+    }
+    return AgentsHost(
+      board: board,
+      route: route,
+      onRoute: onRoute,
+      table: OoTabs(
+        empty: 'No Agents are available to this account.',
+        selected: route['tab'],
+        onSelect: (tab) => _tab(route, tab),
+        tabs: [
+          (
+            'agents',
+            'Agents',
+            _agentListWithConfiguration(
+              OoRecordHome.agent,
+              _canReadRoles
+                  ? AgentsPage(board: board, route: route, onRoute: onRoute)
+                  : null,
+            ),
+          ),
+          (
+            'roles',
+            'Roles',
+            _agentListWithConfiguration(
+              OoRecordHome.role,
+              _canReadRoles
+                  ? AgentRolesPage(board: board, route: route, onRoute: onRoute)
+                  : null,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _agentListWithConfiguration(OoRecordHome home, Widget? list) {
+    if (list == null) return _recordHome(home.route(), home);
+    if (!widget.board.canReadRoster) return list;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextButton(
+          onPressed: () => widget.onRoute(home.route()),
+          child: Text(
+            home == OoRecordHome.role
+                ? 'Global role configuration'
+                : 'Global Agent configuration',
           ),
         ),
-        OoPage.profile => PersonHub(
-          board: board,
-          route: route,
-          onRoute: onRoute,
-        ),
-        OoPage.stations => StationsPage(
-          board: board,
-          route: route,
-          onRoute: onRoute,
-        ),
-        OoPage.greenInk => OoTabs(
-          empty: 'No green ink is available to this account.',
-          selected: route['tab'],
-          onSelect: (tab) => _tab(route, tab),
-          tabs: [
-            if (board.greenInkOperations.isNotEmpty ||
-                (board.greenInkInboxOperations.isNotEmpty &&
-                    (route['request_id'] != null ||
-                        route['tab'] == 'inbox' ||
-                        (board.attention?.items.any(
-                              (item) => item.kind == 'green_ink',
+        Expanded(child: list),
+      ],
+    );
+  }
+
+  Widget _pageBody(BuildContext context, OoRoute route, List<OoPage> pages) =>
+      AnimatedBuilder(
+        animation: Listenable.merge([widget.board, ?widget.chat]),
+        builder: (context, _) {
+          final board = widget.board;
+          final onRoute = widget.onRoute;
+          return switch (route.page) {
+            OoPage.overview || OoPage.pages => OverviewPage(
+              board: board,
+              pages: pages,
+              onOpen: _open,
+              activityEvery: board.limits.refresh.overview,
+              onRoute: _openRoute,
+            ),
+            OoPage.operations
+                when route['section'] != null ||
+                    (route['tab'] == 'configuration' &&
+                        route['operation_id'] != null &&
+                        !(board.userSession?.operations.any(
+                              (op) => op.operationId == route['operation_id'],
                             ) ??
-                            false))))
-              (
-                'inbox',
-                'Inbox',
-                GreenInkPage(board: board, route: route, onRoute: onRoute),
+                            false)) =>
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextButton(
+                    onPressed: () => _open(OoPage.operations),
+                    child: const Text('Back to Operations'),
+                  ),
+                  Expanded(
+                    child: _recordHome(
+                      route.withField(
+                        'key',
+                        route['key'] ?? route['operation_id'],
+                      ),
+                      OoRecordHome.operation,
+                    ),
+                  ),
+                ],
               ),
-            if (board.greenInkOperations.isNotEmpty)
-              (
-                'expired',
-                'Expired',
-                ExpiredGreenInkPage(
-                  board: board,
-                  route: route,
-                  onRoute: onRoute,
+            OoPage.operations => OperationsPage(
+              board: board,
+              route: route,
+              onRoute: onRoute,
+              pages: pages,
+            ),
+            OoPage.missions => MissionsPage(
+              board: board,
+              route: route,
+              onRoute: onRoute,
+              desktopWindows: widget.desktopWindows,
+              pages: pages,
+              onDraftMission: _draftMission(route),
+            ),
+            OoPage.newMission => NewMissionPage(
+              board: board,
+              route: route,
+              onRoute: onRoute,
+              onDraft: _draftMission(route),
+            ),
+            OoPage.runs => RunsPage(
+              board: board,
+              route: route,
+              onRoute: onRoute,
+              onOpen: (run) => _openRun(context, run),
+            ),
+            OoPage.agents => _agentPage(route),
+            OoPage.profile => PersonHub(
+              board: board,
+              route: route,
+              onRoute: onRoute,
+            ),
+            OoPage.stations
+                when route['section'] != null ||
+                    (route['station_id'] == null && route['tab'] == null) =>
+              _withConfiguration(
+                route,
+                OoRecordHome.station,
+                StationsPage(board: board, route: route, onRoute: onRoute),
+                overviewLabel: 'Stations',
+              ),
+            OoPage.stations => StationsPage(
+              board: board,
+              route: route,
+              onRoute: onRoute,
+            ),
+            OoPage.theaters => _withConfiguration(
+              route,
+              OoRecordHome.theater,
+              StationTheatersTab(board: board.stationBoard),
+              overviewLabel: 'Reported Theaters',
+            ),
+            OoPage.greenInk => OoTabs(
+              empty: 'No green ink is available to this account.',
+              selected: route['tab'],
+              onSelect: (tab) => _tab(route, tab),
+              tabs: [
+                if (board.greenInkOperations.isNotEmpty ||
+                    (board.greenInkInboxOperations.isNotEmpty &&
+                        (route['request_id'] != null ||
+                            route['tab'] == 'inbox' ||
+                            (board.attention?.items.any(
+                                  (item) => item.kind == 'green_ink',
+                                ) ??
+                                false))))
+                  (
+                    'inbox',
+                    'Inbox',
+                    GreenInkPage(board: board, route: route, onRoute: onRoute),
+                  ),
+                if (board.greenInkOperations.isNotEmpty)
+                  (
+                    'expired',
+                    'Expired',
+                    ExpiredGreenInkPage(
+                      board: board,
+                      route: route,
+                      onRoute: onRoute,
+                    ),
+                  ),
+                if (board.classAuthorizationOperations.isNotEmpty)
+                  (
+                    'classes',
+                    'Class authorisations',
+                    ClassAuthorizationsPage(
+                      board: board,
+                      route: route,
+                      onRoute: onRoute,
+                    ),
+                  ),
+              ],
+            ),
+            OoPage.briefings => OoTabs(
+              empty: 'No briefings are available to this account.',
+              selected: route['tab'],
+              onSelect: (tab) => _tab(route, tab),
+              tabs: [
+                (
+                  'proposals',
+                  'Mission proposals',
+                  MissionProposalsPage(
+                    board: board,
+                    route: route,
+                    onRoute: onRoute,
+                  ),
                 ),
-              ),
-            if (board.classAuthorizationOperations.isNotEmpty)
-              (
-                'classes',
-                'Class authorisations',
-                ClassAuthorizationsPage(
-                  board: board,
-                  route: route,
-                  onRoute: onRoute,
+                (
+                  'held',
+                  'Held briefs',
+                  HeldBriefsPage(board: board, route: route, onRoute: onRoute),
                 ),
+              ],
+            ),
+            OoPage.roster =>
+              const SizedBox.shrink(), // The router redirects legacy links.
+            OoPage.systemSettings => RecordSections(
+              board: board,
+              homes: _systemHomes,
+              route: route,
+              onRoute: onRoute,
+            ),
+            OoPage.secrets => RecordSections(
+              board: board,
+              homes: _secretHomes,
+              route: route,
+              onRoute: onRoute,
+            ),
+            OoPage.sandboxes => _recordHome(route, OoRecordHome.sandbox),
+            OoPage.loadouts => _withConfiguration(
+              route,
+              OoRecordHome.loadout,
+              LoadoutsPage(
+                api: BoardQuartermaster(board),
+                focus: route['section'] == null ? route['key'] : null,
+                onFocus: (key) => onRoute(route.withField('key', key)),
               ),
-          ],
-        ),
-        OoPage.briefings => OoTabs(
-          empty: 'No briefings are available to this account.',
-          selected: route['tab'],
-          onSelect: (tab) => _tab(route, tab),
-          tabs: [
-            (
-              'proposals',
-              'Mission proposals',
-              MissionProposalsPage(
+              overviewLabel: 'Loadouts',
+            ),
+            OoPage.overlays => _withConfiguration(
+              route,
+              OoRecordHome.overlay,
+              OverlaysPage(
+                api: BoardQuartermaster(board),
+                focus: route['section'] == null ? route['key'] : null,
+                onFocus: (key) => onRoute(route.withField('key', key)),
+              ),
+              overviewLabel: 'Overlays',
+            ),
+            OoPage.mcpServers => _withConfiguration(
+              route,
+              OoRecordHome.mcp,
+              McpServersPage(
+                api: BoardQuartermaster(board),
+                focus: route['section'] == null ? route['key'] : null,
+                onFocus: (key) => onRoute(route.withField('key', key)),
+              ),
+              overviewLabel: 'MCP Servers',
+            ),
+            OoPage.pools => _withConfiguration(
+              route,
+              OoRecordHome.pool,
+              AccountPoolsPage(
                 board: board,
                 route: route,
                 onRoute: onRoute,
+                refreshEvery: board.limits.refresh.pools,
               ),
+              overviewLabel: 'Usage',
+              canSeeOverview: board.poolOperations.isNotEmpty,
             ),
-            (
-              'held',
-              'Held briefs',
-              HeldBriefsPage(board: board, route: route, onRoute: onRoute),
+            OoPage.sleepers => SleepersPage(
+              board: board,
+              route: route,
+              onRoute: onRoute,
+              refreshEvery: board.limits.refresh.slow,
             ),
-          ],
-        ),
-        OoPage.roster => RosterPage(
-          board: board,
-          route: route,
-          onRoute: onRoute,
-        ),
-        OoPage.loadouts => LoadoutsPage(
-          api: BoardQuartermaster(board),
-          focus: route['key'],
-          onFocus: (key) => onRoute(
-            key == null ? route.without('key') : route.withField('key', key),
-          ),
-        ),
-        OoPage.overlays => OverlaysPage(
-          api: BoardQuartermaster(board),
-          focus: route['key'],
-          onFocus: (key) => onRoute(
-            key == null ? route.without('key') : route.withField('key', key),
-          ),
-        ),
-        OoPage.mcpServers => McpServersPage(
-          api: BoardQuartermaster(board),
-          focus: route['key'],
-          onFocus: (key) => onRoute(
-            key == null ? route.without('key') : route.withField('key', key),
-          ),
-        ),
-        OoPage.pools => AccountPoolsPage(
-          board: board,
-          route: route,
-          onRoute: onRoute,
-          refreshEvery: board.limits.refresh.pools,
-        ),
-        OoPage.sleepers => SleepersPage(
-          board: board,
-          route: route,
-          onRoute: onRoute,
-          refreshEvery: board.limits.refresh.slow,
-        ),
-        OoPage.charges => ChargesPage(
-          board: board,
-          route: route,
-          onRoute: onRoute,
-          refreshEvery: board.limits.refresh.slow,
-        ),
-        OoPage.reports => ReportsPage(
-          board: board,
-          route: route,
-          onRoute: onRoute,
-        ),
-        OoPage.timeline => OperationTimelinePage(
-          board: board,
-          route: route,
-          onRoute: onRoute,
-          refreshEvery: board.limits.refresh.timeline,
-        ),
-        OoPage.audit => AuditLogPage(
-          board: board,
-          route: route,
-          onRoute: onRoute,
-        ),
-        OoPage.access => AccessPage(
-          board: board,
-          route: route,
-          onRoute: onRoute,
-        ),
-        OoPage.compartments => CompartmentsPage(
-          board: board,
-          route: route,
-          onRoute: onRoute,
-        ),
-      };
-    },
-  );
+            OoPage.charges => ChargesPage(
+              board: board,
+              route: route,
+              onRoute: onRoute,
+              refreshEvery: board.limits.refresh.slow,
+            ),
+            OoPage.reports => ReportsPage(
+              board: board,
+              route: route,
+              onRoute: onRoute,
+            ),
+            OoPage.timeline => OperationTimelinePage(
+              board: board,
+              route: route,
+              onRoute: onRoute,
+              refreshEvery: board.limits.refresh.timeline,
+            ),
+            OoPage.audit => AuditLogPage(
+              board: board,
+              route: route,
+              onRoute: onRoute,
+            ),
+            OoPage.access => AccessPage(
+              board: board,
+              route: route,
+              onRoute: onRoute,
+            ),
+            OoPage.compartments => CompartmentsPage(
+              board: board,
+              route: route,
+              onRoute: onRoute,
+            ),
+          };
+        },
+      );
 
   /// Opens the conversation on a Mission draft for an Operation; null where there is no
   /// Moneypenny to draft with.
@@ -7017,8 +7191,9 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
   @override
   Widget build(BuildContext context) {
     final pages = _pages(widget.board);
-    final route = pages.contains(widget.route.page)
-        ? widget.route
+    final requested = redirectRosterRoute(widget.route);
+    final route = pages.contains(requested.page)
+        ? requested
         : const OoRoute(OoPage.overview);
     widget.board.showPage(route.page);
     final chat = widget.chat;

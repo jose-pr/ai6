@@ -122,7 +122,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         locations(reported).last.$1,
-        '/roster?kind=station&station_id=worker',
+        '/stations?station_id=worker&section=configuration',
       );
     });
   }
@@ -167,7 +167,9 @@ void main() {
     expect(locations(reported).last.$1, '/reports?report_id=r1');
   });
 
-  testWidgets('the roster opens on the Station the link names', (tester) async {
+  testWidgets('a legacy bookmark opens the records of its Station', (
+    tester,
+  ) async {
     final requests = <http.Request>[];
     final board = boardWith(const [], requests);
     addTearDown(board.dispose);

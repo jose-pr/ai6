@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart'
-    show Card, DropdownButton, Key, MaterialApp, Scaffold;
+    show Card, Key, MaterialApp, Scaffold;
 import 'package:outer_office/forms/form_host.dart'
     show flutterMaterialLocalizations;
 import 'package:outer_office/main.dart';
@@ -55,14 +55,14 @@ MissionBoard boardOf(
   return board;
 }
 
-Future<void> open(WidgetTester tester, MissionBoard board, String page) async {
+Future<void> open(WidgetTester tester, MissionBoard board, String? page) async {
   tester.view.physicalSize = const Size(800, 1400);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   addTearDown(board.dispose);
   await tester.pumpWidget(OuterOfficeApp(board: board, desktopWindows: false));
-  await openPage(tester, page);
+  if (page != null) await openPage(tester, page);
   await tester.pumpAndSettle();
 }
 
@@ -155,11 +155,12 @@ void main() {
         200,
       ),
     );
-    await open(tester, board, 'Roster');
-    await tester.tap(find.byType(DropdownButton<String>).first);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Operations').last);
-    await tester.pumpAndSettle();
+    tester.binding.platformDispatcher.defaultRouteNameTestValue =
+        '/operations?section=configuration';
+    addTearDown(
+      tester.binding.platformDispatcher.clearDefaultRouteNameTestValue,
+    );
+    await open(tester, board, null);
     await tester.tap(find.byTooltip('Edit P'));
     await tester.pumpAndSettle();
 

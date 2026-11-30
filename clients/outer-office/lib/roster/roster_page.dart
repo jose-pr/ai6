@@ -6,10 +6,6 @@ import '../forms/form_host.dart';
 import 'config_status.dart';
 import 'record_summary.dart';
 import '../main.dart';
-import '../operations/operation_tree.dart';
-import '../routes/oo_filters.dart';
-import '../routes/oo_route.dart';
-import '../shell/oo_link.dart';
 import 'found_libraries.dart';
 import 'secret_values.dart';
 import 'record_editor.dart';
@@ -193,31 +189,6 @@ class RosterChange {
   );
 }
 
-const _kinds = {
-  'operations': 'Operations',
-  'agents': 'Agents',
-  'roles': 'Agent roles',
-  'covers': 'Cover policies',
-  'reviews': 'Review policies',
-  _assistantKind: "Moneypenny's settings",
-  _rosterSettingsKind: 'Roster settings',
-  'charges': 'Charges',
-  'theaters': 'Theaters',
-  'loadouts': 'Loadouts',
-  'sandboxes': 'Sandbox profiles',
-  'mcps': 'MCP servers',
-  'overlays': 'Overlays',
-  'secrets': 'Secrets',
-  'secret_providers': 'Secret providers',
-  'pools': 'Account pools',
-  'plugins': 'Provider libraries',
-  'tls': 'TLS policy',
-  'cables': 'Cable relay',
-  'station': 'Station settings',
-  'registry': 'Registry limits',
-  'unex': 'Universal Exports settings',
-};
-
 /// The kinds a Station may have records of its own for, on top of the global ones every Station
 /// reads: a Station's own record wins for that Station.
 const stationScopedKinds = {
@@ -255,65 +226,32 @@ const rosterConfigKinds = {
   'unex',
 };
 
-/// The kind picker's value for every kind: a route without `kind`.
-const _allKinds = '\u0000all';
-
-/// The kind of Moneypenny's `[assistant]` settings: at most one record, keyed `settings`.
-const _assistantKind = 'assistant';
-
-/// The kind of the roster-wide settings (`[roster]`, among them how limited accounts are read
-/// again): at most one record, keyed `settings`.
-const _rosterSettingsKind = 'roster';
-
-/// A route's roster `kind` and the kind the gateway's roster API names.
-const _routeKinds = {
-  'operation': 'operations',
-  'agent': 'agents',
-  'role': 'roles',
-  'cover': 'covers',
-  'review': 'reviews',
-  'assistant': _assistantKind,
-  'roster': _rosterSettingsKind,
-  'charge': 'charges',
-  'theater': 'theaters',
-  'loadout': 'loadouts',
-  'sandbox': 'sandboxes',
-  'mcp': 'mcps',
-  'overlay': 'overlays',
-  'secret': 'secrets',
-  'secret_provider': 'secret_providers',
-  'pool': 'pools',
-  'plugin': 'plugins',
-  'tls': 'tls',
-  'cables': 'cables',
-  'station': 'station',
-  'registry': 'registry',
-  'unex': 'unex',
-};
-
-/// The roster every Station reads: Operations, Agents, roles, cover policies and Moneypenny's
-/// settings, edited through Universal Exports. Each Station takes up an accepted edit at its
-/// next poll; what an edit of her settings weakens stays shown until the next edit.
-///
-/// The [route] (page `roster`) names the `kind` shown and may narrow the list to the record
-/// whose key is `key`. With neither it shows every kind's records, each a link to its kind.
-class RosterPage extends StatefulWidget {
-  const RosterPage({
+/// A single configuration family's records and the shared editor.
+class ConfigurationRecords extends StatefulWidget {
+  const ConfigurationRecords({
     required this.board,
-    required this.route,
-    required this.onRoute,
+    required this.kind,
+    required this.label,
+    this.recordKey,
+    this.station,
+    this.onClearKey,
+    this.onStation,
     super.key,
   });
 
   final MissionBoard board;
-  final OoRoute route;
-  final ValueChanged<OoRoute> onRoute;
+  final String kind;
+  final String label;
+  final String? recordKey;
+  final String? station;
+  final VoidCallback? onClearKey;
+  final ValueChanged<String?>? onStation;
 
   @override
-  State<RosterPage> createState() => _RosterPageState();
+  State<ConfigurationRecords> createState() => _ConfigurationRecordsState();
 }
 
-class _RosterPageState extends State<RosterPage> {
+class _ConfigurationRecordsState extends State<ConfigurationRecords> {
   RosterRecords? _records;
   RecordFormSpec? _spec;
   String? _error;
@@ -328,47 +266,24 @@ class _RosterPageState extends State<RosterPage> {
   /// What the last accepted edit weakens, as the gateway words it.
   List<String> _weakened = const [];
 
-  /// Every kind's records, for All: a kind's [RosterRecords], or why it could not be read.
-  Map<String, Object> _everything = const {};
-
-  /// Whether every kind is shown: the route names no kind and no record.
-  bool get _showAll =>
-      widget.route['kind'] == null && widget.route['key'] == null;
-
-  /// The API kind the route names; a key without a kind is an Agent's.
-  String get _kind => _routeKinds[widget.route['kind'] ?? 'agent']!;
-
-  /// The route's name for an API [kind].
-  static String _singular(String kind) =>
-      _routeKinds.entries.firstWhere((entry) => entry.value == kind).key;
-
-  /// The Station the route names, for a kind a Station may have records of its own for.
-  String? get _routeStation {
-    final station = widget.route['station_id'];
-    return station != null && stationScopedKinds.contains(_kind)
-        ? station
-        : null;
-  }
-
   @override
   void initState() {
     super.initState();
-    _station = _routeStation;
+    _station = widget.station;
     unawaited(_load());
   }
 
   @override
-  void didUpdateWidget(RosterPage oldWidget) {
+  void didUpdateWidget(ConfigurationRecords oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.route['kind'] != widget.route['kind'] ||
-        oldWidget.route['station_id'] != widget.route['station_id'] ||
-        (oldWidget.route['key'] == null) != (widget.route['key'] == null)) {
+    if (oldWidget.kind != widget.kind ||
+        oldWidget.station != widget.station ||
+        oldWidget.board != widget.board) {
       setState(() {
         _records = null;
-        _everything = const {};
         _spec = null;
         _weakened = const [];
-        _station = _routeStation;
+        _station = widget.station;
         _overrides = const {};
       });
       unawaited(_load());
@@ -376,13 +291,16 @@ class _RosterPageState extends State<RosterPage> {
   }
 
   Future<void> _load() async {
-    if (_showAll) return _loadAll();
-    final kind = _kind;
+    if (!widget.board.canReadRecords(widget.kind)) return;
+    final kind = widget.kind;
     final station = _station;
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final records = await widget.board.loadRoster(kind, station: station);
-      if (!mounted || kind != _kind || station != _station) return;
+      if (!mounted || kind != widget.kind || station != _station) return;
       setState(() {
         _records = records;
         _error = null;
@@ -390,14 +308,18 @@ class _RosterPageState extends State<RosterPage> {
       await _loadSpec(kind);
       unawaited(_loadOverrides(kind));
     } on StateError catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      if (mounted && kind == widget.kind && station == _station) {
+        setState(() => _error = error.message);
+      }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && kind == widget.kind && station == _station) {
+        setState(() => _loading = false);
+      }
     }
   }
 
   /// Whether this kind may be set for one Station.
-  bool get _scoped => stationScopedKinds.contains(_kind);
+  bool get _scoped => stationScopedKinds.contains(widget.kind);
 
   /// The Stations the scope can name: those that have checked in.
   List<String> get _stationIds => [
@@ -417,11 +339,15 @@ class _RosterPageState extends State<RosterPage> {
               onError: (_) {},
             ),
     ]);
-    if (mounted && kind == _kind) setState(() => _overrides = counts);
+    if (mounted && kind == widget.kind) setState(() => _overrides = counts);
   }
 
   void _chooseScope(String? station) {
     if (station == _station) return;
+    if (widget.onStation case final change?) {
+      change(station);
+      return;
+    }
     setState(() {
       _station = station;
       _records = null;
@@ -457,150 +383,14 @@ class _RosterPageState extends State<RosterPage> {
     ),
   );
 
-  Future<void> _loadAll() async {
-    setState(() => _loading = true);
-    final kinds = _readable.keys.toList();
-    final read = await Future.wait([
-      for (final kind in kinds)
-        widget.board
-            .loadRoster(kind)
-            .then<Object>(
-              (records) => records,
-              onError: (Object error) =>
-                  error is StateError ? error.message : '$error',
-            ),
-    ]);
-    if (!mounted || !_showAll) return;
-    setState(() {
-      _everything = {
-        for (final (index, kind) in kinds.indexed) kind: read[index],
-      };
-      _loading = false;
-    });
-  }
-
-  /// The kinds the person may read, in order.
-  Map<String, String> get _readable => {
-    for (final MapEntry(:key, :value) in _kinds.entries)
-      if (widget.board.canReadRecords(key)) key: value,
-  };
-
-  /// The kind picker: All records first, the default, then each kind.
-  Widget _picker() => ConstrainedBox(
-    constraints: const BoxConstraints(maxWidth: 260),
-    child: DropdownButton<String>(
-      isExpanded: true,
-      value: _showAll ? _allKinds : _kind,
-      items: [
-        const DropdownMenuItem(value: _allKinds, child: Text('All records')),
-        for (final MapEntry(:key, :value) in _readable.entries)
-          DropdownMenuItem(value: key, child: Text(value)),
-      ],
-      onChanged: (kind) {
-        if (kind == null || kind == (_showAll ? _allKinds : _kind)) return;
-        final route = widget.route.without('key');
-        widget.onRoute(
-          kind == _allKinds
-              ? route.without('kind')
-              : route.withField('kind', _singular(kind)),
-        );
-      },
-    ),
-  );
-
-  /// Every kind under its heading, each record a link to it in its kind's view.
-  Widget _buildAll(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
-        child: Wrap(
-          spacing: 16,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            _picker(),
-            IconButton(
-              tooltip: 'Refresh the roster',
-              onPressed: () => unawaited(_load()),
-              icon: const Icon(Icons.refresh),
-            ),
-          ],
-        ),
-      ),
-      Expanded(
-        child: _everything.isEmpty
-            ? Center(
-                child: _loading
-                    ? const CircularProgressIndicator()
-                    : const Text('The roster is unavailable.'),
-              )
-            : ListView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                children: [
-                  for (final MapEntry(key: kind, value: read)
-                      in _everything.entries) ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 16, 8, 4),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(switch (read) {
-                              RosterRecords(:final records) =>
-                                '${_kinds[kind]} (${records.length})',
-                              _ => _kinds[kind]!,
-                            }, style: Theme.of(context).textTheme.titleSmall),
-                          ),
-                          TextButton(
-                            onPressed: () => widget.onRoute(
-                              widget.route.withField('kind', _singular(kind)),
-                            ),
-                            child: Text('Open ${_kinds[kind]}'),
-                          ),
-                        ],
-                      ),
-                    ),
-                    switch (read) {
-                      RosterRecords(records: []) => const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 8),
-                        child: Text('No records of this kind.'),
-                      ),
-                      RosterRecords(:final records) => Card(
-                        child: Column(
-                          children: [
-                            for (final record in records)
-                              ListTile(
-                                dense: true,
-                                title: Text(record.key),
-                                onTap: () => widget.onRoute(
-                                  widget.route
-                                      .withField('kind', _singular(kind))
-                                      .withField('key', record.key),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                      final why => Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Text('$why'),
-                      ),
-                    },
-                  ],
-                ],
-              ),
-      ),
-    ],
-  );
-
   /// The form of this kind, which rows are summarized by; without it they say how much they
   /// hold.
   Future<void> _loadSpec(String kind) async {
     try {
       final spec = await widget.board.loadRecordForm(kind);
-      if (mounted && kind == _kind) setState(() => _spec = spec);
+      if (mounted && kind == widget.kind) setState(() => _spec = spec);
     } on Object {
-      if (mounted && kind == _kind) setState(() => _spec = null);
+      if (mounted && kind == widget.kind) setState(() => _spec = null);
     }
   }
 
@@ -616,28 +406,6 @@ class _RosterPageState extends State<RosterPage> {
         : '$count setting${count == 1 ? '' : 's'}';
   }
 
-  /// A row's name, a link to what it names. A cover policy and Moneypenny's settings have no
-  /// page of their own. A roster record belongs to no Operation, so an Agent or role opens on
-  /// the first Operation the person may read.
-  Widget _name(String key) => switch (_kind) {
-    'agents' => OoLink(
-      key,
-      route: OoLinkTo.agent(key),
-      semanticLabel: 'Open Agent $key',
-    ),
-    'operations' => OoLink(
-      key,
-      route: OoLinkTo.operation(key),
-      semanticLabel: 'Open Operation $key',
-    ),
-    'roles' => OoLink(
-      key,
-      route: OoLinkTo.role(key),
-      semanticLabel: 'Open role $key',
-    ),
-    _ => Text(key),
-  };
-
   void _say(String text) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
@@ -646,7 +414,7 @@ class _RosterPageState extends State<RosterPage> {
     final change = await showRecordEditor(
       context,
       board: widget.board,
-      kind: _kind,
+      kind: widget.kind,
       recordKey: record?.key,
       station: _station,
     );
@@ -658,42 +426,12 @@ class _RosterPageState extends State<RosterPage> {
     await _load();
   }
 
-  Future<void> _showEffective(String operationId) => showDialog<void>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: Text('Effective policy of $operationId'),
-      content: SizedBox(
-        width: 520,
-        child: FutureBuilder<EffectiveOperationSummary>(
-          future: widget.board.effectiveOperation(operationId),
-          builder: (context, snapshot) => switch (snapshot) {
-            AsyncSnapshot(data: final effective?) => SingleChildScrollView(
-              child: EffectivePolicyView(effective: effective),
-            ),
-            AsyncSnapshot(hasError: true) => Text(
-              snapshot.error is StateError
-                  ? (snapshot.error! as StateError).message
-                  : snapshot.error.toString(),
-            ),
-            _ => const Center(child: CircularProgressIndicator()),
-          },
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Close'),
-        ),
-      ],
-    ),
-  );
-
   Future<void> _showConfiguration(RosterRecord record) async {
-    final spec = _spec ?? await widget.board.loadRecordForm(_kind);
+    final spec = _spec ?? await widget.board.loadRecordForm(widget.kind);
     if (!mounted) return;
     await showRecordConfiguration(
       context,
-      kind: _kind,
+      kind: widget.kind,
       recordKey: record.key,
       definition: record.definition,
       schema: FieldSchema(spec.schema),
@@ -706,7 +444,7 @@ class _RosterPageState extends State<RosterPage> {
       final change = await confirmRemoveRecord(
         context,
         board: widget.board,
-        kind: _kind,
+        kind: widget.kind,
         recordKey: record.key,
         revision: record.revision,
         station: _station,
@@ -729,21 +467,20 @@ class _RosterPageState extends State<RosterPage> {
 
   @override
   Widget build(BuildContext context) {
-    if (_showAll) return _buildAll(context);
     final records = _records;
-    final key = widget.route['key'];
+    final key = widget.recordKey;
     final shown = [
       for (final record in records?.records ?? const <RosterRecord>[])
         if (key == null || record.key == key) record,
     ];
     final canEdit =
-        widget.board.canManageRecords(_kind) && (records?.writable ?? false);
-    // Moneypenny's settings and the roster's are one record each: once it exists it is edited,
-    // not added.
+        widget.board.canManageRecords(widget.kind) &&
+        (records?.writable ?? false);
+    if (!widget.board.canReadRecords(widget.kind)) {
+      return Center(child: Text('This account may not read ${widget.label}.'));
+    }
     final canAdd =
-        canEdit &&
-        ((_kind != _assistantKind && _kind != _rosterSettingsKind) ||
-            (records?.records.isEmpty ?? false));
+        canEdit && (_spec?.fixedKey == null || records!.records.isEmpty);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -754,8 +491,12 @@ class _RosterPageState extends State<RosterPage> {
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              _picker(),
               if (_scoped) _scopePicker(),
+              if (widget.recordKey != null && widget.onClearKey != null)
+                TextButton(
+                  onPressed: widget.onClearKey,
+                  child: const Text('All records'),
+                ),
               IconButton(
                 tooltip: 'Refresh the roster',
                 onPressed: () => unawaited(_load()),
@@ -770,7 +511,6 @@ class _RosterPageState extends State<RosterPage> {
             ],
           ),
         ),
-        OoFilterBar(route: widget.route, onRoute: widget.onRoute),
         if (records != null)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -786,12 +526,12 @@ class _RosterPageState extends State<RosterPage> {
             padding: const EdgeInsets.symmetric(horizontal: 24),
             child: Text(error),
           ),
-        if (_kind == 'plugins')
+        if (widget.kind == 'plugins')
           FoundLibrariesPanel(
             board: widget.board,
             onApproved: () => unawaited(_load()),
           ),
-        if (_kind == 'secrets' &&
+        if (widget.kind == 'secrets' &&
             !widget.board.demo &&
             widget.board.canReadRecords('secrets'))
           SecretValuesPanel(board: widget.board),
@@ -817,7 +557,7 @@ class _RosterPageState extends State<RosterPage> {
             ),
             _ when shown.isEmpty => Center(
               child: Text(
-                'No ${_kinds[_kind]} record is keyed ${widget.route['key']}.',
+                'No record in ${widget.label} is keyed ${widget.recordKey}.',
               ),
             ),
             _ => ListView(
@@ -826,7 +566,7 @@ class _RosterPageState extends State<RosterPage> {
                 for (final record in shown)
                   Card(
                     child: ListTile(
-                      title: _name(record.key),
+                      title: Text(record.key),
                       subtitle: Text(
                         _summary(record),
                         maxLines: 3,
@@ -840,13 +580,6 @@ class _RosterPageState extends State<RosterPage> {
                                 unawaited(_showConfiguration(record)),
                             icon: const Icon(Icons.description_outlined),
                           ),
-                          if (_kind == 'operations')
-                            IconButton(
-                              tooltip: 'Effective policy of ${record.key}',
-                              onPressed: () =>
-                                  unawaited(_showEffective(record.key)),
-                              icon: const Icon(Icons.account_tree),
-                            ),
                           if (canEdit) ...[
                             IconButton(
                               tooltip: 'Edit ${record.key}',

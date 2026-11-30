@@ -301,7 +301,7 @@ async fn her_refusals_tool_answers_with_the_refusal_its_revision_and_the_editor_
     );
     assert_eq!(
         refusal["editor_link"],
-        "app:/roster?kind=station&station_id=worker"
+        "app:/stations?station_id=worker&section=configuration"
     );
     assert!(
         answer["coverage"]
