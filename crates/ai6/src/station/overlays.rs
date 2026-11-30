@@ -18,13 +18,13 @@ use serde_json::Value as Data;
 
 use coqui_aos::Step as PrepStep;
 use coqui_aos::{
-    Change, Dependency, Digest, Document, Environment, Facts, FailStep, NonDefaultSetting,
-    OverlayTree, Phase, Runtime, ScriptRun, SetupRecord, SetupRun, Source, SourceKind, StdFs,
-    TreeEntry, check_requirements, composed_environment, context_file_text, context_ignored,
-    context_of, default_on, digest_entries, effective, env_files_of, harness_context_of,
-    is_reserved_variable, is_sensitive_variable, normalize_name, preparation,
-    read_env_script_output, root_variable, rules_of, skills_of, state_variable, tree_digest,
-    valid_relative_path,
+    Change, Dependency, Digest, Document, Environment, Facts, FailStep, HookFacts,
+    NonDefaultSetting, OnFailure, OverlayTree, Phase, Runtime, ScriptRun, SetupRecord, SetupRun,
+    Source, SourceKind, StdFs, TreeEntry, check_requirements, composed_environment,
+    context_file_text, context_ignored, context_of, default_on, digest_entries, effective,
+    env_files_of, harness_context_of, hook_plan, is_reserved_variable, is_sensitive_variable,
+    normalize_name, preparation, read_env_script_output, root_variable, rules_of, skills_of,
+    state_variable, tree_digest, valid_relative_path,
 };
 
 use crate::directorates::q::host::run_command;
@@ -34,7 +34,8 @@ use crate::directorates::q::overlays::{
     read_overlay, skill_description,
 };
 use crate::directorates::q::provision::RequiredProgram;
-use crate::directorates::section_00::agent::{OverlaySkill, RunOverlays};
+use crate::directorates::section_00::agent::{OverlaySkill, RunHook, RunOverlays};
+use crate::directorates::section_00::overlay_hook;
 use crate::station::limits::OverlayLimits;
 
 mod site;
@@ -1243,7 +1244,152 @@ impl Prepared {
             delivered.overlays.plugin_dir = Some(plugin);
         }
         delivered.overlays.skills = skills;
+        let (hooks, reported) = self.hooks(fit, &run, &roots)?;
+        delivered.overlays.hooks = hooks;
+        delivered.weakenings.extend(reported);
         Ok(delivered)
+    }
+
+    /// The overlay hooks that are on for this Run, and what is reported of the rest.
+    ///
+    /// Hooks run only through a harness that fires them (Claude Code, here), and a Run whose
+    /// handler is another, or whose harness is not on the Station's own host, is refused when an
+    /// overlay declares any: its author's guards would not run. A hook is on only when the
+    /// overlay's record allows hooks at the digest it has, and a Run that may not run commands
+    /// runs none. An event the harness lacks is reported for each overlay, and a guard
+    /// (`on_failure = "refuse"`) on one, or on an event whose refusal the harness cannot enforce,
+    /// refuses the Run: it would fail open.
+    fn hooks(
+        &self,
+        fit: &Fit,
+        run: &RunFacts<'_>,
+        roots: &BTreeMap<String, String>,
+    ) -> Result<(Vec<RunHook>, Vec<Reported>), String> {
+        let os = fit.site.os();
+        let fires = overlay_hook::claude_fires();
+        let enforces = overlay_hook::claude_enforces();
+        let through_claude = run.handler == "claude" && fit.harness_here;
+        let settings = self.limits.settings();
+        let found: Vec<String> = INTERPRETER_COMMANDS
+            .iter()
+            .filter(|(name, _)| fit.commands && interpreter(name, &fit.tools).is_some())
+            .map(|(name, _)| (*name).to_owned())
+            .collect();
+        let mut hooks = Vec::new();
+        let mut reported = Vec::new();
+        for ready in &self.overlays {
+            let identity = &ready.issued.identity;
+            let manifest = &ready.issued.manifest;
+            let tree = ready.stored.read.tree();
+            if !coqui_aos::hooks_declared(manifest, &tree) {
+                continue;
+            }
+            if !through_claude {
+                let why = crate::directorates::q::overlays::hooks_asked(manifest, &tree)
+                    .unwrap_or_else(|| "it declares hooks".to_owned());
+                return Err(format!(
+                    "overlay {identity:?}: {why}, and this AI6 fires overlay hooks only through \
+                     Claude Code on the Station's own host, not through {} here, so the overlay \
+                     is refused rather than run without them",
+                    run.handler
+                ));
+            }
+            let mut facts = HookFacts::new(os, identity.clone());
+            facts.interpreters = Some(found.clone());
+            facts.digest = Some(ready.stored.digest.to_string());
+            facts.allowed = ready
+                .issued
+                .record
+                .hooks_allowed()
+                .map(|digest| digest.to_string());
+            facts.fires = Some(fires.clone());
+            let plan = hook_plan(manifest, &tree, &facts, &settings)
+                .map_err(|error| format!("overlay {identity:?}: {error}"))?;
+            if !plan.activates {
+                return Err(format!(
+                    "overlay {identity:?} has a hook with on_failure = \"refuse\" and its hooks are \
+                     not allowed at {} (`hooks` on its [overlay.{identity}] record), so it would \
+                     run without its guard",
+                    ready.stored.digest
+                ));
+            }
+            for (id, subject) in plan.reports.iter().chain(&plan.non_defaults) {
+                if let Some(id) = hook_report_id(id) {
+                    reported.push(Reported {
+                        overlay: identity.clone(),
+                        weakening: NonDefaultSetting::host(id, subject.clone()),
+                    });
+                }
+            }
+            if !plan.on {
+                continue;
+            }
+            let state = fit.site.path(&format!("state/{identity}"));
+            for hook in &plan.hooks {
+                let refuses = hook.on_failure == OnFailure::Refuse;
+                if !fires.contains(&hook.event) {
+                    if refuses {
+                        return Err(format!(
+                            "overlay {identity:?}: its {} hook is a guard (on_failure = \"refuse\"), \
+                             and Claude Code has no such event, so it would fail open",
+                            hook.event.as_str()
+                        ));
+                    }
+                    continue;
+                }
+                if refuses && !enforces.contains(&hook.event) {
+                    return Err(format!(
+                        "overlay {identity:?}: its {} hook is a guard (on_failure = \"refuse\"), \
+                         and Claude Code cannot stop that event, so it would fail open",
+                        hook.event.as_str()
+                    ));
+                }
+                let argv = hook
+                    .path
+                    .as_deref()
+                    .zip(hook.interpreter.as_deref())
+                    .filter(|_| fit.commands && hook.runs)
+                    .and_then(|(path, interpreter)| {
+                        let script = under(&roots[identity], path, os);
+                        interpreter_argv(interpreter, &script, &[], &fit.tools).ok()
+                    });
+                let Some(argv) = argv else {
+                    if refuses {
+                        return Err(format!(
+                            "overlay {identity:?}: its {} hook is a guard (on_failure = \"refuse\") \
+                             and cannot run where this Run does: it needs {}",
+                            hook.event.as_str(),
+                            hook.interpreter
+                                .as_deref()
+                                .unwrap_or("a script that runs here")
+                        ));
+                    }
+                    reported.push(Reported {
+                        overlay: identity.clone(),
+                        weakening: NonDefaultSetting::host(
+                            "script-not-run",
+                            hook.path
+                                .clone()
+                                .unwrap_or_else(|| hook.event.as_str().to_owned()),
+                        ),
+                    });
+                    continue;
+                };
+                hooks.push(RunHook {
+                    overlay: identity.clone(),
+                    event: hook.event.as_str().to_owned(),
+                    argv,
+                    root: roots[identity].clone(),
+                    state: state.clone(),
+                    session: run.key.to_owned(),
+                    select: hook.select.clone(),
+                    sets: hook.sets.clone(),
+                    timeout: hook.timeout,
+                    refuse: refuses,
+                });
+            }
+        }
+        Ok((hooks, reported))
     }
 
     /// The Run's environment with every overlay's applied in the order of application, and,
@@ -1650,6 +1796,18 @@ impl Prepared {
             .filter_map(|key| chosen.remove(&key))
             .collect()
     }
+}
+
+/// The weakening id of a hook plan's report, which a weakening takes as a static name.
+fn hook_report_id(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "hook-not-allowed" => "hook-not-allowed",
+        "hook-unsupported" => "hook-unsupported",
+        "hook-partial" => "hook-partial",
+        "script-not-run" => "script-not-run",
+        "hook" => "hook",
+        _ => return None,
+    })
 }
 
 /// The interpreters AOS names, each with the commands that may be it, tried in order.

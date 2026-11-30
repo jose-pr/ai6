@@ -300,6 +300,9 @@ pub(crate) struct OverlayForm {
     /// The digest the overlay must have.
     #[schema(title = "Pinned to")]
     pin: Option<String>,
+    /// The digest at which the overlay's hooks may run: they are off for any other tree.
+    #[schema(title = "Hooks allowed at", advanced)]
+    hooks: Option<String>,
     /// Secrets the overlay may use.
     #[schema(title = "Secrets", format = "record:secrets")]
     #[map(default)]

@@ -6924,6 +6924,15 @@
           "title": "Pinned to",
           "description": "The digest the overlay must have."
         },
+        "hooks": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "title": "Hooks allowed at",
+          "description": "The digest at which the overlay's hooks may run: they are off for any other tree.",
+          "x-advanced": true
+        },
         "secrets": {
           "type": "array",
           "items": {

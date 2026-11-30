@@ -114,6 +114,43 @@ pub struct RunOverlays {
     /// `skills/<name>/` and a manifest `.claude-plugin/plugin.json` naming the plugin `ai6`.
     #[serde(default)]
     pub plugin_dir: Option<String>,
+    /// The hooks of the overlays that are on, for the events the harness fires, in composition
+    /// order. The handler has the harness run them through `ai6 overlay-hook`.
+    #[map(default)]
+    #[serde(default)]
+    pub hooks: Vec<RunHook>,
+}
+
+/// One overlay hook that is on for a Run: what runs it and what it is told, resolved by the
+/// Station for the host the harness runs on (`spec/v0/hooks.md`).
+#[derive(ToValue, FromValue, Schema, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[map(crate = ::guatiao)]
+pub struct RunHook {
+    /// The overlay that declares it, by identity.
+    pub overlay: String,
+    /// The event, as the overlay names it (`pre-tool`).
+    pub event: String,
+    /// The program and arguments that run the hook's script, never read by a shell.
+    pub argv: Vec<String>,
+    /// The overlay's read-only root.
+    pub root: String,
+    /// The overlay's state directory.
+    pub state: String,
+    /// The Station's own name for the Run, which a hook is told as its `session`.
+    pub session: String,
+    /// The reasons or tool kinds it runs for; none is every one.
+    #[serde(default)]
+    pub select: Option<Vec<String>>,
+    /// The variables its output may set.
+    #[map(default)]
+    #[serde(default)]
+    pub sets: Vec<String>,
+    /// Seconds it may run, held to the Station's bound.
+    pub timeout: u64,
+    /// Whether its failure stops the event (`on_failure = "refuse"`).
+    #[map(default)]
+    #[serde(default)]
+    pub refuse: bool,
 }
 
 impl RunOverlays {

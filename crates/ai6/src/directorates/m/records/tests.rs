@@ -594,6 +594,7 @@ fn family_example(record: ConfigRecord) -> Value {
         ConfigRecord::Overlay => json!({
             "path": "/overlays/house",
             "pin": null,
+            "hooks": null,
             "source": null,
             "secrets": ["token"],
             "private": true

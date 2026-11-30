@@ -379,7 +379,7 @@ fn an_overlay_md_is_the_manifest_and_both_manifests_are_refused() {
 }
 
 #[test]
-fn an_overlay_asking_for_hooks_is_refused_naming_what_asks() {
+fn an_overlay_asking_for_hooks_is_read_and_names_what_asks() {
     for (path, text, named) in [
         (
             "overlay.cfg",
@@ -392,12 +392,12 @@ fn an_overlay_asking_for_hooks_is_refused_naming_what_asks() {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join(path), text).unwrap();
         std::fs::write(root.path().join("rules.md"), "a\n").unwrap();
-        let refusal = read_overlay(root.path(), &OverlayLimits::default()).unwrap_err();
-        assert!(refusal.contains(named), "{path}: {refusal}");
-        assert!(
-            refusal.contains("does not run overlay hooks yet"),
-            "{refusal}"
-        );
+        std::fs::create_dir_all(root.path().join("hooks")).unwrap();
+        std::fs::write(root.path().join("hooks/check.sh"), "exit 0\n").unwrap();
+        // Whether its hooks run is for the Run that is issued it: reading it refuses nothing.
+        let read = read_overlay(root.path(), &OverlayLimits::default()).unwrap();
+        let asked = hooks_asked(&read.manifest, &read.tree()).unwrap();
+        assert!(asked.contains(named), "{path}: {asked}");
     }
     // Only a root script by a default script's extension is one: these are files like any other.
     let root = tempfile::tempdir().unwrap();

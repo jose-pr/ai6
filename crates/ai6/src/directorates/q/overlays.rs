@@ -2,7 +2,8 @@
 //! and an Operation issue to an Agent's Runs, in the Agent Overlay Spec's format. Reading,
 //! validating, composing and the tree digest are the `coqui-aos` crate's; this module is what is
 //! the host's: the `[overlay.<name>]` records, which overlays a Run is issued, the refusal
-//! of hooks until AI6 runs them, and the checks on the skills it delivers.
+//! of hooks for a harness AI6 does not fire them through, and the checks on the skills it
+//! delivers.
 //!
 //! Nothing here runs a script, installs a package, starts a server or reads the network.
 //!
@@ -43,9 +44,9 @@ pub use skills::{SKILL_INERT_KEYS, SkillSummary, check_skill, skill_description,
 
 use crate::station::limits::OverlayLimits;
 
-/// Why an overlay asks for hooks, which AI6 does not run: a `hooks` table in its manifest, or a
-/// `hook.<ext>` script at its root. A `pre-tool` hook can deny a call, so an overlay is refused
-/// rather than run without the guards its author wrote. `None` when it asks for none.
+/// Why an overlay asks for hooks: a `hooks` table in its manifest, or a `hook.<ext>` script at its
+/// root. A Run whose handler fires none of them refuses the overlay, since a `pre-tool` hook can
+/// deny a call and it would run without the guards its author wrote. `None` when it asks for none.
 pub fn hooks_asked(manifest: &Document, files: &OverlayTree) -> Option<String> {
     if manifest.contains_key("hooks") {
         return Some("its manifest declares [hooks]".to_owned());
@@ -77,6 +78,7 @@ pub struct OverlayRecord {
     name: String,
     from: OverlayFrom,
     pin: Option<Digest>,
+    hooks: Option<Digest>,
     secrets: Vec<String>,
     private: bool,
 }
@@ -89,6 +91,7 @@ impl OverlayRecord {
             name: name.into(),
             from,
             pin: None,
+            hooks: None,
             secrets: Vec::new(),
             private: false,
         }
@@ -106,6 +109,13 @@ impl OverlayRecord {
     #[must_use]
     pub fn pinned(mut self, pin: Digest) -> Self {
         self.pin = Some(pin);
+        self
+    }
+
+    /// The record with the tree digest at which its hooks are allowed to run.
+    #[must_use]
+    pub fn with_hooks_allowed(mut self, digest: Digest) -> Self {
+        self.hooks = Some(digest);
         self
     }
 
@@ -134,6 +144,12 @@ impl OverlayRecord {
     /// The tree digest its files must have; `None` only with `[overlays] unpinned`.
     pub fn pin(&self) -> Option<Digest> {
         self.pin
+    }
+
+    /// The tree digest at which the operator allowed its hooks to run; its hooks are off at any
+    /// other.
+    pub fn hooks_allowed(&self) -> Option<Digest> {
+        self.hooks
     }
 
     /// The secrets a private source is fetched with, by name; never their values.
@@ -182,7 +198,8 @@ impl ReadOverlay {
 ///
 /// # Errors
 ///
-/// Why the tree has no digest, why its manifest cannot be read, or that it asks for hooks.
+/// Why the tree has no digest or why its manifest cannot be read. An overlay that declares hooks is
+/// read like any other: whether they run is for the Run that is issued it.
 pub fn read_overlay(root: &Path, limits: &OverlayLimits) -> Result<ReadOverlay, String> {
     let settings = limits.settings();
     let digest =
@@ -200,12 +217,6 @@ pub fn read_overlay(root: &Path, limits: &OverlayLimits) -> Result<ReadOverlay, 
     let manifest = read_aos(&tree, &settings)
         .map_err(|error| error.to_string())?
         .manifest;
-    if let Some(why) = hooks_asked(&manifest, &tree) {
-        return Err(format!(
-            "{why}: this AI6 does not run overlay hooks yet, so the overlay is refused rather than \
-             run without them"
-        ));
-    }
     let issues = validate(&manifest, Some(&tree));
     let skills = coqui_aos::skills_of(&manifest, &tree)
         .into_iter()

@@ -959,11 +959,65 @@ fn add_mission_settings(
     overlays: &RunOverlays,
 ) {
     let mut settings = gate_of(environment).unwrap_or_else(|| json!({}));
+    add_overlay_hooks(&mut settings, environment, overlays);
     if loads_overlay_skills(overlays) {
         settings["disableSkillShellExecution"] = json!(true);
     }
     if settings.as_object().is_some_and(|map| !map.is_empty()) {
         argv.extend(["--settings".to_owned(), settings.to_string()]);
+    }
+}
+
+/// Adds the hooks of the Run's overlays that are on to `settings`: one entry per Claude Code event,
+/// running `ai6 overlay-hook` with that event's hooks, which runs them as the specification says and
+/// answers in what Claude Code reads. They sit beside the green ink gate, whose deny stands over any
+/// of their answers; an overlay's allow is never passed on.
+fn add_overlay_hooks(
+    settings: &mut Value,
+    environment: &BTreeMap<String, String>,
+    overlays: &RunOverlays,
+) {
+    use ai6::directorates::section_00::overlay_hook::claude_event_named;
+    if overlays.hooks.is_empty() {
+        return;
+    }
+    let Some(program) = hook_program(environment) else {
+        return;
+    };
+    let mut events: Vec<(&str, Vec<&ai6::RunHook>)> = Vec::new();
+    for hook in &overlays.hooks {
+        let Some(name) = claude_event_named(&hook.event) else {
+            continue;
+        };
+        match events.iter_mut().find(|(held, _)| *held == name) {
+            Some((_, group)) => group.push(hook),
+            None => events.push((name, vec![hook])),
+        }
+    }
+    settings["disableAllHooks"] = json!(false);
+    for (name, group) in events {
+        let limit: u64 = group.iter().map(|hook| hook.timeout).sum::<u64>() + 5;
+        let tool = matches!(name, "PreToolUse" | "PostToolUse");
+        let mut command = json!({
+            "type": "command",
+            "command": program,
+            "args": ["overlay-hook", "--harness", "claude-code", "--hooks", json!(group).to_string()],
+            "timeout": limit,
+        });
+        if group.iter().any(|hook| hook.refuse) {
+            command["onFailure"] = json!("block");
+        }
+        let mut entry = json!({ "hooks": [command] });
+        if tool {
+            entry["matcher"] = json!("*");
+        }
+        let list = &mut settings["hooks"][name];
+        if !list.is_array() {
+            *list = json!([]);
+        }
+        if let Some(list) = list.as_array_mut() {
+            list.push(entry);
+        }
     }
 }
 
@@ -7258,6 +7312,7 @@ denied_tools = [\"Bash(rm *)\"]
             roots: vec!["/store/tools".to_owned()],
             skills: vec![overlay_skill("review", true), overlay_skill("audit", false)],
             plugin_dir: Some("/store/plugin".to_owned()),
+            ..RunOverlays::default()
         };
         for commands in [true, false] {
             let argv = mission_argv(&overlays, commands);
@@ -7286,6 +7341,86 @@ denied_tools = [\"Bash(rm *)\"]
         assert!(!context[1].contains("review"), "{context:?}");
     }
 
+    fn overlay_hook(event: &str, refuse: bool) -> ai6::RunHook {
+        ai6::RunHook {
+            overlay: "guard".to_owned(),
+            event: event.to_owned(),
+            argv: vec!["sh".to_owned(), "/store/guard/hook.sh".to_owned()],
+            root: "/store/guard".to_owned(),
+            state: "/state/guard".to_owned(),
+            session: "run-1".to_owned(),
+            select: None,
+            sets: Vec::new(),
+            timeout: 7,
+            refuse,
+        }
+    }
+
+    /// Each Claude Code event gets one entry running `ai6 overlay-hook` with that event's hooks,
+    /// beside the green ink gate's, never in place of it.
+    #[test]
+    fn a_missions_overlay_hooks_are_claude_code_hooks_beside_the_green_ink_gate() {
+        let overlays = RunOverlays {
+            hooks: vec![
+                overlay_hook("pre-tool", true),
+                overlay_hook("session-start", false),
+                overlay_hook("pre-tool", false),
+                overlay_hook("cd", false),
+            ],
+            ..RunOverlays::default()
+        };
+        let argv = mission_argv(&overlays, true);
+        let settings = settings_of(&argv).unwrap();
+        assert_eq!(settings["disableAllHooks"], json!(false));
+        let pre_tool = settings["hooks"]["PreToolUse"].as_array().unwrap();
+        assert_eq!(
+            pre_tool.len(),
+            2,
+            "the gate and the overlays': {pre_tool:?}"
+        );
+        assert_eq!(
+            pre_tool[0]["matcher"], "Bash|PowerShell",
+            "the gate is first"
+        );
+        let entry = &pre_tool[1];
+        assert_eq!(entry["matcher"], "*");
+        let command = &entry["hooks"][0];
+        assert_eq!(command["onFailure"], "block", "a guard fails closed");
+        assert_eq!(command["timeout"], 7 + 7 + 5);
+        let args: Vec<&str> = command["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|arg| arg.as_str().unwrap())
+            .collect();
+        assert_eq!(
+            &args[..4],
+            ["overlay-hook", "--harness", "claude-code", "--hooks"]
+        );
+        let hooks: Vec<ai6::RunHook> = serde_json::from_str(args[4]).unwrap();
+        assert_eq!(hooks.len(), 2);
+        assert!(hooks.iter().all(|hook| hook.event == "pre-tool"));
+        let start = &settings["hooks"]["SessionStart"][0]["hooks"][0];
+        assert!(start.get("onFailure").is_none());
+        assert!(
+            settings["hooks"]["SessionStart"][0]
+                .get("matcher")
+                .is_none()
+        );
+        assert!(
+            settings["hooks"].get("CwdChanged").is_none(),
+            "an event Claude Code has no hook for is not invented"
+        );
+    }
+
+    #[test]
+    fn a_mission_with_no_overlay_hook_has_only_the_gate() {
+        let argv = mission_argv(&RunOverlays::default(), true);
+        let settings = settings_of(&argv).unwrap();
+        assert_eq!(settings["hooks"]["PreToolUse"].as_array().unwrap().len(), 1);
+        assert!(settings["hooks"].get("SessionStart").is_none());
+    }
+
     #[test]
     fn a_mission_with_no_overlay_skill_is_offered_no_skill_tool() {
         for overlays in [
@@ -7294,6 +7429,7 @@ denied_tools = [\"Bash(rm *)\"]
                 roots: vec!["/store/tools".to_owned()],
                 skills: vec![overlay_skill("audit", false)],
                 plugin_dir: None,
+                ..RunOverlays::default()
             },
         ] {
             let argv = mission_argv(&overlays, true);

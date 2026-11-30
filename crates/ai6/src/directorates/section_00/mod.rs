@@ -11,6 +11,7 @@ pub mod hub;
 pub mod ledger_seed;
 pub mod listing;
 pub mod loadout;
+pub mod overlay_hook;
 pub mod programs;
 pub mod records;
 pub mod session_command;

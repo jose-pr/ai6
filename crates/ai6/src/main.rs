@@ -107,6 +107,18 @@ enum Command {
         #[command(subcommand)]
         command: GreenInkCommand,
     },
+    /// A harness hook entry for the overlay hooks that are on for one event of a Run. Reads the
+    /// harness's hook input on standard input and runs --hooks (a JSON list of the Station's
+    /// `RunHook`s); prints what the harness reads, and on standard error what failed or was not
+    /// applied. Always exits 0: a guard that fails denies through its output.
+    OverlayHook {
+        /// The harness: `claude-code`.
+        #[arg(long)]
+        harness: String,
+        /// The hooks of the event, as JSON.
+        #[arg(long)]
+        hooks: String,
+    },
     /// Moneypenny's harness hooks and settings (`[assistant]` in agents.toml).
     Assistant {
         #[command(subcommand)]
@@ -915,6 +927,7 @@ async fn main() -> ExitCode {
         Command::GreenInk {
             command: GreenInkCommand::Gate { cable_url },
         } => green_ink_gate(cable_url).await,
+        Command::OverlayHook { harness, hooks } => overlay_hook(&harness, &hooks),
         Command::Assistant { command } => match command {
             AssistantCommand::WebGate { hosts, deny } => assistant_web_gate(&hosts, &deny),
         },
@@ -1695,6 +1708,36 @@ async fn green_ink_gate(cable_url: Option<String>) -> ExitCode {
     });
     if let Some(decision) = decision {
         println!("{decision}");
+    }
+    ExitCode::SUCCESS
+}
+
+/// Runs the overlay hooks of one event for the harness's hook input on standard input.
+fn overlay_hook(harness: &str, hooks: &str) -> ExitCode {
+    use ai6::directorates::section_00::overlay_hook::claude_code;
+    use std::io::Read;
+    let mut input = String::new();
+    // Unreadable input is a hook run with no input: each hook is still told what is known.
+    if std::io::stdin().read_to_string(&mut input).is_err() {
+        input.clear();
+    }
+    let hooks: Vec<ai6::RunHook> = match serde_json::from_str(hooks) {
+        Ok(hooks) if harness == "claude-code" => hooks,
+        Ok(_) => {
+            eprintln!("ai6 overlay-hook: no hooks for harness {harness:?}");
+            return ExitCode::SUCCESS;
+        }
+        Err(error) => {
+            eprintln!("ai6 overlay-hook: the hooks could not be read: {error}");
+            return ExitCode::SUCCESS;
+        }
+    };
+    let (answer, lines) = claude_code(&hooks, &input);
+    for line in lines {
+        eprintln!("{line}");
+    }
+    if !answer.is_empty() {
+        println!("{answer}");
     }
     ExitCode::SUCCESS
 }

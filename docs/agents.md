@@ -1682,11 +1682,37 @@ overlays = ["rust"]
 - **`OVERLAY.md`.** When there is no `overlay.cfg`, the manifest is the front matter of `OVERLAY.md`
   (YAML unless a `#!` format line names another format) and its body is the overlay's context. An
   overlay with both files is refused (`two-manifests`).
-- **Hooks.** A later AOS edition runs an overlay's hooks (a `[hooks]` table, or a `hook.<ext>`
-  script at the root) in the session's environment, and a `pre-tool` hook answers deny, ask or allow
-  (an allow may rewrite the call's input; deny beats ask, ask beats allow). This AI6 runs none, so an
-  overlay that asks for one is refused, naming the table or the file, rather than run without the
+- **Hooks.** An overlay's hooks (a `[hooks]` table, or a `hook.<ext>` script at the root;
+  `spec/v0/hooks.md`) run through **Claude Code** on the Station's own host, and through no other
+  handler yet: a Run through another handler, or whose harness is not on the Station's host, is
+  refused when an overlay declares any, naming the table or the file, rather than run without the
   checks its author wrote.
+  - *Off until allowed.* A hook runs only when the overlay's record allows hooks at the digest the
+    overlay has (`hooks = "sha256:..."` in `[overlay.<name>]`, the same text `ai6 overlay pin`
+    prints). At any other digest they are off and each is reported as `hook-not-allowed`. An
+    overlay with a guard (`on_failure = "refuse"`) whose hooks are off is not issued: its Run
+    waits, since it would run without the guard.
+  - *Events.* Claude Code fires `session-start`, `session-end`, `prompt` (`UserPromptSubmit`),
+    `turn-end` (`Stop`), `pre-tool` and `post-tool`. `cd`, `pre-compact` and `pre-env` are not
+    fired: each overlay that has one is reported as `hook-unsupported`, and a guard on one, or on
+    an event whose refusal Claude Code cannot enforce (only `prompt` and `pre-tool` can be), refuses
+    the Run, since it would fail open. A Run that may not run commands runs no hook.
+  - *How.* Each event is one hook entry in the Run's `--settings` running `ai6 overlay-hook` with
+    that event's hooks, beside the green ink gate. It tells each hook the payload of the
+    specification (`harness` is `claude-code`; `session` is the Station's own name for the Run, never
+    Claude Code's; a tool's kind is ACP's: `Bash` is `execute`, `Edit` is `edit`, and a tool it
+    does not know, an MCP server's included, is `other` and so runs every `pre-tool` hook). The hook
+    runs in the Run's working directory, outside the harness's sandbox, with the Run's environment
+    but for `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, and with `AOS_OVERLAY_ROOT`, `AOS_OVERLAY_NAME`,
+    `AOS_OVERLAY_STATE` and `AOS_HOOK_EVENT`.
+  - *Answers.* A `pre-tool` `deny` stops the call and an `ask` asks the person; the tightest answer
+    among the overlays' hooks and the green ink gate wins (a deny beats an ask). A `prompt`
+    `block` stops the prompt. `context` reaches the agent from `session-start`, `prompt`,
+    `pre-tool` and `post-tool`. **An `allow` is never passed on**, and neither is the `input` it
+    carries or an `env` output: Claude Code would take an allow as leave to skip its permission
+    rules and the gate, so each is reported as `hook-not-applied` on the command's standard error.
+    A failed hook (it did not start, ran past its timeout, exited non-zero or wrote output the
+    event does not read) is reported as `hook-failed`; a guard's failure denies.
 - **`ai6 overlay pin DIR`** reads an overlay as a Station does, running nothing: it prints each
   file with its SHA-256 and the `pin`. It exits non-zero, printing no pin, when the manifest
   does not read or validate against the files, or a skill fails the `SKILL.md` checks. Problems

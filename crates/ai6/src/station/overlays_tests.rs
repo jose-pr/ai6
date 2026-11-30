@@ -1180,29 +1180,174 @@ fn an_overlay_without_a_body_still_delivers_context_md_unreported() {
             .any(|reported| reported.weakening.id.as_str() == "context-ignored")
     );
 }
+/// An overlay holding a `hook.sh`, pinned, with hooks allowed at its digest when `allowed`.
+fn hooked(
+    source: &Path,
+    files: &[(&str, &str)],
+    allowed: bool,
+) -> (BTreeMap<String, OverlayRecord>, PathBuf) {
+    let dir = overlay_dir(source, "tools", files);
+    let mut record = record("tools", &dir);
+    if allowed {
+        record = record.with_hooks_allowed(pin_of(&dir));
+    }
+    (records([record]), dir)
+}
+
 #[test]
-fn an_overlay_with_a_hook_refuses_the_run_naming_it() {
+fn an_overlay_with_a_hook_is_refused_through_a_handler_that_fires_none() {
     let case = Case::new();
     let source = tempfile::tempdir().unwrap();
-    let dir = overlay_dir(
+    let (list, _) = hooked(
         source.path(),
-        "tools",
         &[("hook.sh", "#!/bin/sh\n"), ("kb/a.md", "a\n")],
+        true,
     );
-    let pin = coqui_aos::tree_digest(
-        &coqui_aos::StdFs,
-        &dir,
-        &OverlayLimits::default().settings(),
-    )
-    .unwrap()
-    .digest;
-    let list = records([OverlayRecord::new("tools", OverlayFrom::Path(dir)).pinned(pin)]);
-    let refusal = case.prepare(&["tools"], &[], &list).err().unwrap();
+    let prepared = case.prepare(&["tools"], &[], &list).unwrap().unwrap();
+    let refusal = case.deliver(&prepared, &[], true, "codex").err().unwrap();
     assert!(refusal.contains("ships hook.sh"), "{refusal}");
     assert!(
-        refusal.contains("does not run overlay hooks yet"),
+        refusal.contains("fires overlay hooks only through Claude Code"),
         "{refusal}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn hooks_are_off_until_allowed_at_the_overlay_s_digest_and_the_events_claude_lacks_are_reported() {
+    let case = Case::new();
+    let source = tempfile::tempdir().unwrap();
+    let files = [("hook.bash", "#!/bin/bash\n"), ("kb/a.md", "a\n")];
+    let (list, _) = hooked(source.path(), &files, false);
+    let prepared = case.prepare(&["tools"], &[], &list).unwrap().unwrap();
+    let off = case
+        .deliver(&prepared, &[("PATH", host_path().as_str())], true, "claude")
+        .unwrap();
+    assert!(off.overlays.hooks.is_empty());
+    assert!(
+        off.weakenings
+            .iter()
+            .any(|reported| reported.weakening.id.as_str() == "hook-not-allowed"),
+        "{:?}",
+        off.weakenings
+    );
+    // Allowed at another digest is not allowed at this one.
+    let elsewhere = coqui_aos::Digest::parse(&format!("sha256:{}", "0".repeat(64))).unwrap();
+    let mut other = list.clone();
+    let tools = other.remove("tools").unwrap().with_hooks_allowed(elsewhere);
+    other.insert("tools".to_owned(), tools);
+    let prepared = case.prepare(&["tools"], &[], &other).unwrap().unwrap();
+    let still_off = case
+        .deliver(&prepared, &[("PATH", host_path().as_str())], true, "claude")
+        .unwrap();
+    assert!(still_off.overlays.hooks.is_empty());
+    let source = tempfile::tempdir().unwrap();
+    let (list, dir) = hooked(source.path(), &files, true);
+    let prepared = case.prepare(&["tools"], &[], &list).unwrap().unwrap();
+    let on = case
+        .deliver(&prepared, &[("PATH", host_path().as_str())], true, "claude")
+        .unwrap();
+    let mut events: Vec<&str> = on
+        .overlays
+        .hooks
+        .iter()
+        .map(|hook| hook.event.as_str())
+        .collect();
+    events.sort_unstable();
+    assert_eq!(events, ["session-end", "session-start", "turn-end"]);
+    let hook = &on.overlays.hooks[0];
+    assert_eq!(hook.overlay, "tools");
+    assert_eq!(hook.session, "mission-1");
+    assert!(
+        hook.argv.last().unwrap().ends_with("hook.bash"),
+        "{:?}",
+        hook.argv
+    );
+    assert!(
+        !hook
+            .argv
+            .last()
+            .unwrap()
+            .starts_with(&dir.to_string_lossy().into_owned()),
+        "it runs from the store's read-only copy, not the source"
+    );
+    let unsupported: Vec<&str> = on
+        .weakenings
+        .iter()
+        .filter(|reported| reported.weakening.id.as_str() == "hook-unsupported")
+        .map(|reported| reported.weakening.subject.as_str())
+        .collect();
+    for lacking in ["cd", "pre-compact", "pre-env"] {
+        assert!(
+            unsupported.contains(&lacking),
+            "{lacking} in {unsupported:?}"
+        );
+    }
+    // A Run that may not run commands runs no hook.
+    let desk = case
+        .deliver(
+            &prepared,
+            &[("PATH", host_path().as_str())],
+            false,
+            "claude",
+        )
+        .unwrap();
+    assert!(desk.overlays.hooks.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_guard_is_delivered_when_allowed_and_refuses_the_run_when_it_would_fail_open() {
+    let case = Case::new();
+    let source = tempfile::tempdir().unwrap();
+    let pre_tool = guard_text("pre-tool");
+    let files = [
+        ("overlay.cfg", pre_tool.as_str()),
+        ("guard.bash", "#!/bin/bash\n"),
+    ];
+    // Not allowed: the guard would be off, so the Run waits rather than run without it.
+    let (list, _) = hooked(source.path(), &files, false);
+    let prepared = case.prepare(&["tools"], &[], &list).unwrap().unwrap();
+    let refusal = case
+        .deliver(&prepared, &[("PATH", host_path().as_str())], true, "claude")
+        .err()
+        .unwrap();
+    assert!(refusal.contains("not allowed"), "{refusal}");
+    let source = tempfile::tempdir().unwrap();
+    let (list, _) = hooked(source.path(), &files, true);
+    let prepared = case.prepare(&["tools"], &[], &list).unwrap().unwrap();
+    let on = case
+        .deliver(&prepared, &[("PATH", host_path().as_str())], true, "claude")
+        .unwrap();
+    let guard = on
+        .overlays
+        .hooks
+        .iter()
+        .find(|hook| hook.event == "pre-tool")
+        .unwrap();
+    assert!(guard.refuse);
+    // Claude Code cannot stop a session from starting, so a guard there would fail open.
+    let source = tempfile::tempdir().unwrap();
+    let session_start = guard_text("session-start");
+    let (list, _) = hooked(
+        source.path(),
+        &[
+            ("overlay.cfg", session_start.as_str()),
+            ("guard.bash", "#!/bin/bash\n"),
+        ],
+        true,
+    );
+    let prepared = case.prepare(&["tools"], &[], &list).unwrap().unwrap();
+    let refusal = case
+        .deliver(&prepared, &[("PATH", host_path().as_str())], true, "claude")
+        .err()
+        .unwrap();
+    assert!(refusal.contains("would fail open"), "{refusal}");
+}
+
+#[cfg(unix)]
+fn guard_text(event: &str) -> String {
+    format!("[hooks]\n{event} = {{ run = \"guard.bash\", on_failure = \"refuse\" }}\n")
 }
 
 #[test]
@@ -1298,4 +1443,10 @@ fn the_store_lives_in_the_state_directory_and_outlasts_a_reinstall_of_the_progra
     fs::remove_dir_all(&dir).unwrap();
     assert!(tree.join("bin/helper").is_file());
     assert!(case.prepare(&["tools"], &[], &list).unwrap().is_some());
+}
+
+/// The host's own `PATH`, which a Run's environment names where an interpreter is looked for.
+#[cfg(unix)]
+fn host_path() -> String {
+    std::env::var("PATH").unwrap_or_default()
 }

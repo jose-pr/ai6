@@ -4839,12 +4839,13 @@ Station's own `station::overlays` (not public) fetches overlays to its store und
 `AgentStart::overlays`.
 
 ```rust
-pub fn hooks_asked(manifest: &Document, files: &OverlayTree) -> Option<String>;   // [hooks], or a root hook script: read_overlay refuses it
+pub fn hooks_asked(manifest: &Document, files: &OverlayTree) -> Option<String>;   // [hooks], or a root hook script: a Run through a handler that fires none refuses an overlay that asks
 #[non_exhaustive] pub enum OverlayFrom { Source(Source), Path(PathBuf) }
 pub struct OverlayRecord;   // [overlay.<name>]
 impl OverlayRecord {
     pub fn new(name, from: OverlayFrom) -> Self; pub fn pinned(self, Digest) -> Self; pub fn with_secrets(self, Vec<String>) -> Self;
     pub fn with_private(self, bool) -> Self; pub fn is_private(&self) -> bool;   // `private = true`, or fetched with secrets
+    pub fn with_hooks_allowed(self, Digest) -> Self; pub fn hooks_allowed(&self) -> Option<Digest>;   // `hooks = "sha256:..."`: hooks are off at any other digest
     pub fn name(&self) -> &str; pub fn identity(&self) -> String; pub fn from(&self) -> &OverlayFrom;
     pub fn pin(&self) -> Option<Digest>; pub fn secrets(&self) -> &[String];
 }
@@ -5213,7 +5214,9 @@ pub struct AgentEvent { pub kind: String, pub text: Option<String>, pub data: Op
 //   not read between turns) and usage(environment) -> UsageReport (default: unsupported), read with no turn.
 // AgentStart and AgentResume carry `overlays: RunOverlays` (default empty), what a Run's
 // overlays hand its harness beside their environment and `initial_context`:
-pub struct RunOverlays { pub roots: Vec<String>, pub skills: Vec<OverlaySkill>, pub plugin_dir: Option<String> }
+pub struct RunOverlays { pub roots: Vec<String>, pub skills: Vec<OverlaySkill>, pub plugin_dir: Option<String>, pub hooks: Vec<RunHook> }
+pub struct RunHook { pub overlay: String, pub event: String, pub argv: Vec<String>, pub root: String, pub state: String, pub session: String,
+    pub select: Option<Vec<String>>, pub sets: Vec<String>, pub timeout: u64, pub refuse: bool }   // an overlay hook that is on; Claude Code runs them through `ai6 overlay-hook` (`section_00::overlay_hook`)
 pub struct OverlaySkill { pub name: String, pub overlay: String, pub description: String,
     pub path: String /* absolute, on the harness's host */, pub native: bool /* may load natively */ }
 impl RunOverlays {

@@ -961,6 +961,7 @@ struct RawOverlay {
     source: Option<String>,
     path: Option<String>,
     pin: Option<String>,
+    hooks: Option<String>,
     #[serde(default)]
     secrets: Vec<String>,
     #[serde(default)]
@@ -999,6 +1000,12 @@ impl RawOverlay {
         if let Some(pin) = self.pin {
             record = record.pinned(
                 coqui_aos::Digest::parse(&pin).map_err(|reason| format!("{key}.pin: {reason}"))?,
+            );
+        }
+        if let Some(hooks) = self.hooks {
+            record = record.with_hooks_allowed(
+                coqui_aos::Digest::parse(&hooks)
+                    .map_err(|reason| format!("{key}.hooks: {reason}"))?,
             );
         }
         for secret in &self.secrets {
