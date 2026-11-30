@@ -10,6 +10,7 @@ import 'package:outer_office/main.dart';
 import 'package:outer_office/roster/roster_page.dart';
 import 'package:outer_office/shell/oo_link.dart';
 import 'package:outer_office/stations/station_hub.dart';
+import 'package:outer_office/stations/station_pairing.dart';
 
 import 'routes_test.dart' show browserBackTo, locations;
 
@@ -527,4 +528,210 @@ void main() {
     );
     expect(find.text('Weakened: host key check is off'), findsOneWidget);
   });
+
+  testWidgets('a Station that reports peers_weakened shows it in the hub', (
+    tester,
+  ) async {
+    await _open(
+      tester,
+      '/stations?station_id=worker&tab=overview',
+      prepare: (board) => board.stationBoard = StationBoardSummary(
+        headquartersStation: 'worker',
+        stations: [
+          StationSummary.fromJson({
+            'station_id': 'worker',
+            'healthy': true,
+            'headquarters': true,
+            'seen': 1000,
+            'roles': ['execution'],
+            'running': 0,
+            'capacity': 2,
+            'operations': <String>[],
+            'peers_weakened': ['station.peers.pin = true'],
+          }),
+        ],
+      ),
+    );
+    expect(find.byKey(const ValueKey('hub-posture')), findsOneWidget);
+    final chip = tester.widget<Tooltip>(
+      find.ancestor(
+        of: find.byKey(const ValueKey('hub-posture')),
+        matching: find.byType(Tooltip),
+      ),
+    );
+    expect(chip.message, contains('station.peers.pin = true'));
+  });
+
+  testWidgets(
+    'pairing panel inspects a device-flow joiner, warns label is claimed, and approves it against a fake gateway',
+    (tester) async {
+      final calls = <(String, String)>[];
+      final hqStation = StationSummary.fromJson({
+        'station_id': 'hq',
+        'healthy': true,
+        'headquarters': true,
+        'seen': 1000,
+        'roles': ['control', 'execution'],
+        'running': 0,
+        'capacity': 4,
+        'operations': <String>[],
+        'peers_weakened': ['station.peers.pin = true'],
+      });
+      final board = MissionBoard(
+        apiOrigin: Uri.parse('https://oo.example'),
+        pollInterval: null,
+        client: MockClient((request) async {
+          calls.add((request.method, request.url.toString()));
+          if (request.url.path == '/v1/user/stations/pairing' &&
+              request.method == 'GET') {
+            return http.Response(
+              jsonEncode({
+                'station_id': 'hq',
+                'listening': true,
+                'peer_id': 'sha256:hq11',
+                'listen': '127.0.0.1:7443',
+                'options': {
+                  'invitation': true,
+                  'device': true,
+                  'pin': false,
+                  'pin_attempts': 1,
+                },
+                'pin': null,
+                'slots': <dynamic>[],
+                'peers_weakened': ['station.peers.pin = true'],
+              }),
+              200,
+            );
+          }
+          if (request.url.path == '/v1/user/stations/pairing/devices/inspect' &&
+              request.method == 'POST') {
+            expect(jsonDecode(request.body), {'code': 'JOINCODE'});
+            return http.Response(
+              jsonEncode({
+                'station_id': 'hq',
+                'id': 'sha256:joiner99',
+                'source': '10.2.3.4:5678',
+                'label': 'lab worker',
+                'expires': 2000000000.0,
+              }),
+              200,
+            );
+          }
+          if (request.url.path == '/v1/user/stations/pairing/devices/approve' &&
+              request.method == 'POST') {
+            expect(jsonDecode(request.body), {'code': 'JOINCODE'});
+            return http.Response(
+              jsonEncode({
+                'station_id': 'hq',
+                'id': 'sha256:joiner99',
+                'source': '10.2.3.4:5678',
+                'label': 'lab worker',
+                'expires': 2000000000.0,
+              }),
+              200,
+            );
+          }
+          return http.Response(jsonEncode({'error': 'unexpected'}), 404);
+        }),
+      );
+      board.accessToken = 'user-token';
+      board.loading = false;
+      board.userSession = const UserSessionSummary(
+        personId: 'person-op',
+        name: 'Operator',
+        displayName: 'Operator',
+        groups: [],
+        expiresAt: 0,
+        operations: [],
+        stations: [
+          UserStationAccess(
+            stationId: 'hq',
+            actions: ['station.read', 'station.enroll'],
+          ),
+        ],
+      );
+      addTearDown(board.dispose);
+
+      await _pump(
+        tester,
+        StationPairingPanel(board: board, station: hqStation),
+      );
+      expect(find.text('Listening on 127.0.0.1:7443'), findsOneWidget);
+      expect(find.text('Weakened: station.peers.pin = true'), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const ValueKey('pairing-device-code-input')),
+        'JOINCODE',
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('pairing-inspect-device-button')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Joiner ID: sha256:joiner99'), findsOneWidget);
+      expect(find.text('From: 10.2.3.4:5678'), findsOneWidget);
+      expect(
+        find.text(
+          'Claimed label (unverified — the joiner\'s own word): lab worker',
+        ),
+        findsOneWidget,
+      );
+
+      final code = find.byKey(const ValueKey('pairing-device-code-input'));
+      final inspect = find.byKey(
+        const ValueKey('pairing-inspect-device-button'),
+      );
+      final approve = find.byKey(
+        const ValueKey('pairing-approve-device-button'),
+      );
+      await tester.enterText(code, 'OTHER-CODE');
+      await tester.pump();
+      expect(approve, findsNothing);
+      await tester.enterText(code, 'JOINCODE');
+      await tester.tap(inspect);
+      await tester.pumpAndSettle();
+      await tester.tap(approve);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Approved sha256:joiner99.'), findsOneWidget);
+      expect(
+        calls.any(
+          (call) =>
+              call.$1 == 'POST' &&
+              call.$2.endsWith(
+                '/v1/user/stations/pairing/devices/approve?station=hq',
+              ),
+        ),
+        isTrue,
+      );
+
+      // Without station.enroll, the panel refuses to load pairing status.
+      final blocked = MissionBoard(
+        apiOrigin: Uri.parse('https://oo.example'),
+        pollInterval: null,
+      );
+      blocked.accessToken = 'viewer-token';
+      blocked.loading = false;
+      blocked.userSession = const UserSessionSummary(
+        personId: 'person-v',
+        name: 'Viewer',
+        displayName: 'Viewer',
+        groups: [],
+        expiresAt: 0,
+        operations: [],
+        stations: [
+          UserStationAccess(stationId: 'hq', actions: ['station.read']),
+        ],
+      );
+      addTearDown(blocked.dispose);
+      await _pump(
+        tester,
+        StationPairingPanel(board: blocked, station: hqStation),
+      );
+      expect(
+        find.text('Requires station.enroll on station:hq.'),
+        findsOneWidget,
+      );
+    },
+  );
 }

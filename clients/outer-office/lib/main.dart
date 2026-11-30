@@ -360,7 +360,7 @@ class MissionBoard extends ChangeNotifier
         stations: [
           UserStationAccess(
             stationId: 'station-control-01',
-            actions: ['station.read', 'station.configure'],
+            actions: ['station.read', 'station.configure', 'station.enroll'],
           ),
         ],
       );
@@ -3761,6 +3761,254 @@ class MissionBoard extends ChangeNotifier
       ) ??
       false;
 
+  bool canEnrollStation(String stationId) =>
+      userSession?.stations.any(
+        (station) =>
+            station.stationId == stationId &&
+            station.actions.contains('station.enroll'),
+      ) ??
+      false;
+
+  Uri _pairingUri(String tail, String stationId) {
+    final base = apiOrigin.resolve('/v1/user/stations/pairing$tail');
+    return base.replace(
+      queryParameters: {...base.queryParameters, 'station': stationId},
+    );
+  }
+
+  String _pairingErrorMessage(http.Response response, String fallback) {
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is Map<String, dynamic> && decoded['error'] is String) {
+        return decoded['error'] as String;
+      }
+    } catch (_) {}
+    return '$fallback (HTTP ${response.statusCode}).';
+  }
+
+  Future<StationPairingStatus> loadStationPairing(String stationId) async {
+    if (demo) {
+      return StationPairingStatus(
+        stationId: stationId,
+        listening: true,
+        peerId: 'sha256:demo000000000000000000000000000000000000000000000000000000000000',
+        listen: '127.0.0.1:7443',
+        options: const StationPairingOptions(
+          invitation: true,
+          device: true,
+          pin: false,
+          pinAttempts: 1,
+        ),
+      );
+    }
+    final token = accessToken;
+    if (token == null) {
+      throw StateError('Sign in before viewing Station pairing.');
+    }
+    final response = await _client.get(
+      _pairingUri('', stationId),
+      headers: {'authorization': 'Bearer $token'},
+    );
+    if (response.statusCode != 200) {
+      throw GatewayRefused(
+        response.statusCode,
+        _pairingErrorMessage(response, 'The gateway refused pairing status.'),
+      );
+    }
+    return StationPairingStatus.fromJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+    );
+  }
+
+  Future<StationPairingInvitation> createPairingInvitation(
+    String stationId, {
+    int uses = 1,
+    String validFor = '1h',
+    String? label,
+  }) async {
+    if (demo) {
+      return StationPairingInvitation(
+        stationId: stationId,
+        id: 'demo-inv',
+        link: 'ai6-join:sha256:demo/SECRET@127.0.0.1:7443',
+        uses: uses,
+        validFor: validFor,
+      );
+    }
+    final token = accessToken;
+    if (token == null) {
+      throw StateError('Sign in before minting an invitation.');
+    }
+    final response = await _client.post(
+      _pairingUri('/invite', stationId),
+      headers: {
+        'authorization': 'Bearer $token',
+        'content-type': 'application/json',
+      },
+      body: jsonEncode({
+        'station_id': stationId,
+        'uses': uses,
+        'valid_for': validFor,
+        if (label != null && label.isNotEmpty) 'label': label,
+      }),
+    );
+    if (response.statusCode != 200) {
+      throw GatewayRefused(
+        response.statusCode,
+        _pairingErrorMessage(response, 'The gateway refused the invitation.'),
+      );
+    }
+    return StationPairingInvitation.fromJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+    );
+  }
+
+  Future<StationPairingPin> showPairingPin(String stationId) async {
+    if (demo) {
+      throw StateError('PIN pairing is disabled in preview.');
+    }
+    final token = accessToken;
+    if (token == null) {
+      throw StateError('Sign in before showing a pairing PIN.');
+    }
+    final response = await _client.post(
+      _pairingUri('/pin', stationId),
+      headers: {'authorization': 'Bearer $token'},
+    );
+    if (response.statusCode != 200) {
+      throw GatewayRefused(
+        response.statusCode,
+        _pairingErrorMessage(response, 'Could not show a pairing PIN.'),
+      );
+    }
+    return StationPairingPin.fromJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+    );
+  }
+
+  Future<void> clearPairingPin(String stationId) async {
+    if (demo) return;
+    final token = accessToken;
+    if (token == null) {
+      throw StateError('Sign in before withdrawing a pairing PIN.');
+    }
+    final response = await _client.delete(
+      _pairingUri('/pin', stationId),
+      headers: {'authorization': 'Bearer $token'},
+    );
+    if (response.statusCode != 204 && response.statusCode != 200) {
+      throw GatewayRefused(
+        response.statusCode,
+        _pairingErrorMessage(response, 'Could not withdraw the pairing PIN.'),
+      );
+    }
+  }
+
+  Future<void> submitPairingPin(
+    String stationId,
+    String pin, {
+    int? slot,
+  }) async {
+    if (demo) {
+      throw StateError('PIN pairing is disabled in preview.');
+    }
+    final token = accessToken;
+    if (token == null) {
+      throw StateError('Sign in before submitting a pairing PIN.');
+    }
+    final response = await _client.post(
+      _pairingUri('/submit', stationId),
+      headers: {
+        'authorization': 'Bearer $token',
+        'content-type': 'application/json',
+      },
+      body: jsonEncode({'station_id': stationId, 'slot': ?slot, 'pin': pin}),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw GatewayRefused(
+        response.statusCode,
+        _pairingErrorMessage(response, 'The pairing PIN was refused.'),
+      );
+    }
+  }
+
+  Future<StationPairingDevice> inspectPairingDevice(
+    String stationId,
+    String code,
+  ) async {
+    if (demo) {
+      return StationPairingDevice(
+        stationId: stationId,
+        id: 'sha256:demo-joiner',
+        source: '10.0.0.5:51234',
+        label: 'demo worker',
+        expires: _demoNow() + 300,
+      );
+    }
+    final token = accessToken;
+    if (token == null) {
+      throw StateError('Sign in before inspecting a pending Station.');
+    }
+    final response = await _client.post(
+      _pairingUri('/devices/inspect', stationId),
+      headers: {
+        'authorization': 'Bearer $token',
+        'content-type': 'application/json',
+      },
+      body: jsonEncode({'code': code}),
+    );
+    if (response.statusCode != 200) {
+      throw GatewayRefused(
+        response.statusCode,
+        _pairingErrorMessage(response, 'No waiting Station matches that code.'),
+      );
+    }
+    return StationPairingDevice.fromJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+    );
+  }
+
+  Future<StationPairingDevice> decidePairingDevice(
+    String stationId,
+    String code, {
+    required bool approve,
+  }) async {
+    if (demo) {
+      return StationPairingDevice(
+        stationId: stationId,
+        id: 'sha256:demo-joiner',
+        source: '10.0.0.5:51234',
+        label: 'demo worker',
+        expires: _demoNow() + 300,
+      );
+    }
+    final token = accessToken;
+    if (token == null) {
+      throw StateError('Sign in before deciding a pending Station.');
+    }
+    final verb = approve ? 'approve' : 'deny';
+    final response = await _client.post(
+      _pairingUri('/devices/$verb', stationId),
+      headers: {
+        'authorization': 'Bearer $token',
+        'content-type': 'application/json',
+      },
+      body: jsonEncode({'code': code}),
+    );
+    if (response.statusCode != 200) {
+      throw GatewayRefused(
+        response.statusCode,
+        _pairingErrorMessage(
+          response,
+          'Could not ${approve ? 'approve' : 'deny'} that Station.',
+        ),
+      );
+    }
+    return StationPairingDevice.fromJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+    );
+  }
+
   Future<StationSettingsSummary> loadStationSettings(String stationId) async {
     if (demo) {
       return StationSettingsSummary(
@@ -5008,6 +5256,7 @@ class StationSummary {
     this.config,
     this.headOfStation,
     this.issuesWeakened = const [],
+    this.peersWeakened = const [],
     this.degraded = const [],
   });
 
@@ -5019,6 +5268,9 @@ class StationSummary {
 
   /// Lines naming each Operation's issue settings looser than the default.
   final List<String> issuesWeakened;
+
+  /// Lines naming `[peers]` settings looser than the strict defaults.
+  final List<String> peersWeakened;
 
   final String stationId;
   final bool healthy;
@@ -5067,12 +5319,175 @@ class StationSummary {
           ),
     issuesWeakened: ((json['issues_weakened'] as List<dynamic>?) ?? const [])
         .cast<String>(),
+    peersWeakened: ((json['peers_weakened'] as List<dynamic>?) ?? const [])
+        .cast<String>(),
     degraded: ((json['degraded'] as List<dynamic>?) ?? const [])
         .map(
           (item) => StationDegradation.fromJson(item as Map<String, dynamic>),
         )
         .toList(growable: false),
   );
+}
+
+class StationPairingOptions {
+  const StationPairingOptions({
+    required this.invitation,
+    required this.device,
+    required this.pin,
+    required this.pinAttempts,
+  });
+
+  final bool invitation;
+  final bool device;
+  final bool pin;
+  final int pinAttempts;
+
+  factory StationPairingOptions.fromJson(Map<String, dynamic> json) =>
+      StationPairingOptions(
+        invitation: json['invitation'] as bool? ?? false,
+        device: json['device'] as bool? ?? false,
+        pin: json['pin'] as bool? ?? false,
+        pinAttempts: json['pin_attempts'] as int? ?? 1,
+      );
+}
+
+class StationPairingSlot {
+  const StationPairingSlot({
+    required this.slot,
+    required this.id,
+    this.source,
+    required this.expires,
+  });
+
+  final int slot;
+  final String id;
+  final String? source;
+  final double expires;
+
+  factory StationPairingSlot.fromJson(Map<String, dynamic> json) =>
+      StationPairingSlot(
+        slot: json['slot'] as int,
+        id: json['id'] as String,
+        source: json['source'] as String?,
+        expires: (json['expires'] as num).toDouble(),
+      );
+}
+
+class StationPairingStatus {
+  const StationPairingStatus({
+    required this.stationId,
+    required this.listening,
+    this.peerId,
+    this.listen,
+    required this.options,
+    this.pinExpires,
+    this.slots = const [],
+    this.peersWeakened = const [],
+  });
+
+  final String stationId;
+  final bool listening;
+  final String? peerId;
+  final String? listen;
+  final StationPairingOptions options;
+  final double? pinExpires;
+  final List<StationPairingSlot> slots;
+  final List<String> peersWeakened;
+
+  factory StationPairingStatus.fromJson(Map<String, dynamic> json) =>
+      StationPairingStatus(
+        stationId: json['station_id'] as String,
+        listening: json['listening'] as bool? ?? false,
+        peerId: json['peer_id'] as String?,
+        listen: json['listen'] as String?,
+        options: StationPairingOptions.fromJson(
+          (json['options'] as Map<String, dynamic>?) ?? const {},
+        ),
+        pinExpires: (json['pin'] as Map<String, dynamic>?)?['expires'] is num
+            ? ((json['pin'] as Map<String, dynamic>)['expires'] as num)
+                  .toDouble()
+            : null,
+        slots: ((json['slots'] as List<dynamic>?) ?? const [])
+            .map(
+              (item) =>
+                  StationPairingSlot.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(growable: false),
+        peersWeakened: ((json['peers_weakened'] as List<dynamic>?) ?? const [])
+            .cast<String>(),
+      );
+}
+
+class StationPairingInvitation {
+  const StationPairingInvitation({
+    required this.stationId,
+    required this.id,
+    required this.link,
+    required this.uses,
+    required this.validFor,
+  });
+
+  final String stationId;
+  final String id;
+  final String link;
+  final int uses;
+  final String validFor;
+
+  factory StationPairingInvitation.fromJson(Map<String, dynamic> json) =>
+      StationPairingInvitation(
+        stationId: json['station_id'] as String,
+        id: json['id'] as String,
+        link: json['link'] as String,
+        uses: json['uses'] as int? ?? 1,
+        validFor: json['valid_for'] as String? ?? '1h',
+      );
+}
+
+class StationPairingPin {
+  const StationPairingPin({
+    required this.stationId,
+    required this.pin,
+    required this.expires,
+    required this.pinAttempts,
+  });
+
+  final String stationId;
+  final String pin;
+  final double expires;
+  final int pinAttempts;
+
+  factory StationPairingPin.fromJson(Map<String, dynamic> json) =>
+      StationPairingPin(
+        stationId: json['station_id'] as String,
+        pin: json['pin'] as String,
+        expires: (json['expires'] as num).toDouble(),
+        pinAttempts: json['pin_attempts'] as int? ?? 1,
+      );
+}
+
+class StationPairingDevice {
+  const StationPairingDevice({
+    required this.stationId,
+    required this.id,
+    this.source,
+    required this.label,
+    required this.expires,
+  });
+
+  final String stationId;
+  final String id;
+  final String? source;
+  final String label;
+  final double expires;
+
+  factory StationPairingDevice.fromJson(Map<String, dynamic> json) =>
+      StationPairingDevice(
+        stationId: json['station_id'] as String,
+        id: json['id'] as String,
+        source: json['source'] as String?,
+        label: json['label'] as String? ?? '',
+        expires: (json['expires'] as num).toDouble(),
+      );
 }
 
 /// One thing that keeps a Station from being whole: a refused library, a Source it cannot poll

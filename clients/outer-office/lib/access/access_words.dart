@@ -74,7 +74,14 @@ const _areas = <(String, Map<String, String>)>[
     },
   ),
   ('Products', {'product.read': 'read the products of'}),
-  ('Stations', {'station.read': 'see', 'station.configure': 'configure'}),
+  (
+    'Stations',
+    {
+      'station.read': 'see',
+      'station.configure': 'configure',
+      'station.enroll': 'enroll peers on',
+    },
+  ),
   ('Roster', {'roster.read': 'see', 'roster.manage': 'change'}),
   ('Configuration', {'config.read': 'see', 'config.manage': 'change'}),
   ('Provider libraries', {'plugin.manage': 'approve'}),

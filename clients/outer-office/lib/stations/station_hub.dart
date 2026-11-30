@@ -16,6 +16,7 @@ import '../shell/station_watch.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_theme.dart';
 import '../widgets/oo_entity_hub.dart';
+import 'station_pairing.dart';
 
 /// The route of Station [stationId]'s hub, on [tab] when given.
 OoRoute stationHubRoute(String stationId, {String? tab}) =>
@@ -53,6 +54,13 @@ class StationsPage extends StatelessWidget {
       );
       if (runs.firstOrNull ?? readable.firstOrNull case final station?) {
         return station.stationId;
+      }
+    }
+    if (tab == 'pairing') {
+      for (final station in stations) {
+        if (board.demo || board.canEnrollStation(station.stationId)) {
+          return station.stationId;
+        }
       }
     }
     return stations.firstOrNull?.stationId;
@@ -194,6 +202,7 @@ List<String> stationHubTabs(MissionBoard board, StationSummary station) => [
   if (board.demo || board.readsSettings(station)) 'settings',
   if (_scopedKinds(board).isNotEmpty) 'overrides',
   'placement',
+  if (board.demo || board.canEnrollStation(station.stationId)) 'pairing',
   if (board.demo || board.canReadAudit) 'audit',
 ];
 
@@ -252,6 +261,7 @@ class StationHub extends StatelessWidget {
     final weakened = [
       for (final theater in station.theaters)
         for (final setting in theater.weakened) '${theater.id}: $setting',
+      ...station.peersWeakened,
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -387,6 +397,15 @@ class StationHub extends StatelessWidget {
                         if (board.previewOperations.isNotEmpty)
                           PlacementPanel(board: board),
                       ],
+                    ),
+                  ),
+                  'pairing' => OoHubTab(
+                    tab,
+                    'Pairing',
+                    StationPairingPanel(
+                      key: ValueKey(station.stationId),
+                      board: board,
+                      station: station,
                     ),
                   ),
                   _ => OoHubTab(

@@ -228,7 +228,7 @@ pub fn seeded_policy() -> AccessPolicy {
         "issue.update",
         "issue.create",
     ];
-    const ADMINISTER: [&str; 12] = [
+    const ADMINISTER: [&str; 13] = [
         "config.manage",
         "memory.write",
         "mission.review",
@@ -237,6 +237,7 @@ pub fn seeded_policy() -> AccessPolicy {
         "roster.manage",
         "agent.configure",
         "station.configure",
+        "station.enroll",
         "pool.manage",
         "approval.class",
         "access.manage",

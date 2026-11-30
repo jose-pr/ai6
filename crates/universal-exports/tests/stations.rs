@@ -183,6 +183,22 @@ fn naming(station: &str) -> Vec<(Method, String, Option<Value>)> {
                 "frames": []
             })),
         ),
+        (
+            Method::GET,
+            format!("/v1/station/pairing/next?station={station}&wait_ms=1"),
+            None,
+        ),
+        (
+            Method::POST,
+            format!("/v1/station/pairing/req-1/result?station={station}"),
+            Some(json!({
+                "id": "req-1",
+                "station_id": station,
+                "status": 204,
+                "payload": null,
+                "error": null
+            })),
+        ),
     ]
 }
 

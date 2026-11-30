@@ -122,6 +122,7 @@ pub const ACTIONS: &[&str] = &[
     "run.input",
     "run.read",
     "station.configure",
+    "station.enroll",
     "station.read",
 ];
 
@@ -130,6 +131,7 @@ pub const STATION_ACTIONS: &[&str] = &[
     "audit.read",
     "charge.converse",
     "station.configure",
+    "station.enroll",
     "station.read",
 ];
 

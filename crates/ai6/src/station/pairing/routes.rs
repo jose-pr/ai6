@@ -15,10 +15,10 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use coqui_peer_tls::pair::{PairRefusal, PairingError, PendingDevice};
 use serde_json::{Value, json};
 
 use super::PeerService;
+use crate::station::pairing_wire::PairingDevice;
 
 /// Who a decision is counted for when a wrong code is entered: the person at this Station.
 const APPROVER: &str = "local";
@@ -39,34 +39,17 @@ fn unix(time: SystemTime) -> f64 {
         .map_or(0.0, |elapsed| elapsed.as_secs_f64())
 }
 
-fn refused(status: StatusCode, message: &str) -> Response {
-    (status, Json(json!({ "error": message }))).into_response()
+fn refused(status: u16, message: &str) -> Response {
+    let code = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    (code, Json(json!({ "error": message }))).into_response()
 }
 
-fn failure(error: &PairingError) -> Response {
-    match error {
-        PairingError::Refused(PairRefusal::Throttled) => refused(
-            StatusCode::TOO_MANY_REQUESTS,
-            "too many wrong codes; wait and try again",
-        ),
-        PairingError::Refused(PairRefusal::Expired) => {
-            refused(StatusCode::GONE, "that code expired")
-        }
-        PairingError::Refused(_) => refused(
-            StatusCode::NOT_FOUND,
-            "no Station is waiting with that code",
-        ),
-        PairingError::Local(_) => refused(StatusCode::BAD_REQUEST, "that is not a code"),
-        _ => refused(StatusCode::INTERNAL_SERVER_ERROR, "pairing failed"),
-    }
-}
-
-fn device_json(device: &PendingDevice) -> Value {
+fn device_json(device: &PairingDevice) -> Value {
     json!({
-        "id": device.peer.to_string(),
-        "source": device.source.map(|source| source.to_string()),
+        "id": device.id,
+        "source": device.source,
         "label": device.label,
-        "expires": unix(device.expires),
+        "expires": device.expires,
     })
 }
 
@@ -96,56 +79,38 @@ async fn status(State(peers): State<Arc<PeerService>>) -> Json<Value> {
 }
 
 async fn show_pin(State(peers): State<Arc<PeerService>>) -> Response {
-    let desk = peers.desk();
-    if !desk.options().pin {
-        return refused(
-            StatusCode::CONFLICT,
-            "pairing by PIN is off: set `peers.pin = true` in the `station` record",
-        );
-    }
-    match desk.show_pin() {
+    match peers.show_pin("local") {
         Ok(shown) => Json(json!({
-            "pin": shown.pin.as_str(),
-            "expires": unix(shown.expires),
+            "pin": shown.pin,
+            "expires": shown.expires,
         }))
         .into_response(),
-        Err(_) => refused(StatusCode::INTERNAL_SERVER_ERROR, "no PIN could be made"),
+        Err((code, message)) => refused(code, &message),
     }
 }
 
 async fn clear_pin(State(peers): State<Arc<PeerService>>) -> StatusCode {
-    peers.desk().clear_pin();
+    peers.clear_pin();
     StatusCode::NO_CONTENT
 }
 
 async fn device(State(peers): State<Arc<PeerService>>, Path(code): Path<String>) -> Response {
-    match peers.desk().find_device(APPROVER, &code) {
+    match peers.find_device("local", APPROVER, &code) {
         Ok(device) => Json(device_json(&device)).into_response(),
-        Err(error) => failure(&error),
+        Err((code, message)) => refused(code, &message),
     }
 }
 
 async fn approve(State(peers): State<Arc<PeerService>>, Path(code): Path<String>) -> Response {
-    decide(&peers, &code, true)
+    match peers.decide_device("local", APPROVER, &code, true) {
+        Ok(device) => Json(device_json(&device)).into_response(),
+        Err((code, message)) => refused(code, &message),
+    }
 }
 
 async fn deny(State(peers): State<Arc<PeerService>>, Path(code): Path<String>) -> Response {
-    decide(&peers, &code, false)
-}
-
-fn decide(peers: &PeerService, code: &str, approved: bool) -> Response {
-    let desk = peers.desk();
-    let device = match desk.find_device(APPROVER, code) {
-        Ok(device) => device,
-        Err(error) => return failure(&error),
-    };
-    let settled = if approved {
-        desk.approve(&device)
-    } else {
-        desk.deny(&device)
-    };
-    match settled {
-        Ok(()) => Json(device_json(&device)).into_response(),
-        Err(error) => failure(&error),
+    match peers.decide_device("local", APPROVER, &code, false) {
+        Ok(device) => Json(device_json(&device)).into_response(),
+        Err((code, message)) => refused(code, &message),
     }
 }

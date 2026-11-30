@@ -52,10 +52,10 @@ fn editor(access: &EffectiveAccess, who: &Person) -> Editor {
 
 #[test]
 fn the_action_lists_are_sorted_and_the_operation_actions_are_actions() {
-    for list in [ACTIONS, OPERATION_ACTIONS] {
+    for list in [ACTIONS, OPERATION_ACTIONS, STATION_ACTIONS] {
         assert!(list.windows(2).all(|pair| pair[0] < pair[1]), "sorted");
     }
-    for action in OPERATION_ACTIONS {
+    for action in OPERATION_ACTIONS.iter().chain(STATION_ACTIONS.iter()) {
         assert!(ACTIONS.contains(action), "{action}");
     }
     for action in ["access.manage", "access.read", "account.manage"] {
@@ -63,6 +63,7 @@ fn the_action_lists_are_sorted_and_the_operation_actions_are_actions() {
     }
     assert!(!OPERATION_ACTIONS.contains(&"account.manage"));
     assert!(!OPERATION_ACTIONS.contains(&"station.configure"));
+    assert!(!OPERATION_ACTIONS.contains(&"station.enroll"));
 }
 
 #[test]
@@ -119,6 +120,7 @@ fn the_seeded_roles_hold_exactly_the_default_table() {
             "roster.manage",
             "run.context",
             "station.configure",
+            "station.enroll",
         ][..],
     ]
     .concat();

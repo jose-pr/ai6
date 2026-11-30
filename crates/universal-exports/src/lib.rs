@@ -67,6 +67,9 @@ mod sleepers;
 mod sleepers_tests;
 mod source_reads;
 mod station_auth;
+mod stations_pairing;
+#[cfg(test)]
+mod stations_pairing_tests;
 mod timeline;
 mod tls;
 mod totp_store;
@@ -828,6 +831,8 @@ pub struct Gateway {
     source_reads: Arc<source_reads::SourceReads>,
     /// Requests for an MCP server's tools waiting for a Station.
     mcp_tools: Arc<mcp_tools::McpTools>,
+    /// Peer-pairing requests queued for a Station, and callers waiting for answers.
+    pairing: Arc<stations_pairing::StationPairing>,
     /// The people attached to Runs, and what waits for their Stations.
     attach: Arc<run_attach::Relay>,
     /// The images people send Moneypenny, kept beside the pages.
@@ -998,6 +1003,7 @@ impl Gateway {
             stand_ins: Arc::default(),
             source_reads: Arc::default(),
             mcp_tools: Arc::default(),
+            pairing: Arc::default(),
             attach: Arc::default(),
             images: None,
             liaison: None,
@@ -2534,10 +2540,43 @@ impl Gateway {
             )
             .route("/v1/user/mcp/{name}/tools", post(mcp_tools::tools))
             .route("/v1/user/overlays", get(mcp_tools::overlays))
+            .route(
+                "/v1/user/stations/pairing",
+                get(stations_pairing::status),
+            )
+            .route(
+                "/v1/user/stations/pairing/invite",
+                post(stations_pairing::invite),
+            )
+            .route(
+                "/v1/user/stations/pairing/pin",
+                post(stations_pairing::show_pin).delete(stations_pairing::clear_pin),
+            )
+            .route(
+                "/v1/user/stations/pairing/submit",
+                post(stations_pairing::submit),
+            )
+            .route(
+                "/v1/user/stations/pairing/devices/inspect",
+                post(stations_pairing::device),
+            )
+            .route(
+                "/v1/user/stations/pairing/devices/approve",
+                post(stations_pairing::approve),
+            )
+            .route(
+                "/v1/user/stations/pairing/devices/deny",
+                post(stations_pairing::deny),
+            )
             .route("/v1/station/mcp-tools/next", get(mcp_tools::next))
             .route(
                 "/v1/station/mcp-tools/{id}/result",
                 post(mcp_tools::result),
+            )
+            .route("/v1/station/pairing/next", get(stations_pairing::next))
+            .route(
+                "/v1/station/pairing/{id}/result",
+                post(stations_pairing::result),
             )
             .route("/v1/station/source-reads/next", get(source_reads::next))
             .route(
@@ -2704,6 +2743,7 @@ async fn stations(
             if !reads_station {
                 board.head_of_station = None;
                 board.degraded.clear();
+                board.peers_weakened.clear();
             }
             stations.push(board);
         }
@@ -2818,6 +2858,7 @@ fn board_station(
                     .collect()
             })
             .unwrap_or_default(),
+        peers_weakened: string_list("peers_weakened"),
         head_of_station: info
             .get("head_of_station")
             .and_then(|value| serde_json::from_value(value.clone()).ok()),
@@ -6498,6 +6539,10 @@ pub struct BoardStation {
     pub head_of_station: Option<ai6::StationReport>,
     /// Each Operation's issue settings looser than the default, one line each.
     pub issues_weakened: Vec<String>,
+    /// Peer-pairing settings looser than the strict defaults, one line each; empty when whole or
+    /// when the caller may not read the Station.
+    #[serde(default)]
+    pub peers_weakened: Vec<String>,
     /// What keeps the Station from being whole while it runs: a refused library, a Source it
     /// cannot poll or write to, Runs making no progress. Empty when it is whole; only a person
     /// who reads the Station sees it.

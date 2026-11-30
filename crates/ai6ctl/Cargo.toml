@@ -38,7 +38,7 @@ rustls = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]
-ai6 = { path = "../ai6", features = ["sqlite"] }
+ai6 = { path = "../ai6", features = ["sqlite", "daemon", "publisher", "station-tls"] }
 axum = { workspace = true }
 rcgen = { workspace = true }
 rustls = { workspace = true }

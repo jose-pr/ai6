@@ -17,6 +17,7 @@ mod reports;
 mod resources;
 mod reviews;
 mod secrets;
+mod stations_pairing;
 
 use clap::{Args, Parser, Subcommand};
 use reqwest::{Client, Method, StatusCode, Url};
@@ -182,8 +183,11 @@ enum Command {
         #[command(subcommand)]
         command: SleeperCommand,
     },
-    /// List visible Stations and their health and Headquarters status.
-    Stations,
+    /// List visible Stations and their health and Headquarters status, or pair peers (`stations pair`).
+    Stations {
+        #[command(subcommand)]
+        command: Option<stations_pairing::StationsCommand>,
+    },
     /// Show one visible Station by its Station ID, or act on its own queue.
     #[command(args_conflicts_with_subcommands = true)]
     Station {
@@ -1662,6 +1666,8 @@ struct BoardStation {
     queue: Vec<QueueRow>,
     #[serde(default)]
     degraded: Vec<Degraded>,
+    #[serde(default)]
+    peers_weakened: Vec<String>,
 }
 
 /// One thing that keeps a Station from being whole.
@@ -1908,10 +1914,17 @@ async fn run() -> Result<(), String> {
             }
             println!("Universal Exports is healthy");
         }
-        Command::Stations => {
+        Command::Stations { command } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
-            let board = stations(&client, &server, &token).await?;
-            print_stations(&board);
+            match command {
+                None => {
+                    let board = stations(&client, &server, &token).await?;
+                    print_stations(&board);
+                }
+                Some(stations_pairing::StationsCommand::Pair { station, command }) => {
+                    stations_pairing::run_pair(&client, &server, &token, station, command).await?;
+                }
+            }
         }
         Command::Station {
             queue: Some(StationCommand::Queue { command }),
@@ -5477,6 +5490,9 @@ fn print_stations(board: &StationBoard) {
                     format!(" (needed by: {})", plain(&degraded.depends.join("; ")))
                 }
             );
+        }
+        for weakened in &station.peers_weakened {
+            println!("  weakened (peers): {}", plain(weakened));
         }
     }
 }

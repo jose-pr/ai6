@@ -29,6 +29,11 @@ origin leaves the public roots alone.
   resources: header `STATION\tHEALTH\tHQS\tRUNNING/CAPACITY\tROLES\tOPERATIONS\tSEEN_UNIX\t
   CPU_PERCENT\tCPUS\tLOAD_1M\tMEM_FREE_MB\tMEM_TOTAL_MB\tSAMPLED_UNIX` (one line, no
   spaces); a figure the Station did not report prints `unknown`.
+- `ai6ctl stations pair [--station ID]` manages a Station's peer-pairing desk through Universal
+  Exports. The default target is Headquarters. Requires `station.enroll`.
+  `invite` prints a one-use link by default. `pin [--clear]` shows or withdraws a PIN.
+  `pending` shows pairing status and PIN slots, and `pending CODE` inspects a device joiner.
+  Use `approve CODE` or `deny CODE` after inspection, or `submit [SLOT] PIN` for a PIN slot.
 - `ai6ctl station <STATION_ID>` prints one visible Station row (no header); exit `1` if absent.
 - `ai6ctl agents --operation <OPERATION_ID>` prints `GET /v1/user/operations/{id}/agents`
   as tab-separated `AGENT POSTED DONE FAILED BLOWN ABANDONED STALLED LOST QUARANTINED BUDGET_STOPS

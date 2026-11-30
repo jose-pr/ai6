@@ -643,3 +643,69 @@ async fn pairing_settings_apply_live_and_restart_the_listener_only_when_needed()
     .unwrap_or(0);
     assert_eq!(second_read, 0);
 }
+
+#[tokio::test]
+async fn the_operator_service_methods_never_leak_shown_pins_in_status_and_enforce_policy() {
+    let strict = station(PeerLimits::default()).await;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while strict.service.listen().port() == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the peer service should report its bound address");
+    let status = strict.service.status_wire("station-1", Vec::new());
+    assert!(status.listening);
+    assert_eq!(status.station_id, "station-1");
+    assert!(status.options.invitation && status.options.device && !status.options.pin);
+    assert!(status.pin.is_none());
+    assert!(strict.service.show_pin("station-1").is_err());
+    assert!(strict.service.submit_code(None, "123456").is_err());
+
+    let no_invite = station(PeerLimits {
+        invitation: false,
+        pin: true,
+        ..PeerLimits::default()
+    })
+    .await;
+    assert_eq!(
+        no_invite
+            .service
+            .invite(1, Duration::from_secs(60), "lab", None)
+            .unwrap_err()
+            .0,
+        409
+    );
+
+    let shown = no_invite.service.show_pin("station-1").unwrap();
+    let pin_status = no_invite
+        .service
+        .status_wire("station-1", vec!["pin = true".to_owned()]);
+    assert_eq!(pin_status.peers_weakened, vec!["pin = true"]);
+    assert!(pin_status.pin.is_some());
+    let status_json = serde_json::to_string(&pin_status).unwrap();
+    assert!(
+        !status_json.contains(&shown.pin),
+        "pairing status must omit the shown PIN"
+    );
+    no_invite.service.clear_pin();
+    assert!(
+        no_invite
+            .service
+            .status_wire("station-1", Vec::new())
+            .pin
+            .is_none()
+    );
+
+    // Creating an invitation via PeerService mints a link carrying its bound listener address.
+    let (id, link) = strict
+        .service
+        .invite(2, Duration::from_secs(300), "enroll-test", None)
+        .unwrap();
+    assert!(!id.is_empty());
+    assert!(link.secret.is_some());
+    let joiner = station(PeerLimits::default()).await;
+    let joined = join_by(&joiner, &link).await.unwrap();
+    assert_eq!(joined.peer, strict.identity.fingerprint());
+    assert!(strict.store.is_accepted(&joiner.identity.fingerprint()));
+}

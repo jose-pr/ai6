@@ -79,7 +79,7 @@ pub const ACTIONS: &[&str];   // sorted: access.manage, access.read, account.man
                               // person's memory; access.read / access.manage read and change
                               // a policy at config:access (global) or operation:<id>
 pub const STATION_ACTIONS: &[&str];     // those that mean something at station:<id>: audit.read,
-                              // station.configure, station.read
+                              // station.configure, station.enroll, station.read
 pub const OPERATION_ACTIONS: &[&str];   // the ACTIONS that mean something on an Operation:
                               // agent.*, approval.*, cable.*, mission.*, pool.*, run.*,
                               // audit.read, access.read, access.manage, compartment.cover,

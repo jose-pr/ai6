@@ -22,11 +22,12 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use coqui_peer_tls::asynch::{accept_with, dial, pair_dial, pair_respond};
 use coqui_peer_tls::pair::{
-    Mode, PairRefusal, Pairing, PairingDesk, PairingOptions, Pin, PinRole, Shown,
+    Mode, PairRefusal, Pairing, PairingCode, PairingDesk, PairingError, PairingOptions,
+    PendingDevice, Pin, PinRole, Shown,
 };
 use coqui_peer_tls::{
     Identity, PAIR_ALPN, PairConfig, PeerError, PeerId, Policy, ResponderTrust, TrustStore,
@@ -36,8 +37,12 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, watch};
 
-use crate::station::identity::{self, STATION_ALPN};
+use crate::station::identity::{self, InvitationOptions, STATION_ALPN};
 use crate::station::limits::PeerLimits;
+use crate::station::pairing_wire::{
+    PairingDevice, PairingOptionsSummary, PairingPinSummary, PairingShownPin, PairingSlotSummary,
+    PairingStatus,
+};
 
 /// What a Station says on a connection that completed `ai6-station/1`: the protocol name and a
 /// newline. Nothing else is carried yet; the handshake is the point, both ends having pinned
@@ -351,8 +356,7 @@ fn pairing_options(limits: &PeerLimits) -> Result<PairingOptions, String> {
     options.invitation = limits.invitation;
     options.device = limits.device;
     options.pin = limits.pin;
-    // The PIN a joiner shows is not wired to an operator surface.
-    options.pin_shown = false;
+    options.pin_shown = limits.pin;
     options.pin_ttl = limits.pin_ttl.get();
     options.device_ttl = limits.device_ttl.get();
     options.pin_attempts = limits.pin_attempts;
@@ -360,6 +364,33 @@ fn pairing_options(limits: &PeerLimits) -> Result<PairingOptions, String> {
         .check()
         .map_err(|error| format!("station.peers: {error}"))?;
     Ok(options)
+}
+
+fn unix_secs(time: SystemTime) -> f64 {
+    time.duration_since(UNIX_EPOCH)
+        .map_or(0.0, |elapsed| elapsed.as_secs_f64())
+}
+
+pub(crate) fn pairing_error(error: &PairingError) -> (u16, String) {
+    match error {
+        PairingError::Refused(PairRefusal::Throttled) => {
+            (429, "too many wrong codes; wait and try again".to_owned())
+        }
+        PairingError::Refused(PairRefusal::Expired) => (410, "that code expired".to_owned()),
+        PairingError::Refused(_) => (404, "no Station is waiting with that code".to_owned()),
+        PairingError::Local(_) => (400, "that is not a code".to_owned()),
+        _ => (500, "pairing failed".to_owned()),
+    }
+}
+
+fn device_wire(station_id: &str, device: &PendingDevice) -> PairingDevice {
+    PairingDevice {
+        station_id: station_id.to_owned(),
+        id: device.peer.to_string(),
+        source: device.source.map(|source| source.to_string()),
+        label: device.label.clone(),
+        expires: unix_secs(device.expires),
+    }
 }
 
 struct PeerState {
@@ -374,6 +405,7 @@ pub struct PeerService {
     store: TrustStore,
     policy: Policy,
     listen: SocketAddr,
+    bound_listen: RwLock<Option<SocketAddr>>,
     state: RwLock<PeerState>,
     generation: watch::Sender<u64>,
     restarts: AtomicU64,
@@ -418,6 +450,7 @@ impl PeerService {
             store,
             policy: policy.clone(),
             listen,
+            bound_listen: RwLock::new(None),
             state: RwLock::new(PeerState {
                 desk,
                 limits: limits.clone(),
@@ -485,14 +518,195 @@ impl PeerService {
         Ok(restart_listener)
     }
 
-    /// Where it listens.
+    /// Where it listens (the bound address once [`Self::serve_on`] is running).
     pub fn listen(&self) -> SocketAddr {
-        self.listen
+        self.bound_listen
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .unwrap_or(self.listen)
     }
 
     /// This Station's certificate id.
     pub fn id(&self) -> PeerId {
         self.identity.fingerprint()
+    }
+
+    /// The peer trust store backing this listener.
+    pub fn store(&self) -> &TrustStore {
+        &self.store
+    }
+
+    /// Non-secret pairing status for Universal Exports / operator inspection.
+    pub fn status_wire(&self, station_id: &str, peers_weakened: Vec<String>) -> PairingStatus {
+        let desk = self.desk();
+        let options = desk.options();
+        PairingStatus {
+            station_id: station_id.to_owned(),
+            listening: true,
+            peer_id: Some(self.id().to_string()),
+            listen: Some(self.listen().to_string()),
+            options: PairingOptionsSummary {
+                invitation: options.invitation,
+                device: options.device,
+                pin: options.pin,
+                pin_attempts: options.pin_attempts,
+            },
+            pin: desk.shown_pin().map(|shown| PairingPinSummary {
+                expires: unix_secs(shown.expires),
+            }),
+            slots: desk
+                .slots()
+                .into_iter()
+                .map(|slot| PairingSlotSummary {
+                    slot: slot.slot,
+                    id: slot.peer.to_string(),
+                    source: slot.source.map(|source| source.to_string()),
+                    expires: unix_secs(slot.expires),
+                })
+                .collect(),
+            peers_weakened,
+        }
+    }
+
+    /// Mints an invitation secret and builds an `ai6-join:` link when invitations are allowed.
+    ///
+    /// # Errors
+    ///
+    /// An HTTP status and explanation when invitations are disabled, arguments are invalid or the
+    /// store cannot persist the invitation.
+    pub fn invite(
+        &self,
+        uses: u32,
+        valid_for: Duration,
+        label: &str,
+        address: Option<&str>,
+    ) -> Result<(String, JoinLink), (u16, String)> {
+        if !self.desk().options().invitation {
+            return Err((
+                409,
+                "pairing by invitation is off: set `peers.invitation = true` in the `station` record"
+                    .to_owned(),
+            ));
+        }
+        if uses == 0 {
+            return Err((400, "uses must be at least 1".to_owned()));
+        }
+        let mut options = InvitationOptions::default();
+        options.uses = uses;
+        options.valid_for = valid_for;
+        let invitation = self
+            .store
+            .invite(&coqui_peer_tls::random(), options, label)
+            .map_err(|error| (500, error.to_string()))?;
+        let address = address
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                let listen = self.listen();
+                (!listen.ip().is_unspecified()).then(|| listen.to_string())
+            });
+        let link = JoinLink {
+            inviter: self.id(),
+            secret: Some(invitation.secret),
+            address,
+        };
+        Ok((invitation.id().to_string(), link))
+    }
+
+    /// Shows a fresh pairing PIN on this Station when PIN pairing is allowed.
+    ///
+    /// # Errors
+    ///
+    /// `(409, ...)` if PIN pairing is disabled, or `(500, ...)` if no PIN could be made.
+    pub fn show_pin(&self, station_id: &str) -> Result<PairingShownPin, (u16, String)> {
+        let desk = self.desk();
+        let options = desk.options();
+        if !options.pin {
+            return Err((
+                409,
+                "pairing by PIN is off: set `peers.pin = true` in the `station` record".to_owned(),
+            ));
+        }
+        let shown = desk
+            .show_pin()
+            .map_err(|_| (500, "no PIN could be made".to_owned()))?;
+        Ok(PairingShownPin {
+            station_id: station_id.to_owned(),
+            pin: shown.pin.as_str().to_owned(),
+            expires: unix_secs(shown.expires),
+            pin_attempts: options.pin_attempts,
+        })
+    }
+
+    /// Withdraws any active shown PIN.
+    pub fn clear_pin(&self) {
+        self.desk().clear_pin();
+    }
+
+    /// Submits a joiner-shown PIN and optional slot to the pairing desk.
+    ///
+    /// # Errors
+    ///
+    /// `(409, ...)` if PIN pairing is off, `(400, ...)` if the PIN is malformed, or the desk's
+    /// refusal status.
+    pub fn submit_code(&self, slot: Option<u8>, pin_text: &str) -> Result<(), (u16, String)> {
+        let desk = self.desk();
+        let options = desk.options();
+        if !options.pin_shown {
+            return Err((
+                409,
+                "pairing by PIN is off: set `peers.pin = true` in the `station` record".to_owned(),
+            ));
+        }
+        let pin = Pin::parse(&options.pin_alphabet, pin_text.trim())
+            .map_err(|_| (400, "that is not a valid PIN".to_owned()))?;
+        desk.submit_code(&PairingCode { slot, pin })
+            .map_err(|error| pairing_error(&error))
+    }
+
+    /// Looks up a waiting device-flow joiner by user `code`.
+    ///
+    /// # Errors
+    ///
+    /// The desk's HTTP status and error message when `code` is invalid, expired, throttled or
+    /// missing.
+    pub fn find_device(
+        &self,
+        station_id: &str,
+        approver: &str,
+        code: &str,
+    ) -> Result<PairingDevice, (u16, String)> {
+        self.desk()
+            .find_device(approver, code)
+            .map(|device| device_wire(station_id, &device))
+            .map_err(|error| pairing_error(&error))
+    }
+
+    /// Approves or denies a waiting device-flow joiner by user `code`.
+    ///
+    /// # Errors
+    ///
+    /// The desk's HTTP status and error message when `code` cannot be found or settled.
+    pub fn decide_device(
+        &self,
+        station_id: &str,
+        approver: &str,
+        code: &str,
+        approved: bool,
+    ) -> Result<PairingDevice, (u16, String)> {
+        let desk = self.desk();
+        let device = desk
+            .find_device(approver, code)
+            .map_err(|error| pairing_error(&error))?;
+        let settled = if approved {
+            desk.approve(&device)
+        } else {
+            desk.deny(&device)
+        };
+        settled
+            .map(|()| device_wire(station_id, &device))
+            .map_err(|error| pairing_error(&error))
     }
 
     /// Listens until `shutdown`.
@@ -518,6 +732,12 @@ impl PeerService {
         listener: TcpListener,
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> std::io::Result<()> {
+        if let Ok(local) = listener.local_addr() {
+            *self
+                .bound_listen
+                .write()
+                .unwrap_or_else(PoisonError::into_inner) = Some(local);
+        }
         let station = Arc::new(
             identity::server_config(
                 &self.identity,

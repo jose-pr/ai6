@@ -2363,6 +2363,10 @@ struct PeerStation {
 }
 
 fn peer_station(extra: &str) -> PeerStation {
+    peer_station_with("", extra)
+}
+
+fn peer_station_with(station_settings: &str, extra: &str) -> PeerStation {
     // A port found free can be taken before the Station binds it (another test binary, another
     // process): a Station that exits at start, or a listener that is not its own, is tried again
     // on fresh ports.
@@ -2375,7 +2379,7 @@ fn peer_station(extra: &str) -> PeerStation {
         let config = bootstrap(
             root.path(),
             &format!(
-                "listen = \"127.0.0.1:{api}\"\n[station.peers]\nlisten = \"127.0.0.1:{peer}\"\n{extra}"
+                "{station_settings}listen = \"127.0.0.1:{api}\"\n[station.peers]\nlisten = \"127.0.0.1:{peer}\"\n{extra}"
             ),
         );
         let log = std::fs::File::create(root.path().join("station.log")).unwrap();
@@ -2612,4 +2616,126 @@ fn a_serving_station_applies_station_record_pairing_changes_live_without_restart
         log.contains("restarted for updated pairing settings"),
         "{log}"
     );
+}
+
+#[test]
+fn two_ai6_serve_processes_enroll_via_the_station_pairing_relay_and_speak_ai6_station_1() {
+    use std::io::{Read as _, Write as _};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    };
+
+    let gateway = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    gateway.set_nonblocking(true).unwrap();
+    let gw_addr = gateway.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let sent = Arc::new(AtomicBool::new(false));
+    let (answer_tx, answer_rx) = mpsc::channel();
+
+    let stop_srv = stop.clone();
+    let sent_srv = sent.clone();
+    let srv = std::thread::spawn(move || {
+        while !stop_srv.load(Ordering::Relaxed) {
+            let Ok((mut stream, _)) = gateway.accept() else {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                continue;
+            };
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+            let mut raw = Vec::new();
+            let mut buf = [0_u8; 4096];
+            let mut expected_end = None;
+            loop {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        raw.extend_from_slice(&buf[..n]);
+                        if expected_end.is_none()
+                            && let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n")
+                        {
+                            let head = String::from_utf8_lossy(&raw[..pos]);
+                            let len = head
+                                .lines()
+                                .find_map(|line| {
+                                    let (k, v) = line.split_once(':')?;
+                                    k.eq_ignore_ascii_case("content-length")
+                                        .then(|| v.trim().parse::<usize>().ok())?
+                                })
+                                .unwrap_or(0);
+                            expected_end = Some(pos + 4 + len);
+                        }
+                        if let Some(end) = expected_end
+                            && raw.len() >= end
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+            let text = String::from_utf8_lossy(&raw);
+            let first_line = text.lines().next().unwrap_or("");
+            let body = text.split_once("\r\n\r\n").map_or("", |(_, b)| b);
+            let (status, resp_body) = if first_line
+                .starts_with("GET /v1/station/pairing/next?station=inviter")
+                && !sent_srv.swap(true, Ordering::SeqCst)
+            {
+                let req = serde_json::json!({
+                    "id": "pair-req-1",
+                    "station": "inviter",
+                    "action": { "kind": "invite", "uses": 1, "valid_for": "1h" }
+                });
+                ("200 OK", req.to_string())
+            } else if first_line.starts_with("POST /v1/station/pairing/pair-req-1/result") {
+                let _ = answer_tx.send(body.to_owned());
+                ("204 No Content", String::new())
+            } else {
+                ("204 No Content", String::new())
+            };
+            let reply = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                resp_body.len()
+            );
+            let _ = stream.write_all(reply.as_bytes());
+        }
+    });
+
+    let token = "test-station-channel-token-with-more-than-32-bytes";
+    let registry = tempfile::tempdir().unwrap();
+    let location = serde_json::to_string(registry.path()).unwrap();
+    let settings = format!(
+        "[registry]\nlocation = {location}\n[unex]\nurl = \"http://{gw_addr}\"\n\
+         station_token = {{ provider = \"inline\", value = \"{token}\" }}\n"
+    );
+    let inviter = peer_station_with("id = \"inviter\"\n", &settings);
+    let joiner = peer_station_with("id = \"joiner\"\n", &settings);
+
+    let answer_json = answer_rx
+        .recv_timeout(std::time::Duration::from_secs(15))
+        .expect("the serving inviter must answer the invitation relay");
+    let answer: serde_json::Value = serde_json::from_str(&answer_json).unwrap();
+    assert_eq!(
+        answer["status"], 200,
+        "pairing relay refused the invitation"
+    );
+    let link = answer["payload"]["link"].as_str().unwrap().to_owned();
+    assert!(link.starts_with("ai6-join:"));
+
+    let (ok, joined, said) = peer(&joiner, &["join", &link]);
+    assert!(ok, "joiner failed: {joined} {said}");
+    let (inviter_id, joiner_id) = (id_of(&inviter), id_of(&joiner));
+    assert!(peer(&joiner, &["ping", &inviter_id, &inviter.peer]).0);
+    assert!(peer(&inviter, &["ping", &joiner_id, &joiner.peer]).0);
+
+    use ai6::StationStore as _;
+    let registry = ai6::FileRegistry::open(registry.path());
+    until("both Stations to check in to the shared Registry", || {
+        let seen = registry.stations(std::time::Duration::from_secs(60)).ok()?;
+        (seen.iter().any(|item| item.station() == "inviter")
+            && seen.iter().any(|item| item.station() == "joiner"))
+        .then_some(())
+    });
+
+    stop.store(true, Ordering::Relaxed);
+    let _ = srv.join();
 }

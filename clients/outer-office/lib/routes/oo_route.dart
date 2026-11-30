@@ -57,6 +57,7 @@ const stationHubTabWords = [
   'settings',
   'overrides',
   'placement',
+  'pairing',
   'audit',
 ];
 

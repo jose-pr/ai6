@@ -500,19 +500,27 @@ check that both ends accepted each other. `invite` needs no running Station (the
 store); `pin`, `pending`, `approve` and `deny` call the running Station's `/internal/pairing` routes with its
 API token, so they run on its host.
 
+Beyond the host, operators enroll and pair peers through Universal Exports (`/v1/user/stations/pairing/*`,
+each audited and gated by `station.enroll` on `station:<id>`). Universal Exports relays requests to the
+named Station or the active Headquarters Station. The relay requires a Station proof unless the gateway
+operator explicitly allows the shared Station token (`AI6_EXPORTS_SHARED_STATION_TOKEN=on`), which is
+reported as a weakening.
+
+- **CLI (`ai6ctl`):** `ai6ctl stations pair [--station ID]` with `invite [--uses N] [--valid-for D] [--label L] [--address HOST:PORT]`, `pin [--clear]`, `pending [CODE]`, `submit [SLOT] PIN`, `approve CODE` and `deny CODE`.
+- **Outer Office:** each Station's **Pairing** tab (`#/stations?station_id=ID&tab=pairing`, visible to people with `station.enroll`) shows the listener state, non-secret status, waiting PIN slots, and `[peers]` weakenings (`peers_weakened`, also shown on `/v1/stations` and in the Station's Weakened chip), lets the operator mint invitations, show/withdraw/submit PINs, and look up a device-flow code to see its peer ID, address and claimed label (marked unverified) before approving or denying.
+- **Moneypenny:** reads pairing status through the gateway and can propose withdrawing a PIN with operator confirmation. Both require `station.enroll`. Invitations, PINs and device-flow codes are credentials handled directly by operators.
+
 | Key | Where | Default | |
 | --- | --- | --- | --- |
 | `listen` | `[station.peers]` (`ai6.cfg`) | none | Where it listens for Stations. With none it listens nowhere. |
 | `invitation`, `device` | `[peers]` (`station` record) | true | Turn a mode off to refuse it (stricter). |
-| `pin` | `[peers]` (`station` record) | false | **A weakening, reported at start and on change:** a short secret, with `pin_attempts` as its only guard. |
+| `pin` | `[peers]` (`station` record) | false | **A weakening, reported at start and on change:** a short secret, with `pin_attempts` as its only guard. Enables both Station-shown PINs and submitting a joiner-shown PIN (`submit`). |
 | `pin_ttl`, `device_ttl` | `[peers]` (`station` record) | 600 | Seconds a PIN or a device code lasts; `none` never expires, reported. |
 | `pin_attempts` | `[peers]` (`station` record) | 1 | Tries a shown PIN allows; more is reported. A wrong PIN spends the try, so the right one then finds none. |
 | `max_connections` | `[peers]` (`station` record) | 256 | Connections served at once; more are closed unanswered. |
 | `handshake_timeout` | `[peers]` (`station` record) | 10 | Seconds to finish the TLS handshake. |
 
-Not yet available: the joiner-shows-a-PIN direction, `ai6 serve --join`, and any operator surface beyond the
-command (Universal Exports, `ai6ctl` and Outer Office, the next phase of the plan). A device-flow joiner cannot
-be listed, only found by the code it shows: the pairing library keeps no list of them.
+Not yet available: `ai6 serve --join`. A device-flow joiner cannot be listed, only found by the code it shows: the pairing library keeps no list of them.
 
 ## How a Station proves itself to Universal Exports
 

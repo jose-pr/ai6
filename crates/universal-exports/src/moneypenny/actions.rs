@@ -1286,6 +1286,24 @@ static WRITE_TOOLS: &[WriteTool] = &[
             })
         },
     },
+    WriteTool {
+        name: "propose_station_pairing",
+        description: "Propose withdrawing a Station's active pairing PIN. The person must confirm                       the proposal in the app. Needs station.enroll.",
+        schema: || object(&[("station_id", text("The Station."))], &["station_id"]),
+        plan: |input, _| {
+            let station = id(input, "station_id")?;
+            Ok(Draft {
+                summary: format!("Withdraw any active pairing PIN on Station {station}."),
+                call: Call {
+                    method: Method::DELETE,
+                    path: format!("/v1/user/stations/pairing/pin?station={}", encode(station)),
+                    body: None,
+                },
+                scope: Scope::Resource(format!("station:{station}")),
+                action: "station.enroll",
+            })
+        },
+    },
 ];
 
 #[cfg(test)]
@@ -1522,6 +1540,11 @@ mod tests {
                 "propose_station_settings",
                 json!({"station_id": "hq", "max_concurrent_missions": 4}),
                 Some("app:/stations?station_id=hq&tab=settings"),
+            ),
+            (
+                "propose_station_pairing",
+                json!({"station_id": "hq"}),
+                Some("app:/stations?station_id=hq&tab=pairing"),
             ),
             (
                 "propose_issue_link",

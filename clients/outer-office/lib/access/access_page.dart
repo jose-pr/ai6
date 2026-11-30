@@ -15,7 +15,9 @@ import 'rules_editor.dart';
 /// in the end).
 Set<String> heldActions(MissionBoard board, String? operationId) {
   final run = board.userSession;
-  if (board.demo) return {...operationActions, 'station.configure'};
+  if (board.demo) {
+    return {...operationActions, 'station.configure', 'station.enroll'};
+  }
   if (run == null) return const {};
   if (operationId != null) {
     for (final operation in run.operations) {

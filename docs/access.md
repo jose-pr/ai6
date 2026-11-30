@@ -186,7 +186,7 @@ are `access.manage`, `access.read`, `account.manage`, `agent.configure`, `agent.
 `mission.control`, `mission.create`, `mission.read`, `mission.review`, `mission.verify`,
 `config.manage`, `config.read`, `plugin.manage`, `pool.manage`, `pool.read`,
 `roster.manage`, `roster.read`, `run.context`, `run.input`, `run.read`,
-`station.configure` and `station.read`. `run.context` reads what an agent was given and did
+`station.configure`, `station.enroll` and `station.read`. `run.context` reads what an agent was given and did
 in a Run ([Run context](missions.md#run-context)): on an Operation its Missions'
 Runs, and with `audit.read` on `config:assistant` another person's conversations with
 Moneypenny ([her conversation log](assistant.md#her-conversation-log)); seeing a Run
@@ -820,9 +820,12 @@ The policy has four built-in role names and two places to write more.
 | Role | What it holds | Written |
 | --- | --- | --- |
 | `chief` | every action, including any added later; not stored and not editable | only through the chief list (`chief = [...]` in the `access` record, `[unex.access] chief` in `ai6.cfg`) |
-| `controller` | everything an `operator` does, plus `roster.manage`, `config.manage`, `agent.configure`, `station.configure`, `pool.manage`, `approval.class`, `mission.review`, `mission.verify`, `access.manage`, `account.manage`, `audit.read`, `access.read` and `run.context` | seeded; ordinary data you may edit or delete |
+| `controller` | everything an `operator` does, plus `roster.manage`, `config.manage`, `agent.configure`, `station.configure`, `station.enroll`, `pool.manage`, `approval.class`, `mission.review`, `mission.verify`, `access.manage`, `account.manage`, `audit.read`, `access.read` and `run.context` | seeded; ordinary data you may edit or delete |
 | `operator` | the read actions (`mission.read`, `run.read`, `agent.read`, `roster.read`, `config.read`, `station.read`, `pool.read`, `cable.read`) and `mission.create`, `mission.control`, `run.input`, `cable.send`, `approval.decide`, `issue.link`, `issue.comment`, `issue.update`, `issue.create` | seeded |
 | `auditor` | the read actions, `audit.read`, `access.read`, `run.context` and `mission.verify` | seeded |
+
+The seeded controller role includes `station.enroll` on new installations. In an existing access
+policy, grant `station.enroll` to the roles and Station scopes responsible for enrollment.
 
 The first start of Universal Exports with user access and no `access` record writes the last
 three (audited `access.seeded`); a record that exists, even without roles, is never seeded

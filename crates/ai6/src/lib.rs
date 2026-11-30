@@ -295,6 +295,11 @@ pub use directorates::section_00::session_command::{
 };
 pub use guatiao;
 pub use guatiao_serde;
+pub use station::pairing_wire::{
+    PairingAction, PairingAnswer, PairingDevice, PairingInvitation, PairingInviteRequest,
+    PairingOptionsSummary, PairingPinSummary, PairingRequest, PairingShownPin, PairingSlotSummary,
+    PairingStatus, PairingSubmitRequest, parse_pairing_duration,
+};
 #[cfg(feature = "daemon")]
 pub use station::server::{
     DEFAULT_CONFIG_POLL, DEFAULT_LISTEN, DEFAULT_MAX_CONCURRENT_MISSIONS, DEFAULT_RESOURCES_EVERY,

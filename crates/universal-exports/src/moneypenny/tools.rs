@@ -908,6 +908,29 @@ static READ_TOOLS: &[Tool] = &[
         post: None,
     },
     Tool {
+        name: "station_pairing",
+        description: "Read a Station's peer-pairing options, whether a PIN is active,                       pending PIN slots and weakenings. Needs station.enroll.",
+        schema: || {
+            object(
+                &[(
+                    "station_id",
+                    text("The Station; Headquarters when omitted."),
+                )],
+                &[],
+            )
+        },
+        plan: |input, _| {
+            let query = optional_id(input, "station_id")?
+                .map(|station| format!("?station={}", encode(station)))
+                .unwrap_or_default();
+            Ok(Plan::Read(vec![(
+                "result",
+                Call::get(format!("/v1/user/stations/pairing{query}")),
+            )]))
+        },
+        post: None,
+    },
+    Tool {
         name: "timeline",
         description: "An Operation's activity, newest first: lifecycle changes, controls, \
                       Cables, Sleepers and audit; optionally one Mission's. Needs audit.read.",

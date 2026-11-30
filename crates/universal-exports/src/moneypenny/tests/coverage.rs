@@ -897,6 +897,46 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         "/v1/user/stations/{station_id}/settings",
         Cover::Propose("propose_station_settings"),
     ),
+    (
+        "GET",
+        "/v1/user/stations/pairing",
+        Cover::Tool("station_pairing"),
+    ),
+    (
+        "POST",
+        "/v1/user/stations/pairing/invite",
+        Cover::Exempt("enrollment invitation secrets are credentials; they never go through chat"),
+    ),
+    (
+        "POST",
+        "/v1/user/stations/pairing/pin",
+        Cover::Exempt("enrollment PINs are credentials; they never go through chat"),
+    ),
+    (
+        "DELETE",
+        "/v1/user/stations/pairing/pin",
+        Cover::Propose("propose_station_pairing"),
+    ),
+    (
+        "POST",
+        "/v1/user/stations/pairing/submit",
+        Cover::Exempt("submitted enrollment PINs are credentials; they never go through chat"),
+    ),
+    (
+        "POST",
+        "/v1/user/stations/pairing/devices/inspect",
+        Cover::Exempt("device-flow user codes are enrollment credentials"),
+    ),
+    (
+        "POST",
+        "/v1/user/stations/pairing/devices/approve",
+        Cover::Exempt("device-flow user codes are enrollment credentials"),
+    ),
+    (
+        "POST",
+        "/v1/user/stations/pairing/devices/deny",
+        Cover::Exempt("device-flow user codes are enrollment credentials"),
+    ),
 ];
 
 /// Names a route's path may be written as, with their values.
@@ -1131,6 +1171,7 @@ async fn a_read_tool_is_refused_to_a_person_lacking_what_its_route_needs() {
         ("sign_in_policy", json!({})),
         ("models", json!({})),
         ("libraries", json!({"station_id": "hq"})),
+        ("station_pairing", json!({"station_id": "hq"})),
         ("principals", json!({"q": "a"})),
         ("roster_effective", json!({"operation_id": "G"})),
         ("report_clearances", json!({})),
@@ -1353,6 +1394,14 @@ fn drafts() -> Vec<DraftCase> {
             "/v1/user/access/chief?revision=r",
             at("config:access"),
             "access.manage",
+        ),
+        (
+            "propose_station_pairing",
+            json!({"station_id": "hq"}),
+            "DELETE",
+            "/v1/user/stations/pairing/pin?station=hq",
+            Scope::Resource("station:hq".to_owned()),
+            "station.enroll",
         ),
     ]
 }
@@ -1601,6 +1650,28 @@ fn a_sign_in_credential_has_no_proposal_tool_and_its_routes_say_why() {
         assert!(
             matches!(covered.2, Cover::Exempt(_)),
             "{method} {path} has a proposal tool"
+        );
+    }
+}
+
+#[test]
+fn enrollment_credentials_are_exempt_and_have_no_proposal_tool() {
+    for (method, path) in [
+        ("POST", "/v1/user/stations/pairing/invite"),
+        ("POST", "/v1/user/stations/pairing/pin"),
+        ("POST", "/v1/user/stations/pairing/submit"),
+        ("POST", "/v1/user/stations/pairing/devices/inspect"),
+        ("POST", "/v1/user/stations/pairing/devices/approve"),
+        ("POST", "/v1/user/stations/pairing/devices/deny"),
+    ] {
+        let covered = ROUTES
+            .iter()
+            .find(|(m, p, _)| *m == method && *p == path)
+            .unwrap_or_else(|| panic!("{method} {path} is not in the table"));
+        assert!(
+            matches!(covered.2, Cover::Exempt(reason) if reason.contains("credential")),
+            "{method} {path} must be Cover::Exempt citing credential: {:?}",
+            covered.2
         );
     }
 }

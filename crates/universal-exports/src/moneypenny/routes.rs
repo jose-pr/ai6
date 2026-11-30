@@ -73,6 +73,7 @@ const STATION_TABS: &[&str] = &[
     "settings",
     "overrides",
     "placement",
+    "pairing",
     "audit",
 ];
 const OPERATION_TABS: &[&str] = &[
@@ -980,6 +981,25 @@ pub(crate) fn opens(tool: &str, call: &Call) -> Option<Route> {
         }
         ("propose_station_settings", ["v1", "user", "stations", station, "settings"]) => {
             json!({"page": "stations", "station_id": station, "tab": "settings"})
+        }
+        ("propose_station_pairing", ["v1", "user", "stations", "pairing", ..]) => {
+            let station = call
+                .path
+                .split_once('?')
+                .and_then(|(_, query)| {
+                    query
+                        .split('&')
+                        .find_map(|pair| pair.strip_prefix("station="))
+                })
+                .map(|value| decode("station_id", value))
+                .transpose()
+                .ok()?;
+            match station {
+                Some(station) => {
+                    json!({"page": "stations", "station_id": station, "tab": "pairing"})
+                }
+                None => json!({"page": "stations", "tab": "pairing"}),
+            }
         }
         ("propose_access_change", ["v1", "user", "access", change, ..]) => {
             json!({"page": "access", "tab": access_tab(change)})

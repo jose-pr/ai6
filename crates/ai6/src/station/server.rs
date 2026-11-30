@@ -47,6 +47,8 @@ mod observations;
 mod overlay_desk;
 #[cfg(test)]
 mod overlay_tests;
+#[cfg(feature = "publisher")]
+mod pairing;
 #[cfg(test)]
 mod placement_tests;
 mod promotion;
@@ -1216,6 +1218,8 @@ where
     attach::link::spawn(&state)?;
     #[cfg(feature = "publisher")]
     source_reads::spawn(&state)?;
+    #[cfg(feature = "publisher")]
+    pairing::spawn(&state, peers.clone())?;
     #[cfg(all(feature = "daemon", feature = "station-tls"))]
     let peering = peers.map(|peers| {
         let stopped = state.stopping.clone();
