@@ -3836,6 +3836,9 @@ pub ai6::directorates::q::sealing::VaultError::Registry(core::io::error::Error)
 pub ai6::directorates::q::sealing::VaultError::Rollback(alloc::string::String)
 pub ai6::directorates::q::sealing::VaultError::Rotating(alloc::string::String)
 pub ai6::directorates::q::sealing::VaultError::Sealing
+pub ai6::directorates::q::sealing::VaultError::SealingFile
+pub ai6::directorates::q::sealing::VaultError::SealingFile::error: core::io::error::Error
+pub ai6::directorates::q::sealing::VaultError::SealingFile::path: std::path::PathBuf
 pub ai6::directorates::q::sealing::VaultError::Stale
 pub ai6::directorates::q::sealing::VaultError::Uncertified(alloc::string::String, alloc::string::String)
 pub ai6::directorates::q::sealing::VaultError::Unreadable
@@ -3950,6 +3953,7 @@ pub ai6::directorates::q::sealing::ScopeKeyInfo::stations: alloc::collections::b
 pub struct ai6::directorates::q::sealing::SealingKey(_)
 impl ai6::directorates::q::sealing::SealingKey
 pub fn ai6::directorates::q::sealing::SealingKey::generate() -> Self
+pub fn ai6::directorates::q::sealing::SealingKey::open_existing(&std::path::Path) -> core::io::error::Result<Self>
 pub fn ai6::directorates::q::sealing::SealingKey::open_or_create(&std::path::Path) -> core::io::error::Result<Self>
 pub fn ai6::directorates::q::sealing::SealingKey::public_key(&self) -> ai6::directorates::q::sealing::SealingPublicKey
 impl core::fmt::Debug for ai6::directorates::q::sealing::SealingKey
@@ -4045,6 +4049,12 @@ impl ai6::directorates::q::sealing::TrustFile
 pub fn ai6::directorates::q::sealing::TrustFile::open(&std::path::Path) -> core::io::error::Result<Self>
 pub fn ai6::directorates::q::sealing::TrustFile::save(&self, &std::path::Path) -> core::io::error::Result<()>
 pub fn ai6::directorates::q::sealing::TrustFile::trust(&self) -> core::io::error::Result<ai6::directorates::q::sealing::Trust>
+pub struct ai6::directorates::q::sealing::ValueDigest
+pub ai6::directorates::q::sealing::ValueDigest::key_id: alloc::string::String
+pub ai6::directorates::q::sealing::ValueDigest::name: alloc::string::String
+pub ai6::directorates::q::sealing::ValueDigest::revision: u64
+pub ai6::directorates::q::sealing::ValueDigest::scope: ai6::directorates::q::sealing::Scope
+pub ai6::directorates::q::sealing::ValueDigest::sha256: alloc::string::String
 pub struct ai6::directorates::q::sealing::ValueInfo
 pub ai6::directorates::q::sealing::ValueInfo::key_id: alloc::string::String
 pub ai6::directorates::q::sealing::ValueInfo::name: alloc::string::String
@@ -4067,6 +4077,7 @@ pub fn ai6::directorates::q::sealing::Vault::with_marks(self, alloc::sync::Arc<a
 pub fn ai6::directorates::q::sealing::Vault::with_signer(self, ai6::directorates::q::sealing::Signer) -> Self
 pub fn ai6::directorates::q::sealing::Vault::with_trust(self, ai6::directorates::q::sealing::Trust) -> Self
 impl ai6::directorates::q::sealing::Vault
+pub fn ai6::directorates::q::sealing::Vault::check_value(&self, &str, core::option::Option<&ai6::directorates::q::sealing::Scope>) -> core::result::Result<ai6::directorates::q::sealing::ValueDigest, ai6::directorates::q::sealing::VaultError>
 pub fn ai6::directorates::q::sealing::Vault::finish_rotation(&self, &ai6::directorates::q::sealing::Scope, f64) -> core::result::Result<(), ai6::directorates::q::sealing::VaultError>
 pub fn ai6::directorates::q::sealing::Vault::grant_station(&self, &ai6::directorates::q::sealing::Scope, &ai6::directorates::q::sealing::Recipient, f64) -> core::result::Result<ai6::directorates::q::sealing::ScopeKeyInfo, ai6::directorates::q::sealing::VaultError>
 pub fn ai6::directorates::q::sealing::Vault::migrate_legacy(&self, f64) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, ai6::directorates::q::sealing::VaultError>
@@ -4125,6 +4136,7 @@ pub fn ai6::directorates::q::sealing::publish_station_certificate(&dyn ai6::dire
 pub fn ai6::directorates::q::sealing::station_certificate(&dyn ai6::directorates::registry::backend::RegistryBackend, &str) -> core::result::Result<core::option::Option<ai6::directorates::q::sealing::StationCertificate>, ai6::directorates::q::sealing::VaultError>
 pub fn ai6::directorates::q::sealing::station_subject(&str) -> alloc::string::String
 pub fn ai6::directorates::q::sealing::status(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::q::sealing::Trust, &str, f64) -> core::result::Result<ai6::directorates::q::sealing::RequestStatus, ai6::directorates::q::sealing::VaultError>
+pub fn ai6::directorates::q::sealing::write_sealing_file(&std::path::Path, &[u8]) -> core::io::error::Result<()>
 pub type ai6::directorates::q::sealing::ReadGuard = alloc::sync::Arc<(dyn core::ops::function::Fn(&ai6::directorates::q::sealing::Scope) -> core::result::Result<(), alloc::string::String> + core::marker::Send + core::marker::Sync)>
 pub mod ai6::directorates::q::secret_kind
 pub mod ai6::directorates::q::secret_kind::builtin
@@ -6158,6 +6170,7 @@ impl<T> ai6::directorates::registry::backend::RegistryBackend for T where T: ai6
 pub trait ai6::directorates::registry::backend::ReportStore
 pub fn ai6::directorates::registry::backend::ReportStore::change_report(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
 pub fn ai6::directorates::registry::backend::ReportStore::change_report_rated(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>, ai6::directorates::registry::reports::SourceRating<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
+pub fn ai6::directorates::registry::backend::ReportStore::file_historical_report(&self, &ai6::directorates::registry::reports::Report) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::backend::ReportStore::file_report(&self, &ai6::directorates::registry::reports::Report) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::backend::ReportStore::put_report_clearance(&self, &ai6::directorates::registry::reports::ReportClearance) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::backend::ReportStore::put_report_source(&self, &ai6::directorates::registry::reports::ReportSource) -> core::io::error::Result<()>
@@ -6169,6 +6182,7 @@ pub fn ai6::directorates::registry::backend::ReportStore::revoke_report_clearanc
 impl ai6::directorates::registry::reports::ReportStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::change_report(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
 pub fn ai6::directorates::registry::sql::SqlRegistry::change_report_rated(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>, ai6::directorates::registry::reports::SourceRating<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
+pub fn ai6::directorates::registry::sql::SqlRegistry::file_historical_report(&self, &ai6::directorates::registry::reports::Report) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::file_report(&self, &ai6::directorates::registry::reports::Report) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::put_report_clearance(&self, &ai6::directorates::registry::reports::ReportClearance) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::put_report_source(&self, &ai6::directorates::registry::reports::ReportSource) -> core::io::error::Result<()>
@@ -6180,6 +6194,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_report_clearance(&s
 impl ai6::directorates::registry::reports::ReportStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::change_report(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
 pub fn ai6::directorates::registry::store::FileRegistry::change_report_rated(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>, ai6::directorates::registry::reports::SourceRating<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
+pub fn ai6::directorates::registry::store::FileRegistry::file_historical_report(&self, &ai6::directorates::registry::reports::Report) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::file_report(&self, &ai6::directorates::registry::reports::Report) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::put_report_clearance(&self, &ai6::directorates::registry::reports::ReportClearance) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::put_report_source(&self, &ai6::directorates::registry::reports::ReportSource) -> core::io::error::Result<()>
@@ -6406,6 +6421,17 @@ pub fn ai6::directorates::registry::store::FileRegistry::requeue_held(&self, &st
 pub fn ai6::directorates::registry::store::FileRegistry::withdraw_brief(&self, &str, &str, &str, &str, f64) -> core::io::error::Result<ai6::directorates::registry::store::Brief>
 pub fn ai6::directorates::registry::backend::open(&str) -> core::io::error::Result<alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>>
 pub fn ai6::directorates::registry::backend::open_with(&str, &ai6::directorates::registry::sql::SqlOptions) -> core::io::error::Result<alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>>
+pub mod ai6::directorates::registry::backfill
+pub struct ai6::directorates::registry::backfill::BackfillSummary
+pub ai6::directorates::registry::backfill::BackfillSummary::links_added: usize
+pub ai6::directorates::registry::backfill::BackfillSummary::missions_scanned: usize
+pub ai6::directorates::registry::backfill::BackfillSummary::reports_created: usize
+pub ai6::directorates::registry::backfill::BackfillSummary::unfilled: alloc::vec::Vec<ai6::directorates::registry::backfill::Unfilled>
+pub struct ai6::directorates::registry::backfill::Unfilled
+pub ai6::directorates::registry::backfill::Unfilled::mission_id: alloc::string::String
+pub ai6::directorates::registry::backfill::Unfilled::reason: alloc::string::String
+pub ai6::directorates::registry::backfill::Unfilled::report_id: core::option::Option<alloc::string::String>
+pub fn ai6::directorates::registry::backfill::backfill(&dyn ai6::directorates::registry::backend::RegistryBackend, &str, &str, f64) -> core::io::error::Result<ai6::directorates::registry::backfill::BackfillSummary>
 pub mod ai6::directorates::registry::bona_fides
 #[non_exhaustive] pub enum ai6::directorates::registry::bona_fides::KeepVerified
 pub ai6::directorates::registry::bona_fides::KeepVerified::All
@@ -8068,6 +8094,7 @@ pub const ai6::directorates::registry::reports::RETIRED: &str
 pub trait ai6::directorates::registry::reports::ReportStore
 pub fn ai6::directorates::registry::reports::ReportStore::change_report(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
 pub fn ai6::directorates::registry::reports::ReportStore::change_report_rated(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>, ai6::directorates::registry::reports::SourceRating<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
+pub fn ai6::directorates::registry::reports::ReportStore::file_historical_report(&self, &ai6::directorates::registry::reports::Report) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::reports::ReportStore::file_report(&self, &ai6::directorates::registry::reports::Report) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::reports::ReportStore::put_report_clearance(&self, &ai6::directorates::registry::reports::ReportClearance) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::reports::ReportStore::put_report_source(&self, &ai6::directorates::registry::reports::ReportSource) -> core::io::error::Result<()>
@@ -8079,6 +8106,7 @@ pub fn ai6::directorates::registry::reports::ReportStore::revoke_report_clearanc
 impl ai6::directorates::registry::reports::ReportStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::change_report(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
 pub fn ai6::directorates::registry::sql::SqlRegistry::change_report_rated(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>, ai6::directorates::registry::reports::SourceRating<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
+pub fn ai6::directorates::registry::sql::SqlRegistry::file_historical_report(&self, &ai6::directorates::registry::reports::Report) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::file_report(&self, &ai6::directorates::registry::reports::Report) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::put_report_clearance(&self, &ai6::directorates::registry::reports::ReportClearance) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::put_report_source(&self, &ai6::directorates::registry::reports::ReportSource) -> core::io::error::Result<()>
@@ -8090,6 +8118,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_report_clearance(&s
 impl ai6::directorates::registry::reports::ReportStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::change_report(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
 pub fn ai6::directorates::registry::store::FileRegistry::change_report_rated(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>, ai6::directorates::registry::reports::SourceRating<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
+pub fn ai6::directorates::registry::store::FileRegistry::file_historical_report(&self, &ai6::directorates::registry::reports::Report) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::file_report(&self, &ai6::directorates::registry::reports::Report) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::put_report_clearance(&self, &ai6::directorates::registry::reports::ReportClearance) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::put_report_source(&self, &ai6::directorates::registry::reports::ReportSource) -> core::io::error::Result<()>
@@ -8864,6 +8893,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::release_quarantine(&self, 
 impl ai6::directorates::registry::reports::ReportStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::change_report(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
 pub fn ai6::directorates::registry::sql::SqlRegistry::change_report_rated(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>, ai6::directorates::registry::reports::SourceRating<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
+pub fn ai6::directorates::registry::sql::SqlRegistry::file_historical_report(&self, &ai6::directorates::registry::reports::Report) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::file_report(&self, &ai6::directorates::registry::reports::Report) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::put_report_clearance(&self, &ai6::directorates::registry::reports::ReportClearance) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::put_report_source(&self, &ai6::directorates::registry::reports::ReportSource) -> core::io::error::Result<()>
@@ -9207,6 +9237,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::release_quarantine(&sel
 impl ai6::directorates::registry::reports::ReportStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::change_report(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
 pub fn ai6::directorates::registry::store::FileRegistry::change_report_rated(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>, ai6::directorates::registry::reports::SourceRating<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
+pub fn ai6::directorates::registry::store::FileRegistry::file_historical_report(&self, &ai6::directorates::registry::reports::Report) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::file_report(&self, &ai6::directorates::registry::reports::Report) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::put_report_clearance(&self, &ai6::directorates::registry::reports::ReportClearance) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::put_report_source(&self, &ai6::directorates::registry::reports::ReportSource) -> core::io::error::Result<()>
@@ -11350,6 +11381,7 @@ pub const ai6::station::server::DEFAULT_LISTEN: core::net::socket_addr::SocketAd
 pub const ai6::station::server::DEFAULT_LOAD_SAMPLE_EVERY: core::time::Duration
 pub const ai6::station::server::DEFAULT_MAX_CONCURRENT_MISSIONS: usize
 pub const ai6::station::server::DEFAULT_RESOURCES_EVERY: core::time::Duration
+pub fn ai6::station::server::open_existing_sealing_vault(&std::path::Path, &alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>, &str) -> core::io::error::Result<alloc::sync::Arc<ai6::directorates::q::sealing::Vault>>
 pub fn ai6::station::server::open_sealing_vault(&std::path::Path, &alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>, &str) -> core::io::error::Result<alloc::sync::Arc<ai6::directorates::q::sealing::Vault>>
 pub async fn ai6::station::server::serve<F>(core::net::socket_addr::SocketAddr, F) -> core::io::error::Result<()> where F: core::future::future::Future<Output = ()> + core::marker::Send + 'static
 pub async fn ai6::station::server::serve_with_capacity<F>(core::net::socket_addr::SocketAddr, usize, F) -> core::io::error::Result<()> where F: core::future::future::Future<Output = ()> + core::marker::Send + 'static
@@ -13812,6 +13844,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::release_quarantine(&sel
 impl ai6::directorates::registry::reports::ReportStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::change_report(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
 pub fn ai6::directorates::registry::store::FileRegistry::change_report_rated(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>, ai6::directorates::registry::reports::SourceRating<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
+pub fn ai6::directorates::registry::store::FileRegistry::file_historical_report(&self, &ai6::directorates::registry::reports::Report) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::file_report(&self, &ai6::directorates::registry::reports::Report) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::put_report_clearance(&self, &ai6::directorates::registry::reports::ReportClearance) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::put_report_source(&self, &ai6::directorates::registry::reports::ReportSource) -> core::io::error::Result<()>
@@ -15941,6 +15974,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::release_quarantine(&self, 
 impl ai6::directorates::registry::reports::ReportStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::change_report(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
 pub fn ai6::directorates::registry::sql::SqlRegistry::change_report_rated(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>, ai6::directorates::registry::reports::SourceRating<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
+pub fn ai6::directorates::registry::sql::SqlRegistry::file_historical_report(&self, &ai6::directorates::registry::reports::Report) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::file_report(&self, &ai6::directorates::registry::reports::Report) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::put_report_clearance(&self, &ai6::directorates::registry::reports::ReportClearance) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::put_report_source(&self, &ai6::directorates::registry::reports::ReportSource) -> core::io::error::Result<()>
@@ -17885,6 +17919,7 @@ pub fn ai6::micro_usd(f64) -> u64
 pub fn ai6::models_of(&ai6::directorates::m::roster::Agent) -> alloc::collections::btree::set::BTreeSet<alloc::string::String>
 pub fn ai6::narrow_to_key(&mut coqui_access::model::Person, &str, &[ai6::KeyScope])
 pub fn ai6::new_uid() -> alloc::string::String
+pub fn ai6::open_existing_sealing_vault(&std::path::Path, &alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>, &str) -> core::io::error::Result<alloc::sync::Arc<ai6::directorates::q::sealing::Vault>>
 pub fn ai6::open_sealing_vault(&std::path::Path, &alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>, &str) -> core::io::error::Result<alloc::sync::Arc<ai6::directorates::q::sealing::Vault>>
 pub fn ai6::page_call_digest(&str) -> alloc::string::String
 pub fn ai6::place(&ai6::directorates::m::placement::OperationPolicy, &ai6::directorates::m::placement::PlacementRequest, &[ai6::directorates::m::placement::StationFacts]) -> ai6::directorates::m::placement::Placement
