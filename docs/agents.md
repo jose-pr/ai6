@@ -935,7 +935,11 @@ names, scopes and revisions, and a person with `config.manage` on `config:secret
 (`put`, `rotate`), grants or revokes a Station, or rotates a scope key. The value goes in a masked box that
 is emptied when the request is sent, is never shown back and is kept nowhere; the page then reads the
 request and shows what was done, or why it failed. A new secret's scope defaults to the chosen Operation's
-(`operation:ID`), a value's existing scope when the name exists, else `global`, and can be typed over.
+(`operation:ID`), a value's existing scope when the name exists, else `global`, and can be typed over. To
+verify end-to-end on a Station's host that a Station opens a sealed value, run `ai6 secret-trust check NAME`:
+it opens the value with the Station's own sealing key and trust, prints only its scope, revision, key ID
+and SHA-256 (never the value), audits the check (`secret.check`), and refuses values the Station is not a
+recipient of.
 
 Every Station writes the Registry, so its records are not themselves authenticated, and a Station keeps
 its own check: `sealing.marks`, beside its sealing key, holds the newest revision it accepted of each

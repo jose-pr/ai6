@@ -293,6 +293,16 @@ enum SecretTrustCommand {
     /// Sign every scope key record again with M's key in the Registry, after the root certified
     /// its next key.
     Resign,
+    /// Open a named sealed value on this Station's host and print only its scope, revision and
+    /// SHA-256 digest (never the value), recording an audit entry. Refuses values this Station is
+    /// not a recipient of.
+    Check {
+        /// The sealed value's name.
+        name: String,
+        /// Require the value to be in this scope (`global`, `operation:<id>`, `compartment:<id>`).
+        #[arg(long)]
+        scope: Option<String>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -2446,6 +2456,65 @@ fn secret_trust_command(
             }
             let done = vault.resign_scope_keys(now).map_err(|e| e.to_string())?;
             Ok(format!("Signed {done} scope key record(s) again\n"))
+        }
+        SecretTrustCommand::Check { name, scope } => {
+            let located = load_bootstrap(bootstrap)?;
+            let opened = open_station(&located)?;
+            let station = station_of(&located, &opened);
+            if station.is_empty() {
+                return Err(
+                    "this host has no Station ID: set `[station] id` in the bootstrap file, or \
+                     run `ai6 serve` once"
+                        .to_owned(),
+                );
+            }
+            let expected = scope
+                .as_deref()
+                .map(ai6::directorates::q::sealing::Scope::parse)
+                .transpose()
+                .map_err(|e| e.to_string())?;
+            let vault =
+                ai6::open_existing_sealing_vault(&opened.identity_dir, &opened.registry, &station)
+                    .map_err(|error| format!("this host's sealing key: {error}"))?;
+            let digest = vault
+                .check_value(&name, expected.as_ref())
+                .map_err(|e| e.to_string())?;
+            let by = std::env::var("USER")
+                .or_else(|_| std::env::var("USERNAME"))
+                .ok()
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+                .unwrap_or_else(|| "operator".to_owned());
+            let actor: String = format!("operator:{by}").chars().take(256).collect();
+            let operation = match digest.scope.owner() {
+                Some(("operation", id)) => id.to_owned(),
+                _ => String::new(),
+            };
+            let target: String = format!(
+                "{} scope={} revision={} sha256={}",
+                digest.name, digest.scope, digest.revision, digest.sha256
+            )
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(512)
+            .collect();
+            let audit = ai6::directorates::registry::store::AuditRecord {
+                id: format!("secret-check-{}", uuid::Uuid::new_v4().simple()),
+                actor,
+                action: "secret.check".to_owned(),
+                operation,
+                resource: Some(format!("station:{station}")),
+                target,
+                at: now.max(1.0),
+            };
+            opened
+                .registry
+                .record_audit(&audit)
+                .map_err(|e| format!("the audit record was not written: {e}"))?;
+            Ok(format!(
+                "station\t{station}\nname\t{}\nscope\t{}\nrevision\t{}\nkey-id\t{}\nsha256\t{}\n",
+                digest.name, digest.scope, digest.revision, digest.key_id, digest.sha256
+            ))
         }
     }
 }

@@ -160,6 +160,22 @@ pub struct ValueInfo {
     pub revision: u64,
 }
 
+/// Metadata and SHA-256 digest of a sealed value opened by a Station to verify it without exposing
+/// its plaintext.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValueDigest {
+    /// The value's name.
+    pub name: String,
+    /// The scope whose key encrypts it.
+    pub scope: Scope,
+    /// Its revision.
+    pub revision: u64,
+    /// The ID of the key it was encrypted under, hex.
+    pub key_id: String,
+    /// Lowercase hex SHA-256 of the opened value's UTF-8 bytes.
+    pub sha256: String,
+}
+
 /// An opened scope key. Wiped on drop; `Debug` shows only its ID.
 struct ScopeKey {
     id: [u8; KEY_ID_LEN],
@@ -1076,6 +1092,30 @@ impl Vault {
             revision: stored.revision,
             scope: stored.scope,
             key_id: stored.key_id,
+        })
+    }
+
+    /// Opens `name` with this Station's key and returns only its scope, revision, key ID and
+    /// SHA-256 hex digest; the plaintext is wiped on drop and never returned.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`read_value_in`](Self::read_value_in), including [`VaultError::NotNamed`] when
+    /// this Station holds no wrap of the scope's key.
+    pub fn check_value(
+        &self,
+        name: &str,
+        expected: Option<&Scope>,
+    ) -> Result<ValueDigest, VaultError> {
+        use sha2::Digest as _;
+        let opened = self.read_value_in(name, expected)?;
+        let digest = sha2::Sha256::digest(opened.value.as_bytes());
+        Ok(ValueDigest {
+            name: name.to_owned(),
+            scope: opened.scope.clone(),
+            revision: opened.revision,
+            key_id: opened.key_id.clone(),
+            sha256: hex(&digest),
         })
     }
 

@@ -59,6 +59,43 @@ impl LoginDesk {
     }
 }
 
+fn open_marks_and_trust(
+    dir: &Path,
+) -> std::io::Result<(
+    Arc<Marks>,
+    TrustFile,
+    crate::directorates::q::sealing::Trust,
+)> {
+    let marks = Arc::new(Marks::open(&dir.join(MARKS_FILE))?);
+    let trust_file = TrustFile::open(&dir.join(TRUST_FILE))?;
+    let trust = trust_file
+        .trust()?
+        .with_revocations_kept(&dir.join(REVOKED_FILE))?;
+    Ok((marks, trust_file, trust))
+}
+
+/// Opens this host's existing sealing key in `dir` without creating or publishing keys or taking up
+/// M's key: how `ai6 secret-trust check` inspects a Station's sealed values with the Station's own
+/// access and trust.
+///
+/// # Errors
+///
+/// When the sealing key does not exist or cannot be read, or when the marks or trust files fail to
+/// open.
+pub(crate) fn open_existing_vault(
+    dir: &Path,
+    registry: &Arc<dyn RegistryBackend>,
+    station: &str,
+) -> std::io::Result<Arc<Vault>> {
+    let key = Arc::new(SealingKey::open_existing(&dir.join(SEALING_KEY_FILE))?);
+    let (marks, _, trust) = open_marks_and_trust(dir)?;
+    Ok(Arc::new(
+        Vault::new(registry.clone(), station, key)
+            .with_marks(marks)
+            .with_trust(trust),
+    ))
+}
+
 /// Opens this Station's sealing key in `dir`, making it on first use, and publishes its public
 /// half, vouched for by the identity in the same directory where this build has one. The key it
 /// signs its answers to secret requests with is made beside it, and the certificate an operator
@@ -76,11 +113,7 @@ pub(crate) fn open_vault(
     let key = Arc::new(SealingKey::open_or_create(&dir.join(SEALING_KEY_FILE))?);
     registry.publish_sealing_key(&published(dir, station, &key))?;
     let answers = Arc::new(SigningKey::open_or_create(&dir.join(SIGNING_KEY_FILE))?);
-    let marks = Arc::new(Marks::open(&dir.join(MARKS_FILE))?);
-    let trust_file = TrustFile::open(&dir.join(TRUST_FILE))?;
-    let trust = trust_file
-        .trust()?
-        .with_revocations_kept(&dir.join(REVOKED_FILE))?;
+    let (marks, trust_file, trust) = open_marks_and_trust(dir)?;
     let mut weakenings = trust.weakenings();
     let signs = !trust.accepts_unsigned();
     let now = unix_seconds();

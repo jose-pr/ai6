@@ -469,6 +469,7 @@ backend_tests!(
     a_scope_key_serves_every_station_and_a_revoke_shuts_one_out,
     a_rotation_re_encrypts_every_value_of_the_scope,
     a_request_is_answered_and_a_value_moves_off_its_per_station_seal_on_every_backend,
+    check_value_reports_only_sha256_and_refuses_non_recipients,
 );
 
 /// A fleet of `a`, `b` and `c` on `store`'s Registry, each its own handle.
@@ -1203,6 +1204,31 @@ fn a_station_outside_the_scope_cannot_remove_a_value_of_it() {
     ));
     assert_eq!(a.read_value("forge").unwrap().value.as_str(), PLANTED);
     assert!(a.remove_value_in("forge", &op()).unwrap());
+}
+
+fn check_value_reports_only_sha256_and_refuses_non_recipients(store: &dyn Store) {
+    use sha2::Digest as _;
+    let (a, _b, c) = fleet_on(store);
+    a.put_scope_key(&op(), &named(&["a"]), NOW).unwrap();
+    a.write_value("forge", &op(), PLANTED, SealedExpect::Absent, NOW)
+        .unwrap();
+    let digest = a.check_value("forge", None).unwrap();
+    let expected = hex(&sha2::Sha256::digest(PLANTED.as_bytes()));
+    assert_eq!(digest.name, "forge");
+    assert_eq!(digest.scope, op());
+    assert_eq!(digest.revision, 1);
+    assert_eq!(digest.sha256, expected);
+    let shown = format!("{digest:?}");
+    assert!(!shown.contains(PLANTED), "{shown}");
+    assert!(!shown.contains(&base64_text(PLANTED.as_bytes())), "{shown}");
+    assert!(matches!(
+        c.check_value("forge", None),
+        Err(VaultError::NotNamed)
+    ));
+    assert!(matches!(
+        a.check_value("forge", Some(&Scope::global())),
+        Err(VaultError::WrongScope)
+    ));
 }
 
 #[test]

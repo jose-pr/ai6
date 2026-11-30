@@ -2084,6 +2084,268 @@ fn secret_trust_run_as_root_leaves_sealing_files_owned_by_the_directory_owner() 
     }
 }
 
+#[test]
+fn secret_trust_check_reports_sha256_and_audits_on_file_and_sqlite_and_refuses_non_recipient() {
+    use ai6::directorates::q::sealing::Scope;
+    use ai6::directorates::registry::backend::RegistryBackend;
+    use ai6::directorates::registry::sealed::SealedExpect;
+    use ai6::directorates::registry::store::FileRegistry;
+    use sha2::Digest as _;
+    use std::sync::Arc;
+
+    const SECRET_NAME: &str = "deploy-token";
+    const SECRET_VALUE: &str = "planted-check-value-0451";
+    let expected_sha256: String = sha2::Sha256::digest(SECRET_VALUE.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+
+    for backend in ["file", "sqlite"] {
+        let dir = tempfile::tempdir().unwrap();
+        let registry_location = match backend {
+            "file" => "registry".to_owned(),
+            "sqlite" => "sqlite:registry.db".to_owned(),
+            _ => unreachable!(),
+        };
+        let host_a = dir.path().join("ai6.a.cfg");
+        std::fs::write(
+            &host_a,
+            format!(
+                "[station]\nstate_dir = \"state-a\"\nid = \"host-a\"\n[registry]\nlocation = \"{registry_location}\"\n"
+            ),
+        )
+        .unwrap();
+        let host_b = dir.path().join("ai6.b.cfg");
+        std::fs::write(
+            &host_b,
+            format!(
+                "[station]\nstate_dir = \"state-b\"\nid = \"host-b\"\n[registry]\nlocation = \"{registry_location}\"\n"
+            ),
+        )
+        .unwrap();
+        let uninitialized = dir.path().join("ai6.uninit.cfg");
+        std::fs::write(
+            &uninitialized,
+            format!(
+                "[station]\nstate_dir = \"state-uninit\"\nid = \"host-c\"\n[registry]\nlocation = \"{registry_location}\"\n"
+            ),
+        )
+        .unwrap();
+
+        let secret_trust = |args: &[&str]| {
+            let output = ai6()
+                .arg("secret-trust")
+                .args(args)
+                .output()
+                .expect("the AI6 command should start");
+            assert!(
+                output.status.success(),
+                "[{backend}] secret-trust {args:?} failed: {}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap()
+        };
+
+        let root_key = dir.path().join("root.key");
+        let root_pub = secret_trust(&["keygen", "--out", root_key.to_str().unwrap()])
+            .trim()
+            .to_owned();
+        for state in ["state-a", "state-b"] {
+            let state_dir = dir.path().join(state);
+            std::fs::create_dir_all(&state_dir).unwrap();
+            secret_trust(&[
+                "pin",
+                "--out",
+                state_dir.join("sealing.trust").to_str().unwrap(),
+                "--root",
+                &root_pub,
+            ]);
+        }
+        let certify = |cfg: &std::path::Path, station: &str, hq: bool| {
+            let keys = secret_trust(&["station-keys", "--config", cfg.to_str().unwrap()]);
+            let sealing_key = keys
+                .lines()
+                .find_map(|line| line.strip_prefix("sealing-key\t"))
+                .expect("sealing-key")
+                .to_owned();
+            let signing_key = keys
+                .lines()
+                .find_map(|line| line.strip_prefix("signing-key\t"))
+                .expect("signing-key")
+                .to_owned();
+            let mut args = vec![
+                "certify-station",
+                "--issuer",
+                root_key.to_str().unwrap(),
+                "--station",
+                station,
+                "--sealing-key",
+                &sealing_key,
+                "--signing-key",
+                &signing_key,
+                "--serial",
+                "1",
+                "--days",
+                "30",
+                "--publish",
+                "--config",
+                cfg.to_str().unwrap(),
+            ];
+            if hq {
+                args.push("--headquarters");
+            }
+            secret_trust(&args);
+        };
+        certify(&host_a, "host-a", true);
+        certify(&host_b, "host-b", false);
+
+        let m_key = dir.path().join("m.key");
+        let m_pub = secret_trust(&["keygen", "--out", m_key.to_str().unwrap()])
+            .trim()
+            .to_owned();
+        let m_cert_json = secret_trust(&[
+            "certify",
+            "--root",
+            root_key.to_str().unwrap(),
+            "--subject",
+            "m",
+            "--key",
+            &m_pub,
+            "--purpose",
+            "scope-key-records",
+            "--purpose",
+            "secret-requests",
+            "--purpose",
+            "station-sealing",
+            "--serial",
+            "1",
+            "--days",
+            "30",
+        ]);
+        let m_cert = dir.path().join("m.cert");
+        std::fs::write(&m_cert, m_cert_json).unwrap();
+        secret_trust(&[
+            "seal-key",
+            "--key",
+            m_key.to_str().unwrap(),
+            "--certificate",
+            m_cert.to_str().unwrap(),
+            "--station",
+            "host-a",
+            "--config",
+            host_a.to_str().unwrap(),
+        ]);
+
+        // Seal the value only to host-a using the Station's vault directly against the Registry.
+        let registry: Arc<dyn RegistryBackend> = match backend {
+            "file" => Arc::new(FileRegistry::open(dir.path().join("registry"))),
+            "sqlite" => Arc::new(
+                ai6::directorates::registry::sql::SqlRegistry::open(&format!(
+                    "sqlite:{}",
+                    dir.path().join("registry.db").display()
+                ))
+                .unwrap(),
+            ),
+            _ => unreachable!(),
+        };
+        {
+            let vault_a =
+                ai6::open_sealing_vault(&dir.path().join("state-a"), &registry, "host-a").unwrap();
+            let scope = Scope::operation("alpha").unwrap();
+            vault_a
+                .put_scope_key(
+                    &scope,
+                    &[ai6::directorates::q::sealing::Recipient::named("host-a")],
+                    1_790_000_000.0,
+                )
+                .unwrap();
+            vault_a
+                .write_value(
+                    SECRET_NAME,
+                    &scope,
+                    SECRET_VALUE,
+                    SealedExpect::Absent,
+                    1_790_000_000.0,
+                )
+                .unwrap();
+        }
+
+        // Authorized recipient host-a succeeds, prints scope/revision/sha256, never prints value,
+        // and writes an audit entry.
+        let check_a = ai6()
+            .args(["secret-trust", "check", SECRET_NAME, "--config"])
+            .arg(&host_a)
+            .output()
+            .unwrap();
+        let out_a = String::from_utf8(check_a.stdout).unwrap();
+        let err_a = String::from_utf8(check_a.stderr).unwrap();
+        assert!(check_a.status.success(), "[{backend}] {out_a}{err_a}");
+        assert!(
+            out_a.contains("scope\toperation:alpha\n"),
+            "[{backend}] {out_a}"
+        );
+        assert!(out_a.contains("revision\t1\n"), "[{backend}] {out_a}");
+        assert!(
+            out_a.contains(&format!("sha256\t{expected_sha256}\n")),
+            "[{backend}] {out_a}"
+        );
+        assert!(
+            !out_a.contains(SECRET_VALUE) && !err_a.contains(SECRET_VALUE),
+            "[{backend}] secret value must never be printed: {out_a}{err_a}"
+        );
+
+        let audit = registry.list_audit(20).unwrap();
+        let checked = audit
+            .iter()
+            .find(|entry| entry.action == "secret.check")
+            .expect("secret.check audit record");
+        assert_eq!(checked.resource.as_deref(), Some("station:host-a"));
+        assert_eq!(checked.operation, "alpha");
+        assert!(
+            checked.target.contains(SECRET_NAME) && checked.target.contains(&expected_sha256),
+            "{checked:?}"
+        );
+        assert!(!checked.target.contains(SECRET_VALUE), "{checked:?}");
+
+        // Non-recipient host-b is refused and sees neither value nor hash.
+        let check_b = ai6()
+            .args(["secret-trust", "check", SECRET_NAME, "--config"])
+            .arg(&host_b)
+            .output()
+            .unwrap();
+        let out_b = String::from_utf8(check_b.stdout).unwrap();
+        let err_b = String::from_utf8(check_b.stderr).unwrap();
+        assert!(
+            !check_b.status.success(),
+            "[{backend}] non-recipient should fail: {out_b}{err_b}"
+        );
+        assert!(
+            err_b.contains("not sealed to this Station"),
+            "[{backend}] {err_b}"
+        );
+        assert!(
+            !out_b.contains(SECRET_VALUE)
+                && !err_b.contains(SECRET_VALUE)
+                && !out_b.contains(&expected_sha256)
+                && !err_b.contains(&expected_sha256),
+            "[{backend}] {out_b}{err_b}"
+        );
+
+        // An uninitialized host without the Station's sealing key is refused and creates no key.
+        let check_uninit = ai6()
+            .args(["secret-trust", "check", SECRET_NAME, "--config"])
+            .arg(&uninitialized)
+            .output()
+            .unwrap();
+        assert!(
+            !check_uninit.status.success(),
+            "[{backend}] uninitialized host should fail"
+        );
+        assert!(!dir.path().join("state-uninit/sealing.key").exists());
+    }
+}
+
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()

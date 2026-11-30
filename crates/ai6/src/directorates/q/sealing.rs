@@ -26,7 +26,9 @@ mod stations;
 pub(crate) use ownership::match_dir_owner;
 use ownership::{check_dir_owner, parent_dir, sealing_file_error};
 
-pub use envelope::{OpenedValue, Scope, ScopeKeyInfo, ValueInfo, list_scopes, list_values};
+pub use envelope::{
+    OpenedValue, Scope, ScopeKeyInfo, ValueDigest, ValueInfo, list_scopes, list_values,
+};
 pub use marks::{MARKS_FILE, Marks};
 pub use requests::{RequestStatus, SecretOutcome, SecretRequest, ask, status};
 pub use signing::{
@@ -70,6 +72,37 @@ impl SealingKey {
         Self(crypto_box::SecretKey::generate(&mut OsRng))
     }
 
+    fn from_text_for(path: &Path, text: &str) -> io::Result<Self> {
+        let text = Zeroizing::new(text.to_owned());
+        let bytes = Zeroizing::new(from_base64(text.trim()).ok_or_else(|| bad_key(path))?);
+        let bytes: [u8; 32] = bytes.as_slice().try_into().map_err(|_| bad_key(path))?;
+        Ok(Self(crypto_box::SecretKey::from_bytes(bytes)))
+    }
+
+    /// Opens an existing sealing key in `path` without creating one.
+    ///
+    /// # Errors
+    ///
+    /// When the file does not exist, cannot be read, or holds no key; the message names the path,
+    /// never the key.
+    pub fn open_existing(path: &Path) -> io::Result<Self> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!(
+                        "{} does not exist (this host has no sealing key yet)",
+                        path.display()
+                    ),
+                ));
+            }
+            Err(error) => return Err(sealing_file_error(path, "read", error)),
+        };
+        tighten_existing(path)?;
+        Self::from_text_for(path, &text)
+    }
+
     /// The key in `path`, creating it readable only by this user on first use.
     ///
     /// # Errors
@@ -80,10 +113,7 @@ impl SealingKey {
         match std::fs::read_to_string(path) {
             Ok(text) => {
                 tighten_existing(path)?;
-                let text = Zeroizing::new(text);
-                let bytes = Zeroizing::new(from_base64(text.trim()).ok_or_else(|| bad_key(path))?);
-                let bytes: [u8; 32] = bytes.as_slice().try_into().map_err(|_| bad_key(path))?;
-                Ok(Self(crypto_box::SecretKey::from_bytes(bytes)))
+                Self::from_text_for(path, &text)
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let key = Self::generate();

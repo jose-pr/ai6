@@ -816,6 +816,21 @@ pub fn open_sealing_vault(
     logins::open_vault(dir, registry, station)
 }
 
+/// Opens this host's existing sealing key in `dir` without creating or publishing keys, as
+/// `ai6 secret-trust check` needs.
+///
+/// # Errors
+///
+/// When the sealing key does not exist or cannot be read, or when the marks or trust files fail to
+/// open.
+pub fn open_existing_sealing_vault(
+    dir: &std::path::Path,
+    registry: &Arc<dyn RegistryBackend>,
+    station: &str,
+) -> io::Result<Arc<crate::directorates::q::sealing::Vault>> {
+    logins::open_existing_vault(dir, registry, station)
+}
+
 /// Runs the daemon with explicit configuration, including optional Universal Exports publication.
 pub async fn serve_with_options<F>(mut config: ServeConfig, shutdown: F) -> io::Result<()>
 where
