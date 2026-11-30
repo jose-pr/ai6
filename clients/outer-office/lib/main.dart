@@ -17,9 +17,10 @@ import 'package:guatiao/guatiao.dart' as guatiao;
 
 import 'access/access_page.dart';
 import 'compartments/compartments_page.dart';
-import 'access/access_words.dart';
 import 'audit/audit_page.dart';
 import 'agents/agent_hub.dart';
+import 'access/person_hub.dart';
+import 'shell/operator_popover.dart';
 import 'agents/agents_page.dart';
 import 'agents/scorecard.dart';
 import 'pools/models_section.dart';
@@ -41,8 +42,6 @@ import 'controls/mission_actions.dart';
 import 'green_ink/green_ink_page.dart';
 import 'held/held_briefs_page.dart';
 import 'issues/linked_issues.dart';
-import 'factors/second_factor_section.dart';
-import 'keys/keys_section.dart';
 import 'pools/pools_page.dart';
 import 'sleepers/sleeper_summary.dart';
 import 'sleepers/sleepers_page.dart';
@@ -61,8 +60,6 @@ import 'routes/oo_filters.dart';
 import 'routes/oo_route.dart';
 import 'routes/oo_router.dart';
 import 'stations/station_hub.dart';
-import 'settings/connection_settings.dart';
-import 'settings/oo_settings_section.dart';
 import 'settings/oo_config.dart';
 import 'settings/oo_config_file.dart';
 import 'shell/app_window.dart';
@@ -84,7 +81,6 @@ import 'shell/overview_page.dart';
 import 'shell/runs_page.dart';
 import 'shell/sign_in_page.dart';
 import 'shell/top_bar.dart';
-import 'theme/oo_appearance.dart';
 import 'theme/oo_art.dart';
 import 'theme/oo_icon.dart';
 import 'theme/oo_theme.dart';
@@ -6582,6 +6578,7 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
     if (board.demo || board.canReadAudit) OoPage.audit,
     if (board.canOpenAccess) OoPage.access,
     if (board.canOpenCompartments) OoPage.compartments,
+    OoPage.profile,
   ];
 
   void _openRun(BuildContext context, RunSummary run) {
@@ -6686,6 +6683,11 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
                     ),
                 ],
               ),
+            ),
+            OoPage.profile => PersonHub(
+              board: board,
+              route: route,
+              onRoute: onRoute,
             ),
             OoPage.stations => StationsPage(
               board: board,
@@ -6895,7 +6897,13 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
             builder: (context, _) => UserChip(
               run: widget.board.userSession,
               compact: width < OoBreakpoints.wide,
-              onPressed: () => _showOperatorMenu(context, widget.board),
+              onPressed: () => unawaited(
+                showOperatorPopover(
+                  context,
+                  widget.board,
+                  onOpenAccount: () => _openRoute(profileRoute()),
+                ),
+              ),
             ),
           ),
         ],
@@ -8149,162 +8157,6 @@ class _AgentRoleEditorDialogState extends State<AgentRoleEditorDialog> {
           OoLinkTo.station(resource.substring('station:'.length)),
         )
       : (resource, null);
-}
-
-Future<void> _showOperatorMenu(BuildContext context, MissionBoard board) async {
-  final identity = board.demo ? null : board.loadUserSession();
-  await showDialog<void>(
-    context: context,
-    builder: (dialogContext) => AlertDialog(
-      title: const Text('Operator account'),
-      content: SizedBox(
-        width: 440,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 440),
-          child: SingleChildScrollView(
-            child: AnimatedBuilder(
-              animation: board,
-              builder: (context, _) => Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (board.demo)
-                    const Text('Demo data · no signed-in operator')
-                  else
-                    FutureBuilder<UserSessionSummary>(
-                      future: identity,
-                      builder: (context, snapshot) {
-                        if (snapshot.hasError) {
-                          return const Text('Account details are unavailable.');
-                        }
-                        if (!snapshot.hasData) {
-                          return const LinearProgressIndicator();
-                        }
-                        final account = snapshot.requireData;
-                        final expiresAt = DateTime.fromMillisecondsSinceEpoch(
-                          (account.expiresAt * 1000).round(),
-                          isUtc: true,
-                        );
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              account.displayName?.isNotEmpty == true
-                                  ? account.displayName!
-                                  : account.name,
-                            ),
-                            Text('Person ID: ${account.personId}'),
-                            const SizedBox(height: 6),
-                            Text('Access expires: ${expiresAt.toLocal()}'),
-                            if (account.groups.isNotEmpty) ...[
-                              const SizedBox(height: 10),
-                              const Text('Directory groups'),
-                              Wrap(
-                                spacing: 6,
-                                children: [
-                                  for (final group in account.groups)
-                                    Chip(label: Text(group)),
-                                ],
-                              ),
-                            ],
-                            const SizedBox(height: 10),
-                            const Text('Your access by Operation'),
-                            if (account.operations.isEmpty)
-                              const Text('No AI6 actions are granted.')
-                            else
-                              for (final operation in account.operations)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 8),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        'Operation ${OperationNames.of(operation.operationId)}',
-                                      ),
-                                      OoAccessSummary(operation.actions),
-                                    ],
-                                  ),
-                                ),
-                          ],
-                        );
-                      },
-                    ),
-                  if (!board.demo) ...[
-                    const SizedBox(height: 18),
-                    KeysSection(board: board),
-                    const SizedBox(height: 18),
-                    SecondFactorSection(board: board),
-                  ],
-                  const SizedBox(height: 18),
-                  _ThemeChooser(board: board),
-                  if (!kIsWeb && !board.demo) ...[
-                    const SizedBox(height: 18),
-                    ConnectionSettings(),
-                  ],
-                  if (!board.demo) ...[
-                    const SizedBox(height: 18),
-                    kIsWeb
-                        ? OoSettingsSection(read: () => webConfigText)
-                        : OoSettingsSection(
-                            read: readDesktopConfig,
-                            write: writeDesktopConfig,
-                            path: desktopConfigPath(),
-                          ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-      actions: [
-        if (!board.demo)
-          FilledButton.icon(
-            style: ooDangerButton(OoTokens.of(dialogContext)),
-            onPressed: () {
-              Navigator.pop(dialogContext);
-              unawaited(board.logout());
-            },
-            icon: const Icon(Icons.logout),
-            label: const Text('Sign out'),
-          ),
-        TextButton(
-          onPressed: () => Navigator.pop(dialogContext),
-          child: const Text('Close'),
-        ),
-      ],
-    ),
-  );
-}
-
-/// The operator menu's appearance settings, applied and stored at once.
-class _ThemeChooser extends StatelessWidget {
-  const _ThemeChooser({required this.board});
-
-  final MissionBoard board;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      OoAppearanceChooser(
-        themeId: board.themeId,
-        backdrop: board.backdrop,
-        onTheme: board.setThemeId,
-        onBackdrop: board.setBackdrop,
-      ),
-      if (board.userSession != null && !board.moneypennyServed) ...[
-        const SizedBox(height: 18),
-        Text(
-          moneypennyOffNote,
-          style: Theme.of(context).textTheme.bodySmall
-              ?.copyWith(color: OoTokens.of(context).muted),
-        ),
-      ],
-    ],
-  );
 }
 
 /// What Settings says on a deployment that does not serve Moneypenny.

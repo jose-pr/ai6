@@ -1374,10 +1374,13 @@ void main() {
     await tester.tap(find.byTooltip('Your account and settings'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Person ID: operator-007'), findsOneWidget);
-    expect(find.text('Your access by Operation'), findsOneWidget);
-    expect(find.byTooltip('mission.read'), findsOneWidget);
-    expect(find.byTooltip('run.read'), findsOneWidget);
+    expect(find.text('Operator 007'), findsOneWidget);
+    expect(find.text('field'), findsOneWidget);
+    expect(
+      find.text('Person ID: operator-007'),
+      findsNothing,
+      reason: 'the popover is short; the account page has the rest',
+    );
     await tester.ensureVisible(find.text('Light'));
     await tester.tap(find.text('Light'));
     await tester.pumpAndSettle();
@@ -1386,8 +1389,15 @@ void main() {
     await tester.tap(find.byType(SwitchListTile));
     await tester.pumpAndSettle();
     expect(board.backdrop, isFalse);
-    await tester.tap(find.text('Close'));
+    await tester.ensureVisible(find.text('Open my account'));
+    await tester.tap(find.text('Open my account'));
     await tester.pumpAndSettle();
+    expect(find.text('Person ID: operator-007'), findsOneWidget);
+    await tester.tap(find.text('Permissions'));
+    await tester.pumpAndSettle();
+    expect(find.text('Your access by Operation'), findsOneWidget);
+    expect(find.byTooltip('mission.read'), findsOneWidget);
+    expect(find.byTooltip('run.read'), findsOneWidget);
   });
 
   testWidgets('audit log navigation is permission-gated and shows metadata', (

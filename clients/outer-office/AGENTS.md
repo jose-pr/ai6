@@ -107,7 +107,7 @@ a refusal shows in the gateway's own `{"error"}` words. Its verbs show only to w
 Run now on a standing Sleeper with a Run in flight asks before superseding it. A Mission's Sleeper origin
 (`MissionNameLine`) links to its row (`OoLinkTo.sleeper`).
 
-`lib/keys/keys_section.dart` is the Keys section of the operator account dialog: the signed-in
+`lib/keys/keys_section.dart` is the Keys section of the account page (`lib/access/person_hub.dart`, `#/profile`): the signed-in
 person's API keys through `/v1/user/keys` (`?all=true` for an administrator with `account.manage`).
 A new key's secret is shown once in a dialog and held nowhere else; a revoke asks first.
 

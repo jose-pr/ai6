@@ -113,7 +113,7 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
   each item's page and, under **Your requests**, lists the controls you asked for that are
   not yet applied or refused, offering **Check again** on an outcome unknown), a **Demo
   data** chip in the demo, Settings, and the person's chip (initials, name and
-  first directory group) opening the operator menu.
+  first directory group) opening a small account panel (name, groups, appearance, **Open my account**, sign-out).
 - Freshness: each source (Stations, Runs, Missions, held briefs, green ink, Mission
   proposals, timeline) is read on its own. A failed read keeps that source's last data and
   the page says "Last updated 14:02:31"; while the gateway is unreachable a strip says so
@@ -200,8 +200,8 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
   it. Her menu's **Her pages** lists your pages, then those shared with you, which say whose
   they are and only open. Only you, and whoever you share a page with, can open it.
 - Audit log for operators with `audit.read`, each action in words with its name on hover;
-  operator menu with identity, effective
-  permissions per Operation, appearance and sign-out.
+  the account page (`#/profile`, tabs Overview, Permissions with a tester, API keys, Compartments,
+  Moneypenny memory, Preferences and Audit trail) and sign-out.
 - Sign-in: the wordmark over the theme's wallpaper, the account and password form, and the
   reason a try was refused; the login limit's wait counts down and holds **Continue**.
 - Six themes from the Outer Office design kit (Night Ops, the default, Black Ops, Dusk,

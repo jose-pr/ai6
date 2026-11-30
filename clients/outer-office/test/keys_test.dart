@@ -304,15 +304,18 @@ void main() {
     expect(find.text('Owner: ada'), findsOneWidget);
   });
 
-  testWidgets("the operator account dialog holds the person's Keys", (
-    tester,
-  ) async {
+  testWidgets("the account page holds the person's Keys", (tester) async {
     final (board, _) = await _open(tester, [_key('k-1', 'ci')]);
     await tester.pumpWidget(
       OuterOfficeApp(board: board, desktopWindows: false),
     );
     await tester.pumpAndSettle();
     await tester.tap(find.byType(UserChip));
+    await tester.pumpAndSettle();
+    expect(find.text('Keys'), findsNothing, reason: 'the popover has no keys');
+    await tester.tap(find.byKey(const ValueKey('operator-open-account')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('API keys'));
     await tester.pumpAndSettle();
     expect(find.text('Keys'), findsOneWidget);
     expect(find.text('ci'), findsOneWidget);

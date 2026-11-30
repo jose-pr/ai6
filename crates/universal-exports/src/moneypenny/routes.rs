@@ -99,6 +99,16 @@ const AGENT_TABS: &[&str] = &[
 const GREEN_INK_TABS: &[&str] = &["inbox", "expired", "classes"];
 const BRIEFING_TABS: &[&str] = &["proposals", "held"];
 const ACCESS_TABS: &[&str] = &["roles", "rules", "accounts", "check"];
+/// The tabs of a person's page.
+const PROFILE_TABS: &[&str] = &[
+    "overview",
+    "permissions",
+    "keys",
+    "compartments",
+    "memory",
+    "preferences",
+    "audit",
+];
 const ROSTER_KINDS: &[&str] = &[
     "operation",
     "agent",
@@ -160,10 +170,11 @@ pub(crate) enum Page {
     Charges,
     Sleepers,
     NewMission,
+    Profile,
 }
 
 impl Page {
-    const ALL: [Self; 19] = [
+    const ALL: [Self; 20] = [
         Self::Overview,
         Self::Operations,
         Self::Missions,
@@ -183,6 +194,7 @@ impl Page {
         Self::Charges,
         Self::Sleepers,
         Self::NewMission,
+        Self::Profile,
     ];
 
     /// The page's name in both forms.
@@ -207,6 +219,7 @@ impl Page {
             Self::Charges => "charges",
             Self::Sleepers => "sleepers",
             Self::NewMission => "new_mission",
+            Self::Profile => "profile",
         }
     }
 
@@ -329,6 +342,7 @@ impl Page {
             Self::Compartments => &[("compartment_id", Identifier)],
             Self::Pages => &[("page_id", Identifier)],
             Self::NewMission => &[("operation_id", Identifier)],
+            Self::Profile => &[("tab", OneOf(PROFILE_TABS)), ("person_id", Identifier)],
             Self::Sleepers => &[("operation_id", Identifier), ("sleeper", Identifier)],
             Self::Charges => &[
                 ("charge", OneOf(&["m"])),

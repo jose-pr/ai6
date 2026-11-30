@@ -55,6 +55,9 @@
     {"json": {"page": "roster", "kind": "agent", "key": "008"}, "uri": "app:/roster?kind=agent&key=008"},
     {"json": {"page": "new_mission", "operation_id": "G"}, "uri": "app:/new_mission?operation_id=G"},
     {"json": {"page": "new_mission"}, "uri": "app:/new_mission"},
+    {"json": {"page": "profile"}, "uri": "app:/profile"},
+    {"json": {"page": "profile", "tab": "keys", "person_id": "ana"}, "uri": "app:/profile?tab=keys&person_id=ana"},
+    {"json": {"page": "agents", "tab": "routes", "agent": "moneypenny"}, "uri": "app:/agents?tab=routes&agent=moneypenny"},
     {"json": {"page": "roster", "kind": "station", "station_id": "worker"}, "uri": "app:/roster?kind=station&station_id=worker"},
     {"json": {"page": "pools", "operation_id": "G", "pool": "claude-max"}, "uri": "app:/pools?operation_id=G&pool=claude-max"},
     {"json": {"page": "pools", "mission_id": "G-42"}, "uri": "app:/pools?mission_id=G-42"},
@@ -158,7 +161,8 @@
   "hub_tabs": {
     "stations": ["overview", "theaters", "charge", "settings", "overrides", "placement", "audit"],
     "operations": ["overview", "missions", "reports", "agents", "charge", "access", "memory", "timeline", "configuration"],
-    "agents": ["agents", "roles", "standing", "routes", "scorecard", "loadout", "missions", "configuration"]
+    "agents": ["agents", "roles", "standing", "routes", "scorecard", "loadout", "missions", "configuration"],
+    "profile": ["overview", "permissions", "keys", "compartments", "memory", "preferences", "audit"]
   },
   "missions": {
     "board": [

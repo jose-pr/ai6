@@ -31,21 +31,17 @@ List<double> tops(WidgetTester tester, List<String> labels) => [
 
 void main() {
   group('the groups', () {
-    test(
-      'every page but her pages and the New Mission form is in one group',
-      () {
-        final grouped = [
-          for (final group in OoRailGroup.values) ...group.pages,
-        ];
-        expect(grouped.toSet(), hasLength(grouped.length));
-        expect(
-          grouped.toSet(),
-          OoPage.values.toSet()
-            ..remove(OoPage.pages)
-            ..remove(OoPage.newMission),
-        );
-      },
-    );
+    test('every page but her pages, the New Mission form and the account page is in one group', () {
+      final grouped = [for (final group in OoRailGroup.values) ...group.pages];
+      expect(grouped.toSet(), hasLength(grouped.length));
+      expect(
+        grouped.toSet(),
+        OoPage.values.toSet()
+          ..remove(OoPage.pages)
+          ..remove(OoPage.newMission)
+          ..remove(OoPage.profile),
+      );
+    });
 
     test('a group with nothing the person may see is left out', () {
       final groups = OoRailGroup.of(const [

@@ -111,7 +111,11 @@ enum OoPage {
 
   /// The pages she published for the person and those shared with them; opened from her chat
   /// or a page's link, not the rail.
-  pages('pages', 'Her pages', OoIconName.moneypenny, '');
+  pages('pages', 'Her pages', OoIconName.moneypenny, ''),
+
+  /// A person's page: the signed-in person's own account, or another person's from Access;
+  /// opened from the account chip or an Accounts row, not the rail.
+  profile('profile', 'Account', OoIconName.settings, '');
 
   const OoPage(this.id, this.label, this.iconName, this.purpose);
 

@@ -8,6 +8,8 @@ import '../routes/oo_route.dart';
 import '../widgets/oo_data_table.dart';
 import '../widgets/oo_principals.dart';
 import 'access_api.dart';
+import '../shell/oo_link.dart';
+import 'person_hub.dart' show profileRoute;
 import 'account_pins_dialog.dart';
 
 /// A row of the Accounts table: a local account, or a person a directory knows who has signed in.
@@ -198,7 +200,11 @@ class _AccountsTabState extends State<AccountsTab> {
                 label: 'Name',
                 flex: 3,
                 sortKey: (row) => row.name.toLowerCase(),
-                cell: (context, row) => Text(row.name),
+                cell: (context, row) => OoLink(
+                  row.name,
+                  route: profileRoute(person: row.id),
+                  semanticLabel: 'Open the page of ${row.name}',
+                ),
               ),
               OoColumn(
                 id: 'groups',

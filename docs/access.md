@@ -139,8 +139,8 @@ key at once: the next request with it is refused. An administrator holding `acco
 cannot see or revoke yours. Every use that changes something is audited under the person and the
 key (`ID via key KEYID`).
 
-Outer Office shows the person's keys in a **Keys** section of their profile (the operator
-account dialog), with the same make, list and revoke.
+Outer Office shows the person's keys in the **API keys** tab of their account page (`#/profile`), with the
+same make, list and revoke.
 
 ## People by name
 
