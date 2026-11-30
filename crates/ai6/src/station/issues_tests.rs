@@ -29,6 +29,41 @@ struct Recording {
     calls: Arc<Mutex<Calls>>,
 }
 
+#[cfg(feature = "cables-mcp")]
+pub(in crate::station) struct RecordedPosts {
+    tracker: Recording,
+    calls: Arc<Mutex<Calls>>,
+}
+
+#[cfg(feature = "cables-mcp")]
+impl RecordedPosts {
+    pub(in crate::station) fn build(
+        &self,
+        provider: &str,
+        _: &toml::Table,
+    ) -> Result<Box<dyn Tracker>, String> {
+        assert_eq!(provider, "github");
+        Ok(Box::new(self.tracker.clone()))
+    }
+
+    pub(in crate::station) fn posted(&self) -> Vec<TrackerPost> {
+        self.calls.lock().unwrap().posted.clone()
+    }
+}
+
+#[cfg(feature = "cables-mcp")]
+pub(in crate::station) fn recording_posts() -> RecordedPosts {
+    let calls = Arc::new(Mutex::new(Calls::default()));
+    let tracker = Recording {
+        prefix: "o/r#",
+        children: "none",
+        remote_links: false,
+        refuse_create: false,
+        calls: calls.clone(),
+    };
+    RecordedPosts { tracker, calls }
+}
+
 impl Tracker for Recording {
     fn capabilities(&self, _: Option<String>) -> Result<TrackerCapabilities, ProviderError> {
         Ok(TrackerCapabilities {

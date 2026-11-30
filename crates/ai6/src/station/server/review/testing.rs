@@ -18,7 +18,8 @@ pub(super) static AUTHOR_STARTS: Mutex<Vec<AgentStart>> = Mutex::new(Vec::new())
 /// Each author's resume, as the handler was asked for it.
 pub(super) static AUTHOR_RESUMES: Mutex<Vec<AgentResume>> = Mutex::new(Vec::new());
 /// Each reviewer's start, as the handler was asked for it.
-pub(super) static REVIEWER_STARTS: Mutex<Vec<AgentStart>> = Mutex::new(Vec::new());
+pub(in crate::station::server) static REVIEWER_STARTS: Mutex<Vec<AgentStart>> =
+    Mutex::new(Vec::new());
 /// The Run IDs a stream has reported, which are all a resume can find.
 static REPORTED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -230,6 +231,10 @@ fn answer(model: &str, prompt: &str) -> Vec<AgentEvent> {
         return done(PASS);
     }
     match model {
+        "publish-draft" => {
+            done(r#"{"decision":"publish","text":"The tests pass under the cover identity."}"#)
+        }
+        "refuse-draft" => done(r#"{"decision":"refuse","reason":"The claim needs evidence."}"#),
         "pass" | "pass-2" => done(PASS),
         "redo" => done(REDO),
         "abstain" => done("{\"vote\": \"abstain\", \"reasons\": [\"not my field\"]}"),

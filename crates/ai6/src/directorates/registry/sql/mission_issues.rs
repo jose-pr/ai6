@@ -9,8 +9,9 @@ use crate::directorates::registry::mission_issues::{
     IssueLink, IssueProposal, IssueQuestion, IssueReply, IssueSnapshot, IssueTables, LinkState,
     MissionIssueStore, OutboxEntry, OutboxSettle, OutboxState, QuestionState, ReplyState, adopt_in,
     ask_in, begin_in, decide_proposal_in, due_in, link_issue_in, mark_reply_in, mark_told_in,
-    propose_in, queue_in, record_created_in, resolve_held_in, set_branch_in, set_snapshot_in,
-    set_status_in, settle_in, settle_question_in, store_reply_in, unlink_in,
+    propose_in, queue_in, record_created_in, resolve_held_in, resolve_publication_in,
+    set_branch_in, set_snapshot_in, set_status_in, settle_in, settle_question_in, store_reply_in,
+    unlink_in,
 };
 
 /// The two tables, inside one transaction at `revision`.
@@ -501,6 +502,24 @@ impl MissionIssueStore for SqlRegistry {
     ) -> io::Result<Option<OutboxEntry>> {
         self.write(|tx, revision| {
             resolve_held_in(&mut SqlTables { tx, revision }, id, approved, reason)
+        })
+    }
+
+    fn resolve_outbox_publication(
+        &self,
+        id: &str,
+        publisher: &str,
+        decision: Result<(&str, Option<&str>), &str>,
+    ) -> io::Result<Option<OutboxEntry>> {
+        let limits = &self.current_limits().issues;
+        self.write(|tx, revision| {
+            resolve_publication_in(
+                &mut SqlTables { tx, revision },
+                id,
+                publisher,
+                decision,
+                limits,
+            )
         })
     }
 }

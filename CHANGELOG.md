@@ -407,6 +407,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Run tool instructions direct Agents to post linked-issue comments through `issue_comment` or an
   AI6 skill that calls it. The Station sends them using the Source's tracker identity.
 
+- An Operation can enable a publisher Agent for issue comments and questions through
+  `[operation.ID.issues.publisher]`. An answer-only Run receives the draft, cover identity, tone
+  and formatting instructions. The Station posts the replacement or records the refusal reason,
+  keeps both versions in the outbox and audits their digests on the Mission timeline. Unavailable
+  publishers leave drafts waiting. Omitting the setting sends posts directly.
+
 - Pool accounts' usage is read when something asks, never on a timer. Handlers report their usage (`AgentHandler::usage_support` and `usage`,
   with the buckets of `coqui-acp`'s usage model): Codex through `account/rateLimits/read`, Antigravity through
   agy's loopback quota (a running Session's, else a private `agy acp` with an empty session), Claude Code and

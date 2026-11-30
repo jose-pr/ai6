@@ -173,6 +173,7 @@ impl<'a> Round<'a> {
         if !operation.vetting.enabled
             || is_review(brief)
             || crate::directorates::m::review::is_panel_review(brief)
+            || is_publication_brief(brief)
         {
             return Admission::Place;
         }
@@ -1020,11 +1021,32 @@ fn reviewer_available(state: &DaemonState, operation: &Operation) -> bool {
 /// the Mission keeps.
 pub(super) fn is_review_mission(mission: &Mission) -> bool {
     super::review::is_panel_mission(mission)
+        || is_publication_review(mission)
         || (mission.role_id.as_deref() == Some(CHIEF_OF_STAFF_ROLE)
             && mission
                 .provenance
                 .as_ref()
                 .is_some_and(|provenance| provenance.origin == Origin::Review))
+}
+
+fn is_publication_brief(brief: &Brief) -> bool {
+    #[cfg(feature = "cables-mcp")]
+    return super::issues::is_publication_brief(brief);
+    #[cfg(not(feature = "cables-mcp"))]
+    {
+        let _ = brief;
+        false
+    }
+}
+
+fn is_publication_review(mission: &Mission) -> bool {
+    #[cfg(feature = "cables-mcp")]
+    return super::issues::is_publication_review(mission);
+    #[cfg(not(feature = "cables-mcp"))]
+    {
+        let _ = mission;
+        false
+    }
 }
 
 /// Where a review works: a new directory of its own under the temporary directory, named at

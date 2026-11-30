@@ -28,6 +28,7 @@ use crate::station::limits::SourceLimits;
 use crate::station::sources::{Reopen, SourceSetup, StatusWords, instance_comments, source_setups};
 use crate::station::tracker_decisions;
 use guatiao::{Status, library::ProviderError};
+use sha2::{Digest, Sha256};
 
 /// `blocked_reason` of a Mission waiting for an answer on its issue.
 pub(crate) const ISSUE_REASON: &str = "issue";
@@ -258,6 +259,25 @@ pub(crate) fn audit(registry: &dyn RegistryBackend, what: &str, entry: &OutboxEn
     }
     if let Some(error) = &entry.error {
         event = event.detail("reason", error.clone());
+    }
+    if matches!(what, "reviewed" | "refused")
+        && let (Some(publisher), Some(draft)) = (
+            entry.payload["publication"]["agent"].as_str(),
+            entry.payload["publication"]["draft"].as_str(),
+        )
+    {
+        let hex = |bytes: &[u8]| -> String {
+            Sha256::digest(bytes)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect()
+        };
+        event = event
+            .detail("publisher", publisher)
+            .detail("draft_sha256", hex(draft.as_bytes()));
+        if what == "reviewed" {
+            event = event.detail("published_sha256", hex(entry.body.as_bytes()));
+        }
     }
     let _ = registry.record_event(&event);
 }
@@ -1811,6 +1831,8 @@ mod tests {
 #[cfg(test)]
 #[path = "issues_tests.rs"]
 mod creating_tests;
+#[cfg(all(test, feature = "cables-mcp"))]
+pub(super) use creating_tests::recording_posts;
 
 #[cfg(test)]
 #[path = "issues_live_tests.rs"]

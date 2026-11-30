@@ -305,6 +305,32 @@ posts_per_hour = 6
 These tables are generated from the settings' own declaration, and a test fails when they
 differ. Any count may be `"none"`. `posts_per_hour = 600` or `create = "direct"` is a weakening.
 
+Set `publisher` on the Operation's issue policy to have an Agent review comments and
+questions before they go to the tracker.
+
+```toml
+[operation.G.issues.publisher]
+role = "publisher"
+tone = "Concise and factual"
+formatting = "Lead with the result. Remove internal identifiers and paths."
+```
+
+<!-- schema:record.operation.issues.publisher:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `role` | `publisher` | **Publisher role.** The Agent role that reviews drafts. |
+| `tone` | `` | **Tone.** The tone to use in the tracker. |
+| `formatting` | `` | **Formatting and redaction.** Formatting and redaction instructions. |
+<!-- schema:record.operation.issues.publisher:end -->
+
+Register the role and assign it to an Agent. Configure model authentication in the
+Agent's environment, as for other answer-only reviews. The publisher gets the
+draft and the Operation's `cover_identity` and returns replacement text or a reason
+to refuse. The Station checks the replacement, adds the cover footer, and keeps
+the draft and reviewed text in the outbox with an audit event on the Mission. A
+post waits when the publisher is unavailable, and any required green ink covers
+the reviewed text. Omit `publisher` to send directly through the same outbox.
+
 ## Green ink
 
 `green_ink` says which irreversible steps an Agent must ask a person to sign

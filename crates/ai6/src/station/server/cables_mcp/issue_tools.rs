@@ -210,7 +210,7 @@ impl CableTools {
 
     /// Comment on a linked issue.
     #[tool(
-        description = "Comment on a linked issue you may write to (the source, a related issue a person accepted, a child you created). Returns status queued (the comment is sent by the Station), pending (green ink is needed first) or refused with the rule. Never include secrets."
+        description = "Comment on a linked issue you may write to (the source, a related issue a person accepted, a child you created). Returns status queued (the comment is sent by the Station), pending (publisher review or green ink is needed first) or refused with the reason. Never include secrets."
     )]
     async fn issue_comment(&self, Parameters(args): Parameters<CommentArgs>) -> String {
         self.with_issues(move |desk, caller| {

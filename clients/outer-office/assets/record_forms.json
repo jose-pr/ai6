@@ -745,6 +745,35 @@
               "description": "`final`: an Agent comments once per Mission, as its closing note; `any`: whenever, within the post limits; `none`: never.",
               "default": "final"
             },
+            "publisher": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "title": "Publisher role",
+                  "description": "The Agent role that reviews drafts.",
+                  "default": "publisher"
+                },
+                "tone": {
+                  "type": "string",
+                  "title": "Tone",
+                  "description": "The tone to use in the tracker.",
+                  "default": ""
+                },
+                "formatting": {
+                  "type": "string",
+                  "title": "Formatting and redaction",
+                  "description": "Formatting and redaction instructions.",
+                  "default": ""
+                }
+              },
+              "additionalProperties": false,
+              "title": "Issue publisher",
+              "description": "An optional publisher Agent reviews Run comments and questions before the Station sends them. Omit this table to send them directly."
+            },
             "max_body_bytes": {
               "anyOf": [
                 {

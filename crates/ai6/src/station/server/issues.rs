@@ -38,6 +38,9 @@ use axum::Json;
 use axum::extract::{Path, State};
 use coqui_acp_provider::AgentMessage;
 
+mod publication;
+pub(super) use publication::{is_publication_brief, is_publication_review, review_publications};
+
 /// Who is calling a tool: the Agent's Run, as the Cable endpoint bound it.
 #[derive(Clone)]
 pub(super) struct Caller {
@@ -331,37 +334,13 @@ impl IssueDesk {
         }
         let policy = self.policy(caller)?.clone();
         self.allow_write(caller, &policy)?;
-        let text = self.prepared(caller, &link, &setup, body, &policy)?;
-        let plain = collapsed(body);
-        self.refuse_repeat(&link, &plain, &policy)?;
-        self.take_post_quota(caller, &policy)?;
-        let gate = if caller
-            .exposure
-            .restricts(crate::directorates::medical::exposure::Restriction::Issues)
-            && !Self::direct_when_exposed(&link, caller)
-        {
-            Some(self.ask(
-                caller,
-                ISSUE_COMMENT,
-                &link,
-                &format!(
-                    "Post this comment on {}, which its Run did not read:\n\n{text}",
-                    link.name()
-                ),
-                retry_key,
-                true,
-            )?)
-        } else {
-            None
-        };
-        self.enqueue(
+        self.post(
             caller,
-            &link,
+            (&link, &setup),
             OutboxKind::Comment,
-            text,
-            json!({"plain": plain}),
+            body,
             retry_key,
-            gate.into_iter().collect(),
+            &policy,
         )
     }
 
@@ -373,6 +352,7 @@ impl IssueDesk {
         link: &IssueLink,
         plain: &str,
         policy: &IssuePolicy,
+        except: Option<&str>,
     ) -> Result<(), Refusal> {
         if policy.duplicate_window_secs == 0 {
             return Ok(());
@@ -387,12 +367,21 @@ impl IssueDesk {
             .iter()
             .any(|entry| {
                 entry.kind == OutboxKind::Comment
+                    && except != Some(entry.id.as_str())
                     && entry.state != OutboxState::Refused
                     && entry.operation == link.operation
                     && entry.tracker == link.tracker
                     && entry.item == link.item
                     && now - entry.at < window
-                    && entry.payload["plain"] == plain
+                    && (entry.payload["plain"] == plain
+                        || entry.payload["publication"]["footer"]
+                            .as_str()
+                            .is_some_and(|footer| {
+                                entry
+                                    .body
+                                    .strip_suffix(footer)
+                                    .is_some_and(|body| collapsed(body) == plain)
+                            }))
             });
         if repeated {
             Err(format!(
@@ -466,35 +455,13 @@ impl IssueDesk {
         if open {
             return Err("this issue already has an open question; wait for its answer".to_owned());
         }
-        let text = self.prepared(caller, &link, &setup, question, &policy)?;
-        self.take_post_quota(caller, &policy)?;
-        let gate = if caller
-            .exposure
-            .restricts(crate::directorates::medical::exposure::Restriction::Issues)
-            && !Self::direct_when_exposed(&link, caller)
-        {
-            Some(self.ask(
-                caller,
-                ISSUE_COMMENT,
-                &link,
-                &format!(
-                    "Ask this on {}, which its Run did not read:\n\n{text}",
-                    link.name()
-                ),
-                retry_key,
-                true,
-            )?)
-        } else {
-            None
-        };
-        let answer = self.enqueue(
+        let answer = self.post(
             caller,
-            &link,
+            (&link, &setup),
             OutboxKind::Question,
-            text,
-            json!({}),
+            question,
             retry_key,
-            gate.into_iter().collect(),
+            &policy,
         )?;
         let held = answer["status"] == "pending";
         let entry = answer["entry"].as_str().unwrap_or_default().to_owned();
@@ -514,11 +481,17 @@ impl IssueDesk {
             .ask_issue_question(&asked)
             .map_err(|error| format!("the question was not recorded: {error}"))?;
         let mut answer = answer;
-        if !held {
+        if !held || policy.publisher.is_some() {
             block_for_issue(&self.state, &caller.mission);
-            answer["next"] = json!(
-                "End your turn now. The Mission waits for an answer on the issue and resumes with it, or tells you nobody answered."
-            );
+            answer["next"] = if held {
+                json!(
+                    "End your turn now. The Station waits for publication review before posting your question."
+                )
+            } else {
+                json!(
+                    "End your turn now. The Mission waits for an answer on the issue and resumes with it, or tells you nobody answered."
+                )
+            };
         }
         Ok(answer)
     }
@@ -1108,15 +1081,16 @@ impl IssueDesk {
             .map(|entry| answer_of(&entry))
     }
 
-    /// Checks the text and words it for the Operation's cover policy.
-    fn prepared(
+    /// Checks, meters and queues the Run's draft, holding it for whichever reviews apply.
+    fn post(
         &self,
         caller: &Caller,
-        link: &IssueLink,
-        setup: &SourceSetup,
+        (link, setup): (&IssueLink, &SourceSetup),
+        kind: OutboxKind,
         body: &str,
+        retry_key: &str,
         policy: &IssuePolicy,
-    ) -> Result<String, Refusal> {
+    ) -> Result<serde_json::Value, Refusal> {
         let operation = self
             .state
             .roster
@@ -1124,7 +1098,57 @@ impl IssueDesk {
             .map_err(|error| error.to_string())?;
         let rule = self.link_rule(setup, link, policy, operation);
         let checked = self.checked(caller, &rule, link, body, policy)?;
-        Ok(self.footed(caller, checked, operation))
+        let mut payload = json!({});
+        if kind == OutboxKind::Comment {
+            let plain = collapsed(&checked);
+            self.refuse_repeat(link, &plain, policy, None)?;
+            payload["plain"] = json!(plain);
+        }
+        self.take_post_quota(caller, policy)?;
+        let needs_ink = caller
+            .exposure
+            .restricts(crate::directorates::medical::exposure::Restriction::Issues)
+            && !Self::direct_when_exposed(link, caller);
+        if let Some(publisher) = &policy.publisher {
+            payload["publisher"] = json!(publication::ReviewRequest {
+                instructions: publisher.clone(),
+                cover: operation.cover_identity.clone(),
+                footer: self.footed(caller, String::new(), operation),
+                run: caller.run.clone(),
+                needs_ink,
+            });
+            return self.enqueue(caller, link, kind, checked, payload, retry_key, Vec::new());
+        }
+        let text = self.footed(caller, checked, operation);
+        let gate = if needs_ink {
+            let action = if kind == OutboxKind::Question {
+                "Ask this"
+            } else {
+                "Post this comment"
+            };
+            Some(self.ask(
+                caller,
+                ISSUE_COMMENT,
+                link,
+                &format!(
+                    "{action} on {}, which its Run did not read:\n\n{text}",
+                    link.name()
+                ),
+                retry_key,
+                true,
+            )?)
+        } else {
+            None
+        };
+        self.enqueue(
+            caller,
+            link,
+            kind,
+            text,
+            payload,
+            retry_key,
+            gate.into_iter().collect(),
+        )
     }
 
     fn link_rule(
@@ -1394,7 +1418,7 @@ impl IssueDesk {
         );
         entry.body = body;
         entry.payload = payload;
-        if !waiting.is_empty() {
+        if !waiting.is_empty() || entry.payload["publisher"].is_object() {
             entry.state = OutboxState::Held;
         }
         let stored = self
@@ -1559,6 +1583,11 @@ fn outcome_text(proposal: &IssueProposal) -> String {
 
 fn answer_of(entry: &OutboxEntry) -> serde_json::Value {
     match entry.state {
+        OutboxState::Held if entry.payload["publisher"].is_object() => json!({
+            "status": "pending",
+            "entry": entry.id,
+            "next": "the Station is waiting for the publisher Agent to review this draft",
+        }),
         OutboxState::Held => json!({
             "status": "pending",
             "entry": entry.id,
@@ -1783,6 +1812,14 @@ pub(super) async fn deliver_replies(state: &DaemonState) {
                 held.state == QuestionState::Open
                     && held.tracker == reply.tracker
                     && held.item == reply.item
+                    && registry
+                        .outbox_entry(&held.entry)
+                        .ok()
+                        .flatten()
+                        .is_none_or(|entry| {
+                            !publication::is_reviewed_post(&entry)
+                                || entry.state == OutboxState::Posted
+                        })
             });
         let lead = if question.is_some() {
             "An answer to your question"
@@ -1859,7 +1896,39 @@ async fn expire_questions(state: &DaemonState, now: f64) {
             );
             continue;
         }
-        if question.expires_at > now {
+        let mut expires_at = question.expires_at;
+        if let Ok(Some(entry)) = state.intake.outbox_entry(&question.entry)
+            && publication::is_reviewed_post(&entry)
+        {
+            match entry.state {
+                OutboxState::Refused | OutboxState::Failed => {
+                    let reason = entry
+                        .error
+                        .as_deref()
+                        .unwrap_or("the Station could not post it");
+                    let text = format!(
+                        "Your question on {}:{} was not posted: {reason}",
+                        question.tracker, question.item
+                    );
+                    if tell(state, &question.mission_id, text, waits_for_issue(&mission)).await {
+                        let _ = state.intake.settle_issue_question(
+                            &question.mission_id,
+                            &question.id,
+                            QuestionState::Withdrawn,
+                        );
+                        release_from_issue(state, &question.mission_id);
+                    }
+                    continue;
+                }
+                OutboxState::Posted => {
+                    if let Some(sent_at) = entry.sent_at {
+                        expires_at = sent_at + (question.expires_at - question.asked_at);
+                    }
+                }
+                _ => continue,
+            }
+        }
+        if expires_at > now {
             continue;
         }
         let Some(policy) = mission
@@ -1933,10 +2002,21 @@ mod tests {
     /// A Station with one queued Mission of a unique ID, linked to `o/r#1` (its source), and a
     /// related `o/r#2`.
     fn station(root: &FsPath, name: &str, issues: &str) -> (DaemonState, String, IssueDesk) {
+        issue_station(root, name, issues, AGENTS)
+    }
+
+    fn issue_station(
+        root: &FsPath,
+        name: &str,
+        issues: &str,
+        agents: &str,
+    ) -> (DaemonState, String, IssueDesk) {
         let state = test_state(
             root,
-            &format!("{SOURCES}[operation.G.issues]\n{issues}\n"),
-            AGENTS,
+            &format!(
+                "cover_identity = {{ name = \"Field Office\", email = \"office@example.invalid\" }}\n{SOURCES}[operation.G.issues]\n{issues}\n"
+            ),
+            agents,
         );
         let mission_id = format!("issues-{name}-{}", std::process::id());
         state
@@ -1995,6 +2075,203 @@ mod tests {
 
     fn entries(state: &DaemonState, mission: &str) -> Vec<OutboxEntry> {
         state.intake.outbox_entries(Some(mission)).unwrap()
+    }
+
+    const PUBLISHER: &str =
+        "publisher = { tone = \"Measured\", formatting = \"Start with the result\" }";
+
+    async fn publisher_decides(
+        model: &str,
+        kind: &str,
+        needs_ink: bool,
+    ) -> (OutboxEntry, serde_json::Value, Vec<crate::TrackerPost>) {
+        use crate::station::issues::{DrainState, drain_outbox, recording_posts, release_held};
+        use crate::station::server::{
+            publish_station_check_in, schedule_intake_once, schedule_queued_once,
+        };
+
+        let root = tempfile::tempdir().unwrap();
+        let agents = format!(
+            "{AGENTS}\n[role.publisher]\npurpose = \"Review comment drafts\"\npolicy = \"Apply the cover instructions\"\n[agent.relay]\nhandler = \"mock-reviewer\"\nroles = [\"publisher\"]\nmodel = {model:?}\n"
+        );
+        let (mut state, mission, _) = issue_station(root.path(), kind, PUBLISHER, &agents);
+        state.missions = Default::default();
+        let desk = IssueDesk::new(state.clone());
+        let caller = caller(&mission, "007");
+        let issue = if needs_ink {
+            caller.exposure.mark("tool:WebFetch", 1.0);
+            "gh:o/r#2"
+        } else {
+            "gh:o/r#1"
+        };
+        let draft = format!("The unpublished {kind} draft.");
+        let answer = desk.comment(&caller, issue, &draft, "same").unwrap();
+        assert_eq!(answer["status"], "pending", "requires the publisher");
+        assert_eq!(
+            desk.comment(&caller, issue, &draft, "same").unwrap(),
+            answer
+        );
+        assert!(
+            state
+                .intake
+                .mission_approvals("G", &mission, desk.now())
+                .unwrap()
+                .is_empty(),
+            "green ink must cover the replacement"
+        );
+        let recorded = recording_posts();
+        let build = |provider: &str, settings: &toml::Table| recorded.build(provider, settings);
+        let memory = DrainState::new();
+        let drain = || {
+            drain_outbox(
+                state.intake.as_ref(),
+                &state.roster,
+                &build,
+                &state.station_id,
+                &SourceLimits::default(),
+                &memory,
+                desk.now(),
+            )
+        };
+        publish_station_check_in(&state);
+        assert!(schedule_intake_once(&state));
+        drain();
+        assert!(
+            recorded.posted().is_empty(),
+            "the outbox must not send the draft"
+        );
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+        let entry = loop {
+            review_publications(&state);
+            schedule_intake_once(&state);
+            schedule_queued_once(&state).await;
+            drain();
+            let entry = entries(&state, &mission).remove(0);
+            if entry.settled() {
+                break entry;
+            }
+            if needs_ink && let Some(id) = entry.payload["approvals"][0].as_str() {
+                assert_eq!(entry.state, OutboxState::Held);
+                assert!(recorded.posted().is_empty());
+                let now = desk.now();
+                let approval = state.intake.approval("G", id, now).unwrap().unwrap();
+                assert!(approval.request().reason.contains(&entry.body));
+                assert!(!approval.request().reason.contains(&draft));
+                state
+                    .intake
+                    .decide_approval("G", id, &Ruling::approve("m", now, now + 600.0))
+                    .unwrap();
+                release_held(state.intake.as_ref(), now);
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "publication never settled: {:?}",
+                state.missions.lock().unwrap().list()
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        };
+        let starts = crate::station::server::review::testing::REVIEWER_STARTS
+            .lock()
+            .unwrap();
+        let start = starts
+            .iter()
+            .find(|start| start.prompt.contains(&draft))
+            .unwrap();
+        assert!(start.answer_only && !start.project_mcp && !start.project_settings);
+        assert!(
+            start
+                .prompt
+                .contains("Field Office <office@example.invalid>")
+        );
+        assert!(start.prompt.contains("Measured"));
+        assert!(start.prompt.contains("Start with the result"));
+        assert_eq!(entry.payload["publication"]["draft"], draft);
+        assert_eq!(entry.payload["publication"]["agent"], "relay");
+        let events = state.intake.timeline_events("G").unwrap();
+        assert!(
+            events.iter().any(|event| {
+                event.mission.as_deref() == Some(mission.as_str())
+                    && matches!(
+                        event.action.as_str(),
+                        "comment.reviewed" | "comment.refused"
+                    )
+                    && event.detail.get("publisher").map(String::as_str) == Some("relay")
+                    && event.detail.contains_key("draft_sha256")
+                    && (event.action != "comment.reviewed"
+                        || event.detail.contains_key("published_sha256"))
+            }),
+            "publication decision must audit draft and publisher: {events:?}"
+        );
+        let reply = desk.comment(&caller, issue, &draft, "same").unwrap();
+        state
+            .stopping
+            .store(true, std::sync::atomic::Ordering::Release);
+        (entry, reply, recorded.posted())
+    }
+
+    #[tokio::test]
+    async fn issue_publication_sends_the_publishers_replacement() {
+        let (entry, _, posts) = publisher_decides("publish-draft", "replacement", false).await;
+        assert_eq!(entry.state, OutboxState::Posted);
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0].body, "The tests pass under the cover identity.");
+        assert_eq!(entry.body, posts[0].body);
+    }
+
+    #[tokio::test]
+    async fn issue_publication_returns_a_refusal_and_sends_nothing() {
+        let (entry, reply, posts) = publisher_decides("refuse-draft", "refusal", false).await;
+        assert_eq!(entry.state, OutboxState::Refused);
+        assert_eq!(reply["reason"], "The claim needs evidence.");
+        assert!(posts.is_empty());
+    }
+
+    #[tokio::test]
+    async fn issue_publication_gets_green_ink_for_the_reviewed_text() {
+        let (entry, _, posts) = publisher_decides("publish-draft", "approval", true).await;
+        assert_eq!(entry.state, OutboxState::Posted);
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0].body, "The tests pass under the cover identity.");
+    }
+
+    #[test]
+    fn issue_publication_waits_without_a_publisher_and_sends_directly_by_default() {
+        use crate::station::issues::{DrainState, drain_outbox, recording_posts};
+
+        for (settings, status, count) in [(PUBLISHER, "pending", 0), ("", "queued", 1)] {
+            let root = tempfile::tempdir().unwrap();
+            let (state, mission, desk) = station(root.path(), status, settings);
+            let answer = desk
+                .comment(
+                    &caller(&mission, "007"),
+                    "gh:o/r#1",
+                    "The original wording.",
+                    "one",
+                )
+                .unwrap();
+            assert_eq!(answer["status"], status);
+            state
+                .intake
+                .elect(&state.station_id, crate::DEFAULT_LEASE)
+                .unwrap();
+            review_publications(&state);
+            let recorded = recording_posts();
+            let build = |provider: &str, settings: &toml::Table| recorded.build(provider, settings);
+            drain_outbox(
+                state.intake.as_ref(),
+                &state.roster,
+                &build,
+                &state.station_id,
+                &SourceLimits::default(),
+                &DrainState::new(),
+                desk.now(),
+            );
+            let posts = recorded.posted();
+            assert_eq!(posts.len(), count);
+            if let Some(post) = posts.first() {
+                assert_eq!(post.body, "The original wording.");
+            }
+        }
     }
 
     #[test]

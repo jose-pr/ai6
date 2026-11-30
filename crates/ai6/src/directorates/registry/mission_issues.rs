@@ -679,6 +679,20 @@ pub trait MissionIssueStore {
         reason: &str,
     ) -> io::Result<Option<OutboxEntry>>;
 
+    /// Records the publisher's decision and the draft in one outbox update. An accepted
+    /// replacement waits for green ink when `approval` is present. A refusal keeps its reason.
+    /// Returns `None` if this entry no longer awaits publication review.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the update exceeds the outbox size bound or cannot be written.
+    fn resolve_outbox_publication(
+        &self,
+        id: &str,
+        publisher: &str,
+        decision: Result<(&str, Option<&str>), &str>,
+    ) -> io::Result<Option<OutboxEntry>>;
+
     /// Stores a proposal to create issues and returns it with its ID.
     ///
     /// # Errors
@@ -980,7 +994,7 @@ pub(super) fn resolve_held_in(
     let Some(mut entry) = tables.outbox()?.into_iter().find(|entry| entry.id == id) else {
         return Ok(None);
     };
-    if entry.state != OutboxState::Held {
+    if entry.state != OutboxState::Held || entry.payload["publisher"].is_object() {
         return Ok(None);
     }
     if approved {
@@ -988,6 +1002,51 @@ pub(super) fn resolve_held_in(
     } else {
         entry.state = OutboxState::Refused;
         entry.error = Some(reason.to_owned());
+    }
+    tables.put_entry(&entry)?;
+    Ok(Some(entry))
+}
+
+pub(super) fn resolve_publication_in(
+    tables: &mut dyn IssueTables,
+    id: &str,
+    publisher: &str,
+    decision: Result<(&str, Option<&str>), &str>,
+    limits: &IssueLimits,
+) -> io::Result<Option<OutboxEntry>> {
+    let Some(mut entry) = tables.outbox()?.into_iter().find(|entry| entry.id == id) else {
+        return Ok(None);
+    };
+    if entry.state != OutboxState::Held || !entry.payload["publisher"].is_object() {
+        return Ok(None);
+    }
+    let request = entry.payload["publisher"].take();
+    entry.payload["publication"] = serde_json::json!({
+        "agent": publisher,
+        "draft": entry.body,
+        "footer": request["footer"],
+    });
+    match decision {
+        Ok((body, approval)) => {
+            entry.body = format!("{body}{}", request["footer"].as_str().unwrap_or_default());
+            if let Some(approval) = approval {
+                entry.payload["approvals"] = serde_json::json!([approval]);
+            } else {
+                entry.state = OutboxState::Pending;
+            }
+        }
+        Err(reason) => {
+            entry.state = OutboxState::Refused;
+            entry.error = Some(reason.to_owned());
+        }
+    }
+    let bytes = entry.body.len()
+        + entry.payload.to_string().len()
+        + entry.error.as_ref().map_or(0, String::len);
+    if !limits.entry_bytes.allows(bytes) {
+        return Err(invalid_data(
+            "publication review exceeds the outbox entry size limit",
+        ));
     }
     tables.put_entry(&entry)?;
     Ok(Some(entry))
@@ -1758,6 +1817,22 @@ impl MissionIssueStore for FileRegistry {
         let _lock = self.lock()?;
         resolve_held_in(&mut FileTables(self), id, approved, reason)
     }
+
+    fn resolve_outbox_publication(
+        &self,
+        id: &str,
+        publisher: &str,
+        decision: Result<(&str, Option<&str>), &str>,
+    ) -> io::Result<Option<OutboxEntry>> {
+        let _lock = self.lock()?;
+        resolve_publication_in(
+            &mut FileTables(self),
+            id,
+            publisher,
+            decision,
+            &self.current_limits().issues,
+        )
+    }
 }
 
 impl FileRegistry {
@@ -2052,6 +2127,44 @@ mod tests {
                 .is_none()
         );
         assert_eq!(registry.due_outbox(9.0, 10).unwrap().len(), 1);
+
+        let mut pub_accept = entry("m1", "o/r#1", OutboxKind::Comment, 2.0);
+        pub_accept.body = "draft body".to_owned();
+        pub_accept.state = OutboxState::Held;
+        pub_accept.payload = serde_json::json!({
+            "publisher": { "instructions": { "role": "publisher", "tone": "", "formatting": "" }, "footer": "\n\n---\nfooter", "run": "r1", "needs_ink": false }
+        });
+        let pub_one = registry.queue_outbox(&pub_accept).unwrap();
+        assert!(
+            registry
+                .resolve_held_outbox(&pub_one.id, true, "")
+                .unwrap()
+                .is_none(),
+            "green ink must not settle an entry still awaiting publisher review"
+        );
+        let reviewed = registry
+            .resolve_outbox_publication(&pub_one.id, "relay", Ok(("reviewed body", None)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(reviewed.state, OutboxState::Pending);
+        assert_eq!(reviewed.body, "reviewed body\n\n---\nfooter");
+        assert_eq!(reviewed.payload["publication"]["draft"], "draft body");
+        assert_eq!(reviewed.payload["publication"]["agent"], "relay");
+
+        let mut pub_refuse = entry("m1", "o/r#1", OutboxKind::Comment, 3.0);
+        pub_refuse.body = "bad draft".to_owned();
+        pub_refuse.state = OutboxState::Held;
+        pub_refuse.payload = serde_json::json!({
+            "publisher": { "instructions": { "role": "publisher", "tone": "", "formatting": "" }, "footer": "", "run": "r1", "needs_ink": false }
+        });
+        let pub_two = registry.queue_outbox(&pub_refuse).unwrap();
+        let refused_pub = registry
+            .resolve_outbox_publication(&pub_two.id, "relay", Err("missing evidence"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(refused_pub.state, OutboxState::Refused);
+        assert_eq!(refused_pub.error.as_deref(), Some("missing evidence"));
+        assert_eq!(refused_pub.payload["publication"]["draft"], "bad draft");
     }
 
     fn a_source_link_is_kept_per_mission_and_relinking_reactivates_it(store: &dyn Store) {

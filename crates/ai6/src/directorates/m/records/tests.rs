@@ -56,6 +56,11 @@ fn issue_policy_example() -> Value {
         "max_split_children": 3,
         "duplicate_window_secs": 86400,
         "creation_approval_secs": 600,
+        "publisher": {
+            "role": "publisher",
+            "tone": "Concise and factual",
+            "formatting": "Lead with the result",
+        },
     })
 }
 

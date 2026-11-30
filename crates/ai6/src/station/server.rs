@@ -2150,9 +2150,16 @@ async fn scheduler_loop(base: DaemonState) {
         schedule_parked_once(&state).await;
         schedule_queued_once(&state).await;
         let intake = state.clone();
-        let is_headquarters = tokio::task::spawn_blocking(move || schedule_intake_once(&intake))
-            .await
-            .unwrap_or_default();
+        let is_headquarters = tokio::task::spawn_blocking(move || {
+            let is_headquarters = schedule_intake_once(&intake);
+            #[cfg(feature = "cables-mcp")]
+            if is_headquarters && SourceDesk::has_work(&intake.roster) {
+                issues::review_publications(&intake);
+            }
+            is_headquarters
+        })
+        .await
+        .unwrap_or_default();
         health::settle_poll_board(&state, is_headquarters);
         charges::tend(&state, is_headquarters, check_in).await;
         #[cfg(feature = "publisher")]
@@ -5594,7 +5601,7 @@ async fn start_mission(
     }
     if review && !(plan.mode == ExecutionMode::Field && plan.own_host) {
         return Err(configuration_error(
-            "a Chief of Staff review runs only on this Station's own host",
+            "a review runs only on this Station's own host",
         ));
     }
     // Before anything is opened for the Run: a Mission that cannot have what it is issued
@@ -6995,7 +7002,7 @@ async fn resume_mission(
         .is_none_or(|theater| theater.access == TheaterAccess::Local);
     if review && !(resume_mode == ExecutionMode::Field && resume_own_host) {
         return Err(configuration_error(
-            "a Chief of Staff review runs only on this Station's own host",
+            "a review runs only on this Station's own host",
         ));
     }
     let plan_stage = !review && review::in_plan_stage(&state, &mission);

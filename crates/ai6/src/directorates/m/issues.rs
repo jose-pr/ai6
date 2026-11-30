@@ -6,6 +6,7 @@
 
 use guatiao::{FromValue, Schema, ToValue};
 use guatiao_intake::Form;
+use serde::{Deserialize, Serialize};
 
 use crate::bounds::Limit;
 use crate::directorates::m::cover::Disclosure;
@@ -108,6 +109,24 @@ pub enum IssueCreate {
     Off,
 }
 
+/// Instructions for an Agent reviewing the Operation's issue comments.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema, Form)]
+#[map(deny_unknown_fields)]
+pub struct IssuePublisher {
+    /// The Agent role that reviews drafts.
+    #[schema(title = "Publisher role")]
+    #[map(default = "publisher".to_owned())]
+    pub role: String,
+    /// The tone to use in the tracker.
+    #[schema(title = "Tone")]
+    #[map(default = String::new())]
+    pub tone: String,
+    /// Formatting and redaction instructions.
+    #[schema(title = "Formatting and redaction")]
+    #[map(default = String::new())]
+    pub formatting: String,
+}
+
 /// An Operation's issue policy, `[operation.ID.issues]`. A key left out takes its default.
 #[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
 #[map(deny_unknown_fields)]
@@ -127,6 +146,10 @@ pub struct IssuePolicy {
     #[schema(title = "When an Agent writes")]
     #[map(default = IssuePolicy::default().writes)]
     pub writes: IssueWrites,
+    /// An optional publisher Agent reviews Run comments and questions before the Station sends
+    /// them. Omit this table to send them directly.
+    #[schema(title = "Issue publisher")]
+    pub publisher: Option<IssuePublisher>,
     /// Bytes of one posted comment.
     #[schema(title = "Size of a post", format = "bytes")]
     #[map(default = IssuePolicy::default().max_body_bytes)]
@@ -211,6 +234,7 @@ impl Default for IssuePolicy {
             preset: IssuePreset::Strict,
             updates: IssueUpdates::Milestones,
             writes: IssueWrites::Final,
+            publisher: None,
             max_body_bytes: Limit::at(8192),
             posts_per_hour: Limit::at(6),
             post_burst: Limit::at(3),
@@ -245,6 +269,13 @@ impl IssuePolicy {
     ///
     /// Returns a message naming the key for a zero body size, burst or reply lifetime.
     pub fn validate(&self) -> Result<(), String> {
+        if self
+            .publisher
+            .as_ref()
+            .is_some_and(|publisher| publisher.role.trim().is_empty())
+        {
+            return Err("issues publisher.role must name a role".to_owned());
+        }
         for (key, zero) in [
             ("max_body_bytes", self.max_body_bytes.get() == Some(0)),
             ("post_burst", self.post_burst.get() == Some(0)),
@@ -628,6 +659,20 @@ mod tests {
                 "{bad}: {error}"
             );
         }
+    }
+
+    #[test]
+    fn publisher_settings_default_off_and_refuse_an_empty_role() {
+        assert!(IssuePolicy::default().publisher.is_none());
+        let policy = resolve("publisher = { tone = \"Concise\" }").unwrap();
+        let publisher = policy.publisher.as_ref().unwrap();
+        assert_eq!(publisher.role, "publisher");
+        assert_eq!(publisher.tone, "Concise");
+        assert_eq!(publisher.formatting, "");
+        assert!(policy.weakenings().is_empty());
+
+        let err = resolve("publisher = { role = \"  \" }").unwrap_err();
+        assert!(err.contains("publisher.role"), "{err}");
     }
 
     #[test]

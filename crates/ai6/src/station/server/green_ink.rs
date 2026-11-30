@@ -121,7 +121,7 @@ impl Desk {
     /// A message the Agent may read: the step is out of bounds, the Agent may not ask, or the
     /// Registry could not be written.
     pub(super) fn request(&self, asked: Asked) -> Result<Answer, String> {
-        self.ask(asked, false, None)
+        self.ask(asked, false, None, false)
     }
 
     /// As [`Desk::request`], except that a step the Operation's policy would let the Agent
@@ -132,7 +132,13 @@ impl Desk {
     ///
     /// As [`Desk::request`].
     pub(super) fn request_always(&self, asked: Asked) -> Result<Answer, String> {
-        self.ask(asked, true, None)
+        self.ask(asked, true, None, false)
+    }
+
+    /// The reviewed text can arrive at Headquarters after the author moved or ended.
+    /// It needs its own request covering the reviewed text.
+    pub(super) fn request_publication(&self, asked: Asked) -> Result<Answer, String> {
+        self.ask(asked, true, None, true)
     }
 
     /// As [`Desk::request`] for a request a person sent back: the same request, asked again as
@@ -143,7 +149,7 @@ impl Desk {
     /// As [`Desk::request`], and a message for a request that is not this Mission's, was not
     /// sent back, was decided, or whose step is of another kind.
     pub(super) fn revise(&self, asked: Asked, request_id: &str) -> Result<Answer, String> {
-        self.ask(asked, false, Some(request_id))
+        self.ask(asked, false, Some(request_id), false)
     }
 
     /// Asks a person a form question with no green ink step behind it; blocks the Mission until
@@ -300,7 +306,13 @@ impl Desk {
         }
     }
 
-    fn ask(&self, asked: Asked, always: bool, revises: Option<&str>) -> Result<Answer, String> {
+    fn ask(
+        &self,
+        asked: Asked,
+        always: bool,
+        revises: Option<&str>,
+        publication: bool,
+    ) -> Result<Answer, String> {
         let state = &self.state;
         let now = state.clock.now() as f64;
         let operation = state
@@ -311,8 +323,10 @@ impl Desk {
             .missions
             .lock()
             .ok()
-            .and_then(|missions| missions.get(&asked.mission).cloned())
-            .ok_or("this Station has no such Mission")?;
+            .and_then(|missions| missions.get(&asked.mission).cloned());
+        if mission.is_none() && !publication {
+            return Err("this Station has no such Mission".to_owned());
+        }
         let clearance = super::agents::effective(state, Some(&asked.operation), &asked.agent)
             .map_err(|_| "the Agent is not configured for this Operation".to_owned())?
             .clearance;
@@ -374,26 +388,37 @@ impl Desk {
             .approval(&asked.operation, &request.id, now)
             .map_err(unavailable)?
         {
-            if matches!(&status, ApprovalStatus::Pending(request) if request.awaiting == Awaiting::Person)
+            if !publication
+                && matches!(&status, ApprovalStatus::Pending(request) if request.awaiting == Awaiting::Person)
             {
                 hold(state, &asked.mission);
             }
             return Ok(answer_at(&status, now));
         }
         let coalesce = policy.coalesce();
-        if let Some(earlier) = self.earlier(&request, coalesce, now)? {
+        if !publication && let Some(earlier) = self.earlier(&request, coalesce, now)? {
             return Ok(earlier);
         }
         if !exposed
             && let Some(approval) = registry
-                .approve_by_class(&request, mission.role_id.as_deref(), &clearance, now)
+                .approve_by_class(
+                    &request,
+                    mission
+                        .as_ref()
+                        .and_then(|mission| mission.role_id.as_deref()),
+                    &clearance,
+                    now,
+                )
                 .map_err(unavailable)?
         {
             record_class_use(state, &approval);
             return Ok(answer(&ApprovalStatus::Decided(approval)));
         }
         let (status, filed) = registry
-            .file_approval(&request, coalesce == GreenInkCoalesce::Incident)
+            .file_approval(
+                &request,
+                !publication && coalesce == GreenInkCoalesce::Incident,
+            )
             .map_err(unavailable)?;
         if !filed {
             if let ApprovalStatus::Pending(first) = &status {
@@ -424,7 +449,9 @@ impl Desk {
                 report: None,
             },
         );
-        hold(state, &asked.mission);
+        if !publication {
+            hold(state, &asked.mission);
+        }
         Ok(answer(&status))
     }
     /// Asks again the request `request_id`, which a person sent back, as its next revision.
