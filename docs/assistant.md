@@ -1168,8 +1168,11 @@ stops every one there is. On the API's own origin (no `[unex.pages] origin`) a g
 public links allowed reports it as a weakening at start: an outsider then sees a page she made
 under the app's address.
 
-Pages are open by default: scripts run and they may fetch from anywhere, because a dashboard
-may need a chart library or an API. What they cannot do is act as the app. Every response
+Pages run scripts by default, and reach only their own files and feeds (`network = "own"`): no
+outside request, so a dashboard needs its libraries in its bundle. Setting `network = "open"` lets
+a page fetch from anywhere, which lets its script send what its feeds read to any host; the
+gateway reports it as a weakening (`assistant.pages.network`) when the roster is saved. What
+pages cannot do is act as the app. Every response
 carries `Content-Security-Policy: sandbox ...` without `allow-same-origin`, so the page is an
 opaque origin that reads no cookie, storage or sign-in of its host, `/v1` answers it no CORS header,
 and it cannot navigate the top window. Dashboards read **live** data: each feed is a read tool
@@ -1177,9 +1180,16 @@ with input fixed at publish, run when the page asks for `data/NAME` (from a file
 of the page, such as its `index.html`) as the page's viewer, so a viewer sees only what their own
 permissions allow and a revoked grant applies at once. A bundle with a top-level `data/`
 directory is refused, so no file can stand in for a feed.
-Feeds read; they never propose or send. Options, set by an administrator for everyone:
-`scripts = false`, `network = "own"` (its own files and feeds) or `"none"` (its own files), `feeds
-= false`, and a separate origin for pages (`ai6.cfg`'s `[unex.pages] origin`). You may also open one
+Feeds read; they never propose or send. A feed is held to its person, who made the page: a
+publish or a replace is refused when the person may not run that read with that input
+themselves, since the page would otherwise read it for whoever opens it. A feed reads as the
+person who opens the page, so someone other than its person (it is shared with them) is asked
+once per page: the frame shows "This page reads your data: NAMES" with an **Allow** button, the
+feeds answer `403` until they press it, and the answer is audited
+(`moneypenny.page.feeds_allowed`) and kept for that person and page until the page is replaced.
+Options, set by an administrator for everyone:
+`scripts = false`, `network = "own"` (its own files and feeds, the default) or `"none"` (its own
+files), `network = "open"` (anywhere, a weakening), `feeds = false`, and a separate origin for pages (`ai6.cfg`'s `[unex.pages] origin`). You may also open one
 page with the network off.
 
 The remaining risk, plainly: a dashboard she made after reading text someone else wrote can be

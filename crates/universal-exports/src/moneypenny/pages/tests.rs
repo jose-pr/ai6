@@ -33,6 +33,7 @@ fn page(id: &str, person: &str, files: &BTreeMap<String, Vec<u8>>) -> Page {
         feeds: Vec::new(),
         shares: Vec::new(),
         public: None,
+        feed_readers: Vec::new(),
     }
 }
 
@@ -627,7 +628,11 @@ fn feeds_are_read_tools_with_valid_input_distinct_names_and_a_cap() {
         )
         .is_err()
     );
-    assert_eq!(profile(&defaults, None), PageNetwork::Open);
+    assert_eq!(profile(&defaults, None), PageNetwork::Own);
+    assert_eq!(
+        profile(&limits(json!({"network": "open"})), None),
+        PageNetwork::Open
+    );
     assert_eq!(
         profile(&defaults, Some(PageNetwork::None)),
         PageNetwork::None

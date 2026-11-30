@@ -5692,7 +5692,8 @@ fn assert_page_headers(response: &reqwest::Response, csp_starts: &str) {
 
 #[tokio::test]
 async fn pages_responses_carry_the_sandbox_and_the_bar_frames_the_page() {
-    let served = served(AssistantConfig::default()).await;
+    let roster = pages_roster(json!({"network": "open"}));
+    let served = served_with(AssistantConfig::default(), Some(roster)).await;
     let (_app, job) = accepted(&served, &served.operator, "Frame.").await;
     let id = published_id(
         &publish(
@@ -5737,7 +5738,7 @@ async fn pages_responses_carry_the_sandbox_and_the_bar_frames_the_page() {
     assert_eq!(
         csp,
         format!(
-            "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-src {base}/; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+            "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-src {base}/; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
         )
     );
     assert!(frame.headers().get("access-control-allow-origin").is_none());
@@ -6218,7 +6219,8 @@ async fn pages_feeds_read_live_as_the_viewer_and_the_gateway_enforces_every_boun
 #[tokio::test]
 async fn pages_a_feed_runs_with_the_viewers_permissions_and_a_revoked_grant_applies_at_once() {
     let served = served(AssistantConfig::default()).await;
-    // The viewer person holds only mission.read: a Station's settings need station.read.
+    // The viewer person holds only mission.read: a Station's settings need station.read, so no
+    // page of theirs may read them for anyone.
     let (url, made) = dashboard(
         &served,
         &served.viewer,
@@ -6227,16 +6229,8 @@ async fn pages_a_feed_runs_with_the_viewers_permissions_and_a_revoked_grant_appl
         None,
     )
     .await;
-    assert!(!url.is_empty(), "{made}");
-    assert_eq!(
-        plain()
-            .get(format!("{url}data/data"))
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        StatusCode::FORBIDDEN
-    );
+    assert!(url.is_empty(), "{made}");
+    assert_eq!(made["isError"], true, "{made}");
     // The operator may read the timeline; once the grant is withdrawn the next read is 403.
     let (url, _) = dashboard(
         &served,

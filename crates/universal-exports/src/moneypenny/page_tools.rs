@@ -154,6 +154,11 @@ impl Assistant {
         {
             return refused(reason);
         }
+        if !feeds.is_empty()
+            && let Err(reason) = pages::author_runs_feeds(gateway, &person.id, &feeds).await
+        {
+            return refused(reason);
+        }
         // The page this one replaces keeps its id, shares and card.
         let previous = match field("replace") {
             None => None,
@@ -239,6 +244,7 @@ impl Assistant {
                 .map(|page| page.shares.clone())
                 .unwrap_or_default(),
             public: previous.as_ref().and_then(|page| page.public.clone()),
+            feed_readers: Vec::new(),
         };
         let prepared = match store.prepare(page, &files, &limits) {
             Ok(prepared) => prepared,

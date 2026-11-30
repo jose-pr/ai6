@@ -488,16 +488,18 @@ impl Default for AssistantGatewayLimits {
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
 pub enum PageNetwork {
-    /// Anything: the page loads and fetches from any host. The default.
-    #[default]
+    /// Anything: the page loads and fetches from any host, so its script may send what its
+    /// feeds read to any host. A weakening of the default.
     #[map(rename = "open")]
     #[schema(label = "Anywhere")]
     Open,
-    /// Only its own files and feeds, `data:` and `blob:`.
+    /// Only its own files and feeds, `data:` and `blob:`: no outside request, form post or
+    /// window. The default, the strictest profile in which a dashboard still reads its feeds.
+    #[default]
     #[map(rename = "own")]
     #[schema(label = "Its own files and feeds")]
     Own,
-    /// Its own files only: no feeds, no outside request.
+    /// Its own files only: no feeds, no outside request, form post or window.
     #[map(rename = "none")]
     #[schema(label = "Its own files only")]
     None,
@@ -533,8 +535,9 @@ impl PageNetwork {
 }
 
 /// `[assistant.pages]`: the pages she publishes and how Universal Exports serves them. Pages
-/// are open by default (scripts, network, feeds, the frame); an administrator may restrict
-/// any of it, and raise or lower any quota, which is a plain change and never a weakening.
+/// run scripts and read feeds by default, reaching only their own files and feeds; an
+/// administrator may restrict any of it, and raise or lower any quota, which is a plain change.
+/// Only `network` looser than the default is a weakening, which is reported.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
 #[map(deny_unknown_fields)]
@@ -667,7 +670,7 @@ impl Default for AssistantPageLimits {
             stage_ttl: Seconds::new(300),
             sweep_every: Seconds::new(60),
             scripts: true,
-            network: PageNetwork::Open,
+            network: PageNetwork::Own,
             feeds: true,
             frame: true,
             sharing: true,
@@ -678,6 +681,20 @@ impl Default for AssistantPageLimits {
 }
 
 impl AssistantPageLimits {
+    /// One line when `network` is looser than the default, which lets a page's script send
+    /// what its feeds read to any host.
+    pub fn weakenings(&self) -> Vec<String> {
+        if self.network.rank() < Self::default().network.rank() {
+            vec![format!(
+                "assistant.pages.network = \"{}\": a page's script may send what its feeds \
+                 read, as the person who opens it, to any host",
+                self.network.as_str()
+            )]
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Checks what cannot work: a lifetime, a wait or a sweep of zero, a quota of zero.
     ///
     /// # Errors
@@ -858,11 +875,16 @@ mod tests {
     }
 
     #[test]
-    fn page_limits_default_open_validate_and_never_weaken() {
+    fn page_limits_default_to_their_own_files_validate_and_report_only_an_open_network() {
         let pages = AssistantPageLimits::default();
         assert!(pages.validate().is_ok());
         assert!(pages.scripts && pages.feeds && pages.frame && pages.sharing);
-        assert_eq!(pages.network, PageNetwork::Open);
+        assert_eq!(pages.network, PageNetwork::Own);
+        assert!(pages.weakenings().is_empty());
+        let open: AssistantPageLimits =
+            crate::directorates::m::records::from_toml("network = \"open\"").unwrap();
+        assert_eq!(open.weakenings().len(), 1, "{:?}", open.weakenings());
+        assert!(open.weakenings()[0].starts_with("assistant.pages.network = \"open\""));
         let set: AssistantPageLimits = crate::directorates::m::records::from_toml(
             "max_pages = 500
 network = \"own\"
@@ -871,6 +893,10 @@ default_ttl = 3600",
         )
         .unwrap();
         assert_eq!(set.network, PageNetwork::Own);
+        assert!(
+            set.weakenings().is_empty(),
+            "a quota or a tighter profile is no weakening"
+        );
         assert!(!set.scripts);
         assert_eq!(set.max_pages.get(), Some(500));
         assert!(

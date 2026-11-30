@@ -1857,7 +1857,7 @@ never a weakening, and nothing is evicted when one is lowered. Pages are open by
 | `stage_ttl` | 300 | **Keep an unclaimed upload for.** Seconds a staged upload no call claims is kept. |
 | `sweep_every` | 60 | **Sweep expired pages every.** Seconds between sweeps of expired pages, links and staged uploads. |
 | `scripts` | `true` | **Run pages' scripts.** Whether a page's scripts run. |
-| `network` | `open` | **What a page may reach.** What a page may reach from the browser. |
+| `network` | `own` | **What a page may reach.** What a page may reach from the browser. |
 | `feeds` | `true` | **Dashboards read live feeds.** Whether dashboards may read live feeds. |
 | `frame` | `true` | **Show the classification bar.** Whether a page's frame shows the classification bar. The page stays in the gateway's frame either way, which names the view token of its files and feeds. |
 | `sharing` | `true` | **People may share pages.** Whether a person may share a page. |

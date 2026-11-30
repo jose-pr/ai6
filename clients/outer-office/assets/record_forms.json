@@ -5186,7 +5186,7 @@
               },
               "title": "What a page may reach",
               "description": "What a page may reach from the browser.",
-              "default": "open"
+              "default": "own"
             },
             "feeds": {
               "type": "boolean",
@@ -5258,7 +5258,7 @@
             "stage_ttl": 300.0,
             "sweep_every": 60.0,
             "scripts": true,
-            "network": "open",
+            "network": "own",
             "feeds": true,
             "frame": true,
             "sharing": true,

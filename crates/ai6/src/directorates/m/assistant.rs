@@ -1307,6 +1307,7 @@ impl AssistantSettings {
         weakened.extend(self.limits.weakenings());
         weakened.extend(self.desk.weakenings());
         weakened.extend(self.gateway.weakenings());
+        weakened.extend(self.pages().weakenings());
         weakened
     }
 
