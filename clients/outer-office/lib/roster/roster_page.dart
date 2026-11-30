@@ -103,6 +103,27 @@ class RosterRecords {
             'priority': 5,
           },
         ),
+        RosterRecord(
+          key: 'moneypenny',
+          definition: {
+            'clearance': 'field',
+            'balance': 'priority',
+            'route': [
+              {'handler': 'acp', 'model': 'grok-4.7', 'pool': 'grok-free'},
+              {'handler': 'claude', 'model': 'gemini-free', 'effort': 'low'},
+            ],
+          },
+        ),
+      ],
+      'loadouts' => const [
+        RosterRecord(
+          key: '007',
+          definition: {
+            'mcp': ['docs'],
+            'secrets': ['litellm'],
+            'env': {'LANG': 'en'},
+          },
+        ),
       ],
       'operations' => const [
         RosterRecord(

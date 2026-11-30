@@ -236,11 +236,15 @@ class ScorecardSection extends StatefulWidget {
   const ScorecardSection({
     required this.board,
     required this.operation,
+    this.onlyAgent,
     super.key,
   });
 
   final MissionBoard board;
   final String operation;
+
+  /// Shows this Agent's row alone, opened, in place of the whole scorecard.
+  final String? onlyAgent;
 
   @override
   State<ScorecardSection> createState() => _ScorecardSectionState();
@@ -288,8 +292,15 @@ class _ScorecardSectionState extends State<ScorecardSection> {
     if (_forbidden) return const SizedBox.shrink();
     final card = _card;
     final theme = Theme.of(context);
+    final only = widget.onlyAgent;
+    final agents = [
+      if (card != null)
+        for (final row in card.agents)
+          if (only == null || row.title == only) row,
+    ];
     return Card(
       child: ExpansionTile(
+        initiallyExpanded: only != null,
         title: Text('Scorecard · ${OperationNames.of(widget.operation)}'),
         subtitle: Text(
           card == null
@@ -301,16 +312,20 @@ class _ScorecardSectionState extends State<ScorecardSection> {
         expandedCrossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (card != null) ...[
-            for (final row in card.agents)
+            for (final row in agents)
               _RowTile(
                 row: row,
                 operation: widget.operation,
                 board: widget.board,
                 depth: 0,
               ),
-            if (card.agents.isEmpty)
-              const Text('No Agent has run a Mission here in this window.'),
-            if (card.models.isNotEmpty) ...[
+            if (agents.isEmpty)
+              Text(
+                only == null
+                    ? 'No Agent has run a Mission here in this window.'
+                    : '$only has run no Mission here in this window.',
+              ),
+            if (only == null && card.models.isNotEmpty) ...[
               const SizedBox(height: 12),
               Text('By model', style: theme.textTheme.titleSmall),
               for (final row in card.models)
@@ -321,7 +336,7 @@ class _ScorecardSectionState extends State<ScorecardSection> {
                   depth: 0,
                 ),
             ],
-            if (card.unattributed > 0)
+            if (only == null && card.unattributed > 0)
               Text(
                 '${card.unattributed} runs name no Agent; they count '
                 'toward their model only.',

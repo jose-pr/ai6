@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:outer_office/agents/agent_hub.dart' show AgentHub;
 import 'package:outer_office/agents/agents_page.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/roster/roster_page.dart';
@@ -209,15 +210,13 @@ void main() {
       await pickKind(tester, label);
     }
 
-    testWidgets('an Agent opens the Agents page filtered to it', (
-      tester,
-    ) async {
+    testWidgets('an Agent opens its hub', (tester) async {
       await open(tester, 'Agents');
       await tester.tap(find.text('007'));
       await tester.pumpAndSettle();
-      final page = tester.widget<AgentsPage>(find.byType(AgentsPage));
-      expect(page.route['agent'], '007');
-      expect(find.text('Agent: 007'), findsOneWidget);
+      final hub = tester.widget<AgentHub>(find.byType(AgentHub));
+      expect(hub.agent, '007');
+      expect(hub.route['agent'], '007');
     });
 
     testWidgets('an Operation opens that Operation', (tester) async {

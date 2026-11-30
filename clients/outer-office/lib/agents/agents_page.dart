@@ -8,11 +8,12 @@ import '../widgets/oo_data_table.dart';
 import '../roster/record_editor.dart';
 import '../routes/oo_route.dart';
 import '../routes/oo_scope.dart';
-import '../settings/oo_config.dart';
 import '../shell/oo_empty.dart';
 import '../shell/oo_link.dart';
 import '../shell/operation_names.dart';
 import '../theme/oo_icon.dart';
+import 'agent_hub.dart' show agentHubRoute;
+import 'agent_changes.dart';
 import 'scorecard.dart';
 
 /// The clearances, lowest first.
@@ -481,84 +482,31 @@ class _AgentsPageState extends State<AgentsPage>
     });
   }
 
-  Future<void> _lower(String operation, AgentSummary agent) async {
-    final lowered = await showDialog<(String, String)>(
-      context: context,
-      builder: (_) => _LowerClearanceDialog(
-        agent: agent,
-        reasonChars: widget.board.limits.inputs.reasonChars,
-      ),
-    );
-    if (lowered == null || !mounted) return;
-    await _change(
-      () => widget.board.lowerClearance(
-        operation,
-        agent.agent,
-        lowered.$1,
-        lowered.$2,
-      ),
-      '${agent.agent} now works at ${lowered.$1} in ${OperationNames.of(operation)}.',
-    );
+  /// Runs [change] (one of the shared agent changes), then reads the Agents again.
+  Future<void> _change(Future<bool> Function() change) async {
+    setState(() => _changing = true);
+    try {
+      if (await change() && mounted) await _load();
+    } finally {
+      if (mounted) setState(() => _changing = false);
+    }
   }
 
-  Future<void> _restore(String operation, AgentSummary agent) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Restore ${agent.agent}\'s configured clearance?'),
-        content: Text(
-          'Removes the grant in ${OperationNames.of(operation)}; ${agent.agent} works at '
-          '${agent.configuredClearance ?? 'its configured clearance'} again. '
-          'A raise it had earned must be signed again.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Restore'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    await _change(
-      () => widget.board.revokeClearanceGrant(operation, agent.agent),
-      '${agent.agent} is back at its configured clearance.',
-    );
-  }
+  Future<void> _lower(String operation, AgentSummary agent) => _change(
+    () => lowerAgentClearance(context, widget.board, operation, agent),
+  );
+
+  Future<void> _restore(String operation, AgentSummary agent) => _change(
+    () => restoreAgentClearance(context, widget.board, operation, agent),
+  );
 
   Future<void> _liftHold(
     String operation,
     AgentSummary agent,
     HoldSummary hold,
-  ) async {
-    await _change(
-      () => widget.board.liftHold(operation, agent.agent, hold),
-      hold.wholeAgent
-          ? '${agent.agent} takes new work again.'
-          : 'The route of ${agent.agent} takes new work again.',
-    );
-  }
-
-  Future<void> _change(Future<void> Function() change, String done) async {
-    setState(() => _changing = true);
-    try {
-      await change();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(done)));
-      await _load();
-    } on StateError catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.message)));
-      }
-    } finally {
-      if (mounted) setState(() => _changing = false);
-    }
-  }
+  ) => _change(
+    () => liftAgentHold(context, widget.board, operation, agent, hold),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -906,6 +854,17 @@ class _AgentsPageState extends State<AgentsPage>
         cell: (context, row) => Wrap(
           alignment: WrapAlignment.end,
           children: [
+            IconButton(
+              key: ValueKey('agent-open-${row.row.agent}'),
+              tooltip: "Open ${row.row.agent}'s page",
+              onPressed: () => widget.onRoute(
+                agentHubRoute(
+                  row.row.agent,
+                  operation: widget.route['operation_id'],
+                ),
+              ),
+              icon: const Icon(Icons.open_in_new),
+            ),
             if (canChangeRecords)
               IconButton(
                 tooltip: 'Edit ${row.row.agent}',
@@ -945,67 +904,4 @@ class _AgentsPageState extends State<AgentsPage>
       ),
     ];
   }
-}
-
-class _LowerClearanceDialog extends StatefulWidget {
-  const _LowerClearanceDialog({required this.agent, required this.reasonChars});
-
-  final AgentSummary agent;
-
-  /// The most characters the reason may hold; `0` for no bound.
-  final int reasonChars;
-
-  @override
-  State<_LowerClearanceDialog> createState() => _LowerClearanceDialogState();
-}
-
-class _LowerClearanceDialogState extends State<_LowerClearanceDialog> {
-  late String _clearance = widget.agent.lowerClearances.first;
-  final _reason = TextEditingController();
-
-  @override
-  void dispose() {
-    _reason.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text('Lower ${widget.agent.agent}\'s clearance'),
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        DropdownButton<String>(
-          value: _clearance,
-          items: [
-            for (final clearance in widget.agent.lowerClearances)
-              DropdownMenuItem(value: clearance, child: Text(clearance)),
-          ],
-          onChanged: (clearance) {
-            if (clearance != null) setState(() => _clearance = clearance);
-          },
-        ),
-        TextField(
-          controller: _reason,
-          decoration: const InputDecoration(labelText: 'Reason'),
-          maxLength: InputSettings.field(widget.reasonChars),
-        ),
-      ],
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.of(context).pop(),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(
-        onPressed: () {
-          final reason = _reason.text.trim();
-          if (reason.isEmpty) return;
-          Navigator.of(context).pop((_clearance, reason));
-        },
-        child: const Text('Lower'),
-      ),
-    ],
-  );
 }

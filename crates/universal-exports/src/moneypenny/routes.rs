@@ -86,7 +86,16 @@ const OPERATION_TABS: &[&str] = &[
     "timeline",
     "configuration",
 ];
-const AGENT_TABS: &[&str] = &["agents", "roles"];
+const AGENT_TABS: &[&str] = &[
+    "agents",
+    "roles",
+    "standing",
+    "routes",
+    "scorecard",
+    "loadout",
+    "missions",
+    "configuration",
+];
 const GREEN_INK_TABS: &[&str] = &["inbox", "expired", "classes"];
 const BRIEFING_TABS: &[&str] = &["proposals", "held"];
 const ACCESS_TABS: &[&str] = &["roles", "rules", "accounts", "check"];

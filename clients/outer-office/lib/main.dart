@@ -19,6 +19,7 @@ import 'access/access_page.dart';
 import 'compartments/compartments_page.dart';
 import 'access/access_words.dart';
 import 'audit/audit_page.dart';
+import 'agents/agent_hub.dart';
 import 'agents/agents_page.dart';
 import 'agents/scorecard.dart';
 import 'pools/models_section.dart';
@@ -2993,6 +2994,34 @@ class MissionBoard extends ChangeNotifier
     );
     if (response.statusCode != 200) {
       throw _readRefused(response.statusCode, 'the account pools');
+    }
+    final board = jsonDecode(response.body) as Map<String, dynamic>;
+    return [
+      for (final account in board['accounts'] as List<dynamic>)
+        PoolAccountSummary.fromJson(account as Map<String, dynamic>),
+    ];
+  }
+
+  /// The pool accounts Moneypenny's routes draw from, which no Operation does (`config.read`
+  /// on her own configuration); a refusal is a [ReadForbidden].
+  Future<List<PoolAccountSummary>> loadAssistantPools() async {
+    if (demo) {
+      return const [
+        PoolAccountSummary(
+          pool: 'grok-free',
+          account: 'free',
+          handler: 'acp',
+          kind: 'harness-login',
+          active: [],
+          windows: [QuotaWindowSummary(name: 'tokens', usedPermille: 910)],
+          limitedUntil: 1_798_003_600,
+          tokensToday: 540_000,
+        ),
+      ];
+    }
+    final response = await _userRequest('GET', '/v1/user/assistant/pools');
+    if (response.statusCode != 200) {
+      throw _readRefused(response.statusCode, 'her account pools');
     }
     final board = jsonDecode(response.body) as Map<String, dynamic>;
     return [
@@ -6630,28 +6659,33 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
               onRoute: onRoute,
               onOpen: (run) => _openRun(context, run),
             ),
-            OoPage.agents => OoTabs(
-              empty: 'No Agents are available to this account.',
-              selected: route['tab'],
-              onSelect: (tab) => _tab(route, tab),
-              tabs: [
-                if (_canReadRoles)
-                  (
-                    'agents',
-                    'Agents',
-                    AgentsPage(board: board, route: route, onRoute: onRoute),
-                  ),
-                if (_canReadRoles)
-                  (
-                    'roles',
-                    'Roles',
-                    AgentRolesPage(
-                      board: board,
-                      route: route,
-                      onRoute: onRoute,
+            OoPage.agents => AgentsHost(
+              board: board,
+              route: route,
+              onRoute: onRoute,
+              table: OoTabs(
+                empty: 'No Agents are available to this account.',
+                selected: route['tab'],
+                onSelect: (tab) => _tab(route, tab),
+                tabs: [
+                  if (_canReadRoles)
+                    (
+                      'agents',
+                      'Agents',
+                      AgentsPage(board: board, route: route, onRoute: onRoute),
                     ),
-                  ),
-              ],
+                  if (_canReadRoles)
+                    (
+                      'roles',
+                      'Roles',
+                      AgentRolesPage(
+                        board: board,
+                        route: route,
+                        onRoute: onRoute,
+                      ),
+                    ),
+                ],
+              ),
             ),
             OoPage.stations => StationsPage(
               board: board,

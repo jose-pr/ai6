@@ -57,6 +57,19 @@ const stationHubTabWords = [
   'audit',
 ];
 
+/// The tabs an Agents route takes: the Agents page's two lists, then an Agent's hub; the
+/// gateway's `AGENT_TABS` is the same list.
+const agentHubTabWords = [
+  'agents',
+  'roles',
+  'standing',
+  'routes',
+  'scorecard',
+  'loadout',
+  'missions',
+  'configuration',
+];
+
 /// The tabs of an Operation's hub, in order; the gateway's `OPERATION_TABS` is the same list.
 const operationHubTabWords = [
   'overview',
@@ -145,7 +158,7 @@ const _fields = <OoPage, List<_Field>>{
     _Field('theater_id', _Kind.identifier),
   ],
   OoPage.agents: [
-    _Field('tab', _Kind.oneOf, ['agents', 'roles']),
+    _Field('tab', _Kind.oneOf, agentHubTabWords),
     _Field('operation_id', _Kind.identifier),
     _Field('agent', _Kind.identifier),
     _Field('role', _Kind.identifier),

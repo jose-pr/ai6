@@ -107,7 +107,7 @@ void main() {
       (
         '/missions',
         'Agent technical-officer',
-        '/agents?tab=agents&operation_id=G&agent=technical-officer',
+        '/agents?operation_id=G&agent=technical-officer',
       ),
       (
         '/missions',
@@ -142,11 +142,7 @@ void main() {
         'Mission mission-007',
         '/missions?operation_id=G&mission_id=mission-007',
       ),
-      (
-        '/green_ink',
-        'Agent 007',
-        '/agents?tab=agents&operation_id=G&agent=007',
-      ),
+      ('/green_ink', 'Agent 007', '/agents?operation_id=G&agent=007'),
       (
         '/briefings',
         'Parent Mission mission-007',

@@ -103,10 +103,8 @@ abstract final class OoLinkTo {
     {'tab': 'theaters', 'station_id': station, 'theater_id': theater},
   );
 
-  static OoRoute agent(String agent, {String? operation}) => _route(
-    OoPage.agents,
-    {'tab': 'agents', 'operation_id': operation, 'agent': agent},
-  );
+  static OoRoute agent(String agent, {String? operation}) =>
+      _route(OoPage.agents, {'operation_id': operation, 'agent': agent});
 
   static OoRoute role(String role, {String? operation}) => _route(
     OoPage.agents,

@@ -157,7 +157,8 @@
   ],
   "hub_tabs": {
     "stations": ["overview", "theaters", "charge", "settings", "overrides", "placement", "audit"],
-    "operations": ["overview", "missions", "reports", "agents", "charge", "access", "memory", "timeline", "configuration"]
+    "operations": ["overview", "missions", "reports", "agents", "charge", "access", "memory", "timeline", "configuration"],
+    "agents": ["agents", "roles", "standing", "routes", "scorecard", "loadout", "missions", "configuration"]
   },
   "missions": {
     "board": [
