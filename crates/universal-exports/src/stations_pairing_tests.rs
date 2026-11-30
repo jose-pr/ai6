@@ -704,3 +704,61 @@ async fn device_flow_relay_audits_non_secret_result_forwards_actor_and_requires_
         "device codes must never appear in audit targets: {targets:?}"
     );
 }
+
+#[tokio::test]
+async fn pending_requests_are_capped_per_station_apart_from_the_per_person_cap() {
+    let roles = r#"
+        [role.enroller]
+        actions = ["station.read", "station.enroll"]
+
+        [[rule]]
+        subject = "person:ortiz-007"
+        scope = "station:worker"
+        role = "enroller"
+    "#;
+    // The person cap (4) is above the Station cap (2), so only the Station cap can refuse the
+    // third of three requests from one person.
+    let mut unex = ai6::UnexLimits::default();
+    unex.pairing.pending_per_station = ai6::Limit::at(2);
+    unex.pairing.wait = ai6::Seconds(Duration::from_secs(2));
+    let served = served_configured(roles, None, Some(unex), |gateway| {
+        gateway.with_station_auth(SharedStationToken::Allowed, crate::DEFAULT_REPLAY_ENTRIES)
+    })
+    .await;
+    let client = Arc::new(reqwest::Client::new());
+    let ortiz = crate::issue_access_token_record(
+        Arc::new(served.registry.clone()),
+        "ortiz-007".to_owned(),
+        Duration::from_secs(600),
+        ai6::TimeLimit::UNBOUNDED,
+    )
+    .await
+    .ok()
+    .unwrap()
+    .token;
+    let mut waiters = Vec::new();
+    for _ in 0..3 {
+        let client = client.clone();
+        let base = served.base.clone();
+        let token = ortiz.clone();
+        waiters.push(tokio::spawn(async move {
+            let answer = client
+                .get(format!("{base}/v1/user/stations/pairing?station=worker"))
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap();
+            let status = answer.status();
+            (status, answer.text().await.unwrap())
+        }));
+    }
+    let mut refused = Vec::new();
+    for waiter in waiters {
+        let (status, body) = waiter.await.unwrap();
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            refused.push(body);
+        }
+    }
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(refused[0].contains("for this Station"), "{refused:?}");
+}
