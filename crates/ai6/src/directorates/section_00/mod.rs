@@ -10,6 +10,7 @@ pub mod gate;
 pub mod hub;
 pub mod ledger_seed;
 pub mod listing;
+pub mod loadout;
 pub mod programs;
 pub mod records;
 pub mod session_command;

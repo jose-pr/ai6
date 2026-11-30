@@ -4916,8 +4916,6 @@ impl SecretLease {
 }
 #[non_exhaustive]
 pub enum SecretError { InvalidIdentity, InvalidTtl, Backend, InvalidResponse, AccessDenied, Expired }
-pub fn claude_mcp_config(catalog: &LoadoutCatalog, loadout: &Loadout)
-    -> Result<serde_json::Value, QError>;
 ```
 
 Backends receive only the configured loadout's secret names, Station, Mission ID, an
@@ -4930,10 +4928,17 @@ after failures. Lease expiry is monotonic and backend implementations must enfor
 own TTL and bounded revocation timeout. Secret values must stay out of argv, logs,
 transcripts, Cables and reports.
 
-`claude_mcp_config` emits only the exact loadout's stdio servers as `mcpServers` entries
-with a `command` and `args` array. It rejects server names Claude cannot represent and
-per-server deny lists because this host config cannot enforce them. It does not include
-secrets, environment variables or identity metadata and does not start the servers.
+`LoadoutCatalog::run_loadout(&Loadout) -> Result<RunLoadout, QError>` is what a Run's loadout hands
+its harness: the exact loadout's stdio servers (`LoadoutMcp`: name, command, `deny`), its sandbox profile
+(`LoadoutSandbox`: `read_write`, `read_only`, `network`, with `$WORKTREE` resolved by `resolve(working_directory)`)
+and `Loadout::accepted()` (`accept = ["mcp_deny_unenforced", "sandbox_write_unenforced",
+"sandbox_network_unenforced"]`). It carries no secret, environment variable or identity metadata.
+`AgentStart::loadout` / `AgentResume::loadout` carry it. `AgentHandler::loadout_support() ->
+Result<LoadoutSupport, ProviderError>` is an appended slot (the floor hash is 3553645169, pinned in a
+test): per part (`mcp`, `mcp_deny`, `sandbox_write`, `sandbox_no_network`, `sandbox_hosts`) `None`, or why
+not; the default declares none applied. `RunLoadout::check(&LoadoutSupport, remote_hands) ->
+Result<Vec<String>, String>` refuses a part not applied unless the loadout accepts it, and answers the
+weakenings to report; a handler calls it at its own start, and the Station before it.
 
 Sandbox launch policy can be translated into an inert bubblewrap vector:
 
@@ -5157,7 +5162,7 @@ that would be refused is passed over (default: `None`).
 `None` when the harness can be kept to an assistant's MCP servers and the network its mode
 allows, else why not; the default answers that it cannot, so a Station starts Moneypenny on such
 a handler only when her network is `open`. Claude, Codex and Antigravity answer `None`; `acp`
-keeps the default. The slot moved the handler kind's floor hash to 50925675 (pinned in a
+keeps the default. The slot moved the handler kind's floor hash to 50925675 (later moved again by `loadout_support`; pinned in a
 test), so every handler library is rebuilt.
 `AgentHandler::assistant_scripts(&self, environment: BTreeMap<String, String>) ->
 Result<Option<String>, ProviderError>` is another appended slot: `None` when the harness,

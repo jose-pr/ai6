@@ -176,6 +176,7 @@ fn start() -> AgentStart {
         answer_only: false,
         assistant: None,
         overlays: Default::default(),
+        loadout: Default::default(),
     }
 }
 
@@ -400,6 +401,7 @@ fn a_run_resumes_through_the_facade() {
         assistant: None,
         initial_context: vec!["standing".to_owned()],
         overlays: Default::default(),
+        loadout: Default::default(),
     };
     let mut options = AcpOptions {
         cwd: resume.working_directory.clone(),
@@ -1106,6 +1108,7 @@ fn launch_meta_round_trips_and_never_prints_the_environment() {
         assistant: None,
         initial_context: Vec::new(),
         overlays: Default::default(),
+        loadout: Default::default(),
     });
     assert!(!format!("{resume:?}").contains("hunter2-secret"));
     let back: ResumeMeta = serde_json::from_value(resume.to_value()).unwrap();

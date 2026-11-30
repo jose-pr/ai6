@@ -4850,7 +4850,6 @@ pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_ki
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_kind::SecretProvider>::store_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::choose_pools<'a>(impl core::iter::traits::collect::IntoIterator<Item = &'a ai6::AccountPool>, core::option::Option<&str>, core::option::Option<&str>, &[alloc::string::String], core::option::Option<&[alloc::string::String]>, core::option::Option<&str>) -> ai6::PoolChoice<'a>
 pub fn ai6::directorates::q::choose_route(ai6::PoolStrategy, &[ai6::RouteStanding], u16) -> core::option::Option<usize>
-pub fn ai6::directorates::q::claude_mcp_config(&ai6::directorates::q::LoadoutCatalog, &ai6::directorates::q::Loadout) -> core::result::Result<serde_json::value::Value, ai6::directorates::q::QError>
 pub type ai6::directorates::q::SecretProviderLookup = (dyn core::ops::function::Fn(&str) -> core::result::Result<alloc::sync::Arc<ai6::directorates::q::secret_kind::SecretKeeper>, alloc::string::String> + core::marker::Send + core::marker::Sync)
 pub mod ai6::directorates::registry
 pub mod ai6::directorates::registry::accounts
@@ -17632,7 +17631,6 @@ pub fn ai6::choose_pools<'a>(impl core::iter::traits::collect::IntoIterator<Item
 pub fn ai6::choose_route(ai6::PoolStrategy, &[ai6::RouteStanding], u16) -> core::option::Option<usize>
 pub fn ai6::choose_terminal(ai6::directorates::q::terminal::HarnessStdio, &[ai6::directorates::q::terminal::TerminalOffer], core::option::Option<&str>) -> core::result::Result<alloc::string::String, ai6::directorates::q::terminal::TerminalRefusal>
 pub fn ai6::classify(&str, &dyn ai6::directorates::m::approvals::Repository, usize) -> core::result::Result<alloc::vec::Vec<ai6::directorates::m::approvals::ActionScope>, alloc::string::String>
-pub fn ai6::claude_mcp_config(&ai6::directorates::q::LoadoutCatalog, &ai6::directorates::q::Loadout) -> core::result::Result<serde_json::value::Value, ai6::directorates::q::QError>
 pub fn ai6::clear_key(&mut coqui_access::model::Person)
 pub fn ai6::clearance_at_least(&str, &str) -> bool
 pub fn ai6::clearance_reads_only(&str) -> bool

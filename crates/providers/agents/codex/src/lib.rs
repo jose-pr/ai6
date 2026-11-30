@@ -5,6 +5,7 @@
 
 ai6::guatiao::providers!(CodexHandler);
 
+mod loadout;
 mod sandbox;
 mod terminal;
 mod tools;
@@ -27,6 +28,7 @@ use ai6::directorates::section_00::agent::{
 };
 use ai6::directorates::section_00::gate::{GateClient, GateVerdict, gate};
 use ai6::directorates::section_00::listing;
+use ai6::directorates::section_00::loadout::LoadoutSupport;
 use ai6::directorates::section_00::records;
 use ai6::guatiao::library::{Object, ProviderError};
 use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
@@ -418,6 +420,12 @@ impl AgentHandler for CodexHandler {
         Ok(None)
     }
 
+    /// Codex takes stdio MCP servers and disables a server's tools by name. It applies no sandbox
+    /// profile.
+    fn loadout_support(&self) -> Result<LoadoutSupport, ProviderError> {
+        Ok(loadout::support())
+    }
+
     fn start(
         &self,
         request: AgentStart,
@@ -445,6 +453,12 @@ impl AgentHandler for CodexHandler {
         );
         let gate = station_gate(&request.environment)
             .filter(|_| !(request.answer_only || request.assistant.is_some()));
+        let applied = loadout::apply(
+            &request.loadout,
+            &request.environment,
+            &request.working_directory,
+            request.answer_only || request.assistant.is_some() || desk,
+        )?;
         let run = open(Opening {
             config: &self.config,
             terminal,
@@ -471,6 +485,7 @@ impl AgentHandler for CodexHandler {
                 clearance_reads_only(&request.clearance),
             ),
             profile: profile.as_ref(),
+            loadout: applied,
         })?;
         if let Some(message) = request.message
             && let Err(error) = run.send_message(AgentMessage { text: message })
@@ -518,6 +533,12 @@ impl CodexHandler {
             request.assistant.as_ref(),
         );
         let gate = gate.filter(|_| !(request.answer_only || request.assistant.is_some()));
+        let applied = loadout::apply(
+            &request.loadout,
+            &request.environment,
+            &request.working_directory,
+            request.answer_only || request.assistant.is_some() || desk,
+        )?;
         let run = open(Opening {
             config: &self.config,
             terminal,
@@ -544,6 +565,7 @@ impl CodexHandler {
                 clearance_reads_only(&request.clearance),
             ),
             profile: profile.as_ref(),
+            loadout: applied,
         })?;
         run.send_message(AgentMessage {
             text: request.prompt,
@@ -773,6 +795,8 @@ struct Opening<'a> {
     /// For a restricted (answer-only, assistant or `desk`) thread, what it may use.
     restriction: Option<Restriction>,
     profile: Option<&'a sandbox::Profile>,
+    /// What the Mission thread's loadout adds: MCP servers.
+    loadout: loadout::Applied,
 }
 
 /// Starts the app server on the Station's terminal and opens the thread, through
@@ -791,9 +815,11 @@ fn open(opening: Opening<'_>) -> Result<CodexRun, ProviderError> {
         gate,
         restriction,
         profile,
+        loadout,
     } = opening;
     let scripts = Scripts::of(mode.assistant);
-    let (argv, weakening) = prepare(&terminal, &config.executable, cwd, environment, mode)?;
+    let (mut argv, weakening) = prepare(&terminal, &config.executable, cwd, environment, mode)?;
+    argv.extend(loadout.overrides.iter().cloned());
     let mut policy = json!({});
     set_approval_policy(
         &mut policy,
@@ -2881,6 +2907,7 @@ mod tests {
                     answer_only: false,
                     assistant: None,
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -2914,6 +2941,7 @@ mod tests {
                     assistant: None,
                     initial_context: Vec::new(),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -3031,6 +3059,7 @@ mod tests {
                     answer_only: false,
                     assistant: None,
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 ProcessTerminal::new().into_object(),
                 approvals_gate(approved.clone()),
@@ -3363,6 +3392,7 @@ mod tests {
                     answer_only: false,
                     assistant: None,
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -3387,6 +3417,7 @@ mod tests {
                     assistant: None,
                     initial_context: Vec::new(),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -3645,6 +3676,7 @@ mod tests {
                 answer_only: false,
                 assistant: None,
                 overlays: Default::default(),
+                loadout: Default::default(),
             },
             terminal.into_object(),
         )
@@ -4038,6 +4070,7 @@ mod tests {
             gate,
             restriction,
             profile: None,
+            loadout: Default::default(),
         })
         .unwrap();
         run.send_message(AgentMessage {
@@ -4082,6 +4115,7 @@ mod tests {
             gate: None,
             restriction: None,
             profile: None,
+            loadout: Default::default(),
         })
     }
 
@@ -4147,6 +4181,7 @@ mod tests {
                     assistant: None,
                     initial_context: Vec::new(),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4222,6 +4257,7 @@ mod tests {
                     assistant: None,
                     initial_context: Vec::new(),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4431,6 +4467,7 @@ mod tests {
                     assistant: None,
                     initial_context: Vec::new(),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4476,6 +4513,7 @@ mod tests {
                 assistant: None,
                 initial_context: Vec::new(),
                 overlays: Default::default(),
+                loadout: Default::default(),
             },
             terminal.into_object(),
         );
@@ -4872,6 +4910,7 @@ mod tests {
                     answer_only: false,
                     assistant: Some(AssistantMode::moneypenny()),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -4896,6 +4935,7 @@ mod tests {
                     assistant: Some(AssistantMode::moneypenny()),
                     initial_context: Vec::new(),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -5049,6 +5089,7 @@ mod tests {
             answer_only: false,
             assistant: Some(mode),
             overlays: Default::default(),
+            loadout: Default::default(),
         }
     }
 
@@ -5163,6 +5204,7 @@ mod tests {
                     assistant: Some(mode),
                     initial_context: Vec::new(),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -5219,6 +5261,7 @@ mod tests {
                         assistant: Some(mode.clone()),
                         initial_context: Vec::new(),
                         overlays: Default::default(),
+                        loadout: Default::default(),
                     },
                     terminal.into_object(),
                 )
@@ -5302,6 +5345,7 @@ mod tests {
             answer_only: true,
             assistant: None,
             overlays: Default::default(),
+            loadout: Default::default(),
         }
     }
 
@@ -6079,5 +6123,85 @@ mod tests {
             "{instructions}"
         );
         run.close().unwrap();
+    }
+
+    /// Opens a Mission thread with `applied` on the fixture app server, which reports the policy.
+    fn open_with_loadout(
+        terminal: &ProcessTerminal,
+        environment: &BTreeMap<String, String>,
+        cwd: &str,
+        applied: loadout::Applied,
+    ) -> Result<CodexRun, ProviderError> {
+        let config = CodexConfig {
+            executable: "codex-loadout-fixture".to_owned(),
+            ..CodexConfig::default()
+        };
+        open(Opening {
+            config: &config,
+            terminal: terminal.clone().into_object(),
+            cwd,
+            environment,
+            mode: Mode {
+                config: &config,
+                project_settings: false,
+                answer_only: false,
+                desk: false,
+                assistant: None,
+                model: None,
+                profile: None,
+            },
+            thread: ThreadStart::New,
+            model: None,
+            effort: None,
+            instructions: None,
+            gate: None,
+            restriction: None,
+            profile: None,
+            loadout: applied,
+        })
+    }
+
+    #[test]
+    fn a_missions_loadout_server_reaches_the_app_server_with_its_tools_approved_and_filtered() {
+        let cwd = std::env::current_dir()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let loadout = ai6::RunLoadout {
+            mcp_servers: vec![ai6::LoadoutMcp {
+                name: "files".to_owned(),
+                command: vec!["mcp-files".to_owned()],
+                deny: vec!["delete".to_owned()],
+            }],
+            ..ai6::RunLoadout::default()
+        };
+        let applied =
+            loadout::apply_with(&loadout, &loadout::support(), false, &cwd, false).unwrap();
+        let environment = BTreeMap::from([
+            (
+                "CODEX_FIXTURE_THREAD_ID".to_owned(),
+                "codex-loadout-thread".to_owned(),
+            ),
+            ("CODEX_FIXTURE_SHOW_POLICY".to_owned(), "1".to_owned()),
+        ]);
+        let terminal = ProcessTerminal::new();
+        let run = open_with_loadout(&terminal, &environment, &cwd, applied).unwrap();
+        run.send_message(AgentMessage {
+            text: "go".to_owned(),
+        })
+        .unwrap();
+        read_to_completion(&run.into_object());
+        let specs = terminal.specs.lock().unwrap();
+        let argv = &specs
+            .iter()
+            .find(|spec| spec.argv[1] == "app-server")
+            .unwrap()
+            .argv;
+        let has = |setting: &str| argv.iter().any(|argument| argument == setting);
+        assert!(has("mcp_servers.files.command=\"mcp-files\""), "{argv:?}");
+        assert!(
+            has("mcp_servers.files.disabled_tools=[\"delete\"]"),
+            "{argv:?}"
+        );
     }
 }

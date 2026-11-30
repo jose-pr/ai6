@@ -337,6 +337,7 @@ fn start_request(wd: &str, clearance: &str) -> AgentStart {
         answer_only: false,
         assistant: None,
         overlays: Default::default(),
+        loadout: Default::default(),
     }
 }
 
@@ -357,6 +358,7 @@ fn resume_request(wd: &str, id: &str, clearance: &str) -> AgentResume {
         assistant: None,
         initial_context: Vec::new(),
         overlays: Default::default(),
+        loadout: Default::default(),
     }
 }
 
@@ -1583,4 +1585,59 @@ fn a_resumed_run_refuses_a_clear() {
     let refused = command(&run, ai6::SessionCommand::Clear).unwrap_err();
     assert!(refused.to_string().contains("resumed"), "{refused}");
     assert_eq!(fake.kills(), 0);
+}
+
+#[test]
+fn a_loadout_is_refused_with_the_reason_never_dropped() {
+    let (_root, wd) = checkout();
+    let server = ai6::LoadoutMcp {
+        name: "files".to_owned(),
+        command: vec!["mcp-files".to_owned()],
+        deny: Vec::new(),
+    };
+    let mut request = start_request(&wd, "field");
+    request.loadout.mcp_servers = vec![server];
+    // Accepting a deny list or a sandbox away is no leave to drop a server.
+    request.loadout.accepted = [
+        ai6::ACCEPT_MCP_DENY,
+        ai6::ACCEPT_SANDBOX_WRITE,
+        ai6::ACCEPT_SANDBOX_NETWORK,
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let fake = Fake::with(vec![turn(fixture!("turn_answer.jsonl"))]);
+    let Err(refused) = handler("").start(request, fake.into_object()) else {
+        panic!("agy starts no stdio server");
+    };
+    assert!(refused.to_string().contains("not measured"), "{refused}");
+    // The positive control: the same Run with no loadout starts.
+    let fake = Fake::with(vec![turn(fixture!("turn_answer.jsonl"))]);
+    assert!(
+        handler("")
+            .start(start_request(&wd, "field"), fake.into_object())
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_sandbox_profile_is_refused_unless_the_loadout_accepts_it_away() {
+    let (_root, wd) = checkout();
+    let mut request = start_request(&wd, "field");
+    request.loadout.sandbox = Some(ai6::LoadoutSandbox {
+        name: "tight".to_owned(),
+        read_write: vec!["$WORKTREE".to_owned()],
+        read_only: Vec::new(),
+        network: Vec::new(),
+    });
+    let fake = Fake::with(vec![turn(fixture!("turn_answer.jsonl"))]);
+    let Err(refused) = handler("").start(request.clone(), fake.into_object()) else {
+        panic!("agy has no measured sandbox");
+    };
+    assert!(refused.to_string().contains("sandbox"), "{refused}");
+    request.loadout.accepted = vec![
+        ai6::ACCEPT_SANDBOX_WRITE.to_owned(),
+        ai6::ACCEPT_SANDBOX_NETWORK.to_owned(),
+    ];
+    let fake = Fake::with(vec![turn(fixture!("turn_answer.jsonl"))]);
+    assert!(handler("").start(request, fake.into_object()).is_ok());
 }

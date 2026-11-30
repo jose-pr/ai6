@@ -1397,6 +1397,7 @@ impl Desk {
             answer_only: false,
             assistant: Some(mode.clone()),
             overlays: Default::default(),
+            loadout: Default::default(),
         };
         let resume = previous
             .and_then(|previous| RunId::try_new(previous).ok())
@@ -1416,6 +1417,7 @@ impl Desk {
                 assistant: Some(mode),
                 initial_context,
                 overlays: Default::default(),
+                loadout: Default::default(),
             });
         let launched = Launched {
             harness: self.harness.clone(),
@@ -5645,6 +5647,7 @@ secret = "gateway-key"
                     assistant: None,
                     initial_context: Vec::new(),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
             )
             .unwrap();

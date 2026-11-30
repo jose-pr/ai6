@@ -26,7 +26,6 @@ pub mod transport;
 pub mod usage_standing;
 
 pub use harness_accounts::CREDENTIAL_VARIABLES;
-pub use mcp::claude_mcp_config;
 pub use pools::{
     Account, AccountKind, AccountLogin, AccountPool, CLAUDE_LOGIN_FILE, CODEX_LOGIN_FILE,
     CommandLogin, PoolChoice, PoolStrategy, RouteStanding, choose_pools, choose_route,
@@ -243,6 +242,7 @@ pub struct Loadout {
     mcp: Vec<String>,
     overlays: Vec<String>,
     secrets: Vec<String>,
+    accept: Vec<String>,
     env: RunEnv,
     operation_env: BTreeMap<String, RunEnv>,
 }
@@ -288,6 +288,12 @@ impl Loadout {
         &self.overlays
     }
 
+    /// The parts of its Runs' loadout a handler may leave unenforced, as a reported weakening:
+    /// values of [`ACCEPTABLE`](crate::directorates::section_00::loadout::ACCEPTABLE).
+    pub fn accepted(&self) -> &[String] {
+        &self.accept
+    }
+
     /// Returns secret reference names, never their values.
     pub fn secret_names(&self) -> &[String] {
         &self.secrets
@@ -307,6 +313,7 @@ impl Loadout {
             mcp: Vec::new(),
             overlays: Vec::new(),
             secrets: vec![account.secret_name()?.to_owned()],
+            accept: Vec::new(),
             env: RunEnv::default(),
             operation_env: BTreeMap::new(),
         })
@@ -321,6 +328,7 @@ impl Loadout {
             mcp: Vec::new(),
             overlays: Vec::new(),
             secrets: secrets.to_vec(),
+            accept: Vec::new(),
             env: RunEnv::default(),
             operation_env: BTreeMap::new(),
         }
@@ -931,6 +939,8 @@ struct RawLoadout {
     #[serde(default)]
     secrets: Vec<String>,
     #[serde(default)]
+    accept: Vec<String>,
+    #[serde(default)]
     env: RunEnv,
     #[serde(default)]
     operation: BTreeMap<String, RawOperationEnv>,
@@ -1125,6 +1135,16 @@ fn parse_document(
                 path.clone(),
             )?;
         }
+        for part in &raw.accept {
+            if !crate::directorates::section_00::loadout::ACCEPTABLE.contains(&part.as_str()) {
+                return Err(
+                    QError::new(QErrorKind::Schema, path.clone()).because(format!(
+                        "{loadout_what} accept: {part:?} is not one of {}",
+                        crate::directorates::section_00::loadout::ACCEPTABLE.join(", ")
+                    )),
+                );
+            }
+        }
         check_overlay_list(&raw.overlays, Some(&overlay_records)).map_err(|reason| {
             QError::new(QErrorKind::Schema, path.clone())
                 .because(format!("loadout {name:?}: {reason}"))
@@ -1137,6 +1157,7 @@ fn parse_document(
                 mcp: raw.mcp,
                 overlays: raw.overlays,
                 secrets: raw.secrets,
+                accept: raw.accept,
                 env: raw.env,
                 operation_env: raw
                     .operation

@@ -463,6 +463,7 @@ fn open(
             assistant: None,
             initial_context: context.clone(),
             overlays: Default::default(),
+            loadout: Default::default(),
         };
         let why = match crate::station::acp::resume_deciding(
             built,
@@ -498,6 +499,7 @@ fn open(
                 answer_only: false,
                 assistant: None,
                 overlays: Default::default(),
+                loadout: Default::default(),
             },
             scope,
             &who,
@@ -527,6 +529,7 @@ fn open(
             answer_only: false,
             assistant: None,
             overlays: Default::default(),
+            loadout: Default::default(),
         },
         Some(decider(state, scope)),
     )

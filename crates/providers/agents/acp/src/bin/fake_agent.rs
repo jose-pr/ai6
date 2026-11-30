@@ -4,6 +4,7 @@
 //! `FAKE_UNASKED=KIND` runs such a tool without asking, `FAKE_COST=AMOUNT` reports a cost,
 //! `FAKE_STOP=REASON` ends the turn with that stop reason, `FAKE_ERROR=1` fails the prompt,
 //! `FAKE_ERROR_DATA=JSON` fails it as an internal error carrying that `data`,
+//! `FAKE_MCP_LIST=1` has its reply carry the `mcpServers` of its `session/new` as JSON,
 //! `FAKE_NO_HTTP=1` leaves out HTTP MCP support, `FAKE_INIT_DELAY_MS=N` delays `initialize`,
 //! `FAKE_RESUME=1` advertises `session/resume`, `FAKE_DIE=1` exits mid-turn after writing
 //! `FAKE_LAST_WORDS` (or its own) to standard error, and `FAKE_OPTIONS=1` says what a Run
@@ -513,6 +514,9 @@ fn handle(
                         " env:{}",
                         std::env::var(&name).unwrap_or_else(|_| "unset".to_owned())
                     ));
+                }
+                if var("FAKE_MCP_LIST").is_some() {
+                    reply.push_str(&format!(" mcp:{}", servers));
                 }
                 if let Some(script) = var("FAKE_CABLES") {
                     reply.push('\n');

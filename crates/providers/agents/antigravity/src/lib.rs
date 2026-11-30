@@ -20,6 +20,7 @@ use ai6::directorates::section_00::agent::{
     RunRecordQuery, StartOptions, clearance_runs_commands,
 };
 use ai6::directorates::section_00::gate::{CABLE_TOKEN_ENV, CABLE_URL_ENV, GATE_PROGRAM_ENV};
+use ai6::directorates::section_00::loadout::{LoadoutSupport, RunLoadout};
 use ai6::directorates::section_00::records;
 use ai6::guatiao::library::{Object, ProviderError};
 use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
@@ -267,6 +268,7 @@ struct Launch<'a> {
     answer_only: bool,
     assistant: Option<&'a AssistantMode>,
     overlays: &'a RunOverlays,
+    loadout: &'a RunLoadout,
 }
 
 /// Starts and resumes Antigravity CLI streams for AI6 Agent Runs.
@@ -349,6 +351,13 @@ impl AgentHandler for AntigravityHandler {
 
     fn program(&self) -> Result<Option<String>, ProviderError> {
         Ok(Some(self.config.executable.clone()))
+    }
+
+    /// agy applies none of a loadout: only URL servers are measured (its `mcp_config.json`), the only
+    /// sandbox it has (`--sandbox`) is not, and no rule denies one of a server's tools by anything but
+    /// `mcp(<server>/<tool>)`, which has not been tried for a stdio server.
+    fn loadout_support(&self) -> Result<LoadoutSupport, ProviderError> {
+        Ok(loadout_support())
     }
 
     /// Every part is unknown, each with the same reason: `agy acp` is the one command that might
@@ -436,6 +445,7 @@ impl AgentHandler for AntigravityHandler {
             answer_only: request.answer_only,
             assistant: request.assistant.as_ref(),
             overlays: &request.overlays,
+            loadout: &request.loadout,
         };
         let plan = self.plan(&launch)?;
         let context = self.context(
@@ -494,6 +504,7 @@ impl AgentHandler for AntigravityHandler {
             answer_only: request.answer_only,
             assistant: request.assistant.as_ref(),
             overlays: &request.overlays,
+            loadout: &request.loadout,
         };
         let plan = self.plan(&launch)?;
         // The agent and its system prompt stay as the conversation's first launch had them, so
@@ -540,6 +551,24 @@ impl AgentHandler for AntigravityHandler {
 impl AntigravityHandler {
     /// Decides what this launch may do, refusing what the handler cannot hold it to.
     fn plan(&self, launch: &Launch<'_>) -> Result<Plan, ProviderError> {
+        if !launch.loadout.is_empty() {
+            if launch.assistant.is_some() || launch.answer_only {
+                return Err(refuse(
+                    Status::GUATIAO_ERR_UNSUPPORTED,
+                    "a Run that reads and answers takes no loadout",
+                ));
+            }
+            let weakened = launch
+                .loadout
+                .check(
+                    &loadout_support(),
+                    has_endpoint(launch.environment, "AI6_THEATER_MCP"),
+                )
+                .map_err(|reason| refuse(Status::GUATIAO_ERR_UNSUPPORTED, reason))?;
+            for line in weakened {
+                eprintln!("ai6: weakening: {line}");
+            }
+        }
         check_project_files(
             Path::new(launch.working_directory),
             launch.project_settings,
@@ -994,6 +1023,14 @@ fn internal(error: impl std::fmt::Display) -> ProviderError {
 
 fn refuse(status: Status, error: impl std::fmt::Display) -> ProviderError {
     ProviderError::new(status, &error.to_string())
+}
+
+/// What this handler applies of a loadout: none of it, and why.
+fn loadout_support() -> LoadoutSupport {
+    LoadoutSupport::none(
+        "agy's stdio MCP servers and its `--sandbox` are not measured against agy 1.4.12: only the \
+         URL servers of its `mcp_config.json` are, so AI6 hands it none of a loadout",
+    )
 }
 
 #[cfg(test)]

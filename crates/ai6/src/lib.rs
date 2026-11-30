@@ -177,7 +177,6 @@ pub use directorates::q::{
     Loadout, LoadoutCatalog, McpServer, QError, QErrorKind, RunEnv, SandboxError, SandboxProfile,
     SandboxRequest, SecretBroker, SecretDefinition, SecretError, SecretFields, SecretInstance,
     SecretKeeper, SecretLease, SecretLeaseRequest, SecretProvider, SecretSource, SecretValue,
-    claude_mcp_config,
 };
 pub use directorates::registry::accounts::{
     AccountCandidate, AccountClaim, AccountClaimRequest, AccountProfile, AccountRef, AccountState,
@@ -283,6 +282,10 @@ pub use directorates::section_00::assistant::{
     page_call_digest,
 };
 pub use directorates::section_00::content::{MessageContent, MessageImage};
+pub use directorates::section_00::loadout::{
+    ACCEPT_MCP_DENY, ACCEPT_SANDBOX_NETWORK, ACCEPT_SANDBOX_WRITE, LoadoutMcp, LoadoutSandbox,
+    LoadoutSupport, RESERVED_SERVERS, ResolvedSandbox, RunLoadout,
+};
 pub use directorates::section_00::session_command::{
     CLEARED_EVENT, COMPACT_FAILED_EVENT, COMPACTED_EVENT, SESSION_COMMAND_PREFIX, SessionChange,
     SessionCommand, SessionCommands,

@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use crate::directorates::m::identity::{MissionId, RunId};
 use crate::directorates::q::terminal::{AgentTerminal, HarnessStdio};
 
+use super::loadout::{LoadoutSupport, RunLoadout};
 use super::session_command::SessionCommands;
 
 /// The first instruction for one agent operation in a Mission.
@@ -68,6 +69,11 @@ pub struct AgentStart {
     #[map(default)]
     #[serde(default)]
     pub overlays: RunOverlays,
+    /// What the Run's loadout hands the harness: MCP servers and a sandbox profile, which a handler
+    /// applies or refuses the Run for ([`RunLoadout::check`]).
+    #[map(default)]
+    #[serde(default)]
+    pub loadout: RunLoadout,
 }
 
 /// A skill of an overlay issued to a Run.
@@ -344,6 +350,11 @@ pub struct AgentResume {
     #[map(default)]
     #[serde(default)]
     pub overlays: RunOverlays,
+    /// What the Run's loadout hands the harness: MCP servers and a sandbox profile, which a handler
+    /// applies or refuses the Run for ([`RunLoadout::check`]).
+    #[map(default)]
+    #[serde(default)]
+    pub loadout: RunLoadout,
 }
 
 /// One model a harness says an account may use.
@@ -607,6 +618,17 @@ pub trait AgentHandler: Send + Sync {
         ))
     }
 
+    /// What of a Run's [`RunLoadout`] this handler applies to its harness: each part `None`, or why
+    /// not, in a sentence. A Station refuses a Run whose loadout needs a part declared here as
+    /// unsupported, unless the loadout accepts that part as unenforced; the handler refuses it too,
+    /// so a runner that never asked starts nothing the loadout needs and cannot get. The default:
+    /// none of it.
+    fn loadout_support(&self) -> Result<LoadoutSupport, ProviderError> {
+        Ok(LoadoutSupport::none(
+            "this handler applies no loadout to its harness",
+        ))
+    }
+
     /// Each way this handler's settings are looser than its default, one line each, for the
     /// Station to report. The default: none.
     fn weakenings(&self) -> Result<Vec<String>, ProviderError> {
@@ -707,7 +729,7 @@ mod tests {
     // shared kind's, whose header names the same value.
     #[test]
     fn floor_hashes_are_pinned() {
-        assert_eq!(AgentHandlerVtable::FLOOR_HASH, 50925675);
+        assert_eq!(AgentHandlerVtable::FLOOR_HASH, 3553645169);
         assert_eq!(
             coqui_acp_provider::AgentSessionVtable::FLOOR_HASH,
             1414216972

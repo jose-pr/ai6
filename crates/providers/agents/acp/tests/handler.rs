@@ -77,6 +77,7 @@ fn start(environment: BTreeMap<String, String>) -> AgentStart {
         answer_only: false,
         assistant: None,
         overlays: Default::default(),
+        loadout: Default::default(),
     }
 }
 
@@ -496,6 +497,7 @@ fn a_run_resumes_when_the_agent_can() {
         assistant: None,
         initial_context: Vec::new(),
         overlays: Default::default(),
+        loadout: Default::default(),
     };
     let run = handler("").resume(request, terminal()).unwrap();
     let events = until(&run, &["completed", "failed"]);
@@ -517,6 +519,7 @@ fn a_run_resumes_when_the_agent_can() {
         assistant: None,
         initial_context: Vec::new(),
         overlays: Default::default(),
+        loadout: Default::default(),
     };
     let error = handler("")
         .resume(request, terminal())
@@ -548,6 +551,7 @@ fn launched(clearance: &str, extra: &str) -> [Result<(), String>; 2] {
         assistant: None,
         initial_context: Vec::new(),
         overlays: Default::default(),
+        loadout: Default::default(),
     };
     let handler = handler(extra);
     [
@@ -870,4 +874,102 @@ fn the_opt_in_is_a_weakening() {
         "{weak:?}"
     );
     assert!(handler("").weakenings().unwrap().is_empty());
+}
+
+fn with_loadout(loadout: ai6::RunLoadout) -> AgentStart {
+    let mut request = start(environment(&[("FAKE_MCP_LIST", "1")]));
+    request.loadout = loadout;
+    request
+}
+
+fn files_server(deny: &[&str]) -> ai6::LoadoutMcp {
+    ai6::LoadoutMcp {
+        name: "files".to_owned(),
+        command: vec!["mcp-files".to_owned(), "$WORKTREE/docs".to_owned()],
+        deny: deny.iter().map(|tool| (*tool).to_owned()).collect(),
+    }
+}
+
+#[test]
+fn a_loadouts_stdio_servers_are_given_to_the_agent_in_session_new() {
+    let loadout = ai6::RunLoadout {
+        mcp_servers: vec![files_server(&[])],
+        ..Default::default()
+    };
+    let request = with_loadout(loadout);
+    let work = request.working_directory.clone();
+    let run = handler("")
+        .start(request, terminal())
+        .expect("the agent starts");
+    let reply = text(&until(&run, &["completed", "failed"]));
+    let listed = reply
+        .split(" mcp:")
+        .nth(1)
+        .expect("the agent listed its servers");
+    let servers: serde_json::Value = serde_json::Deserializer::from_str(listed.trim())
+        .into_iter::<serde_json::Value>()
+        .next()
+        .unwrap()
+        .unwrap();
+    assert_eq!(servers[0]["name"], "files", "{reply}");
+    assert_eq!(servers[0]["command"], "mcp-files");
+    assert_eq!(
+        servers[0]["args"][0],
+        format!("{}/docs", work.trim_end_matches(['/', '\\']))
+    );
+    // The positive control: with no loadout the agent lists none.
+    let run = handler("")
+        .start(with_loadout(Default::default()), terminal())
+        .unwrap();
+    let reply = text(&until(&run, &["completed", "failed"]));
+    assert!(reply.contains("mcp:[]"), "{reply}");
+}
+
+#[test]
+fn a_denied_tool_an_acp_agent_cannot_be_kept_from_refuses_the_run_unless_accepted() {
+    let loadout = ai6::RunLoadout {
+        mcp_servers: vec![files_server(&["delete"])],
+        ..Default::default()
+    };
+    let error = handler("")
+        .start(with_loadout(loadout.clone()), terminal())
+        .map(|_| ())
+        .expect_err("a deny list cannot be applied");
+    assert!(
+        error.to_string().contains("deny") && error.to_string().contains("delete"),
+        "{error}"
+    );
+    let accepted = ai6::RunLoadout {
+        accepted: vec![ai6::ACCEPT_MCP_DENY.to_owned()],
+        ..loadout
+    };
+    let run = handler("")
+        .start(with_loadout(accepted), terminal())
+        .unwrap();
+    assert!(text(&until(&run, &["completed", "failed"])).contains("\"files\""));
+}
+
+#[test]
+fn a_sandbox_profile_is_refused_by_an_agent_with_no_sandbox_to_ask_for() {
+    let loadout = ai6::RunLoadout {
+        sandbox: Some(ai6::LoadoutSandbox {
+            name: "tight".to_owned(),
+            read_write: vec!["$WORKTREE".to_owned()],
+            read_only: Vec::new(),
+            network: Vec::new(),
+        }),
+        ..Default::default()
+    };
+    let error = handler("")
+        .start(with_loadout(loadout), terminal())
+        .map(|_| ())
+        .expect_err("no sandbox");
+    assert!(error.to_string().contains("sandbox"), "{error}");
+}
+
+#[test]
+fn the_acp_handler_declares_what_it_applies_of_a_loadout() {
+    let support = handler("").loadout_support().unwrap();
+    assert!(support.mcp.is_none());
+    assert!(support.mcp_deny.is_some() && support.sandbox_write.is_some());
 }

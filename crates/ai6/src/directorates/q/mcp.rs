@@ -1,105 +1,144 @@
-//! Least-privilege Claude Code MCP configuration from validated loadouts.
+//! What a loadout hands a Run's harness: its MCP servers and its sandbox profile.
 
 use super::{Loadout, LoadoutCatalog, QError, QErrorKind};
-use serde_json::{Map, Value, json};
+use crate::directorates::section_00::loadout::{LoadoutMcp, LoadoutSandbox, RunLoadout};
 
-/// Builds Claude Code's stdio MCP configuration for one exact Agent loadout.
-///
-/// The output contains only static command and argument declarations. It does not include
-/// environment values, secret references, Mission IDs or provider IDs.
-pub fn claude_mcp_config(catalog: &LoadoutCatalog, loadout: &Loadout) -> Result<Value, QError> {
-    let servers = catalog.servers_for(loadout)?;
-    let mut entries = Map::new();
-    for server in servers {
-        if !valid_claude_server_name(server.name())
-            || !server.deny().is_empty()
-            || server
-                .command()
-                .first()
-                .is_none_or(|command| command.trim().is_empty())
-        {
-            return Err(QError::new(QErrorKind::Schema, None).because(format!(
-                "mcp server {:?} cannot be handed to Claude Code: it needs a name of up to 64 \
-                 letters, digits, '_' and '-', a command and no deny list",
-                server.name()
-            )));
-        }
-        entries.insert(
-            server.name().to_owned(),
-            json!({
-                "command": server.command()[0],
-                "args": &server.command()[1..],
-            }),
-        );
+impl LoadoutCatalog {
+    /// The part of `loadout` a harness applies: its MCP servers in the order declared, its sandbox
+    /// profile and the parts it accepts as unenforced. Static declarations only: no environment
+    /// value, secret reference, Mission or provider ID.
+    ///
+    /// # Errors
+    ///
+    /// A loadout from another catalog, or a server or profile it names that is not defined.
+    pub fn run_loadout(&self, loadout: &Loadout) -> Result<RunLoadout, QError> {
+        let mcp_servers = self
+            .servers_for(loadout)?
+            .into_iter()
+            .map(|server| LoadoutMcp {
+                name: server.name().to_owned(),
+                command: server.command().to_vec(),
+                deny: server.deny().to_vec(),
+            })
+            .collect();
+        let sandbox = match loadout.sandbox_name() {
+            None => None,
+            Some(name) => {
+                let profile = self.sandbox_for(loadout).ok_or_else(|| {
+                    QError::new(QErrorKind::Schema, None).because(format!(
+                        "loadout {:?}: sandbox {name:?} is not defined",
+                        loadout.agent()
+                    ))
+                })?;
+                Some(LoadoutSandbox {
+                    name: profile.name().to_owned(),
+                    read_write: profile.read_write().to_vec(),
+                    read_only: profile.read_only().to_vec(),
+                    network: profile.network().to_vec(),
+                })
+            }
+        };
+        Ok(RunLoadout {
+            mcp_servers,
+            sandbox,
+            accepted: loadout.accepted().to_vec(),
+        })
     }
-    let mut config = Map::new();
-    config.insert("mcpServers".to_owned(), Value::Object(entries));
-    Ok(Value::Object(config))
-}
-
-fn valid_claude_server_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::claude_mcp_config;
     use crate::directorates::q::LoadoutCatalog;
     use std::str::FromStr;
 
     #[test]
-    fn config_contains_only_exact_loadout_servers_and_args() {
+    fn a_run_gets_exactly_the_loadouts_servers_and_profile_and_no_secret() {
         let catalog = LoadoutCatalog::from_str(
             r#"
 [loadout.007]
 mcp = ["filesystem"]
+sandbox = "tight"
 secrets = ["github-token"]
+accept = ["mcp_deny_unenforced"]
 
 [mcp.filesystem]
 command = ["mcp-filesystem", "$WORKTREE"]
+deny = ["delete"]
 
 [mcp.unused]
 command = ["mcp-unused", "--flag"]
+
+[sandbox.tight]
+read_write = ["$WORKTREE"]
+read_only = ["$WORKTREE/.git"]
+network = ["example.org"]
 "#,
         )
         .unwrap();
-        let loadout = catalog.for_agent("007").unwrap();
-        let config = claude_mcp_config(&catalog, loadout).unwrap();
+        let issued = catalog
+            .run_loadout(catalog.for_agent("007").unwrap())
+            .unwrap();
+        assert_eq!(issued.mcp_servers.len(), 1);
+        assert_eq!(issued.mcp_servers[0].name, "filesystem");
         assert_eq!(
-            config,
-            serde_json::json!({
-                "mcpServers": {
-                    "filesystem": {
-                        "command": "mcp-filesystem",
-                        "args": ["$WORKTREE"]
-                    }
-                }
-            })
+            issued.mcp_servers[0].command,
+            ["mcp-filesystem", "$WORKTREE"]
         );
-        assert!(!config.to_string().contains("github-token"));
-        assert!(!config.to_string().contains("mcp-unused"));
+        assert_eq!(issued.mcp_servers[0].deny, ["delete"]);
+        let sandbox = issued.sandbox.as_ref().unwrap();
+        assert_eq!(
+            (
+                sandbox.read_write.as_slice(),
+                sandbox.read_only.as_slice(),
+                sandbox.network.as_slice()
+            ),
+            (
+                ["$WORKTREE".to_owned()].as_slice(),
+                ["$WORKTREE/.git".to_owned()].as_slice(),
+                ["example.org".to_owned()].as_slice()
+            )
+        );
+        assert_eq!(issued.accepted, ["mcp_deny_unenforced"]);
+        let text = format!("{issued:?}");
+        assert!(
+            !text.contains("github-token") && !text.contains("mcp-unused"),
+            "{text}"
+        );
     }
 
     #[test]
-    fn config_rejects_hostnames_and_tool_denials_that_claude_cannot_enforce() {
-        for document in [
-            "[loadout.007]\nmcp=['server.name']\n[mcp.\"server.name\"]\ncommand=['mcp']",
-            "[loadout.007]\nmcp=['server']\n[mcp.server]\ncommand=['mcp']\ndeny=['tool']",
-        ] {
-            let catalog = LoadoutCatalog::from_str(document).unwrap();
-            let loadout = catalog.for_agent("007").unwrap();
-            assert!(claude_mcp_config(&catalog, loadout).is_err());
-        }
-    }
-
-    #[test]
-    fn config_rejects_a_loadout_from_another_catalog() {
+    fn a_loadout_from_another_catalog_is_refused() {
         let catalog = LoadoutCatalog::from_str("[loadout.007]").unwrap();
         let other = LoadoutCatalog::from_str("[loadout.007]\nsecrets=['x']").unwrap();
-        assert!(claude_mcp_config(&catalog, other.for_agent("007").unwrap()).is_err());
+        assert!(
+            catalog
+                .run_loadout(other.for_agent("007").unwrap())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_loadout_with_nothing_to_hand_over_is_empty() {
+        let catalog = LoadoutCatalog::from_str("[loadout.007]\nenv = { A = 'b' }").unwrap();
+        assert!(
+            catalog
+                .run_loadout(catalog.for_agent("007").unwrap())
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_accept_list_takes_only_what_a_handler_can_leave_unenforced() {
+        let refused =
+            LoadoutCatalog::from_str("[loadout.007]\naccept = ['everything']").unwrap_err();
+        assert!(refused.to_string().contains("everything"), "{refused}");
+        assert!(
+            LoadoutCatalog::from_str(
+                "[loadout.007]\naccept = ['mcp_deny_unenforced', 'sandbox_write_unenforced', \
+                 'sandbox_network_unenforced']"
+            )
+            .is_ok()
+        );
     }
 }

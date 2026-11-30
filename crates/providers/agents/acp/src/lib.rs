@@ -20,6 +20,7 @@ use ai6::directorates::section_00::agent::{
     AgentHandler, AgentResume, AgentStart, AssistantMode, clearance_runs_commands,
 };
 use ai6::directorates::section_00::gate::{CABLE_TOKEN_ENV, CABLE_URL_ENV};
+use ai6::directorates::section_00::loadout::{LoadoutSupport, RunLoadout};
 use ai6::guatiao::library::{Object, ProviderError};
 use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
 use ai6::{
@@ -276,6 +277,8 @@ fn http_server(name: &str, url: &str, token: &str) -> Value {
 fn mcp_servers(
     environment: &BTreeMap<String, String>,
     assistant: Option<&AssistantMode>,
+    loadout: &RunLoadout,
+    working_directory: &str,
 ) -> Result<Vec<Value>, ProviderError> {
     if environment.contains_key("AI6_THEATER_MCP_URL") {
         return Err(refuse(
@@ -297,6 +300,15 @@ fn mcp_servers(
         ) {
             servers.push(http_server(&server.name, url, token));
         }
+    }
+    for server in &loadout.mcp_servers {
+        let command = server.command_in(working_directory);
+        servers.push(json!({
+            "name": server.name,
+            "command": command[0],
+            "args": &command[1..],
+            "env": [],
+        }));
     }
     Ok(servers)
 }
@@ -325,6 +337,8 @@ struct Launch<'a> {
     assistant: Option<&'a AssistantMode>,
     /// The Run is a Mission's at a clearance that may not run commands.
     desk: bool,
+    /// What the Mission's loadout hands the agent.
+    loadout: &'a RunLoadout,
     prompt: Option<String>,
     resume: Option<String>,
 }
@@ -336,6 +350,24 @@ impl AcpHandler {
         terminal: Object<dyn AgentTerminal>,
     ) -> Result<Object<dyn AgentSession>, ProviderError> {
         let settings = self.settings()?;
+        if !launch.loadout.is_empty() {
+            if launch.restricted || launch.desk {
+                return Err(ProviderError::new(
+                    Status::GUATIAO_ERR_UNSUPPORTED,
+                    "a Run that reads and answers, or works at desk, takes no loadout: its MCP servers \
+                     are applied at field clearance",
+                ));
+            }
+            let theater = launch.environment.contains_key(THEATER_SERVED_ENV)
+                || launch.environment.contains_key("AI6_THEATER_MCP_URL");
+            let weakened = launch
+                .loadout
+                .check(&loadout_support(), theater)
+                .map_err(|reason| ProviderError::new(Status::GUATIAO_ERR_UNSUPPORTED, &reason))?;
+            for line in weakened {
+                eprintln!("ai6: weakening: {line}");
+            }
+        }
         if launch.environment.contains_key(THEATER_SERVED_ENV) && !settings.client_tools {
             return Err(ProviderError::new(
                 Status::GUATIAO_ERR_UNSUPPORTED,
@@ -378,7 +410,12 @@ impl AcpHandler {
         .map_err(|error| ProviderError::new(Status::GUATIAO_ERR_INTERNAL, &error.to_string()))?;
         let options = AcpOptions {
             cwd: launch.working_directory.to_owned(),
-            mcp_servers: mcp_servers(launch.environment, launch.assistant)?,
+            mcp_servers: mcp_servers(
+                launch.environment,
+                launch.assistant,
+                launch.loadout,
+                launch.working_directory,
+            )?,
             meta: settings.meta.clone(),
             model: launch.model.cloned(),
             effort: launch.effort.cloned(),
@@ -704,6 +741,12 @@ impl AgentHandler for AcpHandler {
         )
     }
 
+    /// An ACP agent starts the stdio MCP servers `session/new` hands it; ACP has no way to deny one
+    /// of a server's tools or to ask for a sandbox, which the agent applies, or not, itself.
+    fn loadout_support(&self) -> Result<LoadoutSupport, ProviderError> {
+        Ok(loadout_support())
+    }
+
     /// `unconfined_desk`: a `desk` Run runs with the agent's own tools. `client_tools`: a Run on a
     /// remote Theater trusts the agent to work only through the client.
     fn weakenings(&self) -> Result<Vec<String>, ProviderError> {
@@ -744,6 +787,7 @@ impl AgentHandler for AcpHandler {
                 restricted,
                 assistant: request.assistant.as_ref(),
                 desk: !restricted && !clearance_runs_commands(&request.clearance),
+                loadout: &request.loadout,
                 prompt: Some(briefing(
                     &request
                         .overlays
@@ -772,11 +816,25 @@ impl AgentHandler for AcpHandler {
                 restricted,
                 assistant: request.assistant.as_ref(),
                 desk: !restricted && !clearance_runs_commands(&request.clearance),
+                loadout: &request.loadout,
                 prompt: request.message.clone(),
                 resume: Some(request.run_id.to_string()),
             },
             terminal,
         )
+    }
+}
+
+/// What this handler applies of a loadout: the servers, nothing of their tools or a sandbox.
+fn loadout_support() -> LoadoutSupport {
+    let sandbox = "ACP has no sandbox the Station can ask an agent for: the agent applies its own, \
+                   or none";
+    LoadoutSupport {
+        mcp: None,
+        mcp_deny: Some("ACP has no way to deny an MCP server's tools to an agent".to_owned()),
+        sandbox_write: Some(sandbox.to_owned()),
+        sandbox_no_network: Some(sandbox.to_owned()),
+        sandbox_hosts: Some(sandbox.to_owned()),
     }
 }
 

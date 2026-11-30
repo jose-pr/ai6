@@ -241,6 +241,11 @@ pub(crate) struct LoadoutForm {
     #[schema(title = "Secrets", format = "record:secrets")]
     #[map(default)]
     secrets: Vec<String>,
+    /// What a handler that cannot apply it may leave unenforced, each reported as a weakening:
+    /// `mcp_deny_unenforced`, `sandbox_write_unenforced`, `sandbox_network_unenforced`.
+    #[schema(title = "Accepted weakenings", advanced)]
+    #[map(default)]
+    accept: Vec<String>,
     /// Values its Runs get in their environment; no secret.
     #[schema(title = "Environment", advanced)]
     #[map(default)]

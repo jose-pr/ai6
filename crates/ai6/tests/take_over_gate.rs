@@ -218,6 +218,7 @@ fn start() -> AgentStart {
         answer_only: false,
         assistant: None,
         overlays: Default::default(),
+        loadout: Default::default(),
     }
 }
 
@@ -257,6 +258,7 @@ fn resume_options(message: Option<&str>) -> AcpOptions {
         assistant: None,
         initial_context: Vec::new(),
         overlays: Default::default(),
+        loadout: Default::default(),
     };
     let mut options = AcpOptions {
         cwd: resume.working_directory.clone(),

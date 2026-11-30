@@ -5,6 +5,7 @@
 
 ai6::guatiao::providers!(ClaudeHandler);
 
+mod loadout;
 mod terminal;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -25,6 +26,7 @@ use ai6::directorates::section_00::assistant::{SCRIPT_ENVIRONMENT, credential_di
 use ai6::directorates::section_00::denied::DenyList;
 use ai6::directorates::section_00::gate::{GATE_PROGRAM_ENV, WEB_GATE_ARGS};
 use ai6::directorates::section_00::listing;
+use ai6::directorates::section_00::loadout::LoadoutSupport;
 use ai6::directorates::section_00::programs;
 use ai6::directorates::section_00::records;
 use ai6::guatiao::library::{Object, ProviderError};
@@ -302,6 +304,12 @@ impl AgentHandler for ClaudeHandler {
         Ok(Some(self.config.executable.clone()))
     }
 
+    /// Claude Code takes stdio MCP servers (`--mcp-config`) and filters a server's tools by rule.
+    /// It applies no sandbox profile.
+    fn loadout_support(&self) -> Result<LoadoutSupport, ProviderError> {
+        Ok(loadout::support())
+    }
+
     /// stream-json's user message takes base64 `image` blocks beside its text.
     fn image_input(&self) -> Result<Option<String>, ProviderError> {
         Ok(None)
@@ -450,6 +458,15 @@ impl AgentHandler for ClaudeHandler {
             request.assistant.as_ref(),
             &request.overlays,
         )?;
+        loadout::apply(
+            &mut argv,
+            &request.loadout,
+            &request.environment,
+            &request.working_directory,
+            request.answer_only
+                || request.assistant.is_some()
+                || clearance_reads_only(&request.clearance),
+        )?;
         let operation = open(Opening {
             config: &self.config,
             terminal,
@@ -518,6 +535,15 @@ impl AgentHandler for ClaudeHandler {
             &self.settings,
             request.assistant.as_ref(),
             &request.overlays,
+        )?;
+        loadout::apply(
+            &mut argv,
+            &request.loadout,
+            &request.environment,
+            &request.working_directory,
+            request.answer_only
+                || request.assistant.is_some()
+                || clearance_reads_only(&request.clearance),
         )?;
         let operation = open(Opening {
             config: &self.config,
@@ -3029,6 +3055,7 @@ mod tests {
                     answer_only: false,
                     assistant: None,
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -3061,6 +3088,7 @@ mod tests {
                     assistant: None,
                     initial_context: Vec::new(),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -3518,6 +3546,7 @@ mod tests {
             answer_only: false,
             assistant: None,
             overlays: Default::default(),
+            loadout: Default::default(),
         }
     }
 
@@ -3642,6 +3671,7 @@ mod tests {
                     assistant: None,
                     initial_context: Vec::new(),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -3739,6 +3769,7 @@ mod tests {
                     assistant: None,
                     initial_context: Vec::new(),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -3802,6 +3833,7 @@ mod tests {
                     assistant: None,
                     initial_context: Vec::new(),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -3883,6 +3915,7 @@ mod tests {
                     assistant: None,
                     initial_context: Vec::new(),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4017,6 +4050,7 @@ mod tests {
                     answer_only: false,
                     assistant: None,
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4167,6 +4201,7 @@ mod tests {
                         assistant,
                         initial_context: Vec::new(),
                         overlays: Default::default(),
+                        loadout: Default::default(),
                     },
                     ResumeTerminal {
                         spec: Arc::new(Mutex::new(None)),
@@ -4225,6 +4260,7 @@ mod tests {
                     assistant: None,
                     initial_context: Vec::new(),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4271,6 +4307,7 @@ mod tests {
                     assistant: None,
                     initial_context: Vec::new(),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4662,6 +4699,7 @@ mod tests {
                     answer_only: false,
                     assistant: None,
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -4940,6 +4978,7 @@ mod tests {
                     answer_only: false,
                     assistant: None,
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -4964,6 +5003,7 @@ mod tests {
                     assistant: None,
                     initial_context: Vec::new(),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -5111,6 +5151,7 @@ denied_tools = [\"Bash(rm *)\"]
                     answer_only: false,
                     assistant: None,
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -5135,6 +5176,7 @@ denied_tools = [\"Bash(rm *)\"]
                     assistant: None,
                     initial_context: Vec::new(),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -5439,6 +5481,7 @@ denied_tools = [\"Bash(rm *)\"]
                     assistant: None,
                     initial_context: Vec::new(),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.into_object(),
             )
@@ -5597,6 +5640,7 @@ denied_tools = [\"Bash(rm *)\"]
                     answer_only: false,
                     assistant: None,
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -5621,6 +5665,7 @@ denied_tools = [\"Bash(rm *)\"]
                     assistant: None,
                     initial_context: Vec::new(),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -5673,6 +5718,7 @@ denied_tools = [\"Bash(rm *)\"]
             answer_only,
             assistant: None,
             overlays: Default::default(),
+            loadout: Default::default(),
         };
         for mode in [
             (false, false, false),
@@ -5704,6 +5750,7 @@ denied_tools = [\"Bash(rm *)\"]
                     assistant: None,
                     initial_context: Vec::new(),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -5860,6 +5907,7 @@ denied_tools = [\"Bash(rm *)\"]
                     answer_only: false,
                     assistant: Some(AssistantMode::moneypenny()),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -5884,6 +5932,7 @@ denied_tools = [\"Bash(rm *)\"]
                     assistant: Some(AssistantMode::moneypenny()),
                     initial_context: vec!["You are Moneypenny.".to_owned()],
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -6005,6 +6054,7 @@ denied_tools = [\"Bash(rm *)\"]
                     answer_only: false,
                     assistant: Some(mode.clone()),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -6029,6 +6079,7 @@ denied_tools = [\"Bash(rm *)\"]
                     assistant: Some(mode),
                     initial_context: Vec::new(),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -6389,6 +6440,7 @@ denied_tools = [\"Bash(rm *)\"]
                     answer_only: false,
                     assistant: Some(mode),
                     overlays: Default::default(),
+                    loadout: Default::default(),
                 },
                 terminal.clone().into_object(),
             )
@@ -7253,5 +7305,95 @@ denied_tools = [\"Bash(rm *)\"]
                 Value::Null
             );
         }
+    }
+
+    /// The flags Claude Code was launched with for a start with `loadout`, or why it was refused.
+    fn launched_with(
+        loadout: ai6::RunLoadout,
+        clearance: &str,
+        environment: BTreeMap<String, String>,
+    ) -> Result<Vec<String>, ProviderError> {
+        let spec = Arc::new(Mutex::new(None));
+        let handler = ClaudeHandler::try_from(ClaudeConfig {
+            executable: "claude-test".to_owned(),
+            ..ClaudeConfig::default()
+        })
+        .unwrap();
+        let mut request = start_request("", None);
+        request.loadout = loadout;
+        request.clearance = clearance.to_owned();
+        request.environment = environment;
+        handler.start(
+            request,
+            HeldTerminal {
+                spec: spec.clone(),
+                input: Vec::new(),
+                writes: Arc::default(),
+                hold: Arc::new(AtomicBool::new(true)),
+            }
+            .into_object(),
+        )?;
+        let argv = spec.lock().unwrap().clone().unwrap().argv;
+        Ok(argv)
+    }
+
+    fn files_server(deny: &[&str]) -> ai6::LoadoutMcp {
+        ai6::LoadoutMcp {
+            name: "files".to_owned(),
+            command: vec!["mcp-files".to_owned(), "$WORKTREE".to_owned()],
+            deny: deny.iter().map(|tool| (*tool).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_missions_loadout_server_is_started_allowed_and_kept_from_its_denied_tools() {
+        let loadout = ai6::RunLoadout {
+            mcp_servers: vec![files_server(&["delete"])],
+            ..ai6::RunLoadout::default()
+        };
+        let argv = launched_with(loadout, "field", BTreeMap::new()).unwrap();
+        let config: Value = serde_json::from_str(&flag(&argv, "--mcp-config").unwrap()).unwrap();
+        assert_eq!(config["mcpServers"]["files"]["command"], "mcp-files");
+        assert_eq!(config["mcpServers"]["files"]["args"][0], "/work");
+        let (_, denied, allowed) = field_flags(&argv);
+        assert!(
+            allowed.split(',').any(|rule| rule == "mcp__files"),
+            "{allowed}"
+        );
+        assert!(
+            denied.split(',').any(|rule| rule == "mcp__files__delete"),
+            "{denied}"
+        );
+        // The positive control: with no loadout there is neither.
+        let argv = launched_with(ai6::RunLoadout::default(), "field", BTreeMap::new()).unwrap();
+        assert_eq!(flag(&argv, "--mcp-config"), None);
+    }
+
+    #[test]
+    fn a_loadout_server_on_a_run_that_works_through_a_theater_is_refused_with_the_reason() {
+        let loadout = ai6::RunLoadout {
+            mcp_servers: vec![files_server(&[])],
+            ..ai6::RunLoadout::default()
+        };
+        let environment = BTreeMap::from([
+            (
+                "AI6_THEATER_MCP_URL".to_owned(),
+                "http://127.0.0.1:1/mcp".to_owned(),
+            ),
+            ("AI6_THEATER_MCP_TOKEN".to_owned(), "t".to_owned()),
+        ]);
+        let Err(error) = launched_with(loadout, "field", environment) else {
+            panic!("the server would start on the Station");
+        };
+        assert!(error.to_string().contains("Theater"), "{error}");
+    }
+
+    #[test]
+    fn a_loadout_handed_to_a_run_that_reads_only_is_refused_not_dropped() {
+        let loadout = ai6::RunLoadout {
+            mcp_servers: vec![files_server(&[])],
+            ..ai6::RunLoadout::default()
+        };
+        assert!(launched_with(loadout, ai6::READ_CLEARANCE, BTreeMap::new()).is_err());
     }
 }

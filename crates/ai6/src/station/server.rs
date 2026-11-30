@@ -38,6 +38,7 @@ mod issues;
 #[cfg(test)]
 mod lease_tests;
 mod ledger;
+mod loadout_run;
 mod logins;
 mod medical;
 mod models;
@@ -5702,6 +5703,27 @@ async fn start_mission(
         Some(handler) if !wrapped => handler.program().ok().flatten(),
         _ => None,
     };
+    // What its Agent's loadout hands the harness: refused here, with the reason, when the handler
+    // cannot apply a part the loadout does not accept as unenforced.
+    let run_loadout = if review || plan_stage {
+        crate::directorates::section_00::loadout::RunLoadout::default()
+    } else {
+        match loadout_run::issue(
+            &state,
+            mission_id.as_str(),
+            mission.operation_id.as_deref(),
+            &agent.id,
+            &agent.clearance,
+            plan.mode == ExecutionMode::RemoteHands,
+            handler.as_deref(),
+        ) {
+            Ok(loadout) => loadout,
+            Err(reason) => {
+                agents::note_waiting(&state, &mission, Some(reason.clone()));
+                return Err(conflict(&reason));
+            }
+        }
+    };
     // A runner chooses the terminal itself and reports it once the harness starts; the
     // detached wrapper gives the harness no terminal.
     let terminal_provider = match &handler {
@@ -6238,6 +6260,7 @@ async fn start_mission(
         answer_only: review,
         assistant: None,
         overlays: issued_overlays,
+        loadout: run_loadout,
     };
     let resuming = resume_from.is_some();
     let ledger_prompt = start_request.prompt.clone();
@@ -7114,6 +7137,21 @@ async fn resume_mission(
                 .map_err(provider_error)?,
         )),
     };
+    // A harness started again is handed its Agent's loadout again; one still running keeps what it has.
+    let resumed_loadout = if review || plan_stage || reattach.is_some() {
+        crate::directorates::section_00::loadout::RunLoadout::default()
+    } else {
+        loadout_run::issue(
+            &state,
+            mission_id.as_str(),
+            mission.operation_id.as_deref(),
+            &resume_agent.id,
+            &resume_agent.clearance,
+            resume_mode == ExecutionMode::RemoteHands,
+            in_process.as_ref().map(|(_, handler)| handler.as_ref()),
+        )
+        .map_err(|reason| conflict(&reason))?
+    };
     #[cfg(feature = "cables-mcp")]
     let cables_mcp = if let Some(operation_id) = mission.operation_id.as_deref().filter(|_| {
         !review && cables_reachable(&state, &mission_id, &resume_theater, resume_wrapped)
@@ -7318,6 +7356,7 @@ async fn resume_mission(
             context
         },
         overlays: resumed_overlays,
+        loadout: resumed_loadout,
     };
     let attachment = runner.as_ref().map(|_| RunnerAttachment {
         key: reattach.as_ref().map_or_else(

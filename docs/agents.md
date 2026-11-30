@@ -594,8 +594,8 @@ as `desk`.
 
 | Handler | `desk` | `field` and `00` |
 | --- | --- | --- |
-| `claude` | Reading and searching, editing inside the working directory and AI6's MCP servers; no `Bash` or `PowerShell` ([the list](#what-a-claude-code-mission-may-call)). On a remote Theater, `fs_read` and `fs_list`, and no `exec`, `fs_write`, `edit` or `apply_patch` | The whole list, with green ink on each command |
-| `codex` | File changes inside the working directory and AI6's MCP servers, and no command. Codex reads through commands, so such a Run can read no file: it has its prompt and its project's `AGENTS.md`. It starts only after the [tool check](#codex-tool-check) finds no command tool. On a remote Theater, as `claude` | Codex's own tools, with green ink on each command and file changes inside the working directory |
+| `claude` | `--mcp-config` stdio entries, allowed as `mcp__<name>` | `--disallowedTools mcp__<name>__<tool>` | declared unsupported: no sandbox profile is applied | declared unsupported |
+| `codex` | `mcp_servers.<name>` overrides, tools approved | `disabled_tools` | declared unsupported: no sandbox profile is applied | declared unsupported |
 | `acp` | Refused, at start and resume, because AI6 does not choose an external agent's tools; `unconfined_desk = true` in its `handler_settings` starts it with whatever tools the agent has, [reported as a weakening](acp.md#permissions-and-restricted-modes) | The agent's own tools, with green ink on each command; on a remote Theater only with `client_tools = true`, when the Station answers its `fs/*` and `terminal/*` requests from the Theater ([A remote Theater](acp.md#a-remote-theater)) |
 
 Answer-only Runs and Moneypenny have limits of their own at any clearance. None of this
@@ -1121,6 +1121,54 @@ env = { PATH = "/opt/tools/bin:/usr/bin:/bin", TZ = "UTC" }
 - A [Chief of Staff review](#chief-of-staff) and [Moneypenny](assistant.md#where-she-runs) keep only
   what reaches the model of this table too, `PATH` among it.
 
+### MCP servers and a sandbox profile
+
+A loadout's `mcp` servers and its `sandbox` profile are applied to each Mission Run of the Agent
+by its handler, in the harness's own terms; the Station does not run a second sandbox of its own.
+
+```toml
+[loadout.007]
+mcp = ["files"]
+sandbox = "tight"
+
+[mcp.files]
+command = ["mcp-files", "$WORKTREE/docs"]   # $WORKTREE is the Run's working directory
+deny = ["delete"]                            # tools the Run may not call
+
+[sandbox.tight]
+read_write = ["$WORKTREE", "/var/scratch"]   # the only places the Run may write
+read_only = ["$WORKTREE/.git"]               # inside those, still not writable
+network = []                                 # the hosts it may reach; none is no network
+```
+
+- **Servers start where the harness does**, as the Run's own commands, beside AI6's `ai6-cables`
+  and `ai6-theater`, whose names a server may not take. A Run working through a Theater's tools
+  from the Station (remote-hands mode) is refused a server, and a sandbox profile: the harness
+  would start them on the Station, not the Theater.
+- **Only Runs that run commands get a loadout's servers and profile**: at `field` and `00`. A
+  `desk` Run, and a Run held to reading until its plan passes, run no command, and a server is
+  one; the Station logs that it handed them nothing. A review and an assistant take none.
+- **A part a handler cannot apply is declared, never guessed.** Each handler answers
+  `loadout_support`, per part, with `None` or a reason; the Station refuses a Run whose loadout
+  needs a part declared unsupported (the Mission waits, with the reason, until the configuration
+  changes), and a handler on a runner refuses it again at its own start.
+- **A weakening is accepted by the loadout and reported.** `accept` lists what may go unenforced:
+  `mcp_deny_unenforced`, `sandbox_write_unenforced`, `sandbox_network_unenforced`. Each such part
+  is logged (`ai6: weakening: ...`) and recorded on the Operation's timeline
+  (`loadout_weakened`) when the Run starts. A server a handler cannot start is never accepted
+  away.
+
+| Handler | MCP servers | `deny` | Write limit | Network limit |
+| --- | --- | --- | --- | --- |
+| `claude` | `--mcp-config` stdio entries, allowed as `mcp__<name>` | `--disallowedTools mcp__<name>__<tool>` | declared unsupported: no sandbox profile is applied | declared unsupported |
+| `codex` | `mcp_servers.<name>` overrides, tools approved | `disabled_tools` | declared unsupported: no sandbox profile is applied | declared unsupported |
+| `acp` | `session/new` `mcpServers` stdio entries | declared unsupported: ACP cannot deny a tool | declared unsupported: the agent applies its own sandbox | declared unsupported |
+| `antigravity` | declared unsupported: only URL servers are measured | declared unsupported | declared unsupported: `--sandbox` is not measured | declared unsupported |
+
+What is applied has been checked against stand-in harnesses (a fake Codex app server, a recording
+terminal, a fake ACP agent). The Theater's own sandbox (the container profile) is not driven by a
+loadout.
+
 ### Account pools
 
 Several provider accounts can be shared by every Station, each Run drawing one, so
@@ -1487,8 +1535,8 @@ models it covers, how much is used and when it refills, as `coqui-acp`'s usage m
 
 | Handler | Reports | Read |
 | --- | --- | --- |
-| `claude` | the running spend of a process and each window of a `rate_limit_event` | from a turn's events (`needs_turn`); the plan windows also through the account provider, below |
-| `codex` | each request's tokens and the account's rate-limit windows | `account/rateLimits/read` through an app server started for the read; no thread, no turn; also through the account provider, below |
+| `claude` | `--mcp-config` stdio entries, allowed as `mcp__<name>` | `--disallowedTools mcp__<name>__<tool>` | declared unsupported: no sandbox profile is applied | declared unsupported |
+| `codex` | `mcp_servers.<name>` overrides, tools approved | `disabled_tools` | declared unsupported: no sandbox profile is applied | declared unsupported |
 | `antigravity` | each model call's tokens, and the quota agy serves on a loopback port | from the agy of a running Run of the same home, else through a private `agy acp` with an empty run, ended after the read (`usage_wait_ms`) |
 | `acp` | a refusal read as a limit (`limit_phrases`, default the shared words) | only from a turn (`needs_turn`) |
 
@@ -1717,8 +1765,8 @@ What they may read and how much is bounded by the `knowledge_*` settings of
 
 | Handler | Harness id | Skills | Checked with |
 | --- | --- | --- | --- |
-| `claude` | `claude-code` | Native: `--plugin-dir` of a plugin the Station lays out, `Skill` offered | Claude Code 2.1.318 |
-| `codex` | `codex` | Routing line: Codex takes no root of skills but its home and the project. At `desk` it has no tool that reads a file, so there it cannot open what the line names | Codex 0.164.0 |
+| `claude` | `--mcp-config` stdio entries, allowed as `mcp__<name>` | `--disallowedTools mcp__<name>__<tool>` | declared unsupported: no sandbox profile is applied | declared unsupported |
+| `codex` | `mcp_servers.<name>` overrides, tools approved | `disabled_tools` | declared unsupported: no sandbox profile is applied | declared unsupported |
 | `acp` | `acp` | Routing line, in the first prompt | Grok 1.0.70 |
 | `antigravity` | `antigravity` | Native: a workspace of the Run's own holding the skills; each root may be read | agy 1.4.12 on Linux |
 

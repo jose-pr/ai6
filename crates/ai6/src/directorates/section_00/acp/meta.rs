@@ -7,6 +7,7 @@ use std::fmt;
 
 use crate::directorates::m::identity::{MissionId, RunId};
 use crate::directorates::section_00::agent::{AgentResume, AgentStart, AssistantMode, RunOverlays};
+use crate::directorates::section_00::loadout::RunLoadout;
 
 /// The handler provider a field runner starts, by id and Guatiao configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +68,9 @@ pub struct LaunchMeta {
     /// What the Run's overlays hand the harness.
     #[serde(default)]
     pub overlays: RunOverlays,
+    /// What the Run's loadout hands the harness.
+    #[serde(default)]
+    pub loadout: RunLoadout,
     /// The handler a field runner starts; absent where the façade serves one handler.
     #[serde(default)]
     pub handler: Option<HandlerSpec>,
@@ -99,6 +103,7 @@ impl LaunchMeta {
             answer_only: start.answer_only,
             assistant: start.assistant.clone(),
             overlays: start.overlays.clone(),
+            loadout: start.loadout.clone(),
             handler: None,
             terminal: None,
             key: None,
@@ -152,6 +157,7 @@ impl LaunchMeta {
             answer_only: self.answer_only,
             assistant: self.assistant,
             overlays: self.overlays,
+            loadout: self.loadout,
         }
     }
 
@@ -220,6 +226,9 @@ pub struct ResumeMeta {
     /// What the Run's overlays hand the harness.
     #[serde(default)]
     pub overlays: RunOverlays,
+    /// What the Run's loadout hands the harness.
+    #[serde(default)]
+    pub loadout: RunLoadout,
     /// The handler a field runner starts.
     #[serde(default)]
     pub handler: Option<HandlerSpec>,
@@ -253,6 +262,7 @@ impl ResumeMeta {
             assistant: resume.assistant.clone(),
             initial_context: resume.initial_context.clone(),
             overlays: resume.overlays.clone(),
+            loadout: resume.loadout.clone(),
             handler: None,
             terminal: None,
             key: None,
@@ -306,6 +316,7 @@ impl ResumeMeta {
             assistant: self.assistant,
             initial_context: self.initial_context,
             overlays: self.overlays,
+            loadout: self.loadout,
         }
     }
 
