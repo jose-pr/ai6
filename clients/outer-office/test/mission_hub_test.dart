@@ -182,6 +182,55 @@ void main() {
     },
   );
 
+  test('the label reads the wire: state and a confirming verdict come from the '
+      'Run record', () {
+    Map<String, Object?> wire(Object? verdict) => {
+      'number': 1,
+      'station': 'hq',
+      'status': 'ended',
+      'state': 'done',
+      'changes': 2,
+      'verdict': ?verdict,
+    };
+    expect(
+      MissionRunSummary.fromJson(wire(null)).outcomeLabel,
+      'done (not verified)',
+    );
+    expect(
+      MissionRunSummary.fromJson(
+        wire({'verdict': 'confirmed', 'by': 'ana', 'at': 1.0}),
+      ).outcomeLabel,
+      'done (verified)',
+    );
+  });
+
+  testWidgets('a Run a person confirmed reads "done (verified)" on its card, '
+      'one nobody checked reads "done (not verified)"', (tester) async {
+    await _runs(tester, [
+      _run(
+        1,
+        state: 'done',
+        changes: 2,
+        verdict: const RunVerdictSummary(verdict: 'confirmed', by: 'ana'),
+      ),
+      _run(2, state: 'done', changes: 2),
+    ]);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('run-card-1')),
+        matching: find.text('done (verified) · 2 files changed'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('run-card-2')),
+        matching: find.text('done (not verified) · 2 files changed'),
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('a Mission retried once shows Run 1\'s report and branch beside '
       'Run 2\'s, newest first', (tester) async {
     await _runs(tester, [
