@@ -420,6 +420,27 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_whose_environment_serves_a_theaters_tools_is_taken_for_remote_hands() {
+        let loadout = RunLoadout {
+            mcp_servers: vec![files(&[])],
+            ..RunLoadout::default()
+        };
+        let theater = BTreeMap::from([
+            (
+                "AI6_THEATER_MCP_URL".to_owned(),
+                "http://theater.invalid/mcp".to_owned(),
+            ),
+            ("AI6_THEATER_MCP_TOKEN".to_owned(), "token".to_owned()),
+        ]);
+        let config = CodexConfig::default();
+        assert!(
+            apply(&config, &loadout, &theater, "/work", false).is_err(),
+            "a Theater's thread must refuse a server the Station would start"
+        );
+        assert!(apply(&config, &loadout, &BTreeMap::new(), "/work", false).is_ok());
+    }
+
+    #[test]
     fn the_effective_configuration_is_checked_against_the_profile() {
         let profile = Profile {
             rules: vec![(":root".to_owned(), "read"), ("/work".to_owned(), "write")],
