@@ -610,7 +610,7 @@ is the idempotency key), `propose_mission_proposal_decision` (mission.create),
 `propose_station_settings` (station.configure on `station:<id>`), and, in `moneypenny/actions/more.rs`,
 `propose_agent_change`, `propose_charge_change`, `propose_class_authorization_revoke`,
 `propose_compartment_change`, `propose_green_ink` (the person's Confirm is the signature), `propose_key_revoke`
-(`ROUTE_DECIDES` in place of an action: the route decides; the app is told `route_decides`), `propose_library_approval`, `propose_mission_backfill`, `propose_mission_decision`, `propose_pool_change`,
+(`ROUTE_DECIDES` in place of an action: the route decides; the app is told `route_decides`), `propose_library_approval`, `propose_mcp_tools` (`config.read` on `config:mcp`, with Confirm starting the named server's configured command on the named Station for the listing), `propose_mission_backfill`, `propose_mission_decision`, `propose_pool_change`,
 `propose_report_change`, `propose_resources_apply` and `propose_sleeper`; a tool that takes
 a `body` sends the route's own JSON, which the route reads strictly when it is confirmed. Each checks its input and
 the person's permission through the Authorizer first: without it the tool answers "Refused"

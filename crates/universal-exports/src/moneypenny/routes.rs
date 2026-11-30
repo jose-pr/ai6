@@ -980,6 +980,9 @@ pub(crate) fn opens(tool: &str, call: &Call) -> Option<Route> {
         ("propose_mission_backfill", ["v1", "user", "operations", operation, ..]) => {
             json!({"page": "missions", "operation_id": operation})
         }
+        ("propose_mcp_tools", ["v1", "user", "mcp", name, "tools"]) => {
+            json!({"page": "mcp_servers", "key": name})
+        }
         (
             "propose_mission_decision",
             [

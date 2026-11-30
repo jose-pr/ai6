@@ -24,6 +24,98 @@ fn said(answer: &Value) -> &str {
     answer["content"][0]["text"].as_str().unwrap_or_default()
 }
 
+#[tokio::test]
+async fn an_mcp_tool_listing_starts_the_named_server_on_the_named_station_only_after_confirm() {
+    use ai6::ConfigProvider;
+
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("loadouts.toml"),
+        "[loadout.007]\nmcp = [\"files\"]\n[mcp.files]\ncommand = [\"mcp-files\"]\n",
+    )
+    .unwrap();
+    let source = Arc::new(ai6::FileProvider::new(directory.path()));
+    source.load("").unwrap();
+    let served = served_with(AssistantConfig::default(), Some(source)).await;
+    let (mut app, job) = accepted(&served, &served.operator, "List the tools.").await;
+    let input = json!({"name": "files", "station_id": "worker"});
+    let proposed = call_tool(&served, &job.mcp_token, "propose_mcp_tools", input).await;
+    assert_eq!(proposed["isError"], false, "{proposed}");
+    let frames = finish(&served, &mut app, &job).await;
+    let proposal = proposal_of(&frames);
+    let summary = proposal["summary"].as_str().unwrap();
+    assert!(
+        summary.contains("MCP server files on Station worker"),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("starts the server's configured command"),
+        "{summary}"
+    );
+
+    let client = reqwest::Client::new();
+    let next = |station, wait_ms| {
+        client
+            .get(format!(
+                "{}/v1/station/mcp-tools/next?station={station}&wait_ms={wait_ms}",
+                served.base
+            ))
+            .bearer_auth(STATION_TOKEN)
+    };
+    assert_eq!(
+        next("worker", 0).send().await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
+    assert!(audits(&served, "mcp.tools").is_empty());
+
+    app.send(WsMessage::Text(
+        json!({"type": "confirm", "proposal": proposal["id"]})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let request: Value = next("worker", 3000)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(request["server"], "files");
+    assert_eq!(request["station"], "worker");
+    let id = request["id"].as_str().unwrap();
+    let answered = client
+        .post(format!("{}/v1/station/mcp-tools/{id}/result", served.base))
+        .bearer_auth(STATION_TOKEN)
+        .json(&json!({
+            "server": "files", "station_id": "worker", "at": 1.0,
+            "tools": [{"name": "read_file", "input_schema": {"type": "object"}}],
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(answered.status(), StatusCode::NO_CONTENT);
+    let frames = receive_until(&mut app, |frame| {
+        frame["type"] == "proposal"
+            && frame["proposal"]["id"] == proposal["id"]
+            && frame["proposal"]["status"] != "confirming"
+    })
+    .await;
+    let settled = proposal_of(&frames);
+    assert_eq!(settled["status"], "done", "{settled}");
+    assert!(
+        settled["result"].as_str().unwrap().contains("read_file"),
+        "{settled}"
+    );
+    let audited = audits(&served, "mcp.tools");
+    assert_eq!(audited.len(), 1);
+    assert_eq!(audited[0].actor, "operator-007");
+    assert_eq!(audited[0].target, "mcp files (station:worker)");
+}
+
 #[test]
 fn an_apply_takes_the_kinds_a_roster_edit_takes_and_no_other() {
     let apply = write_tool("propose_resources_apply");

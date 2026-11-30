@@ -205,6 +205,14 @@ const ROLES: &str = r#"
     [role.compartments]
     actions = ["compartment.manage", "compartment.read"]
 
+    [role.mcp-reader]
+    actions = ["config.read"]
+
+    [[rule]]
+    subject = "person:operator-007"
+    scope = "config:mcp"
+    role = "mcp-reader"
+
     [[rule]]
     subject = "person:operator-007"
     scope = "compartment:c1"

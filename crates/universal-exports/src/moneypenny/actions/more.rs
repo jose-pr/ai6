@@ -548,6 +548,40 @@ pub(super) static MORE: &[WriteTool] = &[
         },
     },
     WriteTool {
+        name: "propose_mcp_tools",
+        description: "Propose listing a configured MCP server's tools on a named Station. \
+                      Only after the person confirms does the Station start the server's \
+                      configured command, list its tools and stop it. Needs config.read on config:mcp.",
+        schema: || {
+            object(
+                &[
+                    ("name", text("The configured MCP server.")),
+                    ("station_id", text("The Station that will start it.")),
+                ],
+                &["name", "station_id"],
+            )
+        },
+        plan: |input, _| {
+            let name = id(input, "name")?;
+            let station = id(input, "station_id")?;
+            if !ai6::ConfigScope::is_plain(station) {
+                return Err("station_id is not a valid Station identifier".to_owned());
+            }
+            Ok(Draft {
+                summary: format!(
+                    "List tools for MCP server {name} on Station {station}. Confirming starts \
+                     the server's configured command there, lists its tools and stops it"
+                ),
+                call: post(
+                    format!("/v1/user/mcp/{}/tools", encode(name)),
+                    Some(json!({"station_id": station})),
+                ),
+                scope: Scope::Resource("config:mcp".to_owned()),
+                action: "config.read",
+            })
+        },
+    },
+    WriteTool {
         name: "propose_mission_decision",
         description: "Propose a decision on a Mission: settle it with a reason (settle), \
                       withdraw it while it is queued (withdraw, optionally a note), rename its \

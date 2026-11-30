@@ -1580,6 +1580,11 @@ mod tests {
                 Some("app:/stations?station_id=hq&tab=overview"),
             ),
             (
+                "propose_mcp_tools",
+                json!({"name": "files", "station_id": "hq"}),
+                Some("app:/mcp_servers?key=files"),
+            ),
+            (
                 "propose_mission_decision",
                 json!({"operation_id": "G", "mission_id": "m-1", "change": "probe"}),
                 Some("app:/missions?operation_id=G&mission_id=m-1"),

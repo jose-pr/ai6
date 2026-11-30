@@ -885,10 +885,7 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     (
         "POST",
         "/v1/user/mcp/{name}/tools",
-        Cover::Exempt(
-            "starts a configured MCP server on a Station and is audited: the Quartermaster's own \
-             button in the app, not a read",
-        ),
+        Cover::Propose("propose_mcp_tools"),
     ),
     (
         "GET",
@@ -1283,6 +1280,14 @@ fn drafts() -> Vec<DraftCase> {
             "plugin.manage",
         ),
         (
+            "propose_mcp_tools",
+            json!({"name": "files", "station_id": "hq"}),
+            "POST",
+            "/v1/user/mcp/files/tools",
+            at("config:mcp"),
+            "config.read",
+        ),
+        (
             "propose_mission_decision",
             json!({"operation_id": "G", "mission_id": "m1", "change": "overrule", "gate": "plan",
                    "decision": "approve", "reason": "r"}),
@@ -1394,6 +1399,7 @@ fn a_proposal_missing_what_its_route_needs_is_refused_before_anything_is_recorde
             "propose_agent_change",
             json!({"operation_id": "G", "change": "set_role", "role": "r"}),
         ),
+        ("propose_mcp_tools", json!({"name": "files"})),
         (
             "propose_mission_decision",
             json!({"operation_id": "G", "mission_id": "m", "change": "settle"}),
