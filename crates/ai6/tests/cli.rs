@@ -2202,3 +2202,36 @@ fn a_denied_device_flow_joiner_and_a_pin_turned_off_pin_nothing() {
     let (ok, _, said) = peer(&joiner, &["join", "--pin", "123456", &inviter.peer]);
     assert!(!ok && said.contains("turned off"), "{said}");
 }
+
+#[test]
+fn a_serving_station_applies_station_record_pairing_changes_live_without_restart() {
+    let (inviter, joiner) = (peer_station("[provider]\npoll = 0.1\n"), peer_station(""));
+    let (inviter_id, joiner_id) = (id_of(&inviter), id_of(&joiner));
+    let (ok, _, said) = peer(&inviter, &["pin"]);
+    assert!(!ok && said.contains("station"), "{said}");
+
+    // Enable PIN pairing live in the station record without restarting `ai6 serve`.
+    let station_file = inviter.root.path().join("station.toml");
+    std::fs::write(&station_file, "[peers]\npin = true\n").unwrap();
+    let pin_shown = until("the running Station to reload [peers] pin = true", || {
+        let (ok, shown, _) = peer(&inviter, &["pin"]);
+        if !ok {
+            return None;
+        }
+        shown
+            .split_whitespace()
+            .find(|word| word.len() == 6 && word.chars().all(|c| c.is_ascii_digit()))
+            .map(str::to_owned)
+    });
+    let (ok, joined, said) = peer(&joiner, &["join", "--pin", &pin_shown, &inviter.peer]);
+    assert!(ok, "{joined} {said}");
+    assert!(peer(&joiner, &["ping", &inviter_id, &inviter.peer]).0);
+    assert!(peer(&inviter, &["ping", &joiner_id, &joiner.peer]).0);
+
+    let log = std::fs::read_to_string(inviter.root.path().join("station.log")).unwrap_or_default();
+    assert!(log.contains("station.peers.pin = true"), "{log}");
+    assert!(
+        log.contains("restarted for updated pairing settings"),
+        "{log}"
+    );
+}

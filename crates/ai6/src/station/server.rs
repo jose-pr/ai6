@@ -1112,16 +1112,7 @@ where
     }
     #[cfg(feature = "cables-mcp")]
     green_ink::log_weakenings(&roster);
-    for weakened in config
-        .station
-        .limits
-        .approvals
-        .weakenings()
-        .into_iter()
-        .chain(config.station.limits.api.weakenings())
-        .chain(config.station.limits.ledger.weakenings())
-        .chain(config.station.limits.secrets.weakenings())
-    {
+    for weakened in config.station.limits.weakenings() {
         eprintln!("ai6: {weakened}");
     }
     harness::log_weakenings(&roster);
@@ -1186,6 +1177,11 @@ where
     let peers: Peers = config.peers.take();
     #[cfg(not(all(feature = "daemon", feature = "station-tls")))]
     let peers: Peers = None;
+    #[cfg(all(feature = "daemon", feature = "station-tls"))]
+    if let Some(peers) = &peers {
+        let _ = peers.apply(&state.station.limits().peers);
+        state.config.follow_peers(peers.clone());
+    }
     let app = api(state.clone(), token, Some(&token_file), peers.clone());
     let declaring = state.clone();
     let _ = tokio::task::spawn_blocking(move || {
@@ -3065,6 +3061,13 @@ fn publish_station_check_in(state: &DaemonState) {
         info.insert(
             "bootstrap_weakened".to_owned(),
             serde_json::json!(state.station.bootstrap_weakened),
+        );
+    }
+    let peers_weakened = state.station.limits().peers.weakenings();
+    if !peers_weakened.is_empty() {
+        info.insert(
+            "peers_weakened".to_owned(),
+            serde_json::json!(peers_weakened),
         );
     }
     let issues_weakened = crate::station::issues::weakenings(&state.roster);

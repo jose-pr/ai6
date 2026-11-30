@@ -80,6 +80,9 @@ pub struct StationLimits {
     pub placement: PlacementLimits,
     /// `[ledger]`: the Run ledger the Station keeps in the Registry.
     pub ledger: LedgerSettings,
+    /// `[peers]`: how other Stations pair with this one, and how the peer listener bounds its
+    /// connections.
+    pub peers: PeerLimits,
     /// `[providers.<id>]`: the Guatiao configuration a Station hands provider `<id>` when it
     /// builds it with none of its own (handlers, terminals and safe houses).
     pub providers: BTreeMap<String, serde_json::Value>,
@@ -154,6 +157,21 @@ impl StationLimits {
         if self.accounts.unknown_use_permille > 1000 {
             return Err("station.accounts.unknown_use_permille: 0 to 1000".to_owned());
         }
+        if self.peers.pin_attempts == 0 {
+            return Err("station.peers.pin_attempts: at least 1".to_owned());
+        }
+        if self.peers.max_connections == 0 {
+            return Err("station.peers.max_connections: at least 1".to_owned());
+        }
+        if self.peers.pin_ttl.get() == Some(std::time::Duration::ZERO) {
+            return Err("station.peers.pin_ttl: seconds past 0, or \"none\"".to_owned());
+        }
+        if self.peers.device_ttl.get() == Some(std::time::Duration::ZERO) {
+            return Err("station.peers.device_ttl: seconds past 0, or \"none\"".to_owned());
+        }
+        if self.peers.handshake_timeout.0.is_zero() {
+            return Err("station.peers.handshake_timeout: seconds past 0".to_owned());
+        }
         if let Some((id, _)) = self
             .providers
             .iter()
@@ -162,6 +180,19 @@ impl StationLimits {
             return Err(format!("station.providers.{id}: a table"));
         }
         Ok(())
+    }
+
+    /// One line per setting looser than its default across the Station's tables.
+    #[must_use]
+    pub fn weakenings(&self) -> Vec<String> {
+        self.approvals
+            .weakenings()
+            .into_iter()
+            .chain(self.api.weakenings())
+            .chain(self.ledger.weakenings())
+            .chain(self.secrets.weakenings())
+            .chain(self.peers.weakenings())
+            .collect()
     }
 }
 
@@ -1797,6 +1828,94 @@ impl Default for AttachLimits {
     }
 }
 
+/// `[peers]`: how other Stations pair with this one, and how the peer listener bounds its
+/// connections. Where the listener binds stays in the bootstrap file's `[station.peers] listen`.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(deny_unknown_fields)]
+pub struct PeerLimits {
+    /// Whether a Station may join with an invitation (`ai6 peer invite`).
+    #[schema(title = "Pair by invitation")]
+    #[map(default = PeerLimits::default().invitation)]
+    pub invitation: bool,
+    /// Whether a Station may join by the device flow, waiting for an operator here to approve the
+    /// code it shows.
+    #[schema(title = "Pair by device flow")]
+    #[map(default = PeerLimits::default().device)]
+    pub device: bool,
+    /// Whether a Station may join with a PIN this one shows (`ai6 peer pin`). A weakening: the PIN
+    /// is a short secret, with `pin_attempts` as its only guard.
+    #[schema(title = "Pair by PIN")]
+    #[map(default = PeerLimits::default().pin)]
+    pub pin: bool,
+    /// Seconds a shown PIN lasts; `none` lasts until replaced, a weakening.
+    #[schema(title = "A PIN lasts")]
+    #[map(default = PeerLimits::default().pin_ttl)]
+    pub pin_ttl: TimeLimit,
+    /// Seconds a device-flow code waits for the operator; `none` waits for ever, a weakening.
+    #[schema(title = "A device code waits")]
+    #[map(default = PeerLimits::default().device_ttl)]
+    pub device_ttl: TimeLimit,
+    /// Tries one shown PIN allows before it is spent; more than 1 is a weakening.
+    #[schema(title = "Tries for a PIN")]
+    #[map(default = PeerLimits::default().pin_attempts)]
+    pub pin_attempts: u32,
+    /// Connections served at once on the listener; more are closed unanswered.
+    #[schema(title = "Connections at once")]
+    #[map(default = PeerLimits::default().max_connections)]
+    pub max_connections: u32,
+    /// Seconds a connection has to finish its TLS handshake.
+    #[schema(title = "Handshake time", format = "seconds")]
+    #[map(default = PeerLimits::default().handshake_timeout)]
+    pub handshake_timeout: Seconds,
+}
+
+impl Default for PeerLimits {
+    fn default() -> Self {
+        Self {
+            invitation: true,
+            device: true,
+            pin: false,
+            pin_ttl: TimeLimit::secs(600),
+            device_ttl: TimeLimit::secs(600),
+            pin_attempts: 1,
+            max_connections: 256,
+            handshake_timeout: Seconds::new(10),
+        }
+    }
+}
+
+impl PeerLimits {
+    /// What these settings give up against the defaults, worded for a log line and confirmation.
+    #[must_use]
+    pub fn weakenings(&self) -> Vec<String> {
+        let mut weakened = Vec::new();
+        if self.pin {
+            weakened.push(
+                "station.peers.pin = true: a Station that reaches the listener and learns a \
+                 shown PIN joins, with its tries as the only guard"
+                    .to_owned(),
+            );
+        }
+        let default = Self::default();
+        weakened.extend(crate::bounds::looser(
+            "station.peers",
+            &serde_json::json!({
+                "pin_attempts": self.pin_attempts,
+                "pin_ttl": self.pin_ttl,
+                "device_ttl": self.device_ttl,
+            }),
+            &serde_json::json!({
+                "pin_attempts": default.pin_attempts,
+                "pin_ttl": default.pin_ttl,
+                "device_ttl": default.device_ttl,
+            }),
+            &[],
+        ));
+        weakened
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1847,5 +1966,52 @@ mod tests {
         assert!(zero.validate().unwrap_err().contains("publisher.queue"));
         let zero = read("[runner]\nreplay_batch = 0\n").unwrap();
         assert!(zero.validate().unwrap_err().contains("runner.replay_batch"));
+    }
+
+    #[test]
+    fn peer_limits_keep_strict_defaults_validate_bounds_and_report_weakenings() {
+        let strict = PeerLimits::default();
+        assert!(strict.invitation && strict.device && !strict.pin);
+        assert_eq!(strict.pin_ttl, TimeLimit::secs(600));
+        assert_eq!(strict.device_ttl, TimeLimit::secs(600));
+        assert_eq!(strict.pin_attempts, 1);
+        assert_eq!(strict.max_connections, 256);
+        assert_eq!(strict.handshake_timeout, Seconds::new(10));
+        assert!(strict.weakenings().is_empty());
+
+        let loose = read(
+            "[peers]\npin = true\npin_attempts = 5\npin_ttl = \"none\"\n\
+             device_ttl = 86400\nmax_connections = 64\nhandshake_timeout = 3\n",
+        )
+        .unwrap();
+        loose.validate().unwrap();
+        let weakened = loose.peers.weakenings().join("\n");
+        for expected in [
+            "station.peers.pin = true",
+            "station.peers.pin_attempts 5",
+            "station.peers.pin_ttl none",
+            "station.peers.device_ttl 86400",
+        ] {
+            assert!(weakened.contains(expected), "{expected}: {weakened}");
+        }
+
+        // Turning modes off is stricter and not a weakening.
+        let stricter = read("[peers]\ninvitation = false\ndevice = false\n").unwrap();
+        stricter.validate().unwrap();
+        assert!(stricter.peers.weakenings().is_empty());
+
+        for (bad, key) in [
+            ("[peers]\npin_attempts = 0\n", "peers.pin_attempts"),
+            ("[peers]\nmax_connections = 0\n", "peers.max_connections"),
+            ("[peers]\npin_ttl = 0\n", "peers.pin_ttl"),
+            ("[peers]\ndevice_ttl = 0\n", "peers.device_ttl"),
+            (
+                "[peers]\nhandshake_timeout = 0\n",
+                "peers.handshake_timeout",
+            ),
+        ] {
+            let refused = read(bad).unwrap().validate().unwrap_err();
+            assert!(refused.contains(key), "{bad}: {refused}");
+        }
     }
 }

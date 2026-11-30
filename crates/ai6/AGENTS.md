@@ -1316,10 +1316,11 @@ pub struct StationRuntime { max_concurrent_missions, stall_timeout, loop_timeout
     // the tables, each #[serde(default)]: see "Station runtime limits"
     scheduler, publisher, sources, transports, recovery, vetting, accounts, approvals, harness,
     provision, secrets, terminal_output, green_ink, detached, runner, api, audit, theaters,
-    theater_tools, head_of_station, probes,
+    theater_tools, head_of_station, probes, peers,
     providers: BTreeMap<String, serde_json::Value> }   // [providers.<id>], each a table
 impl StationRuntime { pub fn validate(&self) -> Result<(), String>;   // includes StationLimits::validate
     pub fn limits(&self) -> StationLimits;                             // the tables and providers
+    pub fn weakenings(&self) -> Vec<String>;
     pub fn duration(seconds: Option<f64>) -> Option<Duration>; }
 pub struct SignInProvider { provider: String, config: Option<ProviderConfig> }   // new(), config()
 pub struct SignInPolicyProvider { provider: String /* default "coqui_signin_rules" = RULES */, config: Option<ProviderConfig> }   // new(), rules(config), config()
@@ -4508,8 +4509,8 @@ pub async fn join(&Identity, &TrustStore, &Policy, &JoinLink, address: &str, lab
 pub async fn join_with_pin(&Identity, &TrustStore, &Policy, address: &str, pin: &str) -> Result<Joined, PairFailure>;
 pub async fn greet(&Identity, peer: &PeerId, &Policy, address: &str) -> Result<String, PairFailure>;   // an `ai6-station/1` connection pinned to `peer`; what the Station says
 pub struct Joined { pub peer: PeerId, pub mode: &'static str }   // PairFailure: Display, no secret in it
-pub struct PeerService;   // ::open(dir, &Policy, &PeerSettings) -> Result<Option<Arc<Self>>, String> (None with no `listen`) .desk() -> &PairingDesk .id() .listen() .serve(shutdown) / .serve_on(listener, shutdown); ServeConfig::with_peers(Arc<PeerService>) starts it with `ai6 serve` and mounts GET /internal/pairing, POST|DELETE /internal/pairing/pin, GET /internal/pairing/devices/{code}, POST /internal/pairing/devices/{code}/approve|deny
-// bootstrap::PeerSettings `[station.peers]` { listen, invitation (true), device (true), pin (false), pin_ttl (600, 0 = never), device_ttl (600, 0 = never), pin_attempts (1), max_connections (256), handshake_timeout (10) } .options() -> PairingOptions .weakenings() (in Located::weakenings)
+pub struct PeerService;   // ::open(dir, Option<SocketAddr>, &Policy, &PeerLimits) -> Result<Option<Arc<Self>>, String> (None with no `listen`) .desk() -> PairingDesk .limits() -> PeerLimits .restarts() -> u64 .apply(&PeerLimits) -> Result<bool, String> .id() .listen() .serve(shutdown) / .serve_on(listener, shutdown); ServeConfig::with_peers(Arc<PeerService>) starts it with `ai6 serve` and mounts GET /internal/pairing, POST|DELETE /internal/pairing/pin, GET /internal/pairing/devices/{code}, POST /internal/pairing/devices/{code}/approve|deny
+// bootstrap::PeerSettings `[station.peers]` { listen }; pairing options live in station::limits::PeerLimits (`station` record's `[peers]` { invitation (true), device (true), pin (false), pin_ttl (600, none = never), device_ttl (600, none = never), pin_attempts (1), max_connections (256), handshake_timeout (10) }) .weakenings() (logged at start/change, published as `peers_weakened`, and confirmed via TRUST_ROOT on `station` record edits)
 // station::identity also re-exports InvitationOptions and random. `ai6 peer`: invite, join, ping, pin, pending, approve, deny beside accept and waiting.
 pub fn open_identity(state_dir: &Path) -> Result<Identity, StationIdentityError>;
 pub fn open_peers(state_dir: &Path, policy: &Policy) -> Result<TrustStore, StationIdentityError>;

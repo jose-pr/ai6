@@ -2730,4 +2730,96 @@ mod tests {
                 .any(|id| id == "007")
         );
     }
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn the_station_record_pairing_options_are_edited_through_the_gateway_with_weakening_confirmation()
+     {
+        use ai6::{ConfigProvider, SqlProvider};
+
+        let roles = CONFIG_ROLES.replace("config:charge", "config:station");
+        let directory = tempfile::tempdir().unwrap();
+        let location = format!("sqlite:{}", directory.path().join("roster.db").display());
+        let source = Arc::new(SqlProvider::open(&location).unwrap());
+        let served = served_with_roster(&roles, Some(source.clone())).await;
+
+        let looser = json!({
+            "peers": {
+                "pin": true,
+                "pin_attempts": 3,
+                "pin_ttl": null,
+                "device_ttl": 1200,
+                "invitation": false,
+                "device": false,
+                "max_connections": 64,
+                "handshake_timeout": 5
+            }
+        });
+        let held = call(
+            &served,
+            &served.operator,
+            reqwest::Method::PUT,
+            "roster/station/settings",
+            Some(looser.clone()),
+        )
+        .await;
+        assert_eq!(held.status(), StatusCode::OK);
+        let held: serde_json::Value = held.json().await.unwrap();
+        assert_eq!(held["applied"], false, "{held}");
+        let weakened = held["weakened"].as_array().unwrap();
+        let text = serde_json::to_string(weakened).unwrap();
+        for expected in [
+            "station.peers.pin",
+            "station.peers.pin_attempts",
+            "station.peers.pin_ttl",
+            "station.peers.device_ttl",
+        ] {
+            assert!(text.contains(expected), "{expected}: {held}");
+        }
+        assert_eq!(
+            source.load("").unwrap().settings.station.peers,
+            ai6::station::limits::PeerLimits::default(),
+            "held until confirmed"
+        );
+
+        let confirmed = call(
+            &served,
+            &served.operator,
+            reqwest::Method::PUT,
+            "roster/station/settings?confirm=true",
+            Some(looser),
+        )
+        .await;
+        assert_eq!(confirmed.status(), StatusCode::OK);
+        let confirmed: serde_json::Value = confirmed.json().await.unwrap();
+        assert!(confirmed["revision"].is_string(), "{confirmed}");
+        assert_eq!(audits(&served, "roster.update").len(), 1);
+        let loaded = source.load("").unwrap().settings.station.peers;
+        assert!(loaded.pin && !loaded.invitation && !loaded.device);
+        assert_eq!(loaded.pin_attempts, 3);
+        assert_eq!(loaded.pin_ttl.get(), None);
+        assert_eq!(
+            loaded.device_ttl.get(),
+            Some(std::time::Duration::from_secs(1200))
+        );
+        assert_eq!(loaded.max_connections, 64);
+        assert_eq!(
+            loaded.handshake_timeout.0,
+            std::time::Duration::from_secs(5)
+        );
+
+        // Tightening back to defaults needs no confirmation.
+        let strict = call(
+            &served,
+            &served.operator,
+            reqwest::Method::PUT,
+            "roster/station/settings",
+            Some(json!({"peers": {"invitation": false, "handshake_timeout": 3}})),
+        )
+        .await;
+        assert_eq!(strict.status(), StatusCode::OK);
+        let strict: serde_json::Value = strict.json().await.unwrap();
+        assert!(strict["revision"].is_string(), "{strict}");
+        assert!(!source.load("").unwrap().settings.station.peers.pin);
+    }
 }

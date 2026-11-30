@@ -790,6 +790,11 @@ pub struct StationRuntime {
     #[schema(title = "Run ledgers")]
     #[map(default)]
     pub ledger: limits::LedgerSettings,
+    /// `[peers]`: how other Stations pair with this one, and how the peer listener bounds its
+    /// connections.
+    #[schema(title = "Other Stations")]
+    #[map(default)]
+    pub peers: limits::PeerLimits,
     /// `[ops]`: where this Station keeps Operations.
     #[schema(title = "Where this Station keeps Operations")]
     #[map(default)]
@@ -906,8 +911,15 @@ impl StationRuntime {
             denials: self.denials.clone(),
             placement: self.placement.clone(),
             ledger: self.ledger.clone(),
+            peers: self.peers.clone(),
             providers: self.providers.clone(),
         }
+    }
+
+    /// One line per setting looser than its default, worded for a log line and confirmation.
+    #[must_use]
+    pub fn weakenings(&self) -> Vec<String> {
+        self.limits().weakenings()
     }
 
     /// Whether a key a running Station cannot change differs from `other`'s: the `[publisher]` queues, which are
@@ -1951,11 +1963,12 @@ pub fn document_tables(
 
 /// The families that decide whom a Station or the gateway trusts: a record that loosens one of
 /// them is confirmed by a person before it is stored.
-pub const TRUST_ROOT: [ConfigRecord; 4] = [
+pub const TRUST_ROOT: [ConfigRecord; 5] = [
     ConfigRecord::Plugin,
     ConfigRecord::Tls,
     ConfigRecord::Cables,
     ConfigRecord::Unex,
+    ConfigRecord::Station,
 ];
 
 /// What `records` of a [`TRUST_ROOT`] family give up against the built-in defaults, one line
@@ -1994,6 +2007,10 @@ pub fn record_weakenings(
         ConfigRecord::Unex => first
             .and_then(|definition| records::from_json::<UnexRecord>(&definition).ok())
             .map(|unex| unex.weakenings())
+            .unwrap_or_default(),
+        ConfigRecord::Station => first
+            .and_then(|definition| records::from_json::<StationRuntime>(&definition).ok())
+            .map(|station| station.weakenings())
             .unwrap_or_default(),
         #[cfg(feature = "station-tls")]
         ConfigRecord::Tls => first

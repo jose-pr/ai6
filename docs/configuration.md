@@ -149,16 +149,8 @@ keep_verified = 8                     # verified copies kept besides those loade
 [station.identity]
 dir = "/var/lib/ai6"                  # identity.pem, peers/ and sealing.key; default: the state directory
 
-[station.peers]                       # other Stations: how they reach this one and pair with it; below
-listen = "0.0.0.0:7443"               # default: none, and it listens for Stations nowhere
-# invitation = true                   # pair by an invitation (ai6 peer invite); turn off to refuse
-# device = true                       # pair by the device flow, an operator here approves
-# pin = false                         # pair by a PIN (ai6 peer pin): a weakening, reported
-# pin_ttl = 600                       # seconds a PIN lasts; 0 never expires, reported
-# device_ttl = 600                    # seconds a device code waits; 0 waits for ever, reported
-# pin_attempts = 1                    # tries a shown PIN allows; more is reported
-# max_connections = 256               # connections served at once; more are closed unanswered
-# handshake_timeout = 10              # seconds to finish the TLS handshake
+[station.peers]                       # other Stations: where this one listens
+listen = "0.0.0.0:7443"               # default: none, and it listens for Stations nowhere (pairing options live in the station record's [peers])
 
 [station.secrets]
 dir = "secrets"                       # where loadout secret files are read; default secrets/ beside this file
@@ -989,8 +981,10 @@ started with:
 
 - The `station` record's other keys and tables: capacity, watchdog, roles, labels, the scheduler,
   Sources, Theater probes and their pace, the API's refused-body drain, the attach hub's new rooms,
-  and the HTTP timeouts and pauses of the links to Universal Exports (`[publisher]` apart from the
-  two queues, and `[attach]` `call_margin` and `command_wait`). A long poll in flight ends by the
+  the HTTP timeouts and pauses of the links to Universal Exports (`[publisher]` apart from the
+  two queues, and `[attach]` `call_margin` and `command_wait`), and `[peers]` (`handshake_timeout`
+  on the next connection; the pairing switches, lifetimes, `pin_attempts` and `max_connections`
+  by restarting the Station's own peer listener loop in place). A long poll in flight ends by the
   timeout it began with; the next one uses the new one.
 - `cables`, `theater` and `tls`.
 - In Universal Exports: the sign-in policy; Moneypenny (on or off, her Agent, her limits and views,
@@ -1653,6 +1647,26 @@ Turning `redact_issued_secrets` off is reported as a weakening when the Station 
 | `seed_bytes` | 384 KiB | **Ledger given to a new Run.** Bytes of a Mission's ledger a new Run is given, its newest whole turns after the latest compaction summary; the rest is left out, said so in the loss report, and the Run is asked to compact first. `none` gives it the whole current context. |
 | `seed_new_runs` | `true` | **Start new Runs from the ledger.** Whether a Run that continues a lost one, moves to another route or is moved by a person starts from the Mission's ledger. Off, it gets the hand-off note alone. |
 <!-- schema:record.station.ledger:end -->
+
+`[peers]`: how other Stations pair with this one, and how the peer listener bounds its
+connections. Where the listener binds stays in the bootstrap file's `[station.peers] listen`.
+`pin = true`, `pin_attempts > 1`, and a `pin_ttl` or `device_ttl` longer than 600 seconds (or
+`none`) are weakenings, confirmed when saved through Universal Exports and logged at start and on
+change. `handshake_timeout` takes effect on the next connection; the other keys restart the
+Station's peer listener loop itself without restarting the Station.
+
+<!-- schema:record.station.peers:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `invitation` | `true` | **Pair by invitation.** Whether a Station may join with an invitation (`ai6 peer invite`). |
+| `device` | `true` | **Pair by device flow.** Whether a Station may join by the device flow, waiting for an operator here to approve the code it shows. |
+| `pin` | `false` | **Pair by PIN.** Whether a Station may join with a PIN this one shows (`ai6 peer pin`). A weakening: the PIN is a short secret, with `pin_attempts` as its only guard. |
+| `pin_ttl` | 600 | **A PIN lasts.** Seconds a shown PIN lasts; `none` lasts until replaced, a weakening. |
+| `device_ttl` | 600 | **A device code waits.** Seconds a device-flow code waits for the operator; `none` waits for ever, a weakening. |
+| `pin_attempts` | 1 | **Tries for a PIN.** Tries one shown PIN allows before it is spent; more than 1 is a weakening. |
+| `max_connections` | 256 | **Connections at once.** Connections served at once on the listener; more are closed unanswered. |
+| `handshake_timeout` | 10 | **Handshake time.** Seconds a connection has to finish its TLS handshake. |
+<!-- schema:record.station.peers:end -->
 
 The `cables` record takes `grants`, `inbound` and `channels`, and the relay's limits:
 `max_fanout` (Agent Runs one broadcast may reach, default 100), `sender_rate` and

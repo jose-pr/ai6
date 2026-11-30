@@ -20,7 +20,8 @@ use std::fmt;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use coqui_peer_tls::asynch::{accept_with, dial, pair_dial, pair_respond};
@@ -33,10 +34,10 @@ use coqui_peer_tls::{
 use rustls::ServerConfig;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, watch};
 
-use crate::bootstrap::PeerSettings;
 use crate::station::identity::{self, STATION_ALPN};
+use crate::station::limits::PeerLimits;
 
 /// What a Station says on a connection that completed `ai6-station/1`: the protocol name and a
 /// newline. Nothing else is carried yet; the handshake is the point, both ends having pinned
@@ -333,15 +334,49 @@ pub async fn greet(
     Ok(String::from_utf8_lossy(&said).trim().to_owned())
 }
 
+fn pairing_options(limits: &PeerLimits) -> Result<PairingOptions, String> {
+    if limits.max_connections == 0 {
+        return Err("station.peers.max_connections: at least 1".to_owned());
+    }
+    if limits.handshake_timeout.0.is_zero() {
+        return Err("station.peers.handshake_timeout: seconds past 0".to_owned());
+    }
+    if limits.pin_ttl.get() == Some(Duration::ZERO) {
+        return Err("station.peers.pin_ttl: seconds past 0, or \"none\"".to_owned());
+    }
+    if limits.device_ttl.get() == Some(Duration::ZERO) {
+        return Err("station.peers.device_ttl: seconds past 0, or \"none\"".to_owned());
+    }
+    let mut options = PairingOptions::default();
+    options.invitation = limits.invitation;
+    options.device = limits.device;
+    options.pin = limits.pin;
+    // The PIN a joiner shows is not wired to an operator surface.
+    options.pin_shown = false;
+    options.pin_ttl = limits.pin_ttl.get();
+    options.device_ttl = limits.device_ttl.get();
+    options.pin_attempts = limits.pin_attempts;
+    options
+        .check()
+        .map_err(|error| format!("station.peers: {error}"))?;
+    Ok(options)
+}
+
+struct PeerState {
+    desk: PairingDesk,
+    limits: PeerLimits,
+    options: PairingOptions,
+}
+
 /// A Station's listener for other Stations, and the desk its pairing waits at.
 pub struct PeerService {
     identity: Identity,
     store: TrustStore,
-    desk: PairingDesk,
     policy: Policy,
     listen: SocketAddr,
-    handshake: Duration,
-    connections: usize,
+    state: RwLock<PeerState>,
+    generation: watch::Sender<u64>,
+    restarts: AtomicU64,
 }
 
 impl fmt::Debug for PeerService {
@@ -354,42 +389,100 @@ impl fmt::Debug for PeerService {
 }
 
 impl PeerService {
-    /// Opens the Station's identity and peers in `dir`, and the desk `settings` describe, or
-    /// `None` when `settings` name no address to listen on.
+    /// Opens the Station's identity and peers in `dir`, and the desk `limits` describe, or `None`
+    /// when `listen` is `None`.
     ///
     /// # Errors
     ///
-    /// The identity, the store or the settings cannot be used.
+    /// The identity, the store or the limits cannot be used.
     pub fn open(
         dir: &Path,
+        listen: Option<SocketAddr>,
         policy: &Policy,
-        settings: &PeerSettings,
+        limits: &PeerLimits,
     ) -> Result<Option<Arc<Self>>, String> {
-        let Some(listen) = settings.listen else {
+        let Some(listen) = listen else {
             return Ok(None);
         };
         let identity = identity::open_identity(dir).map_err(|error| error.to_string())?;
         let store = identity::open_peers(dir, policy).map_err(|error| error.to_string())?;
-        let options = settings.options()?;
+        let options = pairing_options(limits)?;
         let desk = PairingDesk::builder()
             .random(coqui_peer_tls::random())
-            .options(options)
+            .options(options.clone())
             .build()
-            .map_err(|error| format!("[station.peers]: {error}"))?;
+            .map_err(|error| format!("station.peers: {error}"))?;
+        let (generation, _) = watch::channel(0_u64);
         Ok(Some(Arc::new(Self {
             identity,
             store,
-            desk,
             policy: policy.clone(),
             listen,
-            handshake: settings.handshake_timeout(),
-            connections: settings.max_connections(),
+            state: RwLock::new(PeerState {
+                desk,
+                limits: limits.clone(),
+                options,
+            }),
+            generation,
+            restarts: AtomicU64::new(0),
         })))
     }
 
     /// The desk a person at this Station decides at.
-    pub fn desk(&self) -> &PairingDesk {
-        &self.desk
+    pub fn desk(&self) -> PairingDesk {
+        self.state
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .desk
+            .clone()
+    }
+
+    /// The pairing and listener limits in force.
+    pub fn limits(&self) -> PeerLimits {
+        self.state
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .limits
+            .clone()
+    }
+
+    /// How many times the listener restarted for updated pairing settings.
+    pub fn restarts(&self) -> u64 {
+        self.restarts.load(Ordering::Acquire)
+    }
+
+    /// Applies `limits` live; returns whether the listener loop was asked to restart (`true` when
+    /// any pairing option or `max_connections` changed, `false` when nothing changed or only
+    /// `handshake_timeout` changed).
+    ///
+    /// # Errors
+    ///
+    /// `limits` are refused by validation or by the pairing library.
+    pub fn apply(&self, limits: &PeerLimits) -> Result<bool, String> {
+        let next_options = pairing_options(limits)?;
+        let mut state = self.state.write().unwrap_or_else(PoisonError::into_inner);
+        if &state.limits == limits {
+            return Ok(false);
+        }
+        let options_changed = state.options != next_options;
+        let connections_changed = state.limits.max_connections != limits.max_connections;
+        if options_changed {
+            let desk = PairingDesk::builder()
+                .random(coqui_peer_tls::random())
+                .options(next_options.clone())
+                .build()
+                .map_err(|error| format!("station.peers: {error}"))?;
+            state.desk = desk;
+            state.options = next_options;
+        }
+        state.limits = limits.clone();
+        drop(state);
+        let restart_listener = options_changed || connections_changed;
+        if restart_listener {
+            self.generation
+                .send_modify(|generation| *generation = generation.wrapping_add(1));
+        }
+        Ok(restart_listener)
     }
 
     /// Where it listens.
@@ -441,29 +534,55 @@ impl PeerService {
             )
             .map_err(std::io::Error::other)?,
         );
-        let room = Arc::new(Semaphore::new(self.connections));
+        let mut generations = self.generation.subscribe();
+        let mut restarting = false;
         tokio::pin!(shutdown);
         loop {
-            let (stream, _) = tokio::select! {
-                () = &mut shutdown => return Ok(()),
-                accepted = listener.accept() => match accepted {
-                    Ok(accepted) => accepted,
-                    Err(error) => {
-                        eprintln!("ai6: the peer listener could not accept: {error}");
-                        tokio::time::sleep(Duration::from_millis(200)).await;
-                        continue;
+            let _ = *generations.borrow_and_update();
+            let (desk, connections) = {
+                let state = self.state.read().unwrap_or_else(PoisonError::into_inner);
+                (
+                    state.desk.clone(),
+                    usize::try_from(state.limits.max_connections.max(1)).unwrap_or(usize::MAX),
+                )
+            };
+            let room = Arc::new(Semaphore::new(connections));
+            if restarting {
+                self.restarts.fetch_add(1, Ordering::Release);
+                eprintln!(
+                    "ai6: the peer listener (Station {}) restarted for updated pairing settings",
+                    self.id()
+                );
+            }
+            restarting = loop {
+                let (stream, _) = tokio::select! {
+                    () = &mut shutdown => return Ok(()),
+                    changed = generations.changed() => {
+                        if changed.is_ok() {
+                            break true;
+                        }
+                        return Ok(());
                     }
-                },
+                    accepted = listener.accept() => match accepted {
+                        Ok(accepted) => accepted,
+                        Err(error) => {
+                            eprintln!("ai6: the peer listener could not accept: {error}");
+                            tokio::time::sleep(Duration::from_millis(200)).await;
+                            continue;
+                        }
+                    },
+                };
+                // A connection past the limit is closed unanswered, not queued.
+                let Ok(permit) = room.clone().try_acquire_owned() else {
+                    continue;
+                };
+                let (service, station, pairing, desk) =
+                    (self.clone(), station.clone(), pairing.clone(), desk.clone());
+                tokio::spawn(async move {
+                    service.handle(stream, station, pairing, desk).await;
+                    drop(permit);
+                });
             };
-            // A connection past the limit is closed unanswered, not queued.
-            let Ok(permit) = room.clone().try_acquire_owned() else {
-                continue;
-            };
-            let (service, station, pairing) = (self.clone(), station.clone(), pairing.clone());
-            tokio::spawn(async move {
-                service.handle(stream, station, pairing).await;
-                drop(permit);
-            });
         }
     }
 
@@ -472,10 +591,18 @@ impl PeerService {
         stream: TcpStream,
         station: Arc<ServerConfig>,
         pairing: Arc<ServerConfig>,
+        desk: PairingDesk,
     ) {
         let source = stream.peer_addr().ok();
+        let handshake = self
+            .state
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .limits
+            .handshake_timeout
+            .0;
         let accepted = tokio::time::timeout(
-            self.handshake,
+            handshake,
             accept_with(stream, |hello| {
                 let wants_pairing = hello
                     .alpn()
@@ -490,15 +617,8 @@ impl PeerService {
         match tls.get_ref().1.alpn_protocol() {
             Some(alpn) if alpn == PAIR_ALPN => {
                 let config = pair_config(&self.policy, Some(JOIN_TIMEOUT));
-                if let Err(error) = pair_respond(
-                    tls,
-                    source,
-                    &self.identity,
-                    &self.store,
-                    &self.desk,
-                    &config,
-                )
-                .await
+                if let Err(error) =
+                    pair_respond(tls, source, &self.identity, &self.store, &desk, &config).await
                 {
                     // What the joiner did wrong is its own to see; the log has what happened.
                     eprintln!("ai6: a pairing from {source:?} did not complete: {error}");

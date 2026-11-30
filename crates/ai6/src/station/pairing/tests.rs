@@ -7,6 +7,7 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
 use super::*;
+use crate::bounds::{Seconds, TimeLimit};
 use crate::station::identity::{InvitationOptions, open_identity, open_peers, random};
 
 /// A Station of a test: its identity, its peers and the listener it serves.
@@ -27,14 +28,11 @@ fn quiet(dir: &Path) -> (Identity, TrustStore) {
     )
 }
 
-async fn station(settings: PeerSettings) -> Station {
+async fn station(limits: PeerLimits) -> Station {
     let dir = tempfile::tempdir().unwrap();
     let policy = Policy::default();
-    let settings = PeerSettings {
-        listen: Some("127.0.0.1:0".parse().unwrap()),
-        ..settings
-    };
-    let service = PeerService::open(dir.path(), &policy, &settings)
+    let listen: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let service = PeerService::open(dir.path(), Some(listen), &policy, &limits)
         .unwrap()
         .unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -93,8 +91,8 @@ async fn speak(from: &Station, to: &Station) -> Result<String, PairFailure> {
 
 #[tokio::test]
 async fn two_stations_pair_by_invitation_then_speak_ai6_station_1_pinned_both_ways() {
-    let inviter = station(PeerSettings::default()).await;
-    let joiner = station(PeerSettings::default()).await;
+    let inviter = station(PeerLimits::default()).await;
+    let joiner = station(PeerLimits::default()).await;
     // Strangers: neither has accepted the other, so the strict protocol refuses at the handshake.
     assert!(speak(&joiner, &inviter).await.is_err());
     assert!(speak(&inviter, &joiner).await.is_err());
@@ -117,8 +115,8 @@ async fn two_stations_pair_by_invitation_then_speak_ai6_station_1_pinned_both_wa
 
 #[tokio::test]
 async fn a_station_nobody_accepted_gets_no_ai6_station_1_and_is_left_waiting() {
-    let inviter = station(PeerSettings::default()).await;
-    let stranger = station(PeerSettings::default()).await;
+    let inviter = station(PeerLimits::default()).await;
+    let stranger = station(PeerLimits::default()).await;
     // The stranger is not even pinned the other way round: it has not accepted the inviter.
     assert!(speak(&stranger, &inviter).await.is_err());
     // A joiner that pinned the inviter but was never accepted by it is refused too.
@@ -138,8 +136,8 @@ async fn a_station_nobody_accepted_gets_no_ai6_station_1_and_is_left_waiting() {
 
 #[tokio::test]
 async fn a_wrong_invitation_secret_is_refused_and_pins_nothing() {
-    let inviter = station(PeerSettings::default()).await;
-    let joiner = station(PeerSettings::default()).await;
+    let inviter = station(PeerLimits::default()).await;
+    let joiner = station(PeerLimits::default()).await;
     inviter
         .store
         .invite(&random(), an_hour(), "the test")
@@ -157,8 +155,8 @@ async fn a_wrong_invitation_secret_is_refused_and_pins_nothing() {
 
 #[tokio::test]
 async fn an_expired_invitation_and_a_used_up_one_are_refused() {
-    let inviter = station(PeerSettings::default()).await;
-    let joiner = station(PeerSettings::default()).await;
+    let inviter = station(PeerLimits::default()).await;
+    let joiner = station(PeerLimits::default()).await;
     let mut short = InvitationOptions::default();
     short.valid_for = Duration::from_secs(1);
     let expiring = inviter.store.invite(&random(), short, "short").unwrap();
@@ -174,7 +172,7 @@ async fn an_expired_invitation_and_a_used_up_one_are_refused() {
     join_by(&joiner, &link_of(&inviter, Some(once.secret)))
         .await
         .unwrap();
-    let third = station(PeerSettings::default()).await;
+    let third = station(PeerLimits::default()).await;
     let spent = join_by(&third, &link_of(&inviter, Some(once.secret)))
         .await
         .unwrap_err();
@@ -187,9 +185,9 @@ async fn an_expired_invitation_and_a_used_up_one_are_refused() {
 
 #[tokio::test]
 async fn an_invitation_is_refused_when_the_station_that_answers_is_not_the_inviter() {
-    let inviter = station(PeerSettings::default()).await;
-    let impostor = station(PeerSettings::default()).await;
-    let joiner = station(PeerSettings::default()).await;
+    let inviter = station(PeerLimits::default()).await;
+    let impostor = station(PeerLimits::default()).await;
+    let joiner = station(PeerLimits::default()).await;
     let invitation = inviter
         .store
         .invite(&random(), an_hour(), "the test")
@@ -204,12 +202,12 @@ async fn an_invitation_is_refused_when_the_station_that_answers_is_not_the_invit
 
 #[tokio::test]
 async fn a_station_with_invitations_turned_off_refuses_them() {
-    let inviter = station(PeerSettings {
-        invitation: Some(false),
-        ..PeerSettings::default()
+    let inviter = station(PeerLimits {
+        invitation: false,
+        ..PeerLimits::default()
     })
     .await;
-    let joiner = station(PeerSettings::default()).await;
+    let joiner = station(PeerLimits::default()).await;
     let invitation = inviter
         .store
         .invite(&random(), an_hour(), "the test")
@@ -224,8 +222,8 @@ async fn a_station_with_invitations_turned_off_refuses_them() {
 async fn device_flow(
     operator: impl FnOnce(&Station, &str) + Send + 'static,
 ) -> (Station, Station, Result<Joined, PairFailure>) {
-    let inviter = Arc::new(station(PeerSettings::default()).await);
-    let joiner = station(PeerSettings::default()).await;
+    let inviter = Arc::new(station(PeerLimits::default()).await);
+    let joiner = station(PeerLimits::default()).await;
     let link = link_of(&inviter, None);
     let (code, shown) = std::sync::mpsc::channel::<String>();
     let desk_side = inviter.clone();
@@ -284,12 +282,12 @@ async fn the_device_flow_refuses_and_pins_nothing_when_the_operator_denies() {
 
 #[tokio::test]
 async fn a_station_with_the_device_flow_off_refuses_it() {
-    let inviter = station(PeerSettings {
-        device: Some(false),
-        ..PeerSettings::default()
+    let inviter = station(PeerLimits {
+        device: false,
+        ..PeerLimits::default()
     })
     .await;
-    let joiner = station(PeerSettings::default()).await;
+    let joiner = station(PeerLimits::default()).await;
     let refused = join_by(&joiner, &link_of(&inviter, None))
         .await
         .unwrap_err();
@@ -299,8 +297,8 @@ async fn a_station_with_the_device_flow_off_refuses_it() {
 #[tokio::test]
 async fn pairing_by_pin_is_off_until_turned_on_and_a_wrong_pin_spends_the_tries() {
     // Off by default: nothing to show, and a joiner is told it is turned off.
-    let strict = station(PeerSettings::default()).await;
-    let joiner = station(PeerSettings::default()).await;
+    let strict = station(PeerLimits::default()).await;
+    let joiner = station(PeerLimits::default()).await;
     let refused = join_with_pin(
         &joiner.identity,
         &joiner.store,
@@ -312,9 +310,9 @@ async fn pairing_by_pin_is_off_until_turned_on_and_a_wrong_pin_spends_the_tries(
     .unwrap_err();
     assert!(refused.to_string().contains("turned off"), "{refused}");
 
-    let open = station(PeerSettings {
-        pin: Some(true),
-        ..PeerSettings::default()
+    let open = station(PeerLimits {
+        pin: true,
+        ..PeerLimits::default()
     })
     .await;
     let shown = open.service.desk().show_pin().unwrap();
@@ -366,8 +364,8 @@ async fn pairing_by_pin_is_off_until_turned_on_and_a_wrong_pin_spends_the_tries(
 
 #[tokio::test]
 async fn a_pairing_connection_cannot_carry_ai6_station_1_and_an_unknown_key_cannot_use_its_alpn() {
-    let inviter = station(PeerSettings::default()).await;
-    let stranger = station(PeerSettings::default()).await;
+    let inviter = station(PeerLimits::default()).await;
+    let stranger = station(PeerLimits::default()).await;
     // The strict protocol admits no certificate nobody accepted, even one that proves its key
     // and offers the right ALPN; only the pairing ALPN does, and it carries only pairing.
     let built = identity::client_config(
@@ -445,41 +443,40 @@ fn base32_round_trips_every_length() {
 
 #[test]
 fn the_settings_are_strict_by_default_and_every_weakening_is_reported() {
-    let strict = PeerSettings::default();
-    let options = strict.options().unwrap();
+    let strict = PeerLimits::default();
+    let options = pairing_options(&strict).unwrap();
     assert!(options.invitation && options.device && !options.pin && !options.pin_shown);
     assert!(strict.weakenings().is_empty());
 
-    let loose = PeerSettings {
-        pin: Some(true),
-        pin_attempts: Some(5),
-        pin_ttl: Some(0.0),
-        device_ttl: Some(86_400.0),
-        ..PeerSettings::default()
+    let loose = PeerLimits {
+        pin: true,
+        pin_attempts: 5,
+        pin_ttl: TimeLimit::UNBOUNDED,
+        device_ttl: TimeLimit::secs(86_400),
+        ..PeerLimits::default()
     };
     let weakened = loose.weakenings().join("\n");
     for expected in [
-        "pin is on",
+        "pin = true",
         "pin_attempts 5",
-        "pin_ttl 0 never expires",
+        "pin_ttl none",
         "device_ttl 86400",
     ] {
         assert!(weakened.contains(expected), "{expected}: {weakened}");
     }
-    assert!(loose.options().unwrap().pin);
+    assert!(pairing_options(&loose).unwrap().pin);
     assert!(
-        PeerSettings {
-            pin_ttl: Some(-1.0),
-            ..PeerSettings::default()
-        }
-        .options()
+        pairing_options(&PeerLimits {
+            pin_ttl: TimeLimit::secs(0),
+            ..PeerLimits::default()
+        })
         .is_err()
     );
     // Turning a mode off is stricter and not a weakening.
     assert!(
-        PeerSettings {
-            invitation: Some(false),
-            ..PeerSettings::default()
+        PeerLimits {
+            invitation: false,
+            ..PeerLimits::default()
         }
         .weakenings()
         .is_empty()
@@ -488,9 +485,9 @@ fn the_settings_are_strict_by_default_and_every_weakening_is_reported() {
 
 #[tokio::test]
 async fn the_internal_routes_show_a_pin_and_decide_a_device_at_the_desk() {
-    let open = station(PeerSettings {
-        pin: Some(true),
-        ..PeerSettings::default()
+    let open = station(PeerLimits {
+        pin: true,
+        ..PeerLimits::default()
     })
     .await;
     let router = routes::routes::<()>(open.service.clone());
@@ -548,25 +545,101 @@ async fn the_internal_routes_show_a_pin_and_decide_a_device_at_the_desk() {
     assert_eq!(status, 404);
 
     // With PIN pairing off the route says how to turn it on.
-    let strict = station(PeerSettings::default()).await;
+    let strict = station(PeerLimits::default()).await;
     let router = routes::routes::<()>(strict.service.clone());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let api2 = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, router).await });
-    let status = tokio::task::spawn_blocking(move || {
+    let (status, body) = tokio::task::spawn_blocking(move || {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .build()
             .into();
-        agent
+        let mut response = agent
             .post(&format!("http://{api2}/internal/pairing/pin"))
             .send_empty()
-            .unwrap()
-            .status()
-            .as_u16()
+            .unwrap();
+        let status = response.status().as_u16();
+        let body = response.body_mut().read_to_string().unwrap_or_default();
+        (status, body)
     })
     .await
     .unwrap();
     assert_eq!(status, 409);
+    assert!(body.contains("station"), "{body}");
     drop((strict.dir, open.dir));
+}
+
+#[tokio::test]
+async fn pairing_settings_apply_live_and_restart_the_listener_only_when_needed() {
+    let inviter = station(PeerLimits::default()).await;
+    let joiner = station(PeerLimits::default()).await;
+    assert_eq!(inviter.service.restarts(), 0);
+
+    // Changing handshake_timeout takes effect on the next connection without restarting the listener.
+    let short_handshake = PeerLimits {
+        handshake_timeout: Seconds(Duration::from_millis(50)),
+        ..PeerLimits::default()
+    };
+    assert!(
+        !inviter.service.apply(&short_handshake).unwrap(),
+        "handshake_timeout needs no listener restart"
+    );
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert_eq!(inviter.service.restarts(), 0);
+    let mut idle = TcpStream::connect(&inviter.address).await.unwrap();
+    let mut buf = [0_u8; 16];
+    let closed = tokio::time::timeout(Duration::from_secs(2), idle.read(&mut buf))
+        .await
+        .expect("the 50 ms handshake timeout closes an idle socket")
+        .unwrap_or(0);
+    assert_eq!(closed, 0);
+
+    // Turning PIN on restarts the listener loop itself and accepts join_with_pin on the same port.
+    let with_pin = PeerLimits {
+        pin: true,
+        ..short_handshake.clone()
+    };
+    assert!(inviter.service.apply(&with_pin).unwrap());
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while inviter.service.restarts() < 1 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(inviter.service.restarts(), 1);
+    let shown = inviter.service.desk().show_pin().unwrap();
+    let joined = join_with_pin(
+        &joiner.identity,
+        &joiner.store,
+        &Policy::default(),
+        &inviter.address,
+        shown.pin.as_str(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(joined.mode, "PIN");
+
+    // Changing max_connections restarts the listener loop and bounds concurrent handshakes.
+    let one_conn = PeerLimits {
+        max_connections: 1,
+        handshake_timeout: Seconds(Duration::from_secs(2)),
+        ..with_pin
+    };
+    assert!(inviter.service.apply(&one_conn).unwrap());
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while inviter.service.restarts() < 2 && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(inviter.service.restarts(), 2);
+    let _held = TcpStream::connect(&inviter.address).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let second = TcpStream::connect(&inviter.address).await.unwrap();
+    let mut second_buf = [0_u8; 16];
+    let second_read = tokio::time::timeout(
+        Duration::from_secs(1),
+        tokio::io::AsyncReadExt::read(&mut { second }, &mut second_buf),
+    )
+    .await
+    .expect("a connection past max_connections is closed unanswered")
+    .unwrap_or(0);
+    assert_eq!(second_read, 0);
 }

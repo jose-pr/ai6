@@ -53,6 +53,9 @@ pub(super) struct LiveConfig {
     extra_theaters: Vec<Theater>,
     /// How much of a refused request the Station's API reads, which a changed `[api]` table updates.
     api_drain: std::sync::OnceLock<Arc<std::sync::atomic::AtomicUsize>>,
+    /// The Station's peer listener, which a changed `[peers]` table in `station` updates.
+    #[cfg(all(feature = "daemon", feature = "station-tls"))]
+    peers: std::sync::OnceLock<Arc<crate::station::pairing::PeerService>>,
     /// The Station whose view of the provider it reads.
     station: String,
     /// What the Station started with, to tell which restart-only families changed since.
@@ -107,6 +110,8 @@ impl LiveConfig {
             base: None,
             extra_theaters: Vec::new(),
             api_drain: std::sync::OnceLock::new(),
+            #[cfg(all(feature = "daemon", feature = "station-tls"))]
+            peers: std::sync::OnceLock::new(),
             station: station.to_owned(),
             started: Some(started),
             live: Mutex::new(Live {
@@ -143,6 +148,12 @@ impl LiveConfig {
     /// Has a changed `[api]` table reach the API\x27s check of a refused request.
     pub(super) fn follow_api_drain(&self, drain: Arc<std::sync::atomic::AtomicUsize>) {
         let _ = self.api_drain.set(drain);
+    }
+
+    /// Has a changed `[peers]` table in `station` reach the Station's peer listener.
+    #[cfg(all(feature = "daemon", feature = "station-tls"))]
+    pub(super) fn follow_peers(&self, peers: Arc<crate::station::pairing::PeerService>) {
+        let _ = self.peers.set(peers);
     }
 
     /// The tables of the `station` record this Station runs by now, each read where it is used
@@ -480,6 +491,7 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
             apply_cables(state, &mut live, &snapshot.settings.cables);
             apply_theaters(state, &mut live, theaters);
             apply_tls(state, &mut live, &snapshot.settings);
+            apply_peers(state, &mut live, &snapshot.settings.station.peers);
             if let Some(applied) = applied {
                 let limits = applied.station.limits.clone();
                 state.hub.set_limits(limits.attach.clone());
@@ -663,6 +675,28 @@ fn apply_tls(
     }
     #[cfg(not(feature = "station-tls"))]
     let _ = (state, live, settings);
+}
+
+/// Makes the Station's peer listener follow `[peers]` of the `station` record when it changes,
+/// restarting the listener loop when pairing options or `max_connections` changed, and logging any
+/// weakenings.
+fn apply_peers(state: &DaemonState, live: &mut Live, limits: &crate::station::limits::PeerLimits) {
+    if &live.station.peers == limits {
+        return;
+    }
+    #[cfg(all(feature = "daemon", feature = "station-tls"))]
+    if let Some(peers) = state.config.peers.get()
+        && let Err(error) = peers.apply(limits)
+    {
+        eprintln!("ai6: Station pairing settings refused, keeping the ones it runs: {error}");
+        return;
+    }
+    #[cfg(not(all(feature = "daemon", feature = "station-tls")))]
+    let _ = state;
+    live.station.peers = limits.clone();
+    for weakened in limits.weakenings() {
+        eprintln!("ai6: {weakened}");
+    }
 }
 
 /// Makes the Station's Cable relay follow `config` when it is not the one it follows. A relay that
@@ -1739,5 +1773,81 @@ queue = 3
         fs::remove_file(&plugins).unwrap();
         poll(&state);
         assert!(state.config.status().needs_restart.is_empty());
+    }
+
+    #[cfg(feature = "station-tls")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_changed_station_peers_table_applies_live_and_restarts_its_listener_only_when_needed()
+    {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = test_state(root.path(), "", AGENTS);
+        live(
+            &mut state,
+            root.path(),
+            Arc::new(FileProvider::new(root.path())),
+            false,
+        );
+        let identity_dir = root.path().join("identity");
+        let peers = crate::station::pairing::PeerService::open(
+            &identity_dir,
+            Some("127.0.0.1:0".parse().unwrap()),
+            &coqui_peer_tls::Policy::default(),
+            &state.current().station.limits().peers,
+        )
+        .unwrap()
+        .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        tokio::spawn(peers.clone().serve_on(listener, async move {
+            let _ = stopped.await;
+        }));
+        state.config.follow_peers(peers.clone());
+
+        let station = root.path().join("station.toml");
+        fs::write(&station, "[peers]\nhandshake_timeout = 2\n").unwrap();
+        assert!(poll(&state));
+        assert_eq!(
+            peers.limits().handshake_timeout,
+            crate::bounds::Seconds::new(2)
+        );
+        assert_eq!(peers.restarts(), 0);
+        assert!(state.config.status().needs_restart.is_empty());
+
+        fs::write(
+            &station,
+            "[peers]\nhandshake_timeout = 2\npin = true\npin_attempts = 3\n\
+             pin_ttl = \"none\"\ndevice_ttl = 1200\ninvitation = false\n\
+             device = false\nmax_connections = 8\n",
+        )
+        .unwrap();
+        assert!(poll(&state));
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while peers.restarts() < 1 && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(peers.restarts(), 1);
+        let options = peers.desk().options();
+        assert!(options.pin && !options.invitation && !options.device);
+        assert_eq!(options.pin_attempts, 3);
+        assert_eq!(options.pin_ttl, None);
+        assert_eq!(options.device_ttl, Some(Duration::from_secs(1200)));
+        assert_eq!(peers.limits().max_connections, 8);
+        assert!(
+            !state
+                .current()
+                .station
+                .limits()
+                .peers
+                .weakenings()
+                .is_empty()
+        );
+        assert!(state.config.status().needs_restart.is_empty());
+
+        // Refused pairing values leave the running listener untouched.
+        fs::write(&station, "[peers]\npin_attempts = 0\n").unwrap();
+        assert!(!poll(&state));
+        assert_eq!(peers.desk().options().pin_attempts, 3);
+        assert_eq!(state.config.status().refused.len(), 1);
+        let _ = stop.send(());
     }
 }

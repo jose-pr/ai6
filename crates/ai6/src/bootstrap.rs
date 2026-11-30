@@ -538,9 +538,9 @@ pub struct StationSettings {
     pub peers: PeerSettings,
 }
 
-/// `[station.peers]`: how other Stations reach this one and pair with it. A Station listens for
-/// Stations nowhere unless `listen` is set; pairing is by invitation or the device flow (an
-/// operator at this Station approves), and by PIN only when `pin` is turned on.
+/// `[station.peers]`: where this Station listens for other Stations. A Station listens for
+/// Stations nowhere unless `listen` is set; pairing modes, lifetimes and connection limits are
+/// the `station` record's `[peers]` table.
 #[non_exhaustive]
 #[derive(Debug, Clone, Default, ToValue, FromValue, Schema)]
 #[map(deny_unknown_fields)]
@@ -549,127 +549,6 @@ pub struct PeerSettings {
     /// those it has accepted, and the pairing exchange for those that are joining. Default: none.
     #[schema(title = "Listener for other Stations")]
     pub listen: Option<SocketAddr>,
-    /// Whether a Station may join with an invitation (`ai6 peer invite`). Default: true.
-    #[schema(title = "Pair by invitation")]
-    pub invitation: Option<bool>,
-    /// Whether a Station may join by the device flow, waiting for an operator here to approve the
-    /// code it shows. Default: true.
-    #[schema(title = "Pair by device flow")]
-    pub device: Option<bool>,
-    /// Whether a Station may join with a PIN this one shows (`ai6 peer pin`). A weakening: the PIN
-    /// is a short secret, with the tries below as its only guard. Default: false.
-    #[schema(title = "Pair by PIN")]
-    pub pin: Option<bool>,
-    /// Seconds a shown PIN lasts; `0` lasts until replaced, a weakening. Default: 600.
-    #[schema(title = "A PIN lasts", format = "seconds")]
-    pub pin_ttl: Option<f64>,
-    /// Seconds a device-flow code waits for the operator; `0` waits for ever, a weakening.
-    /// Default: 600.
-    #[schema(title = "A device code waits", format = "seconds")]
-    pub device_ttl: Option<f64>,
-    /// Tries one shown PIN allows before it is spent; more is a weakening. Default: 1.
-    #[schema(title = "Tries for a PIN")]
-    pub pin_attempts: Option<u32>,
-    /// Connections served at once on the listener; more are closed unanswered. Default: 256.
-    #[schema(title = "Connections at once")]
-    pub max_connections: Option<u32>,
-    /// Seconds a connection has to finish its TLS handshake. Default: 10.
-    #[schema(title = "Handshake time", format = "seconds")]
-    pub handshake_timeout: Option<f64>,
-}
-
-impl PeerSettings {
-    const PIN_TTL: Duration = Duration::from_secs(600);
-    const DEVICE_TTL: Duration = Duration::from_secs(600);
-
-    /// The pairing options these settings are: invitation and device flow on, PIN off, and each
-    /// number as set.
-    ///
-    /// # Errors
-    ///
-    /// A number that is negative or not a number, or options the pairing library refuses.
-    pub fn options(&self) -> Result<coqui_peer::pair::PairingOptions, String> {
-        fn seconds(
-            key: &str,
-            value: Option<f64>,
-            default: Duration,
-        ) -> Result<Option<Duration>, String> {
-            match value {
-                None => Ok(Some(default)),
-                Some(0.0) => Ok(None),
-                Some(seconds) if seconds.is_finite() && seconds > 0.0 => {
-                    Ok(Some(Duration::from_secs_f64(seconds)))
-                }
-                Some(_) => Err(format!("[station.peers] {key}: seconds, or 0 for no end")),
-            }
-        }
-        let mut options = coqui_peer::pair::PairingOptions::default();
-        options.invitation = self.invitation.unwrap_or(true);
-        options.device = self.device.unwrap_or(true);
-        options.pin = self.pin.unwrap_or(false);
-        // The PIN a joiner shows is not wired to an operator surface.
-        options.pin_shown = false;
-        options.pin_ttl = seconds("pin_ttl", self.pin_ttl, Self::PIN_TTL)?;
-        options.device_ttl = seconds("device_ttl", self.device_ttl, Self::DEVICE_TTL)?;
-        if let Some(attempts) = self.pin_attempts {
-            options.pin_attempts = attempts;
-        }
-        options
-            .check()
-            .map_err(|error| format!("[station.peers]: {error}"))?;
-        Ok(options)
-    }
-
-    /// Connections served at once.
-    #[must_use]
-    pub fn max_connections(&self) -> usize {
-        self.max_connections.map_or(256, |count| {
-            usize::try_from(count.max(1)).unwrap_or(usize::MAX)
-        })
-    }
-
-    /// How long a connection has for its TLS handshake.
-    #[must_use]
-    pub fn handshake_timeout(&self) -> Duration {
-        self.handshake_timeout
-            .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
-            .map_or(Duration::from_secs(10), Duration::from_secs_f64)
-    }
-
-    /// What these settings give up against the defaults, worded for a log line.
-    #[must_use]
-    pub fn weakenings(&self) -> Vec<String> {
-        let mut weakened = Vec::new();
-        if self.pin == Some(true) {
-            weakened.push(
-                "[station.peers] pin is on: a Station that reaches the listener and learns a \
-                 shown PIN joins, with its tries as the only guard"
-                    .to_owned(),
-            );
-        }
-        if let Some(tries) = self.pin_attempts.filter(|tries| *tries > 1) {
-            weakened.push(format!(
-                "[station.peers] pin_attempts {tries} is looser than the default 1"
-            ));
-        }
-        for (key, value, default) in [
-            ("pin_ttl", self.pin_ttl, Self::PIN_TTL),
-            ("device_ttl", self.device_ttl, Self::DEVICE_TTL),
-        ] {
-            match value {
-                Some(0.0) => weakened.push(format!(
-                    "[station.peers] {key} 0 never expires, against the default {} seconds",
-                    default.as_secs()
-                )),
-                Some(seconds) if seconds > default.as_secs_f64() => weakened.push(format!(
-                    "[station.peers] {key} {seconds} is looser than the default {}",
-                    default.as_secs()
-                )),
-                _ => {}
-            }
-        }
-        weakened
-    }
 }
 
 /// `[unex.access]`: who is chief before any record is read.
@@ -1005,7 +884,6 @@ impl Located<Bootstrap> {
             ));
         }
         weakened.extend(limit_weakenings(&self.value.registry));
-        weakened.extend(self.value.station.peers.weakenings());
         if self.value.unex.liaison.plain_beyond_loopback == Some(true) {
             weakened.push(
                 "[unex.liaison] plain_beyond_loopback: the link listener may serve ws:// with no \
@@ -2165,38 +2043,6 @@ mod tests {
         (
             ".station.peers.listen",
             "a bound listener has one address, and the invitation must be reachable before any record is",
-        ),
-        (
-            ".station.peers.invitation",
-            "the pairing desk is built once, while the listener starts",
-        ),
-        (
-            ".station.peers.device",
-            "the pairing desk is built once, while the listener starts",
-        ),
-        (
-            ".station.peers.pin",
-            "the pairing desk is built once, while the listener starts",
-        ),
-        (
-            ".station.peers.pin_ttl",
-            "the pairing desk is built once, while the listener starts",
-        ),
-        (
-            ".station.peers.device_ttl",
-            "the pairing desk is built once, while the listener starts",
-        ),
-        (
-            ".station.peers.pin_attempts",
-            "the pairing desk is built once, while the listener starts",
-        ),
-        (
-            ".station.peers.max_connections",
-            "the listener's accept loop is sized when it binds",
-        ),
-        (
-            ".station.peers.handshake_timeout",
-            "applies to each connection from the first accept",
         ),
         (".station.secrets", "the table for the host's secret files"),
         (

@@ -484,7 +484,10 @@ the pairing exchange, and ends with each side accepting the other's certificate.
 `ai6-station/1` is still refused. The listener answers a connection that completed `ai6-station/1` with the
 protocol's name and closes: nothing else travels yet, so the point is that both ends pinned each other.
 
-Three ways in, each switchable under `[station.peers]` (restart to change):
+Three ways in, each switchable live in the `station` record's `[peers]` table (edited through
+Universal Exports; `ai6 serve` restarts its peer listener loop itself when modes, lifetimes,
+`pin_attempts` or `max_connections` change, and applies `handshake_timeout` on the next
+connection):
 
 | Mode | How | Default |
 | --- | --- | --- |
@@ -497,15 +500,15 @@ check that both ends accepted each other. `invite` needs no running Station (the
 store); `pin`, `pending`, `approve` and `deny` call the running Station's `/internal/pairing` routes with its
 API token, so they run on its host.
 
-| Key | Default | |
-| --- | --- | --- |
-| `listen` | none | Where it listens for Stations. With none it listens nowhere. |
-| `invitation`, `device` | true | Turn a mode off to refuse it (stricter). |
-| `pin` | false | **A weakening, reported at start:** a short secret, with `pin_attempts` as its only guard. |
-| `pin_ttl`, `device_ttl` | 600 | Seconds a PIN or a device code lasts; `0` never expires, reported. |
-| `pin_attempts` | 1 | Tries a shown PIN allows; more is reported. A wrong PIN spends the try, so the right one then finds none. |
-| `max_connections` | 256 | Connections served at once; more are closed unanswered. |
-| `handshake_timeout` | 10 | Seconds to finish the TLS handshake. |
+| Key | Where | Default | |
+| --- | --- | --- | --- |
+| `listen` | `[station.peers]` (`ai6.cfg`) | none | Where it listens for Stations. With none it listens nowhere. |
+| `invitation`, `device` | `[peers]` (`station` record) | true | Turn a mode off to refuse it (stricter). |
+| `pin` | `[peers]` (`station` record) | false | **A weakening, reported at start and on change:** a short secret, with `pin_attempts` as its only guard. |
+| `pin_ttl`, `device_ttl` | `[peers]` (`station` record) | 600 | Seconds a PIN or a device code lasts; `none` never expires, reported. |
+| `pin_attempts` | `[peers]` (`station` record) | 1 | Tries a shown PIN allows; more is reported. A wrong PIN spends the try, so the right one then finds none. |
+| `max_connections` | `[peers]` (`station` record) | 256 | Connections served at once; more are closed unanswered. |
+| `handshake_timeout` | `[peers]` (`station` record) | 10 | Seconds to finish the TLS handshake. |
 
 Not yet available: the joiner-shows-a-PIN direction, `ai6 serve --join`, and any operator surface beyond the
 command (Universal Exports, `ai6ctl` and Outer Office, the next phase of the plan). A device-flow joiner cannot

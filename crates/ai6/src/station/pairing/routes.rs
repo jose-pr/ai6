@@ -100,7 +100,7 @@ async fn show_pin(State(peers): State<Arc<PeerService>>) -> Response {
     if !desk.options().pin {
         return refused(
             StatusCode::CONFLICT,
-            "pairing by PIN is off: set [station.peers] pin = true and restart",
+            "pairing by PIN is off: set `peers.pin = true` in the `station` record",
         );
     }
     match desk.show_pin() {

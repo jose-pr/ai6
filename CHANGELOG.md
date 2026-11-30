@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Station pairing options (`invitation`, `device`, `pin`, `pin_ttl`, `device_ttl`, `pin_attempts`, `max_connections` and `handshake_timeout`) moved from bootstrap `[station.peers]` in `ai6.cfg` into the `station` record's `[peers]` table, edited live through Universal Exports with weakening confirmation (`station` in `TRUST_ROOT`) and reported at start, on change and at check-in (`peers_weakened`); `pin_ttl` and `device_ttl` take seconds or `"none"`/`null` instead of `0`. Only `[station.peers] listen` stays a bootstrap key. `handshake_timeout` takes effect on the next connection; changing pairing modes, lifetimes, `pin_attempts` or `max_connections` restarts the Station's peer listener loop itself without restarting `ai6 serve`.
+
 ### Added
 
 - Outer Office opens a Mission as a page of its own, at `#/missions?operation_id=ID&mission_id=ID`, headed by its handle with the UID as a copy chip and its state, with a banner that decides green ink in place while the Mission waits on it. Its tabs are Brief, Live Run, Runs, Verification, Review, Linked issues and Timeline, at `tab=brief`, `live`, `runs`, `verification`, `review`, `issues` or `timeline`. The Runs tab has one card per Run, newest first and every earlier Run kept after a retry: its route, Station and Theater, starts, checkpoint branch, verdict, deliverables and probe evidence, how it ended (a `done` reads "done (verified)" only after a confirming verdict, else "done (not verified)", never "succeeded"), what it produced ("no changes made", "N files changed", or "no result recorded" when its safe house reported nothing) and its Agent's last message as a document. The Run record's result gains `changes`, the number of changes its safe house reported at the end, and the Mission read lists it with `state` for each Run; `GET /v1/user/operations/{op}/missions/{mission}/runs/{run}/document` serves a Run's report as a document (`mission.read`). The gateway's route table takes the Missions `tab` words.

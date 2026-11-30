@@ -12302,6 +12302,110 @@
             "seed_new_runs": true
           }
         },
+        "peers": {
+          "type": "object",
+          "properties": {
+            "invitation": {
+              "type": "boolean",
+              "title": "Pair by invitation",
+              "description": "Whether a Station may join with an invitation (`ai6 peer invite`).",
+              "default": true
+            },
+            "device": {
+              "type": "boolean",
+              "title": "Pair by device flow",
+              "description": "Whether a Station may join by the device flow, waiting for an operator here to approve the code it shows.",
+              "default": true
+            },
+            "pin": {
+              "type": "boolean",
+              "title": "Pair by PIN",
+              "description": "Whether a Station may join with a PIN this one shows (`ai6 peer pin`). A weakening: the PIN is a short secret, with `pin_attempts` as its only guard.",
+              "default": false
+            },
+            "pin_ttl": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "format": "seconds"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "seconds",
+              "title": "A PIN lasts",
+              "description": "Seconds a shown PIN lasts; `none` lasts until replaced, a weakening.",
+              "default": 600.0
+            },
+            "device_ttl": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "format": "seconds"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "seconds",
+              "title": "A device code waits",
+              "description": "Seconds a device-flow code waits for the operator; `none` waits for ever, a weakening.",
+              "default": 600.0
+            },
+            "pin_attempts": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "title": "Tries for a PIN",
+              "description": "Tries one shown PIN allows before it is spent; more than 1 is a weakening.",
+              "default": 1
+            },
+            "max_connections": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "title": "Connections at once",
+              "description": "Connections served at once on the listener; more are closed unanswered.",
+              "default": 256
+            },
+            "handshake_timeout": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Handshake time",
+              "description": "Seconds a connection has to finish its TLS handshake.",
+              "default": 10.0
+            }
+          },
+          "additionalProperties": false,
+          "title": "Other Stations",
+          "description": "`[peers]`: how other Stations pair with this one, and how the peer listener bounds its connections.",
+          "default": {
+            "invitation": true,
+            "device": true,
+            "pin": false,
+            "pin_ttl": 600.0,
+            "device_ttl": 600.0,
+            "pin_attempts": 1,
+            "max_connections": 256,
+            "handshake_timeout": 10.0
+          }
+        },
         "ops": {
           "type": "object",
           "properties": {

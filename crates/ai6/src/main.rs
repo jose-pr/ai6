@@ -759,7 +759,7 @@ enum PeerCommand {
         address: String,
     },
     /// Show a PIN at the running Station for a joiner to type (`join --pin`), or with `--clear`
-    /// withdraw it. Only with `[station.peers] pin = true`.
+    /// withdraw it. Only with `peers.pin = true` in the `station` record.
     Pin {
         /// Withdraw the PIN shown.
         #[arg(long)]
@@ -2972,22 +2972,27 @@ fn on_off(value: &serde_json::Value) -> &'static str {
 }
 
 /// The listener for other Stations `[station.peers] listen` (or `--peer-listen`) asks for, under
-/// the Station's TLS policy; none when it names no address.
+/// the Station's TLS policy and `station` record's `[peers]` options; none when it names no
+/// address.
 fn peer_service(
     located: &Located<Bootstrap>,
     opened: &Opened,
 ) -> Result<Option<Arc<ai6::station::pairing::PeerService>>, String> {
-    let settings = &located.value.station.peers;
-    if settings.listen.is_none() {
+    let listen = located.value.station.peers.listen;
+    if listen.is_none() {
         return Ok(None);
     }
-    let policy = opened
+    let snapshot = opened
         .provider
         .load(&station_of(located, opened))
-        .map_err(|error| error.to_string())?
-        .settings
-        .tls_policy()?;
-    ai6::station::pairing::PeerService::open(&opened.identity_dir, &policy, settings)
+        .map_err(|error| error.to_string())?;
+    let policy = snapshot.settings.tls_policy()?;
+    ai6::station::pairing::PeerService::open(
+        &opened.identity_dir,
+        listen,
+        &policy,
+        &snapshot.settings.station.peers,
+    )
 }
 
 /// Publication to Universal Exports: `[unex] url` with `station_token`, trusting `ca_file` as well

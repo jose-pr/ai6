@@ -86,6 +86,20 @@ fn an_unknown_key_is_refused_by_name() {
     assert!(refused.contains("station.config_dir"), "{refused}");
     let refused = read("[provider]\nlocation = \"x\"\npassword_file = \"p\"\n").unwrap_err();
     assert!(refused.contains("password_file"), "{refused}");
+    for moved in [
+        "invitation = false",
+        "device = false",
+        "pin = true",
+        "pin_ttl = 600",
+        "device_ttl = 600",
+        "pin_attempts = 2",
+        "max_connections = 10",
+        "handshake_timeout = 5",
+    ] {
+        let key = moved.split('=').next().unwrap().trim();
+        let refused = read(&format!("[station.peers]\n{moved}\n")).unwrap_err();
+        assert!(refused.contains(key), "{moved}: {refused}");
+    }
 }
 
 #[test]
