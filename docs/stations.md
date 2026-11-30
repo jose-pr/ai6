@@ -506,8 +506,8 @@ named Station or the active Headquarters Station. The relay requires a Station p
 operator explicitly allows the shared Station token (`AI6_EXPORTS_SHARED_STATION_TOKEN=on`), which is
 reported as a weakening.
 
-- **CLI (`ai6ctl`):** `ai6ctl stations pair [--station ID]` with `invite [--uses N] [--valid-for D] [--label L] [--address HOST:PORT]`, `pin [--clear]`, `pending [CODE]`, `submit [SLOT] PIN`, `approve CODE` and `deny CODE`.
-- **Outer Office:** each Station's **Pairing** tab (`#/stations?station_id=ID&tab=pairing`, visible to people with `station.enroll`) shows the listener state, non-secret status, waiting PIN slots, and `[peers]` weakenings (`peers_weakened`, also shown on `/v1/stations` and in the Station's Weakened chip), lets the operator mint invitations, show/withdraw/submit PINs, and look up a device-flow code to see its peer ID, address and claimed label (marked unverified) before approving or denying.
+- **CLI (`ai6ctl`):** `ai6ctl stations pair [--station ID]` with `invite [--uses N] [--valid-for D] [--label L] [--address HOST:PORT]`, `pin [--clear]`, `pending [CODE]`, `submit [--slot N]` (reads the PIN from stdin or a hidden prompt, never from argv), `approve CODE --peer-id PEER_ID` and `deny CODE`.
+- **Outer Office:** each Station's **Pairing** tab (`#/stations?station_id=ID&tab=pairing`, visible to people with `station.enroll`) shows the listener state, non-secret status, waiting PIN slots, and `[peers]` weakenings (`peers_weakened`, also shown on `/v1/stations` and in the Station's Weakened chip), lets the operator mint invitations (automatically cleared on Refresh and at expiry), show/withdraw/submit PINs (cleared on Refresh and at expiry), and look up a device-flow code to see its peer ID, address and claimed label (marked unverified) before approving (bound to the inspected peer ID) or denying.
 - **Moneypenny:** reads pairing status through the gateway and can propose withdrawing a PIN with operator confirmation. Both require `station.enroll`. Invitations, PINs and device-flow codes are credentials handled directly by operators.
 
 | Key | Where | Default | |
@@ -517,6 +517,8 @@ reported as a weakening.
 | `pin` | `[peers]` (`station` record) | false | **A weakening, reported at start and on change:** a short secret, with `pin_attempts` as its only guard. Enables both Station-shown PINs and submitting a joiner-shown PIN (`submit`). |
 | `pin_ttl`, `device_ttl` | `[peers]` (`station` record) | 600 | Seconds a PIN or a device code lasts; `none` never expires, reported. |
 | `pin_attempts` | `[peers]` (`station` record) | 1 | Tries a shown PIN allows; more is reported. A wrong PIN spends the try, so the right one then finds none. |
+| `invitation_uses` | `[peers]` (`station` record) | 1 | Maximum uses an operator-minted invitation may allow; more is reported. |
+| `invitation_ttl` | `[peers]` (`station` record) | 86400 | Maximum lifetime in seconds (24 hours) for an operator-minted invitation; more is reported. |
 | `max_connections` | `[peers]` (`station` record) | 256 | Connections served at once; more are closed unanswered. |
 | `handshake_timeout` | `[peers]` (`station` record) | 10 | Seconds to finish the TLS handshake. |
 
@@ -578,15 +580,23 @@ queue; those have no `station` to check.
 
 ### Renew a Station certificate without interrupting it
 
-The deployed Stations' serial-1 certificates expire on **2027-02-26**. Renew each Station early
-enough to allow seven days of overlap. Complete the steps below on one Station at a time.
+Phase 4 is certificate **renewal** with the Station's **same existing keys** (`sealing.key` and
+`sealing.sign`) for expiry — for example, the deployed Stations' serial-1 certificates, which expire on
+**2027-02-26**. Renew each Station early enough to allow seven days of overlap, one Station at a time.
+
+> **Compromised key:** This renewal procedure does **not** rotate keys. If a Station's sealing or
+> signing key is compromised, it needs new keys (revoke the affected serial first, then provision new
+> keys; key replacement is not covered by `rotate-station` yet).
 
 1. Upgrade Universal Exports first. It must provide the Station-proof-only
-   `GET /v1/station/credential` route, which audits the Station and serial it verifies.
+   `GET /v1/station/credential` route, which verifies the candidate and audits a Station and serial
+   not already recorded (`station.certificate.verified`).
 2. On the Station host, run `ai6 secret-trust station-keys --config STATION_CONFIG`. Carry the
    Station ID and both printed **public** keys to the certifying host over a trusted channel.
-3. On the certifying host, sign a replacement with a higher serial and an overlapping validity
-   period. Include `--headquarters` if the current certificate has that purpose. This example renews serial 1.
+3. On the certifying host, sign a replacement using those same public keys, with a higher serial and
+   an overlapping validity period (or a new validity period if renewing an already expired
+   certificate). Include `--headquarters` if the current certificate has that purpose. This example
+   renews serial 1.
 
    ```sh
    ai6 secret-trust certify-station --issuer ROOT_KEY --station STATION_ID \
@@ -602,29 +612,36 @@ enough to allow seven days of overlap. Complete the steps below on one Station a
    ai6 secret-trust rotate-station --config STATION_CONFIG --certificate replacement.cert
    ```
 
-   The command checks the signed replacement against the Station's trust, local keys and current
-   certificate. It proves the candidate to the configured gateway and requires a matching Station
-   ID and serial before publishing the certificate to the shared Registry and replacing the local
-   `sealing.cert`. Running Station publishers pick up the new serial within 30 seconds. The
-   shared Station token can remain disabled throughout. A refusal from the gateway leaves the
-   current certificate active. If publication succeeds and the local write fails, rerun with the
-   same replacement file.
-5. Confirm that the command reported the new serial. Check the Station and its traffic in Universal Exports. In a deployment with multiple gateways,
-   verify that every instance pins the issuer and accepts the successor. Keep both serials valid
-   during the overlap so requests already using the old certificate can finish. Seven days is the
-   normal overlap for certificate renewal. From the root host, publish the previous serial's
-   revocation to the shared Registry.
+   The command checks the signed replacement against the Station's pinned root, local keys and
+   current certificate (even if the current certificate has already expired, the candidate is still
+   verified against the pinned root). It refuses a replacement whose `not_after` is earlier than the
+   current certificate's unless `--force` is passed. After verifying the candidate with Universal
+   Exports, it writes a `station.certificate.activate.intent` audit record (aborting on failure),
+   updates the shared Registry using compare-and-swap on the read revision, keeps the replaced
+   certificate as the previous copy (`sealing.cert.prev` locally and `cert.prev` in the Registry)
+   until that old serial is revoked (the Station falls back to it only if the current certificate is
+   unusable), installs the replacement as `sealing.cert`, and records `station.certificate.activated`.
+   Running Station publishers pick up the new serial within 30 seconds. The shared Station token can
+   remain disabled throughout. A refusal from the gateway leaves the current certificate active. If
+   publication succeeds and the local write fails, rerun with the same replacement file.
+5. Confirm that the command reported the new serial. Check the Station and its traffic in Universal
+   Exports. In a deployment with multiple gateways, verify that every instance pins the issuer and
+   accepts the successor. Keep both serials valid during the overlap (normally seven days for a
+   planned expiry renewal; wait until all active Stations/gateways have adopted the new serial and
+   in-flight requests using the old serial have finished) so requests still carrying the old
+   certificate succeed. Only **after** the replacement serial is verified and active everywhere,
+   publish the previous serial's revocation from the root host:
 
    ```sh
    ai6 secret-trust revoke --config REGISTRY_CONFIG --root ROOT_KEY \
      --subject station:STATION_ID --serial 1 --publish
    ```
 
-The Registry audit records `station.certificate.verified`, `station.certificate.activated` and
-`station.certificate.revoked`. Gateways refresh the root-signed revocation within the configured
-refresh interval (5 seconds by default). This procedure renews the sealing and gateway-proof
-certificate with the Station's existing keys. If a key is compromised, revoke the affected
-certificate and provision new keys. Peer TLS uses the separately pinned `identity.pem`.
+   `revoke --publish` writes a `station.certificate.revoke.intent` audit before publishing and
+   `station.certificate.revoked` after (removing any kept `sealing.cert.prev` / `cert.prev` copy of
+   that serial). It refuses to revoke the serial the Station currently uses unless `--force` is
+   passed. Gateways refresh the root-signed revocation within the configured refresh interval (5
+   seconds by default). Peer TLS uses the separately pinned `identity.pem`.
 
 ## When Universal Exports goes away
 
