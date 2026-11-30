@@ -1334,7 +1334,7 @@ impl Assistant {
             }
             _ => None,
         };
-        let draft = match tool.draft(input, &id, current.as_ref()) {
+        let mut draft = match tool.draft(input, &id, current.as_ref()) {
             Ok(draft) => draft,
             Err(outcome) => return outcome,
         };
@@ -1354,6 +1354,19 @@ impl Assistant {
                 draft.action,
                 draft.scope.resource()
             ));
+        }
+        // What confirming would do is read now, as the person, and shown with the proposal.
+        let fields = serde_json::Map::new();
+        if let Err(outcome) = actions::prepare(
+            gateway,
+            &granted.bearer,
+            tool.name,
+            input.as_object().unwrap_or(&fields),
+            &mut draft,
+        )
+        .await
+        {
+            return outcome;
         }
         let summary = draft.summary.clone();
         let proposal = actions::Proposal {

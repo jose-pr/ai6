@@ -9,7 +9,7 @@
 use axum::http::Method;
 use serde_json::{Map, Value, json};
 
-use super::{Call, Draft, Scope, WriteTool, post};
+use super::{Call, Draft, ROSTER_KINDS, Scope, WriteTool, assistant_record, post};
 use crate::moneypenny::tools::{encode, id, object, operation, optional_id, string, text};
 
 fn put(path: String, body: Option<Value>) -> Call {
@@ -849,9 +849,11 @@ pub(super) static MORE: &[WriteTool] = &[
     WriteTool {
         name: "propose_resources_apply",
         description: "Propose applying several roster records at once (records: a list of \
-                      {kind, key, definition}, as propose_roster_edit takes them), all or none. \
-                      Nothing changes until the person confirms it in the app. Needs \
-                      roster.manage.",
+                      {kind, key, definition}; kind is operations, agents, roles, covers or \
+                      assistant, as propose_roster_edit takes them), all or none, at most as \
+                      many as the deployment allows. The proposal shows what each record would \
+                      create or change and what it loosens. Nothing changes until the person \
+                      confirms it in the app. Needs roster.manage.",
         schema: || {
             object(
                 &[(
@@ -868,6 +870,33 @@ pub(super) static MORE: &[WriteTool] = &[
                 .and_then(Value::as_array)
                 .filter(|records| !records.is_empty())
                 .ok_or("records is a list of at least one record")?;
+            for (index, record) in records.iter().enumerate() {
+                let at = format!("records[{index}]");
+                let record = record
+                    .as_object()
+                    .ok_or_else(|| format!("{at} is an object"))?;
+                if let Some(field) = record
+                    .keys()
+                    .find(|key| !["kind", "key", "definition"].contains(&key.as_str()))
+                {
+                    return Err(format!("{at} has no field {field:?}"));
+                }
+                let kind =
+                    string(record, "kind").ok_or_else(|| format!("{at}.kind is required"))?;
+                if !ROSTER_KINDS.contains(&kind) {
+                    return Err(format!(
+                        "{at}.kind is one of {}, not {kind:?}",
+                        ROSTER_KINDS.join(", ")
+                    ));
+                }
+                id(record, "key").map_err(|reason| format!("{at}.{reason}"))?;
+                if !record.get("definition").is_some_and(Value::is_object) {
+                    return Err(format!("{at}.definition is an object"));
+                }
+                if kind == "assistant" {
+                    assistant_record(record).map_err(|reason| format!("{at}: {reason}"))?;
+                }
+            }
             Ok(Draft {
                 summary: format!("Apply {} roster records at once", records.len()),
                 call: post(

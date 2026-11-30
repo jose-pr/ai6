@@ -321,7 +321,7 @@ Moneypenny changes nothing herself. Her write tools only propose:
 | `propose_account_pins` | The pins of an account | `account.manage` |
 | `propose_key_revoke` | One of your own API keys revoked (an account manager's: anyone's) | none to propose; the route decides when you confirm |
 | `propose_library_approval` | A library a Station found, approved by its digest | `plugin.manage` |
-| `propose_resources_apply` | Several roster records applied at once | `roster.manage` |
+| `propose_resources_apply` | Several roster records (operations, agents, roles, covers or your own `assistant` settings, at most `[assistant.gateway] apply_records` of them) applied at once, all or none. The card shows what each would create or change, and what it loosens, from a dry run made as you | `roster.manage` for every kind it takes, which is what the route asks of each kind named; the configuration families that need `config.manage` (secrets, providers, the Station's own tables) are not offered |
 | `propose_shared_change` | One file of a group's shared repository ([workspace](#her-workspace)) | membership of the group |
 
 A drafted Mission shows as its own card: the title and brief as editable fields, where the Mission would

@@ -1788,6 +1788,7 @@ report; `unlocked_stale` when the desk starts.
 | `answer_deadline` | 600 | **Give up on a silent answer after.** Seconds an accepted message may go without word from its Station before it is given up. |
 | `proposal_ttl` | 3,600 | **A proposal waits.** Seconds a proposal waits for the person's confirmation. |
 | `proposals` | 32 | **Proposals waiting per conversation.** Proposals waiting for the person in one conversation. |
+| `apply_records` | 20 | **Records in one proposed apply.** Records one proposal to apply several roster records at once may hold. |
 | `message_bytes` | 16 KiB | **Longest message a person writes.** Bytes of one message the person writes. |
 | `memory_context_bytes` | 8 KiB | **Memory summaries in her context.** Bytes of her memory's summaries in a new harness's context; the job's context bound applies as well, and she can search for what does not fit. |
 | `change_message_chars` | 200 | **Longest shared change message.** Characters of the one-line message of a shared change she proposes. |

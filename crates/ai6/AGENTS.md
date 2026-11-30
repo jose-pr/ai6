@@ -888,7 +888,7 @@ pub struct AssistantDeskLimits { pub idle: TimeLimit, pub live, job_bytes, repor
     unlocked_stale, clone_timeout: Seconds }   // a Station's desk; read per job / start / use
 pub struct AssistantGatewayLimits { pub conversations_per_person, conversations,
     conversation_entries, conversation_bytes, person_bytes, live_per_person,
-    tool_calls_per_minute, proposals,
+    tool_calls_per_minute, proposals, apply_records,
     message_bytes, memory_context_bytes, change_message_chars, recap_bytes, ready_entries,
     ready_bytes, socket_message_bytes, route_bytes, result_chars, author_chars,
     audit_target_bytes, proposal_reads: Limit, pub conversation_age: TimeLimit, pub event_buffer: u64,

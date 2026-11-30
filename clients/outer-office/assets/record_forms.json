@@ -4293,6 +4293,26 @@
               "description": "Proposals waiting for the person in one conversation.",
               "default": 32
             },
+            "apply_records": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Records in one proposed apply",
+              "description": "Records one proposal to apply several roster records at once may hold.",
+              "default": 20
+            },
             "message_bytes": {
               "anyOf": [
                 {
@@ -4763,6 +4783,7 @@
             "answer_deadline": 600.0,
             "proposal_ttl": 3600.0,
             "proposals": 32,
+            "apply_records": 20,
             "message_bytes": 16384,
             "memory_context_bytes": 8192,
             "change_message_chars": 200,

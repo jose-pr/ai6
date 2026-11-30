@@ -322,6 +322,10 @@ pub struct AssistantGatewayLimits {
     #[schema(title = "Proposals waiting per conversation")]
     #[map(default = AssistantGatewayLimits::default().proposals)]
     pub proposals: Limit,
+    /// Records one proposal to apply several roster records at once may hold.
+    #[schema(title = "Records in one proposed apply")]
+    #[map(default = AssistantGatewayLimits::default().apply_records)]
+    pub apply_records: Limit,
     /// Bytes of one message the person writes.
     #[schema(title = "Longest message a person writes", format = "bytes")]
     #[map(default = AssistantGatewayLimits::default().message_bytes)]
@@ -449,6 +453,7 @@ impl Default for AssistantGatewayLimits {
             answer_deadline: Seconds::new(600),
             proposal_ttl: Seconds::new(3_600),
             proposals: Limit::at(32),
+            apply_records: Limit::at(20),
             message_bytes: Limit::at(16 * KIB),
             memory_context_bytes: Limit::at(8 * KIB),
             change_message_chars: Limit::at(200),

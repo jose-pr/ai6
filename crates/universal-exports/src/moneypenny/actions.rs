@@ -225,15 +225,22 @@ impl WriteTool {
         let empty = Map::new();
         let input = input.as_object().unwrap_or(&empty);
         let mut draft = (self.plan)(input, proposal_id).map_err(invalid)?;
-        if edits_assistant(self.name, input) {
-            let settings = assistant_record(input).map_err(invalid)?;
+        let edits = assistant_records(self.name, input);
+        if !edits.is_empty() {
             let current = current.ok_or_else(|| {
                 Outcome::error(
                     "Nothing was proposed: the settings in force could not be read, so what \
                      this changes could not be shown.",
                 )
             })?;
-            let changes = settings.changes_from(current);
+            let mut changes = Vec::new();
+            for record in edits {
+                changes.extend(
+                    assistant_record(&record)
+                        .map_err(invalid)?
+                        .changes_from(current),
+                );
+            }
             if !changes.is_empty() {
                 draft
                     .summary
@@ -244,9 +251,30 @@ impl WriteTool {
     }
 }
 
+/// The `assistant` records (her own settings) `tool` with `input` proposes, as `{kind, key,
+/// definition}` objects: the roster edit's, or those of an apply among its records.
+pub(crate) fn assistant_records(tool: &str, input: &Map<String, Value>) -> Vec<Map<String, Value>> {
+    let assistant = |record: &Map<String, Value>| {
+        record.get("kind").and_then(Value::as_str) == Some("assistant")
+    };
+    match tool {
+        "propose_roster_edit" if assistant(input) => vec![input.clone()],
+        "propose_resources_apply" => input
+            .get("records")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_object)
+            .filter(|record| assistant(record))
+            .cloned()
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Whether `tool` with `input` proposes an edit of her own settings, the `assistant` record.
 pub(crate) fn edits_assistant(tool: &str, input: &Map<String, Value>) -> bool {
-    tool == "propose_roster_edit" && input.get("kind").and_then(Value::as_str) == Some("assistant")
+    !assistant_records(tool, input).is_empty()
 }
 
 /// Refuses text holding characters that render as nothing (direction controls, zero-width
@@ -296,10 +324,14 @@ fn string_list(input: &Map<String, Value>, name: &str) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// The roster kinds she may propose a record of: what `propose_roster_edit` and
+/// `propose_resources_apply` accept, and no other family the roster route serves.
+pub(crate) const ROSTER_KINDS: [&str; 5] = ["operations", "agents", "roles", "covers", "assistant"];
+
 fn roster_kind() -> Value {
     json!({
         "type": "string",
-        "enum": ["operations", "agents", "roles", "covers", "assistant"],
+        "enum": ROSTER_KINDS,
         "description": "Which records; assistant is your own settings, one record keyed settings."
     })
 }
@@ -332,6 +364,9 @@ pub(crate) fn write_tools() -> &'static [&'static WriteTool] {
 }
 
 mod more;
+mod prepare;
+
+pub(crate) use prepare::prepare;
 
 static WRITE_TOOLS: &[WriteTool] = &[
     WriteTool {

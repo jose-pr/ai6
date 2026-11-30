@@ -6783,6 +6783,7 @@ mod images;
 mod mission_loop;
 mod opening;
 mod privacy;
+mod proposals;
 mod sharing;
 mod sources;
 mod transcripts;

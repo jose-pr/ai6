@@ -690,6 +690,7 @@ pub fn ai6::AssistantDeskLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::assistant::AssistantGatewayLimits
 pub ai6::directorates::m::assistant::AssistantGatewayLimits::answer_deadline: ai6::bounds::Seconds
 pub ai6::directorates::m::assistant::AssistantGatewayLimits::answer_timeout: ai6::bounds::Seconds
+pub ai6::directorates::m::assistant::AssistantGatewayLimits::apply_records: ai6::bounds::Limit
 pub ai6::directorates::m::assistant::AssistantGatewayLimits::audit_target_bytes: ai6::bounds::Limit
 pub ai6::directorates::m::assistant::AssistantGatewayLimits::author_chars: ai6::bounds::Limit
 pub ai6::directorates::m::assistant::AssistantGatewayLimits::change_message_chars: ai6::bounds::Limit
@@ -12567,6 +12568,7 @@ pub fn ai6::directorates::section_00::assistant::AssistantEvent::new(&str, core:
 #[non_exhaustive] pub struct ai6::AssistantGatewayLimits
 pub ai6::AssistantGatewayLimits::answer_deadline: ai6::bounds::Seconds
 pub ai6::AssistantGatewayLimits::answer_timeout: ai6::bounds::Seconds
+pub ai6::AssistantGatewayLimits::apply_records: ai6::bounds::Limit
 pub ai6::AssistantGatewayLimits::audit_target_bytes: ai6::bounds::Limit
 pub ai6::AssistantGatewayLimits::author_chars: ai6::bounds::Limit
 pub ai6::AssistantGatewayLimits::change_message_chars: ai6::bounds::Limit
