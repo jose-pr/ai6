@@ -193,7 +193,7 @@ const ROLES: &str = r#"
     actions = [
         "mission.read", "mission.control", "mission.create", "audit.read", "cable.send", "cable.read",
         "pool.read", "issue.link", "issue.comment", "issue.update", "issue.create", "run.context",
-        "approval.decide",
+        "approval.decide", "agent.read", "agent.configure",
     ]
 
     [role.roster-reader]
@@ -201,6 +201,14 @@ const ROLES: &str = r#"
 
     [role.memory-admin]
     actions = ["assistant.memory.admin"]
+
+    [role.compartments]
+    actions = ["compartment.manage", "compartment.read"]
+
+    [[rule]]
+    subject = "person:operator-007"
+    scope = "compartment:c1"
+    role = "compartments"
 
     [[rule]]
     subject = "person:viewer-007"

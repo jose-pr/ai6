@@ -329,3 +329,225 @@ async fn a_green_ink_proposal_is_signed_only_while_the_request_is_what_the_perso
     assert_eq!(audits(&served, "green_ink.approved").len(), 1);
     assert_eq!(audits(&served, "moneypenny.confirmed").len(), 1);
 }
+
+#[test]
+fn a_library_approval_names_its_trust_and_sends_nothing_the_route_reads_as_a_confirmation() {
+    let approve = write_tool("propose_library_approval");
+    let draft = |trust: &str| {
+        approve.draft(
+            &json!({"station_id": "hq",
+                    "body": {"file": "a.so", "digest": "d", "trust": trust}}),
+            "p",
+            None,
+        )
+    };
+    let publisher = draft("publisher").unwrap();
+    assert!(
+        publisher
+            .summary
+            .contains("the same publisher key signs, not only these bytes"),
+        "{}",
+        publisher.summary
+    );
+    let pin = draft("pin").unwrap();
+    assert!(
+        pin.summary.contains("exactly these bytes"),
+        "{}",
+        pin.summary
+    );
+    assert_eq!(
+        pin.call.body,
+        Some(json!({"file": "a.so", "digest": "d", "trust": "pin"}))
+    );
+    assert!(draft("unsigned").is_err());
+    for refused in [
+        json!({"file": "a.so", "digest": "d", "trust": "pin", "confirm": true}),
+        json!({"file": "a.so", "digest": "d", "trust": "pin", "record_revision": "r"}),
+        json!({"file": "a.so", "digest": "d"}),
+    ] {
+        let input = json!({"station_id": "hq", "body": refused});
+        assert!(approve.draft(&input, "p", None).is_err(), "{input}");
+    }
+}
+
+#[test]
+fn a_summary_says_what_a_cover_a_read_in_and_a_copied_login_reach() {
+    let compartment = write_tool("propose_compartment_change");
+    let read_in = |extra: Value| {
+        let mut input = json!({"id": "c1", "change": "put_read_in", "subject": "group:ops"});
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        compartment.draft(&input, "p", None).unwrap().summary
+    };
+    let defaulted = read_in(json!({}));
+    assert!(
+        defaulted.contains("propagate yes (the default"),
+        "{defaulted}"
+    );
+    assert!(read_in(json!({"propagate": false})).contains("propagate no"));
+    let cover = compartment
+        .draft(
+            &json!({"id": "c1", "change": "put_cover", "resource": "operation:G"}),
+            "p",
+            None,
+        )
+        .unwrap();
+    assert!(cover.summary.contains("propagating"), "{}", cover.summary);
+
+    let pools = write_tool("propose_pool_change");
+    let copied = pools
+        .draft(
+            &json!({"operation_id": "G", "pool": "p", "account": "a",
+                    "change": "add_login_station", "body": {"station": "worker"}}),
+            "p",
+            None,
+        )
+        .unwrap();
+    assert!(
+        copied
+            .summary
+            .contains("Copy the model login of account p/a to Station worker"),
+        "{}",
+        copied.summary
+    );
+    assert!(
+        pools
+            .draft(
+                &json!({"operation_id": "G", "pool": "p", "account": "a",
+                        "change": "add_login_station", "body": {"station": "w", "x": 1}}),
+                "p",
+                None,
+            )
+            .is_err()
+    );
+}
+
+/// A Report of Operation G marked `confidential`, which the operator is cleared to read.
+fn marked_report(served: &Served) -> String {
+    served
+        .registry
+        .put_report_clearance(&ai6::directorates::registry::reports::ReportClearance::new(
+            "person:operator-007",
+            "confidential",
+            "test",
+            1.0,
+        ))
+        .unwrap();
+    let report = Report::new(
+        uuid::Uuid::new_v4().to_string(),
+        ReportScope::Operation("G".to_owned()),
+        "finding",
+        ai6::Severity::Info,
+        "Open port",
+        "Port 22 is open.",
+        ReportFiler::Agent {
+            agent: "007".to_owned(),
+            run: "run-g".to_owned(),
+            mission: "mission-g".to_owned(),
+        },
+        1.0,
+    )
+    .classified("confidential");
+    served.registry.file_report(&report).unwrap();
+    report.id
+}
+
+#[tokio::test]
+async fn a_report_marking_says_what_changes_and_when_it_declassifies() {
+    let served = served(AssistantConfig::default()).await;
+    let report = marked_report(&served);
+    let (mut app, job) = accepted(&served, &served.operator, "Mark it.").await;
+    for body in [
+        json!({"classification": "restricted"}),
+        json!({"classification": "confidential"}),
+    ] {
+        let proposed = call_tool(
+            &served,
+            &job.mcp_token,
+            "propose_report_change",
+            json!({"change": "mark", "id": report, "scope": "operation:G", "body": body}),
+        )
+        .await;
+        assert_eq!(proposed["isError"], false, "{proposed}");
+    }
+    let frames = finish(&served, &mut app, &job).await;
+    let proposals = proposals_in(&frames);
+    let lowering = proposals[0]["summary"].as_str().unwrap();
+    assert!(
+        lowering.contains("classification: confidential -> restricted"),
+        "{lowering}"
+    );
+    assert!(lowering.contains("DECLASSIFIES"), "{lowering}");
+    let same = proposals[1]["summary"].as_str().unwrap();
+    assert!(!same.contains("DECLASSIFIES"), "{same}");
+    assert!(same.contains("Open port"), "{same}");
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test]
+async fn a_compartment_and_a_role_are_shown_as_a_difference_from_what_is_stored() {
+    use ai6::{ConfigProvider, ConfigRecord, SqlProvider};
+
+    let directory = tempfile::tempdir().unwrap();
+    let location = format!("sqlite:{}", directory.path().join("roster.db").display());
+    let source = Arc::new(SqlProvider::open(&location).unwrap());
+    source
+        .put(
+            ConfigRecord::Compartment,
+            &ai6::ConfigScope::Global,
+            "c1",
+            &json!({"description": "Old words", "actions": ["mission.read"]}),
+        )
+        .unwrap();
+    let served = served_with(AssistantConfig::default(), Some(source)).await;
+    let (mut app, job) = accepted(&served, &served.operator, "Change them.").await;
+    let token = &job.mcp_token;
+    let put = call_tool(
+        &served,
+        token,
+        "propose_compartment_change",
+        json!({"id": "c1", "change": "put",
+               "body": {"description": "New words", "actions": ["mission.read"]}}),
+    )
+    .await;
+    assert_eq!(put["isError"], false, "{put}");
+    let role = |purpose: &str| {
+        json!({"operation_id": "G", "change": "set_role", "role": "reviewer",
+               "body": {"id": "reviewer", "purpose": purpose,
+                        "policy": "Follow the configured Operation rules."}})
+    };
+    let stored = reqwest::Client::new()
+        .put(format!(
+            "{}/v1/user/operations/G/agent-roles/reviewer",
+            served.base
+        ))
+        .bearer_auth(&served.operator)
+        .json(&role("Review changes")["body"])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stored.status(), StatusCode::NO_CONTENT);
+    let changed = call_tool(
+        &served,
+        token,
+        "propose_agent_change",
+        role("Review Operation changes"),
+    )
+    .await;
+    assert_eq!(changed["isError"], false, "{changed}");
+    let frames = finish(&served, &mut app, &job).await;
+    let proposals = proposals_in(&frames);
+    let compartment = proposals[0]["summary"].as_str().unwrap();
+    assert!(
+        compartment.contains("description: Old words -> New words"),
+        "{compartment}"
+    );
+    assert!(!compartment.contains("actions"), "{compartment}");
+    let role = proposals[1]["summary"].as_str().unwrap();
+    assert!(
+        role.contains("purpose: Review changes -> Review Operation changes"),
+        "{role}"
+    );
+}

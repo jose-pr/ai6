@@ -392,7 +392,9 @@ impl KnowledgeCaller for PersonReader {
 
 /// The deployment's lists and every clearance, as they are now; nothing is kept between
 /// requests, so a change holds from the next one.
-async fn rules_now(gateway: &Gateway) -> Result<(ReportSettings, Vec<ReportClearance>), Refused> {
+pub(crate) async fn rules_now(
+    gateway: &Gateway,
+) -> Result<(ReportSettings, Vec<ReportClearance>), Refused> {
     let source = gateway.roster.clone();
     let registry = registry_of(gateway)?;
     blocking(move || {

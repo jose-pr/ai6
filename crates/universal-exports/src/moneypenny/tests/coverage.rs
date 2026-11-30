@@ -1270,7 +1270,7 @@ fn drafts() -> Vec<DraftCase> {
         ),
         (
             "propose_library_approval",
-            json!({"station_id": "hq", "body": {"file": "a.so", "digest": "d", "trust": "unsigned"}}),
+            json!({"station_id": "hq", "body": {"file": "a.so", "digest": "d", "trust": "pin"}}),
             "POST",
             "/v1/user/stations/hq/libraries/approve",
             at("config:plugin"),

@@ -371,22 +371,30 @@ pub(super) static MORE: &[WriteTool] = &[
                         format!("{base}/covers/{}", encode(id(input, "resource")?)),
                         None,
                     ),
-                    format!("Cover {} with", id(input, "resource")?),
+                    format!(
+                        "Cover {} (propagating to what lies under it) with",
+                        id(input, "resource")?
+                    ),
                 ),
                 "remove_cover" => (
                     delete(format!("{base}/covers/{}", encode(id(input, "resource")?))),
                     format!("Uncover {} from", id(input, "resource")?),
                 ),
                 "put_read_in" => {
-                    let body = input
-                        .get("propagate")
-                        .map(|propagate| json!({ "propagate": propagate }));
+                    let subject = id(input, "subject")?;
+                    let propagate = input.get("propagate").and_then(Value::as_bool);
+                    let reach = if propagate == Some(false) {
+                        "propagate no: only the subject itself"
+                    } else {
+                        "propagate yes (the default when it is left out): what the subject \
+                         reaches is read in as well"
+                    };
                     (
                         put(
-                            format!("{base}/read-in/{}", encode(id(input, "subject")?)),
-                            body,
+                            format!("{base}/read-in/{}", encode(subject)),
+                            propagate.map(|propagate| json!({ "propagate": propagate })),
                         ),
-                        format!("Read {} in to", id(input, "subject")?),
+                        format!("Read {subject} in ({reach}) to"),
                     )
                 }
                 "remove_read_in" => (
@@ -502,15 +510,37 @@ pub(super) static MORE: &[WriteTool] = &[
         },
         plan: |input, _| {
             let station = id(input, "station_id")?;
-            let body = body_of(input)?;
+            let given = body_of(input)?;
+            let given = given.as_object().cloned().unwrap_or_default();
+            // What the route's preview returns, and `confirm`, are not hers to send: the
+            // person's Confirm runs the route's preview, and the approval is made in the app.
+            if let Some(field) = given
+                .keys()
+                .find(|key| !["file", "digest", "trust"].contains(&key.as_str()))
+            {
+                return Err(format!(
+                    "body takes file, digest and trust, not {field:?}: the person completes the approval"
+                ));
+            }
+            let (file, digest) = (id(&given, "file")?, id(&given, "digest")?);
+            let trust = string(&given, "trust").ok_or("trust is required: pin or publisher")?;
+            let admits = match trust {
+                "pin" => "exactly these bytes",
+                "publisher" => {
+                    "any library for this file name that the same publisher key signs, not only \
+                     these bytes"
+                }
+                _ => return Err("trust is pin or publisher".to_owned()),
+            };
             Ok(Draft {
                 summary: format!(
-                    "Approve library {} (digest {}) on Station {station}",
-                    body["file"], body["digest"]
+                    "Preview approving library {file} (digest {digest}) on Station {station} with \
+                     trust {trust}, which admits {admits}. Confirming shows what the approval \
+                     would change and stores nothing: the person completes it in the app"
                 ),
                 call: post(
                     format!("/v1/user/stations/{}/libraries/approve", encode(station)),
-                    Some(body),
+                    Some(json!({"file": file, "digest": digest, "trust": trust})),
                 ),
                 scope: Scope::Resource("config:plugin".to_owned()),
                 action: "plugin.manage",
@@ -691,10 +721,27 @@ pub(super) static MORE: &[WriteTool] = &[
                 "clear_limit" => (post(format!("{base}/clear-limit"), None), "pool.manage"),
                 "read_usage" => (post(format!("{base}/usage"), None), "pool.read"),
                 "forget_login" => (delete(format!("{base}/login")), "pool.manage"),
-                "add_login_station" => (
-                    post(format!("{base}/login/stations"), Some(body_of(input)?)),
-                    "pool.manage",
-                ),
+                "add_login_station" => {
+                    let given = body_of(input)?;
+                    let given = given.as_object().cloned().unwrap_or_default();
+                    if let Some(field) = given.keys().find(|key| key.as_str() != "station") {
+                        return Err(format!("body takes station, not {field:?}"));
+                    }
+                    let station = id(&given, "station")?.to_owned();
+                    return Ok(on_operation(
+                        operation,
+                        "pool.manage",
+                        post(
+                            format!("{base}/login/stations"),
+                            Some(json!({ "station": station })),
+                        ),
+                        format!(
+                            "Copy the model login of account {pool}/{account} to Station \
+                             {station} in Operation {operation}: a Station that holds it seals \
+                             a copy to {station} at its next check-in"
+                        ),
+                    ));
+                }
                 "remove_login_station" => (
                     delete(format!(
                         "{base}/login/stations/{}",

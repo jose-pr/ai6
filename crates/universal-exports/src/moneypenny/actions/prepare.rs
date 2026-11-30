@@ -28,6 +28,13 @@ pub(crate) async fn prepare(
     match tool {
         "propose_resources_apply" => apply(gateway, bearer, input, draft).await.map(|()| None),
         "propose_green_ink" => green_ink(gateway, bearer, input, draft).await.map(Some),
+        "propose_report_change" => report(gateway, bearer, input, draft).await.map(|()| None),
+        "propose_agent_change" => agent_role(gateway, bearer, input, draft)
+            .await
+            .map(|()| None),
+        "propose_compartment_change" => compartment(gateway, bearer, input, draft)
+            .await
+            .map(|()| None),
         _ => Ok(None),
     }
 }
@@ -327,4 +334,273 @@ async fn green_ink(
         request: request.to_owned(),
         digest: seen.digest,
     })
+}
+
+/// A value as one short line of a summary.
+fn shown(value: &Value) -> String {
+    let text = match value {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    if text.chars().count() > 160 {
+        let cut: String = text.chars().take(160).collect();
+        format!("{cut}...")
+    } else {
+        text
+    }
+}
+
+/// What each field of `new` comes to against `current` (`None` for a record that is not there
+/// yet): `field: old -> new`, the fields that do not differ left out.
+fn field_changes(current: Option<&Value>, new: &Map<String, Value>) -> Vec<String> {
+    new.iter()
+        .filter_map(|(field, value)| {
+            let old = current.and_then(|current| current.get(field));
+            (old != Some(value)).then(|| {
+                format!(
+                    "{field}: {} -> {}",
+                    old.map_or_else(|| "none".to_owned(), shown),
+                    shown(value)
+                )
+            })
+        })
+        .collect()
+}
+
+/// Reads `path` as the person; `None` for a record that is not there.
+async fn read_record(
+    gateway: &Gateway,
+    bearer: &str,
+    path: String,
+) -> Result<Option<Value>, Outcome> {
+    let (status, value) = ask(gateway, bearer, Method::GET, path, None).await?;
+    match status {
+        StatusCode::NOT_FOUND => Ok(None),
+        status if status.is_success() => Ok(Some(value)),
+        status => Err(refused(format!(
+            "what this changes could not be read, so it could not be shown: {}",
+            tools::refusal(status, &value, gateway_limits(gateway).result_chars)
+        ))),
+    }
+}
+
+/// `propose_report_change` of markings and of an assessment: the Report's title, state and what
+/// the change comes to against what it holds now, and whether the markings declassify.
+async fn report(
+    gateway: &Gateway,
+    bearer: &str,
+    input: &Map<String, Value>,
+    draft: &mut Draft,
+) -> Result<(), Outcome> {
+    let change = input
+        .get("change")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if !["mark", "assess"].contains(&change) {
+        return Ok(());
+    }
+    let id = input.get("id").and_then(Value::as_str).unwrap_or_default();
+    let report = read_record(
+        gateway,
+        bearer,
+        format!("/v1/reports/{}", tools::encode(id)),
+    )
+    .await?
+    .ok_or_else(|| {
+        refused(format!(
+            "there is no Report {id:?}, or the person may not read it"
+        ))
+    })?;
+    let title = report
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("untitled");
+    let state = report.get("state").and_then(Value::as_str).unwrap_or("?");
+    let body = draft
+        .call
+        .body
+        .as_ref()
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    if change == "assess" {
+        let lines = field_changes(report.get("assessment"), &body);
+        draft.summary = format!(
+            "Assess Report {id} \"{title}\" ({state}): {}",
+            if lines.is_empty() {
+                "nothing differs from its assessment now".to_owned()
+            } else {
+                lines.join("; ")
+            }
+        );
+        return Ok(());
+    }
+    let (settings, _) = crate::reports::rules_now(gateway).await.map_err(|_| {
+        refused("the report settings could not be read, so the markings could not be judged")
+    })?;
+    let word =
+        |value: &Value, name: &str| value.get(name).and_then(Value::as_str).map(str::to_owned);
+    let list = |value: &Value| -> Vec<String> {
+        value
+            .get("compartments")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|each| each.as_str().map(str::to_owned))
+            .collect()
+    };
+    let mut lines = Vec::new();
+    for name in ["classification", "handling"] {
+        let (old, new) = (
+            word(&report, name),
+            word(&Value::Object(body.clone()), name),
+        );
+        if old != new {
+            lines.push(format!(
+                "{name}: {} -> {}",
+                old.as_deref().unwrap_or("none"),
+                new.as_deref().unwrap_or("none")
+            ));
+        }
+    }
+    let new_body = Value::Object(body.clone());
+    let (before, after) = (list(&report), list(&new_body));
+    let dropped: Vec<&String> = before.iter().filter(|name| !after.contains(name)).collect();
+    let added: Vec<&String> = after.iter().filter(|name| !before.contains(name)).collect();
+    if !dropped.is_empty() {
+        lines.push(format!("compartments removed: {dropped:?}"));
+    }
+    if !added.is_empty() {
+        lines.push(format!("compartments added: {added:?}"));
+    }
+    let (old_tearline, new_tearline) = (
+        report.get("tearline").filter(|each| !each.is_null()),
+        body.get("tearline").filter(|each| !each.is_null()),
+    );
+    if old_tearline != new_tearline {
+        lines.push(format!(
+            "tearline: {} -> {}",
+            old_tearline.map_or_else(|| "none".to_owned(), shown),
+            new_tearline.map_or_else(|| "none".to_owned(), shown)
+        ));
+    }
+    let lowered = match (
+        settings.rank(word(&report, "classification").as_deref()),
+        settings.rank(word(&new_body, "classification").as_deref()),
+    ) {
+        (Some(old), Some(new)) => new < old,
+        _ => false,
+    };
+    draft.summary = format!(
+        "Mark Report {id} \"{title}\": {}",
+        if lines.is_empty() {
+            "no marking differs from its markings now".to_owned()
+        } else {
+            lines.join("; ")
+        }
+    );
+    if lowered {
+        draft
+            .summary
+            .push_str(". This DECLASSIFIES it: readers cleared for less may read it");
+    }
+    if !dropped.is_empty() {
+        draft
+            .summary
+            .push_str(". Removing compartments lets readers who are not read in to them read it");
+    }
+    Ok(())
+}
+
+/// `propose_agent_change` setting a role: what its fields come to against the role now.
+async fn agent_role(
+    gateway: &Gateway,
+    bearer: &str,
+    input: &Map<String, Value>,
+    draft: &mut Draft,
+) -> Result<(), Outcome> {
+    if input.get("change").and_then(Value::as_str) != Some("set_role") {
+        return Ok(());
+    }
+    let text = |name| input.get(name).and_then(Value::as_str).unwrap_or_default();
+    let (operation, role) = (text("operation_id"), text("role"));
+    let roles = read_record(
+        gateway,
+        bearer,
+        format!(
+            "/v1/user/operations/{}/agent-roles",
+            tools::encode(operation)
+        ),
+    )
+    .await?;
+    let current = roles
+        .as_ref()
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|each| each.get("id").and_then(Value::as_str) == Some(role));
+    let body = draft
+        .call
+        .body
+        .as_ref()
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let lines = field_changes(current, &body);
+    draft.summary = format!(
+        "Set Agent role {role} in Operation {operation} ({}): {}",
+        if current.is_some() {
+            "changes the role"
+        } else {
+            "a new role"
+        },
+        if lines.is_empty() {
+            "nothing differs from the role now".to_owned()
+        } else {
+            lines.join("; ")
+        }
+    );
+    Ok(())
+}
+
+/// `propose_compartment_change` setting a compartment: what its fields come to against the
+/// record now.
+async fn compartment(
+    gateway: &Gateway,
+    bearer: &str,
+    input: &Map<String, Value>,
+    draft: &mut Draft,
+) -> Result<(), Outcome> {
+    if input.get("change").and_then(Value::as_str) != Some("put") {
+        return Ok(());
+    }
+    let id = input.get("id").and_then(Value::as_str).unwrap_or_default();
+    let current = read_record(
+        gateway,
+        bearer,
+        format!("/v1/user/compartments/{}", tools::encode(id)),
+    )
+    .await?;
+    let body = draft
+        .call
+        .body
+        .as_ref()
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let lines = field_changes(current.as_ref(), &body);
+    draft.summary = format!(
+        "Set compartment {id} ({}): {}",
+        if current.is_some() {
+            "changes it"
+        } else {
+            "a new compartment"
+        },
+        if lines.is_empty() {
+            "nothing differs from the record now".to_owned()
+        } else {
+            lines.join("; ")
+        }
+    );
+    Ok(())
 }
