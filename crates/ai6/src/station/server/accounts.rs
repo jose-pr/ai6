@@ -2813,7 +2813,7 @@ secrets = ["second"]
             &format!(
                 "{ENV_POOLS}\n[loadout.007]\nsecrets = [\"leftover\", \"forge\"]\n\
                  [secret.leftover]\nenv = \"ANTHROPIC_API_KEY\"\n\
-                 [secret.forge]\nenv = \"GH_TOKEN\"\n"
+                 [secret.forge]\nenv = \"FORGE_TOKEN\"\n"
             ),
         );
         declare(&state);
@@ -2840,7 +2840,7 @@ secrets = ["second"]
         );
         assert_eq!(environment["CLAUDE_CODE_USE_BEDROCK"], "1");
         assert_eq!(
-            environment["GH_TOKEN"], "fake-forge-0451",
+            environment["FORGE_TOKEN"], "fake-forge-0451",
             "a loadout secret outside the credential variables is still issued"
         );
         let hold = run_hold(&state, "pooled-env").unwrap();
