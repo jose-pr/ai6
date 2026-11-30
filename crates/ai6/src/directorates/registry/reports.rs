@@ -1345,6 +1345,13 @@ pub trait ReportStore {
     /// window; `InvalidData` past `[registry.limits.reports] reports`; I/O errors otherwise.
     fn file_report(&self, report: &Report) -> io::Result<()>;
 
+    /// Files a historical Report, applying the same bounds as [`Self::file_report`] without
+    /// pruning existing records. A full Registry refuses the write.
+    ///
+    /// # Errors
+    /// Returns the same validation, duplicate ID and Registry errors as [`Self::file_report`].
+    fn file_historical_report(&self, report: &Report) -> io::Result<()>;
+
     /// The Report `id`, or `None`.
     ///
     /// # Errors
@@ -1576,8 +1583,10 @@ impl FileRegistry {
     }
 }
 
-impl ReportStore for FileRegistry {
-    fn file_report(&self, report: &Report) -> io::Result<()> {
+impl FileRegistry {
+    /// Files `report`. A historical filing is a recovery of past work, not an Agent filing now:
+    /// it skips the rate window and prunes nothing, and the count and size bounds still apply.
+    fn insert_report(&self, report: &Report, historical: bool) -> io::Result<()> {
         let limits = &self.current_limits().reports;
         report.validate(limits)?;
         let bytes = report_bytes(report, limits)?;
@@ -1589,14 +1598,19 @@ impl ReportStore for FileRegistry {
                 "a report with this ID exists",
             ));
         }
-        let since = window_start(limits, report.created);
-        let recent: Vec<String> = all
-            .iter()
-            .filter(|(_, other)| other.scope == report.scope && other.created >= since)
-            .filter_map(|(_, other)| other.filer.run().map(str::to_owned))
-            .collect();
-        check_rate(limits, report, &recent)?;
-        if let Some(before) = closed_before(limits, report.created) {
+        if !historical {
+            let since = window_start(limits, report.created);
+            let recent: Vec<String> = all
+                .iter()
+                .filter(|(_, other)| other.scope == report.scope && other.created >= since)
+                .filter_map(|(_, other)| other.filer.run().map(str::to_owned))
+                .collect();
+            check_rate(limits, report, &recent)?;
+        }
+        if let Some(before) = (!historical)
+            .then(|| closed_before(limits, report.created))
+            .flatten()
+        {
             all.retain(|(path, other)| {
                 let stale = other.state == ReportState::Closed && other.updated < before;
                 let gone = stale && fs::remove_file(path).is_ok();
@@ -1619,6 +1633,16 @@ impl ReportStore for FileRegistry {
         let directory = self.reports_root().join(report.scope.directory());
         fs::create_dir_all(&directory)?;
         self.write_atomic(&directory.join(format!("{}.json", report.id)), &bytes)
+    }
+}
+
+impl ReportStore for FileRegistry {
+    fn file_report(&self, report: &Report) -> io::Result<()> {
+        self.insert_report(report, false)
+    }
+
+    fn file_historical_report(&self, report: &Report) -> io::Result<()> {
+        self.insert_report(report, true)
     }
 
     fn report(&self, id: &str) -> io::Result<Option<Report>> {

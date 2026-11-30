@@ -1585,6 +1585,11 @@ mod tests {
                 Some("app:/missions?operation_id=G&mission_id=m-1"),
             ),
             (
+                "propose_mission_backfill",
+                json!({"operation_id": "G"}),
+                Some("app:/missions?operation_id=G"),
+            ),
+            (
                 "propose_pool_change",
                 json!({"operation_id": "G", "pool": "p", "account": "a", "change": "clear_limit"}),
                 Some("app:/pools?operation_id=G"),

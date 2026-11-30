@@ -179,6 +179,48 @@ async fn ai6ctl(server: String, token: Option<String>, args: &[&str]) -> std::pr
 }
 
 #[tokio::test]
+async fn mission_backfill_prints_counts_and_unfilled_missions() {
+    let (server, shutdown, token, directory) = start_gateway().await;
+    let registry = FileRegistry::open(directory.path());
+    let brief: ai6::Brief = serde_json::from_value(serde_json::json!({
+        "id": "old", "title": "Historical Mission", "body": "Do the work.", "operation": "operation-01"
+    })).unwrap();
+    let brief = registry
+        .enter_brief(&brief, &MissionEntry::person(Some("operation-01")))
+        .unwrap();
+    let claim = registry.claim_new(Some(&brief.key())).unwrap().unwrap();
+    registry
+        .finish(&claim, &serde_json::json!({}), true, None, None)
+        .unwrap();
+    let output = ai6ctl(
+        server,
+        Some(token),
+        &["missions", "backfill", "--operation", "operation-01"],
+    )
+    .await;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let lines = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        lines.contains(
+            "Missions scanned: 1\nReports created: 0\nMission links added: 0\nUnfilled: 1\n"
+        ),
+        "{lines}"
+    );
+    assert!(
+        lines.contains(&format!(
+            "{}\t-\tthe filed outcome has no final report",
+            brief.key()
+        )),
+        "{lines}"
+    );
+    let _ = shutdown.send(());
+}
+
+#[tokio::test]
 async fn health_stations_missions_and_run_commands_use_the_public_gateway() {
     let (server, shutdown, access_token, _registry_dir) = start_gateway().await;
 

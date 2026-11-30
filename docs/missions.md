@@ -201,6 +201,27 @@ In Outer Office, open **Search the Registry** on the Missions page to use these 
 Mission and Run deep links also look up individual records in the Registry when the board
 does not list them. The Mission's Runs tab shows retained attempts and their final messages.
 
+## Backfilling historical Mission Reports
+
+An operator with `mission.control` on an Operation can run the backfill once for that Operation.
+
+```bash
+ai6ctl missions backfill --operation G
+curl -f -X POST "$UNEX_URL/v1/user/operations/G/missions/backfill" \
+  -H "authorization: Bearer $UNEX_ACCESS_TOKEN"
+```
+
+The command files a closed `mission-outcome` Report from each finished Mission's retained final
+message in its filed outcome. It adds a Mission link to those Reports and to older Reports whose
+filer identifies a Mission in the same Operation. It uses the message as retained in the outcome.
+When that record has no final message, the Mission appears in the unfilled list.
+
+The response gives `missions_scanned`, `reports_created`, `links_added` and `unfilled`. Each
+unfilled entry gives the Mission ID, the existing Report ID if applicable, and the reason. Every
+invocation is audited as `mission.backfill`. Repeating the command against the same historical
+records creates no Reports or links. Normal Registry size and count limits apply; historical
+filings bypass the Agent rate window and do not prune existing closed Reports.
+
 A standing order whose windows resume the last run's session (`resume = true`) is measured the same
 way: the tokens its resumed Runs have taken in (input, output and cache writes) are summed along the
 chain of Runs that shared one provider session. At or past `[harness] compact_at_tokens`, or

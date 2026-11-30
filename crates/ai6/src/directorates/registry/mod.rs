@@ -14,6 +14,7 @@ pub mod approvals;
 pub mod assessments;
 pub mod assistant_log;
 pub mod backend;
+pub mod backfill;
 pub mod bona_fides;
 pub mod cables;
 pub mod charges;

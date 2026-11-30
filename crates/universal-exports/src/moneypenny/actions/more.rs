@@ -661,6 +661,31 @@ pub(super) static MORE: &[WriteTool] = &[
         },
     },
     WriteTool {
+        name: "propose_mission_backfill",
+        description: "Propose recovering an Operation's historical Mission Reports and links \
+                      from the Registry: closed Reports filed from finished Missions' retained \
+                      final messages, and Mission links restored on older Reports. Safe to run \
+                      again, since a second run files nothing new; each run is audited. Nothing \
+                      changes until the person confirms it in the app. Needs mission.control \
+                      on the Operation.",
+        schema: || object(&[operation()], &["operation_id"]),
+        plan: |input, _| {
+            let operation = id(input, "operation_id")?;
+            Ok(on_operation(
+                operation,
+                "mission.control",
+                post(
+                    format!(
+                        "/v1/user/operations/{}/missions/backfill",
+                        encode(operation)
+                    ),
+                    None,
+                ),
+                format!("Backfill the historical Mission Reports of Operation {operation}"),
+            ))
+        },
+    },
+    WriteTool {
         name: "propose_pool_change",
         description: "Propose a change of an account pool: lift an account's provider limit \
                       (clear_limit), ask for a fresh read of its usage (read_usage), forget its \

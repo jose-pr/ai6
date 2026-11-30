@@ -2916,6 +2916,7 @@ pub trait ReportStore {  // part of RegistryBackend; reports/SCOPE/ID.json, repo
     fn file_report(&self, &Report) -> io::Result<()>;
         // AlreadyExists; QuotaExceeded past per_run / per_operation (Agent filers, per scope,
         // over window); InvalidData past `reports`; drops Reports closed longer than keep_closed
+    fn file_historical_report(&self, &Report) -> io::Result<()>; // same bounds, no pruning
     fn report(&self, id) -> io::Result<Option<Report>>;
     fn reports(&self, &ReportFilter) -> io::Result<Vec<Report>>;
         // priority (the settings' order, unset last), deadline, credibility, the source's
@@ -2940,6 +2941,14 @@ pub struct ReportLimits { pub record_bytes, reports, text_bytes, name_bytes /* a
     proposals /* 64: open proposals in a scope */, index_bytes /* 512 KiB of words per Report */,
     search_results /* 50 */, query_bytes /* 4 KiB */: Limit }
     // [registry.limits.reports]: sizes, counts and rates only
+
+// ai6::directorates::registry::backfill
+pub fn backfill(&dyn RegistryBackend, operation: &str, actor: &str, at: f64) -> io::Result<BackfillSummary>;
+pub struct BackfillSummary { pub missions_scanned: usize, pub reports_created: usize,
+    pub links_added: usize, pub unfilled: Vec<Unfilled> }
+pub struct Unfilled { pub mission_id: String, pub report_id: Option<String>, pub reason: String }
+    // The caller authorizes mission.control for the Operation. Each invocation is audited before
+    // recovering closed Reports from stored outcomes and restoring same-Operation Mission links.
 
 // ai6::directorates::m::reports
 #[non_exhaustive] pub struct ReportSettings { pub classifications /* unclassified, restricted,

@@ -152,6 +152,9 @@ origin leaves the public roots alone.
 - `ai6ctl missions search [--operation O] [--agent A] [--state new|held|claimed|done|failed]
   [--handle H] [--ticket K] [--text WORDS] [--limit N]` gets `/v1/missions/search` and prints
   `HANDLE<TAB>STATE<TAB>OPERATION<TAB>TITLE` per Mission, then a line saying more matched.
+- `ai6ctl missions backfill --operation ID` posts to `/v1/user/operations/ID/missions/backfill`
+  under `mission.control` on that Operation. It prints counts for scanned Missions, new Reports,
+  added links and unfilled records, followed by each unfilled Mission, Report and reason.
 - `ai6ctl missions create --operation <ID> --title <T> --prompt <P> [--agent A] [--role R]
   [--tag T]... [--station S]... [--handle H | --issue TRACKER:ITEM | --create-issue TRACKER [--issue-title T]
   [--issue-body B]]` (`mission.create`; `--create-issue` also `issue.create`) posts

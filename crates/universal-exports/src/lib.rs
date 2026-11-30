@@ -2019,6 +2019,10 @@ impl Gateway {
             .route("/v1/runs/{run_id}", get(filed_run))
             .route("/v1/missions/search", get(search::search))
             .route(
+                "/v1/user/operations/{operation_id}/missions/backfill",
+                post(backfill_missions),
+            )
+            .route(
                 "/v1/missions/{id}/products",
                 get(compartments::mission_products),
             )
@@ -3958,6 +3962,31 @@ async fn rename_user_mission(
         handle: renamed.handle,
         previous: named.handle,
     }))
+}
+
+/// Backfills the historical Mission Reports of one Operation for its configuration managers.
+async fn backfill_missions(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path(operation): Path<String>,
+) -> Result<Json<ai6::directorates::registry::backfill::BackfillSummary>, ApiError> {
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    let operation = OperationId::new(operation).map_err(|_| ApiError::bad_request())?;
+    authorize_operation_action(&gateway, person.clone(), &operation, "mission.control").await?;
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let at = unix_timestamp()?;
+    tokio::task::spawn_blocking(move || {
+        ai6::directorates::registry::backfill::backfill(
+            registry.as_ref(),
+            operation.as_str(),
+            &actor_of(&person),
+            at,
+        )
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map(Json)
+    .map_err(|_| ApiError::internal())
 }
 
 async fn health() -> StatusCode {

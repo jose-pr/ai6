@@ -977,6 +977,9 @@ pub(crate) fn opens(tool: &str, call: &Call) -> Option<Route> {
         ("propose_library_approval", ["v1", "user", "stations", station, ..]) => {
             json!({"page": "stations", "station_id": station, "tab": "overview"})
         }
+        ("propose_mission_backfill", ["v1", "user", "operations", operation, ..]) => {
+            json!({"page": "missions", "operation_id": operation})
+        }
         (
             "propose_mission_decision",
             [

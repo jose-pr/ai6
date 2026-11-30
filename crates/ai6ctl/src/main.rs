@@ -1062,6 +1062,11 @@ enum MissionsCommand {
         #[arg(long)]
         limit: Option<usize>,
     },
+    /// Recover missing historical Mission Reports and links in one Operation (mission.control).
+    Backfill {
+        #[arg(long)]
+        operation: String,
+    },
     /// Ask the Station to read back what a verifying Mission was to deliver and wait for what it
     /// found (needs mission.verify). The Station reports each deliverable found, missing,
     /// unprobed or failed, and decides nothing.
@@ -2152,6 +2157,39 @@ async fn run() -> Result<(), String> {
                 access::text(&renamed["previous"]),
                 access::text(&renamed["handle"])
             );
+        }
+        Command::Missions {
+            command: Some(MissionsCommand::Backfill { operation }),
+            ..
+        } => {
+            let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
+            let mut url = server.clone();
+            url.path_segments_mut()
+                .map_err(|_| "Universal Exports URL cannot contain path segments".to_owned())?
+                .extend([
+                    "v1",
+                    "user",
+                    "operations",
+                    &operation,
+                    "missions",
+                    "backfill",
+                ]);
+            let result = access::exchange(&client, &token, Method::POST, url, None, None).await?;
+            let summary: ai6::directorates::registry::backfill::BackfillSummary =
+                serde_json::from_value(result)
+                    .map_err(|error| format!("invalid backfill summary: {error}"))?;
+            println!("Missions scanned: {}", summary.missions_scanned);
+            println!("Reports created: {}", summary.reports_created);
+            println!("Mission links added: {}", summary.links_added);
+            println!("Unfilled: {}", summary.unfilled.len());
+            for gap in summary.unfilled {
+                println!(
+                    "{}\t{}\t{}",
+                    gap.mission_id,
+                    gap.report_id.as_deref().unwrap_or("-"),
+                    gap.reason
+                );
+            }
         }
         Command::Missions {
             command:

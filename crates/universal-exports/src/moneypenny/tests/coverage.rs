@@ -566,6 +566,11 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     ),
     (
         "POST",
+        "/v1/user/operations/{operation_id}/missions/backfill",
+        Cover::Propose("propose_mission_backfill"),
+    ),
+    (
+        "POST",
         "/v1/user/operations/{operation_id}/missions/{mission_id}/actions",
         Cover::Propose("propose_mission_control"),
     ),

@@ -34,6 +34,65 @@ const ROLES: &str = r#"
 "#;
 
 #[tokio::test]
+async fn mission_backfill_requires_mission_control_in_the_requested_operation() {
+    let roles = format!(
+        "[role.manager]\nactions = [\"mission.read\", \"mission.control\"]\n\n[[rule]]\nsubject = \"person:operator-007\"\nscope = \"operation:G\"\nrole = \"manager\"\n{ROLES}"
+    );
+    let served = served_with_roster(&roles, None).await;
+    let brief = mission(&served.registry, "G", "Historical Mission", "Do the work.");
+    let claim = served
+        .registry
+        .claim_new(Some(&brief.key()))
+        .unwrap()
+        .unwrap();
+    served
+        .registry
+        .finish(
+            &claim,
+            &json!({"agent": "007", "final_report": "Finished."}),
+            true,
+            None,
+            None,
+        )
+        .unwrap();
+    let post = |token: &str, operation: &str| {
+        reqwest::Client::new()
+            .post(format!(
+                "{}/v1/user/operations/{operation}/missions/backfill",
+                served.base
+            ))
+            .bearer_auth(token)
+            .send()
+    };
+    assert_eq!(
+        post(&served.viewer, "G").await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        post(&served.operator, "L").await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    for count in [1, 0] {
+        let response = post(&served.operator, "G").await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let summary: Value = response.json().await.unwrap();
+        assert_eq!(summary["reports_created"], count);
+        assert_eq!(summary["links_added"], count);
+        assert_eq!(summary["unfilled"], json!([]));
+    }
+    let audits = served.registry.audit_records().unwrap();
+    assert_eq!(
+        audits
+            .iter()
+            .filter(|row| row.action == "mission.backfill"
+                && row.operation == "G"
+                && row.actor.contains("operator-007"))
+            .count(),
+        2
+    );
+}
+
+#[tokio::test]
 async fn mission_detail_finds_a_finished_brief_without_a_board_run() {
     let served = served_with_roster(ROLES, None).await;
     let (build, _, _) = seed(&served);

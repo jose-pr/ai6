@@ -114,8 +114,10 @@ fn drop_search_words(registry: &SqlRegistry, tx: &mut Tx<'_>, stale: &[Value]) -
     Ok(())
 }
 
-impl ReportStore for SqlRegistry {
-    fn file_report(&self, report: &Report) -> io::Result<()> {
+impl SqlRegistry {
+    /// Files `report`. A historical filing is a recovery of past work, not an Agent filing now:
+    /// it skips the rate window and prunes nothing, and the count and size bounds still apply.
+    fn insert_report(&self, report: &Report, historical: bool) -> io::Result<()> {
         let limits = &self.current_limits().reports;
         report.validate(limits)?;
         let text = String::from_utf8(report_bytes(report, limits)?).map_err(io::Error::other)?;
@@ -133,20 +135,25 @@ impl ReportStore for SqlRegistry {
                     "a report with this ID exists",
                 ));
             }
-            let recent = tx
-                .query(
-                    "SELECT run_id FROM ai6_reports \
-                     WHERE scope = $1 AND created >= $2 AND run_id <> ''",
-                    &[
-                        scope.as_str().into(),
-                        window_start(limits, report.created).into(),
-                    ],
-                )?
-                .iter()
-                .map(|row| row.text(0))
-                .collect::<io::Result<Vec<_>>>()?;
-            check_rate(limits, report, &recent)?;
-            if let Some(before) = closed_before(limits, report.created) {
+            if !historical {
+                let recent = tx
+                    .query(
+                        "SELECT run_id FROM ai6_reports \
+                         WHERE scope = $1 AND created >= $2 AND run_id <> ''",
+                        &[
+                            scope.as_str().into(),
+                            window_start(limits, report.created).into(),
+                        ],
+                    )?
+                    .iter()
+                    .map(|row| row.text(0))
+                    .collect::<io::Result<Vec<_>>>()?;
+                check_rate(limits, report, &recent)?;
+            }
+            if let Some(before) = (!historical)
+                .then(|| closed_before(limits, report.created))
+                .flatten()
+            {
                 let stale = [before.into(), ReportState::Closed.as_str().into()];
                 drop_search_words(self, tx, &stale)?;
                 tx.execute(
@@ -174,6 +181,16 @@ impl ReportStore for SqlRegistry {
             check_room(limits, report, held, None)?;
             put(self, tx, report, text, revision)
         })
+    }
+}
+
+impl ReportStore for SqlRegistry {
+    fn file_report(&self, report: &Report) -> io::Result<()> {
+        self.insert_report(report, false)
+    }
+
+    fn file_historical_report(&self, report: &Report) -> io::Result<()> {
+        self.insert_report(report, true)
     }
 
     fn report(&self, id: &str) -> io::Result<Option<Report>> {
