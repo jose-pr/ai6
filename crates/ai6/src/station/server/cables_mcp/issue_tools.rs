@@ -175,11 +175,15 @@ impl CableTools {
             Ok(caller) => caller,
             Err(reason) => return format!("refused: {reason}"),
         };
-        match tokio::task::spawn_blocking(move || work(&desk, &caller)).await {
-            Ok(Ok(answer)) => answer.to_string(),
-            Ok(Err(reason)) => {
-                serde_json::json!({ "status": "refused", "reason": reason }).to_string()
-            }
+        match tokio::task::spawn_blocking(move || {
+            let answer = work(&desk, &caller).unwrap_or_else(
+                |reason| serde_json::json!({ "status": "refused", "reason": reason }),
+            );
+            desk.mask_reply(answer).to_string()
+        })
+        .await
+        {
+            Ok(answer) => answer,
             Err(_) => "the issue call failed".to_owned(),
         }
     }

@@ -525,7 +525,89 @@ pub(super) fn run_environment(
         &state.station.limits().harness.os_env,
         &|name| std::env::var(name).ok(),
     );
+    withhold_tracker_environment(state, &mut environment);
     environment
+}
+
+/// Tracker identities belong to the Station across all Operations, including on a Run
+/// whose own Operation has no Sources. Operation scoping only narrows ordinary leases.
+struct TrackerCredentials {
+    names: BTreeSet<String>,
+    values: BTreeSet<String>,
+}
+
+impl TrackerCredentials {
+    fn of(state: &DaemonState, read: impl Fn(&str) -> Option<String>) -> Self {
+        let mut names = [
+            "GITHUB_TOKEN",
+            "GH_TOKEN",
+            "GITHUB_ENTERPRISE_TOKEN",
+            "GH_ENTERPRISE_TOKEN",
+            "GITLAB_TOKEN",
+            "GITLAB_ACCESS_TOKEN",
+            "JIRA_API_TOKEN",
+            "JIRA_TOKEN",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<BTreeSet<_>>();
+        for operation in state.roster.operations() {
+            for source in operation.sources.values().filter_map(toml::Value::as_table) {
+                for key in ["token_env", "email_env"] {
+                    if let Some(name) = source.get(key).and_then(toml::Value::as_str) {
+                        names.insert(name.to_owned());
+                    }
+                }
+            }
+        }
+        let values = names
+            .iter()
+            .filter_map(|name| read(name))
+            .filter(|value| !value.is_empty())
+            .collect();
+        Self { names, values }
+    }
+
+    fn reserves(&self, name: &str) -> bool {
+        self.names
+            .iter()
+            .any(|kept| kept.eq_ignore_ascii_case(name))
+    }
+
+    fn strip(&self, environment: &mut BTreeMap<String, String>) {
+        environment.retain(|name, value| {
+            !self.reserves(name)
+                && !self
+                    .values
+                    .iter()
+                    .any(|secret| value.contains(secret.as_str()))
+        });
+    }
+}
+
+pub(super) fn withhold_tracker_environment(
+    state: &DaemonState,
+    environment: &mut BTreeMap<String, String>,
+) {
+    TrackerCredentials::of(state, |name| std::env::var(name).ok()).strip(environment);
+}
+
+pub(super) fn tracker_values(
+    state: &DaemonState,
+    read: impl Fn(&str) -> Option<String>,
+) -> impl IntoIterator<Item = String> {
+    TrackerCredentials::of(state, read).values
+}
+
+pub(super) fn mask_tracker(state: &DaemonState, text: &str) -> String {
+    tracker_secrets(state, |name| std::env::var(name).ok()).redact(text)
+}
+
+pub(super) fn tracker_secrets(
+    state: &DaemonState,
+    read: impl Fn(&str) -> Option<String>,
+) -> SecretSet {
+    SecretSet::new(tracker_values(state, read), 1)
 }
 
 /// Adds each of `names` that `lookup` finds to `environment`, unless it already sets the name
@@ -664,6 +746,8 @@ fn issue_for(
 ) -> Result<Vec<String>, String> {
     let desk = &state.station.credentials;
     let mission_id = holder.id;
+    let trackers = TrackerCredentials::of(state, |name| std::env::var(name).ok());
+    trackers.strip(environment);
     release(state, mission_id);
     if let Some(pool) = on.and_then(|on| on.implicit.as_ref()) {
         super::accounts::claim_implicit(state, pool, holder)?;
@@ -716,6 +800,7 @@ fn issue_for(
             approval: None,
         });
     }
+    trackers.strip(environment);
     keep(state, mission_id, leases)?;
     remember_masks(state, mission_id, Some(catalog), environment);
     Ok(withheld)
@@ -766,11 +851,12 @@ fn remember_masks(
     }
 }
 
-/// `text` as the Station may keep it: the values `id` was given, and anything shaped like a
-/// credential, replaced. Unchanged under `[secrets] redact_retained = false`.
+/// `text` as the Station may keep it. Tracker credentials are always replaced. The
+/// `[secrets] redact_retained` setting controls masking of other credentials.
 pub(super) fn mask(state: &DaemonState, id: &str, text: &str) -> String {
+    let text = mask_tracker(state, text);
     if !state.station.limits().secrets.redact_retained {
-        return text.to_owned();
+        return text;
     }
     let set = state
         .station
@@ -780,7 +866,7 @@ pub(super) fn mask(state: &DaemonState, id: &str, text: &str) -> String {
         .ok()
         .and_then(|masks| masks.get(id).cloned())
         .unwrap_or_default();
-    outbound::mask(text, &set)
+    outbound::mask(&text, &set)
 }
 
 /// What a Run may read of the values the Registry keeps: `global` ones, its own Operation's, and a
@@ -901,11 +987,13 @@ fn issue_route_secrets(
     leases: &mut Leases,
 ) -> Result<(), String> {
     let lineage = lineage_of(state, holder.operation);
+    let trackers = TrackerCredentials::of(state, |name| std::env::var(name).ok());
     let definitions: Vec<SecretDefinition> = on
         .route
         .secrets
         .iter()
         .map(|name| catalog.secret(name))
+        .filter(|definition| !trackers.reserves(definition.env()))
         .filter(|definition| {
             // A holder with no Operation (a look at the models, a charge of M) is the Station's own.
             let kept = holder.operation.is_none() || definition.serves(holder.operation, &lineage);
@@ -1000,10 +1088,12 @@ fn issue_loadout(
     }
     let operation = mission.operation_id.as_deref();
     let lineage = lineage_of(state, operation);
+    let trackers = TrackerCredentials::of(state, |name| std::env::var(name).ok());
     let (ordinary, protected): (Vec<_>, Vec<_>) = loadout
         .secret_names()
         .iter()
         .map(|name| catalog.secret(name))
+        .filter(|definition| !trackers.reserves(definition.env()))
         .filter(|definition| {
             !restricted || (!definition.green_ink() && is_credential_variable(definition.env()))
         })

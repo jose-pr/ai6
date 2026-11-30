@@ -424,6 +424,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - Moneypenny's `compartments` tool answered nothing: its one route's answer was filed under a name the tool did not read.
+- The Station keeps tracker credentials out of Run environments and loadout leases, including credentials configured for other Operations. Linked-issue tools mask tracker credentials in their replies.
 
 - An open Moneypenny conversation survives a gateway roll. A message sent as the socket dies is sent once more when the conversation is ready again and does not show it, and a conversation the restarted gateway takes back from its log shows a turn that was in flight as ended with the notice "The gateway restarted during this turn." instead of leaving it waiting; the next message mints fresh tools.
 

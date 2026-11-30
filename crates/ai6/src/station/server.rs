@@ -5927,6 +5927,7 @@ async fn start_mission(
     if !review {
         environment.extend(requested_environment(request.environment));
     }
+    credentials::withhold_tracker_environment(&state, &mut environment);
     // Before what is the Station's to set, which an overlay's environment does not override.
     let mut issued_overlays = crate::directorates::section_00::agent::RunOverlays::default();
     let mut issued_digests = Vec::new();
@@ -5974,6 +5975,10 @@ async fn start_mission(
         issued_overlays = delivered.overlays;
         issued_digests = delivered.digests;
         issued_knowledge = delivered.knowledge;
+    }
+    credentials::withhold_tracker_environment(&state, &mut environment);
+    if let Some(environment) = theater_environment.as_mut() {
+        credentials::withhold_tracker_environment(&state, environment);
     }
     if !review
         && let Some(briefing) = configure_station_cover(
@@ -6290,7 +6295,11 @@ async fn start_mission(
     };
     #[cfg(not(feature = "cables-mcp"))]
     let comments_through: Option<String> = None;
-    let task = mission.task();
+    let tracker_secrets = credentials::tracker_secrets(&state, |name| std::env::var(name).ok());
+    let task = tracker_secrets.redact(&mission.task());
+    for text in &mut initial_context {
+        *text = tracker_secrets.redact(text);
+    }
     let prompt_record = PromptRecord::new(
         &task,
         state.intake.limits().runs.prompt_excerpt_chars.or_max(),
@@ -6967,6 +6976,7 @@ async fn resume_mission(
         )
         .map_err(configuration_error)?;
     }
+    credentials::withhold_tracker_environment(&state, &mut environment);
     let resume_manifest = state
         .missions
         .lock()
@@ -7141,6 +7151,7 @@ async fn resume_mission(
             .map_err(configuration_error)?;
         }
     }
+    credentials::withhold_tracker_environment(&state, &mut environment);
     let run_id = stored_run_id
         .or_else(|| mission.run_ids.last().cloned())
         .or_else(|| reattach.as_ref().and_then(|report| report.run_id.clone()))
@@ -7258,6 +7269,9 @@ async fn resume_mission(
     };
     #[cfg(feature = "cables-mcp")]
     let theater_mcp = if resume_mode == ExecutionMode::RemoteHands {
+        if let Some(environment) = resumed_theater_environment.as_mut() {
+            credentials::withhold_tracker_environment(&state, environment);
+        }
         let theater_id = resume_manifest
             .as_ref()
             .and_then(|manifest| manifest.theater_id.clone())
@@ -7346,9 +7360,11 @@ async fn resume_mission(
     }
     // A harness that is started again does nothing until it reads a message; one still running
     // on its runner is in its turn.
+    let tracker_secrets = credentials::tracker_secrets(&state, |name| std::env::var(name).ok());
     let message = request
         .message
-        .or_else(|| reattach.is_none().then(|| RESUMED_MESSAGE.to_owned()));
+        .or_else(|| reattach.is_none().then(|| RESUMED_MESSAGE.to_owned()))
+        .map(|text| tracker_secrets.redact(&text));
     let ledger_message = message.clone();
     let resume_prompt = PromptRecord::new(
         message.as_deref().unwrap_or_default(),
@@ -7407,6 +7423,9 @@ async fn resume_mission(
             context.extend(resumed_context);
             context.extend(withheld_notice);
             context
+                .into_iter()
+                .map(|text| tracker_secrets.redact(&text))
+                .collect()
         },
         overlays: resumed_overlays,
         loadout: resumed_loadout,
@@ -16073,6 +16092,60 @@ theater = \"other-box\"
             .parse::<crate::directorates::q::LoadoutCatalog>()
             .unwrap()
             .with_default_secret_provider("fake-secrets")
+    }
+
+    #[test]
+    fn a_run_never_gets_the_stations_tracker_credentials() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = test_state(
+            root.path(),
+            "[operation.H]\npath = \".\"\n\
+             sources = { forge = { provider = \"gitlab\", project = \"o/r\", token_env = \"TRACKER_AUTH\" } }",
+            "[agent.007]\nhandler = \"mock-recorder\"\n[agent.007.env]\nGH_TOKEN = \"personal-fixture\"\n",
+        );
+        let catalog = "[loadout.007]\nsecrets = [\"tracker\", \"forge-token\", \"foreign\"]\n\
+            [secret.tracker]\nenv = \"TRACKER_AUTH\"\noperations = [\"G\"]\n\
+            [secret.foreign]\nenv = \"FOREIGN_SECRET\"\noperations = [\"H\"]\n"
+            .parse::<crate::directorates::q::LoadoutCatalog>()
+            .unwrap()
+            .with_default_secret_provider("fake-secrets");
+        state.station = state.station.clone().with_loadouts(catalog);
+        let mission = state
+            .missions
+            .lock()
+            .unwrap()
+            .get("mission-1")
+            .unwrap()
+            .clone();
+        let agent = state.roster.agent(Some("G"), "007").unwrap();
+        let mut environment =
+            credentials::run_environment(&state, &agent.id, Some("G"), &agent.env);
+        assert!(!environment.contains_key("GH_TOKEN"));
+        environment.insert("jira_token".to_owned(), "personal-fixture".to_owned());
+        credentials::issue(
+            &state,
+            &mission,
+            &agent,
+            None,
+            &medical::open_gate(&state, &mission),
+            accounts::Site {
+                resuming: false,
+                on_station: true,
+            },
+            &mut environment,
+        )
+        .unwrap();
+        assert!(!environment.contains_key("TRACKER_AUTH"));
+        assert!(!environment.contains_key("jira_token"));
+        assert!(!environment.contains_key("FOREIGN_SECRET"));
+        assert!(environment.contains_key("FORGE_TOKEN"));
+        assert!(
+            !state
+                .station
+                .credentials
+                .issued_for(mission.mission_id.as_str())
+                .contains(&"tracker".to_owned())
+        );
     }
 
     #[cfg(feature = "cables-mcp")]

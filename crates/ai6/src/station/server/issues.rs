@@ -110,6 +110,30 @@ impl IssueDesk {
         }
     }
 
+    /// Masks tracker credentials in issue replies before the tool serializes them.
+    pub(super) fn mask_reply(&self, answer: serde_json::Value) -> serde_json::Value {
+        fn mask(value: serde_json::Value, secrets: &SecretSet) -> serde_json::Value {
+            match value {
+                serde_json::Value::String(text) => json!(outbound::mask(&text, secrets)),
+                serde_json::Value::Array(values) => serde_json::Value::Array(
+                    values
+                        .into_iter()
+                        .map(|value| mask(value, secrets))
+                        .collect(),
+                ),
+                serde_json::Value::Object(fields) => serde_json::Value::Object(
+                    fields
+                        .into_iter()
+                        .map(|(key, value)| (key, mask(value, secrets)))
+                        .collect(),
+                ),
+                other => other,
+            }
+        }
+        let secrets = super::credentials::tracker_secrets(&self.state, self.read_env);
+        mask(answer, &secrets)
+    }
+
     fn now(&self) -> f64 {
         self.state.clock.now() as f64
     }
@@ -766,7 +790,7 @@ impl IssueDesk {
         let body = format!("Mirrored from {source}\n\n{quoted}");
         // The copy's text is the original's, which the Agent did not write and cannot steer, so
         // the rule on where its links point does not apply; secrets and invisible characters do.
-        let checked = self.checked(caller, &LinkRule::any(), &link, &body, &policy, operation)?;
+        let checked = self.checked(caller, &LinkRule::any(), &link, &body, &policy)?;
         let labels = original
             .labels
             .iter()
@@ -826,8 +850,8 @@ impl IssueDesk {
             branch: None,
         };
         let rule = self.link_rule(&setup, &link, policy, operation);
-        let title = self.checked(caller, &rule, &link, &issue.title, policy, operation)?;
-        let body = self.checked(caller, &rule, &link, &issue.body, policy, operation)?;
+        let title = self.checked(caller, &rule, &link, &issue.title, policy)?;
+        let body = self.checked(caller, &rule, &link, &issue.body, policy)?;
         let setups = instances(operation);
         Ok(ProposedIssue {
             tracker: tracker.to_owned(),
@@ -1099,7 +1123,7 @@ impl IssueDesk {
             .operation(&caller.operation)
             .map_err(|error| error.to_string())?;
         let rule = self.link_rule(setup, link, policy, operation);
-        let checked = self.checked(caller, &rule, link, body, policy, operation)?;
+        let checked = self.checked(caller, &rule, link, body, policy)?;
         Ok(self.footed(caller, checked, operation))
     }
 
@@ -1129,9 +1153,8 @@ impl IssueDesk {
         link: &IssueLink,
         body: &str,
         policy: &IssuePolicy,
-        operation: &crate::directorates::m::roster::Operation,
     ) -> Result<String, Refusal> {
-        let secrets = self.secrets(caller, operation);
+        let secrets = self.secrets(caller);
         outbound::check(
             body,
             &secrets,
@@ -1187,13 +1210,9 @@ impl IssueDesk {
     }
 
     /// The secret values the Station holds for the Mission: the Run's own environment (its
-    /// tokens and leases) and the credentials of the Operation's trackers.
-    fn secrets(
-        &self,
-        caller: &Caller,
-        operation: &crate::directorates::m::roster::Operation,
-    ) -> SecretSet {
-        let mut values: Vec<String> = self
+    /// tokens and leases) and the Station's tracker credentials.
+    fn secrets(&self, caller: &Caller) -> SecretSet {
+        let values: Vec<String> = self
             .state
             .runs
             .lock()
@@ -1203,29 +1222,12 @@ impl IssueDesk {
                     .map(|run| run.environment.values().cloned().collect())
             })
             .unwrap_or_default();
-        for setup in source_setups(operation, &SourceLimits::default())
+        let floor = self.state.station.limits().secrets.min_matched_bytes;
+        let trackers = super::credentials::tracker_values(&self.state, self.read_env);
+        let run_values = values
             .into_iter()
-            .filter_map(Result::ok)
-        {
-            for key in ["token_env", "email_env"] {
-                if let Some(name) = setup.settings.get(key).and_then(toml::Value::as_str)
-                    && let Some(value) = (self.read_env)(name)
-                {
-                    values.push(value);
-                }
-            }
-            for default in ["GITHUB_TOKEN", "JIRA_API_TOKEN"] {
-                if setup.settings.get("token_env").is_none()
-                    && let Some(value) = (self.read_env)(default)
-                {
-                    values.push(value);
-                }
-            }
-        }
-        SecretSet::new(
-            values,
-            self.state.station.limits().secrets.min_matched_bytes,
-        )
+            .filter(|value| value.len() as u64 >= floor);
+        SecretSet::new(run_values.chain(trackers), 1)
     }
 
     fn audit_refusal(&self, caller: &Caller, link: &IssueLink, rule: &str) {
@@ -1683,6 +1685,7 @@ fn waits_for_issue(mission: &crate::directorates::m::mission::Mission) -> bool {
 /// Gives the Agent `text`: a message to a live Run, or a resume of one that ended its turn.
 /// Returns whether it was delivered.
 async fn tell(state: &DaemonState, mission_id: &str, text: String, resume_if_ended: bool) -> bool {
+    let text = super::credentials::mask_tracker(state, &text);
     let live = state.runs.lock().ok().and_then(|runs| {
         runs.get(mission_id)
             .map(|operation| (operation.run.clone(), operation.gate.clone()))
@@ -2117,6 +2120,22 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(entries(&state, &mission).len(), 2);
+    }
+
+    #[test]
+    fn issue_tool_replies_mask_tracker_credentials() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, _, _) = station(root.path(), "mask", "");
+        let desk = IssueDesk {
+            state,
+            read_env: |name| (name == "AI6_TEST_ISSUE_TOKEN").then(|| "tkn".to_owned()),
+        };
+        let masked = desk.mask_reply(json!({
+            "title": "Issue with tkn",
+            "comments": ["Also ghp_123456789012345678901234567890"]
+        }));
+        assert_eq!(masked["title"], "Issue with [redacted]");
+        assert_eq!(masked["comments"][0], "Also [redacted]");
     }
 
     #[test]

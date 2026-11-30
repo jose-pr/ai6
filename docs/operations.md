@@ -176,6 +176,10 @@ linking and creating only. An item becomes a Mission only when the charge, or a 
 it; the Operation's own `intake = "direct"` queues each item as a brief at once instead (default
 `charge`). See [Sources](missions.md#sources).
 
+Keep Source credentials in the Station process. AI6 reserves tracker credential
+variables across Operations and leaves them out of Run environments and secret leases.
+Keep personal tracker login stores outside the accounts and filesystems a Run can read.
+
 An item's first run takes the Agent role its `mission` assessment names (`--role` on
 `ai6ctl reports assess`, `role` on the route and on the charge's `assess_report`), else the role a
 brief already queued for the item has, else the Operation's `intake_role`, else none. `intake_role`
