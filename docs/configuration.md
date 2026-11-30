@@ -1232,6 +1232,16 @@ pending_per_station = 8
 | `document_board_wait` | 5 | **A document waits for boards.** Seconds a document waits for the Headquarters Station to name the boards of the Sources a Mission or Operation reference leads to; past it the reference carries none. |
 <!-- schema:record.unex.text:end -->
 
+`[pairing]`
+
+<!-- schema:record.unex.pairing:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `pending_per_station` | 8 | **Pairing requests per Station.** Operator pairing requests waiting for one Station at once. |
+| `pending_per_person` | 4 | **Pairing requests per person.** Operator pairing requests one person may have waiting at once. |
+| `wait` | 30 | **A pairing request waits.** Seconds an operator pairing request waits for its Station to answer. |
+<!-- schema:record.unex.pairing:end -->
+
 ### Station runtime limits
 
 The `station` record's tables bound and pace one Station's work, and apply live like

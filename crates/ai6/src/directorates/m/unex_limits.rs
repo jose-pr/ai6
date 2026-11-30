@@ -32,6 +32,8 @@ pub struct UnexLimits {
     pub login: LoginTable,
     /// `[text]`: the longest single request fields.
     pub text: TextLimits,
+    /// `[pairing]`: operator pairing requests relayed through the gateway.
+    pub pairing: UnexPairingLimits,
 }
 
 /// `[gateway]`.
@@ -514,6 +516,35 @@ impl Default for TextLimits {
     }
 }
 
+/// `[pairing]`: operator pairing requests relayed through the gateway.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(deny_unknown_fields)]
+pub struct UnexPairingLimits {
+    /// Operator pairing requests waiting for one Station at once.
+    #[schema(title = "Pairing requests per Station")]
+    #[map(default = UnexPairingLimits::default().pending_per_station)]
+    pub pending_per_station: Limit,
+    /// Operator pairing requests one person may have waiting at once.
+    #[schema(title = "Pairing requests per person")]
+    #[map(default = UnexPairingLimits::default().pending_per_person)]
+    pub pending_per_person: Limit,
+    /// Seconds an operator pairing request waits for its Station to answer.
+    #[schema(title = "A pairing request waits")]
+    #[map(default = UnexPairingLimits::default().wait)]
+    pub wait: Seconds,
+}
+
+impl Default for UnexPairingLimits {
+    fn default() -> Self {
+        Self {
+            pending_per_station: Limit::at(8),
+            pending_per_person: Limit::at(4),
+            wait: Seconds::new(30),
+        }
+    }
+}
+
 /// The keys of each table that pace work, not bound it: they are not weakenings.
 const PACE: &[&str] = &[
     "poll_wait",
@@ -643,6 +674,16 @@ impl UnexLimits {
         if self.login.forget_every == 0 {
             return Err("login.forget_every: at least 1".to_owned());
         }
+        at_least_one(
+            "pairing",
+            &[
+                ("pending_per_station", self.pairing.pending_per_station),
+                ("pending_per_person", self.pairing.pending_per_person),
+            ],
+        )?;
+        if self.pairing.wait.0.is_zero() {
+            return Err("pairing.wait: more than 0".to_owned());
+        }
         Ok(())
     }
 
@@ -656,6 +697,7 @@ impl UnexLimits {
         found.extend(looser("unex.attach", &self.attach));
         found.extend(looser("unex.login", &self.login));
         found.extend(looser("unex.text", &self.text));
+        found.extend(looser("unex.pairing", &self.pairing));
         found
     }
 }
@@ -744,5 +786,45 @@ mod tests {
         assert!(!table.gateway.session_cookie);
         assert!(UnexLimits::default().gateway.session_cookie);
         assert!(table.weakenings().is_empty(), "memory alone is stricter");
+    }
+
+    #[test]
+    fn pairing_limits_keep_strict_defaults_validate_bounds_and_report_weakenings() {
+        let mut limits = UnexLimits::default();
+        assert_eq!(limits.pairing.pending_per_station, Limit::at(8));
+        assert_eq!(limits.pairing.pending_per_person, Limit::at(4));
+        assert_eq!(limits.pairing.wait, Seconds::new(30));
+        assert!(limits.weakenings().is_empty());
+
+        limits.pairing.pending_per_station = Limit::at(16);
+        limits.pairing.pending_per_person = Limit::at(12);
+        let weakened = limits.weakenings().join("\n");
+        assert!(
+            weakened.contains("unex.pairing.pending_per_station 16"),
+            "{weakened}"
+        );
+        assert!(
+            weakened.contains("unex.pairing.pending_per_person 12"),
+            "{weakened}"
+        );
+
+        let mut zero_station = UnexLimits::default();
+        zero_station.pairing.pending_per_station = Limit::at(0);
+        assert_eq!(
+            zero_station.validate(),
+            Err("pairing.pending_per_station: at least 1".to_owned())
+        );
+        let mut zero_person = UnexLimits::default();
+        zero_person.pairing.pending_per_person = Limit::at(0);
+        assert_eq!(
+            zero_person.validate(),
+            Err("pairing.pending_per_person: at least 1".to_owned())
+        );
+        let mut zero_wait = UnexLimits::default();
+        zero_wait.pairing.wait = Seconds::new(0);
+        assert_eq!(
+            zero_wait.validate(),
+            Err("pairing.wait: more than 0".to_owned())
+        );
     }
 }

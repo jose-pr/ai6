@@ -321,3 +321,264 @@ async fn pairing_status_projects_only_the_non_secret_fields_for_moneypenny() {
     assert!(status.get("device_code").is_none());
     assert!(status.get("invite").is_none());
 }
+
+#[tokio::test]
+async fn absent_and_stale_stations_are_refused_with_404_and_409() {
+    struct OperatorOnly;
+    impl ai6::Authenticator for OperatorOnly {
+        fn authenticate(
+            &self,
+            attempt: ai6::Attempt,
+        ) -> Result<ai6::Verdict, ai6::guatiao::library::ProviderError> {
+            Ok(ai6::Verdict::Valid(ai6::Lookup {
+                by: "id".to_owned(),
+                value: attempt.name.unwrap_or_default(),
+                ..Default::default()
+            }))
+        }
+    }
+    impl ai6::Directory for OperatorOnly {
+        fn lookup(
+            &self,
+            lookup: ai6::Lookup,
+        ) -> Result<Option<ai6::Person>, ai6::guatiao::library::ProviderError> {
+            Ok((lookup.value == "operator-007").then(|| ai6::Person {
+                id: "operator-007".to_owned(),
+                name: "operator-007".to_owned(),
+                ..Default::default()
+            }))
+        }
+    }
+
+    let client = reqwest::Client::new();
+
+    // Grant operator-007 station.enroll on missing and stale Stations too.
+    let roles = r#"
+        [role.enroller]
+        actions = ["station.read", "station.enroll"]
+
+        [[rule]]
+        subject = "person:operator-007"
+        scope = "*"
+        role = "enroller"
+    "#;
+    let mut reg_limits = ai6::directorates::registry::limits::RegistryLimits::default();
+    reg_limits.stations.gone_dark_after = ai6::Seconds(Duration::from_millis(50));
+    let dir = tempfile::tempdir().unwrap();
+    let registry = ai6::FileRegistry::open(dir.path()).with_limits(reg_limits);
+    registry.check_in("stale", BTreeMap::new()).unwrap();
+    std::thread::sleep(Duration::from_millis(80));
+    registry.check_in("hq", BTreeMap::new()).unwrap();
+    assert!(registry.elect("hq", Duration::from_secs(600)).unwrap());
+
+    let authorizer = ai6::access_from_toml(roles, ai6::Limit::UNBOUNDED).unwrap();
+    let gateway = crate::Gateway::with_access(
+        crate::GatewayConfig::new(
+            "https://localhost",
+            STATION_TOKEN,
+            crate::GatewayLimits::default(),
+            Duration::from_secs(30),
+            Duration::from_secs(30),
+        )
+        .unwrap(),
+        Arc::new(registry),
+        crate::AccessProviders::new(
+            Arc::new(OperatorOnly),
+            Arc::new(OperatorOnly),
+            Arc::new(authorizer),
+        ),
+    )
+    .with_station_auth(SharedStationToken::Allowed, crate::DEFAULT_REPLAY_ENTRIES);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, gateway.router()).await;
+    });
+    let base = format!("http://{addr}");
+    let login: Value = client
+        .post(format!("{base}/v1/auth/login"))
+        .header("origin", "https://localhost")
+        .header("x-forwarded-proto", "https")
+        .json(&json!({"name": "operator-007", "secret": "pw"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = login["token"].as_str().unwrap();
+
+    let missing = client
+        .get(format!("{base}/v1/user/stations/pairing?station=missing"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+
+    let stale = client
+        .get(format!("{base}/v1/user/stations/pairing?station=stale"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    server.abort();
+}
+
+#[tokio::test]
+async fn thirty_two_plus_waiters_on_an_offline_station_do_not_block_polling_hq() {
+    let roles = r#"
+        [role.enroller]
+        actions = ["station.read", "station.enroll"]
+
+        [[rule]]
+        subject = "person:operator-007"
+        scope = "station:hq"
+        role = "enroller"
+
+        [[rule]]
+        subject = "person:ortiz-007"
+        scope = "station:worker"
+        role = "enroller"
+    "#;
+    let mut unex = ai6::UnexLimits::default();
+    unex.pairing.pending_per_station = ai6::Limit::at(64);
+    unex.pairing.pending_per_person = ai6::Limit::at(64);
+    unex.pairing.wait = ai6::Seconds(Duration::from_secs(2));
+    let served = served_configured(roles, None, Some(unex), |gateway| {
+        gateway.with_station_auth(SharedStationToken::Allowed, crate::DEFAULT_REPLAY_ENTRIES)
+    })
+    .await;
+    assert!(
+        served
+            .registry
+            .elect("hq", Duration::from_secs(600))
+            .unwrap()
+    );
+
+    let client = Arc::new(reqwest::Client::new());
+    let ortiz = crate::issue_access_token_record(
+        Arc::new(served.registry.clone()),
+        "ortiz-007".to_owned(),
+        Duration::from_secs(600),
+        ai6::TimeLimit::UNBOUNDED,
+    )
+    .await
+    .ok()
+    .unwrap()
+    .token;
+
+    // Launch 35 waiting requests targeting `worker`, which checked in recently but is not polling.
+    let mut waiters = Vec::new();
+    for _ in 0..35 {
+        let client = client.clone();
+        let base = served.base.clone();
+        let ortiz = ortiz.clone();
+        waiters.push(tokio::spawn(async move {
+            client
+                .get(format!("{base}/v1/user/stations/pairing?station=worker"))
+                .bearer_auth(ortiz)
+                .send()
+                .await
+                .unwrap()
+                .status()
+        }));
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    // HQ is polling and answers the operator despite 35 waiting requests on `worker`.
+    let hq_client = client.clone();
+    let hq_base = served.base.clone();
+    let hq_worker = tokio::spawn(async move {
+        let req: Value = hq_client
+            .get(format!(
+                "{hq_base}/v1/station/pairing/next?station=hq&wait_ms=2000"
+            ))
+            .bearer_auth(STATION_TOKEN)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let id = req["id"].as_str().unwrap();
+        let posted = hq_client
+            .post(format!("{hq_base}/v1/station/pairing/{id}/result?station=hq"))
+            .bearer_auth(STATION_TOKEN)
+            .json(&json!({
+                "id": id,
+                "station_id": "hq",
+                "status": 200,
+                "payload": {
+                    "station_id": "hq",
+                    "listening": true,
+                    "options": {"invitation": true, "device": true, "pin": false, "pin_attempts": 1},
+                    "pin": null,
+                    "slots": []
+                }
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(posted.status(), StatusCode::NO_CONTENT);
+    });
+
+    let hq_resp = client
+        .get(format!("{}/v1/user/stations/pairing", served.base))
+        .bearer_auth(&served.operator)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(hq_resp.status(), StatusCode::OK);
+    hq_worker.await.unwrap();
+
+    for waiter in waiters {
+        assert_eq!(waiter.await.unwrap(), StatusCode::GATEWAY_TIMEOUT);
+    }
+
+    // Strict defaults cap a single person/Station at 4/8 waiters with 429 Too Many Requests.
+    let mut strict_unex = ai6::UnexLimits::default();
+    strict_unex.pairing.wait = ai6::Seconds(Duration::from_secs(2));
+    let strict = served_configured(roles, None, Some(strict_unex), |gateway| {
+        gateway.with_station_auth(SharedStationToken::Allowed, crate::DEFAULT_REPLAY_ENTRIES)
+    })
+    .await;
+    let ortiz_strict = crate::issue_access_token_record(
+        Arc::new(strict.registry.clone()),
+        "ortiz-007".to_owned(),
+        Duration::from_secs(600),
+        ai6::TimeLimit::UNBOUNDED,
+    )
+    .await
+    .ok()
+    .unwrap()
+    .token;
+    let mut strict_waiters = Vec::new();
+    for _ in 0..6 {
+        let client = client.clone();
+        let base = strict.base.clone();
+        let token = ortiz_strict.clone();
+        strict_waiters.push(tokio::spawn(async move {
+            client
+                .get(format!("{base}/v1/user/stations/pairing?station=worker"))
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap()
+                .status()
+        }));
+    }
+    let mut statuses = Vec::new();
+    for waiter in strict_waiters {
+        statuses.push(waiter.await.unwrap());
+    }
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|status| **status == StatusCode::TOO_MANY_REQUESTS)
+            .count(),
+        2,
+        "{statuses:?}"
+    );
+}

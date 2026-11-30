@@ -8939,6 +8939,67 @@
             "document_references": 256,
             "document_board_wait": 5.0
           }
+        },
+        "pairing": {
+          "type": "object",
+          "properties": {
+            "pending_per_station": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Pairing requests per Station",
+              "description": "Operator pairing requests waiting for one Station at once.",
+              "default": 8
+            },
+            "pending_per_person": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Pairing requests per person",
+              "description": "Operator pairing requests one person may have waiting at once.",
+              "default": 4
+            },
+            "wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A pairing request waits",
+              "description": "Seconds an operator pairing request waits for its Station to answer.",
+              "default": 30.0
+            }
+          },
+          "additionalProperties": false,
+          "title": "Operator pairing",
+          "description": "`[pairing]`: operator pairing requests relayed through the gateway.",
+          "default": {
+            "pending_per_station": 8,
+            "pending_per_person": 4,
+            "wait": 30.0
+          }
         }
       },
       "additionalProperties": false

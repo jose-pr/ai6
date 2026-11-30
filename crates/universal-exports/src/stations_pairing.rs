@@ -10,8 +10,8 @@ use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
 use ai6::{
-    AuditRecord, ConfigScope, Limit, PairingAction, PairingAnswer, PairingInviteRequest,
-    PairingRequest, PairingStatus, PairingSubmitRequest,
+    AuditRecord, ConfigScope, PairingAction, PairingAnswer, PairingInviteRequest, PairingRequest,
+    PairingStatus, PairingSubmitRequest, UnexPairingLimits,
 };
 use axum::Json;
 use axum::body::{Body, Bytes};
@@ -40,8 +40,15 @@ struct Book {
 
 struct Waiting {
     station: String,
+    person: String,
     delivered: bool,
     sender: oneshot::Sender<PairingAnswer>,
+}
+
+enum AskError {
+    StationFull,
+    PersonFull,
+    Timeout,
 }
 
 /// Dropping the operator request, including cancellation, releases its queue slot.
@@ -68,20 +75,34 @@ impl StationPairing {
     async fn ask(
         &self,
         request: PairingRequest,
-        most: Limit,
-        wait: Duration,
-    ) -> Option<PairingAnswer> {
+        person_id: &str,
+        limits: &UnexPairingLimits,
+    ) -> Result<PairingAnswer, AskError> {
         let id = request.id.clone();
         let (sender, answered) = oneshot::channel();
         {
             let mut book = self.book();
-            if !most.allows(book.waiting.len() + 1) {
-                return None;
+            let station_waiting = book
+                .waiting
+                .values()
+                .filter(|waiting| waiting.station == request.station)
+                .count();
+            if !limits.pending_per_station.allows(station_waiting + 1) {
+                return Err(AskError::StationFull);
+            }
+            let person_waiting = book
+                .waiting
+                .values()
+                .filter(|waiting| waiting.person == person_id)
+                .count();
+            if !limits.pending_per_person.allows(person_waiting + 1) {
+                return Err(AskError::PersonFull);
             }
             book.waiting.insert(
                 id.clone(),
                 Waiting {
                     station: request.station.clone(),
+                    person: person_id.to_owned(),
                     delivered: false,
                     sender,
                 },
@@ -90,7 +111,10 @@ impl StationPairing {
         }
         let _pending = Pending { pairing: self, id };
         self.queued.notify_waiters();
-        tokio::time::timeout(wait, answered).await.ok()?.ok()
+        match tokio::time::timeout(limits.wait.0, answered).await {
+            Ok(Ok(answer)) => Ok(answer),
+            Ok(Err(_)) | Err(_) => Err(AskError::Timeout),
+        }
     }
 
     async fn take(&self, station: &str, wait: Duration) -> Option<PairingRequest> {
@@ -230,13 +254,49 @@ async fn write_audit(
         .map_err(|_| ApiError::internal())
 }
 
+async fn ensure_station_fresh(gateway: &Gateway, station: &str) -> Result<(), ApiError> {
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let wanted = station.to_owned();
+    let (known, fresh) = tokio::task::spawn_blocking(move || {
+        let fresh_window = registry.limits().stations.gone_dark_after.0;
+        let known = registry
+            .stations(Duration::MAX)?
+            .into_iter()
+            .any(|entry| entry.station() == wanted);
+        if !known {
+            return Ok::<_, std::io::Error>((false, false));
+        }
+        let fresh = registry
+            .stations(fresh_window)?
+            .into_iter()
+            .any(|entry| entry.station() == wanted);
+        Ok((true, fresh))
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|_| ApiError::internal())?;
+    if !known {
+        return Err(ApiError::refused(
+            StatusCode::NOT_FOUND,
+            format!("Station {station} is not in the Registry"),
+        ));
+    }
+    if !fresh {
+        return Err(ApiError::refused(
+            StatusCode::CONFLICT,
+            format!("Station {station} has not checked in recently"),
+        ));
+    }
+    Ok(())
+}
+
 async fn authorize_enroll(
     gateway: &Gateway,
     headers: &HeaderMap,
     query_station: Option<&str>,
     body_station: Option<&str>,
     audit_target: &str,
-) -> Result<String, ApiError> {
+) -> Result<(String, String), ApiError> {
     let person = resolve_user(gateway, bearer(headers)?).await?;
     let station_id = resolve_target(gateway, query_station, body_station).await?;
     let resource = format!("station:{station_id}");
@@ -255,6 +315,7 @@ async fn authorize_enroll(
             format!("this needs station.enroll on {resource}"),
         ));
     }
+    ensure_station_fresh(gateway, &station_id).await?;
     write_audit(
         gateway,
         crate::actor_of(&person),
@@ -263,7 +324,7 @@ async fn authorize_enroll(
         audit_target,
     )
     .await?;
-    Ok(station_id)
+    Ok((station_id, person.id))
 }
 
 fn no_store(response: impl IntoResponse) -> Response {
@@ -277,25 +338,39 @@ fn no_store(response: impl IntoResponse) -> Response {
 async fn relay(
     gateway: &Gateway,
     station_id: String,
+    person_id: String,
     action: PairingAction,
 ) -> Result<Response, ApiError> {
-    let limits = crate::moneypenny::gateway_limits(gateway);
+    let limits = gateway.config.unex().pairing.clone();
     let status_only = matches!(&action, PairingAction::Status);
     let request = PairingRequest {
         id: uuid::Uuid::new_v4().to_string(),
         station: station_id,
         action,
     };
-    let Some(answer) = gateway
-        .pairing
-        .ask(request, limits.source_reads, limits.source_wait.0)
-        .await
-    else {
-        return Ok((
-            StatusCode::GATEWAY_TIMEOUT,
-            Json(json!({ "error": "the Station did not answer the pairing request in time" })),
-        )
-            .into_response());
+    let answer = match gateway.pairing.ask(request, &person_id, &limits).await {
+        Ok(answer) => answer,
+        Err(AskError::StationFull) => {
+            return Ok((
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(json!({ "error": "too many pairing requests are already waiting for this Station" })),
+            )
+                .into_response());
+        }
+        Err(AskError::PersonFull) => {
+            return Ok((
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(json!({ "error": "too many pairing requests are already waiting for this person" })),
+            )
+                .into_response());
+        }
+        Err(AskError::Timeout) => {
+            return Ok((
+                StatusCode::GATEWAY_TIMEOUT,
+                Json(json!({ "error": "the Station did not answer the pairing request in time" })),
+            )
+                .into_response());
+        }
     };
     // This route is also read by Moneypenny. Accept only the non-secret status fields
     // from the Station and keep its arbitrary error text off that surface.
@@ -357,7 +432,7 @@ pub(crate) async fn status(
     headers: HeaderMap,
     Query(query): Query<StationSelectQuery>,
 ) -> Result<Response, ApiError> {
-    let station_id = authorize_enroll(
+    let (station_id, person_id) = authorize_enroll(
         &gateway,
         &headers,
         query.station.as_deref(),
@@ -365,7 +440,7 @@ pub(crate) async fn status(
         "pairing.status",
     )
     .await?;
-    relay(&gateway, station_id, PairingAction::Status).await
+    relay(&gateway, station_id, person_id, PairingAction::Status).await
 }
 
 /// `POST /v1/user/stations/pairing/invite`: mints a new invitation secret and `ai6-join:` link.
@@ -387,7 +462,7 @@ pub(crate) async fn invite(
         body.uses.unwrap_or(1),
         body.valid_for.as_deref().unwrap_or("1h")
     );
-    let station_id = authorize_enroll(
+    let (station_id, person_id) = authorize_enroll(
         &gateway,
         &headers,
         query.station.as_deref(),
@@ -398,6 +473,7 @@ pub(crate) async fn invite(
     relay(
         &gateway,
         station_id,
+        person_id,
         PairingAction::Invite(PairingInviteRequest {
             uses: body.uses,
             valid_for: body.valid_for,
@@ -416,7 +492,7 @@ pub(crate) async fn show_pin(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let body: StationBody = parse_optional_body(&body)?;
-    let station_id = authorize_enroll(
+    let (station_id, person_id) = authorize_enroll(
         &gateway,
         &headers,
         query.station.as_deref(),
@@ -424,7 +500,7 @@ pub(crate) async fn show_pin(
         "pairing.pin.show",
     )
     .await?;
-    relay(&gateway, station_id, PairingAction::ShowPin).await
+    relay(&gateway, station_id, person_id, PairingAction::ShowPin).await
 }
 
 /// `DELETE /v1/user/stations/pairing/pin`: withdraws any shown pairing PIN on the Station.
@@ -433,7 +509,7 @@ pub(crate) async fn clear_pin(
     headers: HeaderMap,
     Query(query): Query<StationSelectQuery>,
 ) -> Result<Response, ApiError> {
-    let station_id = authorize_enroll(
+    let (station_id, person_id) = authorize_enroll(
         &gateway,
         &headers,
         query.station.as_deref(),
@@ -441,7 +517,7 @@ pub(crate) async fn clear_pin(
         "pairing.pin.clear",
     )
     .await?;
-    relay(&gateway, station_id, PairingAction::ClearPin).await
+    relay(&gateway, station_id, person_id, PairingAction::ClearPin).await
 }
 
 /// `POST /v1/user/stations/pairing/submit`: submits a joiner-shown PIN and optional slot.
@@ -455,7 +531,7 @@ pub(crate) async fn submit(
     if body.pin.trim().is_empty() {
         return Err(ApiError::bad_request());
     }
-    let station_id = authorize_enroll(
+    let (station_id, person_id) = authorize_enroll(
         &gateway,
         &headers,
         query.station.as_deref(),
@@ -466,6 +542,7 @@ pub(crate) async fn submit(
     relay(
         &gateway,
         station_id,
+        person_id,
         PairingAction::SubmitCode(PairingSubmitRequest {
             slot: body.slot,
             pin: body.pin,
@@ -482,7 +559,7 @@ pub(crate) async fn device(
     Json(body): Json<DeviceBody>,
 ) -> Result<Response, ApiError> {
     let code = valid_code(&body.code)?;
-    let station_id = authorize_enroll(
+    let (station_id, person_id) = authorize_enroll(
         &gateway,
         &headers,
         query.station.as_deref(),
@@ -490,7 +567,13 @@ pub(crate) async fn device(
         "pairing.device.inspect",
     )
     .await?;
-    relay(&gateway, station_id, PairingAction::Device { code }).await
+    relay(
+        &gateway,
+        station_id,
+        person_id,
+        PairingAction::Device { code },
+    )
+    .await
 }
 
 /// `POST /v1/user/stations/pairing/devices/approve`: approves a waiting device-flow joiner.
@@ -501,7 +584,7 @@ pub(crate) async fn approve(
     Json(body): Json<DeviceBody>,
 ) -> Result<Response, ApiError> {
     let code = valid_code(&body.code)?;
-    let station_id = authorize_enroll(
+    let (station_id, person_id) = authorize_enroll(
         &gateway,
         &headers,
         query.station.as_deref(),
@@ -509,7 +592,13 @@ pub(crate) async fn approve(
         "pairing.device.approve",
     )
     .await?;
-    relay(&gateway, station_id, PairingAction::Approve { code }).await
+    relay(
+        &gateway,
+        station_id,
+        person_id,
+        PairingAction::Approve { code },
+    )
+    .await
 }
 
 /// `POST /v1/user/stations/pairing/devices/deny`: denies a waiting device-flow joiner.
@@ -520,7 +609,7 @@ pub(crate) async fn deny(
     Json(body): Json<DeviceBody>,
 ) -> Result<Response, ApiError> {
     let code = valid_code(&body.code)?;
-    let station_id = authorize_enroll(
+    let (station_id, person_id) = authorize_enroll(
         &gateway,
         &headers,
         query.station.as_deref(),
@@ -528,7 +617,13 @@ pub(crate) async fn deny(
         "pairing.device.deny",
     )
     .await?;
-    relay(&gateway, station_id, PairingAction::Deny { code }).await
+    relay(
+        &gateway,
+        station_id,
+        person_id,
+        PairingAction::Deny { code },
+    )
+    .await
 }
 
 #[derive(Deserialize)]

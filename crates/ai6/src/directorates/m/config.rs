@@ -1181,6 +1181,10 @@ pub struct UnexRecord {
     #[schema(title = "Longest request fields")]
     #[map(default)]
     pub text: super::unex_limits::TextLimits,
+    /// `[pairing]`: operator pairing requests relayed through the gateway.
+    #[schema(title = "Operator pairing")]
+    #[map(default)]
+    pub pairing: super::unex_limits::UnexPairingLimits,
 }
 
 impl Default for UnexRecord {
@@ -1217,14 +1221,15 @@ impl Default for UnexRecord {
             attach: Default::default(),
             login: Default::default(),
             text: Default::default(),
+            pairing: Default::default(),
         }
     }
 }
 
 impl UnexRecord {
     /// This record as a running gateway holds it, `self` being the one it started with and `latest`
-    /// the record now: `latest`'s `[controls]`, `[timeline]`, `[search]`, `[attach]` and `[text]`
-    /// tables and Moneypenny's keys, `[login]` with the tries and address header it counts by, and the `[gateway]` keys read per request or per token issued, and `self`'s everything else. It differs
+    /// the record now: `latest`'s `[controls]`, `[timeline]`, `[search]`, `[attach]`, `[text]`
+    /// and `[pairing]` tables and Moneypenny's keys, `[login]` with the tries and address header it counts by, and the `[gateway]` keys read per request or per token issued, and `self`'s everything else. It differs
     /// from `latest` exactly where only a restart applies.
     #[must_use]
     pub fn running_with(&self, latest: &Self) -> Self {
@@ -1234,6 +1239,7 @@ impl UnexRecord {
         running.search = latest.search.clone();
         running.attach = latest.attach.clone();
         running.text = latest.text.clone();
+        running.pairing = latest.pairing.clone();
         running.assistant = latest.assistant;
         running.assistant_agent = latest.assistant_agent.clone();
         running.route_text_bytes = latest.route_text_bytes;
@@ -1376,6 +1382,7 @@ impl UnexRecord {
             attach: self.attach.clone(),
             login: self.login.clone(),
             text: self.text.clone(),
+            pairing: self.pairing.clone(),
         }
     }
 
