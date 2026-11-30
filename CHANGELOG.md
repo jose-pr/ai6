@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Moneypenny's `publish_page` with `replace` no longer changes a page that is shared or has a public link on her own: the replacement is held as a draft and proposed (`POST /v1/user/pages/{id}/replacement` when confirmed), and the shares and the public link keep showing the old version until the person confirms it.
+
 - A page's file names can no longer leave the page's directory on a Windows gateway: the gateway and the Station refuse a name with `:` (such as `D:Users/Public/evil.html` or `C:../x`), a Windows device name (`CON`, `NUL`, `COM1` and the rest, with or without an extension) or a trailing dot or space, and a stored page's files are joined by path components that must stay under it.
 
 - A shared dashboard's feed no longer reads as its viewer for a page its author could not have read: a publish or a replace is refused when the page's person may not run a feed's read with its input, and a viewer other than the page's person must allow the page's feeds once (an **Allow** on the page's frame, audited as `moneypenny.page.feeds_allowed`, asked again after a replace) before any feed answers. Pages' default `[assistant.pages] network` is now `own` (its own files and feeds, no outside request) instead of `open`; `open` is an operator's choice and is reported as a weakening.

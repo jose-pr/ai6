@@ -803,6 +803,13 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         ),
     ),
     (
+        "POST",
+        "/v1/user/pages/{id}/replacement",
+        Cover::Exempt(
+            "confirms the replacement of a shared or public page that publish_page held as a proposal; only the person's Confirm reaches it",
+        ),
+    ),
+    (
         "PUT",
         "/v1/user/pages/{id}/shares",
         Cover::Exempt(

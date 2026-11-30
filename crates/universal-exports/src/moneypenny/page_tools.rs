@@ -15,7 +15,8 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::pages::{self, Feed, Kind, Page, PageStore, Serve, classify};
+use super::actions;
+use super::pages::{self, Feed, Kind, Page, PageStore, Prepared, Serve, classify};
 use super::store::{Entry, Role};
 use super::tools::{self, Outcome, check, object, text};
 use super::{Assistant, Granted, assistant_settings, audit, cut, now};
@@ -36,7 +37,9 @@ pub(crate) const PUBLISH_DESCRIPTION: &str = "Publish a page the person opens in
     the files; make one only when the person asks for a report) or file (one file shown by its \
     format: a log, CSV, Markdown, an image). Give path (a file or a directory under personal/ \
     or scratch/; a bundle's entry is index.html unless entry names another) or content (one \
-    inline text file of the given format). replace takes your earlier page's id. A page lasts \
+    inline text file of the given format). replace takes your earlier page's id; replacing a \
+    page that is shared or has a public link is only a proposal the person confirms, and until \
+    they do the page others see is unchanged. A page lasts \
     a day unless the person remembers it. Say what you made and that the person opens it from \
     its card.";
 
@@ -250,6 +253,14 @@ impl Assistant {
             Ok(prepared) => prepared,
             Err(reason) => return refused(reason),
         };
+        // Changing what a public link or a share shows is the person's act: the replacement
+        // waits as a draft for their Confirm, and the page keeps showing what it showed.
+        if let Some(shown_to_others) = previous
+            .as_ref()
+            .filter(|page| page.public.is_some() || !page.shares.is_empty())
+        {
+            return self.propose_replacement(granted, &store, shown_to_others, prepared);
+        }
         let target = format!(
             "{} {} {} bytes, conversation {}",
             prepared.page.id,
@@ -315,6 +326,85 @@ impl Assistant {
                     Some(_) => "; it is kept for a day unless they remember it".to_owned(),
                     None => String::new(),
                 }
+            ),
+            is_error: false,
+        }
+    }
+
+    /// Holds `prepared`, the replacement of `previous`, which others see, as a draft and shows
+    /// the person a proposal to confirm it. Nothing the others see changes until they do.
+    fn propose_replacement(
+        &self,
+        granted: &Granted,
+        store: &PageStore,
+        previous: &Page,
+        prepared: Prepared,
+    ) -> Outcome {
+        let id = prepared.page.id.clone();
+        let digest = prepared.digest();
+        let seen_by = match (previous.public.is_some(), previous.shares.len()) {
+            (true, 0) => "its public link".to_owned(),
+            (true, shares) => format!("its public link and {shares} share(s)"),
+            (false, shares) => format!("{shares} share(s)"),
+        };
+        let summary = format!(
+            "Replace page {id} ({:?}, now seen through {seen_by}) with {:?}, {} file(s) and {} \
+             feed(s); until you confirm, the old page stays as it is",
+            previous.title,
+            prepared.page.title,
+            prepared.page.files.len(),
+            prepared.page.feeds.len(),
+        );
+        let proposal = actions::Proposal {
+            id: format!("proposal-{}", uuid::Uuid::new_v4().simple()),
+            tool: PUBLISH,
+            draft: actions::Draft {
+                call: tools::Call {
+                    method: axum::http::Method::POST,
+                    path: format!("/v1/user/pages/{}/replacement", tools::encode(&id)),
+                    body: Some(json!({"digest": digest})),
+                },
+                scope: actions::Scope::Resource(RESOURCE.to_owned()),
+                action: actions::ROUTE_DECIDES,
+                summary: summary.clone(),
+            },
+            status: "pending",
+            created_at: now(),
+            run: super::digest(&granted.bearer),
+            result: None,
+            receipt: None,
+            work: None,
+            cable: None,
+            evidence: actions::Evidence::default(),
+            guard: None,
+        };
+        store.hold_draft(prepared);
+        let recorded = {
+            let mut desk = self.desk();
+            desk.store
+                .owned(&granted.conversation_id, &granted.person_id)
+                .is_some_and(|conversation| {
+                    super::record_proposal(
+                        conversation,
+                        proposal,
+                        self.config().bounds(),
+                        &self.config().gateway,
+                    )
+                })
+        };
+        if !recorded {
+            if let Some(draft) = store.take_draft(&id, &digest) {
+                store.discard(draft);
+            }
+            return refused(
+                "the replacement could not be proposed: the conversation is gone or too many \
+                 proposals wait for the person",
+            );
+        }
+        Outcome {
+            text: format!(
+                "Proposed as a replacement of {id}: {summary}. The page others see is \
+                 unchanged. The person confirms or cancels it in the app; you will be told which."
             ),
             is_error: false,
         }
@@ -578,6 +668,66 @@ pub(crate) async fn open(
 #[serde(deny_unknown_fields)]
 pub(crate) struct RememberRequest {
     remember: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReplacementRequest {
+    digest: String,
+}
+
+/// `POST /v1/user/pages/{id}/replacement {digest}`: the person confirms the replacement of
+/// their page that publish_page held as a draft, the one `digest` names. Its shares and public
+/// link are the page's now. Only the page's person; without a draft, or for another, it is a
+/// page that does not exist.
+pub(crate) async fn replacement(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Json(request): Json<ReplacementRequest>,
+) -> Result<Json<Value>, ApiError> {
+    let person = resolve_signed_in(&gateway, bearer(&headers)?).await?;
+    let store = gateway.pages.clone().ok_or_else(ApiError::not_found)?;
+    match store.get(&id) {
+        Some(page) if page.person_id == person.id => {}
+        _ => return Err(ApiError::not_found()),
+    }
+    let draft = store
+        .take_draft(&id, &request.digest)
+        .ok_or_else(ApiError::not_found)?;
+    let audited = async {
+        if draft.page.public.is_some() {
+            audit(
+                &gateway,
+                &person,
+                "moneypenny.page.public",
+                String::new(),
+                Some(RESOURCE.to_owned()),
+                &format!("{id} on, kept by a replace the person confirmed"),
+            )
+            .await?;
+        }
+        audit(
+            &gateway,
+            &person,
+            "moneypenny.page.published",
+            String::new(),
+            Some(RESOURCE.to_owned()),
+            &format!(
+                "{id} {} {} bytes, a replacement the person confirmed",
+                draft.page.kind.as_str(),
+                draft.page.bytes
+            ),
+        )
+        .await
+    }
+    .await;
+    if audited.is_err() {
+        store.discard(draft);
+        return Err(ApiError::internal());
+    }
+    let page = store.commit(draft).map_err(|_| ApiError::internal())?;
+    Ok(Json(page.summary_with_link(&pages::pages_base(&gateway))))
 }
 
 /// `POST /v1/user/pages/{id}/remember {remember}`: keeps the page with no expiry, or lets it

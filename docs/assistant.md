@@ -1161,7 +1161,11 @@ asked for on its own is sent to the frame.
 A **public link** is your choice (the card's menu, `PUT /v1/user/pages/{id}/public {on}`,
 `ai6ctl pages public ID on|off`): `{pages base}/s/{token}/` opens the page for anyone holding
 it, with no sign-in, until you turn it off or the page goes. Turning it on again keeps the same
-link, and a page she replaces keeps it, audited again. It serves **no feeds**, since a public
+link, and a page she replaces keeps it, audited again. Replacing a page that is shared or has a
+public link is not hers to do alone: her `publish_page` with `replace` holds the new version as a
+draft and proposes it, the card says what it replaces and what sees the page now, and the shares
+and the public link keep showing the old version until you confirm (a newer draft of the same
+page ends the older one; nothing is audited as published until then). It serves **no feeds**, since a public
 viewer has no permissions to read with, and its bar says it is public and does not name you.
 The app asks before it turns one on. `[assistant.pages] public = false` lets nobody make one and
 stops every one there is. On the API's own origin (no `[unex.pages] origin`) a gateway with

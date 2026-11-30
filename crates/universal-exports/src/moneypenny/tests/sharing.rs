@@ -326,7 +326,7 @@ async fn review_a_shared_feed_reads_as_the_viewer_and_the_default_page_may_send_
     assert!(page_dirs(&served).is_empty());
 
     // The operator may, and shares the page with an administrator.
-    let (_app, job) = accepted(&served, &served.operator, "Share this.").await;
+    let (mut app, job) = accepted(&served, &served.operator, "Share this.").await;
     let id = published_id(&publish(&served, &job.mcp_token, page(audit_feed.clone(), None)).await);
     assert_eq!(
         set_shares(&served, &served.operator, &id, &["person:admin-007"])
@@ -379,9 +379,16 @@ async fn review_a_shared_feed_reads_as_the_viewer_and_the_default_page_may_send_
     let bar = admin.reload().await.text().await.unwrap();
     assert!(!bar.contains("reads your data"), "{bar}");
 
-    // A replace may name other feeds, so everyone but its person is asked again.
+    // A replace may name other feeds, so everyone but its person is asked again. The page is
+    // shared, so its person confirms the replacement first.
     let replaced = publish(&served, &job.mcp_token, page(audit_feed, Some(&id))).await;
-    assert_eq!(published_id(&replaced), id);
+    assert_eq!(replaced["isError"], false, "{replaced}");
+    let proposal = proposal_of(&finish(&served, &mut app, &job).await);
+    decide(&mut app, "confirm", &proposal).await;
+    receive_until(&mut app, |frame| {
+        frame["type"] == "proposal" && frame["proposal"]["status"] == "done"
+    })
+    .await;
     let admin = open_frame(&frame_url(&served, &served.admin, &id, None).await).await;
     assert_eq!(
         status_of(format!("{}data/audit", admin.view)).await,
@@ -393,4 +400,84 @@ async fn review_a_shared_feed_reads_as_the_viewer_and_the_default_page_may_send_
         status_of(format!("{}data/audit", outsider.view)).await,
         StatusCode::OK
     );
+}
+
+#[tokio::test]
+async fn review_her_replace_changes_a_public_and_shared_page_without_the_person() {
+    let served = served(AssistantConfig::default()).await;
+    let (mut app, job) = accepted(&served, &served.operator, "Update the page.").await;
+    let version = |title: &str, replace: Option<&str>| {
+        let mut input = json!({"kind": "report", "title": title, "format": "html",
+                               "content": format!("<p>{title}</p>")});
+        if let Some(id) = replace {
+            input["replace"] = json!(id);
+        }
+        input
+    };
+    let id = published_id(&publish(&served, &job.mcp_token, version("Old report", None)).await);
+    assert_eq!(
+        set_shares(&served, &served.operator, &id, &["group:ops"])
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let public = reqwest::Client::new()
+        .put(format!("{}/v1/user/pages/{id}/public", served.base))
+        .bearer_auth(&served.operator)
+        .json(&json!({"on": true}))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let link = public["public_url"].as_str().unwrap().replacen(
+        "https://localhost/pages",
+        &format!("{}/pages", served.base),
+        1,
+    );
+    let member = open_frame(&frame_url(&served, &served.member, &id, None).await).await;
+    let shown = |html: String| (html.contains("Old report"), html.contains("New report"));
+    let seen =
+        |url: String| async move { plain().get(url).send().await.unwrap().text().await.unwrap() };
+
+    // Her replaces are proposals; what the share and the public link show does not move.
+    for title in ["Third report", "New report"] {
+        let result = publish(&served, &job.mcp_token, version(title, Some(&id))).await;
+        assert_eq!(result["isError"], false, "{result}");
+        assert!(!said(&result).contains("Published as"), "{}", said(&result));
+    }
+    let frames = finish(&served, &mut app, &job).await;
+    let proposals: Vec<Value> = frames
+        .iter()
+        .filter(|frame| frame["type"] == "entry" && frame["entry"]["role"] == "proposal")
+        .map(|frame| frame["entry"]["data"].clone())
+        .collect();
+    assert_eq!(proposals.len(), 2, "{frames:?}");
+    assert_eq!(proposals[0]["status"], "pending");
+    assert_eq!(audits(&served, "moneypenny.page.published").len(), 1);
+    assert_eq!(shown(seen(link.clone()).await), (true, false));
+    assert_eq!(
+        shown(member.reload().await.text().await.unwrap()),
+        (true, false)
+    );
+    let files = seen(format!("{}f/index.html", member.view)).await;
+    assert!(files.contains("Old report"), "{files}");
+
+    // The later one is the draft; the earlier is cancelled and never applied.
+    decide(&mut app, "cancel", &proposals[0]).await;
+    receive_until(&mut app, |frame| {
+        frame["type"] == "proposal" && frame["proposal"]["status"] == "cancelled"
+    })
+    .await;
+    assert_eq!(shown(seen(link.clone()).await), (true, false));
+    // Their Confirm makes the other the page.
+    decide(&mut app, "confirm", &proposals[1]).await;
+    receive_until(&mut app, |frame| {
+        frame["type"] == "proposal" && frame["proposal"]["status"] == "done"
+    })
+    .await;
+    assert_eq!(shown(seen(link.clone()).await), (false, true));
+    assert!(!seen(link).await.contains("Third report"));
+    assert_eq!(audits(&served, "moneypenny.page.published").len(), 2);
 }

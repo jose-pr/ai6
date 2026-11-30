@@ -448,6 +448,9 @@ struct Inner {
     /// Hand-offs not yet used, by the digest of their token. In memory only, so a restart ends
     /// them.
     handoffs: HashMap<String, Handoff>,
+    /// A replacement of a shared or public page that waits for its person, by page ID: the page
+    /// keeps showing what it showed until they confirm. In memory only, so a restart drops it.
+    drafts: HashMap<String, Prepared>,
     /// Why requests were refused, each logged once per page, viewer and reason.
     noted: HashSet<(String, String)>,
     /// What was logged, for the tests to read.
@@ -495,6 +498,31 @@ impl std::fmt::Debug for PageStore {
 pub(crate) struct Prepared {
     pub(crate) page: Page,
     temp: PathBuf,
+}
+
+impl Prepared {
+    /// What the person is shown and confirms of it: a digest of the title, entry, files and
+    /// feeds, which a confirmation must name.
+    pub(crate) fn digest(&self) -> String {
+        let what = json!([
+            self.page.title,
+            self.page.entry,
+            self.page.files,
+            self.page.feeds
+        ]);
+        sha256_hex(what.to_string().as_bytes())
+    }
+
+    /// Takes over whom `current`, the page this one replaces, is shared with now and its public
+    /// link, which the person may have changed while this waited.
+    fn rebase(&mut self, current: &Page) -> io::Result<()> {
+        self.page.shares.clone_from(&current.shares);
+        self.page.public.clone_from(&current.public);
+        std::fs::write(
+            self.temp.join("meta.json"),
+            serde_json::to_vec_pretty(&self.page).map_err(io::Error::other)?,
+        )
+    }
 }
 
 impl PageStore {
@@ -842,6 +870,9 @@ impl PageStore {
             std::fs::remove_dir_all(&at)?;
         }
         std::fs::rename(&temp, &at)?;
+        if let Some(draft) = state.drafts.remove(&page.id) {
+            let _ = std::fs::remove_dir_all(draft.temp);
+        }
         state.pages.insert(page.id.clone(), page.clone());
         Ok(page)
     }
@@ -849,6 +880,35 @@ impl PageStore {
     /// Throws a prepared page away.
     pub(crate) fn discard(&self, prepared: Prepared) {
         let _ = std::fs::remove_dir_all(prepared.temp);
+    }
+
+    /// Keeps a replacement of a shared or public page aside until its person confirms it; an
+    /// earlier one waiting for the same page is thrown away.
+    pub(crate) fn hold_draft(&self, prepared: Prepared) {
+        let earlier = self
+            .state()
+            .drafts
+            .insert(prepared.page.id.clone(), prepared);
+        if let Some(earlier) = earlier {
+            self.discard(earlier);
+        }
+    }
+
+    /// The replacement of page `id` waiting for its person when it is the one `digest` names,
+    /// made over what the page is shared with now.
+    pub(crate) fn take_draft(&self, id: &str, digest: &str) -> Option<Prepared> {
+        let mut state = self.state();
+        let current = state.pages.get(id)?.clone();
+        if state.drafts.get(id)?.digest() != digest {
+            return None;
+        }
+        let mut draft = state.drafts.remove(id)?;
+        drop(state);
+        if draft.rebase(&current).is_err() {
+            self.discard(draft);
+            return None;
+        }
+        Some(draft)
     }
 
     /// Rewrites a page's record.
@@ -863,6 +923,9 @@ impl PageStore {
     pub(crate) fn delete(&self, id: &str) -> Option<Page> {
         let mut state = self.state();
         let page = state.pages.remove(id)?;
+        if let Some(draft) = state.drafts.remove(id) {
+            let _ = std::fs::remove_dir_all(draft.temp);
+        }
         Self::forget_viewing(&mut state);
         let _ = std::fs::remove_dir_all(self.dir.join(id));
         Some(page)
@@ -916,6 +979,9 @@ impl PageStore {
         let mut gone = Vec::new();
         for id in expired {
             if let Some(page) = state.pages.remove(&id) {
+                if let Some(draft) = state.drafts.remove(&id) {
+                    let _ = std::fs::remove_dir_all(draft.temp);
+                }
                 let _ = std::fs::remove_dir_all(self.dir.join(&id));
                 gone.push(page);
             }

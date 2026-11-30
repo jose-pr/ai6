@@ -2009,6 +2009,10 @@ impl Gateway {
                 post(moneypenny::page_tools::remember),
             )
             .route(
+                "/v1/user/pages/{id}/replacement",
+                post(moneypenny::page_tools::replacement),
+            )
+            .route(
                 "/v1/user/pages/{id}/shares",
                 axum::routing::put(moneypenny::page_tools::share),
             )

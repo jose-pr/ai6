@@ -144,17 +144,34 @@ async fn pages_a_public_link_needs_no_sign_in_serves_no_feed_and_stops_when_turn
         .unwrap();
     assert_eq!(listed[0]["public_url"], url);
 
-    // Replacing the page keeps it, audited.
-    let (_app, job) = accepted(&served, &served.operator, "Again.").await;
-    published_id(
-        &publish(
-            &served,
-            &job.mcp_token,
-            json!({"kind": "dashboard", "title": "Board 2", "content": "<p>y</p>",
-                   "format": "html", "replace": id}),
-        )
-        .await,
+    // Replacing the page waits for the person: the link shows the old one until they confirm,
+    // and then keeps the same link, audited.
+    let (mut app, job) = accepted(&served, &served.operator, "Again.").await;
+    let proposed = publish(
+        &served,
+        &job.mcp_token,
+        json!({"kind": "dashboard", "title": "Board 2", "content": "<p>y</p>",
+               "format": "html", "replace": id}),
+    )
+    .await;
+    assert_eq!(proposed["isError"], false, "{proposed}");
+    let frames = finish(&served, &mut app, &job).await;
+    let proposal = proposal_of(&frames);
+    assert_eq!(proposal["status"], "pending");
+    assert_eq!(
+        proposal["request"]["path"],
+        format!("/v1/user/pages/{id}/replacement")
     );
+    let before = String::from_utf8_lossy(&get(&public).await.2).into_owned();
+    assert!(
+        before.contains("Board") && !before.contains("Board 2"),
+        "{before}"
+    );
+    decide(&mut app, "confirm", &proposal).await;
+    receive_until(&mut app, |frame| {
+        frame["type"] == "proposal" && frame["proposal"]["status"] == "done"
+    })
+    .await;
     let replaced = get(&public).await;
     assert_eq!(replaced.0, StatusCode::OK);
     assert!(String::from_utf8_lossy(&replaced.2).contains("Board 2"));
@@ -164,7 +181,7 @@ async fn pages_a_public_link_needs_no_sign_in_serves_no_feed_and_stops_when_turn
         .map(|record| record.target.as_str())
         .collect();
     assert!(
-        targets.contains(&format!("{id} on, kept by a replace").as_str()),
+        targets.contains(&format!("{id} on, kept by a replace the person confirmed").as_str()),
         "{targets:?}"
     );
 
