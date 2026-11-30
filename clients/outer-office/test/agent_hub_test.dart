@@ -205,7 +205,7 @@ void main() {
     await tester.tap(find.text('Routes and quota'));
     await tester.pumpAndSettle();
     expect(_shown(tester), 'Routes and quota');
-    expect(locations(reported).last.$1, contains('tab=routes'));
+    expect(locations(reported).last, ('/agents?tab=routes&agent=007', false));
     await browserBackTo(tester, '/agents?agent=007');
     expect(_shown(tester), 'Standing');
   });

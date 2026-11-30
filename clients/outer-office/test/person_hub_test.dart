@@ -172,7 +172,7 @@ void main() {
     expect(_shown(tester), 'Overview');
     await tester.tap(find.text('Preferences'));
     await tester.pumpAndSettle();
-    expect(locations(reported).last.$1, '/profile?tab=preferences');
+    expect(locations(reported).last, ('/profile?tab=preferences', false));
     await browserBackTo(tester, '/profile');
     expect(_shown(tester), 'Overview');
   });

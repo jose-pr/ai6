@@ -43,6 +43,9 @@ class OoRouteLimits {
 const hubEntityFields = <OoPage, String>{
   OoPage.stations: 'station_id',
   OoPage.operations: 'operation_id',
+  OoPage.agents: 'agent',
+  OoPage.profile: 'person_id',
+  OoPage.missions: 'mission_id',
 };
 
 /// The tabs of a Station's hub, in order; the gateway's route table (`STATION_TABS`) has the
