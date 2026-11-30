@@ -550,7 +550,7 @@ void main() {
     await openAt(
       tester,
       await gateway.board(),
-      '/missions?operation_id=G&mission_id=m1',
+      '/missions?operation_id=G&mission_id=m1&tab=review',
       size: const Size(1400, 1800),
     );
     expect(find.text('REPORTS'), findsOneWidget);

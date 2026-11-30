@@ -402,7 +402,7 @@ void main() {
       final reported = await openAt(
         tester,
         demoBoard(),
-        '/missions?operation_id=G&mission_id=mission-007',
+        '/missions?operation_id=G&mission_id=mission-007&tab=runs',
         size: const Size(1400, 1600),
       );
       expect(find.text('Run 1 · lost'), findsOneWidget);
@@ -416,8 +416,7 @@ void main() {
         findsNWidgets(2),
       );
       expect(find.text('State from · Run 2 · preview-run-007'), findsOneWidget);
-      expect(find.text('Mission brief'), findsOneWidget);
-      expect(button('Timeline'), findsOneWidget);
+      expect(find.widgetWithText(Tab, 'Brief'), findsOneWidget);
       expect(find.text('Open Run preview-run-007'), findsOneWidget);
       expect(find.text('Open Run preview-run-008'), findsOneWidget);
       expect(
@@ -466,9 +465,9 @@ void main() {
     final reported = await openAt(
       tester,
       demoBoard(),
-      '/missions?operation_id=G&mission_id=mission-007',
+      '/missions?operation_id=G&mission_id=mission-007&tab=runs',
     );
-    await tester.tap(find.text('Theater local').last);
+    await tester.tap(find.text('Theater local').first);
     await tester.pumpAndSettle();
     expect(
       locations(reported).last.$1,
@@ -482,17 +481,15 @@ void main() {
     await openAt(
       tester,
       demoBoard(),
-      '/missions?operation_id=G&mission_id=mission-007',
+      '/missions?operation_id=G&mission_id=mission-007&tab=runs',
       size: const Size(1400, 1600),
     );
     final links = [
-      button('Back to the queue'),
+      find.byKey(const ValueKey('crumb-Missions')),
       button('Station station-remote-02'),
       button('Station station-control-01'),
       button('Open Run preview-run-007'),
       button('Open Run preview-run-008'),
-      button('Mission brief'),
-      button('Timeline'),
     ];
     for (final link in links) {
       expect(link, findsOneWidget, reason: '$link');
@@ -521,14 +518,14 @@ void main() {
     await openAt(tester, board, '/missions', size: const Size(800, 1000));
     await tester.tap(find.text('Mission details').first);
     await tester.pumpAndSettle();
-    expect(find.text('Back to the queue'), findsOneWidget);
+    expect(find.byKey(const ValueKey('crumb-Missions')), findsOneWidget);
     expect(
       find.byType(MissionCard),
       findsNothing,
       reason: 'in place, below 975',
     );
 
-    await tester.tap(find.text('Back to the queue'));
+    await tester.tap(find.byKey(const ValueKey('crumb-Missions')));
     await tester.pumpAndSettle();
     expect(find.byType(MissionCard), findsOneWidget);
     final focused = focusedButton();
@@ -655,7 +652,7 @@ void main() {
     await openAt(
       tester,
       board,
-      '/missions?operation_id=operation-alpha&mission_id=mission-007',
+      '/missions?operation_id=operation-alpha&mission_id=mission-007&tab=runs',
     );
     expect(find.text('WHY IT MAY WAIT'), findsOneWidget);
     expect(
@@ -675,7 +672,7 @@ void main() {
     await openAt(
       tester,
       board,
-      '/missions?operation_id=operation-alpha&mission_id=mission-007',
+      '/missions?operation_id=operation-alpha&mission_id=mission-007&tab=runs',
     );
     expect(find.byType(MissionDetail), findsOneWidget);
     expect(find.text('queued'), findsWidgets);

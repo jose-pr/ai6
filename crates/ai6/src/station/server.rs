@@ -2522,7 +2522,8 @@ fn sync_run_record(state: &DaemonState, mission_id: &str) {
                     .as_deref()
                     .map(|reason| credentials::mask(state, mission_id, reason)),
             )
-            .with_denied_tools(mission.denials.len()),
+            .with_denied_tools(mission.denials.len())
+            .with_changes(mission.safe_house.as_ref().map(|house| house.changes.len())),
     );
     update = match mission.state {
         MissionState::Queued => return,

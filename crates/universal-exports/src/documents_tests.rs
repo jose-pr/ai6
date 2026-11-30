@@ -10,7 +10,10 @@ use ai6::directorates::registry::mission_issues::{
     IssueLink, IssueSnapshot, LinkRelation, LinkState,
 };
 use ai6::directorates::registry::reviews::{MissionReview, ReviewMaterial, ReviewStatus};
-use ai6::{ActionScope, Brief, ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
+use ai6::{
+    ActionScope, Brief, ConfigProvider, ConfigRecord, ConfigScope, FinalReport, Limit, NewRun,
+    RunResult, RunStatus, RunUpdate, SqlProvider,
+};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -807,4 +810,171 @@ async fn green_ink_held_briefs_reviews_charges_and_reports_are_documents() {
             .status(),
         StatusCode::NOT_FOUND
     );
+}
+
+const RUN_REPORT: &str = "/v1/user/operations/G/missions/mission-g/runs/run-report/document";
+
+impl Fixture {
+    /// An ended Run of `mission-g` on `worker`, which made `changes` and filed `report`.
+    fn finished_run(&self, id: &str, number: u32, changes: Option<usize>, report: &str) {
+        let registry = &self.served.registry;
+        let opened = registry
+            .open_run(
+                NewRun::new(id, "mission-g", "worker")
+                    .with_operation("G")
+                    .with_number(number, None)
+                    .with_theater("local"),
+                Duration::from_secs(60),
+            )
+            .unwrap();
+        registry
+            .update_run(
+                id,
+                "worker",
+                opened.fence,
+                RunUpdate::default()
+                    .result(RunResult::new("done").with_changes(changes))
+                    .status(RunStatus::Ended),
+            )
+            .unwrap();
+        registry
+            .file_final_report(&FinalReport::new(
+                id,
+                "mission-g",
+                report,
+                2.0,
+                Limit::UNBOUNDED,
+            ))
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_runs_report_is_refused_to_who_may_not_read_its_mission() {
+    let fixture = fixture().await;
+    fixture.finished_run("run-report", 2, Some(2), "I fixed it");
+    let anonymous = reqwest::Client::new()
+        .get(format!("{}{RUN_REPORT}", fixture.served.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    // No rule on L reads nothing there: a person without `mission.read` gets 403, whatever
+    // Run is named.
+    let forbidden = fixture
+        .get(
+            &fixture.served.viewer,
+            "/v1/user/operations/L/missions/mission-l/runs/run-report/document",
+            None,
+        )
+        .await;
+    assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+    // A Run of this Mission is not found under another Mission, nor by an ID that is none.
+    for path in [
+        "/v1/user/operations/G/missions/mission-l/runs/run-report/document",
+        "/v1/user/operations/G/missions/mission-g/runs/no-such-run/document",
+        "/v1/user/operations/G/missions/mission-g/runs/..%2Fx/document",
+    ] {
+        assert_eq!(
+            fixture
+                .get(&fixture.served.viewer, path, None)
+                .await
+                .status(),
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_runs_report_is_a_document_with_the_runs_record_in_its_frontmatter() {
+    let fixture = fixture().await;
+    fixture.finished_run("run-report", 2, Some(2), "I fixed it. See mission-g.");
+    let document = fixture.document(&fixture.served.viewer, RUN_REPORT).await;
+    let markdown = document["markdown"].as_str().unwrap();
+    let (frontmatter, body) = markdown
+        .strip_prefix("---\n")
+        .and_then(|rest| rest.split_once("\n---\n"))
+        .expect("frontmatter, then the body");
+    for line in [
+        "kind: \"run\"",
+        "operation: \"G\"",
+        "run: \"run-report\"",
+        "number: 2",
+        "station: \"worker\"",
+        "theater: \"local\"",
+        "state: \"done\"",
+        "changes: 2",
+    ] {
+        assert!(frontmatter.contains(line), "{line} in\n{frontmatter}");
+    }
+    assert!(body.trim_start().starts_with("I fixed it."), "{body}");
+    assert!(
+        document["references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|reference| reference["kind"] == "mission"),
+        "its Mission ID is a link: {document}"
+    );
+}
+
+#[tokio::test]
+async fn a_run_that_made_no_changes_says_zero_and_one_with_no_report_says_nothing() {
+    let fixture = fixture().await;
+    fixture.finished_run("run-report", 2, Some(0), "nothing to do");
+    fixture.finished_run("run-silent", 3, None, "");
+    let none = fixture.document(&fixture.served.viewer, RUN_REPORT).await;
+    assert!(
+        none["markdown"].as_str().unwrap().contains("changes: 0\n"),
+        "{none}"
+    );
+    let silent = fixture
+        .document(
+            &fixture.served.viewer,
+            "/v1/user/operations/G/missions/mission-g/runs/run-silent/document",
+        )
+        .await;
+    assert!(
+        !silent["markdown"].as_str().unwrap().contains("changes:"),
+        "no report of changes is not zero: {silent}"
+    );
+    // The Mission read lists both with the same count.
+    let mission = fixture
+        .document(
+            &fixture.served.viewer,
+            "/v1/operations/G/missions/mission-g",
+        )
+        .await;
+    let runs = mission["history"].as_array().unwrap();
+    let changes = |id: &str| {
+        runs.iter()
+            .find(|run| run["run_id"] == id)
+            .map(|run| run["changes"].clone())
+    };
+    assert_eq!(changes("run-report"), Some(json!(0)));
+    assert_eq!(changes("run-silent"), Some(Value::Null));
+}
+
+#[tokio::test]
+async fn a_person_without_mission_read_is_refused_the_mission_read() {
+    let fixture = fixture().await;
+    fixture.finished_run("run-report", 2, Some(2), "done");
+    let refused = fixture
+        .get(
+            &fixture.served.viewer,
+            "/v1/operations/L/missions/mission-l",
+            None,
+        )
+        .await;
+    // The Mission read hides what its reader may not read: 404, as for a Mission that is not there.
+    assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+    let read = fixture
+        .get(
+            &fixture.served.viewer,
+            "/v1/operations/G/missions/mission-g",
+            None,
+        )
+        .await;
+    assert_eq!(read.status(), StatusCode::OK);
 }

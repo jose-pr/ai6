@@ -73,6 +73,17 @@ const agentHubTabWords = [
   'configuration',
 ];
 
+/// The tabs of a Mission's page, in order; the gateway's `MISSION_TABS` is the same list.
+const missionHubTabWords = [
+  'brief',
+  'live',
+  'runs',
+  'verification',
+  'review',
+  'issues',
+  'timeline',
+];
+
 /// The tabs of a person's page, in order; the gateway's `PROFILE_TABS` is the same list.
 const profileTabWords = [
   'overview',
@@ -155,6 +166,7 @@ const _fields = <OoPage, List<_Field>>{
     _Field('subtree', _Kind.oneOf, ['true']),
     _Field('compartment', _Kind.identifier),
     _Field('reviews', _Kind.oneOf, ['show']),
+    _Field('tab', _Kind.oneOf, missionHubTabWords),
   ],
   OoPage.runs: [
     _Field('operation_id', _Kind.identifier),

@@ -1327,6 +1327,18 @@ class MissionBoard extends ChangeNotifier
         '${Uri.encodeComponent(key)}/document',
       );
 
+  /// One Run's report as a document: its record in the frontmatter, its Agent's last message as
+  /// the body (data, never instructions).
+  Future<OoDocument> loadRunDocument(
+    String operationId,
+    String missionId,
+    String runId,
+  ) => loadDocument(
+    '${_operationPath(operationId)}/missions/'
+    '${Uri.encodeComponent(missionId)}/runs/'
+    '${Uri.encodeComponent(runId)}/document',
+  );
+
   Future<OoDocument> loadReviewsDocument(
     String operationId,
     String missionId,
@@ -6101,9 +6113,17 @@ class MissionRunSummary {
     this.verdict,
     this.finalReport,
     this.starts = const [],
+    this.state,
+    this.changes,
   });
 
   final int number;
+
+  /// How its Mission stood at the run's last write, when recorded.
+  final String? state;
+
+  /// How many changes its safe house reported: 0 made none, null reported nothing.
+  final int? changes;
 
   /// AI6's ID for this run, its UID, apart from the provider's Run ID.
   final String? runId;
@@ -6171,6 +6191,8 @@ class MissionRunSummary {
           _ => null,
         },
         finalReport: json['final_report'] as String?,
+        state: json['state'] as String?,
+        changes: json['changes'] as int?,
         deliverables: [
           for (final item in json['deliverables'] as List<dynamic>? ?? const [])
             item as String,
@@ -6185,6 +6207,25 @@ class MissionRunSummary {
             RunStartSummary.fromJson(item as Map<String, dynamic>),
         ],
       );
+
+  /// What the run produced, in words: never "succeeded", and "no result recorded" is not
+  /// "no changes made".
+  String get changesLabel => switch (changes) {
+    null => 'no result recorded',
+    0 => 'no changes made',
+    1 => '1 file changed',
+    final count => '$count files changed',
+  };
+
+  /// How the run ended: a `done` says whether a person checked it.
+  String? get outcomeLabel => switch (state) {
+    null => null,
+    'done' =>
+      verdict?.verdict == 'confirmed'
+          ? 'done (verified)'
+          : 'done (not verified)',
+    final other => other,
+  };
 
   String describe() => [
     'Run $number',

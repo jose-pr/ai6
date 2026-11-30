@@ -99,6 +99,16 @@ const AGENT_TABS: &[&str] = &[
 const GREEN_INK_TABS: &[&str] = &["inbox", "expired", "classes"];
 const BRIEFING_TABS: &[&str] = &["proposals", "held"];
 const ACCESS_TABS: &[&str] = &["roles", "rules", "accounts", "check"];
+/// The tabs of a Mission's page.
+const MISSION_TABS: &[&str] = &[
+    "brief",
+    "live",
+    "runs",
+    "verification",
+    "review",
+    "issues",
+    "timeline",
+];
 /// The tabs of a person's page.
 const PROFILE_TABS: &[&str] = &[
     "overview",
@@ -248,6 +258,7 @@ impl Page {
                 ("subtree", OneOf(&["true"])),
                 ("compartment", Identifier),
                 ("reviews", OneOf(&["show"])),
+                ("tab", OneOf(MISSION_TABS)),
             ],
             Self::Runs => &[
                 ("operation_id", Identifier),

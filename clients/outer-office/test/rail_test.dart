@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:outer_office/widgets/oo_entity_hub.dart' show OoEntityHeader;
 import 'package:outer_office/main.dart';
 import 'package:outer_office/settings/oo_config.dart';
 import 'package:outer_office/shell/oo_shell.dart';
@@ -343,7 +344,13 @@ void main() {
       await tester.tap(find.text('Mission mission-021'));
       await tester.pumpAndSettle();
       // It opens the Mission, not just its page.
-      expect(find.text('L › mission-021'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(OoEntityHeader),
+          matching: find.text('mission-021'),
+        ),
+        findsNWidgets(2),
+      );
     });
 
     testWidgets('search lists as many results as ai6.cfg says, and says so', (

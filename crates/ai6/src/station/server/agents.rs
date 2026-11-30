@@ -1076,6 +1076,49 @@ mod tests {
     }
 
     #[test]
+    fn a_run_record_keeps_how_many_changes_its_safe_house_reported() {
+        use crate::directorates::q::safehouse::SafeHouseReport;
+
+        let root = tempfile::tempdir().unwrap();
+        let state = test_state(root.path(), "", AGENTS);
+        let report = |changes: &[&str]| SafeHouseReport {
+            path: "/w".to_owned(),
+            branch: Some("mission".to_owned()),
+            base: None,
+            kept: !changes.is_empty(),
+            changes: changes.iter().map(|line| (*line).to_owned()).collect(),
+        };
+        create(&state, "mission-3", None);
+        for mission in ["mission-1", "mission-2", "mission-3"] {
+            launch(&state, mission, "opus", 1);
+            work(&state, mission);
+        }
+        let mut missions = state.missions.lock().unwrap();
+        missions
+            .set_safe_house("mission-1", report(&["first change", "second change"]))
+            .unwrap();
+        missions.set_safe_house("mission-2", report(&[])).unwrap();
+        drop(missions);
+
+        for mission in ["mission-1", "mission-2", "mission-3"] {
+            apply_event_state(&state, mission, &event("completed"));
+        }
+        let changes = |mission: &str| {
+            state
+                .intake
+                .run(&format!("s-{mission}-1"))
+                .unwrap()
+                .unwrap()
+                .result
+                .unwrap()
+                .changes
+        };
+        assert_eq!(changes("mission-1"), Some(2));
+        assert_eq!(changes("mission-2"), Some(0), "none made, and it said so");
+        assert_eq!(changes("mission-3"), None, "no safe house reported");
+    }
+
+    #[test]
     fn an_unreadable_grant_is_desk_in_the_check_in_as_at_work() {
         let root = tempfile::tempdir().unwrap();
         let state = test_state(root.path(), "", AGENTS);

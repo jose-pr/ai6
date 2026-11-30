@@ -1009,6 +1009,75 @@ pub(crate) async fn brief(
     Ok(respond(&headers, document))
 }
 
+// ---- a Run's report ---------------------------------------------------------------------
+
+/// `GET /v1/user/operations/{operation_id}/missions/{mission_id}/runs/{run_id}/document`: what
+/// one Run's Agent said last, as a document, with the Run's record in the frontmatter: where it
+/// ran, how its Mission stood at its last write and how many changes its safe house reported.
+/// The body is the Agent's own text, within `[registry.limits.runs] final_report_bytes`, and is
+/// data: a reader treats it as untrusted. Needs `mission.read`.
+pub(crate) async fn run_report(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path((operation_id, mission_id, run_id)): Path<(String, String, String)>,
+) -> Result<Response, ApiError> {
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    let operation = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
+    authorize_operation_action(&gateway, person.clone(), &operation, "mission.read").await?;
+    let named = named_mission(&gateway, &mission_id).await?;
+    let uid = named.mission_id.clone();
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let (record, report) = tokio::task::spawn_blocking(move || {
+        let Some(record) = registry.run(&run_id).map_err(|_| ApiError::not_found())? else {
+            return Err(ApiError::not_found());
+        };
+        let report = registry
+            .final_report(&run_id)
+            .map_err(|_| ApiError::internal())?;
+        Ok((record, report))
+    })
+    .await
+    .map_err(|_| ApiError::internal())??;
+    // A Run of another Mission, or of another Operation, is not found under this one.
+    if record.mission_id != uid || record.operation.as_deref() != Some(operation.as_str()) {
+        return Err(ApiError::not_found());
+    }
+    let mut draft = Draft::new("run", Some(operation.as_str()))
+        .with("operation", operation.as_str())
+        .with("mission", uid)
+        .with("handle", record.handle.clone())
+        .with("run", record.id.clone())
+        .with("number", record.number)
+        .with(
+            "status",
+            serde_json::to_value(record.status).unwrap_or(Value::Null),
+        )
+        .with("station", record.station.clone())
+        .with("theater", record.theater.clone());
+    if let Some(launch) = &record.launch {
+        draft = draft
+            .with("handler", launch.handler.clone())
+            .with("model", launch.model.clone())
+            .with("pool", launch.pool.clone());
+    }
+    if let Some(result) = &record.result {
+        draft = draft
+            .with("state", result.state.clone())
+            .with("reason", result.reason.clone())
+            .with("changes", result.changes);
+    }
+    draft = draft.with(
+        "branch",
+        record
+            .checkpoint
+            .as_ref()
+            .map(|checkpoint| checkpoint.branch.clone()),
+    );
+    let body = report.map(|report| report.text).unwrap_or_default();
+    let document = compose(&gateway, person, draft.body(body)).await?;
+    Ok(respond(&headers, document))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

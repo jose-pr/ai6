@@ -565,6 +565,10 @@ pub struct RunResult {
     /// How many tools its harness refused in its last turn.
     #[serde(default)]
     pub denied_tools: u32,
+    /// How many changes its safe house reported at the Mission's end (`SafeHouseReport.changes`):
+    /// `Some(0)` is a Run that made none, `None` one whose safe house reported nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<u32>,
 }
 
 impl RunResult {
@@ -588,6 +592,7 @@ impl RunResult {
             state: state.into(),
             reason: None,
             denied_tools: 0,
+            changes: None,
         }
     }
 
@@ -602,6 +607,13 @@ impl RunResult {
     #[must_use]
     pub fn with_denied_tools(mut self, denied: usize) -> Self {
         self.denied_tools = u32::try_from(denied).unwrap_or(u32::MAX);
+        self
+    }
+
+    /// Records how many changes the safe house reported; none when it reported nothing.
+    #[must_use]
+    pub fn with_changes(mut self, changes: Option<usize>) -> Self {
+        self.changes = changes.map(|count| u32::try_from(count).unwrap_or(u32::MAX));
         self
     }
 }
@@ -1226,6 +1238,7 @@ pub(super) fn apply_fenced(
             state: cut(result.state),
             reason: result.reason.map(cut),
             denied_tools: result.denied_tools,
+            changes: result.changes,
         });
     }
     if let Some(status) = update.status {
@@ -1272,6 +1285,7 @@ pub(super) fn lose(
         state: "queued".to_owned(),
         reason: Some(LOST_REASON.to_owned()),
         denied_tools: 0,
+        changes: record.result.as_ref().and_then(|held| held.changes),
     });
     Ok(())
 }
@@ -1318,6 +1332,7 @@ pub(super) fn settle_results(
                 state: cut(&result.state),
                 reason: result.reason.as_deref().map(cut),
                 denied_tools: record.result.as_ref().map_or(0, |held| held.denied_tools),
+                changes: record.result.as_ref().and_then(|held| held.changes),
             });
             record
         })
@@ -2314,7 +2329,8 @@ mod tests {
                 RunUpdate::default().result(
                     RunResult::new("blocked")
                         .with_reason(Some("green-ink".to_owned()))
-                        .with_denied_tools(2),
+                        .with_denied_tools(2)
+                        .with_changes(Some(3)),
                 ),
             )
             .unwrap();
@@ -2324,9 +2340,10 @@ mod tests {
             (
                 result.state.as_str(),
                 result.reason.as_deref(),
-                result.denied_tools
+                result.denied_tools,
+                result.changes
             ),
-            ("blocked", Some("green-ink"), 2)
+            ("blocked", Some("green-ink"), 2, Some(3))
         );
 
         let ended = registry
@@ -2337,14 +2354,20 @@ mod tests {
                 NOW + 90.0,
                 None,
                 RunUpdate::default()
-                    .result(RunResult::new("done"))
+                    .result(RunResult::new("done").with_changes(Some(0)))
                     .status(RunStatus::Ended),
             )
             .unwrap();
         assert_eq!(ended.closed_at, Some(NOW + 90.0));
         let read = registry.run("s-1").unwrap().unwrap();
         assert_eq!(read, ended);
-        assert_eq!(read.result.unwrap().state, "done");
+        let result = read.result.unwrap();
+        assert_eq!(result.state, "done");
+        assert_eq!(
+            result.changes,
+            Some(0),
+            "no changes is kept apart from no report"
+        );
         assert_eq!(
             read.launch.unwrap().agent.as_deref(),
             Some("007"),

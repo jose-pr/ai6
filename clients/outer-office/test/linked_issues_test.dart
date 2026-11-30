@@ -433,7 +433,7 @@ void main() {
     await openAt(
       tester,
       await waitingBoard(),
-      '/missions?operation_id=G&mission_id=m1',
+      '/missions?operation_id=G&mission_id=m1&tab=issues',
       size: const Size(1400, 1600),
     );
     expect(find.text('LINKED ISSUES'), findsOneWidget);

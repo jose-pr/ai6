@@ -739,6 +739,7 @@ void main() {
           chat: _chat(board),
           page: (_, _) => MissionDetail(
             board: board,
+            route: const OoRoute(OoPage.missions).withField('tab', 'live'),
             mission: const MissionGroup(
               operationId: 'G',
               missionId: 'm1',
@@ -768,7 +769,7 @@ void main() {
       tester,
     ) async {
       final sockets = await detail(tester, ['mission.read', 'mission.control']);
-      expect(find.text('Live Run'), findsOneWidget);
+      expect(find.text('Live Run'), findsWidgets);
       expect(sockets, isEmpty, reason: 'nothing attaches until it is opened');
       await tester.tap(find.byKey(const ValueKey('attach-open-chat')));
       await _flush(tester);

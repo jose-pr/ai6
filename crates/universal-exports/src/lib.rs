@@ -2155,6 +2155,10 @@ impl Gateway {
                 get(documents::brief),
             )
             .route(
+                "/v1/user/operations/{operation_id}/missions/{mission_id}/runs/{run_id}/document",
+                get(documents::run_report),
+            )
+            .route(
                 "/v1/user/operations/{operation_id}/held-briefs/{key}/document",
                 get(held::document),
             )
@@ -6193,6 +6197,13 @@ pub struct MissionRun {
     pub route: Option<ai6::RouteRef>,
     /// The account it drew from, when it drew from a pool.
     pub account: Option<ai6::AccountRef>,
+    /// How its Mission stood at the Run's last write (`done`, `failed`, ...), when recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// How many changes its safe house reported at the end: `0` for a Run that made none, absent
+    /// when none was reported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changes: Option<u32>,
     /// What a person found when they checked how it ended.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verdict: Option<ai6::MissionVerdict>,
@@ -6231,6 +6242,8 @@ impl MissionRun {
                 )
             }),
             account: record.account.clone(),
+            state: record.result.as_ref().map(|result| result.state.clone()),
+            changes: record.result.as_ref().and_then(|result| result.changes),
             verdict: record.verdict.clone(),
             deliverables: record
                 .deliverables

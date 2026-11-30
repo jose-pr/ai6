@@ -8270,6 +8270,7 @@ impl ai6::directorates::registry::runs::RunRecord
 pub fn ai6::directorates::registry::runs::RunRecord::leased_at(&self, f64) -> bool
 pub fn ai6::directorates::registry::runs::RunRecord::takes_verdict(&self) -> core::result::Result<(), ai6::directorates::registry::runs::RunError>
 #[non_exhaustive] pub struct ai6::directorates::registry::runs::RunResult
+pub ai6::directorates::registry::runs::RunResult::changes: core::option::Option<u32>
 pub ai6::directorates::registry::runs::RunResult::denied_tools: u32
 pub ai6::directorates::registry::runs::RunResult::reason: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::runs::RunResult::state: alloc::string::String
@@ -8279,6 +8280,7 @@ pub const ai6::directorates::registry::runs::RunResult::REDISPATCHED: &'static s
 pub const ai6::directorates::registry::runs::RunResult::SUPERSEDED: &'static str
 pub const ai6::directorates::registry::runs::RunResult::WINDOW_FULL: &'static str
 pub fn ai6::directorates::registry::runs::RunResult::new(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::runs::RunResult::with_changes(self, core::option::Option<usize>) -> Self
 pub fn ai6::directorates::registry::runs::RunResult::with_denied_tools(self, usize) -> Self
 pub fn ai6::directorates::registry::runs::RunResult::with_reason(self, core::option::Option<alloc::string::String>) -> Self
 #[non_exhaustive] pub struct ai6::directorates::registry::runs::RunStart
@@ -15044,6 +15046,7 @@ pub ai6::RunRef::mission_id: alloc::string::String
 pub ai6::RunRef::number: u32
 pub ai6::RunRef::run_id: alloc::string::String
 #[non_exhaustive] pub struct ai6::RunResult
+pub ai6::RunResult::changes: core::option::Option<u32>
 pub ai6::RunResult::denied_tools: u32
 pub ai6::RunResult::reason: core::option::Option<alloc::string::String>
 pub ai6::RunResult::state: alloc::string::String
@@ -15053,6 +15056,7 @@ pub const ai6::directorates::registry::runs::RunResult::REDISPATCHED: &'static s
 pub const ai6::directorates::registry::runs::RunResult::SUPERSEDED: &'static str
 pub const ai6::directorates::registry::runs::RunResult::WINDOW_FULL: &'static str
 pub fn ai6::directorates::registry::runs::RunResult::new(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::runs::RunResult::with_changes(self, core::option::Option<usize>) -> Self
 pub fn ai6::directorates::registry::runs::RunResult::with_denied_tools(self, usize) -> Self
 pub fn ai6::directorates::registry::runs::RunResult::with_reason(self, core::option::Option<alloc::string::String>) -> Self
 pub struct ai6::RunSpec

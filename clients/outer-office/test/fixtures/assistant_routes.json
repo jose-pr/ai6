@@ -162,6 +162,7 @@
     "stations": ["overview", "theaters", "charge", "settings", "overrides", "placement", "audit"],
     "operations": ["overview", "missions", "reports", "agents", "charge", "access", "memory", "timeline", "configuration"],
     "agents": ["agents", "roles", "standing", "routes", "scorecard", "loadout", "missions", "configuration"],
+    "missions": ["brief", "live", "runs", "verification", "review", "issues", "timeline"],
     "profile": ["overview", "permissions", "keys", "compartments", "memory", "preferences", "audit"]
   },
   "missions": {

@@ -138,6 +138,7 @@ Future<void> _show(WidgetTester tester, Widget child) async {
 Future<void> _detail(WidgetTester tester, MissionBoard board) => _show(
   tester,
   MissionDetail(
+    route: const OoRoute(OoPage.missions).withField('tab', 'verification'),
     board: board,
     mission: MissionGroup(
       operationId: 'G',

@@ -158,7 +158,7 @@ class _MissionsPageState extends State<MissionsPage> {
     // The page's width beside the labelled rail at the wide breakpoint.
     final beside = width >= OoBreakpoints.wide - OoRail.width - 1;
     final showRunPane = !widget.desktopWindows && beside;
-    final listRoute = route.without('mission_id');
+    final listRoute = route.without('mission_id').without('tab');
     final selected = missionId == null
         ? null
         : routeMissions(board, route).firstOrNull;
@@ -183,10 +183,11 @@ class _MissionsPageState extends State<MissionsPage> {
             key: ValueKey((selected.operationId, selected.missionId)),
             board: board,
             mission: selected,
+            route: route,
             pages: widget.pages,
             onRoute: widget.onRoute,
             onOpenRun: (run) => _openRun(context, run),
-            onClose: () => widget.onRoute(route.without('mission_id')),
+            onClose: () => widget.onRoute(listRoute),
           );
     if (!beside) return detail ?? queue;
     final run = _selectedWebRun;

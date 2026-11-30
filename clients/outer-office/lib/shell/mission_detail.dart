@@ -19,10 +19,41 @@ import 'missions_board.dart';
 import 'oo_freshness.dart';
 import 'oo_link.dart';
 import 'oo_shell.dart';
+import 'oo_document_view.dart';
+import '../green_ink/green_ink_page.dart';
+import '../timeline/timeline_page.dart';
+import '../widgets/oo_entity_hub.dart';
 
-/// One Mission, read-only: its state and the Run that sets it, every run with its
-/// Station and Theater (each a link), the brief and timeline, the actions the person has, and
-/// for a queued Mission the placement its Operation would get now.
+/// The tabs of a Mission's hub this person may see, in order.
+List<String> missionHubTabs(
+  MissionBoard board,
+  MissionGroup mission,
+  List<OoPage> pages,
+) {
+  final operationId = mission.operationId;
+  final live = MissionAttachSection(
+    board: board,
+    operationId: operationId,
+    missionId: mission.missionId,
+    state: mission.state,
+  ).shown;
+  return [
+    'brief',
+    if (live) 'live',
+    'runs',
+    if (const {'verifying', 'done', 'held'}.contains(mission.state))
+      'verification',
+    'review',
+    'issues',
+    if (pages.contains(OoPage.timeline) &&
+        board.timelineOperations.contains(operationId))
+      'timeline',
+  ];
+}
+
+/// One Mission as a page: its handle, state and actions at the head, and tabs for its brief,
+/// live Run, every Run with what it produced, verification, reviews, linked issues and
+/// timeline, each with an address of its own (`tab=`).
 ///
 /// Links go to routes; nothing here changes anything but the person's own click on an action.
 class MissionDetail extends StatelessWidget {
@@ -33,11 +64,15 @@ class MissionDetail extends StatelessWidget {
     required this.onRoute,
     required this.onOpenRun,
     required this.onClose,
+    this.route = const OoRoute(OoPage.missions),
     super.key,
   });
 
   final MissionBoard board;
   final MissionGroup mission;
+
+  /// A Missions route: `tab` picks the tab.
+  final OoRoute route;
 
   /// The pages this person may open; a link goes only to one of these.
   final List<OoPage> pages;
@@ -50,250 +85,356 @@ class MissionDetail extends StatelessWidget {
     final tokens = OoTokens.of(context);
     final text = Theme.of(context).textTheme;
     final operationId = mission.operationId;
-    final attempts = board.history(operationId, mission.missionId);
-    final current = board.currentRun(operationId, mission.missionId);
-    final brief = board.missionBrief(operationId, mission.missionId);
+    final missionId = mission.missionId;
+    final attempts = board.history(operationId, missionId);
+    final current = board.currentRun(operationId, missionId);
+    final brief = board.missionBrief(operationId, missionId);
     final latest = mission.latest;
-    final held = {for (final attempt in attempts) attempt.station};
-    final unattached = [
-      for (final run in mission.runs)
-        if (!held.contains(run.stationId)) run,
-    ];
-    final control = board.controls[(operationId, mission.missionId)];
+    final control = board.controls[(operationId, missionId)];
+    final handle = board.handleOf(operationId, missionId);
+    final routeHere = route
+        .withField('operation_id', operationId)
+        .withField('mission_id', missionId);
+    final waitingOnGreenInk =
+        mission.reason == 'green-ink' &&
+        board.greenInkOperations.contains(operationId);
     return FocusTraversalGroup(
-      child: ListView(
-        padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: onClose,
-              icon: const Icon(Icons.arrow_back, size: 18),
-              label: const Text('Back to the queue'),
-            ),
-          ),
-          Row(
-            children: [
-              IconTheme.merge(
-                data: IconThemeData(color: tokens.accent, size: 22),
-                child: const OoIcon(OoIconName.missions),
+          OoEntityHeader(
+            breadcrumb: [
+              OoCrumb('Missions', onTap: onClose),
+              OoCrumb(
+                OperationNames.of(operationId),
+                onTap: () => onRoute(OoLinkTo.operation(operationId)),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Semantics(
-                  header: true,
-                  child: Text(
-                    '${OperationNames.of(operationId)} › ${board.handleOf(operationId, mission.missionId)}',
-                    style: text.titleLarge,
-                  ),
-                ),
+              OoCrumb(handle),
+            ],
+            icon: const OoIcon(OoIconName.missions),
+            title: handle,
+            id: handle == missionId ? null : missionId,
+            chips: [
+              Chip(
+                key: const ValueKey('hub-state'),
+                avatar: OoStateMark(mission.state, reason: mission.reason),
+                label: Text(stateLine(mission.state, mission.reason)),
+                visualDensity: VisualDensity.compact,
               ),
+            ],
+            actions: [
               RenameMissionButton(
                 board: board,
                 operationId: operationId,
-                missionId: mission.missionId,
+                missionId: missionId,
               ),
               MissionActionsMenu(
                 board: board,
                 operationId: operationId,
-                missionId: mission.missionId,
+                missionId: missionId,
                 runs: mission.runs,
                 state: mission.state,
               ),
             ],
           ),
-          if (brief != null)
-            Padding(
-              padding: const EdgeInsets.only(left: 5),
-              child: MissionNameLine(brief: brief),
-            ),
           Padding(
-            padding: const EdgeInsets.only(left: 32),
-            child: OoLink(
-              'Operation ${OperationNames.of(operationId)}',
-              route: OoLinkTo.operation(operationId),
-              style: text.bodySmall,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 14,
-            runSpacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  OoStateMark(mission.state, reason: mission.reason),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      stateLine(mission.state, mission.reason),
-                      style: text.titleSmall,
-                    ),
-                  ),
-                ],
-              ),
-              OoTime(mission.updatedAt, prefix: 'Updated '),
-            ],
-          ),
-          const SizedBox(height: 6),
-          if (mission.pending case final pending?)
-            MissionPendingNote(pending: pending)
-          else if (latest != null)
-            Text(
-              [
-                'State from',
-                if (current != null) 'Run ${current.number}',
-                latest.runId,
-              ].join(' · '),
-              style: text.bodySmall?.copyWith(color: tokens.muted),
-            ),
-          if (board.conversationTokens(operationId, mission.missionId)
-              case final size?)
-            Text(
-              'Conversation: $size tokens',
-              style: text.bodySmall?.copyWith(color: tokens.muted),
-            ),
-          if (control != null) ...[
-            const SizedBox(height: 6),
-            Text(control.describe(), style: text.labelMedium),
-          ],
-          const SizedBox(height: 20),
-          if (mission.state == 'verifying')
-            MissionVerificationPanel(
-              // Keyed so that opening another Mission reads its own run.
-              key: ValueKey(('verifying', operationId, mission.missionId)),
-              board: board,
-              operationId: operationId,
-              missionId: mission.missionId,
-            ),
-          MissionAttachSection(
-            key: ValueKey(('live', operationId, mission.missionId)),
-            board: board,
-            operationId: operationId,
-            missionId: mission.missionId,
-            state: mission.state,
-            agent: latest?.agent,
-          ),
-          MissionOutcomeSection(
-            board: board,
-            operationId: operationId,
-            missionId: mission.missionId,
-            state: mission.state,
-          ),
-          Text('HISTORY', style: ooSectionLabel(context)),
-          const SizedBox(height: 8),
-          if (attempts.isEmpty)
-            Text(
-              'No run is recorded for this Mission.',
-              style: TextStyle(color: tokens.muted),
-            ),
-          for (final attempt in attempts)
-            _RunCard(
-              attempt: attempt,
-              runs: [
-                for (final run in mission.runs)
-                  if (run.stationId == attempt.station) run,
-              ],
-              pages: pages,
-              onRoute: onRoute,
-              onOpenRun: onOpenRun,
-            ),
-          if (unattached.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(
-              attempts.isEmpty ? 'RUNS' : 'OTHER RUNS',
-              style: ooSectionLabel(context),
-            ),
-            Wrap(
-              spacing: 8,
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (final run in unattached)
-                  TextButton(
-                    onPressed: () => onOpenRun(run),
-                    child: Text('Open Run ${run.runId}'),
+                if (brief != null) MissionNameLine(brief: brief),
+                OoTime(mission.updatedAt, prefix: 'Updated '),
+                if (mission.pending case final pending?)
+                  MissionPendingNote(pending: pending)
+                else if (latest != null)
+                  Text(
+                    [
+                      'State from',
+                      if (current != null) 'Run ${current.number}',
+                      latest.runId,
+                    ].join(' · '),
+                    style: text.bodySmall?.copyWith(color: tokens.muted),
                   ),
+                if (board.conversationTokens(operationId, missionId)
+                    case final size?)
+                  Text(
+                    'Conversation: $size tokens',
+                    style: text.bodySmall?.copyWith(color: tokens.muted),
+                  ),
+                if (control != null)
+                  Text(control.describe(), style: text.labelMedium),
               ],
             ),
-          ],
-          const SizedBox(height: 16),
-          Text('LINKS', style: ooSectionLabel(context)),
-          Wrap(
-            spacing: 8,
-            children: [
-              if (brief != null)
-                TextButton.icon(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => OoLinks.carry(
-                        context,
-                        MissionBriefPage(brief: brief, board: board),
+          ),
+          if (waitingOnGreenInk)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+              child: Card(
+                key: const ValueKey('hub-green-ink'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                      child: Text(
+                        'Waiting on green ink: decide it here',
+                        style: text.titleSmall,
                       ),
                     ),
-                  ),
-                  icon: const Icon(Icons.description_outlined, size: 18),
-                  label: const Text('Mission brief'),
+                    SizedBox(
+                      height: 300,
+                      child: GreenInkPage(
+                        board: board,
+                        route: const OoRoute(OoPage.greenInk)
+                            .withField('operation_id', operationId)
+                            .withField('mission_id', missionId),
+                        onRoute: onRoute,
+                      ),
+                    ),
+                  ],
                 ),
-              if (pages.contains(OoPage.timeline) &&
-                  board.timelineOperations.contains(operationId))
-                TextButton.icon(
-                  onPressed: () => onRoute(
-                    OoRoute(OoPage.timeline)
-                        .withField('operation_id', operationId)
-                        .withField('mission_id', mission.missionId),
-                  ),
-                  icon: const OoIcon(OoIconName.timeline),
-                  label: const Text('Timeline'),
-                ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          MissionReviewsSection(
-            // Keyed so that opening another Mission reads its own reviews.
-            key: ValueKey(('reviews', operationId, mission.missionId)),
-            board: board,
-            operationId: operationId,
-            missionId: mission.missionId,
-          ),
-          const SizedBox(height: 16),
-          if (board.reportScopes.contains('operation:$operationId')) ...[
-            MissionReportsSection(
-              // Keyed so that opening another Mission reads its own Reports.
-              key: ValueKey(('reports', operationId, mission.missionId)),
-              board: board,
-              missionId: mission.missionId,
-              pages: pages,
-              onRoute: onRoute,
+              ),
             ),
-            const SizedBox(height: 16),
-          ],
-          LinkedIssuesSection(
-            // Keyed so that opening another Mission reads its own issues.
-            key: ValueKey((operationId, mission.missionId)),
-            board: board,
-            operationId: operationId,
-            missionId: mission.missionId,
+          Expanded(
+            child: OoHubTabs(
+              selected: route['tab'],
+              onSelect: (tab) => onRoute(routeHere.withField('tab', tab)),
+              tabs: [
+                for (final tab in missionHubTabs(board, mission, pages))
+                  switch (tab) {
+                    'brief' => OoHubTab(
+                      tab,
+                      'Brief',
+                      ListView(
+                        padding: const EdgeInsets.all(24),
+                        children: [
+                          OoDocumentView(
+                            key: ValueKey(('brief', operationId, missionId)),
+                            load: () =>
+                                board.loadBriefDocument(operationId, missionId),
+                            fallback: brief?.prompt,
+                          ),
+                        ],
+                      ),
+                    ),
+                    'live' => OoHubTab(
+                      tab,
+                      'Live Run',
+                      ListView(
+                        padding: const EdgeInsets.all(24),
+                        children: [
+                          MissionAttachSection(
+                            key: ValueKey(('live', operationId, missionId)),
+                            board: board,
+                            operationId: operationId,
+                            missionId: missionId,
+                            state: mission.state,
+                            agent: latest?.agent,
+                          ),
+                        ],
+                      ),
+                    ),
+                    'runs' => OoHubTab(
+                      tab,
+                      'Runs',
+                      MissionRunsTab(
+                        board: board,
+                        mission: mission,
+                        attempts: attempts,
+                        pages: pages,
+                        onRoute: onRoute,
+                        onOpenRun: onOpenRun,
+                      ),
+                    ),
+                    'verification' => OoHubTab(
+                      tab,
+                      'Verification',
+                      ListView(
+                        padding: const EdgeInsets.all(24),
+                        children: [
+                          if (mission.state == 'verifying')
+                            MissionVerificationPanel(
+                              key: ValueKey((
+                                'verifying',
+                                operationId,
+                                missionId,
+                              )),
+                              board: board,
+                              operationId: operationId,
+                              missionId: missionId,
+                            ),
+                          MissionOutcomeSection(
+                            board: board,
+                            operationId: operationId,
+                            missionId: missionId,
+                            state: mission.state,
+                          ),
+                        ],
+                      ),
+                    ),
+                    'review' => OoHubTab(
+                      tab,
+                      'Review',
+                      ListView(
+                        padding: const EdgeInsets.all(24),
+                        children: [
+                          MissionReviewsSection(
+                            key: ValueKey(('reviews', operationId, missionId)),
+                            board: board,
+                            operationId: operationId,
+                            missionId: missionId,
+                          ),
+                          if (board.reportScopes.contains(
+                            'operation:$operationId',
+                          )) ...[
+                            const SizedBox(height: 16),
+                            MissionReportsSection(
+                              key: ValueKey((
+                                'reports',
+                                operationId,
+                                missionId,
+                              )),
+                              board: board,
+                              missionId: missionId,
+                              pages: pages,
+                              onRoute: onRoute,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    'issues' => OoHubTab(
+                      tab,
+                      'Linked issues',
+                      ListView(
+                        padding: const EdgeInsets.all(24),
+                        children: [
+                          LinkedIssuesSection(
+                            key: ValueKey((operationId, missionId)),
+                            board: board,
+                            operationId: operationId,
+                            missionId: missionId,
+                          ),
+                        ],
+                      ),
+                    ),
+                    _ => OoHubTab(
+                      tab,
+                      'Timeline',
+                      OperationTimelinePage(
+                        board: board,
+                        route: const OoRoute(OoPage.timeline)
+                            .withField('operation_id', operationId)
+                            .withField('mission_id', missionId),
+                        onRoute: onRoute,
+                        refreshEvery: board.limits.refresh.timeline,
+                      ),
+                    ),
+                  },
+              ],
+            ),
           ),
-          if (mission.state == 'queued') ...[
-            const SizedBox(height: 20),
-            WhyItMayWait(board: board, operationId: operationId),
-          ],
         ],
       ),
     );
   }
 }
 
-class _RunCard extends StatelessWidget {
-  const _RunCard({
+/// Every Run of a Mission, newest first, each kept after a retry: where it ran, how it ended,
+/// what it produced and its Agent's own last message.
+class MissionRunsTab extends StatelessWidget {
+  const MissionRunsTab({
+    required this.board,
+    required this.mission,
+    required this.attempts,
+    required this.pages,
+    required this.onRoute,
+    required this.onOpenRun,
+    super.key,
+  });
+
+  final MissionBoard board;
+  final MissionGroup mission;
+  final List<MissionRunSummary> attempts;
+  final List<OoPage> pages;
+  final ValueChanged<OoRoute> onRoute;
+  final ValueChanged<RunSummary> onOpenRun;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = OoTokens.of(context);
+    final held = {for (final attempt in attempts) attempt.station};
+    final unattached = [
+      for (final run in mission.runs)
+        if (!held.contains(run.stationId)) run,
+    ];
+    final newestFirst = [...attempts]
+      ..sort((a, b) => b.number.compareTo(a.number));
+    return ListView(
+      padding: const EdgeInsets.all(24),
+      children: [
+        if (attempts.isEmpty)
+          Text(
+            'No run is recorded for this Mission.',
+            style: TextStyle(color: tokens.muted),
+          ),
+        for (final attempt in newestFirst)
+          MissionRunCard(
+            board: board,
+            operationId: mission.operationId,
+            missionId: mission.missionId,
+            attempt: attempt,
+            runs: [
+              for (final run in mission.runs)
+                if (run.stationId == attempt.station) run,
+            ],
+            pages: pages,
+            onRoute: onRoute,
+            onOpenRun: onOpenRun,
+          ),
+        if (unattached.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            attempts.isEmpty ? 'RUNS' : 'OTHER RUNS',
+            style: ooSectionLabel(context),
+          ),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final run in unattached)
+                TextButton(
+                  onPressed: () => onOpenRun(run),
+                  child: Text('Open Run ${run.runId}'),
+                ),
+            ],
+          ),
+        ],
+        if (mission.state == 'queued') ...[
+          const SizedBox(height: 20),
+          WhyItMayWait(board: board, operationId: mission.operationId),
+        ],
+      ],
+    );
+  }
+}
+
+/// One Run of a Mission with its results.
+class MissionRunCard extends StatelessWidget {
+  const MissionRunCard({
+    required this.board,
+    required this.operationId,
+    required this.missionId,
     required this.attempt,
     required this.runs,
     required this.pages,
     required this.onRoute,
     required this.onOpenRun,
+    super.key,
   });
 
+  final MissionBoard board;
+  final String operationId;
+  final String missionId;
   final MissionRunSummary attempt;
 
   /// The Runs the board holds on this run's Station.
@@ -309,7 +450,9 @@ class _RunCard extends StatelessWidget {
     final stations = OoRoute(OoPage.stations)
         .withField('station_id', attempt.station);
     final canLink = pages.contains(OoPage.stations);
+    final runId = attempt.runId;
     return Card(
+      key: ValueKey('run-card-${attempt.number}'),
       margin: const EdgeInsets.only(bottom: 8),
       child: Padding(
         padding: const EdgeInsets.all(14),
@@ -356,13 +499,41 @@ class _RunCard extends StatelessWidget {
                 'Started: ${start.describe()}',
                 style: text.bodySmall?.copyWith(color: tokens.muted),
               ),
+            Text(
+              [?attempt.outcomeLabel, attempt.changesLabel].join(' · '),
+              key: ValueKey('run-result-${attempt.number}'),
+              style: text.bodyMedium,
+            ),
             if (attempt.verdict case final verdict?)
               Text(verdict.describe(), style: text.bodySmall),
             if (attempt.checkpointBranch case final branch?)
               Text(
                 'Checkpointed to branch $branch',
+                key: ValueKey('run-branch-${attempt.number}'),
                 style: text.bodySmall?.copyWith(color: tokens.muted),
               ),
+            for (final deliverable in attempt.deliverables)
+              Text('Deliverable: $deliverable', style: text.bodySmall),
+            for (final evidence in attempt.evidence)
+              Text(
+                'Probe: ${evidence.deliverable} ${evidence.result}'
+                '${evidence.detail.isEmpty ? '' : ' (${evidence.detail})'}',
+                style: text.bodySmall?.copyWith(color: tokens.muted),
+              ),
+            if (runId != null &&
+                (attempt.finalReport != null || attempt.state != null)) ...[
+              const SizedBox(height: 8),
+              Text(
+                "Its Agent's last message, in its own words: not checked.",
+                style: text.labelSmall?.copyWith(color: tokens.muted),
+              ),
+              OoDocumentView(
+                key: ValueKey(('run-report', runId)),
+                load: () =>
+                    board.loadRunDocument(operationId, missionId, runId),
+                fallback: attempt.finalReport,
+              ),
+            ],
             if (runs.isEmpty)
               Text(
                 'No Run of this Mission is recorded on this Station.',

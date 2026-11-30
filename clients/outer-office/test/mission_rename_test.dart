@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart' show FilledButton, TextField;
+import 'package:outer_office/widgets/oo_entity_hub.dart' show OoEntityHeader;
 import 'package:outer_office/main.dart';
 
 /// The Mission's UID: what its route and every link keep through a rename.
@@ -167,12 +168,18 @@ void main() {
       board,
       '/missions?operation_id=G&mission_id=$uid',
     );
-    expect(find.text('G › G-1'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(OoEntityHeader),
+        matching: find.text('G-1'),
+      ),
+      findsNWidgets(2),
+    );
     expect(find.text('Mission G-1'), findsOneWidget);
     expect(
       find.textContaining(uid),
-      findsNothing,
-      reason: 'people see the handle',
+      findsOneWidget,
+      reason: 'people see the handle; the UID is the copy chip alone',
     );
 
     await tester.tap(find.text('Rename'));
@@ -194,9 +201,21 @@ void main() {
       findsNothing,
       reason: 'the dialog closed',
     );
-    expect(find.text('G › G-build-fix'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(OoEntityHeader),
+        matching: find.text('G-build-fix'),
+      ),
+      findsNWidgets(2),
+    );
     expect(find.text('Mission G-build-fix'), findsOneWidget);
-    expect(find.text('G › G-1'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(OoEntityHeader),
+        matching: find.text('G-1'),
+      ),
+      findsNothing,
+    );
     final renames = requests.where(
       (request) => request.url.path.endsWith('/rename'),
     );
@@ -221,7 +240,13 @@ void main() {
         board,
         '/missions?operation_id=G&mission_id=G-old',
       );
-      expect(find.text('G › G-1'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(OoEntityHeader),
+          matching: find.text('G-1'),
+        ),
+        findsNWidgets(2),
+      );
       expect(lastLocation(reported), contains('mission_id=$uid'));
       expect(
         requests.any(
@@ -240,7 +265,13 @@ void main() {
       final board = gateway([]);
       addTearDown(board.dispose);
       await openAt(tester, board, '/missions?operation_id=G&mission_id=g-1');
-      expect(find.text('G › G-1'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(OoEntityHeader),
+          matching: find.text('G-1'),
+        ),
+        findsNWidgets(2),
+      );
     },
   );
 
