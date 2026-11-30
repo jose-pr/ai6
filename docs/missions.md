@@ -197,6 +197,10 @@ left out as if it did not exist, so a search cannot be used to learn that a Miss
 beyond them is not found) and `filter_bytes` (the longest any one filter). A request over a bound is refused
 `400`.
 
+In Outer Office, open **Search the Registry** on the Missions page to use these filters.
+Mission and Run deep links also look up individual records in the Registry when the board
+does not list them. The Mission's Runs tab shows retained attempts and their final messages.
+
 A standing order whose windows resume the last run's session (`resume = true`) is measured the same
 way: the tokens its resumed Runs have taken in (input, output and cache writes) are summed along the
 chain of Runs that shared one provider session. At or past `[harness] compact_at_tokens`, or

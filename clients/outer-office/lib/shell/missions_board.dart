@@ -243,6 +243,8 @@ class MissionGroup {
     required this.missionId,
     required this.runs,
     this.pending,
+    this.registryHandle,
+    this.registryHistory,
   });
 
   final String operationId;
@@ -251,6 +253,10 @@ class MissionGroup {
 
   /// Where a Mission with no Run stands; `null` for one that has Runs.
   final PendingMission? pending;
+
+  /// The handle and attempts from a direct Registry lookup.
+  final String? registryHandle;
+  final List<MissionRunSummary>? registryHistory;
 
   /// The Run that sets the Mission's state, by [currentRun]'s rule; `null` for a
   /// Mission that has none yet.

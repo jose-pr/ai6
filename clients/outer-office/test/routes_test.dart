@@ -315,12 +315,12 @@ void main() {
     expect(find.text('Mission l-failed'), findsNothing);
   });
 
-  testWidgets('a selected Mission the board does not hold says so', (
+  testWidgets('a selected Mission absent from the Registry says so', (
     tester,
   ) async {
     await openAt(tester, '/missions?operation_id=G&mission_id=gone');
     expect(
-      find.text('Mission gone of Operation G is not on this board.'),
+      find.text('Mission gone of Operation G was not found.'),
       findsOneWidget,
     );
   });

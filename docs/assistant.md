@@ -247,7 +247,7 @@ says so. When the person signs out, her tools stop working.
 | `report_clearances`, `report_source`, `report_versions` | Report clearances, the Report a source key names, a Report's prior revisions |
 | `accounts`, `account_pins`, `keys`, `sign_in_policy` | Accounts (never a password), an account's pins, the person's own keys (never a key's value) and how people may sign in |
 | `providers`, `libraries`, `models`, `resources`, `roster_effective`, `record_form` | Providers and libraries a Station loaded, the models it found, the kinds of record the gateway manages, an Operation as the roster resolves it, and a record kind's form |
-| `principals`, `run_context` | Names for people and groups, and what a Run was given |
+| `principals`, `run`, `run_context` | Names for people and groups, one Run from the Registry, and what a Run was given |
 
 `pools` without an Operation reads her own pools, `charges` with `scope` one charge in full,
 `compartments` with `id` one compartment, and `green_ink` with `view` the expired, rejected,

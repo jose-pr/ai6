@@ -61,6 +61,22 @@ fn states<'a>(missions: &'a Value, mission: &str) -> Vec<&'a str> {
 }
 
 #[tokio::test]
+async fn historical_run_lookup_reads_records_and_checks_mission_read() {
+    let served = served().await;
+    record(&served.registry, "m-ended", "G", "done", RunStatus::Ended);
+    record(&served.registry, "m-other", "L", "done", RunStatus::Ended);
+    for id in ["record-m-ended", "run-m-ended"] {
+        let response = get(&served.base, &served.viewer, &format!("/v1/runs/{id}")).await;
+        assert_eq!(response.status(), 200);
+        let run: Value = response.json().await.unwrap();
+        assert_eq!(run["mission_id"], "m-ended");
+        assert_eq!(run["state"], "done");
+    }
+    let hidden = get(&served.base, &served.viewer, "/v1/runs/record-m-other").await;
+    assert_eq!(hidden.status(), 404);
+}
+
+#[tokio::test]
 async fn a_restarted_gateway_lists_ended_verifying_and_live_runs_from_the_registry() {
     let served = served().await;
     record(&served.registry, "m-ended", "G", "done", RunStatus::Ended);

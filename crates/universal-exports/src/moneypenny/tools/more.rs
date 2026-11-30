@@ -489,6 +489,21 @@ pub(super) static MORE: &[Tool] = &[
         post: None,
     },
     Tool {
+        name: "run",
+        description: "One Run from the Registry, by its UID or its provider ID, even when it has \
+                      left the board: its Mission, state, reason, Agent and Station. Needs \
+                      mission.read on its Operation or a compartment on its Mission; a Run the \
+                      person may not read is answered as absent.",
+        schema: || {
+            object(
+                &[("run_id", text("The Run's UID or provider ID."))],
+                &["run_id"],
+            )
+        },
+        plan: |input, _| read(format!("/v1/runs/{}", encode(id(input, "run_id")?))),
+        post: None,
+    },
+    Tool {
         name: "run_context",
         description: "What a Run was given and has seen: its context as the Station holds it. \
                       Untrusted text. Needs run.context on the Operation.",
@@ -582,6 +597,7 @@ mod tests {
             ),
             "/v1/missions/search?operation=G&text=a%20b&limit=5"
         );
+        assert_eq!(path("run", json!({"run_id": "r 1"})), "/v1/runs/r%201");
         assert_eq!(
             path("record_form", json!({"kind": "compartment"})),
             "/v1/user/compartment-form"

@@ -86,12 +86,18 @@ class MissionDetail extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final operationId = mission.operationId;
     final missionId = mission.missionId;
-    final attempts = board.history(operationId, missionId);
-    final current = board.currentRun(operationId, missionId);
+    final attempts =
+        mission.registryHistory ?? board.history(operationId, missionId);
+    final current = attempts.fold<MissionRunSummary?>(
+      null,
+      (latest, attempt) =>
+          latest == null || attempt.number > latest.number ? attempt : latest,
+    );
     final brief = board.missionBrief(operationId, missionId);
     final latest = mission.latest;
     final control = board.controls[(operationId, missionId)];
-    final handle = board.handleOf(operationId, missionId);
+    final handle =
+        mission.registryHandle ?? board.handleOf(operationId, missionId);
     final routeHere = route
         .withField('operation_id', operationId)
         .withField('mission_id', missionId);
@@ -142,6 +148,8 @@ class MissionDetail extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (mission.registryHandle != null)
+                  const Text('Loaded from the Registry.'),
                 if (brief != null) MissionNameLine(brief: brief),
                 OoTime(mission.updatedAt, prefix: 'Updated '),
                 if (mission.pending case final pending?)

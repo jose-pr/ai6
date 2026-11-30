@@ -1443,29 +1443,10 @@ impl Gateway {
             else {
                 continue;
             };
-            let from_record = BoardRun {
-                agent: briefs
-                    .get(&(operation_id.clone(), record.mission_id.clone()))
-                    .cloned()
-                    .or_else(|| {
-                        record
-                            .launch
-                            .as_ref()
-                            .and_then(|launch| launch.agent.clone())
-                    }),
-                operation_id,
-                mission_id: record.mission_id.clone(),
-                run_id: provider,
-                state: record.result.as_ref().map(|result| result.state.clone()),
-                reason: record
-                    .result
-                    .as_ref()
-                    .and_then(|result| result.reason.clone()),
-                sequence: 0,
-                updated_at: Some(record_updated_at(&record)).filter(|at| *at > 0.0),
-                exposure: record.exposure.iter().map(|e| e.source.clone()).collect(),
-                station_id: Some(record.station.clone()),
-            };
+            let agent = briefs
+                .get(&(operation_id.clone(), record.mission_id.clone()))
+                .cloned();
+            let from_record = board_run_from_record(&record, operation_id, agent);
             runs.push(match overlaid {
                 Some(frames) if frames.sequence > 0 && !record.status.is_closed() => BoardRun {
                     exposure: from_record.exposure,
@@ -2035,6 +2016,7 @@ impl Gateway {
                 get(get_user_station_settings).put(put_user_station_settings),
             )
             .route("/v1/missions", get(missions))
+            .route("/v1/runs/{run_id}", get(filed_run))
             .route("/v1/missions/search", get(search::search))
             .route(
                 "/v1/missions/{id}/products",
@@ -2994,8 +2976,8 @@ async fn mission_detail(
                 });
             match queued {
                 Some(queued) => queued,
-                // A brief no Agent could take failed with its reason and never became a Mission.
-                None => unstarted::failed_brief(
+                // A historical Mission can be past the board's window or have no Run record.
+                None => unstarted::filed_mission(
                     &gateway,
                     person,
                     operation_id.as_str(),
@@ -3017,7 +2999,18 @@ async fn mission_detail(
     if let Some(registry) = gateway.registry.clone() {
         let (operation, mission_id) = (mission.operation_id.clone(), mission.mission_id.clone());
         let (usage, mut attempts) = tokio::task::spawn_blocking(move || {
-            let mut attempts = runs_by_mission(registry.runs()?);
+            let records = registry
+                .runs()?
+                .into_iter()
+                .filter(|record| {
+                    record.mission_id == mission_id
+                        && record
+                            .operation
+                            .as_deref()
+                            .is_none_or(|scope| scope == operation)
+                })
+                .collect();
+            let mut attempts = runs_by_mission(records);
             for attempt in attempts.get_mut(&mission_id).into_iter().flatten() {
                 attempt.final_report = registry
                     .final_report(&attempt.run_id)?
@@ -3756,6 +3749,99 @@ async fn authorized_board_runs(
 /// else its opening; zero when it recorded neither.
 fn record_updated_at(record: &ai6::RunRecord) -> f64 {
     record.closed_at.or(record.opened_at).unwrap_or(0.0)
+}
+
+fn board_run_from_record(
+    record: &ai6::RunRecord,
+    operation_id: String,
+    agent: Option<String>,
+) -> BoardRun {
+    BoardRun {
+        operation_id,
+        mission_id: record.mission_id.clone(),
+        run_id: record
+            .provider_id
+            .clone()
+            .unwrap_or_else(|| record.id.clone()),
+        state: record.result.as_ref().map(|result| result.state.clone()),
+        reason: record
+            .result
+            .as_ref()
+            .and_then(|result| result.reason.clone()),
+        sequence: 0,
+        updated_at: Some(record_updated_at(record)).filter(|at| *at > 0.0),
+        exposure: record
+            .exposure
+            .iter()
+            .map(|exposure| exposure.source.clone())
+            .collect(),
+        station_id: Some(record.station.clone()),
+        agent: agent.or_else(|| {
+            record
+                .launch
+                .as_ref()
+                .and_then(|launch| launch.agent.clone())
+        }),
+    }
+}
+
+/// Looks up a single historical Run even when it has aged out of the board or was superseded.
+async fn filed_run(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<BoardRun>, ApiError> {
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    RunId::new(id.clone()).map_err(|_| ApiError::not_found())?;
+    let registry = gateway.registry.clone().ok_or_else(ApiError::not_found)?;
+    let authorizer = gateway.authorizer()?;
+    let tree = operation_tree(&gateway).await?;
+    let run = tokio::task::spawn_blocking(move || -> std::io::Result<_> {
+        let record = match registry.run(&id)? {
+            Some(record) => record,
+            None => {
+                let mut matches = registry
+                    .runs()?
+                    .into_iter()
+                    .filter(|run| run.provider_id.as_deref() == Some(id.as_str()));
+                let Some(record) = matches.next().filter(|_| matches.next().is_none()) else {
+                    return Ok(None);
+                };
+                record
+            }
+        };
+        let filed = registry.filed_brief(&record.mission_id)?;
+        let brief = filed.as_ref().map(|filed| &filed.brief);
+        let Some(operation) = record
+            .operation
+            .as_deref()
+            .or_else(|| brief.and_then(|brief| brief.operation.as_deref()))
+        else {
+            return Ok(None);
+        };
+        let allowed = authorizer
+            .authorize(operation_request(
+                person.clone(),
+                "mission.read",
+                operation,
+                &tree,
+            ))
+            .is_ok_and(|decision| decision.allowed)
+            || authorizer.allows_mission(
+                &person,
+                ai6::CompartmentAction::MissionRead,
+                &record.mission_id,
+                operation,
+            );
+        let agent = brief
+            .filter(|brief| brief.operation.as_deref() == Some(operation))
+            .and_then(|brief| brief.agent.clone());
+        Ok(allowed.then(|| board_run_from_record(&record, operation.to_owned(), agent)))
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|_| ApiError::internal())?;
+    run.map(Json).ok_or_else(ApiError::not_found)
 }
 
 fn group_missions(runs: Vec<BoardRun>) -> Vec<BoardMission> {

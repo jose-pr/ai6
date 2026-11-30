@@ -234,10 +234,8 @@ fn name_of(registry: &Arc<dyn RegistryBackend>, key: &str) -> Option<String> {
         .map(|filed| filed.brief.display_name(256))
 }
 
-/// A brief filed `failed` that never became a Mission, which has no Run to find it by: the board
-/// answers it from the brief, with the reason it was filed with. `None` when the brief is not
-/// that, or the person may not read its Operation.
-pub(crate) async fn failed_brief(
+/// A Mission absent from the board. Its filed brief or latest Run still says where it stands.
+pub(crate) async fn filed_mission(
     gateway: &Gateway,
     person: Person,
     operation: &str,
@@ -249,23 +247,57 @@ pub(crate) async fn failed_brief(
     let authorizer = gateway.authorizer()?;
     let (operation, key) = (operation.to_owned(), key.to_owned());
     tokio::task::spawn_blocking(move || -> std::io::Result<Option<BoardMission>> {
-        let Some(filed) = registry.filed_brief(&key)? else {
-            return Ok(None);
+        let filed = registry.filed_brief(&key)?;
+        let latest = if filed.is_none() {
+            registry.latest_run(&key)?
+        } else {
+            None
         };
-        if filed.state != "failed" || filed.brief.operation.as_deref() != Some(operation.as_str()) {
+        let recorded_operation = filed
+            .as_ref()
+            .and_then(|filed| filed.brief.operation.as_deref())
+            .or_else(|| latest.as_ref().and_then(|run| run.operation.as_deref()));
+        if recorded_operation != Some(operation.as_str()) {
             return Ok(None);
         }
         let tree = OperationTree::from_check_ins(&registry.stations(Duration::MAX)?);
         let allowed = authorizer
-            .authorize(operation_request(person, "mission.read", &operation, &tree))
-            .is_ok_and(|decision| decision.allowed);
+            .authorize(operation_request(
+                person.clone(),
+                "mission.read",
+                &operation,
+                &tree,
+            ))
+            .is_ok_and(|decision| decision.allowed)
+            || authorizer.allows_mission(
+                &person,
+                ai6::CompartmentAction::MissionRead,
+                &key,
+                &operation,
+            );
         if !allowed {
             return Ok(None);
         }
+        if let Some(run) = latest {
+            let run = crate::board_run_from_record(&run, operation, None);
+            return Ok(crate::group_missions(vec![run]).into_iter().next());
+        }
+        let Some(filed) = filed else {
+            return Ok(None);
+        };
         let outcome = filed.outcome.unwrap_or_default();
+        let state = match filed.state.as_str() {
+            "new" => "queued",
+            "claimed" => "working",
+            state => state,
+        };
+        let placement = outcome
+            .get("placement")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
         let pending = BoardPending {
-            state: "failed".to_owned(),
-            kind: "failed".to_owned(),
+            state: state.to_owned(),
+            kind: if placement { "failed" } else { "filed" }.to_owned(),
             reason: outcome
                 .get("reason")
                 .and_then(serde_json::Value::as_str)
@@ -276,10 +308,7 @@ pub(crate) async fn failed_brief(
             station: None,
             name: Some(filed.brief.display_name(256)),
             at: None,
-            placement: outcome
-                .get("placement")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false),
+            placement,
         };
         let (_, mut mission) = pending_mission(&operation, &key, pending);
         mission.handle = filed.brief.shown_handle();

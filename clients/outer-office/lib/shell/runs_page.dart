@@ -66,7 +66,7 @@ List<RunSummary> routeRuns(MissionBoard board, OoRoute route) {
 /// Every Run on the board, filtered and sorted by the route, in a table; a row opens the
 /// Run. The route's `run_id` shows that Run's facts above the table, read-only.
 /// On a phone the table is a list of rows, in the same order.
-class RunsPage extends StatelessWidget {
+class RunsPage extends StatefulWidget {
   const RunsPage({
     required this.board,
     required this.route,
@@ -80,6 +80,27 @@ class RunsPage extends StatelessWidget {
   final ValueChanged<OoRoute> onRoute;
   final ValueChanged<RunSummary> onOpen;
 
+  @override
+  State<RunsPage> createState() => _RunsPageState();
+}
+
+class _RunsPageState extends State<RunsPage> {
+  MissionBoard get board => widget.board;
+  OoRoute get route => widget.route;
+  ValueChanged<OoRoute> get onRoute => widget.onRoute;
+  ValueChanged<RunSummary> get onOpen => widget.onOpen;
+
+  Future<RunSummary?>? _filedRun;
+
+  @override
+  void didUpdateWidget(RunsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.board != board ||
+        oldWidget.route['run_id'] != route['run_id']) {
+      _filedRun = null;
+    }
+  }
+
   // The width the page has, not the window's: a docked chat takes part of it.
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -87,7 +108,8 @@ class RunsPage extends StatelessWidget {
   );
 
   Widget _page(double width) {
-    if (board.runs.isEmpty) {
+    final selectedId = route['run_id'];
+    if (board.runs.isEmpty && selectedId == null) {
       if (boardProblem(board, BoardSource.board) case final problem?) {
         return problem;
       }
@@ -103,10 +125,14 @@ class RunsPage extends StatelessWidget {
       );
     }
     final runs = routeRuns(board, route);
-    final selectedId = route['run_id'];
+    final operationId = route['operation_id'];
     final selected = selectedId == null
         ? null
-        : board.runs.where((run) => run.runId == selectedId);
+        : board.runs.where(
+            (run) =>
+                run.runId == selectedId &&
+                (operationId == null || run.operationId == operationId),
+          );
     final controls = Padding(
       padding: const EdgeInsets.fromLTRB(24, 12, 12, 0),
       child: Row(
@@ -125,9 +151,34 @@ class RunsPage extends StatelessWidget {
     );
     final details = switch (selected) {
       null => null,
-      final found when found.isEmpty => Padding(
-        padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
-        child: Text('Run $selectedId is not on this board.'),
+      final found when found.isEmpty => FutureBuilder<RunSummary?>(
+        key: ValueKey(selectedId),
+        future: _filedRun ??= board.findRun(selectedId!),
+        builder: (context, read) {
+          if (read.connectionState != ConnectionState.done) {
+            return const LinearProgressIndicator();
+          }
+          if (read.hasError) {
+            return TextButton(
+              onPressed: () => setState(() => _filedRun = null),
+              child: const Text('Could not read the Run. Try again'),
+            );
+          }
+          final run = read.data;
+          if (run == null ||
+              (operationId != null && operationId != run.operationId)) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+              child: Text('Run $selectedId was not found.'),
+            );
+          }
+          return _RunFacts(
+            run: run,
+            handle: board.handleOf(run.operationId, run.missionId),
+            onOpen: onOpen,
+            filed: true,
+          );
+        },
       ),
       final found => _RunFacts(
         run: found.first,
@@ -266,6 +317,7 @@ class _RunFacts extends StatelessWidget {
     required this.run,
     required this.handle,
     required this.onOpen,
+    this.filed = false,
   });
 
   final RunSummary run;
@@ -273,6 +325,7 @@ class _RunFacts extends StatelessWidget {
   /// What its Mission is called.
   final String handle;
   final ValueChanged<RunSummary> onOpen;
+  final bool filed;
 
   @override
   Widget build(BuildContext context) {
@@ -302,6 +355,7 @@ class _RunFacts extends StatelessWidget {
                   if (run.reason case final reason?) reasonWords(reason),
                 ].join(' · '),
               ),
+              if (filed) const Text('Loaded from the Registry.'),
               if (run.exposure.isNotEmpty)
                 Text('Has read: ${run.exposure.join(', ')}'),
             ],

@@ -75,6 +75,7 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         "/v1/operations/{operation_id}/missions/{mission_id}",
         Cover::Tool("mission"),
     ),
+    ("GET", "/v1/runs/{run_id}", Cover::Tool("run")),
     ("GET", "/v1/reports", Cover::Tool("reports")),
     ("POST", "/v1/reports", Cover::Tool("file_report")),
     (

@@ -10,6 +10,7 @@ import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
 import 'mission_detail.dart';
 import 'missions_board.dart';
+import 'missions_search.dart';
 import 'missions_table.dart';
 import '../widgets/oo_data_table.dart' show OoTablePreferences;
 import 'oo_empty.dart';
@@ -54,19 +55,7 @@ class MissionsPage extends StatefulWidget {
 class _MissionsPageState extends State<MissionsPage> {
   RunSummary? _selectedWebRun;
 
-  /// The route's Mission IDs the gateway was asked about because no Mission on the board goes
-  /// by them, each with what it answered: a handle a Mission had before a rename still opens it.
-  final _asked = <String, String?>{};
-
-  /// Asks the gateway which Mission [id] names, then opens it by its UID.
-  Future<void> _lookUp(String id) async {
-    final found = await board.findMission(route['operation_id'], id);
-    if (!mounted) return;
-    setState(() => _asked[id] = found);
-    if (found != null && found != id && route['mission_id'] == id) {
-      widget.onRoute(route.withField('mission_id', found));
-    }
-  }
+  Future<MissionGroup?>? _filedMission;
 
   /// The Missions the route's compartment covers, as (Operation, Mission), once read.
   Set<(String, String)>? _inCompartment;
@@ -113,6 +102,11 @@ class _MissionsPageState extends State<MissionsPage> {
   @override
   void didUpdateWidget(MissionsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.board != board ||
+        oldWidget.route['operation_id'] != route['operation_id'] ||
+        oldWidget.route['mission_id'] != route['mission_id']) {
+      _filedMission = null;
+    }
     if (oldWidget.route['compartment'] != route['compartment']) {
       unawaited(_readCompartment());
     }
@@ -163,32 +157,43 @@ class _MissionsPageState extends State<MissionsPage> {
         ? null
         : routeMissions(board, route).firstOrNull;
     final queue = _queue(context, listRoute, showRunPane, selected);
-    if (missionId != null &&
-        selected == null &&
-        !_asked.containsKey(missionId)) {
-      _asked[missionId] = null;
-      unawaited(_lookUp(missionId));
-      return EmptyFilter(text: 'Looking for Mission $missionId…');
-    }
-    if (missionId != null && selected == null) {
-      return EmptyFilter(
-        text:
-            'Mission $missionId of Operation ${OperationNames.of('${route['operation_id']}')} is not on this '
-            'board.',
-      );
-    }
-    final detail = selected == null
-        ? null
-        : MissionDetail(
-            key: ValueKey((selected.operationId, selected.missionId)),
-            board: board,
-            mission: selected,
-            route: route,
-            pages: widget.pages,
-            onRoute: widget.onRoute,
-            onOpenRun: (run) => _openRun(context, run),
-            onClose: () => widget.onRoute(listRoute),
-          );
+    Widget missionDetail(MissionGroup selected) => MissionDetail(
+      key: ValueKey((selected.operationId, selected.missionId)),
+      board: board,
+      mission: selected,
+      route: route,
+      pages: widget.pages,
+      onRoute: widget.onRoute,
+      onOpenRun: (run) => _openRun(context, run),
+      onClose: () => widget.onRoute(listRoute),
+    );
+    final operation = route['operation_id'];
+    final detail = selected != null
+        ? missionDetail(selected)
+        : missionId != null && operation != null
+        ? FutureBuilder<MissionGroup?>(
+            key: ValueKey((operation, missionId)),
+            future: _filedMission ??= board.findMission(operation, missionId),
+            builder: (context, read) {
+              if (read.connectionState != ConnectionState.done) {
+                return EmptyFilter(text: 'Looking for Mission $missionId…');
+              }
+              if (read.hasError) {
+                return Center(
+                  child: TextButton(
+                    onPressed: () => setState(() => _filedMission = null),
+                    child: const Text('Could not read the Mission. Try again'),
+                  ),
+                );
+              }
+              if (read.data case final mission?) return missionDetail(mission);
+              return EmptyFilter(
+                text:
+                    'Mission $missionId of Operation ${OperationNames.of(operation)} was not found.',
+              );
+            },
+          )
+        : null;
     if (!beside) return detail ?? queue;
     final run = _selectedWebRun;
     final pane = run != null && showRunPane
@@ -258,6 +263,14 @@ class _MissionsPageState extends State<MissionsPage> {
         SliverToBoxAdapter(
           child: OoFilterBar(route: listRoute, onRoute: widget.onRoute),
         ),
+        if (!board.demo && listRoute['compartment'] == null)
+          SliverToBoxAdapter(
+            child: MissionsSearch(
+              board: board,
+              route: listRoute,
+              onRoute: widget.onRoute,
+            ),
+          ),
         if (_creatable.isNotEmpty && missions.isNotEmpty)
           SliverToBoxAdapter(
             child: Padding(

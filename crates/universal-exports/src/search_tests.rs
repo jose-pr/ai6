@@ -33,6 +33,31 @@ const ROLES: &str = r#"
     role = "viewer"
 "#;
 
+#[tokio::test]
+async fn mission_detail_finds_a_finished_brief_without_a_board_run() {
+    let served = served_with_roster(ROLES, None).await;
+    let (build, _, _) = seed(&served);
+    let get = |token: &str, operation: &str| {
+        reqwest::Client::new()
+            .get(format!(
+                "{}/v1/operations/{operation}/missions/{}",
+                served.base,
+                build.shown_handle()
+            ))
+            .bearer_auth(token)
+            .send()
+    };
+    let response = get(&served.viewer, "G").await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let value: Value = response.json().await.unwrap();
+    assert_eq!(value["mission_id"], build.key());
+    assert_eq!(value["pending"]["state"], "done");
+    assert_eq!(
+        get(&served.operator, "L").await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
 fn mission(registry: &dyn RegistryBackend, operation: &str, title: &str, body: &str) -> Brief {
     let brief: Brief = serde_json::from_value(json!({
         "title": title, "body": body, "id": title, "operation": operation, "agent": "007",

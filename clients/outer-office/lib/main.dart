@@ -4206,28 +4206,71 @@ class MissionBoard extends ChangeNotifier
       id == missionId ||
       handleOf(operationId, missionId).toLowerCase() == id.toLowerCase();
 
-  /// The UID of the Mission [id] names, in [operationId] when one is given: its UID, or any
-  /// handle it had, as Universal Exports looks it up; `null` when it names none this person
-  /// may read.
-  Future<String?> findMission(String? operationId, String id) async {
+  /// Searches the Registry's briefs and outcomes in Universal Exports.
+  Future<({List<Map<String, dynamic>> missions, bool more})> searchMissions(
+    Map<String, String> filters,
+  ) async {
+    final query = Uri(queryParameters: filters).query;
+    final response = await _core('/v1/missions/search?$query');
+    if (response?.statusCode != 200) {
+      throw GatewayRefused(response?.statusCode ?? 0, 'Mission search failed.');
+    }
+    final page = jsonDecode(response!.body) as Map<String, dynamic>;
+    return (
+      missions: (page['missions'] as List<dynamic>)
+          .cast<Map<String, dynamic>>(),
+      more: page['more'] as bool,
+    );
+  }
+
+  /// The Mission [id] names by UID or handle, even when it is absent from the board.
+  Future<MissionGroup?> findMission(String operationId, String id) async {
     if (demo || accessToken == null) return null;
     final response = await _core(
-      '/v1/missions?mission=${Uri.encodeQueryComponent(id)}'
-      '${operationId == null ? '' : '&operation=${Uri.encodeQueryComponent(operationId)}'}',
+      '/v1/operations/${Uri.encodeComponent(operationId)}'
+      '/missions/${Uri.encodeComponent(id)}',
     );
-    if (response?.statusCode != 200) return null;
-    final found = (jsonDecode(response!.body) as List<dynamic>)
-        .cast<Map<String, dynamic>>();
-    if (found.length != 1) return null;
-    final mission = found.single;
-    if (mission['handle'] case final String handle) {
-      missionHandles = {
-        ...missionHandles,
-        (mission['operation_id'] as String, mission['mission_id'] as String):
-            handle,
-      };
+    if (response?.statusCode == 404) return null;
+    if (response?.statusCode != 200) {
+      throw GatewayRefused(
+        response?.statusCode ?? 0,
+        'The Mission could not be read.',
+      );
     }
-    return mission['mission_id'] as String;
+    final mission = jsonDecode(response!.body) as Map<String, dynamic>;
+    return MissionGroup(
+      operationId: mission['operation_id'] as String,
+      missionId: mission['mission_id'] as String,
+      runs: [
+        for (final run in mission['runs'] as List<dynamic>)
+          RunSummary.fromJson(run as Map<String, dynamic>),
+      ],
+      pending: switch (mission['pending']) {
+        final Map<String, dynamic> pending => PendingMission.fromJson(pending),
+        _ => null,
+      },
+      registryHandle: mission['handle'] as String,
+      registryHistory: [
+        for (final run in mission['history'] as List<dynamic>? ?? const [])
+          MissionRunSummary.fromJson(run as Map<String, dynamic>),
+      ],
+    );
+  }
+
+  /// Reads a Run that is absent from the board.
+  Future<RunSummary?> findRun(String id) async {
+    if (demo || accessToken == null) return null;
+    final response = await _core('/v1/runs/${Uri.encodeComponent(id)}');
+    if (response?.statusCode == 404) return null;
+    if (response?.statusCode != 200) {
+      throw GatewayRefused(
+        response?.statusCode ?? 0,
+        'The Run could not be read.',
+      );
+    }
+    return RunSummary.fromJson(
+      jsonDecode(response!.body) as Map<String, dynamic>,
+    );
   }
 
   /// Gives a Mission the handle [handle]; its UID, and every route to it, stays. A refusal is
@@ -6131,6 +6174,7 @@ class PendingMission {
           '${_next(now)}',
     'recovering' => 'Waiting to be resumed after a restart',
     'failed' => 'Failed before it started',
+    'filed' => name ?? stateLine(state, reason),
     _ => 'Queued',
   };
 
