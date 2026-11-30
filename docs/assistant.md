@@ -1179,7 +1179,11 @@ and it cannot navigate the top window. Dashboards read **live** data: each feed 
 with input fixed at publish, run when the page asks for `data/NAME` (from a file at the top
 of the page, such as its `index.html`) as the page's viewer, so a viewer sees only what their own
 permissions allow and a revoked grant applies at once. A bundle with a top-level `data/`
-directory is refused, so no file can stand in for a feed.
+directory is refused, so no file can stand in for a feed. A file's name in a page is a plain
+name on every platform: no hidden name, `\`, `:` (a Windows drive or stream, as in `D:x`), device
+name (`CON`, `NUL`, `COM1`, `LPT1` and the rest, with or without an extension) or trailing dot or
+space, and what the Station reads and the gateway stores is checked against the page's own
+directory by its path components, so no name can name a place outside it.
 Feeds read; they never propose or send. A feed is held to its person, who made the page: a
 publish or a replace is refused when the person may not run that read with that input
 themselves, since the page would otherwise read it for whoever opens it. A feed reads as the

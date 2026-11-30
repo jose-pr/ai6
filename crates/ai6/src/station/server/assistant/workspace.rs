@@ -675,12 +675,17 @@ fn read_page(
         || rest
             .iter()
             .any(|part| part.is_empty() || *part == "." || *part == ".." || part.starts_with('.'))
+        || !rest.iter().all(|part| plain_part(part))
     {
         return Err(format!(
-            "{path:?} is not a path under personal/ or scratch/ without hidden names"
+            "{path:?} is not a path under personal/ or scratch/ without hidden names, drives \
+             or device names"
         ));
     }
     let target = in_tree(area, path);
+    if !inside_area(area, &target) {
+        return Err(format!("{path:?} is not a path inside her area"));
+    }
     no_links(area, &target).map_err(|error| error.to_string())?;
     let mut found: Vec<(String, PathBuf)> = Vec::new();
     let name = rest.last().copied().unwrap_or(root).to_owned();
@@ -695,6 +700,13 @@ fn read_page(
             file.to_path_buf(),
         ));
     });
+    if let Some((relative, _)) = found
+        .iter()
+        .find(|(relative, _)| !relative.split('/').all(plain_part))
+    {
+        // A name the gateway's Windows paths would read as a drive, a stream or a device.
+        return Err(format!("{relative} is not a name a page may hold"));
+    }
     if found.is_empty() {
         return Err(format!("{path} holds no file she may publish"));
     }
@@ -785,6 +797,43 @@ fn file_digest(path: &Path) -> Option<String> {
         }
     }
     Some(PeerId::from_bytes(hasher.finalize().into()).hex())
+}
+
+/// Whether `part` is a plain name on every platform a page is stored on: no `:` (a drive or a
+/// stream), no device name (`CON`, `NUL`, `COM1`, `LPT1` and the rest, with or without an
+/// extension), no trailing dot or space. The gateway holds the same rule for what it stores.
+fn plain_part(part: &str) -> bool {
+    let stem = part
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    let numbered = ["COM", "LPT"].iter().any(|prefix| {
+        stem.strip_prefix(prefix).is_some_and(|digit| {
+            let mut chars = digit.chars();
+            matches!(
+                (chars.next(), chars.next()),
+                (Some('0'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}'), None)
+            )
+        })
+    });
+    !part.contains(':')
+        && !part.ends_with(['.', ' '])
+        && !numbered
+        && !matches!(
+            stem.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        )
+}
+
+/// Whether `target`, joined from `/`-separated names, is under `area` by its components and
+/// holds only plain names: on Windows joining `D:x` replaces `area`.
+fn inside_area(area: &Path, target: &Path) -> bool {
+    target.strip_prefix(area).is_ok_and(|rest| {
+        rest.components()
+            .all(|part| matches!(part, Component::Normal(_)))
+    })
 }
 
 /// The path of `file`, a `/`-separated path relative to `root`.
@@ -914,12 +963,36 @@ mod tests {
             r"personal\site",
             "personal/missing",
             "personal",
+            // On the gateway's Windows paths these are a drive, a stream or a device.
+            "personal/D:Users/Public/evil.html",
+            "personal/site/C:../x",
+            "personal/site/index.html:stream",
+            "personal/CON",
+            "personal/site/nul.html",
+            "personal/site/COM1.txt",
+            "personal/site.",
+            "personal/site ",
         ] {
             assert!(
                 read_page(&area, refused, &limits()).is_err(),
                 "{refused} was read"
             );
         }
+        assert!(read_page(&area, "personal/site/index.html", &limits()).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_a_windows_gateway_would_read_as_a_drive_is_refused_not_listed() {
+        let (_root, area) = page_area();
+        let site = area.join(PERSONAL).join("site");
+        for name in ["D:evil.html", "aux.txt", "trailing."] {
+            fs::write(site.join(name), "x").unwrap();
+            let error = read_page(&area, "personal/site", &limits()).unwrap_err();
+            assert!(error.contains(name), "{error}");
+            fs::remove_file(site.join(name)).unwrap();
+        }
+        assert!(read_page(&area, "personal/site", &limits()).is_ok());
     }
 
     #[test]

@@ -243,16 +243,55 @@ pub(crate) fn inline_name(format: &str) -> Option<&'static str> {
 }
 
 /// A page path as stored: `/`-separated, no empty part or hidden name (so no `.` or `..`),
-/// no backslash or control
-/// character, at most 512 bytes and 255 to a part.
+/// no backslash or control character, at most 512 bytes and 255 to a part, and nothing a
+/// Windows path reads as more than a name inside its directory: no `:` (a drive, as in
+/// `D:x`, or a stream), no device name (`CON`, `NUL`, `COM1` and the rest, with or without an
+/// extension), no trailing dot or space.
 pub(crate) fn valid_path(path: &str) -> bool {
     !path.is_empty()
         && path.len() <= 512
         && !path.contains('\\')
         && !path.chars().any(char::is_control)
-        && path
-            .split('/')
-            .all(|part| !part.is_empty() && !part.starts_with('.') && part.len() <= 255)
+        && path.split('/').all(|part| {
+            !part.is_empty()
+                && !part.starts_with('.')
+                && part.len() <= 255
+                && !part.contains(':')
+                && !part.ends_with(['.', ' '])
+                && !is_device_name(part)
+        })
+}
+
+/// Whether Windows reads `part` as a device (`CON`, `PRN`, `AUX`, `NUL`, `COM0` to `COM9`,
+/// `LPT0` to `LPT9`, `CONIN$`, `CONOUT$`), whatever follows its first dot.
+fn is_device_name(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or_default().trim_end();
+    let upper = stem.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ["COM", "LPT"].iter().any(|prefix| {
+        upper.strip_prefix(prefix).is_some_and(|digit| {
+            let mut chars = digit.chars();
+            matches!(
+                (chars.next(), chars.next()),
+                (Some('0'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}'), None)
+            )
+        })
+    })
+}
+
+/// `path`, the `/`-separated name of a page file, under `base`: `None` unless the result is
+/// still inside `base` by its components and holds only plain names, which a part such as
+/// `D:x` or `C:..` is not on Windows, where joining it replaces or climbs out of `base`.
+pub(crate) fn inside(base: &std::path::Path, path: &str) -> Option<PathBuf> {
+    let at = path
+        .split('/')
+        .fold(base.to_path_buf(), |at, part| at.join(part));
+    let rest = at.strip_prefix(base).ok()?;
+    rest.components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)))
+        .then_some(at)
 }
 
 /// Markdown rendered as a page: tables, strikethrough and task lists; raw HTML is kept, the
@@ -771,9 +810,8 @@ impl PageStore {
             .join(format!("{}.tmp-{}", page.id, uuid::Uuid::new_v4().simple()));
         let write = || -> io::Result<()> {
             for (path, bytes) in files {
-                let at = path
-                    .split('/')
-                    .fold(temp.join("files"), |at, part| at.join(part));
+                let at = inside(&temp.join("files"), path)
+                    .ok_or_else(|| io::Error::other(format!("{path} is not inside the page")))?;
                 if let Some(parent) = at.parent() {
                     std::fs::create_dir_all(parent)?;
                 }
@@ -862,11 +900,7 @@ impl PageStore {
         if !page.files.iter().any(|file| file.path == path) {
             return None;
         }
-        let at = path
-            .split('/')
-            .fold(self.dir.join(&page.id).join("files"), |at, part| {
-                at.join(part)
-            });
+        let at = inside(&self.dir.join(&page.id).join("files"), path)?;
         std::fs::read(at).ok()
     }
 

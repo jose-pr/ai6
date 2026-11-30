@@ -84,8 +84,48 @@ fn page_paths_refuse_what_could_leave_the_page() {
         "a\nb",
         &"x".repeat(513),
         &format!("{}/x", "y".repeat(256)),
+        // On Windows `D:x` replaces the page directory in a join, and `C:..` climbs out of it.
+        "D:Users/Public/evil.html",
+        "C:../x",
+        "a/D:x.html",
+        "page.txt:stream",
+        "CON",
+        "con.txt",
+        "a/NUL.html",
+        "aux.x.y",
+        "COM1",
+        "lpt9.log",
+        "COM\u{b9}",
+        "CONIN$",
+        "page.",
+        "a/b ",
+        "a /b",
     ] {
         assert!(!valid_path(bad), "{bad:?}");
+    }
+    for good in [
+        "console.html",
+        "com10.txt",
+        "COM.js",
+        "lpt.css",
+        "a.b.c",
+        "nul-x/y.txt",
+    ] {
+        assert!(valid_path(good), "{good}");
+    }
+}
+
+#[test]
+fn a_joined_page_path_stays_under_the_page_by_its_components() {
+    let base = std::path::Path::new("pages").join("p").join("files");
+    let at = inside(&base, "a/b.js").unwrap();
+    assert_eq!(at, base.join("a").join("b.js"));
+    for hostile in ["..", "a/../../x", "/abs", "D:x", "C:../x", "C:\\x"] {
+        // The path check already refuses these; the join must not rely on it.
+        let joined = inside(&base, hostile);
+        if cfg!(windows) || hostile.split('/').any(|part| part == "..") {
+            assert!(joined.is_none(), "{hostile}: {joined:?}");
+        }
     }
 }
 
@@ -411,7 +451,15 @@ fn a_public_link_is_kept_while_on_and_ends_with_its_page() {
 fn a_station_upload_is_refused_for_bad_paths_sizes_counts_and_another_station() {
     let (_dir, store) = store();
     let defaults = AssistantPageLimits::default();
-    for path in ["../x", ".git/config", "a//b", ""] {
+    for path in [
+        "../x",
+        ".git/config",
+        "a//b",
+        "",
+        "D:Users/Public/evil.html",
+        "C:../x",
+        "nul.html",
+    ] {
         assert!(
             store
                 .stage_file("hq", "c", "d", path, vec![1], &defaults)
