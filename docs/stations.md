@@ -580,7 +580,7 @@ queue; those have no `station` to check.
 
 ### Renew a Station certificate without interrupting it
 
-Phase 4 is certificate **renewal** with the Station's **same existing keys** (`sealing.key` and
+This procedure is certificate **renewal** with the Station's **same existing keys** (`sealing.key` and
 `sealing.sign`) for expiry — for example, the deployed Stations' serial-1 certificates, which expire on
 **2027-02-26**. Renew each Station early enough to allow seven days of overlap, one Station at a time.
 
