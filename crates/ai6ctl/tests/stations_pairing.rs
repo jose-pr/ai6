@@ -390,3 +390,79 @@ async fn stations_pair_invite_joins_second_station_and_shows_both_in_stations_li
         .unwrap();
     assert_eq!(device_joined.mode, "device flow");
 }
+
+#[tokio::test]
+async fn submit_reads_pin_from_stdin_and_refuses_pin_on_argv() {
+    use std::io::Write as _;
+    use std::process::Stdio;
+
+    let (tx, rx) = oneshot::channel::<Value>();
+    let captured = Arc::new(tokio::sync::Mutex::new(Some(tx)));
+    let app = axum::Router::new().route(
+        "/v1/user/stations/pairing/submit",
+        axum::routing::post({
+            let captured = captured.clone();
+            move |axum::Json(body): axum::Json<Value>| {
+                let captured = captured.clone();
+                async move {
+                    if let Some(sender) = captured.lock().await.take() {
+                        let _ = sender.send(body);
+                    }
+                    axum::Json(json!({"station_id": "hq", "submitted": true}))
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let server = format!("http://{addr}");
+
+    // Passing a PIN in argv must be refused before any network request is made.
+    let argv_refused = run_ai6ctl(
+        &server,
+        "unused-token",
+        &["stations", "pair", "submit", "654321"],
+    )
+    .await;
+    assert!(!argv_refused.status.success());
+
+    // Piping the PIN on stdin submits it without putting the secret in argv.
+    let out = tokio::task::spawn_blocking(move || {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_ai6ctl"))
+            .args([
+                "--timeout",
+                "10",
+                "--server",
+                &server,
+                "stations",
+                "pair",
+                "submit",
+                "--slot",
+                "2",
+            ])
+            .env("UNEX_ACCESS_TOKEN", "unused-token")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(b"654321\n").unwrap();
+        child.wait_with_output().unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let received = tokio::time::timeout(Duration::from_secs(5), rx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(received["slot"], 2);
+    assert_eq!(received["pin"], "654321");
+}

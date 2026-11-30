@@ -164,7 +164,7 @@ pub struct PairingShownPin {
 }
 
 /// Newly created invitation link returned directly to the operator who requested it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PairingInvitation {
     /// Inviting Station's id.
     pub station_id: String,
@@ -176,6 +176,9 @@ pub struct PairingInvitation {
     pub uses: u32,
     /// Normalized lifetime string.
     pub valid_for: String,
+    /// Unix epoch seconds when the invitation expires.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires: Option<f64>,
 }
 
 /// Details of one pending or decided device-flow joiner shown before/after approval.

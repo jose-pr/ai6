@@ -51,15 +51,11 @@ pub(crate) enum PairCommand {
         /// Device-flow code to inspect (`id`, `source` and untrusted claimed `label`).
         code: Option<String>,
     },
-    /// Submit a PIN shown by a joining Station (`submit [SLOT] PIN` or `submit --slot SLOT PIN`).
+    /// Submit a PIN shown by a joining Station (read from a hidden prompt or standard input).
     Submit {
         /// Waiting PIN slot number when multiple slots are open.
         #[arg(long)]
         slot: Option<u8>,
-        /// Either SLOT (when followed by PIN) or PIN.
-        first: String,
-        /// PIN when SLOT is passed as the first positional argument.
-        second: Option<String>,
     },
     /// Approve a waiting device-flow joiner by its user code and inspected peer id.
     Approve {
@@ -98,6 +94,64 @@ fn device_lines(device: &PairingDevice) -> String {
         plain(device.source.as_deref().unwrap_or("an address not shown")),
         plain(&device.label),
     )
+}
+
+#[cfg(unix)]
+struct EchoGuard(bool);
+
+#[cfg(unix)]
+impl EchoGuard {
+    fn suppress() -> Self {
+        let suppressed = std::process::Command::new("stty")
+            .arg("-echo")
+            .stdin(std::process::Stdio::inherit())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success());
+        Self(suppressed)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for EchoGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            let _ = std::process::Command::new("stty")
+                .arg("echo")
+                .stdin(std::process::Stdio::inherit())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+    }
+}
+
+fn read_pin_from_stdin() -> Result<String, String> {
+    use std::io::{BufRead as _, IsTerminal as _, Write as _};
+    let stdin = std::io::stdin();
+    let mut line = String::new();
+    if stdin.is_terminal() {
+        eprint!("PIN: ");
+        let _ = std::io::stderr().flush();
+        #[cfg(unix)]
+        let _echo = EchoGuard::suppress();
+        stdin
+            .lock()
+            .read_line(&mut line)
+            .map_err(|_| "could not read PIN from standard input".to_owned())?;
+        eprintln!();
+    } else {
+        stdin
+            .lock()
+            .read_line(&mut line)
+            .map_err(|_| "could not read PIN from standard input".to_owned())?;
+    }
+    let pin = line.trim().to_owned();
+    if pin.is_empty() {
+        return Err("PIN cannot be empty".to_owned());
+    }
+    Ok(pin)
 }
 
 fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
@@ -224,24 +278,8 @@ pub(crate) async fn run_pair(
                 println!("  weakened: {}", plain(weakened));
             }
         }
-        PairCommand::Submit {
-            slot,
-            first,
-            second,
-        } => {
-            let (slot, pin) = match (slot, second) {
-                (Some(_), Some(_)) => {
-                    return Err("pass either --slot SLOT PIN or SLOT PIN, not both".to_owned());
-                }
-                (Some(slot), None) => (Some(slot), first),
-                (None, Some(pin)) => {
-                    let parsed = first
-                        .parse::<u8>()
-                        .map_err(|_| format!("{:?} is not a slot number", plain(&first)))?;
-                    (Some(parsed), pin)
-                }
-                (None, None) => (None, first),
-            };
+        PairCommand::Submit { slot } => {
+            let pin = read_pin_from_stdin()?;
             let target = pairing_url(server, &["submit"], station_ref)?;
             let body = json!({
                 "station_id": station_ref,

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
@@ -34,8 +36,67 @@ class _StationPairingPanelState extends State<StationPairingPanel> {
   StationPairingInvitation? _invitation;
   StationPairingPin? _shownPin;
   StationPairingDevice? _device;
+  Timer? _invitationTimer;
+  Timer? _pinTimer;
 
   String get _stationId => widget.station.stationId;
+
+  static Duration? _parsePairingDuration(String raw) {
+    final trimmed = raw.trim();
+    final match = RegExp(r'^(\d+)(s|m|h|d)?$').firstMatch(trimmed);
+    if (match == null) return null;
+    final count = int.tryParse(match.group(1)!);
+    if (count == null || count <= 0) return null;
+    final multiplier = switch (match.group(2)) {
+      null || 's' => 1,
+      'm' => 60,
+      'h' => 3600,
+      'd' => 86400,
+      _ => 1,
+    };
+    return Duration(seconds: count * multiplier);
+  }
+
+  static Duration _delayUntil(
+    double? expiresEpochSeconds, {
+    Duration? fallback,
+  }) {
+    if (expiresEpochSeconds != null) {
+      final millis =
+          (expiresEpochSeconds * 1000).round() -
+          DateTime.now().millisecondsSinceEpoch;
+      return millis <= 0 ? Duration.zero : Duration(milliseconds: millis);
+    }
+    return fallback ?? const Duration(hours: 1);
+  }
+
+  void _cancelSecretTimers() {
+    _invitationTimer?.cancel();
+    _invitationTimer = null;
+    _pinTimer?.cancel();
+    _pinTimer = null;
+  }
+
+  void _scheduleInvitationExpiry(StationPairingInvitation invitation) {
+    _invitationTimer?.cancel();
+    final delay = _delayUntil(
+      invitation.expires,
+      fallback: _parsePairingDuration(invitation.validFor),
+    );
+    _invitationTimer = Timer(delay, () {
+      if (!mounted) return;
+      setState(() => _invitation = null);
+    });
+  }
+
+  void _schedulePinExpiry(StationPairingPin pin) {
+    _pinTimer?.cancel();
+    final delay = _delayUntil(pin.expires);
+    _pinTimer = Timer(delay, () {
+      if (!mounted) return;
+      setState(() => _shownPin = null);
+    });
+  }
 
   @override
   void initState() {
@@ -48,6 +109,7 @@ class _StationPairingPanelState extends State<StationPairingPanel> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.station.stationId != widget.station.stationId ||
         oldWidget.board != widget.board) {
+      _cancelSecretTimers();
       _invitation = null;
       _shownPin = null;
       _device = null;
@@ -58,6 +120,7 @@ class _StationPairingPanelState extends State<StationPairingPanel> {
 
   @override
   void dispose() {
+    _cancelSecretTimers();
     _labelController.dispose();
     _usesController.dispose();
     _validForController.dispose();
@@ -67,16 +130,21 @@ class _StationPairingPanelState extends State<StationPairingPanel> {
   }
 
   Future<void> _load() async {
+    _cancelSecretTimers();
     if (!widget.board.demo && !widget.board.canEnrollStation(_stationId)) {
       setState(() {
         _loading = false;
         _status = null;
+        _invitation = null;
+        _shownPin = null;
         _error = 'Requires station.enroll on station:$_stationId.';
       });
       return;
     }
     setState(() {
       _loading = true;
+      _invitation = null;
+      _shownPin = null;
       _error = null;
     });
     try {
@@ -137,6 +205,7 @@ class _StationPairingPanelState extends State<StationPairingPanel> {
       _invitation = created;
       _notice = 'Created invitation ${created.id}.';
     });
+    _scheduleInvitationExpiry(created);
   });
 
   Future<void> _showPin() => _runAction(() async {
@@ -148,12 +217,15 @@ class _StationPairingPanelState extends State<StationPairingPanel> {
       _status = status;
       _notice = 'Showing a fresh pairing PIN.';
     });
+    _schedulePinExpiry(shown);
   });
 
   Future<void> _clearPin() => _runAction(() async {
     await widget.board.clearPairingPin(_stationId);
     final status = await widget.board.loadStationPairing(_stationId);
     if (!mounted) return;
+    _pinTimer?.cancel();
+    _pinTimer = null;
     setState(() {
       _shownPin = null;
       _status = status;

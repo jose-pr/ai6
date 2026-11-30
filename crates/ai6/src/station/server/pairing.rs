@@ -132,18 +132,25 @@ fn answer_with_service(
                 invite.label.as_deref().unwrap_or(""),
                 invite.address.as_deref(),
             ) {
-                Ok((id, link)) => ok_answer(
-                    &request.id,
-                    station_id,
-                    200,
-                    &PairingInvitation {
-                        station_id: station_id.to_owned(),
-                        id,
-                        link: link.to_string(),
-                        uses,
-                        valid_for: valid_text.to_owned(),
-                    },
-                ),
+                Ok((id, link)) => {
+                    let expires = std::time::SystemTime::now()
+                        .checked_add(valid_for)
+                        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|elapsed| elapsed.as_secs_f64());
+                    ok_answer(
+                        &request.id,
+                        station_id,
+                        200,
+                        &PairingInvitation {
+                            station_id: station_id.to_owned(),
+                            id,
+                            link: link.to_string(),
+                            uses,
+                            valid_for: valid_text.to_owned(),
+                            expires,
+                        },
+                    )
+                }
                 Err((status, error)) => err_answer(&request.id, station_id, status, error),
             }
         }

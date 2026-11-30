@@ -737,4 +737,139 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'pairing panel clears invitation links and shown PINs on Refresh and at expiry',
+    (tester) async {
+      final hqStation = StationSummary.fromJson({
+        'station_id': 'hq',
+        'healthy': true,
+        'headquarters': true,
+        'seen': 1000,
+        'roles': ['control', 'execution'],
+        'running': 0,
+        'capacity': 4,
+        'operations': <String>[],
+      });
+      final board = MissionBoard(
+        apiOrigin: Uri.parse('https://oo.example'),
+        pollInterval: null,
+        client: MockClient((request) async {
+          final nowSecs = DateTime.now().millisecondsSinceEpoch / 1000.0;
+          if (request.url.path == '/v1/user/stations/pairing' &&
+              request.method == 'GET') {
+            return http.Response(
+              jsonEncode({
+                'station_id': 'hq',
+                'listening': true,
+                'peer_id': 'sha256:hq11',
+                'listen': '127.0.0.1:7443',
+                'options': {
+                  'invitation': true,
+                  'device': true,
+                  'pin': true,
+                  'pin_attempts': 1,
+                },
+                'pin': null,
+                'slots': <dynamic>[],
+                'peers_weakened': <String>[],
+              }),
+              200,
+            );
+          }
+          if (request.url.path == '/v1/user/stations/pairing/invite' &&
+              request.method == 'POST') {
+            return http.Response(
+              jsonEncode({
+                'station_id': 'hq',
+                'id': 'inv-42',
+                'link': 'ai6-join:sha256:hq11/SUPERSECRETINVITE@127.0.0.1:7443',
+                'uses': 1,
+                'valid_for': '5s',
+                'expires': nowSecs + 5.0,
+              }),
+              200,
+            );
+          }
+          if (request.url.path == '/v1/user/stations/pairing/pin' &&
+              request.method == 'POST') {
+            return http.Response(
+              jsonEncode({
+                'station_id': 'hq',
+                'pin': '847291',
+                'expires': nowSecs + 4.0,
+                'pin_attempts': 1,
+              }),
+              200,
+            );
+          }
+          return http.Response(jsonEncode({'error': 'unexpected'}), 404);
+        }),
+      );
+      board.accessToken = 'user-token';
+      board.loading = false;
+      board.userSession = const UserSessionSummary(
+        personId: 'person-op',
+        name: 'Operator',
+        displayName: 'Operator',
+        groups: [],
+        expiresAt: 0,
+        operations: [],
+        stations: [
+          UserStationAccess(
+            stationId: 'hq',
+            actions: ['station.read', 'station.enroll'],
+          ),
+        ],
+      );
+      addTearDown(board.dispose);
+
+      await _pump(
+        tester,
+        StationPairingPanel(board: board, station: hqStation),
+      );
+
+      // Mint invitation and show PIN, then press Refresh -> both secrets must clear.
+      await tester.tap(find.text('Mint invitation link'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Show PIN'));
+      await tester.tap(find.text('Show PIN'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('ai6-join:sha256:hq11/SUPERSECRETINVITE@127.0.0.1:7443'),
+        findsOneWidget,
+      );
+      expect(find.text('PIN: 847291 (1 attempts)'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('Refresh'));
+      await tester.tap(find.text('Refresh'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('ai6-join:sha256:hq11/SUPERSECRETINVITE@127.0.0.1:7443'),
+        findsNothing,
+      );
+      expect(find.text('PIN: 847291 (1 attempts)'), findsNothing);
+
+      // Mint invitation and show PIN again, then advance past expiry -> both secrets must clear.
+      await tester.ensureVisible(find.text('Mint invitation link'));
+      await tester.tap(find.text('Mint invitation link'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Show PIN'));
+      await tester.tap(find.text('Show PIN'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('ai6-join:sha256:hq11/SUPERSECRETINVITE@127.0.0.1:7443'),
+        findsOneWidget,
+      );
+      expect(find.text('PIN: 847291 (1 attempts)'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('ai6-join:sha256:hq11/SUPERSECRETINVITE@127.0.0.1:7443'),
+        findsNothing,
+      );
+      expect(find.text('PIN: 847291 (1 attempts)'), findsNothing);
+    },
+  );
 }

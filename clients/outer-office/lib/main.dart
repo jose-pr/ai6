@@ -3833,6 +3833,7 @@ class MissionBoard extends ChangeNotifier
         link: 'ai6-join:sha256:demo/SECRET@127.0.0.1:7443',
         uses: uses,
         validFor: validFor,
+        expires: _demoNow() + 3600,
       );
     }
     final token = accessToken;
@@ -5432,6 +5433,7 @@ class StationPairingInvitation {
     required this.link,
     required this.uses,
     required this.validFor,
+    this.expires,
   });
 
   final String stationId;
@@ -5439,6 +5441,7 @@ class StationPairingInvitation {
   final String link;
   final int uses;
   final String validFor;
+  final double? expires;
 
   factory StationPairingInvitation.fromJson(Map<String, dynamic> json) =>
       StationPairingInvitation(
@@ -5447,6 +5450,7 @@ class StationPairingInvitation {
         link: json['link'] as String,
         uses: json['uses'] as int? ?? 1,
         validFor: json['valid_for'] as String? ?? '1h',
+        expires: (json['expires'] as num?)?.toDouble(),
       );
 }
 
