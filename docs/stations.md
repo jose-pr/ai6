@@ -53,6 +53,16 @@ check_in = 5
 scrollback = 2000
 ```
 
+Configured choices that loosen a default are reported at information level when applied. Outer
+Office's Station settings and Theaters views show the settings with their defaults. A choice
+that widens what an Agent can reach appears as a risk status badge. A feature or policy the
+Station could not apply gives a warning with the reason. An ambient credential found by a
+Theater probe also gives a warning.
+
+A Mission's Timeline tells the operator when `agents = "auto"` chooses remote hands and names
+what field mode needs. When a detached Run starts without a Cable endpoint under
+`cables = "optional"`, the Timeline explains which Theater capability was missing.
+
 ## Serving Operations
 
 Operations are global: they live in `operations.toml`, and no Station owns one. A Station
@@ -507,7 +517,7 @@ operator explicitly allows the shared Station token (`AI6_EXPORTS_SHARED_STATION
 reported as a weakening.
 
 - **CLI (`ai6ctl`):** `ai6ctl stations pair [--station ID]` with `invite [--uses N] [--valid-for D] [--label L] [--address HOST:PORT]`, `pin [--clear]`, `pending [CODE]`, `submit [--slot N]` (reads the PIN from stdin or a hidden prompt, never from argv), `approve CODE --peer-id PEER_ID` and `deny CODE`.
-- **Outer Office:** each Station's **Pairing** tab (`#/stations?station_id=ID&tab=pairing`, visible to people with `station.enroll`) shows the listener state, non-secret status, waiting PIN slots, and `[peers]` weakenings (`peers_weakened`, also shown on `/v1/stations` and in the Station's Weakened chip), lets the operator mint invitations (automatically cleared on Refresh and at expiry), show/withdraw/submit PINs (cleared on Refresh and at expiry), and look up a device-flow code to see its peer ID, address and claimed label (marked unverified) before approving (bound to the inspected peer ID) or denying.
+- **Outer Office:** each Station's **Pairing** tab (`#/stations?station_id=ID&tab=pairing`, visible to people with `station.enroll`) shows the listener state, non-secret status, waiting PIN slots, and `[peers]` weakenings (`peers_weakened`, also shown on `/v1/stations` and as risk status where the settings widen credential reach), lets the operator mint invitations (automatically cleared on Refresh and at expiry), show/withdraw/submit PINs (cleared on Refresh and at expiry), and look up a device-flow code to see its peer ID, address and claimed label (marked unverified) before approving (bound to the inspected peer ID) or denying.
 - **Moneypenny:** reads pairing status through the gateway and can propose withdrawing a PIN with operator confirmation. Both require `station.enroll`. Invitations, PINs and device-flow codes are credentials handled directly by operators.
 
 | Key | Where | Default | |
@@ -832,9 +842,11 @@ never the shared provider's) decides what loads:
 | `report` | there is no pin set | every library, from where it was found; each one no entry accepts is a weakening |
 | `off` | never | every library, unchecked (itself a weakening) |
 
-Every weakening is printed when the Station starts, listed by `GET /internal/plugins` with
-each library's digest and verdict, and published in the Station's check-in
-(`plugins_weakened`). Only the libraries that declare an AI6 provider kind are checked.
+At startup the Station logs configured choices and reports unpinned libraries allowed by the
+profile as risk status, at information level. A library loaded despite a pin mismatch produces a
+warning that names the mismatch. `GET /internal/plugins` lists each library's digest and verdict,
+and the Station publishes the report at check-in (`plugins_weakened`). The scan checks libraries
+that declare an AI6 provider kind.
 
 After a `strict` scan the copies in `plugins/verified/` it did not load are removed, keeping the
 newest `[station.plugins] keep_verified` files by when each was written (default 8; `0` keeps none of

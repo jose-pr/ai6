@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - Outer Office web users can edit their app settings under Account → Preferences and apply them by reloading. The settings follow their account, and quick theme and wallpaper choices on a shared browser are scoped to the signed-in person.
+- Stations and Universal Exports log configured choices at information level and warn when a setting cannot be applied or a Theater probe finds an ambient credential. A plugin loaded despite a mismatched pin still produces a warning.
+- A Mission's timeline now explains why automatic placement chose remote hands or why a detached Run started without Cables under the Theater's optional policy.
+- Outer Office shows configured values beside their defaults, risk status as badges, and fallbacks as warnings in Station settings and Theaters. Moneypenny's conversation shows its effective exposure, and her roster view keeps the current differences visible across edits.
 
 - Outer Office's Ctrl+K command palette finds available pages, settings and loaded records. Type `>` for actions such as starting a Mission, previewing placement or switching themes.
 

@@ -189,9 +189,8 @@ developer instructions, read from that file; it writes in her workspace only thr
 
 A Station running elevated (as root, or on Windows with an administrator's elevated token)
 refuses every assistant message unless the roster's `[assistant]` sets `allow_elevated =
-true`. That setting is a weakening: each harness started under it logs `ai6: weakening:
-assistant.allow_elevated = true: …`, and the Station reports it at check-in
-(`assistant_weakened`).
+true`. The Station logs the setting at information level and includes it at check-in
+(`assistant_weakened`). A conversation running on an elevated Station shows a risk status badge.
 
 A Station that also runs Missions on its own host refuses her too: it has the `execution` role and an
 Operation whose Theater is reached with local access. Nothing separates them: they run as the same OS
@@ -200,8 +199,8 @@ user as her harness, and its environment holds `AI6_MONEYPENNY_MCP_TOKEN` and, w
 Linux, the process's memory on Windows; both reproduced with a throwaway process under one user) and
 reach what her tools reach, as the person she serves. So run her on a Station that takes no such
 Mission. The refusal is logged when the Station starts and is the answer to each message. Setting
-`allow_beside_local_missions = true` in `[assistant]` accepts it: that is a weakening, logged as each
-harness starts and reported at check-in. A Mission at `desk` clearance runs no command, but the check
+`allow_beside_local_missions = true` in `[assistant]` accepts it. The Station reports the setting at
+information level and at check-in. Conversations that run beside local Missions show a risk status badge. A Mission at `desk` clearance runs no command, but the check
 looks at what the Station can run, not at who runs there now.
 
 ## Her tools
@@ -640,11 +639,12 @@ ends her answer with the reason, or refuses each script.
     hands every person she serves, and every page she fetches, a shell running as the
     Station's own user: able to read its credentials, every other conversation and the Station
     itself. Turn it on only where the Station's user is already confined some other way (a
-    container, a VM). Each harness started under it logs `ai6: weakening: assistant scripts run
-    unsandboxed: …`, and the Station reports it at check-in.
+    container, a VM). The Station shows this setting at check-in. A conversation that runs
+    unsandboxed scripts shows a risk status badge.
 
-`network = "open"` and `unsandboxed_scripts = true` are weakenings: a Station logs them when it
-starts and reports them at check-in, and `open` is logged again with each harness it starts.
+The Station logs `network = "open"` and `unsandboxed_scripts = true` at information level at startup
+and when they change. Outer Office shows the settings on the Station and flags the effective exposure
+in Moneypenny's conversation.
 
 ### What `open` reaches, and the deny list
 
