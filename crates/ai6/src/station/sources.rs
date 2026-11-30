@@ -24,7 +24,8 @@ use crate::directorates::registry::mission_issues::{
 };
 use crate::directorates::registry::reports::{Report, ReportFiler, ReportLink};
 use crate::directorates::registry::sleepers::{
-    Fire, FireRequest, Sleeper, SleeperAuthorization, SleeperEvent, SleeperMark, window_label,
+    Fire, FireRequest, Sleeper, SleeperAuthorization, SleeperEvent, SleeperMark,
+    standing_decision_pause, window_label,
 };
 use crate::directorates::registry::source_items::{self, Offered};
 use crate::directorates::registry::sources::{
@@ -382,6 +383,8 @@ pub(crate) struct SourceSetup {
     pub comments: Option<StatusComments>,
     /// Patterns of hidden comments vetting lets through on this instance's issues.
     pub allowed_hidden: Vec<String>,
+    /// Whether an open green ink decision pauses this Mission's Source route.
+    pub pause_lane: bool,
 }
 
 impl SourceSetup {
@@ -404,6 +407,7 @@ impl SourceSetup {
             decisions: Decisions::default(),
             comments: None,
             allowed_hidden: Vec::new(),
+            pause_lane: true,
         }
     }
 
@@ -420,6 +424,7 @@ impl SourceSetup {
             on: self.reopen,
             own,
             retakes: self.retakes,
+            pause_lane: self.pause_lane,
         }
     }
 }
@@ -433,6 +438,8 @@ pub(crate) struct Reopening {
     pub own: BTreeSet<String>,
     /// How many times a failed Mission is queued again; `0` never.
     pub retakes: u64,
+    /// Whether an open green ink decision pauses retakes and reopens on that Mission.
+    pub pause_lane: bool,
 }
 
 impl Reopening {
@@ -443,6 +450,7 @@ impl Reopening {
             on: Reopen::Never,
             own: BTreeSet::new(),
             retakes: 0,
+            pause_lane: false,
         }
     }
 }
@@ -531,6 +539,7 @@ pub(crate) fn source_setups(
                 decisions: keys.decisions,
                 comments: keys.comments,
                 allowed_hidden: keys.allowed_hidden,
+                pause_lane: operation.green_ink.pause_lane(),
             })
         })
         .collect()
@@ -577,6 +586,8 @@ pub(crate) struct EventOrder<'a> {
     pub name: &'a str,
     /// Its definition.
     pub sleeper: &'a Sleeper,
+    /// Whether the Operation pauses retries while a decision waits.
+    pub pause_lane: bool,
     /// The event it waits for, in the provider's words.
     pub event: String,
     /// The Operation's sources whose items it hears: those its `on` names by instance name or
@@ -603,6 +614,7 @@ pub(crate) fn event_orders<'a>(
             Some(EventOrder {
                 name,
                 sleeper,
+                pause_lane: operation.green_ink.pause_lane(),
                 event: trigger.event,
                 sources,
             })
@@ -676,6 +688,13 @@ fn fire_event_sleepers(
                 order.name, item.id
             );
             tell("skipped", Some(why));
+            continue;
+        }
+        if order.pause_lane
+            && let Some(why) =
+                sleeper_decision_pause(registry, operation, order.name, order.sleeper, now)
+        {
+            tell("skipped", Some(&why));
             continue;
         }
         match registry.fire_sleeper_event(operation, order.name, order.sleeper, &fired, station) {
@@ -1127,6 +1146,16 @@ fn snapshot_of(item: &crate::directorates::registry::sources::SourceItem) -> Iss
     }
 }
 
+fn source_decision_pause(
+    registry: &dyn RegistryBackend,
+    operation: &str,
+    mission: &str,
+    now: f64,
+) -> Option<String> {
+    crate::directorates::registry::approvals::decision_pause(registry, operation, mission, now)
+        .unwrap_or_else(|error| Some(format!("green ink decisions could not be checked: {error}")))
+}
+
 /// Reopens the settled `item` when a poll finds it with a label it did not have when AI6 last
 /// read it, other than one AI6 or its Agents write. Either way its link then keeps the item as it
 /// reads now, so the next poll compares with that. Whether it was reopened.
@@ -1152,6 +1181,13 @@ fn reopen_on_labels(
             .collect(),
         None => Vec::new(),
     };
+    if !added.is_empty()
+        && reopening.pause_lane
+        && source_decision_pause(registry, operation, &link.mission_id, unix_seconds() as f64)
+            .is_some()
+    {
+        return false;
+    }
     let reopened = !added.is_empty()
         && reopen_item(
             registry,
@@ -1160,6 +1196,7 @@ fn reopen_on_labels(
             item,
             &[],
             &format!("label {} added", added.join(", ")),
+            reopening.pause_lane,
         );
     if let Err(error) = registry.set_issue_snapshot(
         &link.mission_id,
@@ -1195,6 +1232,11 @@ fn retake_failed(
     else {
         return false;
     };
+    if reopening.pause_lane
+        && source_decision_pause(registry, operation, &mission, unix_seconds() as f64).is_some()
+    {
+        return false;
+    }
     let mut probe = reopened_brief(
         (operation, provider),
         item,
@@ -1228,6 +1270,7 @@ fn retake_failed(
         item,
         (&[], "its Mission failed"),
         Some(had + 1),
+        reopening.pause_lane,
     )
 }
 
@@ -1241,8 +1284,17 @@ pub(crate) fn reopen_item(
     item: &crate::directorates::registry::sources::SourceItem,
     comments: &[crate::Reply],
     why: &str,
+    pause_lane: bool,
 ) -> bool {
-    reopen_with(registry, station, ids, item, (comments, why), None)
+    reopen_with(
+        registry,
+        station,
+        ids,
+        item,
+        (comments, why),
+        None,
+        pause_lane,
+    )
 }
 
 /// [`reopen_item`], noting `retakes` on the brief when it is a retake of a failed Mission.
@@ -1253,9 +1305,17 @@ fn reopen_with(
     item: &crate::directorates::registry::sources::SourceItem,
     (comments, why): (&[crate::Reply], &str),
     retakes: Option<u64>,
+    pause_lane: bool,
 ) -> bool {
     use crate::directorates::registry::sources::{reopened_brief, source_entry};
     use crate::directorates::registry::store::{AuditRecord, Reentry};
+    let entry = source_entry(operation, provider, item);
+    if pause_lane
+        && let Ok(Some(mission)) = registry.entered_mission_id(&entry)
+        && source_decision_pause(registry, operation, &mission, unix_seconds() as f64).is_some()
+    {
+        return false;
+    }
     let mut brief = reopened_brief(
         (operation, provider),
         item,
@@ -1269,20 +1329,18 @@ fn reopen_with(
             .insert(RETAKES_KEY.to_owned(), serde_json::json!(retakes));
     }
     // Only the item's own brief: a person's Mission created with the issue stays theirs.
-    let queued =
-        match registry.reenter_brief(&brief, &source_entry(operation, provider, item), &|filed| {
-            filed.source == brief.source
-        }) {
-            Ok(Reentry::Queued(queued)) => queued,
-            Ok(_) => return false,
-            Err(error) => {
-                eprintln!(
-                    "ai6: source {provider}: item {:?} not reopened: {error}",
-                    item.id
-                );
-                return false;
-            }
-        };
+    let queued = match registry.reenter_brief(&brief, &entry, &|filed| filed.source == brief.source)
+    {
+        Ok(Reentry::Queued(queued)) => queued,
+        Ok(_) => return false,
+        Err(error) => {
+            eprintln!(
+                "ai6: source {provider}: item {:?} not reopened: {error}",
+                item.id
+            );
+            return false;
+        }
+    };
     let (mission, now) = (queued.key(), unix_seconds() as f64);
     eprintln!(
         "ai6: source {provider}: item {:?} reopened Mission {} ({why})",
@@ -1879,7 +1937,14 @@ pub(crate) fn fire_due_sleepers(
                 sleeper,
                 now,
             };
-            if let Some(request) = &approval.fire_request {
+            let paused = operation
+                .green_ink
+                .pause_lane()
+                .then(|| sleeper_decision_pause(registry, &operation.id, name, sleeper, now as f64))
+                .flatten();
+            if paused.is_none()
+                && let Some(request) = &approval.fire_request
+            {
                 queued += fire_requested(&order, &approval, request, station);
             }
             let limits = &registry.limits().sleepers;
@@ -1891,7 +1956,7 @@ pub(crate) fn fire_due_sleepers(
                 .clone()
                 .unwrap_or_else(|| SleeperMark::new(approval.at, latest));
             let gap = if authorized {
-                SCHEDULER_DOWN
+                paused.as_deref().unwrap_or(SCHEDULER_DOWN)
             } else if disabled {
                 DISABLED
             } else {
@@ -1901,6 +1966,11 @@ pub(crate) fn fire_due_sleepers(
             let pin = unplaceable_pin(roster, &operation.id, sleeper, now);
             if authorized {
                 match sleeper.due_window(now, mark.since, limits) {
+                    Some(_) if paused.is_some() => {
+                        if !mark.settled {
+                            mark.why = paused;
+                        }
+                    }
                     Some(window) if pin.is_some() => {
                         // A brief that no Agent can take would only fail at placement.
                         let problem = pin.unwrap_or_default();
@@ -1935,6 +2005,18 @@ pub(crate) fn fire_due_sleepers(
         }
     }
     queued
+}
+
+/// A failed lookup holds the order too, so a Registry error cannot mint another attempt.
+fn sleeper_decision_pause(
+    registry: &dyn RegistryBackend,
+    operation: &str,
+    name: &str,
+    sleeper: &Sleeper,
+    now: f64,
+) -> Option<String> {
+    standing_decision_pause(registry, operation, name, sleeper, now)
+        .unwrap_or_else(|error| Some(format!("green ink decisions could not be checked: {error}")))
 }
 
 /// Runs the window an operator asked for by hand and the gateway could not fire at once, because
@@ -3264,6 +3346,112 @@ title = \"Update dependencies\"
             .filter(|event| event.kind == "sleeper" && event.action == "revised")
             .count();
         assert_eq!(revised, 1);
+    }
+
+    #[test]
+    fn a_standing_sleeper_only_pauses_the_mission_with_an_open_decision() {
+        use crate::directorates::m::approvals::ActionScope;
+        use crate::directorates::registry::approvals::{ApprovalRequest, Ruling};
+        use crate::{MissionId, RunId};
+
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("agents.toml"),
+            "[agent.007]\nhandler = \"mock-agent\"\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("operations.toml"),
+            "[operation.G]\nclearance = \"field\"\n\
+             [operation.G.sleepers.deps]\nschedule = \"0 3 * * *\"\nagent = \"007\"\n\
+             title = \"Update dependencies\"\nstanding = true\nprompt = \"Go.\"\n\
+             [operation.G.sleepers.docs]\nschedule = \"0 3 * * *\"\nagent = \"007\"\n\
+             title = \"Update docs\"\nstanding = true\nprompt = \"Go.\"\n",
+        )
+        .unwrap();
+        let roster = Roster::load(dir.path()).unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(state.path());
+        let mut warned = BTreeSet::new();
+        let tick =
+            |at, warned: &mut _| fire_due_sleepers(&registry, &roster, "station-a", at, warned);
+        for (name, sleeper) in &roster.operation("G").unwrap().sleepers {
+            let window = sleeper.due_window(NOW, 0, &Default::default()).unwrap();
+            registry
+                .authorize_sleeper("G", name, sleeper, "m", window - 60)
+                .unwrap();
+        }
+        assert_eq!(tick(NOW, &mut warned), 2);
+        let id = registry
+            .entered_mission_id(&MissionEntry::standing("G", "deps"))
+            .unwrap()
+            .unwrap();
+        let request = ApprovalRequest::try_new(
+            "G",
+            MissionId::try_new(&id).unwrap(),
+            RunId::try_new("first-run").unwrap(),
+            "007",
+            ActionScope::try_new("merge", "PR 7").unwrap(),
+            "merge the update",
+            "first",
+            &registry.limits().approvals,
+        )
+        .unwrap()
+        .expiring(NOW as f64, Duration::from_secs(172_800));
+        registry.request_approval(&request).unwrap();
+        for brief in registry.list_new().unwrap() {
+            let claimed = registry.claim_new(Some(&brief.key())).unwrap().unwrap();
+            registry
+                .finish(
+                    &claimed,
+                    &serde_json::json!({"state": "failed"}),
+                    false,
+                    None,
+                    None,
+                )
+                .unwrap();
+        }
+
+        let next = NOW + 86_400;
+        assert_eq!(tick(next, &mut warned), 1, "only the docs Mission can fire");
+        let mark = registry
+            .sleeper_authorization("G", "deps")
+            .unwrap()
+            .unwrap()
+            .mark
+            .unwrap();
+        assert_eq!(
+            mark.why,
+            Some(format!("paused: decision {} is open", request.id))
+        );
+        assert_eq!(
+            registry
+                .entered_mission_id(&MissionEntry::standing("G", "deps"))
+                .unwrap()
+                .as_deref(),
+            Some(id.as_str())
+        );
+        let operation = roster.operation("G").unwrap();
+        assert_eq!(
+            crate::run_sleeper_now(
+                &registry,
+                ("G", "deps", &operation.sleepers["deps"]),
+                ("m", next, true),
+                "station-a",
+                operation.green_ink.pause_lane(),
+            )
+            .unwrap(),
+            crate::RunNow::Refused(mark.why.unwrap()),
+        );
+
+        registry
+            .decide_approval("G", &request.id, &Ruling::reject("m", next as f64, None))
+            .unwrap();
+        assert_eq!(
+            tick(next + 1, &mut warned),
+            1,
+            "the waiting window fires after the ruling"
+        );
     }
 
     #[test]
@@ -4737,6 +4925,8 @@ mod reopen_tests {
         a_finished_item_with_its_label_added_again_is_its_missions_next_run,
         an_item_that_never_reopens_stays_finished,
         a_comment_reopens_a_settled_item_and_one_ai6_wrote_does_not,
+        a_comment_waits_past_the_tracker_cursor_for_its_missions_decision,
+        a_source_lane_does_not_retake_while_a_decision_is_open,
     );
 
     /// One item, as the tracker shows it now, its comments, and polls that find it changed.
@@ -5044,6 +5234,112 @@ mod reopen_tests {
                 .any(|line| line.contains("reopens a settled item on a comment")),
             "a comment that reopens is a weakening"
         );
+    }
+
+    fn open_decision(registry: &dyn RegistryBackend, mission: &str, now: f64) -> String {
+        use crate::directorates::m::approvals::ActionScope;
+        use crate::directorates::registry::approvals::ApprovalRequest;
+        use crate::{MissionId, RunId};
+
+        let request = ApprovalRequest::try_new(
+            "G",
+            MissionId::try_new(mission).unwrap(),
+            RunId::try_new("first-run").unwrap(),
+            "007",
+            ActionScope::try_new("merge", "PR 7").unwrap(),
+            "merge the fix",
+            "first",
+            &registry.limits().approvals,
+        )
+        .unwrap()
+        .expiring(now, Duration::from_secs(172_800));
+        registry.request_approval(&request).unwrap();
+        request.id
+    }
+
+    fn a_comment_waits_past_the_tracker_cursor_for_its_missions_decision(store: &dyn Store) {
+        use crate::directorates::registry::approvals::Ruling;
+
+        let handle = store.handle();
+        let registry: &dyn RegistryBackend = handle.as_ref();
+        registry.elect("station-a", crate::DEFAULT_LEASE).unwrap();
+        let (_dir, roster, setup) = roster("comment");
+        let issue = Issue::default();
+        issue.label(&["ai6"]);
+        assert_eq!(poll(registry, &issue, &setup).queued, 1);
+        let mission = settle(registry, 1);
+        let now = unix_seconds() as f64;
+        let decision = open_decision(registry, &mission, now);
+        let build = |_: &str, _: &toml::Table| -> Result<Box<dyn Tracker>, String> {
+            Ok(Box::new(issue.clone()))
+        };
+        issue.replies.lock().unwrap().push(Reply {
+            id: "c1".to_owned(),
+            item: "o/r#7".to_owned(),
+            author: "reporter".to_owned(),
+            permitted: true,
+            body: "It broke again".to_owned(),
+            created: "2099-11-05T10:00:00Z".to_owned(),
+            ..Reply::default()
+        });
+        assert_eq!(poll_replies(registry, &roster, &build, "station-a", now), 1);
+        assert!(
+            registry.list_new().unwrap().is_empty(),
+            "the decision holds the route"
+        );
+
+        // The next tracker poll no longer includes the stored comment.
+        issue.replies.lock().unwrap().clear();
+        registry
+            .decide_approval("G", &decision, &Ruling::reject("m", now, None))
+            .unwrap();
+        assert_eq!(poll_replies(registry, &roster, &build, "station-a", now), 0);
+        let queued = registry.list_new().unwrap();
+        assert_eq!(queued.len(), 1, "the stored comment reopens the Mission");
+        assert_eq!(queued[0].key(), mission);
+        assert!(queued[0].body.contains("It broke again"));
+    }
+
+    fn a_source_lane_does_not_retake_while_a_decision_is_open(store: &dyn Store) {
+        use crate::directorates::registry::approvals::Ruling;
+
+        let handle = store.handle();
+        let registry: &dyn RegistryBackend = handle.as_ref();
+        let (_dir, _roster, setup) = roster("never");
+        let issue = Issue::default();
+        issue.label(&["ai6"]);
+        assert_eq!(poll(registry, &issue, &setup).queued, 1);
+
+        let lease = registry
+            .claim_with_lease(None, "station-a", crate::DEFAULT_LEASE, BTreeMap::new())
+            .unwrap()
+            .unwrap();
+        let key = lease.key().to_owned();
+        let brief = registry.read_claimed(&key).unwrap().unwrap();
+        let now = unix_seconds() as f64;
+        let decision = open_decision(registry, &key, now);
+        registry
+            .finish(
+                &brief,
+                &serde_json::json!({"state": "failed"}),
+                false,
+                None,
+                None,
+            )
+            .unwrap();
+
+        let paused = poll(registry, &issue, &setup);
+        assert_eq!(paused.reopened, 0, "open decision holds the Source lane");
+        assert!(registry.list_new().unwrap().is_empty());
+
+        registry
+            .decide_approval("G", &decision, &Ruling::reject("m", now, None))
+            .unwrap();
+        let retaken = poll(registry, &issue, &setup);
+        assert_eq!(retaken.reopened, 1, "retakes once the ruling is in");
+        let queued = registry.list_new().unwrap();
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].key(), key);
     }
 }
 

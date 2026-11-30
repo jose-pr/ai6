@@ -2270,6 +2270,12 @@ fn schedule_intake_once(state: &DaemonState) -> bool {
         if health::claim_backed_off(state, &brief.key()) {
             continue;
         }
+        if let Some(operation) = brief.operation.as_deref()
+            && let Some(why) = decision_pause(state, Some(operation), mission_id.as_str())
+        {
+            accounts::note_waiting(state, &brief.key(), operation, Some(&why));
+            continue;
+        }
         if !matches!(
             vetting.admit(&brief, mission_id.as_str()),
             vetting::Admission::Place
@@ -2440,6 +2446,7 @@ async fn schedule_recovered_once(state: &DaemonState) {
                 None
             }
             Err(ApiErrorResponse(StatusCode::TOO_MANY_REQUESTS, _)) => break,
+            Err(ApiErrorResponse(StatusCode::LOCKED, _)) => continue,
             Err(ApiErrorResponse(_, Json(error))) => {
                 eprintln!(
                     "ai6: Mission {mission_id:?} not re-attached yet: {}",
@@ -4658,6 +4665,7 @@ async fn schedule_queued_once(state: &DaemonState) {
                 forget_start_failures(state, |id| id == mission_id);
             }
             Err(ApiErrorResponse(StatusCode::TOO_MANY_REQUESTS, _)) => break,
+            Err(ApiErrorResponse(StatusCode::LOCKED, _)) => continue,
             // Trying again finds the same: the Mission fails, and its brief with it.
             Err(ApiErrorResponse(StatusCode::UNPROCESSABLE_ENTITY, Json(error))) => {
                 eprintln!(
@@ -5474,6 +5482,39 @@ async fn attach_run(
         .map_err(mission_error)
 }
 
+/// The hold is shared by every Station that can take this Mission's next attempt.
+fn decision_pause(
+    state: &DaemonState,
+    operation: Option<&str>,
+    mission_id: &str,
+) -> Option<String> {
+    let operation = state.roster.operation(operation?).ok()?;
+    if !operation.green_ink.pause_lane() {
+        return None;
+    }
+    crate::directorates::registry::approvals::decision_pause(
+        state.intake.as_ref(),
+        &operation.id,
+        mission_id,
+        state.clock.now() as f64,
+    )
+    .unwrap_or_else(|error| Some(format!("green ink decisions could not be checked: {error}")))
+}
+
+fn check_decision_pause(state: &DaemonState, mission: &Mission) -> Result<(), ApiErrorResponse> {
+    match decision_pause(
+        state,
+        mission.operation_id.as_deref(),
+        mission.mission_id.as_str(),
+    ) {
+        Some(error) => Err(ApiErrorResponse(
+            StatusCode::LOCKED,
+            Json(ApiError { error }),
+        )),
+        None => Ok(()),
+    }
+}
+
 async fn start_mission(
     State(state): State<DaemonState>,
     axum::extract::Path(mission_id): axum::extract::Path<String>,
@@ -5489,6 +5530,7 @@ async fn start_mission(
     if mission.state != MissionState::Queued {
         return Err(conflict("Mission is not queued"));
     }
+    check_decision_pause(&state, &mission)?;
     let agent_id = mission
         .agent_id
         .as_deref()
@@ -6812,6 +6854,7 @@ async fn resume_mission(
             "Only a blocked, stalled or parked Mission can resume",
         ));
     }
+    check_decision_pause(&state, &mission)?;
     let agent_id = mission
         .agent_id
         .as_deref()
@@ -9409,6 +9452,7 @@ async fn schedule_parked_once(state: &DaemonState) {
                 }
             }
             Err(ApiErrorResponse(StatusCode::TOO_MANY_REQUESTS, _)) => break,
+            Err(ApiErrorResponse(StatusCode::LOCKED, _)) => continue,
             Err(_) => {
                 if let Ok(mut retries) = state.retry_after.lock() {
                     retries.insert(
@@ -16110,10 +16154,7 @@ theater = \"other-box\"
         // An approval of another kind does not unlock it; a release approval does, once.
         let now = state.clock.now() as f64;
         let run = RunId::try_new("provider-id-remote").unwrap();
-        for (kind, target) in [
-            ("push", "origin:refs/heads/main"),
-            ("release", "tag v1.0.0"),
-        ] {
+        let file_and_approve = |kind: &str, target: &str, until: f64| {
             let request = crate::directorates::registry::approvals::ApprovalRequest::try_new(
                 "G",
                 MissionId::try_new(&mission_id).unwrap(),
@@ -16127,18 +16168,17 @@ theater = \"other-box\"
             .unwrap()
             .expiring(now, Duration::from_secs(600));
             state.intake.request_approval(&request).unwrap();
-            if kind == "release" {
-                continue;
-            }
             state
                 .intake
                 .decide_approval(
                     "G",
                     &request.id,
-                    &crate::Ruling::approve("operator", now, now + 600.0),
+                    &crate::Ruling::approve("operator", now, until),
                 )
                 .unwrap();
-        }
+            request
+        };
+        file_and_approve("push", "origin:refs/heads/main", now + 600.0);
         let resume = |state: DaemonState| {
             let mission_id = mission_id.clone();
             async move {
@@ -16158,22 +16198,8 @@ theater = \"other-box\"
         resume(state.clone()).await;
         assert!(!recorded(false).contains_key("RELEASE_TOKEN"));
 
-        let release = state
-            .intake
-            .pending_approvals("G", now)
-            .unwrap()
-            .into_iter()
-            .find(|request| request.scope.kind == "release")
-            .unwrap();
-        state
-            .intake
-            .decide_approval(
-                "G",
-                &release.id,
-                // An approval that lasts for ages still leases for at most an hour.
-                &crate::Ruling::approve("operator", now, 1.0e300),
-            )
-            .unwrap();
+        // An approval that lasts for ages still leases for at most an hour.
+        let release = file_and_approve("release", "tag v1.0.0", 1.0e300);
         resume(state.clone()).await;
         let environment = recorded(false);
         assert_eq!(environment["RELEASE_TOKEN"], "fake-release-token-0451");

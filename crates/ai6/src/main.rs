@@ -2079,13 +2079,17 @@ fn sleeper_command(bootstrap: &BootstrapArg, command: SleeperCommand) -> Result<
             .map(|problem| format!("pins Agent {}, which {}", problem.agent, problem.reason))
     };
     let registry = open_registry(&located)?;
-    let find = |operation: &str, name: &str| -> Result<(String, ai6::Sleeper), String> {
+    let find = |operation: &str, name: &str| -> Result<(String, ai6::Sleeper, bool), String> {
         let operation = roster.operation(operation).map_err(|e| e.to_string())?;
         let sleeper = operation
             .sleepers
             .get(name)
             .ok_or_else(|| format!("Operation {} has no sleeper {name:?}", operation.id))?;
-        Ok((operation.id.clone(), sleeper.clone()))
+        Ok((
+            operation.id.clone(),
+            sleeper.clone(),
+            operation.green_ink.pause_lane(),
+        ))
     };
     match command {
         SleeperCommand::List => {
@@ -2120,7 +2124,7 @@ fn sleeper_command(bootstrap: &BootstrapArg, command: SleeperCommand) -> Result<
             Ok(output)
         }
         SleeperCommand::Authorize { operation, name } => {
-            let (operation, sleeper) = find(&operation, &name)?;
+            let (operation, sleeper, _) = find(&operation, &name)?;
             let by = std::env::var("USER")
                 .or_else(|_| std::env::var("USERNAME"))
                 .unwrap_or_else(|_| "operator".to_owned());
@@ -2137,7 +2141,7 @@ fn sleeper_command(bootstrap: &BootstrapArg, command: SleeperCommand) -> Result<
             ))
         }
         SleeperCommand::Revoke { operation, name } => {
-            let (operation, _) = find(&operation, &name)?;
+            let (operation, _, _) = find(&operation, &name)?;
             let had = registry
                 .revoke_sleeper(&operation, &name)
                 .map_err(|e| e.to_string())?;
@@ -2152,7 +2156,7 @@ fn sleeper_command(bootstrap: &BootstrapArg, command: SleeperCommand) -> Result<
             name,
             supersede,
         } => {
-            let (operation, sleeper) = find(&operation, &name)?;
+            let (operation, sleeper, pause_lane) = find(&operation, &name)?;
             let by = std::env::var("USER")
                 .or_else(|_| std::env::var("USERNAME"))
                 .unwrap_or_else(|_| "operator".to_owned());
@@ -2164,6 +2168,7 @@ fn sleeper_command(bootstrap: &BootstrapArg, command: SleeperCommand) -> Result<
                 (&operation, &name, &sleeper),
                 (&by, now, supersede),
                 "cli",
+                pause_lane,
             )
             .map_err(|e| e.to_string())?;
             match ran {

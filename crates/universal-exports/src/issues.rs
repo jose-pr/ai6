@@ -403,7 +403,7 @@ pub(crate) async fn list(
         for reply in &replies {
             match reply.state {
                 ReplyState::Delivered => counts.delivered += 1,
-                ReplyState::Pending => counts.pending += 1,
+                ReplyState::Pending | ReplyState::Reopening => counts.pending += 1,
                 ReplyState::Ignored => counts.ignored += 1,
             }
         }

@@ -459,6 +459,9 @@ fn stalled_mission_runs(state: &DaemonState) -> Vec<Stalled> {
         .filter_map(|mission| {
             let stalled = why_stalled(state, mission);
             let id = mission.mission_id.as_str();
+            if super::decision_pause(state, mission.operation_id.as_deref(), id).is_some() {
+                return None;
+            }
             let brief = state.intake.read_claimed(id).ok()??;
             let (operation, name) = sleeper_of(&brief)?;
             let run = of(state, id)?;
@@ -1363,6 +1366,7 @@ mod tests {
             ("G", "nightly", &sleeper),
             ("ana", FIRST + 120, true),
             "universal-exports",
+            true,
         )
         .unwrap();
         assert_eq!(ran, crate::RunNow::Requested(label.clone()));

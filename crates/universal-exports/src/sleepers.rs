@@ -110,12 +110,12 @@ pub(crate) struct FireRequest {
     supersede: bool,
 }
 
-/// The Operation's Sleeper `name` as its roster has it now.
+/// The Operation's Sleeper `name` and whether an open decision pauses its Mission.
 async fn defined(
     gateway: &Gateway,
     operation: &OperationId,
     name: &str,
-) -> Result<Sleeper, ApiError> {
+) -> Result<(Sleeper, bool), ApiError> {
     let source = gateway.roster.clone().ok_or_else(ApiError::unavailable)?;
     let key = operation.to_string();
     let snapshot = tokio::task::spawn_blocking(move || source.load(""))
@@ -130,6 +130,7 @@ async fn defined(
         .sleepers
         .get(name)
         .cloned()
+        .map(|sleeper| (sleeper, operation.green_ink.pause_lane()))
         .ok_or_else(ApiError::not_found)
 }
 
@@ -272,7 +273,7 @@ pub(crate) async fn authorize_sleeper(
     Path((operation_id, name)): Path<(String, String)>,
 ) -> Result<Json<SleeperState>, Refused> {
     let (person, operation, registry) = controlled(&gateway, &headers, operation_id, &name).await?;
-    let sleeper = defined(&gateway, &operation, &name).await?;
+    let (sleeper, _) = defined(&gateway, &operation, &name).await?;
     let at = unix_timestamp()?;
     let (store, key, sleeper_name, by) = (
         registry.clone(),
@@ -336,7 +337,7 @@ pub(crate) async fn revoke_sleeper(
 /// runs the Sleeper now, outside its schedule, under `mission.control`. Only its current
 /// definition and only while authorized; a disabled one may be run by hand. A standing Sleeper
 /// with a Run in flight is refused (409, naming its Mission) unless `supersede` is set, which
-/// ends that Run first.
+/// ends that Run first. An open green ink decision holds the Mission even with `supersede`.
 pub(crate) async fn fire_sleeper(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
@@ -345,7 +346,7 @@ pub(crate) async fn fire_sleeper(
 ) -> Result<(StatusCode, Json<SleeperFired>), Refused> {
     let supersede = request.is_some_and(|Json(request)| request.supersede);
     let (person, operation, registry) = controlled(&gateway, &headers, operation_id, &name).await?;
-    let sleeper = defined(&gateway, &operation, &name).await?;
+    let (sleeper, pause_lane) = defined(&gateway, &operation, &name).await?;
     let at = unix_timestamp()?;
     let (store, key, sleeper_name, by) = (
         registry.clone(),
@@ -359,6 +360,7 @@ pub(crate) async fn fire_sleeper(
             (&key, &sleeper_name, &sleeper),
             (&by, at as i64, supersede),
             "universal-exports",
+            pause_lane,
         )
     })
     .await

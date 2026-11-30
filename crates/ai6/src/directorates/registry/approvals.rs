@@ -592,7 +592,7 @@ impl ApprovalRequest {
         Ok(())
     }
 
-    pub(super) fn validate(&self, limits: &ApprovalLimits) -> io::Result<()> {
+    pub(crate) fn validate(&self, limits: &ApprovalLimits) -> io::Result<()> {
         self.validate_fields(limits)?;
         if !(self.requested_at.is_finite()
             && self.requested_at > 0.0
@@ -1111,6 +1111,26 @@ impl FileRegistry {
         Ok(Some(ApprovalStatus::Pending(request)))
     }
 
+    fn mission_approvals_locked(
+        &self,
+        operation: &str,
+        mission: &str,
+        now: f64,
+    ) -> io::Result<Vec<ApprovalStatus>> {
+        let ids = self
+            .read_json::<Vec<String>>(&self.mission_index(operation, mission))?
+            .unwrap_or_default();
+        let mut statuses = Vec::new();
+        for id in ids {
+            if validate_registry_key(&id).is_ok()
+                && let Some(status) = self.status_locked(operation, &id, now)?
+            {
+                statuses.push(status);
+            }
+        }
+        Ok(statuses)
+    }
+
     fn expire_locked(&self, request: &ApprovalRequest) -> io::Result<Approval> {
         let approval = expired(request);
         self.settle_locked(&approval)?;
@@ -1148,6 +1168,42 @@ impl FileRegistry {
     }
 }
 
+/// The first open green ink request for a Mission, excluding questions.
+pub(crate) fn first_open_decision(
+    statuses: &[ApprovalStatus],
+    waiting_for_person: bool,
+) -> Option<&ApprovalRequest> {
+    statuses
+        .iter()
+        .filter_map(|status| match status {
+            ApprovalStatus::Pending(request)
+                if !request.question
+                    && (!waiting_for_person || request.awaiting == Awaiting::Person) =>
+            {
+                Some(request)
+            }
+            _ => None,
+        })
+        .min_by(|left, right| {
+            left.requested_at
+                .total_cmp(&right.requested_at)
+                .then_with(|| left.id.cmp(&right.id))
+        })
+}
+
+/// Why this Mission's route cannot start while its decision is with a person.
+pub(crate) fn decision_pause(
+    registry: &(impl ApprovalStore + ?Sized),
+    operation: &str,
+    mission: &str,
+    now: f64,
+) -> io::Result<Option<String>> {
+    Ok(
+        first_open_decision(&registry.mission_approvals(operation, mission, now)?, true)
+            .map(|request| format!("paused: decision {} is open", request.id)),
+    )
+}
+
 /// Green ink: approval requests, decisions and class authorisations.
 pub trait ApprovalStore {
     /// Stores a request for green ink. Asking again with the same identity returns the
@@ -1158,7 +1214,22 @@ pub trait ApprovalStore {
     /// `InvalidInput` for a request out of bounds or without times; `InvalidData` when the
     /// Operation already has 1,000 pending requests or the Mission 64 requests; I/O errors
     /// otherwise.
-    fn request_approval(&self, request: &ApprovalRequest) -> io::Result<ApprovalStatus>;
+    fn request_approval(&self, request: &ApprovalRequest) -> io::Result<ApprovalStatus> {
+        self.file_approval(request, false).map(|(status, _)| status)
+    }
+
+    /// Stores a request and reports whether it was newly filed. When `coalesce_incident`
+    /// is set, checking for another open decision of this Mission and filing are atomic.
+    /// Person questions are separate from green ink decisions.
+    ///
+    /// # Errors
+    ///
+    /// As [`ApprovalStore::request_approval`].
+    fn file_approval(
+        &self,
+        request: &ApprovalRequest,
+        coalesce_incident: bool,
+    ) -> io::Result<(ApprovalStatus, bool)>;
 
     /// One request and its decision, if any; a pending request past its expiry is recorded
     /// as expired first.
@@ -1375,11 +1446,25 @@ pub trait ApprovalStore {
 }
 
 impl ApprovalStore for FileRegistry {
-    fn request_approval(&self, request: &ApprovalRequest) -> io::Result<ApprovalStatus> {
+    fn file_approval(
+        &self,
+        request: &ApprovalRequest,
+        coalesce_incident: bool,
+    ) -> io::Result<(ApprovalStatus, bool)> {
         request.validate(&self.current_limits().approvals)?;
         let _lock = self.lock()?;
         if let Some(status) = self.status_locked(&request.operation, &request.id, 0.0)? {
-            return Ok(status);
+            return Ok((status, false));
+        }
+        if coalesce_incident && !request.question {
+            let statuses = self.mission_approvals_locked(
+                &request.operation,
+                request.mission.as_str(),
+                request.requested_at,
+            )?;
+            if let Some(first) = first_open_decision(&statuses, false) {
+                return Ok((ApprovalStatus::Pending(first.clone()), false));
+            }
         }
         let pending = self.approvals_dir("pending", &request.operation);
         let most = self.current_limits().approvals.pending;
@@ -1390,7 +1475,7 @@ impl ApprovalStore for FileRegistry {
         }
         self.index_locked(request)?;
         self.write_json(&pending.join(format!("{}.json", request.id)), request)?;
-        Ok(ApprovalStatus::Pending(request.clone()))
+        Ok((ApprovalStatus::Pending(request.clone()), true))
     }
 
     fn approval(&self, operation: &str, id: &str, now: f64) -> io::Result<Option<ApprovalStatus>> {
@@ -1457,18 +1542,7 @@ impl ApprovalStore for FileRegistry {
         validate_registry_key(operation)?;
         validate_registry_key(mission)?;
         let _lock = self.lock()?;
-        let ids = self
-            .read_json::<Vec<String>>(&self.mission_index(operation, mission))?
-            .unwrap_or_default();
-        let mut statuses = Vec::new();
-        for id in ids {
-            if validate_registry_key(&id).is_ok()
-                && let Some(status) = self.status_locked(operation, &id, now)?
-            {
-                statuses.push(status);
-            }
-        }
-        Ok(statuses)
+        self.mission_approvals_locked(operation, mission, now)
     }
 
     fn live_approval(
@@ -2385,6 +2459,7 @@ mod tests {
     use crate::directorates::registry::suite::{Store, backend_tests};
 
     backend_tests!(
+        one_incident_files_one_request_on_concurrent_stations,
         an_approval_is_spent_once_and_only_while_live,
         stations_spending_one_approval_at_once_have_one_winner,
         a_request_is_approved_and_then_found_by_its_scope,
@@ -2406,6 +2481,39 @@ mod tests {
 
     const NOW: f64 = 1_800_000_000.0;
     const HOUR: Duration = Duration::from_secs(3600);
+
+    fn one_incident_files_one_request_on_concurrent_stations(store: &dyn Store) {
+        let first = store.handle();
+        let second = store.handle();
+        let start = std::sync::Barrier::new(2);
+        let result = std::thread::scope(|threads| {
+            let push = threads.spawn(|| {
+                let ask = request("first", "push", "main");
+                start.wait();
+                first.file_approval(&ask, true).unwrap()
+            });
+            let merge = threads.spawn(|| {
+                let ask = request("later", "merge", "PR 7");
+                start.wait();
+                second.file_approval(&ask, true).unwrap()
+            });
+            [push.join().unwrap(), merge.join().unwrap()]
+        });
+        assert_eq!(result.iter().filter(|(_, filed)| *filed).count(), 1);
+        assert_eq!(result[0].0.request().id, result[1].0.request().id);
+        assert_eq!(
+            decision_pause(first.as_ref(), "G", "mission-1", NOW).unwrap(),
+            Some(format!(
+                "paused: decision {} is open",
+                result[0].0.request().id
+            ))
+        );
+        assert!(
+            decision_pause(first.as_ref(), "G", "mission-1", NOW + HOUR.as_secs_f64())
+                .unwrap()
+                .is_none()
+        );
+    }
 
     fn an_expired_request_lists_as_expired_and_not_pending(store: &dyn Store) {
         let registry = store.handle();

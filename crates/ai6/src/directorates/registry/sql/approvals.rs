@@ -9,8 +9,8 @@ use crate::directorates::m::approvals::ActionScope;
 use crate::directorates::registry::approvals::{
     Amendment, Approval, ApprovalRequest, ApprovalStatus, ApprovalStore, ClassAuthorization,
     Decision, Rearming, Revocation, Ruling, amended, expired, expired_undecided,
-    match_class_approval, never_used, newest_expired, newest_rejected, pending_for_amendment,
-    rearmed, ruled, validate_note, validate_rearming, validate_ruling,
+    first_open_decision, match_class_approval, never_used, newest_expired, newest_rejected,
+    pending_for_amendment, rearmed, ruled, validate_note, validate_rearming, validate_ruling,
 };
 use crate::directorates::registry::limits::ApprovalLimits;
 use crate::directorates::registry::store::{invalid_data, validate_registry_key};
@@ -47,6 +47,27 @@ fn status_in(
         return Ok(Some(ApprovalStatus::Decided(approval)));
     }
     Ok(Some(ApprovalStatus::Pending(request)))
+}
+
+fn mission_approvals_in(
+    tx: &mut Tx<'_>,
+    operation: &str,
+    mission: &str,
+    now: f64,
+    revision: i64,
+    limits: &ApprovalLimits,
+) -> io::Result<Vec<ApprovalStatus>> {
+    let ids = tx.query(
+        "SELECT id FROM ai6_approvals WHERE operation = $1 AND mission = $2 ORDER BY seq, id",
+        &[operation.into(), mission.into()],
+    )?;
+    let mut statuses = Vec::with_capacity(ids.len());
+    for row in ids {
+        if let Some(status) = status_in(tx, operation, &row.text(0)?, now, revision, limits)? {
+            statuses.push(status);
+        }
+    }
+    Ok(statuses)
 }
 
 /// Stores a decision in place of its pending request.
@@ -176,18 +197,31 @@ fn put_class(
 }
 
 impl ApprovalStore for SqlRegistry {
-    fn request_approval(&self, request: &ApprovalRequest) -> io::Result<ApprovalStatus> {
-        request.validate(&self.current_limits().approvals)?;
+    fn file_approval(
+        &self,
+        request: &ApprovalRequest,
+        coalesce_incident: bool,
+    ) -> io::Result<(ApprovalStatus, bool)> {
+        let limits = &self.current_limits().approvals;
+        request.validate(limits)?;
         self.write(|tx, revision| {
-            if let Some(status) = status_in(
-                tx,
-                &request.operation,
-                &request.id,
-                0.0,
-                revision,
-                &self.current_limits().approvals,
-            )? {
-                return Ok(status);
+            if let Some(status) =
+                status_in(tx, &request.operation, &request.id, 0.0, revision, limits)?
+            {
+                return Ok((status, false));
+            }
+            if coalesce_incident && !request.question {
+                let statuses = mission_approvals_in(
+                    tx,
+                    &request.operation,
+                    request.mission.as_str(),
+                    request.requested_at,
+                    revision,
+                    limits,
+                )?;
+                if let Some(first) = first_open_decision(&statuses, false) {
+                    return Ok((ApprovalStatus::Pending(first.clone()), false));
+                }
             }
             let pending = tx
                 .query_opt(
@@ -195,7 +229,7 @@ impl ApprovalStore for SqlRegistry {
                     &[request.operation.as_str().into()],
                 )?
                 .map_or(Ok(0), |row| row.int(0))?;
-            let most = self.current_limits().approvals.pending;
+            let most = limits.pending;
             if !most.allows(pending + 1) {
                 return Err(invalid_data(format!(
                     "the Operation has {most} requests waiting for green ink"
@@ -205,11 +239,11 @@ impl ApprovalStore for SqlRegistry {
                 tx,
                 request,
                 "pending",
-                record_json(request, &self.current_limits().approvals)?,
+                record_json(request, limits)?,
                 revision,
-                &self.current_limits().approvals,
+                limits,
             )?;
-            Ok(ApprovalStatus::Pending(request.clone()))
+            Ok((ApprovalStatus::Pending(request.clone()), true))
         })
     }
 
@@ -299,17 +333,14 @@ impl ApprovalStore for SqlRegistry {
         validate_registry_key(operation)?;
         validate_registry_key(mission)?;
         self.write(|tx, revision| {
-            let ids = tx.query(
-                "SELECT id FROM ai6_approvals WHERE operation = $1 AND mission = $2 ORDER BY seq, id",
-                &[operation.into(), mission.into()],
-            )?;
-            let mut statuses = Vec::with_capacity(ids.len());
-            for row in ids {
-                if let Some(status) = status_in(tx, operation, &row.text(0)?, now, revision, &self.current_limits().approvals)? {
-                    statuses.push(status);
-                }
-            }
-            Ok(statuses)
+            mission_approvals_in(
+                tx,
+                operation,
+                mission,
+                now,
+                revision,
+                &self.current_limits().approvals,
+            )
         })
     }
 

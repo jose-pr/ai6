@@ -289,6 +289,7 @@ async fn queue_next_run(
             mission.state.as_str()
         ));
     }
+    super::check_decision_pause(state, mission).map_err(reason)?;
     let agent = match agent {
         Some(key) => qualified_agent(state, mission, key)?,
         None => agents::retry_agent(state, mission)?,
@@ -845,6 +846,27 @@ mod tests {
 
         let retry = control("mission-1", ControlAction::Retry)
             .with_agent("008")
+            .unwrap();
+        let now = state.clock.now() as f64;
+        let ask = crate::directorates::registry::approvals::ApprovalRequest::try_new(
+            "G",
+            crate::MissionId::try_new("mission-1").unwrap(),
+            crate::RunId::try_new(&first.id).unwrap(),
+            "007",
+            crate::directorates::m::approvals::ActionScope::try_new("merge", "PR 7").unwrap(),
+            "merge the fix",
+            "retry-decision",
+            &state.intake.limits().approvals,
+        )
+        .unwrap()
+        .expiring(now, std::time::Duration::from_secs(600));
+        state.intake.request_approval(&ask).unwrap();
+        let paused = apply(&state, &retry).await;
+        assert_eq!(paused.outcome, "rejected");
+        assert_eq!(paused.state, Some("abandoned"));
+        state
+            .intake
+            .decide_approval("G", &ask.id, &crate::Ruling::reject("m", now, None))
             .unwrap();
         assert_eq!(
             apply(&state, &retry).await,

@@ -3308,6 +3308,7 @@ impl ActionScope {
 }
 #[non_exhaustive] pub enum Requirement { NotRequired, GreenInk, Refused }
 #[non_exhaustive] pub enum GreenInkPreset { Strict /* default */, Licensed }   // serde lowercase
+#[non_exhaustive] pub enum GreenInkCoalesce { Incident /* default */, Step }
 pub struct GreenInkPolicy;   // Default = Strict
 impl GreenInkPolicy {
     pub fn preset(preset: GreenInkPreset) -> Self;
@@ -3317,6 +3318,8 @@ impl GreenInkPolicy {
     pub fn kinds(&self) / requesters(&self) -> impl Iterator<Item = &str>;
     pub fn protected(&self) -> &[String];
     pub fn request_ttl(&self) -> Duration;
+    pub fn coalesce(&self) -> GreenInkCoalesce;
+    pub fn pause_lane(&self) -> bool;
     pub fn weakenings(&self) -> Vec<String>;   // every setting looser than strict
 }
 pub struct GreenInkDefinition;   // [operation.ID.green_ink]; resolve() -> Result<GreenInkPolicy, String>
@@ -3471,6 +3474,8 @@ pub trait ApprovalStore {
     fn rejected_approvals(&self, operation, since: f64) -> io::Result<Vec<Approval>>;   // rejected at since or later, newest first, at most expired_listed
     fn step_requests(&self, operation, kind: &str) -> io::Result<Vec<ApprovalStatus>>;
         // every request of the kind, pending or decided, in no order (the dedupe reads this)
+    fn file_approval(&self, request: &ApprovalRequest, coalesce_incident: bool) -> io::Result<(ApprovalStatus, bool)>;
+        // second value is true for a new record
     fn mark_approval_used(&self, operation, id, at: f64) -> io::Result<()>;   // first use only
     fn lapsed_approvals(&self, operation, since: f64, now: f64) -> io::Result<Vec<Approval>>;
         // approved, not revoked, never used or spent, expired in (since, now]; oldest first
@@ -3745,7 +3750,7 @@ pub struct OutboxEntry { pub id: String, operation, mission_id, tracker, item: S
     sent_at: Option<f64>, fence: Option<u64> }       // OutboxEntry::new(operation, mission, tracker, item, kind, actor, at)
 pub enum QuestionState { Open, Answered, Expired, Withdrawn }
 pub struct IssueQuestion { pub id: String /* q-… when empty */, mission_id, tracker, item, entry: String, asked_at: f64, expires_at: f64, state: QuestionState }
-pub enum ReplyState { Pending, Delivered, Ignored }
+pub enum ReplyState { Pending, Reopening, Delivered, Ignored }
 pub struct IssueReply { pub id /* the tracker's comment ID */, mission_id, tracker, item, author_id, author, body /* untrusted */, created: String, state: ReplyState }
 pub struct OutboxResult { pub comment_id: Option<String>, url: Option<String>, created_item: Option<String>,
     created_code: Option<(String, Option<String>)> /* the created issue's code and tag */, dropped: Vec<String>,
@@ -3919,7 +3924,7 @@ pub struct SleeperAuthorization { pub fingerprint: String, pub authorized_by: St
 pub struct FireRequest { pub label: String, pub by: String, pub at: i64, pub supersede: bool }   // a run now waiting for the Run in flight to be superseded; the Headquarters Station fires it
 pub enum RunNow { Fired(String /* manual window label */), Requested(String), Refused(String /* why, in AI6's words */) }
 /// Runs the order now for `by`: only the approved current definition; a standing order with a Run in flight is refused unless `supersede` and a Station holds the Run.
-pub fn run_sleeper_now<R: BriefStore + SleeperStore + ?Sized>(registry: &R, order: (&str, &str, &Sleeper), by_at_supersede: (&str, i64, bool), received_by: &str) -> io::Result<RunNow>;
+pub fn run_sleeper_now<R: ApprovalStore + BriefStore + SleeperStore + ?Sized>(registry: &R, order: (&str, &str, &Sleeper), by_at_supersede: (&str, i64, bool), received_by: &str, pause_lane: bool) -> io::Result<RunNow>;
 pub fn manual_label(at: i64) -> String;   // "manual-20261025T030012Z", to the second
 pub struct SleeperMark { pub since: i64, pub window: i64, pub settled: bool, pub why: Option<String> }
 impl SleeperMark { pub fn new(since: i64, window: i64) -> Self; }   // settled when window <= since
@@ -6105,11 +6110,13 @@ recording anything: a JSON array of `{kind, target, status, request_id?, message
 `ApprovalStore::live_approval`; the first such answer marks it used), `needs_approval` (the
 gate files the request itself and answers its `request_id`; one it cannot file is `refused`
 naming why) or `refused` (the Agent's clearance may not ask, or the Operation's `deny` names
-the step). Every gate decision is a Station journal line. `request_approval` returns the
-existing request for the same step (`ActionScope::same_step`: `tag v1`, `refs/tags/v1` and
-`origin:refs/tags/v1` are one release) instead of filing another, and `rejected` with the
-signer's note for a step a person rejected until the request is reopened (re-armed). The
-Station reports an approval that lapsed unused as a Report of kind `green_ink`.
+the step). Every gate decision is a Station journal line. With the default
+`coalesce = "incident"`, `request_approval` returns the first open request on the Mission across
+its Runs. Each ruling covers its own step. With `coalesce = "step"`, requests group using
+`ActionScope::same_step`. A rejection of the step returns `rejected` with the signer's note until
+the request is rearmed. A person holding the decision pauses that Mission's route by default
+(`pause_lane = true`). The Station reports an approval that lapsed unused as a Report of kind
+`green_ink`.
 Credentials: a Station with a loadout catalog (`loadouts.toml` in the configuration
 directory, or `StationConfig::with_loadouts`) leases the Agent's loadout secrets at every
 Run start and resume, last before the launch (one-hour lease, each secret from the provider

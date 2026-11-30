@@ -342,6 +342,21 @@ pub enum GreenInkPreset {
     Licensed,
 }
 
+/// How an Operation coalesces repeated green ink requests.
+#[non_exhaustive]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, guatiao::ToValue, guatiao::FromValue, guatiao::Schema,
+)]
+#[map(rename_all = "lowercase")]
+pub enum GreenInkCoalesce {
+    /// One open request for the Mission's failure chain.
+    #[schema(label = "Incident: one open decision per Mission")]
+    Incident,
+    /// Coalesce requests that name the same step.
+    #[schema(label = "Step: coalesce requests for the same step")]
+    Step,
+}
+
 /// An Operation's green ink policy.
 #[derive(Debug, Clone)]
 pub struct GreenInkPolicy {
@@ -352,6 +367,8 @@ pub struct GreenInkPolicy {
     matchers: Vec<GlobMatcher>,
     request_ttl: Duration,
     approval_ttl: Duration,
+    coalesce: GreenInkCoalesce,
+    pause_lane: bool,
     deny: Vec<String>,
     park: Vec<String>,
     rules: Vec<StepEntry>,
@@ -386,6 +403,8 @@ impl PartialEq for GreenInkPolicy {
             &self.protected,
             self.request_ttl,
             self.approval_ttl,
+            self.coalesce,
+            self.pause_lane,
             &self.deny,
             &self.park,
         ) == (
@@ -395,6 +414,8 @@ impl PartialEq for GreenInkPolicy {
             &other.protected,
             other.request_ttl,
             other.approval_ttl,
+            other.coalesce,
+            other.pause_lane,
             &other.deny,
             &other.park,
         )
@@ -426,6 +447,8 @@ impl GreenInkPolicy {
             protected,
             request_ttl: DEFAULT_REQUEST_TTL,
             approval_ttl: DEFAULT_APPROVAL_TTL,
+            coalesce: GreenInkCoalesce::Incident,
+            pause_lane: true,
             deny: Vec::new(),
             park: Vec::new(),
             rules: Vec::new(),
@@ -507,10 +530,30 @@ impl GreenInkPolicy {
         self.approval_ttl
     }
 
+    /// How repeated requests are coalesced.
+    pub fn coalesce(&self) -> GreenInkCoalesce {
+        self.coalesce
+    }
+
+    /// Whether an open decision holds further attempts on its Mission's route.
+    pub fn pause_lane(&self) -> bool {
+        self.pause_lane
+    }
+
     /// The settings looser than the `strict` default, each in a sentence an operator can act
     /// on.
     pub fn weakenings(&self) -> Vec<String> {
         let mut weakened = Vec::new();
+        if self.coalesce == GreenInkCoalesce::Step {
+            weakened
+                .push("coalesce = \"step\": one Mission can file several open requests".to_owned());
+        }
+        if !self.pause_lane {
+            weakened.push(
+                "pause_lane = false: a Mission may be run again while a decision is open"
+                    .to_owned(),
+            );
+        }
         if self.requesters.contains("desk") {
             weakened.push("requesters: desk Agents may ask for green ink".to_owned());
         }
@@ -564,6 +607,12 @@ pub struct GreenInkDefinition {
     /// whose windows are further apart than this loses the approval before it can spend it.
     #[schema(title = "An approval lasts", format = "seconds", default = Some(DEFAULT_APPROVAL_TTL.as_secs()))]
     approval_ttl_secs: Option<u64>,
+    /// Group open requests by Mission incident or by exact step. Default: incident.
+    #[schema(title = "Coalesce requests")]
+    coalesce: Option<GreenInkCoalesce>,
+    /// Pause further attempts on the Mission's route while a decision waits for a person.
+    #[schema(title = "Pause the Mission route", default = Some(true))]
+    pause_lane: Option<bool>,
     /// Steps refused outright, each as `KIND PATTERN` (a glob on the target; a pushed or
     /// released ref is matched by its full name), such as `release refs/tags/v0.*`. No request
     /// is filed for one.
@@ -586,6 +635,12 @@ impl GreenInkDefinition {
     /// request lifetime.
     pub fn resolve(&self) -> Result<GreenInkPolicy, String> {
         let mut policy = GreenInkPolicy::preset(self.preset.unwrap_or(GreenInkPreset::Strict));
+        if let Some(coalesce) = self.coalesce {
+            policy.coalesce = coalesce;
+        }
+        if let Some(pause_lane) = self.pause_lane {
+            policy.pause_lane = pause_lane;
+        }
         if let Some(kinds) = &self.kinds {
             for kind in kinds {
                 if !valid_kind(kind) {

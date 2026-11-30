@@ -16,13 +16,15 @@ use tokio::time::Instant;
 use super::{
     DaemonState, ResumeMission, publish_lifecycle, queue_event, resume_mission, sync_run_record,
 };
-use crate::directorates::m::approvals::{ActionScope, GREEN_INK_REASON, Requirement, StepRule};
+use crate::directorates::m::approvals::{
+    ActionScope, GREEN_INK_REASON, GreenInkCoalesce, Requirement, StepRule,
+};
 use crate::directorates::m::mission::{Mission, MissionState};
 use crate::directorates::m::roster::Roster;
 use crate::directorates::registry::agent_records::AgentOutcome;
 use crate::directorates::registry::approvals::{
     Amendment, Approval, ApprovalLink, ApprovalOption, ApprovalRequest, ApprovalStatus, Awaiting,
-    Decision, QUESTION_KIND, Revising, ThreadKind,
+    Decision, QUESTION_KIND, Revising, ThreadKind, first_open_decision,
 };
 use crate::directorates::registry::logbook::Severity;
 use crate::directorates::registry::reports::ReportFiler;
@@ -77,7 +79,10 @@ pub(super) struct Answer {
     #[serde(skip_serializing_if = "Option::is_none")]
     expires_at: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    message: Option<String>,
+    pub(super) message: Option<String>,
+    /// The pending ID is a hold on the incident and cannot be bound to the requested write.
+    #[serde(skip)]
+    pub(super) different_step: bool,
     /// Which offered option was approved, when the request offered options.
     #[serde(skip_serializing_if = "Option::is_none")]
     option: Option<String>,
@@ -335,6 +340,7 @@ impl Desk {
                 status: "not_required",
                 expires_at: None,
                 message: Some("the Operation's policy lets this Agent take the step".into()),
+                different_step: false,
                 option: None,
                 answers: None,
             });
@@ -361,20 +367,21 @@ impl Desk {
         }
         let registry = &state.intake;
         let unavailable = |error: std::io::Error| format!("the request was not recorded: {error}");
+        request
+            .validate(&state.intake.limits().approvals)
+            .map_err(unavailable)?;
         if let Some(status) = registry
             .approval(&asked.operation, &request.id, now)
             .map_err(unavailable)?
         {
-            if matches!(status, ApprovalStatus::Pending(_)) {
+            if matches!(&status, ApprovalStatus::Pending(request) if request.awaiting == Awaiting::Person)
+            {
                 hold(state, &asked.mission);
             }
             return Ok(answer_at(&status, now));
         }
-        if request.options.is_empty()
-            && request.form.is_none()
-            && let Some(earlier) =
-                self.earlier(&asked.operation, &asked.mission, &request.scope, now)?
-        {
+        let coalesce = policy.coalesce();
+        if let Some(earlier) = self.earlier(&request, coalesce, now)? {
             return Ok(earlier);
         }
         if !exposed
@@ -385,7 +392,15 @@ impl Desk {
             record_class_use(state, &approval);
             return Ok(answer(&ApprovalStatus::Decided(approval)));
         }
-        let status = registry.request_approval(&request).map_err(unavailable)?;
+        let (status, filed) = registry
+            .file_approval(&request, coalesce == GreenInkCoalesce::Incident)
+            .map_err(unavailable)?;
+        if !filed {
+            if let ApprovalStatus::Pending(first) = &status {
+                return Ok(self.already_requested(&request, first, coalesce));
+            }
+            return Ok(answer_at(&status, now));
+        }
         record_event(state, &request, "requested", &request.agent);
         audit(
             state,
@@ -484,21 +499,30 @@ impl Desk {
         Ok(answer(&ApprovalStatus::Pending(revised)))
     }
 
-    /// The answer an earlier request for the same step gives, if one still stands: it waits, it
-    /// is approved and live, or a person rejected it and nobody reopened it. A second request
-    /// for the step is never filed in its place.
+    /// An open request for the incident, then any answer that still stands for the exact step.
+    /// Only a ruling on the step itself can answer it after the incident's decision.
     fn earlier(
         &self,
-        operation: &str,
-        mission: &str,
-        scope: &ActionScope,
+        asked: &ApprovalRequest,
+        coalesce: GreenInkCoalesce,
         now: f64,
     ) -> Result<Option<Answer>, String> {
         let state = &self.state;
-        let mut same = state
-            .intake
-            .step_requests(operation, &scope.kind)
-            .map_err(|error| format!("the request was not recorded: {error}"))?
+        let (operation, mission, scope) = (&asked.operation, asked.mission.as_str(), &asked.scope);
+        let statuses = match coalesce {
+            GreenInkCoalesce::Incident => state.intake.mission_approvals(operation, mission, now),
+            GreenInkCoalesce::Step => state.intake.step_requests(operation, &scope.kind),
+        }
+        .map_err(|error| format!("the request was not recorded: {error}"))?;
+        if coalesce == GreenInkCoalesce::Incident
+            && let Some(first) = first_open_decision(&statuses, false)
+        {
+            return Ok(Some(self.already_requested(asked, first, coalesce)));
+        }
+        if !asked.options.is_empty() || asked.form.is_some() {
+            return Ok(None);
+        }
+        let mut same = statuses
             .into_iter()
             .filter(|status| status.request().scope.same_step(scope))
             .collect::<Vec<_>>();
@@ -511,16 +535,7 @@ impl Desk {
             let request = status.request();
             let found = match status {
                 ApprovalStatus::Pending(request) if request.expires_at > now => {
-                    if request.mission.as_str() == mission {
-                        hold(state, mission);
-                    }
-                    let mut found = answer(status);
-                    found.message = Some(format!(
-                        "this step is already requested ({}); no second request was filed. An \
-                         operator decides; do not take the step before it is approved",
-                        request.id
-                    ));
-                    found
+                    return Ok(Some(self.already_requested(asked, request, coalesce)));
                 }
                 ApprovalStatus::Decided(approval) if approval.is_live(now) => answer(status),
                 ApprovalStatus::Decided(approval) if approval.decision == Decision::Rejected => {
@@ -528,6 +543,7 @@ impl Desk {
                         request_id: Some(request.id.clone()),
                         status: "rejected",
                         expires_at: None,
+                        different_step: false,
                         option: None,
                         answers: None,
                         message: Some(format!(
@@ -556,6 +572,44 @@ impl Desk {
             return Ok(Some(found));
         }
         Ok(None)
+    }
+
+    fn already_requested(
+        &self,
+        asked: &ApprovalRequest,
+        first: &ApprovalRequest,
+        coalesce: GreenInkCoalesce,
+    ) -> Answer {
+        let state = &self.state;
+        if first.mission == asked.mission && first.awaiting == Awaiting::Person {
+            hold(state, asked.mission.as_str());
+        }
+        let about = match coalesce {
+            GreenInkCoalesce::Incident => "this Mission already has a green ink request",
+            GreenInkCoalesce::Step => "this step is already requested",
+        };
+        gate_line(
+            state,
+            &asked.operation,
+            asked.mission.as_str(),
+            &asked.scope.kind,
+            &asked.scope.target,
+            &format!("pending by request {}", first.id),
+        );
+        Answer {
+            request_id: Some(first.id.clone()),
+            status: "pending",
+            expires_at: Some(first.expires_at),
+            message: Some(format!(
+                "{about} ({}) for {} {}. Only the step the operator approves may be taken.",
+                first.id, first.scope.kind, first.scope.target
+            )),
+            different_step: first.mission != asked.mission
+                || !first.scope.same_step(&asked.scope)
+                || !first.options.is_empty(),
+            option: None,
+            answers: None,
+        }
     }
 }
 
@@ -737,11 +791,15 @@ impl Desk {
                         request_id = answer.request_id;
                     }
                     Ok(answer) if answer.status == "pending" => {
-                        message = Some(format!(
-                            "denied until a person approves; request {} is filed. Wait for the \
-                             decision, which arrives as a message",
-                            answer.request_id.as_deref().unwrap_or_default()
-                        ));
+                        message = if answer.different_step {
+                            answer.message
+                        } else {
+                            Some(format!(
+                                "denied until a person approves; request {} is filed. Wait for the \
+                                 decision, which arrives as a message",
+                                answer.request_id.as_deref().unwrap_or_default()
+                            ))
+                        };
                         request_id = answer.request_id;
                     }
                     Ok(answer) => {
@@ -842,6 +900,7 @@ fn answer(status: &ApprovalStatus) -> Answer {
                  before it is approved"
                     .to_owned()
             }),
+            different_step: false,
             option: None,
             answers: None,
         },
@@ -850,6 +909,7 @@ fn answer(status: &ApprovalStatus) -> Answer {
             status: approval.decision.as_str(),
             expires_at: approval.expires_at,
             message: approval.note.clone(),
+            different_step: false,
             option: approval.option.clone(),
             answers: approval.answers.clone(),
         },
@@ -894,11 +954,10 @@ fn check_step(
 /// Blocks the Mission for green ink and pauses its Watchdog: waiting for a person is not a
 /// stall.
 fn hold(state: &DaemonState, mission_id: &str) {
-    let blocked = state
-        .missions
-        .lock()
-        .ok()
-        .is_some_and(|mut missions| missions.block_for(mission_id, GREEN_INK_REASON).is_ok());
+    let blocked = state.missions.lock().ok().is_some_and(|mut missions| {
+        !missions.get(mission_id).is_some_and(waits)
+            && missions.block_for(mission_id, GREEN_INK_REASON).is_ok()
+    });
     if let Ok(runs) = state.runs.lock()
         && let Some(operation) = runs.get(mission_id)
     {
@@ -2246,6 +2305,14 @@ mod tests {
         .unwrap();
         assert_eq!(check_a[0]["status"], "needs_approval", "{check_a}");
         assert_eq!(check_a[1]["status"], "approved", "{check_a}");
+        state
+            .intake
+            .decide_approval(
+                "G",
+                check_a[0]["request_id"].as_str().unwrap(),
+                &Ruling::reject("operator-m", now(&state), None),
+            )
+            .unwrap();
 
         // A class authorisation covering one option approves only that one.
         let class = ClassAuthorization::new(
@@ -2941,15 +3008,86 @@ mod tests {
     }
 
     #[test]
-    fn one_step_named_two_ways_is_one_request_and_a_rejection_stands_until_reopened() {
+    fn asks_for_one_incident_across_attempt_batches_are_one_request() {
         let root = tempfile::tempdir().unwrap();
-        let (state, mission_id) = station(root.path(), "dedupe");
+        let (state, mission_id) = station(root.path(), "incident");
         let desk = Desk::new(state.clone());
         let first = desk
             .request(asked(&mission_id, "007", "release", "tag v1.2.0"))
             .unwrap();
         assert_eq!(first.status, "pending");
-        let mut drifted = asked(&mission_id, "007", "release", "origin:refs/tags/v1.2.0");
+
+        let mut later = asked(&mission_id, "007", "merge", "PR 7");
+        later.run = "provider-id-later".to_owned();
+        let repeated = desk.request(later).unwrap();
+        assert_eq!(repeated.status, "pending");
+        assert_eq!(
+            repeated.request_id, first.request_id,
+            "one Mission incident"
+        );
+
+        let mut other_mission = asked("mission-1", "007", "release", "tag v1.2.0");
+        other_mission.run = "provider-id-other-mission".to_owned();
+        let other = desk.request(other_mission).unwrap();
+        assert_eq!(other.status, "pending");
+        assert_ne!(other.request_id, first.request_id, "a separate Mission");
+        assert_eq!(
+            state
+                .intake
+                .audit_records()
+                .unwrap()
+                .iter()
+                .filter(|record| record.action == "green_ink.requested")
+                .count(),
+            2,
+        );
+
+        let id = first.request_id.unwrap();
+        state
+            .intake
+            .decide_approval(
+                "G",
+                &id,
+                &Ruling::approve("m", now(&state), now(&state) + 60.0),
+            )
+            .unwrap();
+        let next = desk
+            .request(asked(&mission_id, "007", "merge", "PR 7"))
+            .unwrap();
+        assert_eq!(
+            next.status, "pending",
+            "the ruling covered only the release"
+        );
+        assert_ne!(next.request_id.as_deref(), Some(id.as_str()));
+    }
+
+    #[test]
+    fn one_step_named_two_ways_is_one_request_and_a_rejection_stands_until_reopened() {
+        let root = tempfile::tempdir().unwrap();
+        let state = test_state(
+            root.path(),
+            "[operation.G.green_ink]\ncoalesce = \"step\"\npause_lane = false\n",
+            AGENTS,
+        );
+        let mission_id = "mission-1";
+        let weakened = weakenings(&state.roster);
+        assert!(
+            weakened
+                .iter()
+                .any(|line| line.contains("coalesce = \"step\""))
+        );
+        assert!(
+            weakened
+                .iter()
+                .any(|line| line.contains("pause_lane = false"))
+        );
+        let desk = Desk::new(state.clone());
+        let first = desk
+            .request(asked(mission_id, "007", "release", "tag v1.2.0"))
+            .unwrap();
+        assert_eq!(first.status, "pending");
+        assert!(super::super::decision_pause(&state, Some("G"), mission_id).is_none());
+        let mut drifted = asked(mission_id, "007", "release", "origin:refs/tags/v1.2.0");
         drifted.idempotency_key = "another-window".to_owned();
         drifted.run = "provider-id-later".to_owned();
         let again = desk.request(drifted).unwrap();
@@ -2965,7 +3103,7 @@ mod tests {
             "no second row"
         );
         let other = desk
-            .request(asked(&mission_id, "007", "release", "tag v1.2.1"))
+            .request(asked(mission_id, "007", "release", "tag v1.2.1"))
             .unwrap();
         assert_ne!(
             other.request_id, first.request_id,
@@ -2981,7 +3119,7 @@ mod tests {
                 &Ruling::reject("operator-m", now(&state), Some("no such tag".to_owned())),
             )
             .unwrap();
-        let mut refile = asked(&mission_id, "007", "release", "refs/tags/v1.2.0");
+        let mut refile = asked(mission_id, "007", "release", "refs/tags/v1.2.0");
         refile.idempotency_key = "after-rejection".to_owned();
         let refused = desk.request(refile).unwrap();
         assert_eq!(refused.status, "rejected");
@@ -3012,10 +3150,46 @@ mod tests {
             )
             .unwrap();
         let reopened = desk
-            .request(asked(&mission_id, "007", "release", "tag v1.2.0"))
+            .request(asked(mission_id, "007", "release", "tag v1.2.0"))
             .unwrap();
         assert_eq!(reopened.status, "pending");
         assert_eq!(reopened.request_id.as_deref(), Some(id.as_str()));
+    }
+
+    #[tokio::test]
+    async fn a_queued_mission_waits_for_its_own_decision_until_expiry() {
+        use super::super::{ApiErrorResponse, Clock, StartMission, start_mission};
+        use axum::http::StatusCode;
+        use std::sync::atomic::AtomicI64;
+
+        let root = tempfile::tempdir().unwrap();
+        let (mut state, mission_id) = patient_station(root.path(), "paused-retry");
+        let clock = Arc::new(AtomicI64::new(state.clock.now()));
+        let reading = Arc::clone(&clock);
+        state.clock = Clock(Arc::new(move || reading.load(Ordering::Relaxed)));
+        let _stop = StopAtEnd(state.clone());
+        let pending = Desk::new(state.clone())
+            .request(asked(&mission_id, "007", "merge", "PR 7"))
+            .unwrap();
+        let attempted = start_mission(
+            State(state.clone()),
+            Path(mission_id.clone()),
+            Json(StartMission {
+                working_directory: None,
+                initial_context: Vec::new(),
+                environment: Default::default(),
+            }),
+        )
+        .await;
+        let Err(ApiErrorResponse(StatusCode::LOCKED, Json(error))) = attempted else {
+            panic!("the Mission must wait for the decision");
+        };
+        assert!(error.error.contains(&pending.request_id.unwrap()));
+        assert_eq!(mission(&state, &mission_id).state, MissionState::Queued);
+        start_mission_by_id(&state, "mission-2").await;
+
+        clock.store(pending.expires_at.unwrap() as i64, Ordering::Relaxed);
+        start_mission_by_id(&state, &mission_id).await;
     }
 
     #[test]
@@ -3209,6 +3383,15 @@ mod tests {
             .request(asked(&mission_id, "007", "merge", "PR 12"))
             .unwrap();
         assert_eq!(filed.status, "pending");
+        let at = now(&state);
+        state
+            .intake
+            .decide_approval(
+                "G",
+                &filed.request_id.unwrap(),
+                &Ruling::reject("m", at, None),
+            )
+            .unwrap();
 
         // The operator may weaken it: the same garbage is then filed.
         let mut limits = state.station.limits().clone();
@@ -3219,7 +3402,7 @@ mod tests {
             .request(asked(&mission_id, "007", "merge", "PR banana"))
             .unwrap();
         assert_eq!(loose.status, "pending");
-        assert_eq!(pending(&state), 2);
+        assert_eq!(pending(&state), 1);
     }
 
     #[test]
@@ -3231,15 +3414,14 @@ mod tests {
         let mut first = asked(&mission_id, "007", "merge", "PR 11");
         first.run = "provider-id-window-1".to_owned();
         let one = desk.request(first).unwrap().request_id.unwrap();
-        let mut second = asked(&mission_id, "007", "merge", "PR 12");
-        second.run = "provider-id-window-1".to_owned();
-        let two = desk.request(second).unwrap().request_id.unwrap();
-
-        // Window 1 is over. Its asks are decided later: one lives, one lapsed meanwhile.
         state
             .intake
             .decide_approval("G", &one, &Ruling::approve("operator-m", at, at + 3600.0))
             .unwrap();
+        let mut second = asked(&mission_id, "007", "merge", "PR 12");
+        second.run = "provider-id-window-1".to_owned();
+        let two = desk.request(second).unwrap().request_id.unwrap();
+        // Window 1 is over. The second approval lapses before the Mission runs again.
         state
             .intake
             .decide_approval(

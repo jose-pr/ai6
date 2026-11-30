@@ -341,7 +341,10 @@ fn remove_with_green_ink(
                 // Never a class authorisation: a person of the owning Operation decides.
                 exposed: true,
             };
-            GreenInk::new(state.clone()).request_always(asked)?;
+            let answer = GreenInk::new(state.clone()).request_always(asked)?;
+            if answer.different_step {
+                return Err(answer.message.unwrap_or_default());
+            }
             decided(state, &operation, mission, &scope)?
                 .ok_or("the green ink request was not recorded")?
         }

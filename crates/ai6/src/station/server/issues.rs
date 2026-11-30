@@ -1347,6 +1347,10 @@ impl IssueDesk {
         }?;
         match answer.status {
             "not_required" | "approved" => Ok(Gate::Free),
+            "pending" if answer.different_step => Err(format!(
+                "{} Retry this issue write once that decision is in.",
+                answer.message.unwrap_or_default()
+            )),
             "pending" => Ok(Gate::Pending(answer.request_id.unwrap_or_default())),
             other => Err(format!(
                 "green ink for {kind} on {} was {other}",
@@ -2275,6 +2279,12 @@ mod tests {
         };
         let given = me.because(Some("The fix merged; the issue is done.".to_owned()));
         desk.update(&given, "gh:o/r#1", &request, "r1").unwrap();
+        let at = state.clock.now() as f64;
+        let request = state.intake.pending_approvals("G", at).unwrap().remove(0);
+        state
+            .intake
+            .decide_approval("G", &request.id, &Ruling::reject("m", at, None))
+            .unwrap();
         let assign = UpdateRequest {
             assignees: vec!["sam".to_owned()],
             ..UpdateRequest::default()
@@ -2304,6 +2314,42 @@ mod tests {
                 .iter()
                 .all(|reason| !reason.contains("changing the state"))
         );
+    }
+
+    #[test]
+    fn an_incident_decision_cannot_release_an_unrelated_issue_write() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, mission, desk) = station(root.path(), "incident-write", "");
+        let me = caller(&mission, "007");
+        let issue = "gh:o/r#1";
+        let close = UpdateRequest {
+            close: true,
+            ..UpdateRequest::default()
+        };
+        desk.update(&me, issue, &close, "close").unwrap();
+        let at = state.clock.now() as f64;
+        let decision = state.intake.pending_approvals("G", at).unwrap().remove(0);
+        let assign = UpdateRequest {
+            assignees: vec!["sam".to_owned()],
+            ..UpdateRequest::default()
+        };
+        let refused = desk.update(&me, issue, &assign, "assign").unwrap_err();
+        assert!(refused.contains(&decision.id), "{refused}");
+        assert_eq!(entries(&state, &mission).len(), 1);
+
+        state
+            .intake
+            .decide_approval("G", &decision.id, &Ruling::approve("m", at, at + 60.0))
+            .unwrap();
+        crate::station::issues::release_held(state.intake.as_ref(), at);
+        let pending = state.intake.due_outbox(at, 10).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].payload["state"], "closed");
+        let later = desk.update(&me, issue, &assign, "assign").unwrap();
+        assert_eq!(later["status"], "pending");
+        let requests = state.intake.pending_approvals("G", at).unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_ne!(requests[0].id, decision.id);
     }
 
     #[test]

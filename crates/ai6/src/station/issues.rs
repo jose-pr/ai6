@@ -341,7 +341,6 @@ pub(crate) fn poll_replies(
                         && (!settled(link) || (reopens && link.relation == LinkRelation::Source))
                 })
                 .collect();
-            let mut reopening: BTreeMap<String, Vec<(crate::Reply, String)>> = BTreeMap::new();
             if watched.is_empty() {
                 continue;
             }
@@ -397,7 +396,11 @@ pub(crate) fn poll_replies(
                         author: reply.author.clone(),
                         body: reply.body.clone(),
                         created: reply.created.clone(),
-                        state: ReplyState::Pending,
+                        state: if settled(link) {
+                            ReplyState::Reopening
+                        } else {
+                            ReplyState::Pending
+                        },
                         operator: false,
                     };
                     // A decision is not for the Agent to read, whoever wrote it.
@@ -419,13 +422,6 @@ pub(crate) fn poll_replies(
                         continue;
                     }
                     match registry.store_issue_reply(&record) {
-                        Ok(true) if reply.permitted && settled(link) => {
-                            stored += 1;
-                            reopening
-                                .entry(reply.item.clone())
-                                .or_default()
-                                .push((reply.clone(), link.mission_id.clone()));
-                        }
                         Ok(true) if reply.permitted => stored += 1,
                         Ok(true) => {
                             let event = TimelineEvent::new(
@@ -448,14 +444,16 @@ pub(crate) fn poll_replies(
                     }
                 }
             }
-            for (item, replies) in reopening {
+            for link in watched
+                .iter()
+                .filter(|link| reopens && link.relation == LinkRelation::Source)
+            {
                 reopen_on_comments(
                     registry,
                     tracker.as_ref(),
                     station,
-                    (&operation.id, &setup.name),
-                    &item,
-                    &replies,
+                    link,
+                    operation.green_ink.pause_lane(),
                 );
             }
             if let Some(next) = batch.cursor
@@ -583,28 +581,50 @@ fn settled(link: &IssueLink) -> bool {
     matches!(link.phase.as_deref(), Some("done" | "failed"))
 }
 
-/// Reopens the settled item `item` for the comments made on it since, each with the Mission
-/// whose link it came in on, reading the item as it is now. The comments travel in the brief, so
-/// they are marked delivered; an attempt in flight leaves them for it.
+/// Reopens a settled Source Mission with its stored comments. The comments travel in the brief
+/// and can wait in the Registry beyond the tracker cursor until the Mission's route opens.
 fn reopen_on_comments(
     registry: &dyn RegistryBackend,
     tracker: &dyn Tracker,
     station: &str,
-    (operation, instance): (&str, &str),
-    item: &str,
-    replies: &[(crate::Reply, String)],
+    link: &IssueLink,
+    operation_pause_lane: bool,
 ) {
-    let issue = match tracker.issue(item.to_owned()) {
+    let (operation, instance, item) = (&link.operation, &link.tracker, &link.item);
+    let Ok(replies) = registry.issue_replies(&link.mission_id) else {
+        return;
+    };
+    let comments: Vec<_> = replies
+        .into_iter()
+        .filter(|reply| {
+            reply.state == ReplyState::Reopening
+                && reply.tracker == *instance
+                && reply.item == *item
+        })
+        .map(|reply| crate::Reply {
+            id: reply.id,
+            item: reply.item,
+            author_id: reply.author_id,
+            author: reply.author,
+            permitted: true,
+            own: false,
+            body: reply.body,
+            created: reply.created,
+        })
+        .collect();
+    if comments.is_empty() {
+        return;
+    }
+    let issue = match tracker.issue(item.clone()) {
         Ok(issue) => issue,
         Err(error) => {
             eprintln!("ai6: {instance}:{item} not read to reopen it: {error}");
             return;
         }
     };
-    let comments: Vec<crate::Reply> = replies.iter().map(|(reply, _)| reply.clone()).collect();
     // The item as its link names it, whatever spelling the tracker answers with.
     let found = crate::directorates::registry::sources::SourceItem {
-        id: item.to_owned(),
+        id: item.clone(),
         title: issue.title,
         body: issue.body,
         url: issue.url,
@@ -623,10 +643,11 @@ fn reopen_on_comments(
         &found,
         &comments,
         &why,
+        operation_pause_lane,
     ) {
-        for (reply, mission) in replies {
+        for reply in comments {
             let _ = registry.mark_issue_reply(
-                mission,
+                &link.mission_id,
                 instance,
                 item,
                 &reply.id,

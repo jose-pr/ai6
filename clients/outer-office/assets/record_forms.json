@@ -637,6 +637,35 @@
               "description": "How long an approval covers its step when the signer does not choose. A standing Mission whose windows are further apart than this loses the approval before it can spend it.",
               "default": 3600
             },
+            "coalesce": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "incident",
+                    "step"
+                  ],
+                  "x-enum-labels": {
+                    "incident": "Incident: one open decision per Mission",
+                    "step": "Step: coalesce requests for the same step"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Coalesce requests",
+              "description": "Group open requests by Mission incident or by exact step. Default: incident."
+            },
+            "pause_lane": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "title": "Pause the Mission route",
+              "description": "Pause further attempts on the Mission's route while a decision waits for a person.",
+              "default": true
+            },
             "deny": {
               "type": [
                 "array",

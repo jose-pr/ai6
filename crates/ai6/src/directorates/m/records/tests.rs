@@ -114,6 +114,8 @@ fn full_example(record: ConfigRecord) -> Value {
                     "protected": ["main"],
                     "request_ttl_secs": 60,
                     "approval_ttl_secs": 7200,
+                    "coalesce": "step",
+                    "pause_lane": false,
                     "deny": ["release refs/tags/v0.*"],
                     "park": ["merge PR 7"]
                 },

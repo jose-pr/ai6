@@ -496,14 +496,20 @@ the `kind` of step, its `target` (for a push, `REMOTE:REF` such as
 | `pending` | A person decides. The Mission is `blocked` with reason `green-ink` until then. |
 | `rejected`, `expired` | Do not take the step. A request nobody decides within 24 hours (`request_ttl_secs`) expires as refused, and is kept where a person can [re-arm it](#expired-requests). |
 
-**One request per step.** Requests dedupe on the Operation, the kind and the target however it is
-written: `tag v1.2.0`, `refs/tags/v1.2.0` and `origin:refs/tags/v1.2.0` are one release, and a push
-names its remote only if both do. Asking again for a step that already waits, or is approved and
-live, returns that request's `request_id` and files nothing. A **rejection stands** as the decision
-of record for that step: asking again returns `rejected` with the signer's note and the request's
-id, and files nothing, until an operator reopens that request (the re-arm route takes a rejected
-request as well as an expired one). A step the Operation's `deny` list names is refused before
-anything is filed, and one on its `park` list always waits for a person.
+An incident is one Mission's failure chain. While a green ink request is open, later asks on that
+Mission return `pending` with the first request's ID, including asks from later Runs. The ruling
+covers the requested step. Once the decision is in, the Agent can ask for a different step.
+The Mission's route waits while a person has the decision. A standing sleeper shows
+`paused: decision ID is open` on its waiting window. A tracker comment that would reopen a
+settled Source Mission is kept for when its route can run again. Other Missions, including those
+using the same Agent, continue on their own routes.
+
+With `coalesce = "step"`, requests group by the Operation, kind and target. For example,
+`tag v1.2.0`, `refs/tags/v1.2.0` and `origin:refs/tags/v1.2.0` name one release. A push
+names its remote only if both do. A live approval can answer a repeat request for its step.
+A rejection stands for its step until an operator reopens it. Asking again returns `rejected`
+with the signer's note and request ID. An Operation refuses steps on its `deny` list and requires
+a person to decide steps on its `park` list.
 
 **The gate files for the Agent.** A command the harness gate holds because no approval covers its
 step is filed as a request on the Agent's behalf (its reason says the gate filed it), and the hold

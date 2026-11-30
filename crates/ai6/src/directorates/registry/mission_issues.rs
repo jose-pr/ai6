@@ -153,6 +153,8 @@ pub struct IssueQuestion {
 pub enum ReplyState {
     /// Stored and waiting for the Station that holds the Mission to deliver it.
     Pending,
+    /// Stored for the Source to reopen a settled Mission when its route can run again.
+    Reopening,
     /// The Agent was given it.
     Delivered,
     /// Not delivered: the Mission is not running.
@@ -932,7 +934,7 @@ pub(super) fn store_reply_in(
         while replies.len() > most as usize {
             match replies
                 .iter()
-                .position(|held| held.state != ReplyState::Pending)
+                .position(|held| matches!(held.state, ReplyState::Delivered | ReplyState::Ignored))
             {
                 Some(index) => {
                     replies.remove(index);

@@ -15,6 +15,7 @@ use std::io;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::approvals::{ApprovalStore, decision_pause};
 use super::bona_fides::{Origin, Provenance, now_secs};
 use super::limits::SleeperLimits;
 use super::mission_ids::MissionEntry;
@@ -794,20 +795,39 @@ pub enum RunNow {
     Refused(String),
 }
 
+/// Reads a standing order's current Mission and the decision holding its route.
+pub(crate) fn standing_decision_pause<R: ApprovalStore + BriefStore + ?Sized>(
+    registry: &R,
+    operation: &str,
+    name: &str,
+    sleeper: &Sleeper,
+    now: f64,
+) -> io::Result<Option<String>> {
+    if !sleeper.standing {
+        return Ok(None);
+    }
+    match registry.entered_mission_id(&MissionEntry::standing(operation, name))? {
+        Some(mission) => decision_pause(registry, operation, &mission, now),
+        None => Ok(None),
+    }
+}
+
 /// Runs the order now, outside its schedule, for `by`, as the operator verbs do: only its current
 /// definition, and only when it has an approval of it (an edited or revoked one is refused,
 /// naming why). A disabled order may be run by hand. A standing order with a Run in flight is
 /// refused, naming its Mission, unless `supersede` asks for that Run to be superseded: that
 /// needs the Run claimed by a Station, and leaves a [`FireRequest`] on the approval.
+/// With `pause_lane`, an open green ink decision holds the standing Mission's route.
 ///
 /// # Errors
 ///
 /// Returns an error for an invalid brief or Registry I/O failures.
-pub fn run_sleeper_now<R: BriefStore + SleeperStore + ?Sized>(
+pub fn run_sleeper_now<R: ApprovalStore + BriefStore + SleeperStore + ?Sized>(
     registry: &R,
     (operation, name, sleeper): (&str, &str, &Sleeper),
     (by, at, supersede): (&str, i64, bool),
     received_by: &str,
+    pause_lane: bool,
 ) -> io::Result<RunNow> {
     let Some(approval) = registry.sleeper_authorization(operation, name)? else {
         return Ok(RunNow::Refused(
@@ -818,6 +838,12 @@ pub fn run_sleeper_now<R: BriefStore + SleeperStore + ?Sized>(
         return Ok(RunNow::Refused(
             "it was edited since it was authorized; authorize it again".to_owned(),
         ));
+    }
+    if pause_lane
+        && let Some(reason) =
+            standing_decision_pause(registry, operation, name, sleeper, at as f64)?
+    {
+        return Ok(RunNow::Refused(reason));
     }
     let label = manual_label(at);
     match registry.fire_sleeper_manual(operation, name, sleeper, (&label, by), received_by)? {
@@ -1265,6 +1291,7 @@ pub(super) mod tests {
                 ("G", "deps", sleeper),
                 ("ana", at, supersede),
                 "universal-exports",
+                true,
             )
             .unwrap()
         };
@@ -1319,6 +1346,7 @@ pub(super) mod tests {
                 ("G", "deps", &standing),
                 ("ana", at, supersede),
                 "universal-exports",
+                true,
             )
             .unwrap()
         };
