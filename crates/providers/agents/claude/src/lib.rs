@@ -304,10 +304,11 @@ impl AgentHandler for ClaudeHandler {
         Ok(Some(self.config.executable.clone()))
     }
 
-    /// Claude Code takes stdio MCP servers (`--mcp-config`) and filters a server's tools by rule.
-    /// It applies no sandbox profile.
+    /// Claude Code takes stdio MCP servers (`--mcp-config`) and filters a server's tools by rule; its
+    /// sandbox, where one runs (macOS, Linux and WSL2 with `bwrap` and `socat`), limits the commands
+    /// a Run starts to the profile's writes and hosts.
     fn loadout_support(&self) -> Result<LoadoutSupport, ProviderError> {
-        Ok(loadout::support())
+        Ok(loadout::support(std::env::var_os("PATH")))
     }
 
     /// stream-json's user message takes base64 `image` blocks beside its text.

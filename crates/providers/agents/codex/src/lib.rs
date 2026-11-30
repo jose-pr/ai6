@@ -420,10 +420,15 @@ impl AgentHandler for CodexHandler {
         Ok(None)
     }
 
-    /// Codex takes stdio MCP servers and disables a server's tools by name. It applies no sandbox
-    /// profile.
+    /// Codex takes stdio MCP servers and disables a server's tools by name; a permission profile
+    /// limits its commands' writes and gives them no network, where its sandbox runs; it has no host
+    /// list.
     fn loadout_support(&self) -> Result<LoadoutSupport, ProviderError> {
-        Ok(loadout::support())
+        let environment: std::collections::BTreeMap<String, String> = std::env::vars().collect();
+        Ok(loadout::support(sandbox::unavailable(
+            &self.config,
+            &environment,
+        )))
     }
 
     fn start(
@@ -454,6 +459,7 @@ impl AgentHandler for CodexHandler {
         let gate = station_gate(&request.environment)
             .filter(|_| !(request.answer_only || request.assistant.is_some()));
         let applied = loadout::apply(
+            &self.config,
             &request.loadout,
             &request.environment,
             &request.working_directory,
@@ -534,6 +540,7 @@ impl CodexHandler {
         );
         let gate = gate.filter(|_| !(request.answer_only || request.assistant.is_some()));
         let applied = loadout::apply(
+            &self.config,
             &request.loadout,
             &request.environment,
             &request.working_directory,
@@ -795,7 +802,7 @@ struct Opening<'a> {
     /// For a restricted (answer-only, assistant or `desk`) thread, what it may use.
     restriction: Option<Restriction>,
     profile: Option<&'a sandbox::Profile>,
-    /// What the Mission thread's loadout adds: MCP servers.
+    /// What the Mission thread's loadout adds: MCP servers and a permission profile.
     loadout: loadout::Applied,
 }
 
@@ -835,7 +842,12 @@ fn open(opening: Opening<'_>) -> Result<CodexRun, ProviderError> {
     launch.effort = effort;
     launch.developer_instructions = instructions;
     launch.approval_policy = policy["approvalPolicy"].as_str().map(str::to_owned);
-    launch.sandbox = policy["sandbox"].as_str().map(str::to_owned);
+    // Codex does not combine a `sandbox` with a permission profile.
+    if loadout.profile.is_some() {
+        launch.sandbox = None;
+    } else {
+        launch.sandbox = policy["sandbox"].as_str().map(str::to_owned);
+    }
     if let Some(settings) = policy["config"].as_object() {
         launch.thread_config = settings.clone();
     }
@@ -871,6 +883,19 @@ fn open(opening: Opening<'_>) -> Result<CodexRun, ProviderError> {
     }
     if let Some(profile) = profile {
         let (config_check, thread_check) = (profile.clone(), profile.clone());
+        settings.check_config = Some(Arc::new(move |result| {
+            config_check
+                .check_config(result)
+                .map_err(|found| found.to_string())
+        }));
+        settings.check_thread = Some(Arc::new(move |result| {
+            thread_check
+                .check_thread(result)
+                .map_err(|found| found.to_string())
+        }));
+    }
+    if let Some(profile) = loadout.profile.clone() {
+        let (config_check, thread_check) = (profile.clone(), profile);
         settings.check_config = Some(Arc::new(move |result| {
             config_check
                 .check_config(result)
@@ -6161,22 +6186,33 @@ mod tests {
         })
     }
 
+    fn loadout_for(servers: Vec<ai6::LoadoutMcp>, write: &[&str]) -> ai6::RunLoadout {
+        ai6::RunLoadout {
+            mcp_servers: servers,
+            sandbox: (!write.is_empty()).then(|| ai6::LoadoutSandbox {
+                name: "tight".to_owned(),
+                read_write: write.iter().map(|path| (*path).to_owned()).collect(),
+                read_only: vec!["$WORKTREE/.git".to_owned()],
+                network: Vec::new(),
+            }),
+            ..ai6::RunLoadout::default()
+        }
+    }
+
     #[test]
-    fn a_missions_loadout_server_reaches_the_app_server_with_its_tools_approved_and_filtered() {
+    fn a_missions_loadout_reaches_the_app_server_and_its_profile_is_the_one_codex_runs() {
         let cwd = std::env::current_dir()
             .unwrap()
             .to_string_lossy()
             .into_owned();
-        let loadout = ai6::RunLoadout {
-            mcp_servers: vec![ai6::LoadoutMcp {
-                name: "files".to_owned(),
-                command: vec!["mcp-files".to_owned()],
-                deny: vec!["delete".to_owned()],
-            }],
-            ..ai6::RunLoadout::default()
+        let server = ai6::LoadoutMcp {
+            name: "files".to_owned(),
+            command: vec!["mcp-files".to_owned()],
+            deny: vec!["delete".to_owned()],
         };
+        let loadout = loadout_for(vec![server], &["$WORKTREE"]);
         let applied =
-            loadout::apply_with(&loadout, &loadout::support(), false, &cwd, false).unwrap();
+            loadout::apply_with(&loadout, &loadout::support(None), false, &cwd, false).unwrap();
         let environment = BTreeMap::from([
             (
                 "CODEX_FIXTURE_THREAD_ID".to_owned(),
@@ -6190,7 +6226,13 @@ mod tests {
             text: "go".to_owned(),
         })
         .unwrap();
-        read_to_completion(&run.into_object());
+        let events = read_to_completion(&run.into_object());
+        let policy = reported_policy(&events);
+        assert_eq!(
+            policy["sandbox"],
+            Value::Null,
+            "the profile decides: {policy}"
+        );
         let specs = terminal.specs.lock().unwrap();
         let argv = &specs
             .iter()
@@ -6202,6 +6244,63 @@ mod tests {
         assert!(
             has("mcp_servers.files.disabled_tools=[\"delete\"]"),
             "{argv:?}"
+        );
+        assert!(has("default_permissions=\"ai6_loadout\""), "{argv:?}");
+        assert!(
+            argv.iter()
+                .any(|a| a.starts_with("permissions.ai6_loadout={filesystem={")),
+            "{argv:?}"
+        );
+        assert!(
+            !argv
+                .iter()
+                .any(|a| a.starts_with("shell_environment_policy")),
+            "a Mission's commands keep their environment: {argv:?}"
+        );
+    }
+
+    #[test]
+    fn a_users_codex_configuration_that_widens_the_loadouts_profile_refuses_the_thread() {
+        let cwd = std::env::current_dir()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let loadout = loadout_for(Vec::new(), &["$WORKTREE"]);
+        let applied =
+            loadout::apply_with(&loadout, &loadout::support(None), false, &cwd, false).unwrap();
+        for user in [
+            json!({"permissions": {"ai6_loadout": {"network": {"enabled": true}}}}),
+            json!({"permissions": {"ai6_loadout": {"filesystem": {"/": "write"}}}}),
+        ] {
+            let environment = BTreeMap::from([
+                (
+                    "CODEX_FIXTURE_THREAD_ID".to_owned(),
+                    "codex-loadout-thread".to_owned(),
+                ),
+                ("CODEX_FIXTURE_USER_CONFIG".to_owned(), user.to_string()),
+            ]);
+            let Err(refused) =
+                open_with_loadout(&ProcessTerminal::new(), &environment, &cwd, applied.clone())
+            else {
+                panic!("started with {user}");
+            };
+            assert!(
+                refused.to_string().contains("changes the sandbox profile"),
+                "{refused}"
+            );
+        }
+        // The positive control: nothing merged, and it starts.
+        assert!(
+            open_with_loadout(
+                &ProcessTerminal::new(),
+                &BTreeMap::from([(
+                    "CODEX_FIXTURE_THREAD_ID".to_owned(),
+                    "codex-loadout-thread".to_owned()
+                )]),
+                &cwd,
+                applied,
+            )
+            .is_ok()
         );
     }
 }

@@ -594,8 +594,8 @@ as `desk`.
 
 | Handler | `desk` | `field` and `00` |
 | --- | --- | --- |
-| `claude` | `--mcp-config` stdio entries, allowed as `mcp__<name>` | `--disallowedTools mcp__<name>__<tool>` | declared unsupported: no sandbox profile is applied | declared unsupported |
-| `codex` | `mcp_servers.<name>` overrides, tools approved | `disabled_tools` | declared unsupported: no sandbox profile is applied | declared unsupported |
+| `claude` | Reading and searching, editing inside the working directory and AI6's MCP servers; no `Bash` or `PowerShell` ([the list](#what-a-claude-code-mission-may-call)). On a remote Theater, `fs_read` and `fs_list`, and no `exec`, `fs_write`, `edit` or `apply_patch` | The whole list, with green ink on each command |
+| `codex` | File changes inside the working directory and AI6's MCP servers, and no command. Codex reads through commands, so such a Run can read no file: it has its prompt and its project's `AGENTS.md`. It starts only after the [tool check](#codex-tool-check) finds no command tool. On a remote Theater, as `claude` | Codex's own tools, with green ink on each command and file changes inside the working directory |
 | `acp` | Refused, at start and resume, because AI6 does not choose an external agent's tools; `unconfined_desk = true` in its `handler_settings` starts it with whatever tools the agent has, [reported as a weakening](acp.md#permissions-and-restricted-modes) | The agent's own tools, with green ink on each command; on a remote Theater only with `client_tools = true`, when the Station answers its `fs/*` and `terminal/*` requests from the Theater ([A remote Theater](acp.md#a-remote-theater)) |
 
 Answer-only Runs and Moneypenny have limits of their own at any clearance. None of this
@@ -1160,14 +1160,15 @@ network = []                                 # the hosts it may reach; none is n
 
 | Handler | MCP servers | `deny` | Write limit | Network limit |
 | --- | --- | --- | --- | --- |
-| `claude` | `--mcp-config` stdio entries, allowed as `mcp__<name>` | `--disallowedTools mcp__<name>__<tool>` | declared unsupported: no sandbox profile is applied | declared unsupported |
-| `codex` | `mcp_servers.<name>` overrides, tools approved | `disabled_tools` | declared unsupported: no sandbox profile is applied | declared unsupported |
+| `claude` | `--mcp-config` stdio entries, allowed as `mcp__<name>` | `--disallowedTools mcp__<name>__<tool>` | Claude Code's sandbox (`allowWrite`, `denyWrite`) and Edit rules; where it runs (macOS, Linux and WSL2 with `bwrap` and `socat`), and only with the working directory in `read_write`, since its commands may always write there | the sandbox's `allowedDomains`, none for an empty list |
+| `codex` | `mcp_servers.<name>` overrides, tools approved | `disabled_tools` | a permission profile: everything readable, only `read_write` writable; where Codex's sandbox runs (probed) | none for an empty list; a list of hosts is declared unsupported, since the profile has no host list |
 | `acp` | `session/new` `mcpServers` stdio entries | declared unsupported: ACP cannot deny a tool | declared unsupported: the agent applies its own sandbox | declared unsupported |
 | `antigravity` | declared unsupported: only URL servers are measured | declared unsupported | declared unsupported: `--sandbox` is not measured | declared unsupported |
 
 What is applied has been checked against stand-in harnesses (a fake Codex app server, a recording
-terminal, a fake ACP agent). The Theater's own sandbox (the container profile) is not driven by a
-loadout.
+terminal, a fake ACP agent); the Claude Code and Codex sandboxes themselves were not run for this
+change, so the write and network limits are as documented by each harness until measured on a host.
+The Theater's own sandbox (the container profile) is not driven by a loadout.
 
 ### Account pools
 
@@ -1535,8 +1536,8 @@ models it covers, how much is used and when it refills, as `coqui-acp`'s usage m
 
 | Handler | Reports | Read |
 | --- | --- | --- |
-| `claude` | `--mcp-config` stdio entries, allowed as `mcp__<name>` | `--disallowedTools mcp__<name>__<tool>` | declared unsupported: no sandbox profile is applied | declared unsupported |
-| `codex` | `mcp_servers.<name>` overrides, tools approved | `disabled_tools` | declared unsupported: no sandbox profile is applied | declared unsupported |
+| `claude` | the running spend of a process and each window of a `rate_limit_event` | from a turn's events (`needs_turn`); the plan windows also through the account provider, below |
+| `codex` | each request's tokens and the account's rate-limit windows | `account/rateLimits/read` through an app server started for the read; no thread, no turn; also through the account provider, below |
 | `antigravity` | each model call's tokens, and the quota agy serves on a loopback port | from the agy of a running Run of the same home, else through a private `agy acp` with an empty run, ended after the read (`usage_wait_ms`) |
 | `acp` | a refusal read as a limit (`limit_phrases`, default the shared words) | only from a turn (`needs_turn`) |
 
@@ -1765,8 +1766,8 @@ What they may read and how much is bounded by the `knowledge_*` settings of
 
 | Handler | Harness id | Skills | Checked with |
 | --- | --- | --- | --- |
-| `claude` | `--mcp-config` stdio entries, allowed as `mcp__<name>` | `--disallowedTools mcp__<name>__<tool>` | declared unsupported: no sandbox profile is applied | declared unsupported |
-| `codex` | `mcp_servers.<name>` overrides, tools approved | `disabled_tools` | declared unsupported: no sandbox profile is applied | declared unsupported |
+| `claude` | `claude-code` | Native: `--plugin-dir` of a plugin the Station lays out, `Skill` offered | Claude Code 2.1.318 |
+| `codex` | `codex` | Routing line: Codex takes no root of skills but its home and the project. At `desk` it has no tool that reads a file, so there it cannot open what the line names | Codex 0.164.0 |
 | `acp` | `acp` | Routing line, in the first prompt | Grok 1.0.70 |
 | `antigravity` | `antigravity` | Native: a workspace of the Run's own holding the skills; each root may be read | agy 1.4.12 on Linux |
 

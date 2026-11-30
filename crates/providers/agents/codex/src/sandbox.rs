@@ -199,7 +199,7 @@ fn changed(found: Vec<String>) -> Result<(), String> {
 }
 
 /// `-c windows.sandbox="mxc"` on Windows, nothing elsewhere.
-fn windows_sandbox() -> Vec<String> {
+pub(crate) fn windows_sandbox() -> Vec<String> {
     if cfg!(windows) {
         vec!["-c".to_owned(), "windows.sandbox=\"mxc\"".to_owned()]
     } else {
@@ -209,7 +209,7 @@ fn windows_sandbox() -> Vec<String> {
 
 /// An inline TOML table of `rules`, each key a quoted path or special token: a JSON string is
 /// a valid TOML basic string.
-fn table(rules: &[(String, &str)]) -> String {
+pub(crate) fn table(rules: &[(String, &str)]) -> String {
     let entries = rules
         .iter()
         .map(|(key, access)| {

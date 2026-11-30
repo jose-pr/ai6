@@ -1,25 +1,29 @@
-//! A Mission Run's loadout on Claude Code: its MCP servers as `--mcp-config` entries and a
-//! server's `deny` list as `--disallowedTools` rules.
+//! A Mission Run's loadout on Claude Code: its MCP servers as `--mcp-config` entries, a server's
+//! `deny` list as `--disallowedTools` rules, and its sandbox profile as Claude Code's own sandbox
+//! settings and Edit rules.
+//!
+//! Claude Code's sandbox confines the commands the Run starts; its file tools are held by
+//! permission rules. Commands may always write the working directory, so a profile that leaves the
+//! working directory out of `read_write` is one this handler cannot hold, and refuses.
 
 use std::collections::BTreeMap;
 
-use ai6::directorates::section_00::loadout::{LoadoutSupport, RunLoadout};
+use ai6::directorates::section_00::loadout::{ACCEPT_SANDBOX_WRITE, LoadoutSupport, RunLoadout};
 use ai6::guatiao::Status;
 use ai6::guatiao::library::ProviderError;
-use serde_json::{Map, json};
+use serde_json::{Map, Value, json};
 
-use super::refuse;
+use super::{refuse, script_sandbox_missing};
 
-const NO_SANDBOX: &str = "this handler applies no sandbox profile to Claude Code";
-
-/// What this handler applies of a loadout: the servers and their deny lists, no sandbox profile.
-pub(crate) fn support() -> LoadoutSupport {
+/// What this handler applies of a loadout where its harness runs with `path`.
+pub(crate) fn support(path: Option<std::ffi::OsString>) -> LoadoutSupport {
+    let sandbox = script_sandbox_missing(std::env::consts::OS, path);
     LoadoutSupport {
         mcp: None,
         mcp_deny: None,
-        sandbox_write: Some(NO_SANDBOX.to_owned()),
-        sandbox_no_network: Some(NO_SANDBOX.to_owned()),
-        sandbox_hosts: Some(NO_SANDBOX.to_owned()),
+        sandbox_write: sandbox.clone(),
+        sandbox_no_network: sandbox.clone(),
+        sandbox_hosts: sandbox,
     }
 }
 
@@ -49,6 +53,23 @@ fn append(argv: &mut Vec<String>, flag: &str, items: &[String]) {
     }
 }
 
+/// Puts `extra` into the Run's `--settings` object, which a Mission's Run may already have.
+fn merge_settings(argv: &mut Vec<String>, extra: Map<String, Value>) {
+    if extra.is_empty() {
+        return;
+    }
+    if let Some(at) = argv.iter().position(|arg| arg == "--settings")
+        && let Some(Value::Object(mut held)) = argv
+            .get(at + 1)
+            .and_then(|text| serde_json::from_str(text).ok())
+    {
+        held.extend(extra);
+        argv[at + 1] = Value::Object(held).to_string();
+        return;
+    }
+    argv.extend(["--settings".to_owned(), Value::Object(extra).to_string()]);
+}
+
 /// Applies `loadout` to a field Run's launch flags. `restricted` is a Run that reads and answers
 /// (answer-only, assistant, or held to reading), which takes no loadout.
 ///
@@ -63,11 +84,16 @@ pub(crate) fn apply(
     working_directory: &str,
     restricted: bool,
 ) -> Result<(), ProviderError> {
+    let path = environment
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("PATH"))
+        .map(|(_, path)| std::ffi::OsString::from(path))
+        .or_else(|| std::env::var_os("PATH"));
     let remote_hands = super::has_endpoint(environment, "AI6_THEATER_MCP");
     apply_with(
         argv,
         loadout,
-        &support(),
+        &support(path),
         remote_hands,
         working_directory,
         restricted,
@@ -131,18 +157,77 @@ fn apply_with(
             json!({ "mcpServers": servers }).to_string(),
         ]);
     }
+    let mut settings = Map::new();
+    if let Some(profile) = &loadout.sandbox {
+        let resolved = profile
+            .resolve(working_directory)
+            .map_err(|reason| refuse(Status::GUATIAO_ERR_BAD_VALUE, reason))?;
+        let root = working_directory.trim_end_matches(['/', '\\']);
+        let mut sandbox = Map::new();
+        if support.sandbox_write.is_none() {
+            if !resolved.read_write.iter().any(|path| path == root) {
+                // Commands may always write the working directory under Claude Code's sandbox.
+                if !loadout.accepts(ACCEPT_SANDBOX_WRITE) {
+                    return Err(refuse(
+                        Status::GUATIAO_ERR_UNSUPPORTED,
+                        format!(
+                            "sandbox {:?} leaves the working directory out of read_write, and \
+                             Claude Code's sandbox always lets commands write it; the loadout may \
+                             accept that with accept = [\"{ACCEPT_SANDBOX_WRITE}\"]",
+                            profile.name
+                        ),
+                    ));
+                }
+                eprintln!(
+                    "ai6: weakening: sandbox {:?}: commands may still write the working directory",
+                    profile.name
+                );
+            }
+            let outside: Vec<&String> = resolved
+                .read_write
+                .iter()
+                .filter(|path| path.as_str() != root && !path.starts_with(&format!("{root}/")))
+                .collect();
+            sandbox.insert(
+                "filesystem".to_owned(),
+                json!({ "allowWrite": outside, "denyWrite": &resolved.read_only }),
+            );
+            allow.extend(outside.iter().map(|path| format!("Edit(/{path}/**)")));
+            deny.extend(
+                resolved
+                    .read_only
+                    .iter()
+                    .map(|path| format!("Edit(/{path}/**)")),
+            );
+        }
+        let network = if resolved.network.is_empty() {
+            support.sandbox_no_network.is_none()
+        } else {
+            support.sandbox_hosts.is_none()
+        };
+        if network {
+            sandbox.insert(
+                "network".to_owned(),
+                json!({ "allowedDomains": &resolved.network, "strictAllowlist": true }),
+            );
+        }
+        if !sandbox.is_empty() {
+            sandbox.insert("enabled".to_owned(), json!(true));
+            sandbox.insert("failIfUnavailable".to_owned(), json!(true));
+            sandbox.insert("allowUnsandboxedCommands".to_owned(), json!(false));
+            settings.insert("sandbox".to_owned(), Value::Object(sandbox));
+        }
+    }
     append(argv, "--allowedTools", &allow);
     append(argv, "--disallowedTools", &deny);
+    merge_settings(argv, settings);
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ai6::directorates::section_00::loadout::{
-        ACCEPT_MCP_DENY, ACCEPT_SANDBOX_WRITE, LoadoutMcp, LoadoutSandbox,
-    };
-    use serde_json::Value;
+    use ai6::directorates::section_00::loadout::{ACCEPT_MCP_DENY, LoadoutMcp, LoadoutSandbox};
 
     /// Applies a loadout to a Run on a handler that applies all of it.
     fn go(
@@ -261,20 +346,89 @@ mod tests {
     }
 
     #[test]
-    fn without_a_sandbox_the_profile_refuses_the_run_unless_both_parts_are_accepted() {
+    fn a_profile_becomes_claude_codes_sandbox_and_edit_rules() {
+        let mut argv = field_argv();
+        let loadout = RunLoadout {
+            sandbox: Some(profile(
+                &["$WORKTREE", "/var/scratch"],
+                &["$WORKTREE/.git"],
+                &["example.org"],
+            )),
+            ..RunLoadout::default()
+        };
+        go(&mut argv, &loadout, false).unwrap();
+        let settings: Value = serde_json::from_str(&value_after(&argv, "--settings")).unwrap();
+        assert_eq!(
+            settings["disableAllHooks"],
+            json!(false),
+            "the gate's settings stay"
+        );
+        assert_eq!(
+            settings["sandbox"],
+            json!({
+                "enabled": true,
+                "failIfUnavailable": true,
+                "allowUnsandboxedCommands": false,
+                "filesystem": {
+                    "allowWrite": ["/var/scratch"],
+                    "denyWrite": ["/work/.git"]
+                },
+                "network": {"allowedDomains": ["example.org"], "strictAllowlist": true}
+            })
+        );
+        assert_eq!(
+            value_after(&argv, "--allowedTools"),
+            "Read,Bash,Edit(//var/scratch/**)"
+        );
+        assert_eq!(
+            value_after(&argv, "--disallowedTools"),
+            "WebFetch,Edit(//work/.git/**)"
+        );
+    }
+
+    #[test]
+    fn a_profile_with_no_network_lists_no_domain_and_adds_a_settings_flag_when_there_is_none() {
+        let mut argv = vec!["--allowedTools".to_owned(), "Read".to_owned()];
         let loadout = RunLoadout {
             sandbox: Some(profile(&["$WORKTREE"], &[], &[])),
             ..RunLoadout::default()
         };
-        let refused = apply_with(
-            &mut field_argv(),
-            &loadout,
-            &support(),
-            false,
-            "/work",
-            false,
-        )
-        .unwrap_err();
+        go(&mut argv, &loadout, false).unwrap();
+        let settings: Value = serde_json::from_str(&value_after(&argv, "--settings")).unwrap();
+        assert_eq!(
+            settings["sandbox"]["network"],
+            json!({"allowedDomains": [], "strictAllowlist": true})
+        );
+    }
+
+    #[test]
+    fn a_profile_that_leaves_the_working_directory_unwritable_is_refused_unless_accepted() {
+        let loadout = RunLoadout {
+            sandbox: Some(profile(&["$WORKTREE/out"], &[], &[])),
+            ..RunLoadout::default()
+        };
+        let refused = go(&mut field_argv(), &loadout, false).unwrap_err();
+        assert!(
+            refused.to_string().contains("always lets commands write"),
+            "{refused}"
+        );
+        let accepted = RunLoadout {
+            accepted: vec![ACCEPT_SANDBOX_WRITE.to_owned()],
+            ..loadout
+        };
+        go(&mut field_argv(), &accepted, false).unwrap();
+    }
+
+    #[test]
+    fn without_a_sandbox_the_profile_refuses_the_run_unless_both_parts_are_accepted() {
+        // A PATH with neither bwrap nor socat, whatever the host.
+        let none = LoadoutSupport::none("Claude Code's sandbox needs bwrap, and it is not there");
+        let loadout = RunLoadout {
+            sandbox: Some(profile(&["$WORKTREE"], &[], &[])),
+            ..RunLoadout::default()
+        };
+        let refused =
+            apply_with(&mut field_argv(), &loadout, &none, false, "/work", false).unwrap_err();
         assert!(refused.to_string().contains("sandbox"), "{refused}");
         let accepted = RunLoadout {
             accepted: vec![
@@ -284,7 +438,7 @@ mod tests {
             ..loadout
         };
         let mut argv = field_argv();
-        apply_with(&mut argv, &accepted, &support(), false, "/work", false).unwrap();
+        apply_with(&mut argv, &accepted, &none, false, "/work", false).unwrap();
         assert!(
             !argv.iter().any(|arg| arg.contains("sandbox")),
             "an unapplied profile adds nothing: {argv:?}"
