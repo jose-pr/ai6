@@ -132,6 +132,7 @@ pub universal_exports::AgentView::model_history: alloc::vec::Vec<ai6::directorat
 pub universal_exports::AgentView::operation: ai6::directorates::registry::agent_records::AgentTally
 pub universal_exports::AgentView::posted: bool
 pub universal_exports::AgentView::promotion: core::option::Option<ai6::directorates::registry::approvals::ApprovalRequest>
+pub universal_exports::AgentView::quarantined: core::option::Option<universal_exports::agents::QuarantineNotice>
 pub universal_exports::AgentView::retirement: core::option::Option<universal_exports::RetirementNotice>
 pub universal_exports::AgentView::routes: alloc::vec::Vec<universal_exports::AgentRoute>
 pub struct universal_exports::AssistantConfig
@@ -213,6 +214,7 @@ pub universal_exports::BoardPending::at: core::option::Option<f64>
 pub universal_exports::BoardPending::failures: u32
 pub universal_exports::BoardPending::kind: alloc::string::String
 pub universal_exports::BoardPending::name: core::option::Option<alloc::string::String>
+pub universal_exports::BoardPending::placement: bool
 pub universal_exports::BoardPending::reason: core::option::Option<alloc::string::String>
 pub universal_exports::BoardPending::retry_at: core::option::Option<f64>
 pub universal_exports::BoardPending::state: alloc::string::String

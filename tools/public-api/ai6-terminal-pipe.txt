@@ -16,9 +16,11 @@ impl guatiao::library::kind::parts::ProviderDecl for ai6_terminal_pipe::Pipe
 pub const ai6_terminal_pipe::Pipe::KINDS: &'static [&'static str]
 pub fn ai6_terminal_pipe::Pipe::provider(guatiao::library::raw::host::Host, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::library::kind::parts::ProviderParts, guatiao::value::error::ValueError>
 pub struct ai6_terminal_pipe::PipeConfig
+pub ai6_terminal_pipe::PipeConfig::allow_root: bool
 pub ai6_terminal_pipe::PipeConfig::drain_quiet_ms: u64
 pub ai6_terminal_pipe::PipeConfig::kill_wait_ms: u64
 pub ai6_terminal_pipe::PipeConfig::read_chunk_bytes: u64
+pub ai6_terminal_pipe::PipeConfig::run_as: core::option::Option<alloc::string::String>
 pub ai6_terminal_pipe::PipeConfig::stderr: ai6_terminal_pipe::StderrMode
 pub ai6_terminal_pipe::PipeConfig::stderr_tail_bytes: u64
 pub ai6_terminal_pipe::PipeConfig::swept_fds: u64

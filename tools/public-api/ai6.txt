@@ -1887,6 +1887,7 @@ pub fn ai6::directorates::m::mission::MissionStore::open(impl core::convert::AsR
 pub fn ai6::directorates::m::mission::MissionStore::park(&mut self, &str, i64) -> core::result::Result<ai6::directorates::m::mission::Mission, ai6::directorates::m::mission::MissionError>
 pub fn ai6::directorates::m::mission::MissionStore::park_on(&mut self, &str, i64, core::option::Option<ai6::directorates::m::mission::ParkedOn>) -> core::result::Result<ai6::directorates::m::mission::Mission, ai6::directorates::m::mission::MissionError>
 pub fn ai6::directorates::m::mission::MissionStore::quarantine(&mut self, &str) -> core::result::Result<ai6::directorates::m::mission::Mission, ai6::directorates::m::mission::MissionError>
+pub fn ai6::directorates::m::mission::MissionStore::quarantine_because(&mut self, &str, core::option::Option<&str>) -> core::result::Result<ai6::directorates::m::mission::Mission, ai6::directorates::m::mission::MissionError>
 pub fn ai6::directorates::m::mission::MissionStore::reassign(&mut self, &str, alloc::string::String) -> core::result::Result<ai6::directorates::m::mission::Mission, ai6::directorates::m::mission::MissionError>
 pub fn ai6::directorates::m::mission::MissionStore::record_brief_digest(&mut self, &str, &str) -> core::result::Result<ai6::directorates::m::mission::Mission, ai6::directorates::m::mission::MissionError>
 pub fn ai6::directorates::m::mission::MissionStore::record_handle(&mut self, &str, alloc::string::String) -> core::result::Result<(), ai6::directorates::m::mission::MissionError>
@@ -2394,6 +2395,7 @@ pub fn ai6::directorates::m::roster::Agent::route_list(&self) -> alloc::vec::Vec
 pub fn ai6::directorates::m::roster::Agent::route_named(&self, &ai6::directorates::m::roster::RouteRef) -> core::option::Option<ai6::directorates::m::roster::AgentRoute>
 pub fn ai6::directorates::m::roster::Agent::runs_on(&self, &[alloc::string::String]) -> bool
 impl ai6::directorates::m::roster::Agent
+pub fn ai6::directorates::m::roster::Agent::has_role(&self, &str) -> bool
 pub fn ai6::directorates::m::roster::Agent::new(impl core::convert::Into<alloc::string::String>) -> Self
 impl core::convert::From<&ai6::directorates::m::roster::Agent> for ai6::directorates::m::placement::AgentFacts
 pub fn ai6::directorates::m::placement::AgentFacts::from(&ai6::directorates::m::roster::Agent) -> Self
@@ -2493,6 +2495,14 @@ pub fn ai6::directorates::m::roster::Operation::with_parent(self, impl core::con
 impl ai6::directorates::m::roster::Operation
 pub fn ai6::directorates::m::roster::Operation::new(impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::m::roster::Operation::validate(&self) -> core::result::Result<(), ai6::directorates::m::roster::RosterError>
+#[non_exhaustive] pub struct ai6::directorates::m::roster::PinProblem
+pub ai6::directorates::m::roster::PinProblem::agent: alloc::string::String
+pub ai6::directorates::m::roster::PinProblem::holder: alloc::string::String
+pub ai6::directorates::m::roster::PinProblem::operation: alloc::string::String
+pub ai6::directorates::m::roster::PinProblem::reason: alloc::string::String
+impl ai6::directorates::m::roster::PinProblem
+pub fn ai6::directorates::m::roster::PinProblem::line(&self) -> alloc::string::String
+pub fn ai6::directorates::m::roster::PinProblem::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
 pub struct ai6::directorates::m::roster::Roster
 impl ai6::directorates::m::roster::Roster
 pub fn ai6::directorates::m::roster::Roster::agent(&self, core::option::Option<&str>, &str) -> core::result::Result<ai6::directorates::m::roster::Agent, ai6::directorates::m::roster::RosterError>
@@ -2509,6 +2519,8 @@ pub fn ai6::directorates::m::roster::Roster::load(impl core::convert::Into<std::
 pub fn ai6::directorates::m::roster::Roster::operation(&self, &str) -> core::result::Result<&ai6::directorates::m::roster::Operation, ai6::directorates::m::roster::RosterError>
 pub fn ai6::directorates::m::roster::Roster::operations(&self) -> impl core::iter::traits::iterator::Iterator<Item = &ai6::directorates::m::roster::Operation>
 pub fn ai6::directorates::m::roster::Roster::parent(&self, &str) -> core::option::Option<&str>
+pub fn ai6::directorates::m::roster::Roster::pin_problem(&self, &str, &str, core::option::Option<&str>, i64) -> core::option::Option<alloc::string::String>
+pub fn ai6::directorates::m::roster::Roster::pin_problems(&self, i64) -> alloc::vec::Vec<ai6::directorates::m::roster::PinProblem>
 pub fn ai6::directorates::m::roster::Roster::rebase_operations(&mut self, &std::path::Path)
 pub fn ai6::directorates::m::roster::Roster::reviews(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::m::review::ReviewPolicy>
 pub fn ai6::directorates::m::roster::Roster::role(&self, &str) -> core::result::Result<&ai6::directorates::m::roster::AgentRole, ai6::directorates::m::roster::RosterError>
@@ -3110,6 +3122,7 @@ pub fn ai6::directorates::medical::quarantine::QuarantineDefinition::resolve(&se
 pub struct ai6::directorates::medical::quarantine::QuarantinePolicy
 pub ai6::directorates::medical::quarantine::QuarantinePolicy::blown: bool
 pub ai6::directorates::medical::quarantine::QuarantinePolicy::budget_stops: u32
+pub ai6::directorates::medical::quarantine::QuarantinePolicy::reroute: bool
 pub ai6::directorates::medical::quarantine::QuarantinePolicy::stalls: u32
 pub ai6::directorates::medical::quarantine::QuarantinePolicy::window_secs: u64
 impl ai6::directorates::medical::quarantine::QuarantinePolicy
@@ -3474,8 +3487,10 @@ pub fn ai6::directorates::q::outbound::LinkRule::hosts(impl core::iter::traits::
 pub struct ai6::directorates::q::outbound::SecretSet(_)
 impl ai6::directorates::q::outbound::SecretSet
 pub fn ai6::directorates::q::outbound::SecretSet::new(impl core::iter::traits::collect::IntoIterator<Item = alloc::string::String>, u64) -> Self
+pub fn ai6::directorates::q::outbound::SecretSet::redact(&self, &str) -> alloc::string::String
 pub fn ai6::directorates::q::outbound::check(&str, &ai6::directorates::q::outbound::SecretSet, &ai6::directorates::q::outbound::LinkRule, ai6::bounds::Limit, ai6::directorates::m::issues::OnSecret) -> core::result::Result<alloc::string::String, ai6::directorates::q::outbound::Refusal>
 pub fn ai6::directorates::q::outbound::check_person(&str, ai6::bounds::Limit) -> core::result::Result<alloc::string::String, ai6::directorates::q::outbound::Refusal>
+pub fn ai6::directorates::q::outbound::mask(&str, &ai6::directorates::q::outbound::SecretSet) -> alloc::string::String
 pub fn ai6::directorates::q::outbound::screen_target(&str, ai6::bounds::Limit) -> alloc::string::String
 pub mod ai6::directorates::q::overlays
 #[non_exhaustive] pub enum ai6::directorates::q::overlays::OverlayFrom
@@ -4501,6 +4516,7 @@ pub ai6::directorates::q::SecretError::Expired
 pub ai6::directorates::q::SecretError::InvalidIdentity
 pub ai6::directorates::q::SecretError::InvalidResponse
 pub ai6::directorates::q::SecretError::InvalidTtl
+pub ai6::directorates::q::SecretError::OutsideOperation
 impl core::error::Error for ai6::SecretError
 impl core::fmt::Display for ai6::SecretError
 pub fn ai6::SecretError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -4566,6 +4582,7 @@ pub struct ai6::directorates::q::Loadout
 impl ai6::directorates::q::Loadout
 pub fn ai6::directorates::q::Loadout::agent(&self) -> &str
 pub fn ai6::directorates::q::Loadout::env(&self) -> &ai6::directorates::q::RunEnv
+pub fn ai6::directorates::q::Loadout::env_in(&self, core::option::Option<&str>, &[alloc::string::String]) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub fn ai6::directorates::q::Loadout::for_account(&ai6::AccountPool, &ai6::Account) -> core::option::Option<Self>
 pub fn ai6::directorates::q::Loadout::for_route(&str, &[alloc::string::String]) -> Self
 pub fn ai6::directorates::q::Loadout::mcp_names(&self) -> &[alloc::string::String]
@@ -4653,6 +4670,9 @@ pub fn ai6::directorates::q::SecretDefinition::green_ink_weakening(&self) -> cor
 pub fn ai6::directorates::q::SecretDefinition::kinds(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::q::SecretDefinition::name(&self) -> &str
 pub fn ai6::directorates::q::SecretDefinition::new(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::q::SecretDefinition::operations(&self) -> &[alloc::string::String]
+pub fn ai6::directorates::q::SecretDefinition::operations_weakening(&self) -> core::option::Option<alloc::string::String>
+pub fn ai6::directorates::q::SecretDefinition::serves(&self, core::option::Option<&str>, &[alloc::string::String]) -> bool
 pub fn ai6::directorates::q::SecretDefinition::source(&self) -> &ai6::directorates::q::secret_kind::SecretSource
 pub fn ai6::directorates::q::SecretDefinition::targets(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::q::SecretDefinition::unlocked_by(&self, &str, &str) -> bool
@@ -4697,6 +4717,7 @@ impl core::fmt::Debug for ai6::SecretLease
 pub fn ai6::SecretLease::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ai6::directorates::q::SecretLeaseRequest
 impl ai6::SecretLeaseRequest
+pub fn ai6::SecretLeaseRequest::in_operation(self, core::option::Option<&str>, alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn ai6::SecretLeaseRequest::mission_id(&self) -> &str
 pub fn ai6::SecretLeaseRequest::station(&self) -> &str
 pub const fn ai6::SecretLeaseRequest::ttl(&self) -> core::time::Duration
@@ -5698,6 +5719,7 @@ pub fn ai6::directorates::registry::backend::BriefStore::rename_mission(&self, &
 pub fn ai6::directorates::registry::backend::BriefStore::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::backend::BriefStore::request_cancel(&self, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::backend::BriefStore::resolve_mission(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::mission_ids::MissionHandle>>
+pub fn ai6::directorates::registry::backend::BriefStore::retarget_queued_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::backend::BriefStore::search_briefs(&self, &ai6::directorates::registry::store::BriefSearch, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::backend::BriefStore::set_proposal_vetting(&self, &str, &str, &ai6::directorates::m::vetting::Vetting) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::backend::BriefStore::submit_brief(&self, &ai6::directorates::registry::store::Brief) -> core::io::error::Result<()>
@@ -5728,6 +5750,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::rename_mission(&self, &str
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::request_cancel(&self, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::resolve_mission(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::mission_ids::MissionHandle>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::retarget_queued_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::search_briefs(&self, &ai6::directorates::registry::store::BriefSearch, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_proposal_vetting(&self, &str, &str, &ai6::directorates::m::vetting::Vetting) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::sql::SqlRegistry::submit_brief(&self, &ai6::directorates::registry::store::Brief) -> core::io::error::Result<()>
@@ -5758,6 +5781,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::rename_mission(&self, &
 pub fn ai6::directorates::registry::store::FileRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::request_cancel(&self, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::resolve_mission(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::mission_ids::MissionHandle>>
+pub fn ai6::directorates::registry::store::FileRegistry::retarget_queued_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::search_briefs(&self, &ai6::directorates::registry::store::BriefSearch, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::store::FileRegistry::set_proposal_vetting(&self, &str, &str, &ai6::directorates::m::vetting::Vetting) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::store::FileRegistry::submit_brief(&self, &ai6::directorates::registry::store::Brief) -> core::io::error::Result<()>
@@ -8861,6 +8885,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::rename_mission(&self, &str
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::request_cancel(&self, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::resolve_mission(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::mission_ids::MissionHandle>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::retarget_queued_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::search_briefs(&self, &ai6::directorates::registry::store::BriefSearch, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_proposal_vetting(&self, &str, &str, &ai6::directorates::m::vetting::Vetting) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::sql::SqlRegistry::submit_brief(&self, &ai6::directorates::registry::store::Brief) -> core::io::error::Result<()>
@@ -9201,6 +9226,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::rename_mission(&self, &
 pub fn ai6::directorates::registry::store::FileRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::request_cancel(&self, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::resolve_mission(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::mission_ids::MissionHandle>>
+pub fn ai6::directorates::registry::store::FileRegistry::retarget_queued_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::search_briefs(&self, &ai6::directorates::registry::store::BriefSearch, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::store::FileRegistry::set_proposal_vetting(&self, &str, &str, &ai6::directorates::m::vetting::Vetting) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::store::FileRegistry::submit_brief(&self, &ai6::directorates::registry::store::Brief) -> core::io::error::Result<()>
@@ -9360,6 +9386,7 @@ pub fn ai6::directorates::registry::store::BriefStore::rename_mission(&self, &st
 pub fn ai6::directorates::registry::store::BriefStore::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::BriefStore::request_cancel(&self, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::BriefStore::resolve_mission(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::mission_ids::MissionHandle>>
+pub fn ai6::directorates::registry::store::BriefStore::retarget_queued_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::BriefStore::search_briefs(&self, &ai6::directorates::registry::store::BriefSearch, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::store::BriefStore::set_proposal_vetting(&self, &str, &str, &ai6::directorates::m::vetting::Vetting) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::store::BriefStore::submit_brief(&self, &ai6::directorates::registry::store::Brief) -> core::io::error::Result<()>
@@ -9390,6 +9417,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::rename_mission(&self, &str
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::request_cancel(&self, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::resolve_mission(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::mission_ids::MissionHandle>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::retarget_queued_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::search_briefs(&self, &ai6::directorates::registry::store::BriefSearch, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_proposal_vetting(&self, &str, &str, &ai6::directorates::m::vetting::Vetting) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::sql::SqlRegistry::submit_brief(&self, &ai6::directorates::registry::store::Brief) -> core::io::error::Result<()>
@@ -9420,6 +9448,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::rename_mission(&self, &
 pub fn ai6::directorates::registry::store::FileRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::request_cancel(&self, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::resolve_mission(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::mission_ids::MissionHandle>>
+pub fn ai6::directorates::registry::store::FileRegistry::retarget_queued_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::search_briefs(&self, &ai6::directorates::registry::store::BriefSearch, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::store::FileRegistry::set_proposal_vetting(&self, &str, &str, &ai6::directorates::m::vetting::Vetting) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::store::FileRegistry::submit_brief(&self, &ai6::directorates::registry::store::Brief) -> core::io::error::Result<()>
@@ -10771,6 +10800,9 @@ pub fn ai6::station::limits::SchedulerLimits::default() -> Self
 pub ai6::station::limits::SecretLimits::lease_ttl: ai6::bounds::Seconds
 pub ai6::station::limits::SecretLimits::max_lease_ttl: ai6::bounds::TimeLimit
 pub ai6::station::limits::SecretLimits::min_matched_bytes: u64
+pub ai6::station::limits::SecretLimits::redact_retained: bool
+impl ai6::station::limits::SecretLimits
+pub fn ai6::station::limits::SecretLimits::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
 impl core::default::Default for ai6::station::limits::SecretLimits
 pub fn ai6::station::limits::SecretLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::station::limits::SourceLimits
@@ -11723,6 +11755,7 @@ pub ai6::SecretError::Expired
 pub ai6::SecretError::InvalidIdentity
 pub ai6::SecretError::InvalidResponse
 pub ai6::SecretError::InvalidTtl
+pub ai6::SecretError::OutsideOperation
 impl core::error::Error for ai6::SecretError
 impl core::fmt::Display for ai6::SecretError
 pub fn ai6::SecretError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -12022,6 +12055,7 @@ pub fn ai6::directorates::m::roster::Agent::route_list(&self) -> alloc::vec::Vec
 pub fn ai6::directorates::m::roster::Agent::route_named(&self, &ai6::directorates::m::roster::RouteRef) -> core::option::Option<ai6::directorates::m::roster::AgentRoute>
 pub fn ai6::directorates::m::roster::Agent::runs_on(&self, &[alloc::string::String]) -> bool
 impl ai6::directorates::m::roster::Agent
+pub fn ai6::directorates::m::roster::Agent::has_role(&self, &str) -> bool
 pub fn ai6::directorates::m::roster::Agent::new(impl core::convert::Into<alloc::string::String>) -> Self
 impl core::convert::From<&ai6::directorates::m::roster::Agent> for ai6::directorates::m::placement::AgentFacts
 pub fn ai6::directorates::m::placement::AgentFacts::from(&ai6::directorates::m::roster::Agent) -> Self
@@ -13669,6 +13703,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::rename_mission(&self, &
 pub fn ai6::directorates::registry::store::FileRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::request_cancel(&self, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::resolve_mission(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::mission_ids::MissionHandle>>
+pub fn ai6::directorates::registry::store::FileRegistry::retarget_queued_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::search_briefs(&self, &ai6::directorates::registry::store::BriefSearch, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::store::FileRegistry::set_proposal_vetting(&self, &str, &str, &ai6::directorates::m::vetting::Vetting) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::store::FileRegistry::submit_brief(&self, &ai6::directorates::registry::store::Brief) -> core::io::error::Result<()>
@@ -13932,6 +13967,7 @@ pub struct ai6::Loadout
 impl ai6::directorates::q::Loadout
 pub fn ai6::directorates::q::Loadout::agent(&self) -> &str
 pub fn ai6::directorates::q::Loadout::env(&self) -> &ai6::directorates::q::RunEnv
+pub fn ai6::directorates::q::Loadout::env_in(&self, core::option::Option<&str>, &[alloc::string::String]) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub fn ai6::directorates::q::Loadout::for_account(&ai6::AccountPool, &ai6::Account) -> core::option::Option<Self>
 pub fn ai6::directorates::q::Loadout::for_route(&str, &[alloc::string::String]) -> Self
 pub fn ai6::directorates::q::Loadout::mcp_names(&self) -> &[alloc::string::String]
@@ -14271,6 +14307,14 @@ pub ai6::PinMatch::field: alloc::string::String
 pub ai6::PinMatch::value: alloc::string::String
 impl ai6::directorates::registry::pins::PinMatch
 pub fn ai6::directorates::registry::pins::PinMatch::normal(&self) -> Self
+#[non_exhaustive] pub struct ai6::PinProblem
+pub ai6::PinProblem::agent: alloc::string::String
+pub ai6::PinProblem::holder: alloc::string::String
+pub ai6::PinProblem::operation: alloc::string::String
+pub ai6::PinProblem::reason: alloc::string::String
+impl ai6::directorates::m::roster::PinProblem
+pub fn ai6::directorates::m::roster::PinProblem::line(&self) -> alloc::string::String
+pub fn ai6::directorates::m::roster::PinProblem::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
 #[non_exhaustive] pub struct ai6::PinSet
 pub ai6::PinSet::libraries: alloc::vec::Vec<ai6::directorates::registry::bona_fides::LibraryPin>
 impl ai6::directorates::registry::bona_fides::PinSet
@@ -14496,6 +14540,7 @@ pub fn ai6::directorates::registry::limits::QuarantineLimits::default() -> Self
 pub struct ai6::QuarantinePolicy
 pub ai6::QuarantinePolicy::blown: bool
 pub ai6::QuarantinePolicy::budget_stops: u32
+pub ai6::QuarantinePolicy::reroute: bool
 pub ai6::QuarantinePolicy::stalls: u32
 pub ai6::QuarantinePolicy::window_secs: u64
 impl ai6::directorates::medical::quarantine::QuarantinePolicy
@@ -14751,6 +14796,8 @@ pub fn ai6::directorates::m::roster::Roster::load(impl core::convert::Into<std::
 pub fn ai6::directorates::m::roster::Roster::operation(&self, &str) -> core::result::Result<&ai6::directorates::m::roster::Operation, ai6::directorates::m::roster::RosterError>
 pub fn ai6::directorates::m::roster::Roster::operations(&self) -> impl core::iter::traits::iterator::Iterator<Item = &ai6::directorates::m::roster::Operation>
 pub fn ai6::directorates::m::roster::Roster::parent(&self, &str) -> core::option::Option<&str>
+pub fn ai6::directorates::m::roster::Roster::pin_problem(&self, &str, &str, core::option::Option<&str>, i64) -> core::option::Option<alloc::string::String>
+pub fn ai6::directorates::m::roster::Roster::pin_problems(&self, i64) -> alloc::vec::Vec<ai6::directorates::m::roster::PinProblem>
 pub fn ai6::directorates::m::roster::Roster::rebase_operations(&mut self, &std::path::Path)
 pub fn ai6::directorates::m::roster::Roster::reviews(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::m::review::ReviewPolicy>
 pub fn ai6::directorates::m::roster::Roster::role(&self, &str) -> core::result::Result<&ai6::directorates::m::roster::AgentRole, ai6::directorates::m::roster::RosterError>
@@ -15160,6 +15207,9 @@ pub fn ai6::directorates::q::SecretDefinition::green_ink_weakening(&self) -> cor
 pub fn ai6::directorates::q::SecretDefinition::kinds(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::q::SecretDefinition::name(&self) -> &str
 pub fn ai6::directorates::q::SecretDefinition::new(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::q::SecretDefinition::operations(&self) -> &[alloc::string::String]
+pub fn ai6::directorates::q::SecretDefinition::operations_weakening(&self) -> core::option::Option<alloc::string::String>
+pub fn ai6::directorates::q::SecretDefinition::serves(&self, core::option::Option<&str>, &[alloc::string::String]) -> bool
 pub fn ai6::directorates::q::SecretDefinition::source(&self) -> &ai6::directorates::q::secret_kind::SecretSource
 pub fn ai6::directorates::q::SecretDefinition::targets(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::q::SecretDefinition::unlocked_by(&self, &str, &str) -> bool
@@ -15204,6 +15254,7 @@ impl core::fmt::Debug for ai6::SecretLease
 pub fn ai6::SecretLease::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ai6::SecretLeaseRequest
 impl ai6::SecretLeaseRequest
+pub fn ai6::SecretLeaseRequest::in_operation(self, core::option::Option<&str>, alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn ai6::SecretLeaseRequest::mission_id(&self) -> &str
 pub fn ai6::SecretLeaseRequest::station(&self) -> &str
 pub const fn ai6::SecretLeaseRequest::ttl(&self) -> core::time::Duration
@@ -15705,6 +15756,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::rename_mission(&self, &str
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::request_cancel(&self, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::resolve_mission(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::mission_ids::MissionHandle>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::retarget_queued_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::search_briefs(&self, &ai6::directorates::registry::store::BriefSearch, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_proposal_vetting(&self, &str, &str, &ai6::directorates::m::vetting::Vetting) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::sql::SqlRegistry::submit_brief(&self, &ai6::directorates::registry::store::Brief) -> core::io::error::Result<()>
@@ -16796,6 +16848,7 @@ pub fn ai6::BriefStore::rename_mission(&self, &str, &str) -> core::io::error::Re
 pub fn ai6::BriefStore::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::BriefStore::request_cancel(&self, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::BriefStore::resolve_mission(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::mission_ids::MissionHandle>>
+pub fn ai6::BriefStore::retarget_queued_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<bool>
 pub fn ai6::BriefStore::search_briefs(&self, &ai6::directorates::registry::store::BriefSearch, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::BriefStore::set_proposal_vetting(&self, &str, &str, &ai6::directorates::m::vetting::Vetting) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::BriefStore::submit_brief(&self, &ai6::directorates::registry::store::Brief) -> core::io::error::Result<()>
@@ -16826,6 +16879,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::rename_mission(&self, &str
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::request_cancel(&self, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::resolve_mission(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::mission_ids::MissionHandle>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::retarget_queued_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::search_briefs(&self, &ai6::directorates::registry::store::BriefSearch, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_proposal_vetting(&self, &str, &str, &ai6::directorates::m::vetting::Vetting) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::sql::SqlRegistry::submit_brief(&self, &ai6::directorates::registry::store::Brief) -> core::io::error::Result<()>
@@ -16856,6 +16910,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::rename_mission(&self, &
 pub fn ai6::directorates::registry::store::FileRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::request_cancel(&self, &str, f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::resolve_mission(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::mission_ids::MissionHandle>>
+pub fn ai6::directorates::registry::store::FileRegistry::retarget_queued_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::search_briefs(&self, &ai6::directorates::registry::store::BriefSearch, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::store::FileRegistry::set_proposal_vetting(&self, &str, &str, &ai6::directorates::m::vetting::Vetting) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::store::FileRegistry::submit_brief(&self, &ai6::directorates::registry::store::Brief) -> core::io::error::Result<()>

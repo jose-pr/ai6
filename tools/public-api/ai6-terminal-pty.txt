@@ -11,6 +11,7 @@ impl guatiao::library::kind::parts::ProviderDecl for ai6_terminal_pty::Pty
 pub const ai6_terminal_pty::Pty::KINDS: &'static [&'static str]
 pub fn ai6_terminal_pty::Pty::provider(guatiao::library::raw::host::Host, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::library::kind::parts::ProviderParts, guatiao::value::error::ValueError>
 pub struct ai6_terminal_pty::PtyConfig
+pub ai6_terminal_pty::PtyConfig::allow_root: bool
 pub ai6_terminal_pty::PtyConfig::drain_quiet_ms: u64
 pub ai6_terminal_pty::PtyConfig::kill_wait_ms: u64
 pub ai6_terminal_pty::PtyConfig::read_chunk_bytes: u64
