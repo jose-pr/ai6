@@ -33,6 +33,7 @@ class OoConfig {
     this.routeTextBytes,
     this.limits = const OoLimits(),
     this.art = const OoArtLimits(),
+    this.settings = const {},
   });
 
   /// `[unex] url`: Universal Exports' origin.
@@ -60,6 +61,9 @@ class OoConfig {
   /// much a field takes.
   final OoLimits limits;
 
+  /// The explicitly configured `[oo]` tables, for the settings form.
+  final Map<String, Object?> settings;
+
   /// The route limits this file sets, over the defaults.
   OoRouteLimits get routeLimits => routeTextBytes == null
       ? const OoRouteLimits()
@@ -73,8 +77,11 @@ class OoConfig {
   ///
   /// Throws a [FormatException] naming the format, the table or the key that is wrong, and never
   /// a value: the file may hold another program's secret.
-  factory OoConfig.parse(String text, {String? path}) {
-    final document = decodeOoConfig(text, path: path);
+  factory OoConfig.parse(String text, {String? path}) =>
+      OoConfig.fromDocument(decodeOoConfig(text, path: path));
+
+  /// Reads the same settings from a decoded file or the signed-in person's record.
+  factory OoConfig.fromDocument(Map<String, Object?> document) {
     const sections = {'provider', 'registry', 'unex', 'station', 'oo'};
     for (final key in document.keys) {
       if (!sections.contains(key)) {
@@ -179,6 +186,7 @@ class OoConfig {
       chat: chat,
       routeTextBytes: textBytes as int?,
       limits: limits,
+      settings: Map.unmodifiable(oo),
       art: maxWidth == null
           ? const OoArtLimits()
           : OoArtLimits(maxWidth: maxWidth as int),

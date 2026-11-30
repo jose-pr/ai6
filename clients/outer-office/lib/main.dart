@@ -137,7 +137,7 @@ Future<void> _startWeb() async {
   // The wasm is needed by the first terminal or form, which only a signed-in person reaches, so
   // the page does not wait for it; the board holds the first sign-in until it is ready.
   final runtime = _demoMode ? Future<String?>.value() : _loadTerminalRuntime();
-  final appearance = AppearancePreferences(SharedPreferences.getInstance());
+  final appearance = AppearancePreferences.browser();
   final config = await loadWebConfig(Uri.base);
   OoRouteLimits.current = config.routeLimits;
   OoArtLimits.current = config.art;
@@ -145,18 +145,22 @@ Future<void> _startWeb() async {
     apiOrigin: _apiOrigin(config),
     demo: _demoMode,
     themeId: config.defaultTheme(warn: debugPrint),
-    onThemeChanged: appearance.saveTheme,
-    onBackdropChanged: appearance.saveBackdrop,
+    onThemeChanged: _demoMode ? appearance.saveTheme : null,
+    onBackdropChanged: _demoMode ? appearance.saveBackdrop : null,
+    webConfig: _demoMode ? null : config,
+    webAppearance: _demoMode ? null : appearance,
     pollInterval: config.limits.refresh.runs,
     limits: config.limits,
   );
   board.followRuntime(runtime);
   // Only here: the session cookie is a browser's, and the desktop app's sign-in stays in memory.
   unawaited(board.resumeSignIn());
-  try {
-    await appearance.restore(board);
-  } on Object {
-    // Browser storage unavailable: the defaults stand.
+  if (_demoMode) {
+    try {
+      await appearance.restore(board);
+    } on Object {
+      // Browser storage unavailable: the defaults stand.
+    }
   }
 
   final popups = browserPopups();
@@ -211,28 +215,43 @@ void _startDesktop() {
 double _demoNow() => ooClock().millisecondsSinceEpoch / 1000;
 
 class AppearancePreferences {
-  AppearancePreferences(this._preferences);
+  AppearancePreferences(Future<SharedPreferences> preferences)
+    : this._scoped(() => preferences, null);
+  AppearancePreferences.browser()
+    : this._scoped(SharedPreferences.getInstance, null);
+  AppearancePreferences._scoped(this._load, this._scope);
 
-  final Future<SharedPreferences> _preferences;
+  final Future<SharedPreferences> Function() _load;
+  final String? _scope;
 
   static const themeKey = 'oo.theme';
   static const backdropKey = 'oo.backdrop';
 
+  AppearancePreferences forPerson(Uri origin, String person) =>
+      AppearancePreferences._scoped(_load, '${origin.origin}|$person');
+
+  String _key(String key) => _scope == null ? key : '$key.$_scope';
+
   Future<void> saveTheme(String themeId) async {
-    await (await _preferences).setString(themeKey, themeId);
+    await (await _load()).setString(_key(themeKey), themeId);
   }
 
   Future<void> saveBackdrop(bool backdrop) async {
-    await (await _preferences).setBool(backdropKey, backdrop);
+    await (await _load()).setBool(_key(backdropKey), backdrop);
+  }
+
+  Future<void> forgetTheme() async {
+    await (await _load()).remove(_key(themeKey));
   }
 
   /// Applies the stored choices to [board]: a stored theme wins over the one it started
   /// with (`ai6.cfg`'s default), and an unknown one is Night Ops.
-  Future<void> restore(MissionBoard board) async {
-    final preferences = await _preferences;
-    final theme = preferences.getString(themeKey);
+  Future<void> restore(MissionBoard board, {String? token}) async {
+    final preferences = await _load();
+    if (token != null && board.accessToken != token) return;
+    final theme = preferences.getString(_key(themeKey));
     if (theme != null) board.restoreThemeId(theme);
-    board.restoreBackdrop(preferences.getBool(backdropKey));
+    board.restoreBackdrop(preferences.getBool(_key(backdropKey)));
   }
 }
 
@@ -246,12 +265,16 @@ class MissionBoard extends ChangeNotifier
     this.backdrop = true,
     this.onThemeChanged,
     this.onBackdropChanged,
+    this.webConfig,
+    this.webAppearance,
     this.assistantChannel,
     this.attachChannel,
     http.Client? client,
-    this.pollInterval = RefreshSettings.defaultRuns,
-    this.limits = const OoLimits(),
+    Duration? pollInterval = RefreshSettings.defaultRuns,
+    OoLimits limits = const OoLimits(),
   }) : themeId = ooThemePreference(themeId),
+       _defaultPollInterval = pollInterval,
+       _defaultLimits = limits,
        _client = client ?? http.Client() {
     if (demo) {
       runs = [
@@ -425,21 +448,39 @@ class MissionBoard extends ChangeNotifier
       return;
     }
     unawaited(refresh());
+    _startPolling();
+  }
+
+  void _startPolling() {
+    _poll?.cancel();
+    final page = _cadence?.page ?? OoPage.overview;
     final every = pollInterval;
-    if (every != null) {
-      _cadence = BoardCadence(every: every, settings: limits.refresh);
-      _poll = Timer.periodic(every, (_) => _tick());
-    }
+    _cadence = every == null
+        ? null
+        : (BoardCadence(every: every, settings: limits.refresh)
+            ..page = page
+            ..visible = visible);
+    _poll = every == null ? null : Timer.periodic(every, (_) => _tick());
   }
 
   final Uri apiOrigin;
   final bool demo;
 
   /// How often the board reads again; `null` reads only when asked.
-  final Duration? pollInterval;
+  Duration? get pollInterval =>
+      _personalConfig == null ? _defaultPollInterval : limits.refresh.runs;
+  final Duration? _defaultPollInterval;
 
   /// `ai6.cfg`'s refresh, control, page, terminal and input settings.
-  final OoLimits limits;
+  OoLimits get limits => _personalConfig?.limits ?? _defaultLimits;
+  final OoLimits _defaultLimits;
+
+  /// Public settings at web startup. The signed-in person's record takes over when available.
+  final OoConfig? webConfig;
+  final AppearancePreferences? webAppearance;
+  OoConfig? _personalConfig;
+
+  ChatSettings? get webChatSettings => (_personalConfig ?? webConfig)?.chat;
   String? terminalRuntimeError;
 
   /// Completes once the module the terminals and forms need has loaded or failed; a sign-in waits
@@ -794,7 +835,7 @@ class MissionBoard extends ChangeNotifier
   /// Switches to a theme id or `system` and stores the choice.
   void setThemeId(String themeId) {
     restoreThemeId(themeId);
-    final persist = onThemeChanged;
+    final persist = _personAppearance?.saveTheme ?? onThemeChanged;
     if (persist != null) {
       unawaited(persist(this.themeId).catchError((Object _) {}));
     }
@@ -812,7 +853,7 @@ class MissionBoard extends ChangeNotifier
   /// Turns the wallpaper on or off and stores the choice.
   void setBackdrop(bool backdrop) {
     restoreBackdrop(backdrop);
-    final persist = onBackdropChanged;
+    final persist = _personAppearance?.saveBackdrop ?? onBackdropChanged;
     if (persist != null) {
       unawaited(persist(backdrop).catchError((Object _) {}));
     }
@@ -823,6 +864,87 @@ class MissionBoard extends ChangeNotifier
     if ((backdrop ?? true) == this.backdrop) return;
     this.backdrop = backdrop ?? true;
     notifyListeners();
+  }
+
+  AppearancePreferences? get _personAppearance {
+    final id = userSession?.personId;
+    return id == null ? null : webAppearance?.forPerson(apiOrigin, id);
+  }
+
+  /// Loads the person's settings, or the public deployment settings before their first save.
+  Future<Map<String, Object?>> loadOoPreferences() async {
+    final deployment = webConfig!;
+    final saved = await _readOoPreferences();
+    return {
+      ...(saved ?? deployment.settings),
+      'assets': ?deployment.settings['assets'],
+    };
+  }
+
+  static const _ooPreferencesPath = '/v1/user/oo-preferences';
+  static const _ooPreferencesTimeout = Duration(seconds: 10);
+
+  Future<Map<String, Object?>?> _readOoPreferences() async {
+    final token = accessToken;
+    if (token == null) throw StateError('Sign in to read your settings.');
+    final response = await _client
+        .get(
+          apiOrigin.resolve(_ooPreferencesPath),
+          headers: {'authorization': 'Bearer $token'},
+        )
+        .timeout(_ooPreferencesTimeout);
+    if (accessToken != token) throw StateError('Sign-in changed.');
+    if (response.statusCode != 200) {
+      throw StateError(
+        'The gateway could not load your settings (${response.statusCode}).',
+      );
+    }
+    final value =
+        (jsonDecode(response.body) as Map<String, Object?>)['settings'];
+    return value as Map<String, Object?>?;
+  }
+
+  /// Saves the web settings through Universal Exports for the current sign-in.
+  Future<void> saveOoPreferences(Map<String, Object?> settings) async {
+    final token = accessToken;
+    if (token == null) throw StateError('Sign in to save your settings.');
+    final saved = OoConfig.fromDocument({'oo': settings});
+    final response = await _client
+        .put(
+          apiOrigin.resolve(_ooPreferencesPath),
+          headers: {
+            'authorization': 'Bearer $token',
+            'content-type': 'application/json',
+          },
+          body: jsonEncode(settings),
+        )
+        .timeout(_ooPreferencesTimeout);
+    if (accessToken != token) throw StateError('Sign-in changed.');
+    if (response.statusCode != 200) {
+      final reason = response.statusCode == 400 && response.body.length < 512
+          ? response.body
+          : 'The gateway refused your settings (${response.statusCode}).';
+      throw FormatException(reason);
+    }
+    if (saved.theme != (_personalConfig ?? webConfig)?.theme) {
+      try {
+        await _personAppearance?.forgetTheme();
+      } on Object {
+        // The gateway has saved the settings even if local storage is unavailable.
+      }
+    }
+  }
+
+  void _applyWebConfig(OoConfig? personal) {
+    final deployment = webConfig;
+    if (deployment == null) return;
+    _personalConfig = personal;
+    final effective = personal ?? deployment;
+    themeId = effective.defaultTheme();
+    backdrop = true;
+    OoRouteLimits.current = effective.routeLimits;
+    OoArtLimits.current = effective.art;
+    _startPolling();
   }
 
   Future<UserSessionSummary> loadUserSession() async {
@@ -4499,6 +4621,7 @@ class MissionBoard extends ChangeNotifier
     pendingMethods = const [];
     pendingEnds = null;
     accessToken = null;
+    _applyWebConfig(null);
     _tokenTimer?.cancel();
     _tokenTimer = null;
     _tokenExpiresAt = null;
@@ -4996,11 +5119,29 @@ class MissionBoard extends ChangeNotifier
   /// Takes the token of a gateway's answer and reads the board with it.
   Future<void> _signedIn(Map<String, dynamic> body) async {
     await runtimeReady;
-    accessToken = body['token'] as String;
+    final token = accessToken = body['token'] as String;
+    if (webConfig != null) {
+      _poll?.cancel();
+      OoConfig? personal;
+      try {
+        final saved = await _readOoPreferences();
+        if (saved != null) personal = OoConfig.fromDocument({'oo': saved});
+      } on Object {
+        // Public settings keep the app available. The editor surfaces the read error and can retry.
+      }
+      if (accessToken != token) return;
+      _applyWebConfig(personal);
+    }
     _active = true;
     _tokenTimes(body);
     loading = true;
     await refresh();
+    if (accessToken != token) return;
+    try {
+      await _personAppearance?.restore(this, token: token);
+    } on Object {
+      // Browser storage unavailable: the account settings stand.
+    }
   }
 
   /// Takes the token's times from a gateway's answer and sets its next step.
@@ -6992,7 +7133,7 @@ class _AccessGateState extends State<_AccessGate> {
     final popups = widget.desktopWindows ? null : browserPopups();
     final chat = _chat = moneypennyChatFor(
       board,
-      widget.chatSettings,
+      board.webChatSettings ?? widget.chatSettings,
       openWindow: widget.desktopWindows
           ? (context, chat, onClosed) =>
                 _openChatWindow(context, chat, onClosed, board)

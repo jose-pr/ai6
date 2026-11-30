@@ -447,6 +447,12 @@ scrollback and reconnects (`[oo.terminal]`) and how much a text field takes (`[o
 app reads the same `ai6.cfg` as the other programs on the machine (`AI6_CONFIG`, else the user's
 then the system's configuration directory), and takes `[unex] url`, `[unex] ca_file` and `[oo]`.
 
+Open **Account → Preferences → Outer Office settings** to edit these settings. The web app
+starts from the deployment's settings and saves your edits with your account in Universal
+Exports. Reload the page to apply them. The deployment's `[oo.assets] cdn` selects the engine
+and fonts before sign-in. On desktop, the form saves to the local `ai6.cfg` and takes effect
+when you restart Outer Office.
+
 Moneypenny's chat is hidden behind the top bar's Moneypenny button until opened; a dot on
 the button says she answered or proposed something meanwhile. Docked, it sits beside the
 page from 1200 px wide (drag the handle, or focus it and use the arrow keys, to make it 320

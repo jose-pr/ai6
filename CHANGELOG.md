@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Outer Office web users can edit their app settings under Account → Preferences and apply them by reloading. The settings follow their account, and quick theme and wallpaper choices on a shared browser are scoped to the signed-in person.
+
 - Outer Office's Ctrl+K command palette finds available pages, settings and loaded records. Type `>` for actions such as starting a Mission, previewing placement or switching themes.
 
 - Outer Office groups its rail into Work, Operations and people, Quartermaster, Machines and Administration. Configuration records live with their entities or under System settings. Existing Roster links open the corresponding destination.

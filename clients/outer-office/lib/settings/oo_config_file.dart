@@ -50,10 +50,6 @@ void trustDesktopCa(OoConfig config) {
   }
 }
 
-/// The text of the `ai6.cfg` beside the web page, as [loadWebConfig] found it; `null` when there
-/// is none. The settings page shows it.
-String? webConfigText;
-
 /// The web page's `ai6.cfg`, beside `index.html` at [page]: a public one, read-only deployment
 /// defaults, that `ai6 config public` writes. The page's bootstrap script has already asked for
 /// it, and its answer is used; only without one is it fetched here, so a load makes one request.
@@ -84,6 +80,5 @@ OoConfig _webConfig(int status, String body) {
   if (status != 200) {
     throw FormatException(status == 0 ? 'not reachable' : 'HTTP $status');
   }
-  webConfigText = body;
   return OoConfig.parse(body);
 }

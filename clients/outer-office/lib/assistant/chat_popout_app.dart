@@ -39,7 +39,7 @@ class ChatPopoutApp extends StatelessWidget {
         if (ready) {
           return _PopoutChat(
             board: board,
-            chatSettings: chatSettings,
+            chatSettings: board.webChatSettings ?? chatSettings,
             popups: popups,
           );
         }

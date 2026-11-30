@@ -1,12 +1,23 @@
+import 'dart:async';
+import 'dart:convert';
+
+// Intake forms use Flutter's TextField.
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart' as flutter show TextField;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:outer_office/access/operator_preferences.dart';
 import 'package:outer_office/forms/form_host.dart';
+import 'package:outer_office/main.dart';
 import 'package:outer_office/routes/oo_route.dart';
 import 'package:outer_office/settings/oo_config.dart';
 import 'package:outer_office/settings/oo_schema.dart';
 import 'package:outer_office/settings/oo_settings_section.dart';
 import 'package:outer_office/theme/oo_art.dart';
 import 'package:outer_office/theme/oo_tokens.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// How the app holds each `[oo.table] key`, read back from a file with nothing in it.
 Map<String, Object?> _held(OoConfig config) {
@@ -281,6 +292,152 @@ void main() {
       expect(find.textContaining("this deployment's"), findsOneWidget);
       expect(find.text('Save settings'), findsNothing);
     });
+
+    testWidgets(
+      'web settings save, reload and stay with the signed-in person',
+      (tester) async {
+        var signedIn = 'alice';
+        final records = <String, Object?>{};
+        var refuseWrite = false;
+        SharedPreferences.setMockInitialValues({});
+        final appearance = AppearancePreferences.browser();
+        final deployment = OoConfig.parse('''
+[oo.appearance]
+theme = "dusk"
+[oo.chat]
+width = 430
+[oo.pages]
+audit = 40
+[oo.routes]
+text_bytes = 512
+[oo.art]
+max_width = 400
+[oo.refresh]
+runs = 0
+[oo.assets]
+cdn = "fonts"
+''');
+        final client = MockClient((request) async {
+          final token = request.headers['authorization'];
+          switch (request.url.path) {
+            case '/v1/auth/resume':
+              return http.Response(jsonEncode({'token': signedIn}), 201);
+            case '/v1/auth/logout':
+              return http.Response('', 204);
+            case '/v1/user/profile':
+              return http.Response(
+                jsonEncode({
+                  'person_id': signedIn,
+                  'name': signedIn,
+                  'groups': [],
+                  'operations': [],
+                  'expires_at': 0,
+                }),
+                200,
+              );
+            case '/v1/user/oo-preferences':
+              expectSync(request.url.query, isEmpty);
+              expectSync(token, 'Bearer $signedIn');
+              if (request.method == 'PUT') {
+                if (refuseWrite) {
+                  return http.Response('Preferences unavailable', 503);
+                }
+                final settings = jsonDecode(request.body) as Map;
+                expectSync(settings, isNot(contains('assets')));
+                records[signedIn] = settings;
+              }
+              return http.Response(
+                jsonEncode({'settings': records[signedIn]}),
+                200,
+              );
+            default:
+              return http.Response('', 403);
+          }
+        });
+        addTearDown(() {
+          OoRouteLimits.current = const OoRouteLimits();
+          OoArtLimits.current = const OoArtLimits();
+        });
+
+        MissionBoard newBoard() => MissionBoard(
+          apiOrigin: Uri.parse('https://gateway.example'),
+          client: client,
+          webConfig: deployment,
+          webAppearance: appearance,
+          pollInterval: deployment.limits.refresh.runs,
+          limits: deployment.limits,
+        );
+        Future<void> resume(MissionBoard board) async {
+          unawaited(board.resumeSignIn());
+          await tester.pumpAndSettle();
+          expect(board.accessToken, signedIn);
+          expect(board.resuming, isFalse);
+        }
+
+        Future<void> changeField(String label, String value) async {
+          final field = find.widgetWithText(flutter.TextField, label);
+          await tester.ensureVisible(field);
+          await tester.enterText(field, value);
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> save() async {
+          final button = find.text('Save settings');
+          await tester.ensureVisible(button);
+          await tester.tap(button);
+          await tester.pumpAndSettle();
+        }
+
+        final first = newBoard();
+        addTearDown(first.dispose);
+        await resume(first);
+        expect(first.themeId, 'dusk');
+        expect(first.limits.pages.audit, 40);
+        first.setThemeId('black-ops');
+        first.setBackdrop(false);
+        await show(tester, OperatorPreferences(board: first));
+        await changeField('Theme', 'red-file');
+        await changeField('Audit records shown', '55');
+        refuseWrite = true;
+        await save();
+        expect(find.textContaining('Not saved'), findsOneWidget);
+        expect(records, isEmpty);
+        refuseWrite = false;
+        await save();
+        expect(find.textContaining('Reload Outer Office'), findsOneWidget);
+        expect((records['alice'] as Map)['appearance'], {'theme': 'red-file'});
+        expect((records['alice'] as Map)['pages'], {'audit': 55});
+        expect(first.themeId, 'black-ops');
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        final reloaded = newBoard();
+        addTearDown(reloaded.dispose);
+        await resume(reloaded);
+        expect(reloaded.themeId, 'red-file');
+        expect(reloaded.backdrop, isFalse);
+        expect(reloaded.limits.pages.audit, 55);
+        expect(reloaded.webChatSettings?.width, 430);
+        expect(reloaded.pollInterval, isNull);
+        expect(OoRouteLimits.current.textBytes, 512);
+        expect(OoArtLimits.current.maxWidth, 400);
+        await show(tester, OperatorPreferences(board: reloaded));
+        expect(find.text('55'), findsOneWidget);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await reloaded.logout();
+        expect(reloaded.themeId, 'dusk');
+        signedIn = 'bob';
+        await resume(reloaded);
+        expect(reloaded.themeId, 'dusk');
+        expect(reloaded.limits.pages.audit, 40);
+        expect(reloaded.backdrop, isTrue);
+        await show(tester, OperatorPreferences(board: reloaded));
+        await changeField('Audit records shown', '60');
+        await save();
+        expect((records['alice'] as Map)['pages'], {'audit': 55});
+        expect((records['bob'] as Map)['pages'], {'audit': 60});
+      },
+    );
 
     testWidgets('says so when a file cannot be read', (tester) async {
       await show(

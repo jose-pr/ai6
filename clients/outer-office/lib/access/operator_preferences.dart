@@ -50,14 +50,18 @@ class OperatorPreferences extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       OperatorAppearance(board: board),
-      if (!kIsWeb && !board.demo) ...[
+      if (!kIsWeb && board.webConfig == null && !board.demo) ...[
         const SizedBox(height: 18),
         ConnectionSettings(),
       ],
       if (!board.demo) ...[
         const SizedBox(height: 18),
-        kIsWeb
-            ? OoSettingsSection(read: () => webConfigText)
+        board.webConfig != null
+            ? OoSettingsSection.web(
+                key: ValueKey(board.userSession?.personId),
+                load: board.loadOoPreferences,
+                save: board.saveOoPreferences,
+              )
             : OoSettingsSection(
                 read: readDesktopConfig,
                 write: writeDesktopConfig,
