@@ -315,7 +315,7 @@ impl ureq::middleware::Middleware for Presenting {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if said.as_deref() != Some(why.as_str()) {
                     eprintln!(
-                        "ai6: this Station cannot prove itself to Universal Exports ({why}); it sends \n                         the shared Station token, which a gateway that pins a root refuses"
+                        "ai6: warning: this Station cannot prove itself to Universal Exports ({why}); it sends \n                         the shared Station token, which a gateway that pins a root refuses"
                     );
                     *said = Some(why);
                 }

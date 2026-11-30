@@ -388,6 +388,32 @@ fn plugins_keep_verified_is_a_count_or_none_and_defaults_to_eight() {
 }
 
 #[test]
+fn a_station_reports_a_configured_ca_file_at_info() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "chain.pem", &ca_pem());
+    let url = format!("http://127.0.0.1:{}", free_port());
+    let config = one_file(dir.path(), &url, free_port(), free_port());
+    let text = std::fs::read_to_string(&config)
+        .unwrap()
+        .replace("[unex]\n", "[unex]\nca_file = \"chain.pem\"\n");
+    std::fs::write(&config, text).unwrap();
+    let said = starts(dir.path(), &config, &[]);
+    let lines: Vec<_> = said
+        .lines()
+        .filter(|line| line.contains("[unex] ca_file"))
+        .collect();
+    assert_eq!(lines.len(), 1, "{said}");
+    assert!(
+        lines[0].starts_with("ai6: info: [unex] ca_file is set to "),
+        "{said}"
+    );
+    assert!(
+        lines[0].contains("chain.pem") && lines[0].contains("(default none)"),
+        "{said}"
+    );
+}
+
+#[test]
 fn a_station_with_a_bad_ca_file_does_not_start() {
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "empty.pem", "");

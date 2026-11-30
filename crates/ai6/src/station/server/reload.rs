@@ -87,9 +87,34 @@ struct Live {
     cables: crate::directorates::registry::cables::CableConfig,
     /// The last failure to read the configuration, logged once.
     unavailable: Option<String>,
+    settings_status: BTreeSet<crate::station::settings_status::SettingsNotice>,
 }
 
 impl LiveConfig {
+    pub(super) fn registry_and_cable_weakenings(&self) -> Vec<String> {
+        let live = self.lock();
+        live.registry
+            .weakenings()
+            .into_iter()
+            .chain(live.cables.weakenings())
+            .collect()
+    }
+
+    pub(super) fn update_settings_status(
+        &self,
+        current: BTreeSet<crate::station::settings_status::SettingsNotice>,
+    ) {
+        let mut live = self.lock();
+        super::settings_report::log_changes(&live.settings_status, &current);
+        live.settings_status = current;
+    }
+
+    pub(super) fn settings_status(
+        &self,
+    ) -> BTreeSet<crate::station::settings_status::SettingsNotice> {
+        self.lock().settings_status.clone()
+    }
+
     /// The configuration Station `station` starts with: `started`, its view of `source`,
     /// running `roster`, and the loadouts `catalog` when they came from the provider (`None`
     /// when they were set in code, which no reload replaces).
@@ -347,25 +372,12 @@ pub(super) fn poll(state: &DaemonState) -> bool {
         return false;
     }
     let current = state.current();
-    #[cfg(feature = "cables-mcp")]
+    super::settings_report::refresh(&current);
     if roster {
-        super::green_ink::log_weakenings(&current.roster);
-    }
-    if roster {
-        super::vetting::log_weakenings(&current.roster);
-        super::agents::log_handler_weakenings(&current.plugins, &current.roster);
-        for weakened in current.roster.settings().weakenings() {
-            eprintln!("ai6: {weakened}");
-        }
-        log_compartment_weakenings(&current);
-        #[cfg(feature = "publisher")]
-        super::assistant::log_weakenings(&current.roster);
+        log_compartment_refusals(&current);
         super::agents::log_retirements(&current.roster, current.clock.now());
     }
     if loadouts {
-        for weakening in current.station.credentials.weakenings() {
-            eprintln!("ai6: {weakening}");
-        }
         for refused in current
             .station
             .credentials
@@ -420,17 +432,11 @@ pub(super) fn record_degradations(state: &DaemonState) -> Vec<Degradation> {
     found
 }
 
-/// Logs each compartment limit looser than its default, and a record that grants nothing because
-/// it cannot be read.
-pub(super) fn log_compartment_weakenings(state: &DaemonState) {
+/// Logs compartments that grant nothing because their records cannot be read.
+fn log_compartment_refusals(state: &DaemonState) {
     let Ok(compiled) = state.config.compartments() else {
         return;
     };
-    for compartment in compiled.iter() {
-        for weakened in compartment.weakenings() {
-            eprintln!("ai6: {weakened}");
-        }
-    }
     for reason in compiled.refused().values() {
         eprintln!("ai6: a compartment grants nothing: {reason}");
     }
@@ -596,9 +602,6 @@ fn apply_registry(
     record.apply_to(state.intake.as_ref());
     live.registry = record.clone();
     eprintln!("ai6: Registry limits applied");
-    for weakened in record.weakenings() {
-        eprintln!("ai6: {weakened}");
-    }
 }
 
 /// The Theaters the snapshot declares and the Station was given in code, when the Station follows
@@ -629,11 +632,6 @@ fn apply_theaters(state: &DaemonState, live: &mut Live, theaters: Option<Theater
         return;
     }
     state.transports.reconcile(&theaters, &state.plugins);
-    for theater in theaters.reachable() {
-        for weakened in theater.weakenings() {
-            eprintln!("ai6: Theater {:?} is weakened: {weakened}", theater.id);
-        }
-    }
     live.theaters = Some(theaters);
     eprintln!("ai6: Theaters applied");
 }
@@ -667,9 +665,6 @@ fn apply_tls(
         if *running == weakened {
             return;
         }
-        for weakening in &weakened {
-            eprintln!("ai6: warning: the Station TLS policy: {weakening}");
-        }
         eprintln!("ai6: Station TLS policy applied");
         live.tls_weakened = Some(weakened);
     }
@@ -694,9 +689,6 @@ fn apply_peers(state: &DaemonState, live: &mut Live, limits: &crate::station::li
     #[cfg(not(all(feature = "daemon", feature = "station-tls")))]
     let _ = state;
     live.station.peers = limits.clone();
-    for weakened in limits.weakenings() {
-        eprintln!("ai6: {weakened}");
-    }
 }
 
 /// Makes the Station's Cable relay follow `config` when it is not the one it follows. A relay that
@@ -713,9 +705,6 @@ fn apply_cables(
         Ok(()) => {
             live.cables = config.clone();
             eprintln!("ai6: Cable relay settings applied");
-            for weakened in config.weakenings() {
-                eprintln!("ai6: {weakened}");
-            }
         }
         Err(error) => {
             eprintln!("ai6: Cable relay settings refused, keeping the ones it runs: {error}")

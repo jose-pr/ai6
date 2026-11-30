@@ -140,9 +140,10 @@ async fn library_approval(
         draft.summary.push_str(&format!(" {change}."));
     }
     if !preview.weakened.is_empty() {
-        draft
-            .summary
-            .push_str(&format!(" Weakens {}.", preview.weakened.join(". ")));
+        draft.summary.push_str(&format!(
+            " Settings that differ from the default: {}.",
+            preview.weakened.join(". ")
+        ));
     }
     Ok(())
 }

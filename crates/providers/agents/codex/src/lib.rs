@@ -726,7 +726,7 @@ fn assistant_instructions(
     }
     if scripts == Scripts::Sandboxed && !mode.network.reaches_nothing() {
         eprintln!(
-            "ai6: Moneypenny's scripts run with no network under Codex: its app server enforces \
+            "ai6: warning: Moneypenny's scripts run with no network under Codex: its app server enforces \
              no host list for them, so they get none"
         );
         parts.push(
@@ -1146,7 +1146,7 @@ impl Shared {
     /// first event (kind `weakened`).
     fn weakened(&self, weakening: Option<String>) {
         if let Some(text) = weakening {
-            eprintln!("ai6: weakening: {text}");
+            eprintln!("ai6: info: {text}");
             self.push(AgentEvent {
                 kind: "weakened".to_owned(),
                 text: Some(text),

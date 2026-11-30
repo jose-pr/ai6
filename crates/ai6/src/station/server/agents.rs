@@ -527,11 +527,44 @@ pub(super) fn handler_weakenings(plugins: &Plugins, roster: &Roster) -> Vec<Stri
     weakened
 }
 
-/// Prints [`handler_weakenings`] for the operator.
-pub(super) fn log_handler_weakenings(plugins: &Plugins, roster: &Roster) {
-    for line in handler_weakenings(plugins, roster) {
-        eprintln!("ai6: {line}");
+/// Reports handler settings that widen reach, including failures to obtain a report.
+pub(super) fn handler_notices(
+    plugins: &Plugins,
+    roster: &Roster,
+) -> Vec<crate::station::settings_status::SettingsNotice> {
+    use crate::station::settings_status::SettingsNotice;
+    let mut notices = Vec::new();
+    for id in roster.agent_ids() {
+        let Ok(agent) = roster.agent(None, id) else {
+            continue;
+        };
+        for route in agent.route_list() {
+            if route.handler_settings.is_empty() {
+                continue;
+            }
+            let scope = format!("Agent {id:?} handler {:?}", route.handler);
+            match plugins.handler_with(&route.handler, &route.handler_settings) {
+                Ok(handler) => match handler.weakenings() {
+                    Ok(lines) => notices.extend(
+                        lines
+                            .iter()
+                            .map(|line| SettingsNotice::handler(line).in_context(&scope)),
+                    ),
+                    Err(error) => notices.push(
+                        SettingsNotice::fallback(format!("settings report unavailable: {error}"))
+                            .in_context(&scope),
+                    ),
+                },
+                Err(reason) => notices.push(
+                    SettingsNotice::fallback(format!(
+                        "cannot apply handler settings here: {reason}"
+                    ))
+                    .in_context(&scope),
+                ),
+            }
+        }
     }
+    notices
 }
 
 pub(super) fn log_retirements(roster: &Roster, now: i64) {

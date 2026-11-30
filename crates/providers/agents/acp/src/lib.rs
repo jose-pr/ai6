@@ -365,7 +365,7 @@ impl AcpHandler {
                 .check(&loadout_support(), theater)
                 .map_err(|reason| ProviderError::new(Status::GUATIAO_ERR_UNSUPPORTED, &reason))?;
             for line in weakened {
-                eprintln!("ai6: weakening: {line}");
+                eprintln!("ai6: warning: ACP loadout: {line}");
             }
         }
         if launch.environment.contains_key(THEATER_SERVED_ENV) && !settings.client_tools {

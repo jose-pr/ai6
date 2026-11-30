@@ -121,8 +121,19 @@ pub(super) fn report(
     for reported in &delivered.weakenings {
         let id = reported.weakening.id.as_str();
         let subject = &reported.weakening.subject;
+        let level = match id {
+            "script-not-run"
+            | "network-not-enforced"
+            | "read-only-not-enforced"
+            | "skill-collision"
+            | "context-ignored"
+            | "hook-not-allowed"
+            | "hook-unsupported"
+            | "hook-partial" => "warning",
+            _ => "info",
+        };
         eprintln!(
-            "ai6: Mission {mission_id:?}: overlay {:?} is weakened: {id} {subject}",
+            "ai6: {level}: Mission {mission_id:?}: overlay {:?}: {id} {subject}",
             reported.overlay
         );
         if let Some(operation) = operation {

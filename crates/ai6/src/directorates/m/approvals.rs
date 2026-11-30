@@ -546,7 +546,7 @@ impl GreenInkPolicy {
         let mut weakened = Vec::new();
         if self.coalesce == GreenInkCoalesce::Step {
             weakened
-                .push("coalesce = \"step\": one Mission can file several open requests".to_owned());
+                .push(r#"coalesce is set to "step" (default "incident"): one Mission can file several open requests"#.to_owned());
         }
         if !self.pause_lane {
             weakened.push(
@@ -555,18 +555,18 @@ impl GreenInkPolicy {
             );
         }
         if self.requesters.contains("desk") {
-            weakened.push("requesters: desk Agents may ask for green ink".to_owned());
+            weakened.push(format!(r#"requesters is set to {:?} (default ["field", "00"]): desk Agents may ask for green ink"#, self.requesters));
         }
         for (clearance, kinds) in &self.unattended {
             for kind in kinds {
                 weakened.push(format!(
-                    "unattended: {clearance} Agents may {kind} without green ink"
+                    "unattended.{clearance} permits {kind} (default none): {clearance} Agents may act without green ink"
                 ));
             }
         }
         for pattern in DEFAULT_PROTECTED {
             if !self.protected.iter().any(|listed| listed == pattern) {
-                weakened.push(format!("protected: a push to {pattern} needs no green ink"));
+                weakened.push(format!("protected is set to {:?} (default {DEFAULT_PROTECTED:?}): a push to {pattern} needs no green ink", self.protected));
             }
         }
         weakened

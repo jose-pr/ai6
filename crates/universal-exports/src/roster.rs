@@ -33,6 +33,9 @@ pub struct RosterRecord {
     pub definition: serde_json::Value,
     /// A digest of the stored record, for `If-Match` on a write.
     pub revision: String,
+    /// Effective settings that differ from their defaults.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub settings_differ: Vec<String>,
 }
 
 /// The records of one kind.
@@ -333,6 +336,22 @@ pub(crate) async fn records(
             .map(|(key, mut definition)| RosterRecord {
                 // The revision is of what is stored; what is shown holds no credential.
                 revision: token(Some(&definition)),
+                settings_differ: if record == ConfigRecord::Assistant {
+                    ai6::read_definition::<AssistantSettings>(&definition)
+                        .map(|settings| {
+                            settings
+                                .weakenings()
+                                .into_iter()
+                                .map(|line| {
+                                    ai6::station::settings_status::SettingsNotice::assistant(&line)
+                                        .text
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                },
                 key,
                 definition: {
                     if record == ConfigRecord::Unex {

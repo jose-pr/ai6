@@ -319,12 +319,12 @@ impl ReviewPolicy {
         let mut weakened = Vec::new();
         if self.pass_at < 1.0 {
             weakened.push(format!(
-                "pass_at {} passes on less than all of the weight",
+                "pass_at is set to {} (default 1): less than the whole panel's weight can pass",
                 self.pass_at
             ));
         }
         if self.reviewer_timeout_secs == 0 {
-            weakened.push("reviewer_timeout_secs: a reviewer may never answer".to_owned());
+            weakened.push(format!("reviewer_timeout_secs is set to 0 (default {DEFAULT_REVIEWER_TIMEOUT_SECS}): a reviewer may never answer"));
         }
         weakened
     }

@@ -150,7 +150,7 @@ pub(crate) fn open_vault(
                 Ok(signer) => vault = vault.with_signer(signer),
                 Err(error) => {
                     eprintln!(
-                        "ai6: M's key was not taken up, so this Station signs nothing: {error}"
+                        "ai6: warning: M's key was not taken up, so this Station signs nothing: {error}"
                     );
                 }
             }
@@ -161,9 +161,6 @@ pub(crate) fn open_vault(
         drop(vault.publish_own_certificate(now));
     }
     let vault = vault.with_weakenings(weakenings);
-    for weakening in vault.weakenings(now) {
-        eprintln!("ai6: {weakening}");
-    }
     // Values an earlier build sealed to each Station separately move under the `global` scope
     // key; a value this Station cannot open stays for one that can.
     match vault.migrate_legacy(unix_seconds()) {

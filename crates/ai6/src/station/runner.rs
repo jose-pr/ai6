@@ -1016,8 +1016,19 @@ impl Runner {
             .plugins
             .handler_with(&handler.id, &settings)
             .map_err(|error| error.to_string())?;
-        for line in built.weakenings().unwrap_or_default() {
-            eprintln!("ai6: Run {key:?} is weakened: {line}");
+        use super::settings_status::{SettingsNotice, log};
+        let scope = format!("Run {key:?}");
+        match built.weakenings() {
+            Ok(lines) => {
+                for line in lines {
+                    log("ai6", SettingsNotice::handler(&line).in_context(&scope));
+                }
+            }
+            Err(error) => log(
+                "ai6",
+                SettingsNotice::fallback(format!("handler settings report unavailable: {error}"))
+                    .in_context(&scope),
+            ),
         }
         let stdio = built.stdio().map_err(|error| {
             format!(

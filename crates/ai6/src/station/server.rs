@@ -59,6 +59,7 @@ mod reports;
 mod resources;
 mod review;
 mod routes;
+mod settings_report;
 #[cfg(feature = "publisher")]
 mod source_reads;
 mod standing;
@@ -913,9 +914,6 @@ where
                 )
             })
             .collect();
-        for weakening in &config.station.tls_weakened {
-            eprintln!("ai6: warning: the Station TLS policy: {weakening}");
-        }
     }
     let plugin_policy = match config.plugin_policy.take() {
         Some(policy) => policy,
@@ -939,7 +937,6 @@ where
         ));
     }
     let cable_config = snapshot.settings.cables.clone();
-    let snapshot_compartments = snapshot.settings.compartments.clone();
     let provider_loadouts = snapshot.settings.loadouts.clone();
     let roster = snapshot.roster;
     let extra_theaters = config.station.extra_theaters.clone();
@@ -982,9 +979,6 @@ where
     // that differs applies before the first request.
     if started.settings.registry != crate::directorates::m::config::RegistryRecord::default() {
         started.settings.registry.apply_to(intake.as_ref());
-        for weakened in started.settings.registry.weakenings() {
-            eprintln!("ai6: {weakened}");
-        }
     }
     let sealing_dir = config
         .station
@@ -1012,7 +1006,7 @@ where
             config.station.credentials.accounts.logins =
                 std::mem::take(&mut config.station.credentials.accounts.logins).with_vault(vault);
         }
-        Err(error) => eprintln!("ai6: this Station has no sealing key: {error}"),
+        Err(error) => eprintln!("ai6: warning: this Station has no sealing key: {error}"),
     }
     let startup_recovery = recover_startup_missions(&mut missions)?;
     let listener = TcpListener::bind(config.address).await?;
@@ -1113,7 +1107,7 @@ where
         plugins::Plugins::scan_with(&config.plugin_paths, &plugin_policy)
             .with_provider_configs(provider_configs),
     );
-    plugins::log_scan(plugins.scan_summary());
+    plugins::log_scan_details(plugins.scan_summary());
     for refused in config.station.credentials.check_providers(&plugins) {
         eprintln!("ai6: {refused}");
     }
@@ -1123,33 +1117,6 @@ where
             .with_limits(config.station.limits.clone()),
     );
     crate::station::resources::set_load_sample_every(config.station.load_sample_every);
-    for theater in config.station.theaters.reachable() {
-        for weakened in theater.weakenings() {
-            eprintln!("ai6: Theater {:?} is weakened: {weakened}", theater.id);
-        }
-    }
-    #[cfg(feature = "cables-mcp")]
-    green_ink::log_weakenings(&roster);
-    for weakened in config.station.limits.weakenings() {
-        eprintln!("ai6: {weakened}");
-    }
-    harness::log_weakenings(&roster);
-    agents::log_handler_weakenings(&plugins, &roster);
-    for weakened in snapshot_compartments
-        .weakenings()
-        .into_iter()
-        .chain(cable_config.weakenings())
-    {
-        eprintln!("ai6: {weakened}");
-    }
-    vetting::log_weakenings(&roster);
-    crate::station::issues::log_weakenings(&roster);
-    crate::station::sources::log_non_defaults(&roster);
-    for weakened in roster.settings().weakenings() {
-        eprintln!("ai6: {weakened}");
-    }
-    #[cfg(feature = "publisher")]
-    assistant::log_weakenings(&roster);
     agents::log_retirements(&roster, Clock::system().now());
     let state = DaemonState {
         plugins,
@@ -1189,6 +1156,7 @@ where
     state
         .cables
         .set_compartments(Arc::new(compartments::CableAnswers::new(state.clone())));
+    settings_report::refresh(&state);
     let token_file = state_dir.join(API_TOKEN_FILE);
     let token = crate::station::runner::ensure_token_at(&token_file)?;
     #[cfg(all(feature = "daemon", feature = "station-tls"))]
@@ -2968,7 +2936,7 @@ fn publish_station_check_in(state: &DaemonState) {
             info.insert("agent_roles".to_owned(), serde_json::json!(agent_roles));
         }
         Ok(_) => eprintln!(
-            "ai6: Station role catalog exceeds the {catalog_bytes}-byte check-in budget \
+            "ai6: warning: Station role catalog exceeds the {catalog_bytes}-byte check-in budget \
              ([scheduler] role_catalog_bytes); Universal Exports role listing will omit the \
              global catalog"
         ),
@@ -3014,7 +2982,7 @@ fn publish_station_check_in(state: &DaemonState) {
             info.insert("operation_lineage".to_owned(), serde_json::json!(lineage));
         }
         Ok(_) => eprintln!(
-            "ai6: the Operation tree exceeds the {catalog_bytes}-byte check-in budget \
+            "ai6: warning: the Operation tree exceeds the {catalog_bytes}-byte check-in budget \
              ([scheduler] role_catalog_bytes); Universal Exports will authorize each Operation \
              by its own rules and `*` alone"
         ),
@@ -3055,7 +3023,7 @@ fn publish_station_check_in(state: &DaemonState) {
             info.insert("operation_policies".to_owned(), serde_json::json!(policies));
         }
         Ok(_) => eprintln!(
-            "ai6: Station placement policies exceed the {catalog_bytes}-byte check-in budget \
+            "ai6: warning: Station placement policies exceed the {catalog_bytes}-byte check-in budget \
              ([scheduler] role_catalog_bytes); placement previews will be unavailable"
         ),
         Err(error) => eprintln!("ai6: could not encode Station placement policies: {error}"),
@@ -3108,6 +3076,13 @@ fn publish_station_check_in(state: &DaemonState) {
         info.insert(
             "peers_weakened".to_owned(),
             serde_json::json!(peers_weakened),
+        );
+    }
+    let settings_status = state.config.settings_status();
+    if !settings_status.is_empty() {
+        info.insert(
+            "settings_status".to_owned(),
+            serde_json::json!(settings_status),
         );
     }
     let issues_weakened = crate::station::issues::weakenings(&state.roster);
@@ -3682,7 +3657,7 @@ fn requested_environment(mut environment: BTreeMap<String, String>) -> BTreeMap<
     let gate = crate::directorates::section_00::gate::GATE_PROGRAM_ENV;
     if environment.remove(gate).is_some() {
         eprintln!(
-            "ai6: a start or resume request set {gate}, which only an Agent's roster may; it was dropped"
+            "ai6: warning: a start or resume request set {gate}, which only an Agent's roster may; it was dropped"
         );
     }
     environment

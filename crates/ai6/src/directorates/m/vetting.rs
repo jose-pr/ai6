@@ -333,7 +333,9 @@ impl VettingPolicy {
             ),
         ] {
             match value {
-                None => weakened.push(format!("{key}: untrusted briefs have no rate limit")),
+                None => weakened.push(format!(
+                    "{key} is set to none (default {default}): untrusted briefs have no rate limit"
+                )),
                 Some(limit) if limit > default => {
                     weakened.push(format!("{key} {limit} is above the default {default}"));
                 }
@@ -368,7 +370,9 @@ impl VettingPolicy {
             ),
         ] {
             match value {
-                None => weakened.push(format!("{key}: proposals are reviewed without limit")),
+                None => weakened.push(format!(
+                    "{key} is set to none (default {default}): proposals are reviewed without limit"
+                )),
                 Some(limit) if limit > default => {
                     weakened.push(format!("{key} {limit} is above the default {default}"));
                 }

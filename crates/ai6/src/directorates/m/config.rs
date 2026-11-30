@@ -1337,7 +1337,7 @@ impl UnexRecord {
         }
         if self.key_ttl == Some(0.0) {
             found.push(
-                "unex.key_ttl 0 makes personal API keys last until revoked; the default is 90 days"
+                "unex.key_ttl is set to 0 (default 90 days): personal API keys last until revoked"
                     .to_owned(),
             );
         }

@@ -494,6 +494,7 @@ impl Entry {
             let (client, state, capabilities) =
                 (client.clone(), self.probe.clone(), capabilities.clone());
             let workdir = self.theater.workdir.clone();
+            let theater_id = self.theater.id.clone();
             let provision_limits = limits.provision.clone();
             let spawned = std::thread::Builder::new()
                 .name("ai6-theater-report".to_owned())
@@ -505,6 +506,9 @@ impl Entry {
                         workdir.as_deref(),
                         &provision_limits,
                     );
+                    for ambient in &report.ambient {
+                        eprintln!("ai6: warning: Theater {theater_id:?}: ambient credential on the Theater: {ambient}");
+                    }
                     if let Ok(mut probe) = state.lock() {
                         probe.reporting = false;
                         probe.reported = Some(Instant::now());

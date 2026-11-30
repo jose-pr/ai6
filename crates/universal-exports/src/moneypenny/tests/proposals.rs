@@ -612,7 +612,7 @@ async fn one_confirm_approves_the_previewed_library_and_refuses_a_changed_digest
         "{summary}"
     );
     assert!(
-        summary.contains("Weakens") && summary.contains(&publisher),
+        summary.contains("Settings that differ from the default") && summary.contains(&publisher),
         "{summary}"
     );
     assert_eq!(

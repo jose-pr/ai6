@@ -1,3 +1,4 @@
+use ai6::station::settings_status::{SettingsNotice, log};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -1039,9 +1040,6 @@ async fn serve(args: ServeArgs) -> ExitCode {
         }
     };
     let weakenings = located.weakenings();
-    for weakening in &weakenings {
-        eprintln!("ai6: warning: {weakening}");
-    }
     for refused in &located.refused {
         eprintln!("ai6: starting degraded, {refused}");
     }
@@ -1294,7 +1292,7 @@ fn public_config(output: Option<&Path>, bootstrap: &BootstrapArg) -> Result<Stri
     let public =
         ai6::bootstrap::public::public_file(&located.value).map_err(|error| error.to_string())?;
     for key in &public.left_out {
-        eprintln!("ai6: {key} is not on the public allow list, so it is left out");
+        eprintln!("ai6: warning: {key} is left out because it is not on the public allow list");
     }
     let Some(output) = output else {
         return Ok(public.text);
@@ -1348,7 +1346,7 @@ fn open_provider(
                 format!("the configuration provider at {shown} cannot be opened: {error}");
             OpenFailure::of(message, &error)
         })?;
-    warn_weakenings("configuration provider", location);
+    log_sql_settings("configuration provider", location);
     Ok(provider)
 }
 
@@ -1404,7 +1402,7 @@ fn open_registry(
                 &error,
             )
         })?;
-    warn_weakenings("Registry", &location);
+    log_sql_settings("Registry", &location);
     Ok(registry)
 }
 
@@ -1503,7 +1501,7 @@ fn plugins_command(command: PluginsCommand) -> ExitCode {
                 }
             }
             for weakening in pins.weakenings() {
-                eprintln!("ai6: warning: {weakening}");
+                log("ai6", SettingsNotice::configured(weakening));
             }
             if import {
                 return match import_pins(&pins, scope.as_deref().unwrap_or_default(), &bootstrap) {
@@ -1682,7 +1680,7 @@ fn plugins_check(bootstrap: &BootstrapArg, paths: Vec<PathBuf>) -> Result<ExitCo
         eprintln!("ai6: {problem}");
     }
     for weakening in &summary.weakened {
-        eprintln!("ai6: warning: {weakening}");
+        log("ai6", SettingsNotice::plugin(weakening));
     }
     if summary.checked.is_empty() {
         eprintln!("ai6: no AI6 provider library to check");
@@ -3144,7 +3142,9 @@ fn publisher_config(
         .map_err(|error| format!("[unex] ca_file: {error}"))?;
     let (Some(url), Some(token)) = (&unex.url, &unex.station_token) else {
         if unex.station_token.is_some() {
-            eprintln!("ai6: [unex] station_token is set and url is not, so nothing is published");
+            eprintln!(
+                "ai6: warning: [unex] station_token cannot be used without url, so nothing is published"
+            );
         }
         return Ok(None);
     };
@@ -3180,12 +3180,9 @@ fn sql_options(
 }
 
 /// Says on standard error what a SQL location gives up against the defaults.
-fn warn_weakenings(what: &str, location: &str) {
+fn log_sql_settings(what: &str, location: &str) {
     for weakening in ai6::directorates::registry::sql::weakenings(location) {
-        eprintln!(
-            "ai6: warning: the {what} at {}: {weakening}",
-            ai6::directorates::registry::sql::redact(location)
-        );
+        log("ai6", SettingsNotice::sql(what, location, &weakening));
     }
 }
 

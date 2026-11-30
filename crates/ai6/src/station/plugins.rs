@@ -989,8 +989,22 @@ pub fn log_scan(summary: &PluginScanSummary) {
         eprintln!("ai6: plugin not loaded: {refused}");
     }
     for weakened in &summary.weakened {
-        eprintln!("ai6: warning: {weakened}");
+        super::settings_status::log(
+            "ai6",
+            super::settings_status::SettingsNotice::plugin(weakened),
+        );
     }
+    log_scan_copies(summary);
+}
+
+pub(super) fn log_scan_details(summary: &PluginScanSummary) {
+    for refused in &summary.refused {
+        eprintln!("ai6: plugin not loaded: {refused}");
+    }
+    log_scan_copies(summary);
+}
+
+fn log_scan_copies(summary: &PluginScanSummary) {
     for removed in &summary.verified_removed {
         eprintln!("ai6: removed old verified copy {removed}");
     }
@@ -2151,6 +2165,13 @@ tty = false
         assert_eq!(summary.profile, "report");
         assert!(has_roles(&plugins));
         let digest = library_pin(&bytes).to_string();
+        let unpinned =
+            crate::station::settings_status::SettingsNotice::plugin(&summary.weakened[0]);
+        assert_eq!(
+            unpinned.class,
+            crate::station::settings_status::SettingsClass::RiskStatus
+        );
+        assert!(unpinned.log_line("ai6").starts_with("ai6: info:"));
         assert!(
             summary
                 .weakened
@@ -2169,6 +2190,15 @@ tty = false
             PluginPolicy::new(Some(pins), verified.path()).with_profile(PluginProfile::Report);
         let plugins = Plugins::scan_with(&[changed.path().to_path_buf()], &policy);
         assert!(has_roles(&plugins), "report still loads it");
+        let unmatched = crate::station::settings_status::SettingsNotice::plugin(
+            &plugins.scan_summary().weakened[0],
+        );
+        let said = unmatched.log_line("ai6");
+        assert!(said.starts_with("ai6: warning:"), "{said}");
+        assert!(
+            said.contains("expected") && said.contains("found"),
+            "{said}"
+        );
         assert!(
             plugins
                 .scan_summary()

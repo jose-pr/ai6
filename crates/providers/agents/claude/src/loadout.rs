@@ -123,7 +123,7 @@ fn apply_with(
         .check(support, remote_hands)
         .map_err(|reason| refuse(Status::GUATIAO_ERR_UNSUPPORTED, reason))?;
     for line in weakened {
-        eprintln!("ai6: weakening: {line}");
+        eprintln!("ai6: warning: Claude Code loadout: {line}");
     }
     let mut servers = Map::new();
     let (mut allow, mut deny) = (Vec::new(), Vec::new());
@@ -179,7 +179,7 @@ fn apply_with(
                     ));
                 }
                 eprintln!(
-                    "ai6: weakening: sandbox {:?}: commands may still write the working directory",
+                    "ai6: warning: sandbox {:?}: Claude Code always allows commands to write the working directory",
                     profile.name
                 );
             }

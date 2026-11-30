@@ -277,7 +277,7 @@ impl Gateway {
         if !self.shared_station_token_accepted() {
             if !self.station_auth.refused_said.swap(true, Ordering::Relaxed) {
                 eprintln!(
-                    "universal-exports: the shared Station token was refused: this gateway pins a \
+                    "universal-exports: warning: the shared Station token was refused: this gateway pins a \
                      root, so a Station proves itself with its certificate; certify it with `ai6 \
                      secret-trust certify-station`, or set AI6_EXPORTS_SHARED_STATION_TOKEN=on to \
                      accept the token as a weakening"
@@ -287,7 +287,7 @@ impl Gateway {
         }
         if !self.station_auth.shared_said.swap(true, Ordering::Relaxed) {
             eprintln!(
-                "universal-exports: a Station request used the shared Station token (the first \
+                "universal-exports: info: a Station request used the shared Station token (the first \
                  since this gateway started); no line like this after a few minutes means every \
                  Station proves itself with its certificate"
             );

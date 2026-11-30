@@ -1,5 +1,6 @@
 //! Universal Exports gateway command.
 
+use ai6::station::settings_status::{SettingsNotice, log};
 use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -154,7 +155,10 @@ fn open_provider(settings: &Settings) -> Result<Arc<dyn ConfigProvider>, String>
             format!("the configuration provider at {shown} cannot be opened: {error}")
         })?;
     for weakening in ai6::directorates::registry::sql::weakenings(&location) {
-        eprintln!("universal-exports: warning: the configuration provider at {shown}: {weakening}");
+        log(
+            "universal-exports",
+            SettingsNotice::sql("configuration provider", &location, &weakening),
+        );
     }
     Ok(provider)
 }
@@ -173,7 +177,7 @@ async fn main() -> ExitCode {
 async fn run(cli: Cli) -> Result<(), String> {
     let settings = settings(&cli)?;
     for weakening in settings.located.unex_weakenings() {
-        eprintln!("universal-exports: warning: {weakening}");
+        log("universal-exports", SettingsNotice::bootstrap(&weakening));
     }
     let listen = settings.located.unex_listen();
     let tls = own_tls(&settings)?;
@@ -205,7 +209,7 @@ async fn run(cli: Cli) -> Result<(), String> {
         .map_err(|error| format!("the configuration provider: {error}"))?;
     let record = snapshot.settings.unex.clone();
     for weakening in record.weakenings() {
-        eprintln!("universal-exports: warning: {weakening}");
+        log("universal-exports", SettingsNotice::bootstrap(&weakening));
     }
     record
         .limits()
@@ -232,15 +236,15 @@ async fn run(cli: Cli) -> Result<(), String> {
         })
         .map_err(|error| format!("shared access-token Registry is unavailable: {error}"))?;
     for weakening in ai6::directorates::registry::sql::weakenings(&registry_location) {
-        eprintln!(
-            "universal-exports: warning: the Registry at {}: {weakening}",
-            ai6::directorates::registry::sql::redact(&registry_location)
+        log(
+            "universal-exports",
+            SettingsNotice::sql("Registry", &registry_location, &weakening),
         );
     }
     // The Registry opens with the defaults and takes the `registry` record, now and at each poll.
     snapshot.settings.registry.apply_to(registry.as_ref());
     for weakening in snapshot.settings.registry.weakenings() {
-        eprintln!("universal-exports: warning: {weakening}");
+        log("universal-exports", SettingsNotice::configured(weakening));
     }
     let followed_registry = registry.clone();
     let host_chiefs = settings.located.value.unex.access.chief.clone();
@@ -320,7 +324,7 @@ async fn run(cli: Cli) -> Result<(), String> {
                 })
                 .map_err(|error| format!("AI6_EXPORTS_SECRET_TRUST: {error}"))?;
             for weakening in trust.weakenings() {
-                eprintln!("universal-exports: secrets: {weakening}");
+                log("universal-exports", SettingsNotice::sealing(&weakening));
             }
             gateway = gateway.with_secret_trust(trust);
         }
@@ -353,7 +357,16 @@ async fn run(cli: Cli) -> Result<(), String> {
     gateway = gateway.with_station_auth(shared, proof_nonces);
     let mut degraded = degradations(&settings, &snapshot);
     for weakening in gateway.station_auth_weakenings() {
-        eprintln!("universal-exports: warning: {weakening}");
+        let mode = match shared {
+            universal_exports::SharedStationToken::Allowed => "on",
+            _ => "auto",
+        };
+        log(
+            "universal-exports",
+            SettingsNotice::risk(format!(
+                "AI6_EXPORTS_SHARED_STATION_TOKEN is set to {mode} (default auto): {weakening}"
+            )),
+        );
         degraded.push(ai6::Degradation::new(
             "station-credentials",
             "the shared Station token",
@@ -402,7 +415,7 @@ async fn run(cli: Cli) -> Result<(), String> {
         if let Some(weakening) =
             public_pages_weakening(pages.origin.is_some(), assistant_record.pages().public)
         {
-            eprintln!("universal-exports: warning: {weakening}");
+            log("universal-exports", SettingsNotice::configured(weakening));
         }
         if let Some(origin) = &pages.origin {
             let listen = settings.located.pages_listen();
@@ -680,6 +693,14 @@ async fn follow_policy(
                     ),
                 }
                 if running != unex_limits {
+                    let previous = unex_limits.weakenings();
+                    for line in running
+                        .weakenings()
+                        .into_iter()
+                        .filter(|line| !previous.contains(line))
+                    {
+                        log("universal-exports", SettingsNotice::configured(line));
+                    }
                     applied.gateway.set_unex_limits(running.clone());
                     eprintln!("universal-exports: limits applied");
                     unex_limits = running;
@@ -687,8 +708,13 @@ async fn follow_policy(
                 if record != limits {
                     record.apply_to(applied.registry.as_ref());
                     eprintln!("universal-exports: Registry limits applied");
-                    for weakening in record.weakenings() {
-                        eprintln!("universal-exports: warning: {weakening}");
+                    let previous = limits.weakenings();
+                    for weakening in record
+                        .weakenings()
+                        .into_iter()
+                        .filter(|line| !previous.contains(line))
+                    {
+                        log("universal-exports", SettingsNotice::configured(weakening));
                     }
                     limits = record;
                 }
@@ -877,12 +903,25 @@ fn access_cache(record: &UnexRecord) -> Result<CacheOptions, String> {
     if let Some(entries) = record.access_cache_entries {
         cache = cache.max_entries(entries);
     }
-    if cache.exceeds_default() {
-        eprintln!(
-            "universal-exports: warning: access answers are kept {:?} ({:?} for a refusal), \
-             longer than the default: a revoked account or grant passes that long",
-            cache.ttl, cache.negative_ttl
-        );
+    let default = CacheOptions::default();
+    for (key, value, default) in [
+        ("unex.access_cache_ttl", cache.ttl, default.ttl),
+        (
+            "unex.access_cache_negative_ttl",
+            cache.negative_ttl,
+            default.negative_ttl,
+        ),
+    ] {
+        if value > default {
+            log(
+                "universal-exports",
+                SettingsNotice::setting(
+                    key,
+                    format_args!("{value:?}"),
+                    format_args!("{default:?}"),
+                ),
+            );
+        }
     }
     Ok(cache)
 }
@@ -1356,7 +1395,7 @@ async fn shutdown_signal() {
 /// she made under the app's own address.
 fn public_pages_weakening(own_origin: bool, public: bool) -> Option<&'static str> {
     (public && !own_origin).then_some(
-        "[assistant.pages] public = true with no [unex.pages] origin: a public link shows a page \
+        "[assistant.pages] public is set to true (default false) with no [unex.pages] origin: a public link shows a page \
          Moneypenny made, to anyone holding it, under the app's own address",
     )
 }

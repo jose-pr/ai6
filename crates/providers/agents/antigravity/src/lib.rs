@@ -566,7 +566,7 @@ impl AntigravityHandler {
                 )
                 .map_err(|reason| refuse(Status::GUATIAO_ERR_UNSUPPORTED, reason))?;
             for line in weakened {
-                eprintln!("ai6: weakening: {line}");
+                eprintln!("ai6: warning: Antigravity CLI loadout: {line}");
             }
         }
         check_project_files(

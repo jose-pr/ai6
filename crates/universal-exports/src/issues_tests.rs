@@ -687,7 +687,18 @@ async fn approving_with_mark_ready_records_it_for_a_person_who_may() {
 
 #[tokio::test]
 async fn a_stations_issue_weakenings_show_only_for_operations_the_person_reads() {
-    let served = served_with(ROLES).await;
+    let roles = format!(
+        r#"{ROLES}
+        [role.station-reader]
+        actions = ["station.read"]
+
+        [[rule]]
+        subject = "person:viewer-007"
+        scope = "station:worker"
+        role = "station-reader"
+        "#
+    );
+    let served = served_with(&roles).await;
     served
         .registry
         .check_in(
@@ -701,6 +712,14 @@ async fn a_stations_issue_weakenings_show_only_for_operations_the_person_reads()
                         "Operation \"L\" issues is weakened: issues.links any",
                     ]),
                 ),
+                (
+                    "settings_status".to_owned(),
+                    json!([
+                        {"operation": "G", "class": "configured", "text": "issues.create is set to direct (default propose)"},
+                        {"operation": "L", "class": "risk_status", "text": "hidden setting"},
+                    ]),
+                ),
+                ("tls_weakened".to_owned(), json!(["TLS setting report"])),
             ]),
         )
         .unwrap();
@@ -722,5 +741,12 @@ async fn a_stations_issue_weakenings_show_only_for_operations_the_person_reads()
     assert_eq!(
         worker["issues_weakened"],
         json!(["Operation \"G\" issues is weakened: issues.create direct"])
+    );
+    assert_eq!(worker["tls_weakened"], json!(["TLS setting report"]));
+    assert_eq!(
+        worker["settings_status"],
+        json!([
+            {"operation": "G", "class": "configured", "text": "issues.create is set to direct (default propose)"}
+        ])
     );
 }

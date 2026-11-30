@@ -72,12 +72,12 @@ pub(super) fn issue(
         .map_err(|reason| format!("the loadout of Agent {agent:?}: {reason}"))?;
     if wanted && decided.loadout.is_empty() {
         eprintln!(
-            "ai6: Mission {mission_id:?} works at clearance {clearance:?}, which runs no command, \
+            "ai6: warning: Mission {mission_id:?} works at clearance {clearance:?}, which runs no command, \
              so it gets none of its Agent's loadout (MCP servers and sandbox profile)"
         );
     }
     for line in &decided.weakened {
-        eprintln!("ai6: weakening: Mission {mission_id:?}: {line}");
+        eprintln!("ai6: warning: Mission {mission_id:?} loadout: {line}");
         if let Some(operation) = operation {
             let event = TimelineEvent::new(
                 "mission",

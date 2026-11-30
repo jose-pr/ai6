@@ -2693,6 +2693,20 @@ async fn stations(
         .as_secs_f64();
     let tree = OperationTree::from_check_ins(&station_records);
     let degraded = gateway.degraded.clone();
+    let gateway_settings_status = gateway
+        .config
+        .unex()
+        .weakenings()
+        .into_iter()
+        .map(ai6::station::settings_status::SettingsNotice::configured)
+        .chain(
+            gateway
+                .station_auth_weakenings()
+                .into_iter()
+                .map(ai6::station::settings_status::SettingsNotice::risk),
+        )
+        .map(|notice| notice.in_context("Universal Exports"))
+        .collect();
     let visible = tokio::task::spawn_blocking(move || {
         let mut stations = Vec::new();
         // The gateway is read as a Station is: by a rule that reads Stations at `*`, which holds
@@ -2756,6 +2770,14 @@ async fn stations(
                 board.head_of_station = None;
                 board.degraded.clear();
                 board.peers_weakened.clear();
+                board.settings_status.clear();
+                board.bootstrap_weakened.clear();
+                board.tls_weakened.clear();
+                board.agents_weakened.clear();
+                board.plugins_weakened.clear();
+                board.assistant_weakened.clear();
+                board.cables_weakened.clear();
+                board.secrets_weakened.clear();
             }
             stations.push(board);
         }
@@ -2805,6 +2827,11 @@ async fn stations(
             stations,
             headquarters_station,
             gateway_degraded,
+            gateway_settings_status: if reads_any_station {
+                gateway_settings_status
+            } else {
+                Vec::new()
+            },
             operations,
         })
     })
@@ -2871,6 +2898,30 @@ fn board_station(
             })
             .unwrap_or_default(),
         peers_weakened: string_list("peers_weakened"),
+        settings_status: info
+            .get("settings_status")
+            .and_then(|value| {
+                serde_json::from_value::<Vec<ai6::station::settings_status::SettingsNotice>>(
+                    value.clone(),
+                )
+                .ok()
+            })
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|notice| {
+                notice
+                    .operation
+                    .as_ref()
+                    .is_none_or(|operation| operations.contains(operation))
+            })
+            .collect(),
+        bootstrap_weakened: string_list("bootstrap_weakened"),
+        tls_weakened: string_list("tls_weakened"),
+        agents_weakened: string_list("agents_weakened"),
+        plugins_weakened: string_list("plugins_weakened"),
+        assistant_weakened: string_list("assistant_weakened"),
+        cables_weakened: string_list("cables_weakened"),
+        secrets_weakened: string_list("secrets_weakened"),
         head_of_station: info
             .get("head_of_station")
             .and_then(|value| serde_json::from_value(value.clone()).ok()),
@@ -2909,6 +2960,11 @@ fn station_theaters(info: &BTreeMap<String, serde_json::Value>) -> Vec<BoardThea
             harnesses: theater.harnesses,
             workdir: theater.workdir,
             unavailable: theater.unavailable,
+            settings_status: theater
+                .weakened
+                .iter()
+                .map(|line| ai6::station::settings_status::SettingsNotice::theater(line))
+                .collect(),
             weakened: theater.weakened,
             requires: theater.requires,
             report: theater.report,
@@ -6493,6 +6549,9 @@ pub struct StationBoard {
     /// reads no Station.
     #[serde(default)]
     pub gateway_degraded: Vec<ai6::Degradation>,
+    /// The gateway's effective settings and credential reach reported to Station readers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gateway_settings_status: Vec<ai6::station::settings_status::SettingsNotice>,
     /// The Operations the person may read, from the Stations and the tree of Operations they
     /// publish, each with its nearest readable ancestor.
     pub operations: Vec<BoardOperation>,
@@ -6555,6 +6614,30 @@ pub struct BoardStation {
     /// when the caller may not read the Station.
     #[serde(default)]
     pub peers_weakened: Vec<String>,
+    /// Classified settings reported by a Station that supports them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settings_status: Vec<ai6::station::settings_status::SettingsNotice>,
+    /// Original named check-in lists, for clients that read the unclassified reports.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bootstrap_weakened: Vec<String>,
+    /// Original Station TLS policy report.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tls_weakened: Vec<String>,
+    /// Original handler settings report.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents_weakened: Vec<String>,
+    /// Original plugin scan report.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugins_weakened: Vec<String>,
+    /// Original Moneypenny settings report.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assistant_weakened: Vec<String>,
+    /// Original Cable relay settings report.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cables_weakened: Vec<String>,
+    /// Original sealing trust report.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secrets_weakened: Vec<String>,
     /// What keeps the Station from being whole while it runs: a refused library, a Source it
     /// cannot poll or write to, Runs making no progress. Empty when it is whole; only a person
     /// who reads the Station sees it.
@@ -6627,6 +6710,9 @@ pub struct BoardTheater {
     /// AI6's leases.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub weakened: Vec<String>,
+    /// Classified reports for the Theater, including ambient credentials detected by its probe.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settings_status: Vec<ai6::station::settings_status::SettingsNotice>,
     /// What the Theater must have before Runs run there.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub requires: Option<ai6::Requirements>,

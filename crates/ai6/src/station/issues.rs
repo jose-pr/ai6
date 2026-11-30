@@ -179,7 +179,7 @@ pub(crate) fn weakenings(roster: &Roster) -> Vec<String> {
             let trusted = operation.sources.iter().filter_map(|(name, source)| {
                 let file = source.get("ca_file")?;
                 Some(format!(
-                    "Operation {:?} source {name:?} trusts ca_file {file} besides the public roots",
+                    "Operation {:?} source {name:?}: ca_file is set to {file} (default none): its certificates are trusted besides the public roots",
                     operation.id
                 ))
             });
@@ -215,13 +215,6 @@ pub(crate) fn weakenings(roster: &Roster) -> Vec<String> {
                 .collect::<Vec<_>>()
         })
         .collect()
-}
-
-/// Prints [`weakenings`] on standard error at start.
-pub(crate) fn log_weakenings(roster: &Roster) {
-    for line in weakenings(roster) {
-        eprintln!("ai6: {line}");
-    }
 }
 
 /// Records, metadata only, what happened to an entry: an audit record and a timeline event.

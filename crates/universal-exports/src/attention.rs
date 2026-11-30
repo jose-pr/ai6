@@ -895,6 +895,7 @@ fn empty_board() -> StationBoard {
         stations: Vec::new(),
         headquarters_station: None,
         gateway_degraded: Vec::new(),
+        gateway_settings_status: Vec::new(),
         operations: Vec::new(),
     }
 }

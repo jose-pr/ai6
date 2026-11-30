@@ -5,7 +5,6 @@ use std::path::PathBuf;
 
 use super::DaemonState;
 use crate::directorates::m::harness::{ProjectDecision, ProjectSettings};
-use crate::directorates::m::roster::Roster;
 use crate::directorates::registry::timeline::TimelineEvent;
 
 const TIMELINE_KIND: &str = "harness";
@@ -73,7 +72,7 @@ fn record(
     let action = match &decision.refused {
         Some(reason) => {
             eprintln!(
-                "ai6: Mission {mission_id:?} starts with its project settings ignored: {reason}"
+                "ai6: warning: Mission {mission_id:?} starts with its project settings ignored: {reason}"
             );
             "project-settings-ignored"
         }
@@ -95,15 +94,6 @@ fn record(
 }
 
 /// Lists, for the operator, each way an Operation's harness policy is looser than the
-/// default.
-pub(super) fn log_weakenings(roster: &Roster) {
-    for operation in roster.operations() {
-        for weakened in operation.harness.weakenings() {
-            eprintln!("ai6: Operation {} is weakened: {weakened}", operation.id);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::Path;

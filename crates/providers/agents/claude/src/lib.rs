@@ -1074,7 +1074,7 @@ fn add_assistant(
     let offered = offered_tools(mode);
     if let Some(found) = managed_settings_at(std::env::consts::OS, std::path::Path::exists) {
         eprintln!(
-            "ai6: Claude Code managed settings at {} apply to Moneypenny's harness too: they \
+            "ai6: warning: Claude Code managed settings at {} apply to Moneypenny's harness too: they \
              merge with AI6's sandbox and permissions, and `allowManagedHooksOnly` there would \
              drop the WebFetch gate",
             found.display()

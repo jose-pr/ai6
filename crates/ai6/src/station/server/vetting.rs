@@ -1512,18 +1512,6 @@ fn detail_text(state: &DaemonState, text: &str) -> String {
     }
 }
 
-/// Lists, for the operator, the vetting settings each Operation loosens.
-pub(super) fn log_weakenings(roster: &Roster) {
-    for operation in roster.operations() {
-        for line in operation.vetting.weakenings() {
-            eprintln!(
-                "ai6: Operation {:?} vetting is weakened: {line}",
-                operation.id
-            );
-        }
-    }
-}
-
 /// A handler for review tests: its Run completes at once with the final message its
 /// Agent's model names ([`verdict`]), and each start is recorded.
 #[cfg(test)]

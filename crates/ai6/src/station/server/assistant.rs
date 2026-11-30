@@ -1177,19 +1177,6 @@ impl Desk {
             Starting(&self.starting)
         };
         let area = self.area(&job.conversation_id)?;
-        if self.elevated() {
-            (self.log)(
-                "weakening: assistant.allow_elevated = true: Moneypenny's harness starts on \
-                 this elevated Station",
-            );
-        }
-        if (self.beside_missions)() {
-            (self.log)(
-                "weakening: assistant.allow_beside_local_missions = true: Moneypenny's harness \
-                 starts on a Station that also runs Missions on its own host, whose commands can \
-                 read her tokens",
-            );
-        }
         // A harness that cannot keep to the catalog gets none of it, rather than every skill
         // its own configuration finds.
         let no_skills = if job.skills.is_empty() {
@@ -1223,6 +1210,18 @@ impl Desk {
                     return Err(reason);
                 }
             };
+        if self.elevated() {
+            notices.push(
+                "Risk status: Moneypenny's harness runs with the elevated rights of this Station."
+                    .to_owned(),
+            );
+        }
+        if (self.beside_missions)() {
+            notices.push(
+                "Risk status: Missions on this Station's host can reach Moneypenny's credentials."
+                    .to_owned(),
+            );
+        }
         notices.extend(installed.notices);
         notices.extend(lead.iter().cloned());
         if let (Some(earlier), Some(on), false) = (&earlier, &on, same_route) {
@@ -1287,7 +1286,7 @@ impl Desk {
             .and_then(|account| state.station.credentials.catalog()?.pool(&account.pool))
         {
             for weakening in pool.weakenings() {
-                (self.log)(&format!("weakening: {weakening}"));
+                notices.push(format!("Risk status: {weakening}"));
             }
         }
         // A harness that cannot be kept to AI6's tools and the reach does not start her, unless
@@ -1353,7 +1352,8 @@ impl Desk {
                 return Err(reason);
             }
         };
-        let unavailable = self.arm(&mut mode, job, &reach, &handler, &environment);
+        let (unavailable, risks) = self.arm(&mut mode, job, &reach, &handler, &environment);
+        notices.extend(risks.into_iter().map(|risk| format!("Risk status: {risk}")));
         let mission_id = MissionId::try_new(run_key.clone())
             .map_err(|_| "the conversation cannot name a Run".to_owned())?;
         // A Run belongs to the source it ran on.
@@ -1657,46 +1657,42 @@ impl Desk {
         reach: &AssistantReach,
         handler: &str,
         environment: &BTreeMap<String, String>,
-    ) -> Option<String> {
+    ) -> (Option<String>, Vec<String>) {
         let digest = conversation_digest(&job.conversation_id);
+        let mut risks = Vec::new();
         if let Some(weakening) = network_weakening(
             "assistant.network",
             NetworkPolicy::from_reach(&reach.network.policy),
             &reach.network.allowed_hosts,
         ) {
-            (self.log)(&format!("weakening: {weakening}"));
+            risks.push(weakening);
         }
         mode.network = reach.network.clone();
         if reach.interpreters.is_empty() {
-            return None;
+            return (None, risks);
         }
         // A shell interpreter runs anything in the sandbox; name it so the operator sees it.
-        if let Some(shell) = reach
-            .interpreters
-            .iter()
-            .find(|name| matches!(name.as_str(), "bash" | "sh" | "dash" | "zsh" | "env"))
-        {
-            (self.log)(&format!(
-                "weakening: assistant.interpreters includes {shell:?}: a shell runs any program \
-                 the sandbox allows, not only {shell:?}"
+        if let Some(shell) = reach.interpreters.iter().find(|name| is_shell(name)) {
+            risks.push(format!(
+                "assistant.interpreters includes {shell:?}: a shell can launch any program the sandbox allows"
             ));
         }
         if let Some(reason) = self.harness.scripts(handler, environment) {
             if !reach.unsandboxed_scripts {
                 (self.log)(&format!(
-                    "assistant conversation {digest}: scripts are unavailable on this Station: \
+                    "warning: assistant conversation {digest}: scripts are unavailable on this Station: \
                      {reason}"
                 ));
-                return Some(format!(
-                    "Scripts are unavailable on this Station ({reason}), so you have no shell \
+                return (
+                    Some(format!(
+                        "Scripts are unavailable on this Station ({reason}), so you have no shell \
                      and run nothing: say so when the person asks for a script."
-                ));
+                    )),
+                    risks,
+                );
             }
-            (self.log)(
-                "weakening: assistant scripts run unsandboxed: no file or network limit is \
-                 enforced for them, so every page she fetches and every person she serves \
-                 effectively gets a shell as the Station's user, able to read its credentials, \
-                 other conversations and the Station",
+            risks.push(
+                "Moneypenny's scripts run unsandboxed and can reach files, credentials and networks available to the Station's user.".to_owned(),
             );
             mode.unsandboxed = true;
         }
@@ -1708,7 +1704,7 @@ impl Desk {
                 "AGENTS.md".to_owned(),
             ];
         }
-        None
+        (None, risks)
     }
 
     /// With Cable grants, serves the conversation its Cable endpoint, as a further server of
@@ -3094,10 +3090,16 @@ fn runs_local_missions(state: &DaemonState) -> bool {
             .any(|operation| super::local_theater_of(&state.station.theaters, operation).is_some())
 }
 
+fn is_shell(name: &str) -> bool {
+    matches!(name, "bash" | "sh" | "dash" | "zsh" | "env")
+}
+
 /// Each way the roster's `[assistant]` settings are looser than the default, and this Station
 /// running elevated when they let Moneypenny run on it, as the check-in reports them.
 pub(super) fn weakenings(roster: &crate::directorates::m::roster::Roster) -> Vec<String> {
     let mut weakened = roster.assistant().weakenings();
+    weakened.extend(roster.assistant().interpreters().iter().filter(|name| is_shell(name))
+        .map(|name| format!("assistant.interpreters includes {name:?}: a shell can launch any program the sandbox allows")));
     if roster.assistant().allow_elevated() && station_elevated() {
         weakened.push(
             "this Station runs elevated, and assistant.allow_elevated lets Moneypenny's harness \
@@ -3106,13 +3108,6 @@ pub(super) fn weakenings(roster: &crate::directorates::m::roster::Roster) -> Vec
         );
     }
     weakened
-}
-
-/// Lists [`weakenings`] for the operator.
-pub(super) fn log_weakenings(roster: &crate::directorates::m::roster::Roster) {
-    for weakened in weakenings(roster) {
-        eprintln!("ai6: weakening: {weakened}");
-    }
 }
 
 /// Starts the desk when the Station publishes to Universal Exports; `None` otherwise.
@@ -7468,12 +7463,16 @@ event_bytes = 7
         );
         fixture.desk.handle(job("c-e", "hello")).await;
         until(|| kinds(&fixture, "c-e").contains(&EVENT_COMPLETED.to_owned())).await;
-        let logged = fixture.logged.lock().unwrap().clone();
+        let risks: Vec<_> = events(&fixture, "c-e")
+            .into_iter()
+            .filter(|event| event.kind == EVENT_NOTICE)
+            .filter_map(|event| event.text)
+            .collect();
         assert!(
-            logged
+            risks
                 .iter()
-                .any(|line| line.starts_with("weakening: assistant.allow_elevated = true")),
-            "{logged:?}"
+                .any(|line| line.starts_with("Risk status:") && line.contains("elevated rights")),
+            "{risks:?}"
         );
         let roster = fixture.desk.state.current().roster.clone();
         assert!(
@@ -7582,14 +7581,13 @@ event_bytes = 7
                 .any(|line| line.contains("Scripts are unavailable"))
         );
         assert!(
-            fixture
-                .logged
-                .lock()
-                .unwrap()
+            events(&fixture, "c-s")
                 .iter()
-                .filter(|line| line.contains("weakening"))
-                .all(|line| line.starts_with("weakening: assistant.network = \"limited\"")),
-            "only the hosts she may reach are a weakening"
+                .any(|event| event.kind == EVENT_NOTICE
+                    && event.text.as_deref().is_some_and(
+                        |line| line.starts_with("Risk status: assistant.network = \"limited\"")
+                    )),
+            "the conversation reports that scripts can reach the configured hosts"
         );
 
         let files = git(&bare, &["ls-tree", "-r", "--name-only", "main"]);
@@ -7663,18 +7661,22 @@ event_bytes = 7
         assert_eq!(mode.interpreters, ["python3"]);
         assert!(mode.unsandboxed);
         assert_eq!(mode.network.policy, "open");
-        let logged = loose.logged.lock().unwrap().clone();
+        let risks: Vec<_> = events(&loose, "c-u")
+            .into_iter()
+            .filter(|event| event.kind == EVENT_NOTICE)
+            .filter_map(|event| event.text)
+            .collect();
         assert!(
-            logged.iter().any(|line| line
-                .starts_with("weakening: assistant scripts run unsandboxed:")
-                && line.contains("effectively gets a shell as the Station's user")),
-            "the weakening says it loudly: {logged:?}"
+            risks
+                .iter()
+                .any(|line| line.starts_with("Risk status:") && line.contains("unsandboxed")),
+            "{risks:?}"
         );
         assert!(
-            logged
+            risks
                 .iter()
-                .any(|line| line.starts_with("weakening: assistant.network = \"open\"")),
-            "{logged:?}"
+                .any(|line| line.starts_with("Risk status: assistant.network = \"open\"")),
+            "{risks:?}"
         );
         let roster = loose.desk.state.current().roster.clone();
         let reported = weakenings(&roster);

@@ -898,9 +898,6 @@ pub(super) fn declare(state: &DaemonState) {
     let mut declared = std::collections::BTreeSet::new();
     let pools = state.station.credentials.catalog().into_iter();
     for pool in pools.flat_map(|catalog| catalog.pools()) {
-        for weakening in pool.weakenings() {
-            eprintln!("ai6: {weakening}");
-        }
         let operations: Vec<String> = state
             .roster
             .operations()
@@ -929,12 +926,9 @@ pub(super) fn declare(state: &DaemonState) {
                     account.name()
                 );
             }
-            if let Some(weakening) = account.weakening(pool.id()) {
-                eprintln!("ai6: {weakening}");
-            }
             if cfg!(windows) && harness_accounts::logs_in_to_a_home(account.kind()) {
                 eprintln!(
-                    "ai6: account {}/{}: on Windows its CODEX_HOME keeps the access list it \
+                    "ai6: warning: account {}/{}: on Windows its CODEX_HOME keeps the access list it \
                      inherits from the Station's state directory",
                     pool.id(),
                     account.name()
@@ -942,7 +936,7 @@ pub(super) fn declare(state: &DaemonState) {
             }
             if cfg!(windows) && account.keeps_login_files() {
                 eprintln!(
-                    "ai6: account {}/{}: on Windows a Run's home keeps the access list it \
+                    "ai6: warning: account {}/{}: on Windows a Run's home keeps the access list it \
                      inherits from the Station's state directory",
                     pool.id(),
                     account.name()

@@ -112,7 +112,7 @@ pub(crate) fn apply_with(
         .check(support, remote_hands)
         .map_err(|reason| refuse(Status::GUATIAO_ERR_UNSUPPORTED, reason))?;
     for line in weakened {
-        eprintln!("ai6: weakening: {line}");
+        eprintln!("ai6: warning: Codex loadout: {line}");
     }
     let mut overrides = Vec::new();
     for server in &loadout.mcp_servers {

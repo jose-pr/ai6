@@ -39,6 +39,8 @@ pub mod safehouse;
 pub mod served;
 #[cfg(feature = "daemon")]
 pub mod server;
+#[doc(hidden)]
+pub mod settings_status;
 #[cfg(feature = "daemon")]
 pub(crate) mod source_reads;
 #[cfg(feature = "daemon")]

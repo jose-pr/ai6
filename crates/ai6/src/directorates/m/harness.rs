@@ -187,7 +187,9 @@ impl HarnessPolicy {
             );
         }
         if let Some(pin) = self.pin.filter(|pin| pin.digest() == Digest::Sha1) {
-            weakened.push(format!("harness.pin is SHA-1 ({pin})"));
+            weakened.push(format!(
+                "harness.pin is set to {pin} (default none): its digest is SHA-1"
+            ));
         }
         weakened
     }

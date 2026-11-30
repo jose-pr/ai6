@@ -268,13 +268,6 @@ pub(crate) fn intake_non_defaults(roster: &Roster) -> Vec<String> {
         .collect()
 }
 
-/// Logs each non-default `intake` once, as the Station starts.
-pub(crate) fn log_non_defaults(roster: &Roster) {
-    for line in intake_non_defaults(roster) {
-        eprintln!("ai6: {line}");
-    }
-}
-
 /// What one poll of one source changed.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct PollSummary {

@@ -1552,12 +1552,12 @@ impl Located<Bootstrap> {
             self.value.unex.station_token.as_ref(),
         );
         weakened.extend(limit_weakenings(&self.value.registry));
-        if self.value.unex.ca_file.is_some() {
-            weakened.push(
-                "[unex] ca_file trusts its certificates for Universal Exports besides the public \
-                 roots"
-                    .to_owned(),
-            );
+        if let Some(path) = &self.value.unex.ca_file {
+            weakened.push(format!(
+                "[unex] ca_file is set to {:?} (default none): its certificates are trusted \
+                 besides the public roots",
+                path
+            ));
         }
         weakened
     }

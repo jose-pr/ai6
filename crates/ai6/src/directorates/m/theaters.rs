@@ -623,13 +623,17 @@ impl Theater {
         }
         if matches!(self.access, TheaterAccess::Local)
             && let Some(runner) = &self.runner
-            && (runner.command.is_some() || runner.state_dir.is_some())
         {
-            weakened.push(
-                "runner.command or runner.state_dir: the configuration names a program or \
-                 directory this Station uses on its own host"
-                    .to_owned(),
-            );
+            if let Some(command) = &runner.command {
+                weakened.push(format!(
+                    "runner.command is set to {command:?} (default Station executable)"
+                ));
+            }
+            if let Some(dir) = &runner.state_dir {
+                weakened.push(format!(
+                    "runner.state_dir is set to {dir:?} (default Station state directory)"
+                ));
+            }
         }
         if self.cables == CableReach::Optional {
             weakened.push(

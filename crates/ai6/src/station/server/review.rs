@@ -340,7 +340,7 @@ fn note_choice(state: &DaemonState, mission: &Mission, gate: ReviewGate, applied
     let now = state.clock.now().max(1) as f64;
     if let Some(ignored) = &applied.ignored {
         eprintln!(
-            "ai6: Mission {mission_id:?}: its brief names {gate} review {:?}, ignored: {}",
+            "ai6: warning: Mission {mission_id:?}: its brief names {gate} review {:?}, ignored: {}",
             ignored.named, ignored.why
         );
         record_event(
@@ -370,7 +370,7 @@ fn note_choice(state: &DaemonState, mission: &Mission, gate: ReviewGate, applied
         };
         let chosen = applied.name.as_deref().unwrap_or("none");
         eprintln!(
-            "ai6: Mission {mission_id:?}: {by} weakened its {gate} review from {weakens:?} to \
+            "ai6: info: Mission {mission_id:?}: {by} set its {gate} review from {weakens:?} to \
              {chosen:?}"
         );
         audit(

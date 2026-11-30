@@ -1632,16 +1632,9 @@ fn checked_scope(
     Ok(scope)
 }
 
-/// Lists, for the operator, the green ink settings each Operation loosens.
-pub(super) fn log_weakenings(roster: &Roster) {
-    for weakened in weakenings(roster) {
-        eprintln!("ai6: {weakened}");
-    }
-}
-
 /// Every green ink setting looser than its default: each Operation's policy, and each Agent
 /// whose roster environment names its own gate program for the Claude hook.
-fn weakenings(roster: &Roster) -> Vec<String> {
+pub(super) fn weakenings(roster: &Roster) -> Vec<String> {
     let gate = crate::directorates::section_00::gate::GATE_PROGRAM_ENV;
     let mut weakened = Vec::new();
     let mut agents = std::collections::BTreeMap::new();
@@ -1663,8 +1656,7 @@ fn weakenings(roster: &Roster) -> Vec<String> {
     }
     for (agent, program) in agents {
         weakened.push(format!(
-            "Agent {agent:?} green ink is weakened: its {gate} runs {program:?} as the hook's gate \
-             instead of the ai6 program hosting the handler"
+            "Agent {agent:?} green ink: {gate} is set to {program:?}: the hook runs that program as its gate"
         ));
     }
     weakened
@@ -3101,7 +3093,7 @@ mod tests {
         assert!(
             weakened
                 .iter()
-                .any(|line| line.contains("coalesce = \"step\""))
+                .any(|line| line.contains("coalesce is set to \"step\" (default \"incident\")"))
         );
         assert!(
             weakened

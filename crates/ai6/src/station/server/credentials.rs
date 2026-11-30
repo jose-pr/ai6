@@ -122,13 +122,9 @@ impl CredentialDesk {
         self
     }
 
-    /// Resolves relative secret files against the Station's secrets directory, and
-    /// logs each weakening of its secrets.
+    /// Resolves relative secret files against the Station's secrets directory.
     pub(crate) fn in_secrets_dir(mut self, dir: &std::path::Path) -> Self {
         self.secrets_dir = Some(dir.to_path_buf());
-        for weakening in self.weakenings() {
-            eprintln!("ai6: {weakening}");
-        }
         self
     }
 
@@ -999,7 +995,7 @@ fn issue_route_secrets(
             let kept = holder.operation.is_none() || definition.serves(holder.operation, &lineage);
             if !kept {
                 eprintln!(
-                    "ai6: secret {:?} of a route of Agent {agent:?} is not leased to Operation {:?}",
+                    "ai6: warning: secret {:?} of a route of Agent {agent:?} is not leased to Operation {:?}",
                     definition.name(),
                     holder.operation.unwrap_or_default()
                 );
@@ -1010,7 +1006,7 @@ fn issue_route_secrets(
             let kept = reserved.is_none_or(|reserved| !reserved.contains(definition.env()));
             if !kept {
                 eprintln!(
-                    "ai6: secret {:?} of a route of Agent {agent:?} is left out: the route draws \
+                    "ai6: warning: secret {:?} of a route of Agent {agent:?} is left out: the route draws \
                      from an account pool, which supplies {}",
                     definition.name(),
                     definition.env()
@@ -1113,7 +1109,7 @@ fn issue_loadout(
             let kept = reserved.is_none_or(|reserved| !reserved.contains(definition.env()));
             if !kept {
                 eprintln!(
-                    "ai6: secret {:?} is weakened for Mission {mission_id:?}: Agent {agent:?} \
+                    "ai6: warning: secret {:?} is left out for Mission {mission_id:?}: Agent {agent:?} \
                      draws from an account pool, so its variable {} is left to the pool account",
                     definition.name(),
                     definition.env()
