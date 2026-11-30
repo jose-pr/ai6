@@ -319,7 +319,7 @@ Moneypenny changes nothing herself. Her write tools only propose:
 | `propose_report_change` | A Report reopened, marked or assessed, a person's Report clearance granted or revoked | `mission.control` on its Operation (`station.configure` on a Station or M); `access.manage` for clearances |
 | `propose_compartment_change` | A compartment set or removed, a cover or a read-in added or removed | `compartment.manage` |
 | `propose_key_revoke` | One of your own API keys revoked (an account manager's: anyone's) | none to propose; the route decides when you confirm |
-| `propose_library_approval` | A library a Station found, approved by its digest | `plugin.manage` |
+| `propose_library_approval` | A library a Station found, approved by its digest and the trust shown on the card | `plugin.manage` on `config:plugin` and `station.read` on the Station |
 | `propose_mcp_tools` | Listing a configured MCP server's tools on a named Station. Confirm starts the server's configured command there, lists its tools and stops it | `config.read` on `config:mcp` |
 | `propose_resources_apply` | Several roster records (operations, agents, roles, covers or your own `assistant` settings, at most `[assistant.gateway] apply_records` of them) applied at once, all or none. The card shows what each would create or change, and what it loosens, from a dry run made as you | `roster.manage` for every kind it takes, which is what the route asks of each kind named; the configuration families that need `config.manage` (secrets, providers, the Station's own tables) are not offered |
 | `propose_shared_change` | One file of a group's shared repository ([workspace](#her-workspace)) | membership of the group |
@@ -335,9 +335,10 @@ chosen option's title and target), the Mission, when the request expires and how
 lasts, and is not signed if the request is no longer what the card showed (it was decided, expired,
 reopened or asked again). An apply of roster records shows what each would create or change and
 what it loosens. A Report's marking shows what differs, and says when it declassifies; a role, a
-compartment and an assessment show what differs from what is stored. A library approval states its
-trust (`publisher` admits any library that publisher's key signs for that file name), and
-Confirming it runs the route's preview and stores nothing: you complete it in the app. A change the
+compartment and an assessment show what differs from what is stored. A library approval shows its
+trust (`publisher` admits any library that publisher's key signs for that file name), the changes
+and any weakenings from the gateway's preview. One Confirm applies the approval if the reported
+library and the Station's plugin record still match the preview. A change the
 route alone decides (revoking a key) says so instead of naming a permission, and a request the
 route answered with `200` and applied nothing shows as held, not as applied. The audit record of a
 confirmation (`moneypenny.confirmed`) carries the SHA-256 of the request's canonical body and of the

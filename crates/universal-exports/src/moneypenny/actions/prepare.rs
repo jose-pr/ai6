@@ -3,6 +3,7 @@
 //! own, through the gateway's routes; a proposal whose preview cannot be made is not recorded.
 
 use axum::http::{Method, StatusCode};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::{Call, Draft, Guard};
@@ -27,6 +28,9 @@ pub(crate) async fn prepare(
 ) -> Result<Option<Guard>, Outcome> {
     match tool {
         "propose_resources_apply" => apply(gateway, bearer, input, draft).await.map(|()| None),
+        "propose_library_approval" => library_approval(gateway, bearer, draft)
+            .await
+            .map(|()| None),
         "propose_green_ink" => green_ink(gateway, bearer, input, draft).await.map(Some),
         "propose_key_revoke" => key_revoke(gateway, bearer, input, draft)
             .await
@@ -76,6 +80,70 @@ async fn ask(
     tools::route(gateway, bearer, &Call { method, path, body })
         .await
         .map_err(|error| refused(format!("the request to AI6 failed: {error}")))
+}
+
+#[derive(Deserialize)]
+struct LibraryPreview {
+    applied: bool,
+    changes: Vec<String>,
+    weakened: Vec<String>,
+    record_revision: String,
+    publisher: Option<String>,
+}
+
+/// Previews the approval as the person. Confirm sends the file, digest and trust they saw,
+/// with the preview's revision and publisher for the route to check before it writes.
+async fn library_approval(
+    gateway: &Gateway,
+    bearer: &str,
+    draft: &mut Draft,
+) -> Result<(), Outcome> {
+    let (status, value) = ask(
+        gateway,
+        bearer,
+        Method::POST,
+        draft.call.path.clone(),
+        draft.call.body.clone(),
+    )
+    .await?;
+    if !status.is_success() {
+        return Err(refused(tools::refusal(
+            status,
+            &value,
+            gateway_limits(gateway).result_chars,
+        )));
+    }
+    let preview: LibraryPreview = serde_json::from_value(value)
+        .map_err(|_| refused("AI6 returned an incomplete library approval preview"))?;
+    let body = draft
+        .call
+        .body
+        .as_mut()
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| refused("the library approval has no request body"))?;
+    if preview.applied
+        || preview.record_revision.is_empty()
+        || (body.get("trust").and_then(Value::as_str) == Some("publisher")
+            && preview.publisher.as_deref().is_none_or(str::is_empty))
+    {
+        return Err(refused(
+            "AI6 returned an incomplete library approval preview",
+        ));
+    }
+    body.insert("confirm".to_owned(), json!(true));
+    body.insert("record_revision".to_owned(), json!(preview.record_revision));
+    if let Some(publisher) = preview.publisher {
+        body.insert("publisher".to_owned(), json!(publisher));
+    }
+    for change in preview.changes {
+        draft.summary.push_str(&format!(" {change}."));
+    }
+    if !preview.weakened.is_empty() {
+        draft
+            .summary
+            .push_str(&format!(" Weakens {}.", preview.weakened.join(". ")));
+    }
+    Ok(())
 }
 
 /// `propose_resources_apply`: runs the apply as a dry run and puts what each record would come to

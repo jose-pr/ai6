@@ -637,8 +637,10 @@ at Confirm before anything is audited or sent; `propose_report_change` (mark, as
 (set_role) and `propose_compartment_change` (put) show a difference from the stored record, and a marking
 that lowers the classification says it declassifies; `propose_key_revoke` takes only a key the person may see.
 `actions::resolve` runs first and takes a Report change's scope and action from the Report. A preview that
-cannot be made is no proposal. `propose_library_approval` sends only `{file, digest, trust}`: its Confirm is the
-route's preview. A `200` with `applied: false` settles as `held`. A `moneypenny.confirmed` target names the
+cannot be made is no proposal. `propose_library_approval` previews `{file, digest, trust}` as the person
+and shows the changes and weakenings on the card. Confirm sends that digest and trust with
+`confirm: true`, the preview's `record_revision` and its `publisher` for publisher trust. A `200`
+with `applied: false` settles as `held`. A `moneypenny.confirmed` target names the
 SHA-256 of the canonical body and of the reads before the path (`confirmed_target`). Read tools send only a `GET`
 or a `POST` in `tools::READ_ONLY_POSTS` (`tools::is_read`). The notes she is given of a decision hold the
 proposal's ID and how it went, never its summary.

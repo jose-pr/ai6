@@ -493,9 +493,10 @@ pub(super) static MORE: &[WriteTool] = &[
     WriteTool {
         name: "propose_library_approval",
         description: "Propose approving a library a Station found, by the file and digest \
-                      libraries shows and the trust to give it (body: {file, digest, trust}, \
-                      optionally confirm). The digest is what the person approves. Nothing \
-                      changes until the person confirms it in the app. Needs plugin.manage.",
+                      libraries shows and the trust to give it (body: {file, digest, trust}). \
+                      The proposal previews what will change. The person's Confirm applies it \
+                      if the library and the Station's record still match the preview. \
+                      Needs plugin.manage and station.read.",
         schema: || {
             object(
                 &[
@@ -512,14 +513,13 @@ pub(super) static MORE: &[WriteTool] = &[
             let station = id(input, "station_id")?;
             let given = body_of(input)?;
             let given = given.as_object().cloned().unwrap_or_default();
-            // What the route's preview returns, and `confirm`, are not hers to send: the
-            // person's Confirm runs the route's preview, and the approval is made in the app.
+            // Only the gateway can supply the preview's revision, publisher and confirm flag.
             if let Some(field) = given
                 .keys()
                 .find(|key| !["file", "digest", "trust"].contains(&key.as_str()))
             {
                 return Err(format!(
-                    "body takes file, digest and trust, not {field:?}: the person completes the approval"
+                    "body takes only file, digest and trust. Unexpected field {field:?}"
                 ));
             }
             let (file, digest) = (id(&given, "file")?, id(&given, "digest")?);
@@ -534,9 +534,8 @@ pub(super) static MORE: &[WriteTool] = &[
             };
             Ok(Draft {
                 summary: format!(
-                    "Preview approving library {file} (digest {digest}) on Station {station} with \
-                     trust {trust}, which admits {admits}. Confirming shows what the approval \
-                     would change and stores nothing: the person completes it in the app"
+                    "Approve library {file} (digest {digest}) on Station {station} with \
+                     trust {trust}, which admits {admits}."
                 ),
                 call: post(
                     format!("/v1/user/stations/{}/libraries/approve", encode(station)),

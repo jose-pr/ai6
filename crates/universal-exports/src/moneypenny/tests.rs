@@ -208,10 +208,26 @@ const ROLES: &str = r#"
     [role.mcp-reader]
     actions = ["config.read"]
 
+    [role.library-approver]
+    actions = ["plugin.manage"]
+
+    [role.station-reader]
+    actions = ["station.read"]
+
     [[rule]]
     subject = "person:operator-007"
     scope = "config:mcp"
     role = "mcp-reader"
+
+    [[rule]]
+    subject = "person:operator-007"
+    scope = "config:plugin"
+    role = "library-approver"
+
+    [[rule]]
+    subject = "person:operator-007"
+    scope = "station:library-station"
+    role = "station-reader"
 
     [[rule]]
     subject = "person:operator-007"

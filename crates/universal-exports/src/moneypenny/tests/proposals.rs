@@ -447,7 +447,7 @@ async fn a_green_ink_proposal_is_signed_only_while_the_request_is_what_the_perso
 }
 
 #[test]
-fn a_library_approval_names_its_trust_and_sends_nothing_the_route_reads_as_a_confirmation() {
+fn a_library_approval_preview_names_its_trust_and_rejects_model_supplied_confirmation_fields() {
     let approve = write_tool("propose_library_approval");
     let draft = |trust: &str| {
         approve.draft(
@@ -479,11 +479,158 @@ fn a_library_approval_names_its_trust_and_sends_nothing_the_route_reads_as_a_con
     for refused in [
         json!({"file": "a.so", "digest": "d", "trust": "pin", "confirm": true}),
         json!({"file": "a.so", "digest": "d", "trust": "pin", "record_revision": "r"}),
+        json!({"file": "a.so", "digest": "d", "trust": "publisher", "publisher": "key"}),
         json!({"file": "a.so", "digest": "d"}),
     ] {
         let input = json!({"station_id": "hq", "body": refused});
         assert!(approve.draft(&input, "p", None).is_err(), "{input}");
     }
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test]
+async fn one_confirm_approves_the_previewed_library_and_refuses_a_changed_digest_or_revision() {
+    use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
+
+    let directory = tempfile::tempdir().unwrap();
+    let location = format!("sqlite:{}", directory.path().join("roster.db").display());
+    let source = Arc::new(SqlProvider::open(&location).unwrap());
+    let station_id = "library-station";
+    let station = ConfigScope::Station(station_id.to_owned());
+    let approved_digest = format!("sha256:{}", "ab".repeat(32));
+    let replacement_digest = format!("sha256:{}", "cd".repeat(32));
+    let publisher = format!("ed25519:{}", "12".repeat(32));
+    source
+        .put(
+            ConfigRecord::Plugin,
+            &ConfigScope::Global,
+            "known.so",
+            &json!({"publisher": publisher}),
+        )
+        .unwrap();
+    let prior = json!({"pin": replacement_digest});
+    source
+        .put(ConfigRecord::Plugin, &station, "steady.so", &prior)
+        .unwrap();
+    let served = served_with(AssistantConfig::default(), Some(source.clone())).await;
+    let check_in = |digest: &str| {
+        served
+            .registry
+            .check_in(
+                station_id,
+                BTreeMap::from([(
+                    "found_libraries".to_owned(),
+                    json!([
+                        {"file": "steady.so", "digest": approved_digest, "kinds": [],
+                         "verdict": "unpinned", "signed": true, "publisher": publisher},
+                        {"file": "changed-digest.so", "digest": digest, "kinds": [],
+                         "verdict": "unpinned", "signed": false},
+                        {"file": "changed-record.so", "digest": approved_digest, "kinds": [],
+                         "verdict": "unpinned", "signed": false},
+                    ]),
+                )]),
+            )
+            .unwrap();
+    };
+    check_in(&approved_digest);
+    let stored = || {
+        source
+            .definitions(ConfigRecord::Plugin, &station)
+            .unwrap()
+            .records
+            .into_iter()
+            .collect::<BTreeMap<_, _>>()
+    };
+    let (mut app, job) = accepted(&served, &served.operator, "Approve these libraries.").await;
+    for (file, trust) in [
+        ("steady.so", "publisher"),
+        ("changed-digest.so", "pin"),
+        ("changed-record.so", "pin"),
+    ] {
+        let proposed = call_tool(
+            &served,
+            &job.mcp_token,
+            "propose_library_approval",
+            json!({"station_id": station_id,
+                   "body": {"file": file, "digest": approved_digest, "trust": trust}}),
+        )
+        .await;
+        assert_eq!(proposed["isError"], false, "{proposed}");
+    }
+    let proposals = proposals_in(&finish(&served, &mut app, &job).await);
+    assert_eq!(proposals.len(), 3);
+    assert_eq!(
+        stored(),
+        BTreeMap::from([("steady.so".to_owned(), prior.clone())])
+    );
+    assert!(audits(&served, "plugin.approve").is_empty());
+
+    check_in(&replacement_digest);
+    source
+        .put(
+            ConfigRecord::Plugin,
+            &station,
+            "changed-record.so",
+            &json!({"pin": replacement_digest}),
+        )
+        .unwrap();
+    for (proposal, (status, result)) in proposals.iter().zip([
+        ("done", "AI6 answered 200"),
+        ("failed", "reports no library changed-digest.so with digest"),
+        ("failed", "AI6 answered 409"),
+    ]) {
+        app.send(WsMessage::Text(
+            json!({"type": "confirm", "proposal": proposal["id"]})
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+        let frames = receive_until(&mut app, |frame| {
+            frame["type"] == "proposal"
+                && frame["proposal"]["id"] == proposal["id"]
+                && frame["proposal"]["status"] != "confirming"
+        })
+        .await;
+        let settled = proposal_of(&frames);
+        assert_eq!(settled["status"], status, "{settled}");
+        assert!(
+            settled["result"].as_str().unwrap().contains(result),
+            "{settled}"
+        );
+    }
+    let body = &proposals[0]["request"]["body"];
+    assert_eq!(
+        body,
+        &json!({"file": "steady.so", "digest": approved_digest, "trust": "publisher",
+                "confirm": true, "record_revision": crate::access_admin::token(Some(&prior)),
+                "publisher": publisher})
+    );
+    let summary = proposals[0]["summary"].as_str().unwrap();
+    assert!(
+        summary.contains("already trusted for known.so, now extended to steady.so"),
+        "{summary}"
+    );
+    assert!(
+        summary.contains("Weakens") && summary.contains(&publisher),
+        "{summary}"
+    );
+    assert_eq!(
+        stored(),
+        BTreeMap::from([
+            (
+                "changed-record.so".to_owned(),
+                json!({"pin": replacement_digest})
+            ),
+            (
+                "steady.so".to_owned(),
+                json!({"pin": replacement_digest, "publisher": publisher})
+            ),
+        ])
+    );
+    let approved = audits(&served, "plugin.approve");
+    assert_eq!(approved.len(), 1);
+    assert_eq!(approved[0].actor, "operator-007");
 }
 
 #[test]
