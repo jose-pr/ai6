@@ -3040,26 +3040,14 @@ fn workspace_roster() -> Arc<dyn ai6::ConfigProvider> {
 
 #[tokio::test]
 async fn a_group_table_keeps_a_skill_out_of_its_members_jobs() {
-    let catalog = tempfile::tempdir().unwrap();
     let mut settings = ai6::AssistantSettings::new();
     for name in ["charts", "report-writer"] {
-        let dir = catalog.path().join(name);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join("SKILL.md"),
-            format!("---\nname: {name}\ndescription: Makes {name}.\n---\nDo it.\n"),
-        )
-        .unwrap();
-        let pin = ai6::ProjectManifest::read_tree(&dir).unwrap().digest();
-        settings = settings.with_skill(
-            name,
-            ai6::SkillEntry::new(dir.to_string_lossy()).pinned(pin),
-        );
+        settings = settings.with_skill(format!("eng/{name}"));
     }
     // The operator is in `ops`; the viewer is not.
     let settings = settings.with_group(
         "ops",
-        ai6::AssistantNarrowing::new().with_skills(vec!["charts".to_owned()]),
+        ai6::AssistantNarrowing::new().with_skills(vec!["eng/charts".to_owned()]),
     );
     let roster: Arc<dyn ai6::ConfigProvider> = Arc::new(ai6::MemoryProvider::new(
         ai6::Roster::builder().assistant(settings).build().unwrap(),
@@ -3067,34 +3055,17 @@ async fn a_group_table_keeps_a_skill_out_of_its_members_jobs() {
     let served = served_with(AssistantConfig::default(), Some(roster)).await;
     let (_operator_app, operator) = accepted(&served, &served.operator, "Hello.").await;
     let (_viewer_app, viewer) = accepted(&served, &served.viewer, "Hello.").await;
-    assert_eq!(operator.skills, ["charts"]);
-    assert_eq!(viewer.skills, ["charts", "report-writer"]);
+    assert_eq!(operator.skills, ["eng/charts"]);
+    assert_eq!(viewer.skills, ["eng/charts", "eng/report-writer"]);
 
     let plain = served_with(AssistantConfig::default(), None).await;
     let (_app, job) = accepted(&plain, &plain.operator, "Hello.").await;
     assert!(job.skills.is_empty(), "no roster, no skills");
 }
 
-/// A pinned catalog skill `name` in `catalog`, its front matter `front` after the name and
-/// description.
-fn catalog_skill(
-    settings: ai6::AssistantSettings,
-    catalog: &std::path::Path,
-    name: &str,
-    front: &str,
-) -> ai6::AssistantSettings {
-    let dir = catalog.join(name);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("SKILL.md"),
-        format!("---\nname: {name}\ndescription: Makes {name}.\n{front}---\nDo it.\n"),
-    )
-    .unwrap();
-    let pin = ai6::ProjectManifest::read_tree(&dir).unwrap().digest();
-    settings.with_skill(
-        name,
-        ai6::SkillEntry::new(dir.to_string_lossy()).pinned(pin),
-    )
+/// The catalog skill `name` of the overlay `eng`.
+fn catalog_skill(settings: ai6::AssistantSettings, name: &str) -> ai6::AssistantSettings {
+    settings.with_skill(format!("eng/{name}"))
 }
 
 /// The commands `token` is offered, with the conversation's own when it names one.
@@ -3123,27 +3094,15 @@ fn names(commands: &[Value]) -> Vec<&str> {
 
 #[tokio::test]
 async fn the_commands_route_lists_her_skills_and_her_harness_commands() {
-    let catalog = tempfile::tempdir().unwrap();
     let mut settings = ai6::AssistantSettings::new();
-    settings = catalog_skill(
-        settings,
-        catalog.path(),
-        "charts",
-        "argument-hint: \"[period]\"\n",
-    );
-    settings = catalog_skill(settings, catalog.path(), "report-writer", "");
-    settings = catalog_skill(
-        settings,
-        catalog.path(),
-        "internal",
-        "user-invocable: false\n",
-    );
-    // The operator is in `ops`, which keeps two; one of those is for the model only. The
-    // viewer is in no group.
+    settings = catalog_skill(settings, "charts");
+    settings = catalog_skill(settings, "report-writer");
+    settings = catalog_skill(settings, "internal");
+    // The operator is in `ops`, which keeps two. The viewer is in no group.
     let settings = settings.with_group(
         "ops",
         ai6::AssistantNarrowing::new()
-            .with_skills(vec!["charts".to_owned(), "internal".to_owned()]),
+            .with_skills(vec!["eng/charts".to_owned(), "eng/internal".to_owned()]),
     );
     let roster: Arc<dyn ai6::ConfigProvider> = Arc::new(ai6::MemoryProvider::new(
         ai6::Roster::builder().assistant(settings).build().unwrap(),
@@ -3152,12 +3111,15 @@ async fn the_commands_route_lists_her_skills_and_her_harness_commands() {
 
     let (_app, job) = accepted(&served, &served.operator, "Hello.").await;
     let operator = commands_of(&served, &served.operator, None).await;
-    assert_eq!(names(&operator), ["charts"]);
-    assert_eq!(operator[0]["description"], "Makes charts.");
-    assert_eq!(operator[0]["argument_hint"], "[period]");
+    // The gateway holds no overlay: each skill is named with the overlay it comes from.
+    assert_eq!(names(&operator), ["charts", "internal"]);
+    assert_eq!(
+        operator[0]["description"],
+        "The skill charts of the overlay eng."
+    );
     assert_eq!(operator[0]["source"], "skill");
     let viewer = commands_of(&served, &served.viewer, None).await;
-    assert_eq!(names(&viewer), ["charts", "report-writer"]);
+    assert_eq!(names(&viewer), ["charts", "report-writer", "internal"]);
 
     // What her harness announces is listed for that conversation, after her skills, and a
     // name a skill already has shows once.
@@ -3186,16 +3148,19 @@ async fn the_commands_route_lists_her_skills_and_her_harness_commands() {
         StatusCode::NO_CONTENT
     );
     let with = commands_of(&served, &served.operator, Some(&job.conversation_id)).await;
-    assert_eq!(names(&with), ["charts", "compact"]);
+    assert_eq!(names(&with), ["charts", "internal", "compact"]);
     assert_eq!(with[0]["source"], "skill");
-    assert_eq!(with[0]["description"], "Makes charts.");
-    assert_eq!(with[1]["source"], "harness");
-    assert_eq!(with[1]["argument_hint"], "[focus]");
+    assert_eq!(
+        with[0]["description"],
+        "The skill charts of the overlay eng."
+    );
+    assert_eq!(with[2]["source"], "harness");
+    assert_eq!(with[2]["argument_hint"], "[focus]");
     // Without the conversation her harness's are not shown, and another person's
     // conversation is not theirs to ask about.
     assert_eq!(
         names(&commands_of(&served, &served.operator, None).await),
-        ["charts"]
+        ["charts", "internal"]
     );
     let other = reqwest::Client::new()
         .get(format!(
@@ -3217,8 +3182,7 @@ async fn the_commands_route_lists_her_skills_and_her_harness_commands() {
 
 #[tokio::test]
 async fn a_skill_her_handler_cannot_run_is_not_offered_or_run() {
-    let catalog = tempfile::tempdir().unwrap();
-    let settings = catalog_skill(ai6::AssistantSettings::new(), catalog.path(), "charts", "");
+    let settings = catalog_skill(ai6::AssistantSettings::new(), "charts");
     let mut agent = ai6::Agent::new("moneypenny");
     agent.handler = Some("codex".to_owned());
     let roster: Arc<dyn ai6::ConfigProvider> = Arc::new(ai6::MemoryProvider::new(
@@ -3240,8 +3204,7 @@ async fn a_skill_her_handler_cannot_run_is_not_offered_or_run() {
 
 #[tokio::test]
 async fn a_slash_skill_reaches_her_as_an_instruction_and_an_unknown_one_as_text() {
-    let catalog = tempfile::tempdir().unwrap();
-    let settings = catalog_skill(ai6::AssistantSettings::new(), catalog.path(), "charts", "");
+    let settings = catalog_skill(ai6::AssistantSettings::new(), "charts");
     let roster: Arc<dyn ai6::ConfigProvider> = Arc::new(ai6::MemoryProvider::new(
         ai6::Roster::builder().assistant(settings).build().unwrap(),
     ));

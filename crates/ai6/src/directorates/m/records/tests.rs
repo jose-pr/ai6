@@ -247,8 +247,7 @@ fn full_example(record: ConfigRecord) -> Value {
             "allowed_hosts": ["a.example"],
             "denied_networks": ["10.0.0.0/8"],
             "unsandboxed_scripts": true,
-            "skills": {"pdf": {"path": "/srv/skills/pdf"}},
-            "skills_unpinned": true,
+            "skills": ["eng/pdf"],
             "skills_allow_tools": true,
             "group": {"ops": {
                 "interpreters": ["python3"],
@@ -256,7 +255,7 @@ fn full_example(record: ConfigRecord) -> Value {
                 "allowed_hosts": ["a.example"],
                 "denied_networks": ["10.0.0.0/8"],
                 "unsandboxed_scripts": false,
-                "skills": ["pdf"]
+                "skills": ["eng/pdf"]
             }},
             "person": {"person-1": {"network": "denied"}},
             "views": {"blocks": 1},
@@ -466,7 +465,7 @@ fn a_full_example_reads_through_the_type_and_through_its_schema() {
             // A key holding another arm of what the record already sets.
             !matches!(
                 key.as_str(),
-                ".harness.pin" | ".skills.*" | ".promotion.00.max_failure_rate"
+                ".harness.pin" | ".promotion.00.max_failure_rate"
             ) && (record == ConfigRecord::Operation || !key.starts_with(".budget."))
                 && !key.starts_with(".views.")
                 && !key.starts_with(".limits.")
@@ -930,13 +929,8 @@ fn loaded(definitions: Vec<(ConfigRecord, Value)>) -> crate::ConfigSnapshot {
             )
         })
         .collect();
-    crate::directorates::m::config::assemble(
-        crate::ConfigRevision::new(1),
-        &layer,
-        None,
-        &"the fixture",
-    )
-    .unwrap()
+    crate::directorates::m::config::assemble(crate::ConfigRevision::new(1), &layer, &"the fixture")
+        .unwrap()
 }
 
 #[test]

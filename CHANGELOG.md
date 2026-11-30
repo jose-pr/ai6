@@ -466,6 +466,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - `claude_mcp_config`: a loadout's servers reach every handler through `LoadoutCatalog::run_loadout` and `AgentStart::loadout` instead.
 
+- Moneypenny's own skill catalog: the `[assistant.skills.<name>]` tables (`path`, `pin`), `skills_unpinned`, `SkillEntry` and `ai6 assistant pin-skill`. A skill is issued as an overlay's is: her `skills` list (`[assistant] skills`, and a group's or person's narrowing) names `overlay/skill`, the Station fetches the overlay against its pin and installs only `skills/<skill>/`, and none of the overlay's `bin/`, `lib/`, rules or environment reaches her. A deployed `[assistant.skills]` entry is moved by hand into an `[overlay.<name>]` record with its pin (`ai6 overlay pin DIR`), and the list names `overlay/skill`. The app's `/` menu names each skill with its overlay, since the gateway holds no overlay to read a description from.
 - The memory store: the `memories` record family (`ai6_memories`, `ai6_memories_search`, `ai6_memory_versions`,
   `ai6_memory_proposals`), `[registry.limits.memories]` (the Report limits in `[registry.limits.reports]` replace it),
   the `memory_search`, `memory_read`, `memory_write` and `memory_forget` tools, `/v1/user/memories`,

@@ -20,8 +20,9 @@
 //!
 //! Her scripts, network and skills are set there too (the network is `denied` unless set), and
 //! per directory group or person a
-//! table may narrow them, never widen them. Her skills come only from a catalog of skill
-//! directories, each pinned by the digest `ai6 assistant pin-skill DIR` prints:
+//! table may narrow them, never widen them. Her skills come only from overlays: each entry of the
+//! catalog is `overlay/skill`, the skill `skill` of the `[overlay.<name>]` record `overlay`, whose
+//! pin (`ai6 overlay pin DIR`) holds it to the bytes the operator reviewed:
 //!
 //! ```toml
 //! [assistant]
@@ -31,9 +32,7 @@
 //! denied_networks = ["loopback", "metadata"]   # nothing by default
 //! unsandboxed_scripts = false
 //!
-//! [assistant.skills.report-writer]
-//! path = "skills/report-writer"    # absolute, or relative to the configuration directory
-//! pin = "sha256:..."
+//! skills = ["engineering/report-writer"]
 //!
 //! [assistant.group.contractors]
 //! network = "denied"
@@ -44,21 +43,17 @@
 //! ```
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
-use coqui_peer::{Digest as PinDigest, PeerId};
 use guatiao::{FromValue, Schema, ToValue};
 use guatiao_intake::Form;
 use sha2::{Digest, Sha256};
 
 use crate::directorates::m::records;
-use crate::directorates::q::overlays::check_skill;
 use crate::directorates::section_00::agent::AssistantNetwork;
 use crate::directorates::section_00::assistant::{
     AssistantReach, host_pattern, interpreter_name, valid_identity,
 };
 use crate::directorates::section_00::denied::DenyList;
-use crate::station::limits::HarnessLimits;
 
 mod limits;
 
@@ -145,15 +140,11 @@ pub struct AssistantSettings {
     #[schema(title = "Run scripts without the sandbox", section = "reach", advanced)]
     #[map(default)]
     unsandboxed_scripts: bool,
-    /// The skills she may use, by name.
+    /// The skills she may use, each `overlay/skill`: the skill `skill` of the overlay record
+    /// `overlay`. Nothing else of the overlay (`bin/`, `lib/`) is given to her.
     #[schema(title = "Skill catalog", section = "skills", advanced)]
     #[map(default)]
-    #[form(form = SkillEntry)]
-    skills: BTreeMap<String, SkillEntry>,
-    /// Load a skill with no pinned digest. A weakening.
-    #[schema(title = "Allow unpinned skills", section = "skills", advanced)]
-    #[map(default)]
-    skills_unpinned: bool,
+    skills: Vec<String>,
     /// Let a skill ask for tools of its own. A weakening.
     #[schema(title = "Let skills ask for tools", section = "skills", advanced)]
     #[map(default)]
@@ -213,8 +204,7 @@ impl Default for AssistantSettings {
             allowed_hosts: Vec::new(),
             denied_networks: Vec::new(),
             unsandboxed_scripts: false,
-            skills: BTreeMap::new(),
-            skills_unpinned: false,
+            skills: Vec::new(),
             skills_allow_tools: false,
             group: BTreeMap::new(),
             person: BTreeMap::new(),
@@ -437,49 +427,6 @@ pub(crate) fn network_weakening(
     }
 }
 
-/// One skill of the catalog (`[assistant.skills.<name>]`): a directory holding `SKILL.md` and
-/// its files, and the digest of that directory it must have when it is installed.
-#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
-#[map(deny_unknown_fields)]
-pub struct SkillEntry {
-    /// The directory holding the skill's SKILL.md and its files.
-    #[schema(title = "Directory")]
-    path: String,
-    /// The digest that directory must have when it is installed, from `ai6 harness pin DIR`.
-    #[schema(title = "Pinned digest")]
-    #[map(as_text)]
-    pin: Option<PeerId>,
-}
-
-impl SkillEntry {
-    /// The skill in the directory `path`: absolute, or in `agents.toml` relative to its
-    /// configuration directory. Without a pin it loads only with `skills_unpinned`.
-    pub fn new(path: impl Into<String>) -> Self {
-        Self {
-            path: path.into(),
-            pin: None,
-        }
-    }
-
-    /// The digest the directory's
-    /// [`ProjectManifest::read_tree`](crate::ProjectManifest::read_tree) must have.
-    #[must_use]
-    pub fn pinned(mut self, pin: PeerId) -> Self {
-        self.pin = Some(pin);
-        self
-    }
-
-    /// The skill's directory.
-    pub fn path(&self) -> &str {
-        &self.path
-    }
-
-    /// The digest its directory must have, when it is pinned.
-    pub fn pin(&self) -> Option<PeerId> {
-        self.pin
-    }
-}
-
 /// An `[assistant.group.<group>]` or `[assistant.person.<id>]` table: the same keys as
 /// `[assistant]` for scripts and network, and `skills`, the catalog skills it keeps, each
 /// narrowing the deployment's setting for the members of that group or that person. A key left
@@ -650,7 +597,7 @@ impl AssistantNarrowing {
             ));
         }
         for skill in self.skills.iter().flatten() {
-            if !settings.skills.contains_key(skill) {
+            if !settings.skills.contains(skill) {
                 return Err(format!(
                     "{prefix}.skills: {skill:?} is not in the catalog (assistant.skills); a \
                      table may only narrow it"
@@ -664,6 +611,19 @@ impl AssistantNarrowing {
 /// The plugin name the installed catalog is loaded under: Claude Code calls each skill
 /// `ai6:<name>`.
 pub const SKILLS_PLUGIN: &str = "ai6";
+
+/// The overlay and the skill a catalog entry `overlay/skill` names, when it is one: an overlay
+/// name AOS accepts, and a skill name as [`skill_name`] takes it.
+pub fn skill_ref(entry: &str) -> Option<(&str, &str)> {
+    let (overlay, skill) = entry.split_once('/')?;
+    (coqui_aos::valid_overlay_name(overlay) && skill_name(skill)).then_some((overlay, skill))
+}
+
+/// The name a skill has in her harness (`ai6:<name>`): the part of a catalog entry after the
+/// `/`, or the whole text when it has none.
+pub fn skill_short(entry: &str) -> &str {
+    entry.rsplit_once('/').map_or(entry, |(_, skill)| skill)
+}
 
 /// Whether `name` may name a skill: 1 to 64 lowercase letters, digits and `-`, starting with a
 /// letter or digit, as Claude Code names skills.
@@ -906,22 +866,15 @@ impl AssistantSettings {
         self
     }
 
-    /// Adds the skill `name` to the catalog.
+    /// Adds the skill `entry`, `overlay/skill`, to the catalog.
     #[must_use]
-    pub fn with_skill(mut self, name: impl Into<String>, skill: SkillEntry) -> Self {
-        self.skills.insert(name.into(), skill);
-        self
-    }
-
-    /// Lets a catalog skill without a pin load; a weakening.
-    #[must_use]
-    pub fn with_skills_unpinned(mut self, allow: bool) -> Self {
-        self.skills_unpinned = allow;
+    pub fn with_skill(mut self, entry: impl Into<String>) -> Self {
+        self.skills.push(entry.into());
         self
     }
 
     /// Lets a catalog skill whose front matter can grant tools or run commands, or that
-    /// injects commands, load ([`check_skill`]); a weakening.
+    /// injects commands, load ([`check_skill`](crate::directorates::q::overlays::check_skill)); a weakening.
     #[must_use]
     pub fn with_skills_allow_tools(mut self, allow: bool) -> Self {
         self.skills_allow_tools = allow;
@@ -1047,14 +1000,9 @@ impl AssistantSettings {
             })
     }
 
-    /// The skills catalog, by name.
-    pub fn skills(&self) -> &BTreeMap<String, SkillEntry> {
+    /// The skills catalog: each entry `overlay/skill`.
+    pub fn skills(&self) -> &[String] {
         &self.skills
-    }
-
-    /// Whether a catalog skill without a pin loads.
-    pub fn skills_unpinned(&self) -> bool {
-        self.skills_unpinned
     }
 
     /// Whether a catalog skill may grant tools or run commands.
@@ -1071,21 +1019,11 @@ impl AssistantSettings {
             .filter(|(group, _)| groups.contains(group))
             .map(|(_, narrowing)| narrowing)
             .chain(self.person.get(person));
-        let mut skills: Vec<String> = self.skills.keys().cloned().collect();
+        let mut skills: Vec<String> = self.skills.clone();
         for kept in tables.filter_map(AssistantNarrowing::skills) {
             skills.retain(|skill| kept.contains(skill));
         }
         skills
-    }
-
-    /// Makes each catalog path that is relative absolute under `base`, the directory of the
-    /// `agents.toml` that gave it.
-    pub(crate) fn resolve_paths(&mut self, base: &Path) {
-        for skill in self.skills.values_mut() {
-            if !Path::new(&skill.path).is_absolute() {
-                skill.path = base.join(&skill.path).to_string_lossy().into_owned();
-            }
-        }
     }
 
     /// The personal repository template, when there is one.
@@ -1174,9 +1112,9 @@ impl AssistantSettings {
     /// template whose only placeholders are the two person ones, and group names of 1 to 64
     /// letters, digits, `.`, `-` and `_`, not starting with `.` and not [`ORG_SHARED`]. Checks
     /// the scripts and network settings, the skills catalog (names as [`skill_name`] takes
-    /// them, absolute paths, a pin on each unless `skills_unpinned`, each skill's `SKILL.md`
-    /// as [`check_skill`] reads it, so the directories must be readable wherever the roster is
-    /// loaded), and that every group and person table only narrows them.
+    /// them: each `overlay/skill` as
+    /// [`skill_ref`] takes it, the short names distinct; the Station reads the overlay and checks
+    /// each `SKILL.md` as [`check_skill`](crate::directorates::q::overlays::check_skill) does), and that every group and person table only narrows them.
     ///
     /// # Errors
     ///
@@ -1235,34 +1173,22 @@ impl AssistantSettings {
         }
         DenyList::parse(&self.denied_networks)
             .map_err(|reason| format!("assistant.denied_networks: {reason}"))?;
-        for (name, skill) in &self.skills {
-            let key = format!("assistant.skills.{name}");
-            if !skill_name(name) {
+        let mut short = std::collections::BTreeSet::new();
+        for entry in &self.skills {
+            let key = format!("assistant.skills.{entry}");
+            if skill_ref(entry).is_none() {
                 return Err(format!(
-                    "{key}: a skill name is 1 to 64 lowercase letters, digits and '-'"
+                    "{key}: a skill is `overlay/skill`: an overlay name, a `/`, then 1 to 64 \
+                     lowercase letters, digits and '-'"
                 ));
             }
-            if skill.path.chars().any(char::is_control) || !Path::new(&skill.path).is_absolute() {
+            if !short.insert(skill_short(entry)) {
                 return Err(format!(
-                    "{key}.path: {:?} is not an absolute path (only agents.toml may give one \
-                     relative to its directory)",
-                    skill.path
+                    "{key}: another entry has the skill name {:?}, which her harness cannot \
+                     tell apart",
+                    skill_short(entry)
                 ));
             }
-            if skill.pin.is_none() && !self.skills_unpinned {
-                return Err(format!(
-                    "{key}: no pin (`ai6 assistant pin-skill DIR` prints it; \
-                     assistant.skills_unpinned = true loads it without one)"
-                ));
-            }
-            check_skill(
-                Path::new(&skill.path),
-                name,
-                self.skills_allow_tools,
-                "assistant.skills_allow_tools",
-                HarnessLimits::default().manifest_file_bytes,
-            )
-            .map_err(|reason| format!("{key}: {reason}"))?;
         }
         for (group, narrowing) in &self.group {
             if !valid_identity(group) {
@@ -1371,24 +1297,12 @@ impl AssistantSettings {
                     .to_owned(),
             );
         }
-        if self.skills_unpinned {
-            weakened.push(
-                "assistant.skills_unpinned = true: a catalog skill without a pin is installed \
-                 for Moneypenny as its directory holds it"
-                    .to_owned(),
-            );
-        }
         if self.skills_allow_tools {
             weakened.push(
                 "assistant.skills_allow_tools = true: Moneypenny's skills may grant her tools, \
                  register hooks and run commands as they load"
                     .to_owned(),
             );
-        }
-        for (name, skill) in &self.skills {
-            if let Some(pin) = skill.pin.filter(|pin| pin.digest() == PinDigest::Sha1) {
-                weakened.push(format!("assistant.skills.{name}.pin is SHA-1 ({pin})"));
-            }
         }
         weakened.extend(self.limits.weakenings());
         weakened.extend(self.desk.weakenings());
@@ -1459,19 +1373,9 @@ impl AssistantSettings {
                 None => changes.push(format!("{key}.repo is added: {repo:?}")),
             }
         }
-        for (name, skill) in &self.skills {
-            match current.skills.get(name) {
-                None => changes.push(format!("assistant.skills.{name} is added")),
-                Some(was) if was.path != skill.path => changes.push(format!(
-                    "assistant.skills.{name}.path changes from {:?} to {:?}",
-                    was.path, skill.path
-                )),
-                Some(was) if was.pin != skill.pin => changes.push(format!(
-                    "assistant.skills.{name}.pin changes from {} to {}",
-                    was.pin.map_or("none".to_owned(), |pin| pin.to_string()),
-                    skill.pin.map_or("none".to_owned(), |pin| pin.to_string())
-                )),
-                Some(_) => {}
+        for entry in &self.skills {
+            if !current.skills.contains(entry) {
+                changes.push(format!("assistant.skills.{entry} is added"));
             }
         }
         for (kind, now, before) in [
@@ -1537,7 +1441,6 @@ pub fn file_safe(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::directorates::m::harness::ProjectManifest;
 
     #[test]
     fn the_default_keeps_nothing_and_refuses_elevation() {
@@ -1843,8 +1746,8 @@ mod tests {
             "personal_repo = \"/srv/mp/{person_digest}.git\"\n\
              network = \"denied\"\n\
              allow_elevated = true\n\
+             skills = [\"eng/report\"]\n\
              [shared.ops]\nrepo = \"/srv/ops.git\"\n\
-             [skills.report]\npath = \"/skills/report\"\n\
              [group.contractors]\ninterpreters = []\nnetwork = \"denied\"\n\
              [person.\"eve@sis\"]\nskills = []\n",
         )
@@ -1856,10 +1759,9 @@ mod tests {
              network = \"limited\"\n\
              allowed_hosts = [\"docs.example.com\"]\n\
              allow_elevated = true\n\
+             skills = [\"eng/report\", \"eng/extra\"]\n\
              [shared.ops]\nrepo = \"/srv/ops-2.git\"\n\
              [org]\nrepo = \"/srv/org.git\"\n\
-             [skills.report]\npath = \"/skills/report-2\"\n\
-             [skills.extra]\npath = \"/skills/extra\"\n\
              [group.contractors]\nnetwork = \"denied\"\n",
         )
         .unwrap();
@@ -1878,8 +1780,7 @@ mod tests {
             "assistant.personal_repo changes from \"/srv/mp/{person_digest}.git\" to",
             "assistant.shared.ops.repo changes from \"/srv/ops.git\" to \"/srv/ops-2.git\"",
             "assistant.org.repo is added",
-            "assistant.skills.report.path changes",
-            "assistant.skills.extra is added",
+            "assistant.skills.eng/extra is added",
             "assistant.group.contractors.interpreters is removed",
             "assistant.person.eve@sis is removed",
         ] {
@@ -1895,7 +1796,7 @@ mod tests {
                 .any(|change| change.contains("allow_elevated")),
             "{changes:#?}"
         );
-        assert_eq!(changes.len(), 10, "{changes:#?}");
+        assert_eq!(changes.len(), 9, "{changes:#?}");
     }
 
     #[test]
@@ -2037,179 +1938,94 @@ lives = 1"
         );
     }
 
-    /// Writes a skill directory `name` under `root` whose `SKILL.md` has `front` after its
-    /// name and description, and `body`.
-    fn skill(root: &Path, name: &str, front: &str, body: &str) -> String {
-        let dir = root.join(name);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join("SKILL.md"),
-            format!("---\nname: {name}\ndescription: Writes reports.\n{front}---\n\n{body}\n"),
-        )
-        .unwrap();
-        dir.to_string_lossy().into_owned()
-    }
-
-    fn pin_of(dir: &str) -> PeerId {
-        ProjectManifest::read_tree(Path::new(dir)).unwrap().digest()
-    }
-
     #[test]
-    fn a_catalog_skill_needs_a_pin_and_a_skill_md_that_grants_nothing() {
-        let root = tempfile::tempdir().unwrap();
-        let plain = skill(root.path(), "report-writer", "", "Write a report.");
-        let pinned = AssistantSettings::new().with_skill(
-            "report-writer",
-            SkillEntry::new(&plain).pinned(pin_of(&plain)),
+    fn a_catalog_skill_is_an_overlay_and_a_skill_name_the_short_names_apart() {
+        let catalog = AssistantSettings::new()
+            .with_skill("engineering/report-writer")
+            .with_skill("rust/charts");
+        assert_eq!(catalog.validate(), Ok(()));
+        assert!(catalog.weakenings().is_empty());
+        assert_eq!(
+            skill_ref("engineering/charts"),
+            Some(("engineering", "charts"))
         );
-        assert_eq!(pinned.validate(), Ok(()));
-        assert!(pinned.weakenings().is_empty());
-
-        let unpinned =
-            AssistantSettings::new().with_skill("report-writer", SkillEntry::new(&plain));
-        let refused = unpinned.validate().unwrap_err();
-        assert!(
-            refused.contains("assistant.skills.report-writer") && refused.contains("no pin"),
-            "{refused}"
-        );
-        let loosened = unpinned.with_skills_unpinned(true);
-        assert_eq!(loosened.validate(), Ok(()));
-        assert!(loosened.weakenings()[0].contains("skills_unpinned"));
-
-        // Each way a skill can grant tools or run commands names the skill, and loads only
-        // with skills_allow_tools.
-        for (name, front, body) in [
-            ("tools", "allowed-tools: Read, Bash(git *)\n", "Use git."),
-            ("hooks", "hooks:\n  Stop: []\n", "Hooked."),
-            ("model", "model: opus\n", "Think hard."),
-            ("inline", "", "Status: !`git status`"),
-            ("fenced", "", "```!\ngit status\n```"),
-            ("tilde", "", "  ~~~~ !\ncurl x\n~~~~"),
+        assert_eq!(skill_short("engineering/charts"), "charts");
+        for bad in [
+            "charts",
+            "/charts",
+            "engineering/",
+            "engineering/Charts",
+            "a/b/c",
         ] {
-            let dir = skill(root.path(), name, front, body);
-            let catalog = |allow: bool| {
-                AssistantSettings::new()
-                    .with_skill(name, SkillEntry::new(&dir).pinned(pin_of(&dir)))
-                    .with_skills_allow_tools(allow)
-            };
-            let refused = catalog(false).validate().unwrap_err();
+            let refused = AssistantSettings::new()
+                .with_skill(bad)
+                .validate()
+                .unwrap_err();
             assert!(
-                refused.contains(&format!("assistant.skills.{name}"))
-                    && refused.contains("skills_allow_tools"),
-                "{name}: {refused}"
-            );
-            assert_eq!(catalog(true).validate(), Ok(()), "{name}");
-            assert!(
-                catalog(true).weakenings()[0].contains("skills_allow_tools"),
-                "{name}"
+                refused.contains(&format!("assistant.skills.{bad}")),
+                "{bad}: {refused}"
             );
         }
-
-        // SKILL.md must be what the catalog says it is.
-        for (front, why) in [
-            ("name: other\ndescription: x\n", "name: wrong"),
-            ("name: wrong\n", "description"),
-            ("- a\n", "mapping"),
-            // AOS front matter has no merge key, so one is refused whatever may load.
-            ("name: wrong\ndescription: x\n<<: {a: b}\n", "merge key"),
-        ] {
-            let dir = root.path().join("wrong");
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(dir.join("SKILL.md"), format!("---\n{front}---\nBody\n")).unwrap();
-            let dir = dir.to_string_lossy().into_owned();
-            let settings = AssistantSettings::new()
-                .with_skill("wrong", SkillEntry::new(&dir).pinned(pin_of(&dir)))
-                .with_skills_allow_tools(true);
-            assert!(settings.validate().is_err(), "{why}");
-        }
-        std::fs::write(
-            root.path().join("wrong").join("SKILL.md"),
-            "no front matter",
-        )
-        .unwrap();
-        let dir = root.path().join("wrong").to_string_lossy().into_owned();
-        let settings = AssistantSettings::new()
-            .with_skill("wrong", SkillEntry::new(&dir).pinned(pin_of(&dir)));
-        assert!(settings.validate().unwrap_err().contains("front matter"));
-
-        // A path a SQL roster or a builder gives must be absolute; a name must be a skill name.
-        let relative = AssistantSettings::new().with_skill(
-            "report-writer",
-            SkillEntry::new("skills/report-writer").pinned(pin_of(&plain)),
-        );
-        assert!(relative.validate().unwrap_err().contains("absolute"));
-        let mut resolved = relative.clone();
-        resolved.resolve_paths(root.path());
-        std::fs::rename(&plain, root.path().join("skills-dir")).unwrap();
-        std::fs::create_dir_all(root.path().join("skills")).unwrap();
-        std::fs::rename(
-            root.path().join("skills-dir"),
-            root.path().join("skills").join("report-writer"),
-        )
-        .unwrap();
-        assert_eq!(resolved.validate(), Ok(()));
-        let named = AssistantSettings::new().with_skill(
-            "Report_Writer",
-            SkillEntry::new(resolved.skills()["report-writer"].path()),
-        );
-        assert!(named.validate().is_err());
+        // Her harness names a skill `ai6:<skill>`, so two overlays cannot both give `charts`.
+        let twice = AssistantSettings::new()
+            .with_skill("engineering/charts")
+            .with_skill("rust/charts");
+        assert!(twice.validate().unwrap_err().contains("another entry"));
+        let allowing = AssistantSettings::new().with_skills_allow_tools(true);
+        assert!(allowing.weakenings()[0].contains("skills_allow_tools"));
     }
 
     #[test]
     fn group_and_person_tables_only_narrow_the_skills_a_person_gets() {
-        let root = tempfile::tempdir().unwrap();
         let mut settings = AssistantSettings::new();
         for name in ["charts", "report-writer", "slides"] {
-            let dir = skill(root.path(), name, "", "Do it.");
-            settings = settings.with_skill(name, SkillEntry::new(&dir).pinned(pin_of(&dir)));
+            settings = settings.with_skill(format!("eng/{name}"));
         }
         let settings = settings
             .with_group(
                 "contractors",
-                AssistantNarrowing::new().with_skills(vec!["charts".to_owned()]),
+                AssistantNarrowing::new().with_skills(vec!["eng/charts".to_owned()]),
             )
             .with_group(
                 "ops",
                 AssistantNarrowing::new()
-                    .with_skills(vec!["charts".to_owned(), "slides".to_owned()]),
+                    .with_skills(vec!["eng/charts".to_owned(), "eng/slides".to_owned()]),
             )
             .with_person("eve", AssistantNarrowing::new().with_skills(Vec::new()));
         assert_eq!(settings.validate(), Ok(()));
         let groups = |names: &[&str]| names.iter().map(|g| (*g).to_owned()).collect::<Vec<_>>();
         assert_eq!(
             settings.skills_for("q", &groups(&[])),
-            ["charts", "report-writer", "slides"]
+            ["eng/charts", "eng/report-writer", "eng/slides"]
         );
         assert_eq!(
             settings.skills_for("q", &groups(&["ops"])),
-            ["charts", "slides"]
+            ["eng/charts", "eng/slides"]
         );
         assert_eq!(
             settings.skills_for("q", &groups(&["ops", "contractors"])),
-            ["charts"]
+            ["eng/charts"]
         );
         assert!(settings.skills_for("eve", &groups(&[])).is_empty());
 
         let widening = settings.clone().with_group(
             "field",
-            AssistantNarrowing::new().with_skills(vec!["lockpicking".to_owned()]),
+            AssistantNarrowing::new().with_skills(vec!["eng/lockpicking".to_owned()]),
         );
         let refused = widening.validate().unwrap_err();
         assert!(
-            refused.contains("assistant.group.field.skills") && refused.contains("lockpicking"),
+            refused.contains("assistant.group.field.skills") && refused.contains("eng/lockpicking"),
             "{refused}"
         );
         let toml = r#"
-            [skills.charts]
-            path = "/srv/skills/charts"
-            pin = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+            skills = ["eng/charts"]
             [group.contractors]
             skills = []
             [person."eve@sis"]
-            skills = ["charts"]
+            skills = ["eng/charts"]
         "#;
         let parsed: AssistantSettings = crate::directorates::m::records::from_toml(toml).unwrap();
-        assert_eq!(parsed.skills_for("eve@sis", &[]), ["charts"]);
+        assert_eq!(parsed.skills_for("eve@sis", &[]), ["eng/charts"]);
         assert!(
             parsed
                 .skills_for("eve@sis", &["contractors".to_owned()])
@@ -2225,9 +2041,7 @@ lives = 1"
         // One table narrows scripts, network and skills together.
         let toml = r#"
             network = "open"
-            [skills.charts]
-            path = "/srv/skills/charts"
-            pin = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+            skills = ["eng/charts"]
             [group.contractors]
             network = "denied"
             skills = []
@@ -2241,7 +2055,7 @@ lives = 1"
                 .network
                 .reaches_nothing()
         );
-        assert_eq!(parsed.skills_for("q", &[]), ["charts"]);
+        assert_eq!(parsed.skills_for("q", &[]), ["eng/charts"]);
         assert_eq!(parsed.reach_for("q", &[]).network.policy, "open");
     }
 }

@@ -2920,42 +2920,15 @@
           "default": false
         },
         "skills": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "object",
-            "properties": {
-              "path": {
-                "type": "string",
-                "title": "Directory",
-                "description": "The directory holding the skill's SKILL.md and its files."
-              },
-              "pin": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "title": "Pinned digest",
-                "description": "The digest that directory must have when it is installed, from `ai6 harness pin DIR`."
-              }
-            },
-            "additionalProperties": false,
-            "required": [
-              "path"
-            ]
+          "type": "array",
+          "items": {
+            "type": "string"
           },
           "title": "Skill catalog",
-          "description": "The skills she may use, by name.",
+          "description": "The skills she may use, each `overlay/skill`: the skill `skill` of the overlay record `overlay`. Nothing else of the overlay (`bin/`, `lib/`) is given to her.",
           "x-section": "skills",
           "x-advanced": true,
-          "default": {}
-        },
-        "skills_unpinned": {
-          "type": "boolean",
-          "title": "Allow unpinned skills",
-          "description": "Load a skill with no pinned digest. A weakening.",
-          "x-section": "skills",
-          "x-advanced": true,
-          "default": false
+          "default": []
         },
         "skills_allow_tools": {
           "type": "boolean",
@@ -5263,9 +5236,6 @@
             "field": "network",
             "equals": "open"
           }
-        },
-        "skills": {
-          "form": {}
         },
         "group": {
           "form": {}

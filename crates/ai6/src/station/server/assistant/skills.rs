@@ -1,21 +1,22 @@
-//! Moneypenny's skills on a Station: the catalog skills a job gives her, installed in her
-//! working directory before her harness starts.
+//! Moneypenny's skills on a Station: the skills a job gives her, installed in her working
+//! directory before her harness starts.
 //!
-//! Each skill is copied from the directory the Station's own roster names
-//! (`[assistant.skills.<name>]`) into `.claude/skills/<name>/`, never through a link, and the
-//! copy is checked: its [`ProjectManifest::read_tree`] digest against the skill's pin, and its
-//! `SKILL.md` as the roster load checks it ([`check_skill`]). A skill that fails either is
-//! left out: the Station's log says why and its logbook gets a `provider` finding, and the
-//! conversation is told. `.claude/` is a plugin of the harness named
-//! [`SKILLS_PLUGIN`], which Claude Code loads with `--plugin-dir` even under `--restricted`;
-//! she cannot write there (no path with a name starting with `.`).
+//! Each entry of the roster's catalog is `overlay/skill`. The overlay is fetched and verified
+//! against its `[overlay.<name>]` pin by the overlay store, as a Run's overlays are; only
+//! `skills/<skill>/` of it is copied, never through a link, into `.claude/skills/<skill>/`, and
+//! the copy's `SKILL.md` is checked as every delivered skill is ([`check_skill`]). Nothing else
+//! of the overlay (`bin/`, `lib/`, rules, environment) reaches her. A skill that fails is left
+//! out: the Station's log says why and its logbook gets a `provider` finding, and the
+//! conversation is told. `.claude/` is a plugin of the harness named [`SKILLS_PLUGIN`], which
+//! Claude Code loads with `--plugin-dir` even under `--restricted`; she cannot write there (no
+//! path with a name starting with `.`).
 
 use crate::station::limits::HarnessLimits;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::directorates::m::assistant::{AssistantSettings, SKILLS_PLUGIN};
-use crate::directorates::m::harness::ProjectManifest;
+use crate::directorates::m::assistant::{AssistantSettings, SKILLS_PLUGIN, skill_ref};
+use crate::directorates::q::overlays::OverlayRecord;
 use crate::directorates::q::overlays::check_skill;
 use crate::directorates::registry::logbook::{
     Severity, StationFinding, StationFindingKind, StationReport,
@@ -23,6 +24,8 @@ use crate::directorates::registry::logbook::{
 
 use super::workspace::is_link;
 use super::{DaemonState, Logger};
+use crate::station::overlays::fetch_root;
+use std::collections::BTreeMap;
 
 /// The directory of her working directory the skills are installed in: the plugin's root.
 pub(super) const SKILLS_ROOT: &str = ".claude";
@@ -38,8 +41,8 @@ pub(super) struct Installed {
     pub(super) notices: Vec<String>,
 }
 
-/// Installs each of `wanted`, all names of `settings`' catalog, in `area`; a skill that cannot
-/// be installed as pinned is left out, logged through `log` and filed in the Station's
+/// Installs each of `wanted`, all entries of `settings`' catalog, in `area`; a skill that cannot
+/// be installed as its overlay's pin holds it is left out, logged through `log` and filed in the Station's
 /// logbook. Blocks on the filesystem and the Registry.
 ///
 /// # Errors
@@ -63,43 +66,46 @@ pub(super) fn install(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(format!("{}: {error}", root.display())),
     }
-    for name in wanted {
-        let Some(entry) = settings.skills().get(name) else {
+    let limits = &state.station.limits().harness;
+    let mut roots: BTreeMap<String, Result<PathBuf, String>> = BTreeMap::new();
+    for entry in wanted {
+        let Some((overlay, name)) = skill_ref(entry) else {
             continue;
         };
+        if !settings.skills().contains(entry) {
+            continue;
+        }
+        let identity = coqui_aos::normalize_name(overlay);
+        let overlay_root = roots
+            .entry(identity.clone())
+            .or_insert_with(|| overlay_root(state, &identity))
+            .clone();
         let target = root.join("skills").join(name);
-        let limits = &state.station.limits().harness;
-        let outcome = copy_tree(Path::new(entry.path()), &target, limits).and_then(|()| {
-            if let Some(pin) = entry.pin() {
-                let manifest = ProjectManifest::read_tree_within(&target, limits)?;
-                if manifest.digest_with(pin.digest()) != pin {
-                    return Err(Skipped::Pin);
-                }
-            }
-            check_skill(
-                &target,
-                name,
-                settings.skills_allow_tools(),
-                "assistant.skills_allow_tools",
-                limits.manifest_file_bytes,
-            )
+        let outcome = overlay_root
             .map_err(Skipped::Other)
-        });
+            .and_then(|overlay_root| {
+                copy_tree(&overlay_root.join("skills").join(name), &target, limits)
+            })
+            .and_then(|()| {
+                check_skill(
+                    &target,
+                    name,
+                    settings.skills_allow_tools(),
+                    "assistant.skills_allow_tools",
+                    limits.manifest_file_bytes,
+                )
+                .map_err(Skipped::Other)
+            });
         match outcome {
-            Ok(()) => installed.names.push(name.clone()),
-            Err(skipped) => {
+            Ok(()) => installed.names.push(name.to_owned()),
+            Err(Skipped::Other(reason)) => {
                 let _ = fs::remove_dir_all(&target);
-                let line = match &skipped {
-                    Skipped::Pin => format!("assistant skill {name} does not match its pin"),
-                    Skipped::Other(reason) => {
-                        format!("assistant skill {name} was not installed: {reason}")
-                    }
-                };
+                let line = format!("assistant skill {entry} was not installed: {reason}");
                 log(&line);
-                file_finding(state, name, &line);
+                file_finding(state, entry, &line);
                 installed.notices.push(format!(
-                    "The skill {name:?} is not available in this conversation: the Station \
-                     could not install it as the roster pins it."
+                    "The skill {entry:?} is not available in this conversation: the Station \
+                     could not install it as its overlay's pin holds it."
                 ));
             }
         }
@@ -120,10 +126,34 @@ pub(super) fn install(
 
 /// Why a skill was left out.
 enum Skipped {
-    /// Its copy does not have its pin's digest.
-    Pin,
-    /// It could not be copied or read, or its `SKILL.md` was refused.
+    /// Its overlay could not be fetched or verified, the skill could not be copied or read, or
+    /// its `SKILL.md` was refused.
     Other(String),
+}
+
+/// The stored, verified directory of the overlay `identity`, or why it cannot be had.
+fn overlay_root(state: &DaemonState, identity: &str) -> Result<PathBuf, String> {
+    let catalog =
+        state.station.credentials.catalog().ok_or_else(|| {
+            "this Station has no loadout document, so no overlay records".to_owned()
+        })?;
+    let record: &OverlayRecord = catalog
+        .overlays()
+        .get(identity)
+        .ok_or_else(|| format!("this Station has no [overlay.{identity}]"))?;
+    let state_dir = state
+        .station
+        .state_dir()
+        .map_err(|error| error.to_string())?;
+    let secret = |name: &str| super::super::credentials::read_for_overlay(state, name);
+    fetch_root(
+        identity,
+        record,
+        &state.station.limits().overlays,
+        &state_dir,
+        state.station.overlay_base.as_deref(),
+        &secret,
+    )
 }
 
 impl From<String> for Skipped {

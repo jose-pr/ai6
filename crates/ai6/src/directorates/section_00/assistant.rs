@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::agent::{AssistantMode, AssistantNetwork, McpServerRef};
-use crate::directorates::m::assistant::{AssistantLimits, RepoKind, file_safe, skill_name};
+use crate::directorates::m::assistant::{AssistantLimits, RepoKind, file_safe, skill_ref};
 use crate::directorates::m::roster::RouteRef;
 
 /// The prefix of the environment variables holding the assistant's MCP endpoint
@@ -679,7 +679,7 @@ pub struct AssistantJob {
     /// roster's `[assistant]` and never widens it. The default runs and reaches nothing.
     #[serde(default)]
     pub reach: AssistantReach,
-    /// The skills of the roster's catalog the person is given (`[assistant.skills]`, less what
+    /// The skills of the roster's catalog the person is given (`[assistant] skills`, each `overlay/skill`, less what
     /// their group and person tables leave out), at most [`AssistantLimits::skills`]; the Station
     /// installs each from its own catalog and refuses one its own roster does not give the
     /// person.
@@ -886,10 +886,10 @@ impl AssistantJob {
             || !self
                 .skills
                 .iter()
-                .all(|skill| skill_name(skill) && skills.insert(skill.as_str()))
+                .all(|skill| skill_ref(skill).is_some() && skills.insert(skill.as_str()))
         {
             return Err(format!(
-                "skills are more than {}, repeated or not skill names",
+                "skills are more than {}, repeated or not `overlay/skill` names",
                 limits.skills
             ));
         }
@@ -1517,13 +1517,14 @@ mod tests {
     #[test]
     fn a_job_names_its_skills_once_each_and_a_mode_installs_them_somewhere() {
         let mut given = job();
-        given.skills = vec!["charts".to_owned(), "report-writer".to_owned()];
+        given.skills = vec!["eng/charts".to_owned(), "eng/report-writer".to_owned()];
         assert_eq!(given.validate(&limits()), Ok(()));
         for skills in [
-            vec!["charts".to_owned(), "charts".to_owned()],
-            vec!["../charts".to_owned()],
-            vec!["Charts".to_owned()],
-            (0..=64).map(|n| format!("skill-{n}")).collect(),
+            vec!["charts".to_owned()],
+            vec!["eng/charts".to_owned(), "eng/charts".to_owned()],
+            vec!["eng/../charts".to_owned()],
+            vec!["eng/Charts".to_owned()],
+            (0..=64).map(|n| format!("eng/skill-{n}")).collect(),
         ] {
             let mut bad = job();
             bad.skills = skills;

@@ -1338,8 +1338,7 @@ impl Roster {
                     definition.resolve(id, &fragments, &agents_file.display())?,
                 );
             }
-            if let Some(mut assistant) = document.assistant {
-                assistant.resolve_paths(&root);
+            if let Some(assistant) = document.assistant {
                 assistant
                     .validate()
                     .map_err(|reason| error(format!("{}: {reason}", agents_file.display())))?;
@@ -3104,12 +3103,10 @@ pub(crate) struct RosterDefinitions {
 /// [`AssistantSettings::validate`] and the roster settings by [`RosterSettings::validate`].
 /// `source` names where they came from in error messages.
 ///
-/// Agents are resolved here, `extends` included, so the roster holds them complete. A
-/// relative skill path in the assistant settings is resolved against `base` when given.
+/// Agents are resolved here, `extends` included, so the roster holds them complete.
 pub(crate) fn roster_from_definitions(
     definitions: RosterDefinitions,
     covers: Covers,
-    base: Option<&Path>,
     source: &dyn fmt::Display,
 ) -> Result<Roster, RosterError> {
     let RosterDefinitions {
@@ -3171,11 +3168,8 @@ pub(crate) fn roster_from_definitions(
     }
     let assistant = match assistant {
         Some(definition) => {
-            let mut settings: AssistantSettings = records::from_json(&definition)
+            let settings: AssistantSettings = records::from_json(&definition)
                 .map_err(|reason| error(format!("{source}: assistant: {reason}")))?;
-            if let Some(base) = base {
-                settings.resolve_paths(base);
-            }
             settings
                 .validate()
                 .map_err(|reason| error(format!("{source}: {reason}")))?;
@@ -4662,34 +4656,22 @@ sources = {{ jira = \"GUA\" }}\n",
     }
 
     #[test]
-    fn a_skill_path_in_agents_toml_is_relative_to_its_directory_and_its_skill_md_is_read() {
+    fn a_skill_in_agents_toml_is_an_overlay_and_a_skill_name() {
         let directory = TestDirectory::new();
         directory.write(
-            "skills/charts/SKILL.md",
-            "---\nname: charts\ndescription: Draws charts.\nallowed-tools: Bash\n---\nDraw.\n",
+            "agents.toml",
+            "[assistant]\nskills = [\"engineering/charts\"]\n",
         );
-        let pin = crate::ProjectManifest::read_tree(&directory.0.join("skills/charts"))
-            .unwrap()
-            .digest();
-        let agents = |extra: &str| {
-            format!(
-                "[assistant]\n{extra}[assistant.skills.charts]\npath = \"skills/charts\"\n\
-                 pin = \"{pin}\"\n"
-            )
-        };
-        directory.write("agents.toml", &agents(""));
-        let refused = Roster::load(&directory.0).unwrap_err().to_string();
-        assert!(
-            refused.contains("assistant.skills.charts") && refused.contains("allowed-tools"),
-            "{refused}"
-        );
-        directory.write("agents.toml", &agents("skills_allow_tools = true\n"));
         let roster = Roster::load(&directory.0).unwrap();
-        let path = roster.assistant().skills()["charts"].path();
-        assert_eq!(
-            Path::new(path),
-            directory.0.join("skills").join("charts").as_path()
-        );
+        assert_eq!(roster.assistant().skills(), ["engineering/charts"]);
+        for bad in ["charts", "engineering/Charts", "a/b/c"] {
+            directory.write(
+                "agents.toml",
+                &format!("[assistant]\nskills = [\"{bad}\"]\n"),
+            );
+            let refused = Roster::load(&directory.0).unwrap_err().to_string();
+            assert!(refused.contains("assistant.skills"), "{bad}: {refused}");
+        }
     }
 
     /// A chain of `levels` Operations, `L1` the root and each next one its child.

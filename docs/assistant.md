@@ -684,35 +684,44 @@ Codex runs her commands with no sandbox (`danger-full-access`), the weakening ab
 ## Her skills
 
 Moneypenny can use [Claude Code skills](https://code.claude.com/docs/en/skills), but only
-those of a catalog in the global `agents.toml`, each pinned to the exact files it was
-reviewed with:
+those of [overlays](agents.md#overlays) the Station has an `[overlay.<name>]` record for. Her
+catalog in the global `agents.toml` names each as `overlay/skill`, the skill `skill` of the
+overlay `overlay`; the overlay's own pin (`ai6 overlay pin DIR`) holds it to the exact files it
+was reviewed with:
 
 ```toml
-[assistant.skills.report-writer]
-path = "skills/report-writer"     # absolute, or relative to this configuration directory
-pin = "sha256:..."                # ai6 assistant pin-skill skills/report-writer
+[assistant]
+skills = ["engineering/report-writer", "engineering/charts"]
 
 [assistant.group.contractors]     # a directory group
 skills = []
 
 [assistant.person."eve@sis"]      # one person
-skills = ["report-writer"]
+skills = ["engineering/report-writer"]
 ```
 
-`ai6 assistant pin-skill DIR` prints every file of the skill directory with its SHA-256 and
-the `pin`: the digest of one line per file, path and digest, the same tree digest an
-[overlay](agents.md#overlays)'s pin is, so `.git`, `node_modules` and the other names AOS excludes
-are not part of it. Change any byte, add or remove a file, and the pin does not match. Everyone is given every catalog skill; a group's table,
-and a person's, may leave some out, never add one, and a person in several groups keeps only
-what all of their tables keep. These are the same tables that narrow [her scripts and the
+Her harness knows a skill by the part after the `/` (`ai6:report-writer`), so two entries may
+not end in the same name. Everyone is given every catalog skill; a group's table, and a
+person's, may leave some out, never add one, and a person in several groups keeps only what all
+of their tables keep. These are the same tables that narrow [her scripts and the
 web](#her-scripts-and-the-web): one table may set `skills` beside `interpreters` or `network`.
 
-When the roster loads, each skill's `SKILL.md` is read and the load fails, naming the skill,
-when:
+Only `skills/<skill>/` of the overlay reaches her. Its `bin/`, `lib/`, rules, context and
+environment are never hers: she is not on its `PATH`, and its root variable is not set for her.
+There is no `ai6 assistant pin-skill` and no `[assistant.skills.<name>]` table: a skill is
+issued the way an Agent's are.
 
-- it has no `pin` (unless `skills_unpinned = true`);
+When the roster loads, each entry must be `overlay/skill`, an overlay name AOS accepts and a
+skill name of 1 to 64 lowercase letters, digits and `-`; the load fails naming the entry
+otherwise. The roster cannot read an overlay, which lives in the Station's loadout document, so
+the rest is checked on the Station when her harness starts. The overlay is fetched and verified
+against its pin (an unpinned overlay only under `[overlays] unpinned`), and the skill's
+`SKILL.md` is read; the skill is left out, with the reason logged, when:
+
+- the Station has no `[overlay.<name>]` of that name, or the overlay does not match its pin;
+- the overlay has no `skills/<skill>/`;
 - its front matter is not YAML between two `---` lines, or does not have `name` equal to the
-  catalog's name and a `description`;
+  skill's name and a `description`;
 - its front matter has any key but `name`, `description`, `when_to_use`, `argument-hint`,
   `arguments`, `disable-model-invocation`, `user-invocable`, `disallowed-tools`, `paths`,
   `metadata`, `license` and `compatibility`, or it injects a command (`` !`command` ``, or a
@@ -721,22 +730,23 @@ when:
   rest of the Run, an injected command runs before she reads the skill, and `model`,
   `effort` or `context` change her Run, so none of these loads by default.
 
-`skills_unpinned` and `skills_allow_tools` are weakenings, logged and reported at check-in as
-`allow_elevated` is, and so is a SHA-1 pin. The skill directories must be readable wherever
-the roster is loaded: by every Station and by Universal Exports. A SQL roster gives absolute
-paths.
+`skills_allow_tools` is a weakening, logged and reported at check-in as `allow_elevated` is.
+The gateway holds no overlay, so the `/` menu of the app names each skill with the overlay it
+comes from and cannot tell one kept for the model (`user-invocable: false`) from one a person
+may run.
 
 With each message Universal Exports sends the skills the person is given, with the person's
-directory groups. The Station takes only names its own roster gives that person (its catalog,
+directory groups. The Station takes only entries its own roster gives that person (its catalog,
 less what its own group and person tables leave out), as it caps her scripts and network, and
-restarts her harness when anything it started under changes: her skills, a skill's path or
-pin in its catalog, `skills_allow_tools` or `skills_unpinned`, her scripts and network, her
-repositories (a group she left takes its `shared/` checkout with it) or her tool token. Before her harness starts it copies each skill into
-her working directory's `.claude/skills/<name>/`, never through a link, then checks the copy
-against its pin and its `SKILL.md` again. A skill that does not match is left out: the
-Station logs `ai6: assistant skill <name> does not match its pin` (or why else it was not
-installed), files a `provider` finding in its logbook, and the conversation is told. Her
-standing text lists the skills she has. She cannot write there: no path with a name
+restarts her harness when anything it started under changes: her skills, an overlay's pin,
+`skills_allow_tools`, her scripts and network, her repositories (a group she left takes its
+`shared/` checkout with it) or her tool token. Before her harness starts it fetches each
+overlay to the Station's overlay store, verified against its pin, and copies the skill's
+directory into her working directory's `.claude/skills/<skill>/`, never through a link, then
+checks the copy's `SKILL.md` again. A skill that cannot be had is left out: the Station logs
+`ai6: assistant skill <overlay>/<skill> was not installed: <why>` (an overlay that does not
+match its pin says so), files a `provider` finding in its logbook, and the conversation is told.
+Her standing text lists the skills she has. She cannot write there: no path with a name
 starting with `.` is hers to write, and her scripts' sandbox denies writes to `.claude`.
 
 Claude Code started with `--restricted` loads no skill from the working directory, the
@@ -1385,7 +1395,6 @@ person's or everyone's for someone who holds both actions.
 | Interpreters her scripts may run | `python3`, in the harness's sandbox | `[assistant] interpreters` |
 | Hosts her web tools and scripts reach | none (`denied`) | `[assistant] network`, `allowed_hosts`; a pool's `assistant_network`, `assistant_allowed_hosts` |
 | Scripts where the harness has no sandbox | none | `[assistant] unsandboxed_scripts` |
-| Skills | none | `[assistant.skills.<name>]` (`path`, `pin`) |
+| Skills | none | `[assistant] skills`, each `overlay/skill` |
 | Narrower scripts, network and skills for a group or a person | none | `[assistant.group.<group>]`, `[assistant.person.<id>]` |
-| Load a skill without a pin | no | `[assistant] skills_unpinned` |
 | Load a skill that grants tools, registers hooks or runs commands | no | `[assistant] skills_allow_tools` |

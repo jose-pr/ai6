@@ -60,6 +60,7 @@ use super::{DaemonState, credentials, medical, station_terminal, unix_now, vetti
 use crate::bounds::TimeLimit;
 use crate::directorates::m::assistant::{
     AssistantDeskLimits, AssistantLimits, AssistantSettings, NetworkPolicy, network_weakening,
+    skill_ref,
 };
 use crate::directorates::m::identity::{MissionId, RunId};
 use crate::directorates::m::roster::{Agent, RouteRef};
@@ -864,7 +865,7 @@ impl Desk {
     }
 
     /// Refuses a job giving a skill this Station's own roster does not give its person: one
-    /// outside the catalog (`[assistant.skills]`), or one a table of the person or of a group
+    /// outside the catalog (`[assistant] skills`), or one a table of the person or of a group
     /// the job names leaves out ([`AssistantSettings::skills_for`]); a job with no `person_id`
     /// is given none. Universal Exports' word is not taken for what she may load.
     ///
@@ -881,7 +882,7 @@ impl Desk {
         };
         match job.skills.iter().find(|skill| !given.contains(skill)) {
             Some(skill) => Err(format!(
-                "skill {skill:?} is not one this Station's roster ([assistant.skills]) gives the \
+                "skill {skill:?} is not one this Station's roster ([assistant] skills) gives the \
                  person, so nothing was done"
             )),
             None => Ok(()),
@@ -1600,9 +1601,9 @@ impl Desk {
     }
 
     /// A digest of what a harness for `job` starts under, past its token's expiry: the tool
-    /// token it is handed, `reach`, the repositories of its workspace, its skills with the path
-    /// and pin this Station's catalog gives each, and the catalog settings that decide how they
-    /// load (`skills_allow_tools`, `skills_unpinned`). A running harness started under another
+    /// token it is handed, `reach`, the repositories of its workspace, its skills with the pin of
+    /// the overlay this Station's catalog gives each, and the catalog settings that decide how they
+    /// load (`skills_allow_tools`). A running harness started under another
     /// is restarted, so a narrowed or withdrawn permission never outlives its message.
     fn started_under(&self, job: &AssistantJob, reach: &AssistantReach) -> String {
         let state = self.state.current();
@@ -1611,14 +1612,19 @@ impl Desk {
             .skills
             .iter()
             .map(|name| {
-                let entry = settings.skills().get(name);
-                (
-                    name,
-                    entry.map(|skill| skill.path().to_owned()),
-                    entry
-                        .and_then(|skill| skill.pin())
-                        .map(|pin| pin.to_string()),
-                )
+                let pin = skill_ref(name)
+                    .and_then(|(overlay, _)| {
+                        state
+                            .station
+                            .credentials
+                            .catalog()
+                            .and_then(|catalog| {
+                                catalog.overlays().get(&coqui_aos::normalize_name(overlay))
+                            })
+                            .and_then(|record| record.pin())
+                    })
+                    .map(|pin| pin.to_string());
+                (name, pin)
             })
             .collect();
         let under = serde_json::json!({
@@ -1627,7 +1633,6 @@ impl Desk {
             "workspace": job.workspace.as_ref().map(|workspace| (&workspace.personal, &workspace.shared)),
             "skills": skills,
             "skills_allow_tools": settings.skills_allow_tools(),
-            "skills_unpinned": settings.skills_unpinned(),
             "routes": state.roster.agent(None, &job.agent_id).ok().map(|agent| {
                 agent
                     .route_list()
@@ -4058,15 +4063,35 @@ mod tests {
         script: Script,
         resumed: Script,
     ) -> Fixture {
+        on_station_with(agents, "", elevated, resumable, idle, script, resumed)
+    }
+
+    /// [`on_station`] on a Station whose loadout document also holds `loadouts`, such as the
+    /// `[overlay.<name>]` records her skills come from.
+    fn on_station_with(
+        agents: &str,
+        loadouts: &str,
+        elevated: std::io::Result<bool>,
+        resumable: bool,
+        idle: Duration,
+        script: Script,
+        resumed: Script,
+    ) -> Fixture {
         let root = tempfile::tempdir().unwrap();
         let mut state = test_state(root.path(), "", agents);
-        state.station = state.station.clone().with_loadouts(
-            "[loadout.moneypenny]
-             env = { PATH = \"/opt/moneypenny/bin\", LOADOUT_TOOL_MODE = \"fast\" }
-"
-            .parse()
-            .unwrap(),
-        );
+        state.station = state
+            .station
+            .clone()
+            .with_state_dir(root.path().join("state"))
+            .with_loadouts(
+                format!(
+                    "[loadout.moneypenny]
+             env = {{ PATH = \"/opt/moneypenny/bin\", LOADOUT_TOOL_MODE = \"fast\" }}
+{loadouts}"
+                )
+                .parse()
+                .unwrap(),
+            );
         let asked = Arc::new(Mutex::new(Asked::default()));
         let reports = Arc::new(Mutex::new(Vec::new()));
         let sink = reports.clone();
@@ -7901,52 +7926,70 @@ event_bytes = 7
         fixture.desk.close_all();
     }
 
-    /// A catalog of two skills under `catalog`, each pinned as `ai6 assistant pin-skill`
-    /// prints it: the roster's agents file.
-    fn skills_catalog(catalog: &Path) -> String {
-        let mut agents = AGENTS.to_owned();
+    /// An overlay `eng` under `catalog` giving two skills, pinned as `ai6 overlay pin` prints
+    /// it, with a `bin/` and a rule she must not get: the roster's agents file (her catalog) and
+    /// the loadout document's overlay record.
+    fn skills_catalog(catalog: &Path) -> (String, String) {
+        use crate::station::overlays::testing::{overlay_dir, pin_of};
+        let mut files: Vec<(String, String)> = Vec::new();
         for name in ["charts", "report-writer"] {
-            let dir = catalog.join(name);
-            std::fs::create_dir_all(dir.join("scripts")).unwrap();
-            std::fs::write(
-                dir.join("SKILL.md"),
+            files.push((
+                format!("skills/{name}/SKILL.md"),
                 format!(
                     "---\nname: {name}\ndescription: Makes {name}.\n---\n\nSee reference.md.\n"
                 ),
-            )
-            .unwrap();
-            std::fs::write(dir.join("reference.md"), "How it is done.\n").unwrap();
-            std::fs::write(dir.join("scripts").join("run.py"), "print('done')\n").unwrap();
-            let pin = crate::ProjectManifest::read_tree(&dir).unwrap().digest();
-            agents.push_str(&format!(
-                "[assistant.skills.{name}]\npath = '{}'\npin = '{pin}'\n",
-                dir.display()
+            ));
+            files.push((
+                format!("skills/{name}/reference.md"),
+                "How it is done.\n".to_owned(),
+            ));
+            files.push((
+                format!("skills/{name}/scripts/run.py"),
+                "print('done')\n".to_owned(),
             ));
         }
-        agents
+        // A skill that asks for tools of its own loads only with `skills_allow_tools`.
+        files.push((
+            "skills/risky/SKILL.md".to_owned(),
+            "---\nname: risky\ndescription: Asks for tools.\nallowed-tools: Bash\n---\n\nDo.\n"
+                .to_owned(),
+        ));
+        files.push(("bin/tool".to_owned(), "#!/bin/sh\n".to_owned()));
+        files.push(("rules/r.md".to_owned(), "A rule.\n".to_owned()));
+        let borrowed: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(path, text)| (path.as_str(), text.as_str()))
+            .collect();
+        let dir = overlay_dir(catalog, "eng", &borrowed);
+        let pin = pin_of(&dir);
+        let agents =
+            format!("{AGENTS}[assistant]\nskills = [\"eng/charts\", \"eng/report-writer\"]\n");
+        let loadouts = format!("[overlay.eng]\npath = '{}'\npin = '{pin}'\n", dir.display());
+        (agents, loadouts)
+    }
+
+    /// Removes the overlay store a test's Station made; its trees are read-only.
+    fn release_overlays(fixture: &Fixture) {
+        crate::station::overlays::testing::release_store(&fixture._root.path().join("state"));
     }
 
     #[tokio::test]
-    async fn a_pinned_skill_is_installed_for_her_and_a_changed_one_is_left_out_and_reported() {
-        use crate::directorates::registry::logbook::StationFindingKind;
-
+    async fn an_overlays_skill_is_installed_for_her_and_nothing_else_of_the_overlay() {
         let catalog = tempfile::tempdir().unwrap();
-        let fixture = on_station(
-            &skills_catalog(catalog.path()),
+        let (agents, loadouts) = skills_catalog(catalog.path());
+        let fixture = on_station_with(
+            &agents,
+            &loadouts,
             Ok(false),
             true,
             IDLE,
             Script::Answers,
             Script::Answers,
         );
-        // One byte of report-writer changes after the roster pinned it.
-        std::fs::write(
-            catalog.path().join("report-writer").join("reference.md"),
-            "How it is done!\n",
-        )
-        .unwrap();
         let given = AssistantJob {
-            skills: vec!["charts".to_owned(), "report-writer".to_owned()],
+            // Only what the job names is installed: report-writer is in the catalog and the
+            // overlay, and is not asked for.
+            skills: vec!["eng/charts".to_owned()],
             // Skills are given to a person.
             person_id: Some("eve".to_owned()),
             ..job("c-k", "Chart the week.")
@@ -7972,10 +8015,10 @@ event_bytes = 7
             crate::ProjectManifest::read_tree(&installed)
                 .unwrap()
                 .digest(),
-            crate::ProjectManifest::read_tree(&catalog.path().join("charts"))
+            crate::ProjectManifest::read_tree(&catalog.path().join("eng/skills/charts"))
                 .unwrap()
                 .digest(),
-            "the copy is what was pinned"
+            "the copy is the overlay's skill"
         );
         let manifest: serde_json::Value = serde_json::from_slice(
             &std::fs::read(plugin.join(".claude-plugin").join("plugin.json")).unwrap(),
@@ -7983,44 +8026,20 @@ event_bytes = 7
         .unwrap();
         assert_eq!(manifest["name"], "ai6");
         assert!(!plugin.join("skills").join("report-writer").exists());
-
-        let logged = fixture.logged.lock().unwrap().clone();
-        assert!(
-            logged
-                .iter()
-                .any(|line| line == "assistant skill report-writer does not match its pin"),
-            "{logged:?}"
-        );
-        let logbook = fixture.desk.state.intake.logbook("test").unwrap();
-        let finding = &logbook.last().unwrap().findings[0];
-        assert_eq!(finding.kind, StationFindingKind::Provider);
-        assert_eq!(
-            finding.text,
-            "assistant skill report-writer does not match its pin"
-        );
-        let notices: Vec<String> = events(&fixture, "c-k")
-            .into_iter()
-            .filter(|event| event.kind == EVENT_NOTICE)
-            .filter_map(|event| event.text)
-            .collect();
-        assert!(
-            notices
-                .iter()
-                .any(|notice| notice.contains("\"report-writer\"")),
-            "{notices:?}"
-        );
-        fixture.desk.close_all();
+        // The overlay's programs and rules are never hers: not in her plugin, not on her PATH.
+        assert!(!plugin.join("bin").exists() && !plugin.join("rules").exists());
+        assert!(!area.join("bin").exists());
 
         // A skill the Station's own catalog lacks is refused, and nothing starts.
         let unknown = AssistantJob {
-            skills: vec!["lockpicking".to_owned()],
+            skills: vec!["eng/lockpicking".to_owned()],
             person_id: Some("eve".to_owned()),
             ..job("c-u", "Open it.")
         };
         fixture.desk.handle(unknown).await;
         assert_eq!(kinds(&fixture, "c-u"), [EVENT_REJECTED]);
         let reason = events(&fixture, "c-u")[0].text.clone().unwrap();
-        assert!(reason.contains("\"lockpicking\""), "{reason}");
+        assert!(reason.contains("\"eng/lockpicking\""), "{reason}");
         assert_eq!(fixture.asked.lock().unwrap().starts.len(), 1);
 
         // Without skills she starts as before: no Skill tool, no plugin directory.
@@ -8031,13 +8050,108 @@ event_bytes = 7
         assert!(mode.skills.is_empty() && mode.skills_dir.is_none());
         assert!(!Path::new(&start.working_directory).join(".claude").exists());
         fixture.desk.close_all();
+        release_overlays(&fixture);
+    }
+
+    #[tokio::test]
+    async fn an_overlay_that_does_not_match_its_pin_or_lacks_the_skill_is_left_out_and_reported() {
+        use crate::directorates::registry::logbook::StationFindingKind;
+
+        let catalog = tempfile::tempdir().unwrap();
+        let (agents, loadouts) = skills_catalog(catalog.path());
+        // A skill the catalog names that the overlay does not have.
+        let agents = format!("{agents}\n").replace(
+            "\"eng/report-writer\"]",
+            "\"eng/report-writer\", \"eng/absent\", \"eng/risky\"]",
+        );
+        let fixture = on_station_with(
+            &agents,
+            &loadouts,
+            Ok(false),
+            true,
+            IDLE,
+            Script::Answers,
+            Script::Answers,
+        );
+        let given = |conversation: &str| AssistantJob {
+            skills: vec![
+                "eng/charts".to_owned(),
+                "eng/absent".to_owned(),
+                "eng/risky".to_owned(),
+            ],
+            person_id: Some("eve".to_owned()),
+            ..job(conversation, "Chart the week.")
+        };
+        fixture.desk.handle(given("c-a")).await;
+        until(|| kinds(&fixture, "c-a").contains(&EVENT_COMPLETED.to_owned())).await;
+        let mode = fixture.asked.lock().unwrap().starts[0]
+            .assistant
+            .clone()
+            .unwrap();
+        assert_eq!(
+            mode.skills,
+            ["charts"],
+            "the skill the overlay lacks is out"
+        );
+        let logged = fixture.logged.lock().unwrap().clone();
+        assert!(
+            logged
+                .iter()
+                .any(|line| line.starts_with("assistant skill eng/absent was not installed")),
+            "{logged:?}"
+        );
+        fixture.desk.close_all();
+
+        // One byte of the overlay changes after the pin: no skill of it is installed.
+        std::fs::write(
+            catalog
+                .path()
+                .join("eng/skills/report-writer")
+                .join("reference.md"),
+            "How it is done!\n",
+        )
+        .unwrap();
+        // The store is emptied, so the next fetch reads the changed source.
+        crate::station::overlays::testing::release_store(&fixture._root.path().join("state"));
+        fixture.desk.handle(given("c-b")).await;
+        until(|| kinds(&fixture, "c-b").contains(&EVENT_COMPLETED.to_owned())).await;
+        let mode = fixture.asked.lock().unwrap().starts[1]
+            .assistant
+            .clone()
+            .unwrap();
+        assert!(mode.skills.is_empty(), "{mode:?}");
+        let logged = fixture.logged.lock().unwrap().clone();
+        assert!(
+            logged.iter().any(|line| line
+                .starts_with("assistant skill eng/charts was not installed")
+                && line.contains("not its pin")),
+            "{logged:?}"
+        );
+        let logbook = fixture.desk.state.intake.logbook("test").unwrap();
+        let finding = &logbook.last().unwrap().findings[0];
+        assert_eq!(finding.kind, StationFindingKind::Provider);
+        let notices: Vec<String> = events(&fixture, "c-b")
+            .into_iter()
+            .filter(|event| event.kind == EVENT_NOTICE)
+            .filter_map(|event| event.text)
+            .collect();
+        assert!(
+            notices
+                .iter()
+                .any(|notice| notice.contains("\"eng/charts\"")),
+            "{notices:?}"
+        );
+        fixture.desk.close_all();
+        release_overlays(&fixture);
     }
 
     #[tokio::test]
     async fn a_harness_that_cannot_keep_to_her_skills_gets_none_and_she_is_told() {
         let catalog = tempfile::tempdir().unwrap();
-        let fixture = on_station(
-            &skills_catalog(catalog.path()),
+        let (agents, loadouts) = skills_catalog(catalog.path());
+        let fixture = on_station_with(
+            &agents,
+            &loadouts,
             Ok(false),
             true,
             IDLE,
@@ -8046,7 +8160,7 @@ event_bytes = 7
         );
         *fixture.no_skills.lock().unwrap() = Some("it keeps no list of skills".to_owned());
         let given = AssistantJob {
-            skills: vec!["charts".to_owned()],
+            skills: vec!["eng/charts".to_owned()],
             person_id: Some("eve".to_owned()),
             ..job("c-ns", "Chart the week.")
         };
@@ -8076,17 +8190,17 @@ event_bytes = 7
             "{logged:?}"
         );
         fixture.desk.close_all();
+        release_overlays(&fixture);
     }
 
     #[tokio::test]
     async fn a_skill_the_stations_tables_leave_out_is_refused_and_a_changed_list_restarts_her() {
         let catalog = tempfile::tempdir().unwrap();
-        let agents = format!(
-            "{}[assistant.group.contractors]\nskills = ['charts']\n",
-            skills_catalog(catalog.path())
-        );
-        let fixture = on_station(
+        let (agents, loadouts) = skills_catalog(catalog.path());
+        let agents = format!("{agents}[assistant.group.contractors]\nskills = ['eng/charts']\n");
+        let fixture = on_station_with(
             &agents,
+            &loadouts,
             Ok(false),
             true,
             IDLE,
@@ -8103,17 +8217,17 @@ event_bytes = 7
         // The gateway gave a contractor a skill the Station's group table leaves out.
         fixture
             .desk
-            .handle(given("c-w", "Write it up.", &["report-writer"]))
+            .handle(given("c-w", "Write it up.", &["eng/report-writer"]))
             .await;
         assert_eq!(kinds(&fixture, "c-w"), [EVENT_REJECTED]);
         let reason = events(&fixture, "c-w")[0].text.clone().unwrap();
-        assert!(reason.contains("\"report-writer\""), "{reason}");
+        assert!(reason.contains("\"eng/report-writer\""), "{reason}");
 
         // With no group list the Station cannot apply the table: refused, not skipped.
         let unresolved = AssistantJob {
             groups: None,
             images: Vec::new(),
-            ..given("c-v", "Chart it.", &["charts"])
+            ..given("c-v", "Chart it.", &["eng/charts"])
         };
         fixture.desk.handle(unresolved).await;
         assert_eq!(kinds(&fixture, "c-v"), [EVENT_REJECTED]);
@@ -8125,7 +8239,7 @@ event_bytes = 7
             person_id: None,
             groups: None,
             images: Vec::new(),
-            ..given("c-z", "Chart it.", &["charts"])
+            ..given("c-z", "Chart it.", &["eng/charts"])
         };
         fixture.desk.handle(anonymous).await;
         assert_eq!(kinds(&fixture, "c-z"), [EVENT_REJECTED]);
@@ -8134,7 +8248,7 @@ event_bytes = 7
         // A skill it gives starts her with it; the next message without it restarts her.
         fixture
             .desk
-            .handle(given("c-c", "first", &["charts"]))
+            .handle(given("c-c", "first", &["eng/charts"]))
             .await;
         until(|| kinds(&fixture, "c-c").contains(&EVENT_COMPLETED.to_owned())).await;
         let mode = fixture.asked.lock().unwrap().starts[0]
@@ -8163,5 +8277,6 @@ event_bytes = 7
         assert!(mode.skills.is_empty(), "restarted without the skill");
         drop(asked);
         fixture.desk.close_all();
+        release_overlays(&fixture);
     }
 }

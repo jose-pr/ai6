@@ -629,7 +629,7 @@ characters, `<` or `>`; `email` else `<16 hex>@people.ai6.invalid`). Every messa
 carries, read from the roster for each message, `reach`: `AssistantSettings::reach_for(person,
 groups)`, the deployment's scripts and network narrowed by the tables of the person's Directory
 groups and their own; `skills`: `AssistantSettings::skills_for(person, groups)`, the catalog
-(`[assistant.skills]`) less what the same tables leave out; and `groups` (the person's
+(`[assistant] skills`, each `overlay/skill`) less what the same tables leave out; and `groups` (the person's
 Directory groups), so the Station re-caps both by its own roster's tables rather than trust the
 gateway's narrowing. A conversation carries no mark of what she read; tool results stay framed in
 `<ai6-data>`. A proposal carries `read`, the read tools called since

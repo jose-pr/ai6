@@ -1,10 +1,8 @@
 //! What she takes after `/` in the app's composer: the skills the person is given, and the
 //! commands her harness announced for the conversation (`EVENT_COMMANDS`).
 
-use std::path::Path;
-
 use ai6::AssistantCommand;
-use ai6::directorates::q::overlays::skill_summary;
+use ai6::directorates::m::assistant::{skill_ref, skill_short};
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
@@ -46,7 +44,7 @@ pub(super) fn invocation(message: &str, skills: &[String]) -> Option<String> {
     let (name, arguments) = rest
         .split_once(char::is_whitespace)
         .map_or((rest, ""), |(name, arguments)| (name, arguments.trim()));
-    if !skills.iter().any(|skill| skill == name) {
+    if !skills.iter().any(|skill| skill_short(skill) == name) {
         return None;
     }
     Some(if arguments.is_empty() {
@@ -85,28 +83,22 @@ pub(crate) async fn list(
         .map_err(|_| ApiError::unavailable())?;
     let mut commands: Vec<Value> = Vec::new();
     if handler_runs_skills(&gateway, &assistant.config().agent_id).await {
-        let paths: Vec<(String, String)> = settings
-            .skills_for(&person.id, &person.groups)
-            .into_iter()
-            .filter_map(|name| {
-                let path = settings.skills().get(&name)?.path().to_owned();
-                Some((name, path))
-            })
-            .collect();
-        let read = tokio::task::spawn_blocking(move || {
-            paths
-                .into_iter()
-                .filter_map(|(name, path)| {
-                    let summary = skill_summary(Path::new(&path))?;
-                    summary.user_invocable.then_some((name, summary))
-                })
-                .collect::<Vec<_>>()
-        })
-        .await
-        .map_err(|_| ApiError::unavailable())?;
-        commands.extend(read.into_iter().map(|(name, summary)| {
-            command(&name, &summary.description, summary.argument_hint, "skill")
-        }));
+        // The gateway holds no overlay, so it cannot read a skill's own description or tell one
+        // kept for the model from one a person may run: it names the overlay each comes from.
+        commands.extend(
+            settings
+                .skills_for(&person.id, &person.groups)
+                .iter()
+                .filter_map(|entry| {
+                    let (overlay, skill) = skill_ref(entry)?;
+                    Some(command(
+                        skill,
+                        &format!("The skill {skill} of the overlay {overlay}."),
+                        None,
+                        "skill",
+                    ))
+                }),
+        );
     }
     if let Some(id) = query.conversation.as_deref() {
         let announced: Vec<AssistantCommand> = {

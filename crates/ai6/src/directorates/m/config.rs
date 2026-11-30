@@ -2313,10 +2313,9 @@ pub(crate) fn check_placement(
 pub(crate) fn assemble_loading(
     revision: ConfigRevision,
     view: &Layer,
-    base: Option<&Path>,
     source: &dyn fmt::Display,
 ) -> Result<ConfigSnapshot, RosterError> {
-    let first = match assemble(revision, view, base, source) {
+    let first = match assemble(revision, view, source) {
         Ok(snapshot) => return Ok(snapshot),
         Err(first) => first,
     };
@@ -2327,7 +2326,7 @@ pub(crate) fn assemble_loading(
     if refused.is_empty() {
         return Err(first);
     }
-    match assemble(revision, &kept, base, source) {
+    match assemble(revision, &kept, source) {
         Ok(mut snapshot) => {
             snapshot.refused = refused;
             if let Some((_, migrated)) = moved {
@@ -2340,11 +2339,10 @@ pub(crate) fn assemble_loading(
 }
 
 /// Builds and checks the configuration of one view: the roster, every Agent resolved, and the
-/// settings. A relative path in the assistant settings is resolved against `base`.
+/// settings.
 pub(crate) fn assemble(
     revision: ConfigRevision,
     view: &Layer,
-    base: Option<&Path>,
     source: &dyn fmt::Display,
 ) -> Result<ConfigSnapshot, RosterError> {
     let moved = migrate::migrated(view);
@@ -2390,7 +2388,6 @@ pub(crate) fn assemble(
             settings,
         },
         covers,
-        base,
         source,
     )?;
     roster

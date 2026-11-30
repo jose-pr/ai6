@@ -833,10 +833,9 @@ pub fn ai6::directorates::m::assistant::AssistantSettings::reach_for(&self, &str
 pub fn ai6::directorates::m::assistant::AssistantSettings::shared(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::m::assistant::SharedRepo>
 pub fn ai6::directorates::m::assistant::AssistantSettings::shared_for<'a>(&'a self, &[alloc::string::String]) -> impl core::iter::traits::iterator::Iterator<Item = (&'a str, &'a ai6::directorates::m::assistant::SharedRepo)>
 pub fn ai6::directorates::m::assistant::AssistantSettings::shared_named(&self, &str, &[alloc::string::String]) -> core::option::Option<&ai6::directorates::m::assistant::SharedRepo>
-pub fn ai6::directorates::m::assistant::AssistantSettings::skills(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::m::assistant::SkillEntry>
+pub fn ai6::directorates::m::assistant::AssistantSettings::skills(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::m::assistant::AssistantSettings::skills_allow_tools(&self) -> bool
 pub fn ai6::directorates::m::assistant::AssistantSettings::skills_for(&self, &str, &[alloc::string::String]) -> alloc::vec::Vec<alloc::string::String>
-pub fn ai6::directorates::m::assistant::AssistantSettings::skills_unpinned(&self) -> bool
 pub fn ai6::directorates::m::assistant::AssistantSettings::unsandboxed_scripts(&self) -> bool
 pub fn ai6::directorates::m::assistant::AssistantSettings::validate(&self) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::directorates::m::assistant::AssistantSettings::views(&self) -> &ai6::directorates::m::assistant::AssistantViewLimits
@@ -855,9 +854,8 @@ pub fn ai6::directorates::m::assistant::AssistantSettings::with_pages(self, ai6:
 pub fn ai6::directorates::m::assistant::AssistantSettings::with_person(self, impl core::convert::Into<alloc::string::String>, ai6::directorates::m::assistant::AssistantNarrowing) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettings::with_personal_repo(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettings::with_shared(self, impl core::convert::Into<alloc::string::String>, ai6::directorates::m::assistant::SharedRepo) -> Self
-pub fn ai6::directorates::m::assistant::AssistantSettings::with_skill(self, impl core::convert::Into<alloc::string::String>, ai6::directorates::m::assistant::SkillEntry) -> Self
+pub fn ai6::directorates::m::assistant::AssistantSettings::with_skill(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettings::with_skills_allow_tools(self, bool) -> Self
-pub fn ai6::directorates::m::assistant::AssistantSettings::with_skills_unpinned(self, bool) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettings::with_unsandboxed_scripts(self, bool) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettings::with_views(self, ai6::directorates::m::assistant::AssistantViewLimits) -> Self
 impl core::default::Default for ai6::directorates::m::assistant::AssistantSettings
@@ -892,12 +890,6 @@ pub fn ai6::directorates::m::assistant::SharedRepo::new(impl core::convert::Into
 pub fn ai6::directorates::m::assistant::SharedRepo::repo(&self) -> &str
 pub fn ai6::directorates::m::assistant::SharedRepo::writable(self, bool) -> Self
 pub fn ai6::directorates::m::assistant::SharedRepo::write(&self) -> bool
-pub struct ai6::directorates::m::assistant::SkillEntry
-impl ai6::directorates::m::assistant::SkillEntry
-pub fn ai6::directorates::m::assistant::SkillEntry::new(impl core::convert::Into<alloc::string::String>) -> Self
-pub fn ai6::directorates::m::assistant::SkillEntry::path(&self) -> &str
-pub fn ai6::directorates::m::assistant::SkillEntry::pin(&self) -> core::option::Option<coqui_peer::id::PeerId>
-pub fn ai6::directorates::m::assistant::SkillEntry::pinned(self, coqui_peer::id::PeerId) -> Self
 pub const ai6::directorates::m::assistant::DEFAULT_INTERPRETER: &str
 pub const ai6::directorates::m::assistant::ORG_SHARED: &str
 pub const ai6::directorates::m::assistant::PERSON_DIGEST_PLACEHOLDER: &str
@@ -906,6 +898,8 @@ pub const ai6::directorates::m::assistant::SKILLS_PLUGIN: &str
 pub fn ai6::directorates::m::assistant::file_safe(&str) -> bool
 pub fn ai6::directorates::m::assistant::person_digest(&str) -> alloc::string::String
 pub fn ai6::directorates::m::assistant::skill_name(&str) -> bool
+pub fn ai6::directorates::m::assistant::skill_ref(&str) -> core::option::Option<(&str, &str)>
+pub fn ai6::directorates::m::assistant::skill_short(&str) -> &str
 pub mod ai6::directorates::m::charges
 #[non_exhaustive] pub enum ai6::directorates::m::charges::ChargeScope
 pub ai6::directorates::m::charges::ChargeScope::M
@@ -12746,10 +12740,9 @@ pub fn ai6::directorates::m::assistant::AssistantSettings::reach_for(&self, &str
 pub fn ai6::directorates::m::assistant::AssistantSettings::shared(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::m::assistant::SharedRepo>
 pub fn ai6::directorates::m::assistant::AssistantSettings::shared_for<'a>(&'a self, &[alloc::string::String]) -> impl core::iter::traits::iterator::Iterator<Item = (&'a str, &'a ai6::directorates::m::assistant::SharedRepo)>
 pub fn ai6::directorates::m::assistant::AssistantSettings::shared_named(&self, &str, &[alloc::string::String]) -> core::option::Option<&ai6::directorates::m::assistant::SharedRepo>
-pub fn ai6::directorates::m::assistant::AssistantSettings::skills(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::m::assistant::SkillEntry>
+pub fn ai6::directorates::m::assistant::AssistantSettings::skills(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::m::assistant::AssistantSettings::skills_allow_tools(&self) -> bool
 pub fn ai6::directorates::m::assistant::AssistantSettings::skills_for(&self, &str, &[alloc::string::String]) -> alloc::vec::Vec<alloc::string::String>
-pub fn ai6::directorates::m::assistant::AssistantSettings::skills_unpinned(&self) -> bool
 pub fn ai6::directorates::m::assistant::AssistantSettings::unsandboxed_scripts(&self) -> bool
 pub fn ai6::directorates::m::assistant::AssistantSettings::validate(&self) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::directorates::m::assistant::AssistantSettings::views(&self) -> &ai6::directorates::m::assistant::AssistantViewLimits
@@ -12768,9 +12761,8 @@ pub fn ai6::directorates::m::assistant::AssistantSettings::with_pages(self, ai6:
 pub fn ai6::directorates::m::assistant::AssistantSettings::with_person(self, impl core::convert::Into<alloc::string::String>, ai6::directorates::m::assistant::AssistantNarrowing) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettings::with_personal_repo(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettings::with_shared(self, impl core::convert::Into<alloc::string::String>, ai6::directorates::m::assistant::SharedRepo) -> Self
-pub fn ai6::directorates::m::assistant::AssistantSettings::with_skill(self, impl core::convert::Into<alloc::string::String>, ai6::directorates::m::assistant::SkillEntry) -> Self
+pub fn ai6::directorates::m::assistant::AssistantSettings::with_skill(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettings::with_skills_allow_tools(self, bool) -> Self
-pub fn ai6::directorates::m::assistant::AssistantSettings::with_skills_unpinned(self, bool) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettings::with_unsandboxed_scripts(self, bool) -> Self
 pub fn ai6::directorates::m::assistant::AssistantSettings::with_views(self, ai6::directorates::m::assistant::AssistantViewLimits) -> Self
 impl core::default::Default for ai6::directorates::m::assistant::AssistantSettings
@@ -15518,12 +15510,6 @@ pub ai6::SignInProvider::provider: alloc::string::String
 impl ai6::directorates::m::config::SignInProvider
 pub fn ai6::directorates::m::config::SignInProvider::config(self, ai6::directorates::m::config::ProviderConfig) -> Self
 pub fn ai6::directorates::m::config::SignInProvider::new(impl core::convert::Into<alloc::string::String>) -> Self
-pub struct ai6::SkillEntry
-impl ai6::directorates::m::assistant::SkillEntry
-pub fn ai6::directorates::m::assistant::SkillEntry::new(impl core::convert::Into<alloc::string::String>) -> Self
-pub fn ai6::directorates::m::assistant::SkillEntry::path(&self) -> &str
-pub fn ai6::directorates::m::assistant::SkillEntry::pin(&self) -> core::option::Option<coqui_peer::id::PeerId>
-pub fn ai6::directorates::m::assistant::SkillEntry::pinned(self, coqui_peer::id::PeerId) -> Self
 pub struct ai6::Sleeper
 pub ai6::Sleeper::agent: core::option::Option<alloc::string::String>
 pub ai6::Sleeper::on: core::option::Option<alloc::string::String>

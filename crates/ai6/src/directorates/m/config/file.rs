@@ -148,7 +148,7 @@ impl FileProvider {
         } else {
             merged(&global, &self.layer(&ConfigScope::of_station(station))?)
         };
-        assemble(revision, &view, Some(&self.root), &self.root.display())
+        assemble(revision, &view, &self.root.display())
     }
 
     /// The records of every family file at `scope`.
@@ -162,12 +162,8 @@ impl FileProvider {
 }
 
 /// [`assemble`] or [`assemble_loading`]: what builds a view into a snapshot.
-type Assembler = fn(
-    ConfigRevision,
-    &Layer,
-    Option<&Path>,
-    &dyn std::fmt::Display,
-) -> Result<ConfigSnapshot, RosterError>;
+type Assembler =
+    fn(ConfigRevision, &Layer, &dyn std::fmt::Display) -> Result<ConfigSnapshot, RosterError>;
 
 fn unavailable(path: &Path, failure: &io::Error) -> RosterError {
     error_of(
@@ -433,19 +429,17 @@ impl ConfigProvider for FileProvider {
         let source = self.root.display();
         match scope {
             ConfigScope::Global => {
-                let base = Some(self.root.as_path());
-                assemble(revision, &layer, base, &source)?;
+                assemble(revision, &layer, &source)?;
                 for station in self.scopes()? {
                     if station != ConfigScope::Global {
                         let view = merged(&layer, &self.layer(&station)?);
-                        assemble(revision, &view, base, &source)?;
+                        assemble(revision, &view, &source)?;
                     }
                 }
             }
             ConfigScope::Station(_) => {
                 let view = merged(&self.layer(&ConfigScope::Global)?, &layer);
-                let base = Some(self.root.as_path());
-                assemble(revision, &view, base, &source)?;
+                assemble(revision, &view, &source)?;
             }
         }
         let text = fs::read_to_string(&path).map_err(|failure| unavailable(&path, &failure))?;

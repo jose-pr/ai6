@@ -1691,7 +1691,7 @@ overlays = ["rust"]
   file with its SHA-256 and the `pin`. It exits non-zero, printing no pin, when the manifest
   does not read or validate against the files, or a skill fails the `SKILL.md` checks. Problems
   under `about`, which is informational, are printed and do not stop it. `ai6 assistant
-  pin-skill` computes the same digest.
+  pin-skill` is gone: Moneypenny's skills come from overlays ([her skills](assistant.md#her-skills)).
 
 ### What an overlay holds
 

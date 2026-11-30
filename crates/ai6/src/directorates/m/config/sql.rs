@@ -116,7 +116,7 @@ fn snapshot(
         _ => global,
     };
     let build = if loading { assemble_loading } else { assemble };
-    build(revision_of(records.revision)?, &view, None, &SOURCE)
+    build(revision_of(records.revision)?, &view, &SOURCE)
 }
 
 fn failed(reason: io::Error) -> RosterError {

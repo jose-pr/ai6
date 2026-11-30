@@ -962,6 +962,28 @@ pub(crate) fn prepare(
     }))
 }
 
+/// The directory of the stored, verified copy of `record`, fetched first when the store does not
+/// hold its pin: what a caller that takes only some files of an overlay (Moneypenny's skills)
+/// reads from. An unpinned record is refused unless `[overlays] unpinned`.
+pub(crate) fn fetch_root(
+    identity: &str,
+    record: &OverlayRecord,
+    limits: &OverlayLimits,
+    state_dir: &Path,
+    base: Option<&Path>,
+    secret: SecretRead<'_>,
+) -> Result<PathBuf, String> {
+    if record.pin().is_none() && !limits.unpinned {
+        return Err(format!(
+            "overlay {identity:?} has no pin (`ai6 overlay pin DIR` prints it; [overlays] \
+             unpinned loads it without one)"
+        ));
+    }
+    Store::new(state_dir, base, limits)
+        .fetch(identity, record, secret)
+        .map(|stored| stored.root)
+}
+
 /// Why the overlay may not be issued: its manifest does not apply or a skill fails its check.
 fn check_usable(identity: &str, read: &ReadOverlay) -> Result<(), String> {
     if !read.usable() {

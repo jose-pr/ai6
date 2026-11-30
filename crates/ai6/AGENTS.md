@@ -861,7 +861,7 @@ pub fn config_dir() -> Result<PathBuf, RosterError>;
 pub struct AssistantSettings;   // keys: personal_repo, shared.<group> {repo, write}, org {repo, write}, allow_elevated,
                                 // interpreters (["python3"]), network ("limited"), allowed_hosts ([]),
                                 // denied_networks ([]: nothing denied, under open too),
-                                // unsandboxed_scripts (false), skills.<name> {path, pin}, skills_unpinned,
+                                // unsandboxed_scripts (false), skills (each "overlay/skill"),
                                 // skills_allow_tools, group.<group> and person.<id> narrowing tables,
                                 // views (AssistantViewLimits), limits (AssistantLimits),
                                 // desk (AssistantDeskLimits), gateway (AssistantGatewayLimits);
@@ -920,8 +920,7 @@ impl AssistantSettings {
     pub fn with_network(self, policy: NetworkPolicy, allowed_hosts: Vec<String>) -> Self; // Open: a weakening
     pub fn with_unsandboxed_scripts(self, allow: bool) -> Self;         // a weakening
     pub fn with_denied_networks(self, denied: Vec<String>) -> Self;     // DenyEntry strings
-    pub fn with_skill(self, name: impl Into<String>, skill: SkillEntry) -> Self;
-    pub fn with_skills_unpinned(self, allow: bool) -> Self;     // a weakening
+    pub fn with_skill(self, entry: impl Into<String>) -> Self;  // "overlay/skill"
     pub fn with_skills_allow_tools(self, allow: bool) -> Self;  // a weakening
     pub fn with_group(self, group: impl Into<String>, narrowing: AssistantNarrowing) -> Self;
     pub fn with_person(self, person: impl Into<String>, narrowing: AssistantNarrowing) -> Self;
@@ -946,17 +945,16 @@ impl AssistantSettings {
     pub fn has_group_narrowing(&self) -> bool;             // any [assistant.group.<g>] table
     /// The deployment's reach capped by every group table of `groups` and the person's own.
     pub fn reach_for(&self, person: &str, groups: &[String]) -> AssistantReach;
-    pub fn skills(&self) -> &BTreeMap<String, SkillEntry>;
-    pub fn skills_unpinned(&self) -> bool;
+    pub fn skills(&self) -> &[String];                     // each "overlay/skill"
     pub fn skills_allow_tools(&self) -> bool;
     pub fn skills_for(&self, person: &str, groups: &[String]) -> Vec<String>; // catalog less what tables leave out
-    pub fn validate(&self) -> Result<(), String>;          // "assistant.<key>: …"; reads each SKILL.md; a table
+    pub fn validate(&self) -> Result<(), String>;          // "assistant.<key>: …"; each skill is overlay/skill; a table
                                                            // that widens fails naming "assistant.group.<g>.<key>"
     pub fn personal_repo_for(&self, person: &str) -> Result<Option<String>, String>;
     pub fn shared_for(&self, groups: &[String]) -> impl Iterator<Item = (&str, &SharedRepo)>;
     pub fn shared_named(&self, name: &str, groups: &[String]) -> Option<&SharedRepo>;
     /// allow_elevated, each write = true, network = "open", unsandboxed_scripts = true,
-    /// skills_unpinned, skills_allow_tools, each SHA-1 skill pin, then each looser bound of
+    /// skills_allow_tools, then each looser bound of
     /// limits, desk and gateway
     pub fn weakenings(&self) -> Vec<String>;
     /// What replacing `current` loosens or redirects: weakenings `current` lacks, interpreters,
@@ -982,9 +980,10 @@ impl AssistantNarrowing {
 }
 pub const DEFAULT_INTERPRETER: &str = "python3";
 pub struct SharedRepo;  // SharedRepo::new(repo).writable(bool); repo(), write()
-pub struct SkillEntry;  // SkillEntry::new(path).pinned(PeerId); path(), pin() -> Option<PeerId>
 pub const SKILLS_PLUGIN: &str = "ai6";             // Claude Code calls each installed skill `ai6:<name>`
 pub fn skill_name(name: &str) -> bool;             // 1-64 of a-z, 0-9, -, starting with a letter or digit
+pub fn skill_ref(entry: &str) -> Option<(&str, &str)>; // "overlay/skill" -> (overlay, skill)
+pub fn skill_short(entry: &str) -> &str;           // the harness's name for it: the part after the last `/`
 // SKILL_INERT_KEYS and check_skill are in ai6::directorates::q::overlays: every SKILL.md AI6
 // delivers, hers or an overlay's, passes the one check.
 #[non_exhaustive] pub enum RepoKind { Local, Remote }
@@ -1015,11 +1014,11 @@ repository (compared without case), group names that are not `file_safe` or are 
 repositories `RepoKind::of` refuses. `shared_for` yields the
 groups' repositories the person is a member of, then `org`.
 
-The skills catalog: `validate` refuses a name `skill_name` refuses, a `path` that is not
-absolute (`Roster::load` first makes `agents.toml`'s relative paths absolute under the
-configuration directory; a SQL roster or a builder must give absolute ones), a skill without
-a `pin` unless `skills_unpinned`, a skill `check_skill` refuses, and a group or person table
-naming a skill the catalog lacks. `check_skill(dir, name, allow_tools, tools_setting, file_bytes)`
+The skills catalog (`[assistant] skills`, each `overlay/skill`): `validate` refuses an entry
+`skill_ref` refuses, two entries with one skill name (her harness names a skill `ai6:<skill>`), and
+a group or person table naming a skill the catalog lacks. The overlay is the Station's: the desk
+fetches it through the overlay store against its `[overlay.<name>]` pin (`station::overlays::fetch_root`),
+copies only `skills/<skill>/`, and checks it with `check_skill`; no `bin/` or `lib/` reaches her. `check_skill(dir, name, allow_tools, tools_setting, file_bytes)`
 (`directorates::q::overlays`) reads `<dir>/SKILL.md` (a regular file of at most `file_bytes`,
 `[harness] manifest_file_bytes` here, never through a link; the settings check uses the
 defaults; a refusal names `tools_setting`, `assistant.skills_allow_tools` here): front matter between two `---` lines
@@ -1116,7 +1115,7 @@ impl ProjectManifest {
 }
 ```
 
-`read_tree` reads a whole directory (a skill: `ai6 assistant pin-skill DIR`) through
+`read_tree` reads a whole directory through
 `coqui_aos::tree_digest` within the same limits, so `digest()` is the AOS tree
 digest an overlay's pin is: excluded names (`.git`, `node_modules`, `__pycache__`, ...) and
 `.pyc` files are no members, and a link, special file, name that is no AOS relative path or two
@@ -6807,9 +6806,6 @@ declare (or a value it does not accept), naming the provider and the key. `handl
   and exits 1 on any refusal or when no library was checked.
 - `ai6 harness pin DIR` prints a working directory's harness manifest (`# sha256:..  PATH`
   per file) and the `pin = "sha256:..."` line for `[operation.ID.harness]`.
-- `ai6 assistant pin-skill DIR` prints a skill directory's manifest
-  (`ProjectManifest::read_tree`, `# sha256:..  PATH` per file) and the `pin = "sha256:..."`
-  line for `[assistant.skills.NAME]`; a directory it cannot read exits non-zero.
 - `ai6 theater provision` also takes `--config`, `--plugin-path` and `--plugin-profile`.
 - `ai6 identity` creates or prints this Station's certificate fingerprint.
 - `ai6 peer waiting` lists rejected peer certificates; `ai6 peer accept <ID>` pins one.
