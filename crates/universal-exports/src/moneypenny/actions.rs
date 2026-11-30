@@ -46,6 +46,11 @@ pub(crate) struct Draft {
     pub(crate) summary: String,
 }
 
+/// The [`Draft::action`] of a change the route lets a person make of their own, such as revoking
+/// their own key: no permission is checked when it is proposed, and the route decides when it is
+/// confirmed. The app shows it as such, never as an empty permission.
+pub(crate) const ROUTE_DECIDES: &str = "route.decides";
+
 /// What a proposal rests on when she makes it: the read tools she called this turn.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Evidence {
@@ -58,7 +63,8 @@ pub(crate) struct Proposal {
     pub(crate) id: String,
     pub(crate) tool: &'static str,
     pub(crate) draft: Draft,
-    /// `pending`, `confirming`, `done`, `failed`, `cancelled` or `expired`.
+    /// `pending`, `confirming`, `done`, `held` (the route answered and applied nothing),
+    /// `failed`, `cancelled` or `expired`.
     pub(crate) status: &'static str,
     pub(crate) created_at: f64,
     /// SHA-256 of the access token of the run it was proposed in.
@@ -176,6 +182,16 @@ pub(crate) fn shared_change<'a>(
 }
 
 impl Proposal {
+    /// What the person needs for it: the action on the resource, or, for a change the route
+    /// decides, `route_decides` and no action.
+    fn needs(&self) -> Value {
+        if self.draft.action == ROUTE_DECIDES {
+            json!({"route_decides": true, "on": self.draft.scope.resource()})
+        } else {
+            json!({"action": self.draft.action, "on": self.draft.scope.resource()})
+        }
+    }
+
     /// How the app shows it: the exact request, the summary and the status; with what she
     /// had read (`read`, when she read anything this turn) and `opens`, the link of the page it
     /// changes.
@@ -189,7 +205,7 @@ impl Proposal {
                 "path": self.draft.call.path,
                 "body": self.draft.call.body,
             },
-            "needs": {"action": self.draft.action, "on": self.draft.scope.resource()},
+            "needs": self.needs(),
             "status": self.status,
             "result": self.result,
         });
@@ -380,7 +396,7 @@ pub(crate) fn write_tools() -> &'static [&'static WriteTool] {
 mod more;
 mod prepare;
 
-pub(crate) use prepare::{prepare, recheck};
+pub(crate) use prepare::{prepare, recheck, resolve};
 
 static WRITE_TOOLS: &[WriteTool] = &[
     WriteTool {

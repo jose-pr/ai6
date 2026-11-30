@@ -610,7 +610,7 @@ is the idempotency key), `propose_mission_proposal_decision` (mission.create),
 `propose_station_settings` (station.configure on `station:<id>`), and, in `moneypenny/actions/more.rs`,
 `propose_agent_change`, `propose_charge_change`, `propose_class_authorization_revoke`,
 `propose_compartment_change`, `propose_green_ink` (the person's Confirm is the signature), `propose_key_revoke`
-(empty action: the route decides), `propose_library_approval`, `propose_mission_decision`, `propose_pool_change`,
+(`ROUTE_DECIDES` in place of an action: the route decides; the app is told `route_decides`), `propose_library_approval`, `propose_mission_decision`, `propose_pool_change`,
 `propose_report_change`, `propose_resources_apply` and `propose_sleeper`; a tool that takes
 a `body` sends the route's own JSON, which the route reads strictly when it is confirmed. Each checks its input and
 the person's permission through the Authorizer first: without it the tool answers "Refused"
@@ -621,14 +621,27 @@ app sends `{"type":"confirm","proposal":ID}` or `{"type":"cancel","proposal":ID}
 is taken only from a socket signed in with the access token the proposal was made under
 (`forbidden` otherwise), for a `pending` proposal (`conflict` otherwise) less than an hour
 old (then `expired`). It records the audit event `moneypenny.confirmed` (actor the person;
-the Operation, or resource `config:roster` / `station:<id>`; target `CONVERSATION PROPOSAL
-TOOL PATH`) and only then sends the request through the gateway's own route as the person,
+the Operation, or resource `config:roster` / `station:<id>`; target `CONVERSATION PROPOSAL TOOL body=sha256:HEX evidence=sha256:HEX PATH reads=NAMES`) and only then sends the request through the gateway's own route as the person,
 which validates and audits as for the app; a confirmation that cannot be audited does not
 run. The proposal becomes `done` or `failed` with AI6's answer, sent as
 `{"type":"proposal","proposal":{id,tool,summary,request,needs,status,result}}`, and
 Moneypenny is told (`[App: the person confirmed …]`) at once when she is idle, else with the
 next message; a cancellation is told with the next message. 32 proposals are kept per
 conversation.
+
+Before a proposal is recorded `actions::prepare` (`moneypenny/actions/prepare.rs`) reads, as the person through the
+gateway's own routes, what confirming acts on, and rewrites the summary from it: `propose_resources_apply` runs the
+apply as a dry run (its kinds are `actions::ROSTER_KINDS`, its size `[assistant.gateway] apply_records`);
+`propose_green_ink` reads the request and stores `Guard::GreenInk` (a digest), which `actions::recheck` compares
+at Confirm before anything is audited or sent; `propose_report_change` (mark, assess), `propose_agent_change`
+(set_role) and `propose_compartment_change` (put) show a difference from the stored record, and a marking
+that lowers the classification says it declassifies; `propose_key_revoke` takes only a key the person may see.
+`actions::resolve` runs first and takes a Report change's scope and action from the Report. A preview that
+cannot be made is no proposal. `propose_library_approval` sends only `{file, digest, trust}`: its Confirm is the
+route's preview. A `200` with `applied: false` settles as `held`. A `moneypenny.confirmed` target names the
+SHA-256 of the canonical body and of the reads before the path (`confirmed_target`). Read tools send only a `GET`
+or a `POST` in `tools::READ_ONLY_POSTS` (`tools::is_read`). The notes she is given of a decision hold the
+proposal's ID and how it went, never its summary.
 
 Workspaces come from the `[assistant]` table of the roster `with_roster` serves (a
 configuration directory's `agents.toml`, or a SQL roster's `assistant` record). With

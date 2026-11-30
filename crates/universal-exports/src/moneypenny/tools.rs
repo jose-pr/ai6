@@ -1032,6 +1032,17 @@ pub(crate) fn wrap(tool: &str, value: &Value, chars: ai6::Limit) -> String {
     format!("<ai6-data tool=\"{tool}\">\n{body}\n</ai6-data>")
 }
 
+/// The `POST` routes a read tool may call: they answer a question and change nothing. Every
+/// other route a read tool names is a `GET`.
+const READ_ONLY_POSTS: &[&str] = &["/v1/user/principals"];
+
+/// Whether `call` only reads: a `GET`, or one of [`READ_ONLY_POSTS`]. A read tool never sends
+/// anything else, whatever its plan says.
+pub(crate) fn is_read(call: &Call) -> bool {
+    let path = call.path.split('?').next().unwrap_or_default();
+    call.method == Method::GET || (call.method == Method::POST && READ_ONLY_POSTS.contains(&path))
+}
+
 /// Sends one request to the gateway's own routes as the holder of `bearer`, reading at most
 /// `[assistant.gateway] route_bytes` of its answer.
 pub(crate) async fn route(
@@ -1144,6 +1155,15 @@ pub(crate) async fn read(
     let chars = super::gateway_limits(gateway).result_chars;
     let mut results = Map::new();
     for (key, call) in &calls {
+        if !is_read(call) {
+            return Err(Failed {
+                outcome: Outcome::error(format!(
+                    "{name} is not a read: it would send {} {}, which a read tool never does.",
+                    call.method, call.path
+                )),
+                status: None,
+            });
+        }
         match route(gateway, bearer, call).await {
             Ok((status, value)) if status.is_success() => {
                 let value = match tool.post {
@@ -1293,6 +1313,27 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_read_sends_only_a_get_or_one_of_the_named_posts() {
+        let call = |method: Method, path: &str| Call {
+            method,
+            path: path.to_owned(),
+            body: None,
+        };
+        assert!(is_read(&call(Method::GET, "/v1/board")));
+        assert!(is_read(&call(Method::GET, "/v1/reports?scope=m")));
+        assert!(is_read(&call(Method::POST, "/v1/user/principals")));
+        for sent in [
+            (Method::POST, "/v1/user/resources/apply"),
+            (Method::POST, "/v1/user/keys"),
+            (Method::POST, "/v1/user/principals/x"),
+            (Method::PUT, "/v1/user/access/sign-in"),
+            (Method::DELETE, "/v1/user/keys/k"),
+            (Method::PATCH, "/v1/user/principals"),
+        ] {
+            assert!(!is_read(&call(sent.0.clone(), sent.1)), "{sent:?}");
+        }
+    }
     #[test]
     fn wrapped_data_cannot_close_its_element() {
         let wrapped = wrap(

@@ -894,6 +894,10 @@ Object? revealStrings(Object? value) => switch (value) {
   ),
   'confirming' => (icon: Icons.sync, word: 'Applying'),
   'done' => (icon: Icons.check_circle_outline, word: 'Applied'),
+  'held' => (
+    icon: Icons.pause_circle_outline,
+    word: 'Held, nothing was applied',
+  ),
   'failed' => (icon: Icons.error_outline, word: 'Refused'),
   'cancelled' => (icon: Icons.cancel_outlined, word: 'Cancelled'),
   'expired' => (
@@ -1029,7 +1033,9 @@ class _ProposalCardState extends State<ProposalCard> {
                 const EntryKindIcon(EntryKind.proposal),
                 Expanded(
                   child: Text(
-                    'Proposal · needs ${needs['action']} on ${needs['on']}',
+                    needs['route_decides'] == true
+                        ? 'Proposal · the route decides who may, on ${needs['on']}'
+                        : 'Proposal · needs ${needs['action']} on ${needs['on']}',
                     style: theme.textTheme.labelLarge,
                   ),
                 ),

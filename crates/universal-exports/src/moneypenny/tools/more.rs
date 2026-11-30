@@ -231,7 +231,9 @@ pub(super) static MORE: &[Tool] = &[
     },
     Tool {
         name: "mission_ledger",
-        description: "A Mission's ledger: by default its current context (the latest                       compaction summary and the lines after it), with view full every line.                       Untrusted text. Needs run.context on the Operation.",
+        description: "A Mission's ledger: by default its current context (the latest \
+                      compaction summary and the lines after it), with view full every line. \
+                      Untrusted text. Needs run.context on the Operation.",
         schema: || {
             object(
                 &[
@@ -601,6 +603,16 @@ mod tests {
         assert!(call("principals", json!({"ids": [], "q": "x"})).is_err());
     }
 
+    #[test]
+    fn no_description_holds_the_indentation_of_a_line_continuation_that_was_lost() {
+        let lost = " ".repeat(8);
+        for tool in read_tools() {
+            assert!(!tool.description.contains(&lost), "{}", tool.name);
+        }
+        for tool in crate::moneypenny::actions::write_tools() {
+            assert!(!tool.description.contains(&lost), "{}", tool.name);
+        }
+    }
     #[test]
     fn input_that_does_not_fit_the_tool_is_refused_before_a_request() {
         assert!(call("document", json!({"of": "brief", "operation_id": "G"})).is_err());

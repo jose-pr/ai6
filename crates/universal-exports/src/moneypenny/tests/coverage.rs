@@ -15,7 +15,7 @@
 
 use std::collections::BTreeSet;
 
-use super::super::actions::Scope;
+use super::super::actions::{ROUTE_DECIDES, Scope};
 use super::*;
 
 /// How a route is covered.
@@ -1266,7 +1266,7 @@ fn drafts() -> Vec<DraftCase> {
             "DELETE",
             "/v1/user/keys/k1",
             at("config:accounts"),
-            "",
+            ROUTE_DECIDES,
         ),
         (
             "propose_library_approval",
@@ -1318,14 +1318,6 @@ fn drafts() -> Vec<DraftCase> {
             "/v1/reports/clearances/person%3Aa",
             at("config:reports"),
             "access.manage",
-        ),
-        (
-            "propose_report_change",
-            json!({"change": "reopen", "id": "r1", "scope": "station:hq", "reason": "r"}),
-            "POST",
-            "/v1/reports/r1/reopen",
-            at("station:hq"),
-            "station.configure",
         ),
         (
             "propose_resources_apply",
@@ -1414,11 +1406,11 @@ fn a_proposal_missing_what_its_route_needs_is_refused_before_anything_is_recorde
         ),
         (
             "propose_report_change",
-            json!({"change": "reopen", "id": "r", "scope": "m"}),
+            json!({"change": "reopen", "id": "r"}),
         ),
         (
             "propose_report_change",
-            json!({"change": "mark", "id": "r", "scope": "m"}),
+            json!({"change": "mark", "id": "r"}),
         ),
         ("propose_resources_apply", json!({"records": []})),
         (
@@ -1446,7 +1438,7 @@ async fn a_person_lacking_the_action_gets_no_proposal_from_any_new_tool() {
     let served = served(AssistantConfig::default()).await;
     let (mut app, job) = accepted(&served, &served.viewer, "Do it all.").await;
     for (tool, input, _, _, _, action) in drafts() {
-        if action.is_empty() {
+        if action == ROUTE_DECIDES {
             continue;
         }
         let refused = call_tool(&served, &job.mcp_token, tool, input).await;
@@ -1468,12 +1460,47 @@ async fn a_person_lacking_the_action_gets_no_proposal_from_any_new_tool() {
 #[tokio::test]
 async fn a_confirmed_key_revocation_goes_through_the_route_and_is_audited_as_theirs() {
     let served = served(AssistantConfig::default()).await;
+    served
+        .registry
+        .put_api_key(&ai6::ApiKeyRecord::new(
+            "key-1",
+            "account-1",
+            "operator-007",
+            "Ann Operator",
+            "old laptop",
+            vec!["mission.read@operation:G".to_owned()],
+            1.0,
+        ))
+        .unwrap();
+    served
+        .registry
+        .put_api_key(&ai6::ApiKeyRecord::new(
+            "key-2",
+            "account-2",
+            "viewer-007",
+            "Vic Viewer",
+            "theirs",
+            vec!["mission.read@operation:G".to_owned()],
+            1.0,
+        ))
+        .unwrap();
     let (mut app, job) = accepted(&served, &served.operator, "Revoke my old key.").await;
+    // A key that is not there, and another person's, are no proposals.
+    for refused in ["key-that-is-not-there", "key-2"] {
+        let answer = call_tool(
+            &served,
+            &job.mcp_token,
+            "propose_key_revoke",
+            json!({"id": refused}),
+        )
+        .await;
+        assert_eq!(answer["isError"], true, "{refused}: {answer}");
+    }
     let proposed = call_tool(
         &served,
         &job.mcp_token,
         "propose_key_revoke",
-        json!({"id": "key-that-is-not-there"}),
+        json!({"id": "key-1"}),
     )
     .await;
     assert_eq!(proposed["isError"], false, "{proposed}");
@@ -1481,10 +1508,15 @@ async fn a_confirmed_key_revocation_goes_through_the_route_and_is_audited_as_the
     let proposal = proposal_of(&frames);
     assert_eq!(proposal["status"], "pending");
     assert_eq!(proposal["request"]["method"], "DELETE");
-    assert_eq!(
-        proposal["request"]["path"],
-        "/v1/user/keys/key-that-is-not-there"
+    assert_eq!(proposal["request"]["path"], "/v1/user/keys/key-1");
+    let summary = proposal["summary"].as_str().unwrap();
+    assert!(
+        summary.contains("\"old laptop\" of Ann Operator (operator-007)"),
+        "{summary}"
     );
+    // The card is told the route decides, not given an empty permission.
+    assert_eq!(proposal["needs"]["route_decides"], true, "{proposal}");
+    assert_eq!(proposal["needs"].get("action"), None, "{proposal}");
     assert!(audits(&served, "moneypenny.confirmed").is_empty());
     app.send(WsMessage::Text(
         json!({"type": "confirm", "proposal": proposal["id"]})
@@ -1510,6 +1542,27 @@ async fn a_confirmed_key_revocation_goes_through_the_route_and_is_audited_as_the
     let confirmed = audits(&served, "moneypenny.confirmed");
     assert_eq!(confirmed.len(), 1);
     assert_eq!(confirmed[0].actor, "operator-007");
+    // The audit names what was confirmed: the digest of the canonical body and of the reads.
+    let target = &confirmed[0].target;
+    assert!(
+        target.starts_with(&format!(
+            "{} {} propose_key_revoke body=sha256:",
+            job.conversation_id,
+            proposal["id"].as_str().unwrap()
+        )),
+        "{target}"
+    );
+    assert!(target.contains(" evidence=sha256:"), "{target}");
+    assert!(target.contains(" /v1/user/keys/key-1"), "{target}");
+    // She is told which proposal and how it went, never the text the person read.
+    let told = take(&served, "hq").await;
+    assert!(
+        told.message
+            .starts_with("[App: the person confirmed proposal-"),
+        "{}",
+        told.message
+    );
+    assert!(!told.message.contains("Ann Operator"), "{}", told.message);
 }
 
 #[test]

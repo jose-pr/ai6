@@ -733,6 +733,57 @@ void main() {
     expect(find.text('Confirm'), findsNothing);
     expect(find.text('AI6 answered 200'), findsOneWidget);
 
+    // A change the route decides names no permission: the card says so.
+    channel.answer({
+      'type': 'entry',
+      'entry': {
+        'role': 'proposal',
+        'text': 'Revoke API key k1',
+        'at': 5.0,
+        'data': {
+          'id': 'proposal-2',
+          'tool': 'propose_key_revoke',
+          'summary': 'Revoke API key k1 "old" of Ann (id-ann)',
+          'request': {
+            'method': 'DELETE',
+            'path': '/v1/user/keys/k1',
+            'body': null,
+          },
+          'needs': {'route_decides': true, 'on': 'config:accounts'},
+          'status': 'pending',
+          'result': null,
+        },
+      },
+    });
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('the route decides who may, on config:accounts'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('needs null'), findsNothing);
+
+    // A route that answered and applied nothing is held, not done.
+    channel.answer({
+      'type': 'proposal',
+      'proposal': {
+        'id': 'proposal-2',
+        'tool': 'propose_key_revoke',
+        'summary': 'Revoke API key k1 "old" of Ann (id-ann)',
+        'request': {
+          'method': 'DELETE',
+          'path': '/v1/user/keys/k1',
+          'body': null,
+        },
+        'needs': {'route_decides': true, 'on': 'config:accounts'},
+        'status': 'held',
+        'result':
+            'AI6 answered 200 but applied nothing (held: this was a preview)',
+      },
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('Held, nothing was applied'), findsOneWidget);
+    expect(find.text('Applied'), findsOneWidget, reason: 'only the first');
+
     channel.answer({
       'type': 'error',
       'code': 'busy',

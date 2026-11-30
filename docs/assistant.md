@@ -327,6 +327,21 @@ run now (the placement preview) and Confirm. An edit is never confirmed: the car
 with it, so what is confirmed is always a proposal she recorded. Once the Mission is queued the card
 follows it on the board (queued, working, done), shows its final message and links to the Mission's page.
 
+The card shows what confirming does, read as you when she proposes, and the app shows the same
+text however she worded it. A green ink decision names the Agent, the step and its target (the
+chosen option's title and target), the Mission, when the request expires and how long an approval
+lasts, and is not signed if the request is no longer what the card showed (it was decided, expired,
+reopened or asked again). An apply of roster records shows what each would create or change and
+what it loosens. A Report's marking shows what differs, and says when it declassifies; a role, a
+compartment and an assessment show what differs from what is stored. A library approval states its
+trust (`publisher` admits any library that publisher's key signs for that file name), and
+Confirming it runs the route's preview and stores nothing: you complete it in the app. A change the
+route alone decides (revoking a key) says so instead of naming a permission, and a request the
+route answered with `200` and applied nothing shows as held, not as applied. The audit record of a
+confirmation (`moneypenny.confirmed`) carries the SHA-256 of the request's canonical body and of the
+reads she had made, and what she is told of a decision is the proposal's ID and how it went, never
+the card's text.
+
 A proposal shows in the chat with the exact request, a summary and the permission it needs
 ("Proposal · needs `mission.control` on `operation:G`"), what she had read since your last
 message ("Based on: missions (G), mission (G/m-12)", the tools with their identifier

@@ -421,8 +421,7 @@ fn settle(conversation: &mut Conversation, id: &str, done: bool, result: &str) {
     let shown = proposal.clone();
     conversation.show_proposal(&shown);
     conversation.notes.push(format!(
-        "[App: the person confirmed {id} ({}). {}: {result}]",
-        shown.draft.summary,
+        "[App: the person confirmed {id}. {}: {result}]",
         if done { "Done" } else { "It failed" }
     ));
 }
@@ -461,6 +460,73 @@ fn digest(token: &str) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+/// `value` as JSON with every object's keys in order, so equal values digest alike.
+fn canonical(value: &Value) -> String {
+    match value {
+        Value::Object(fields) => {
+            let mut keys: Vec<&String> = fields.keys().collect();
+            keys.sort();
+            let fields: Vec<String> = keys
+                .into_iter()
+                .map(|key| {
+                    format!(
+                        "{}:{}",
+                        Value::String(key.clone()),
+                        canonical(&fields[key.as_str()])
+                    )
+                })
+                .collect();
+            format!("{{{}}}", fields.join(","))
+        }
+        Value::Array(items) => {
+            let items: Vec<String> = items.iter().map(canonical).collect();
+            format!("[{}]", items.join(","))
+        }
+        other => other.to_string(),
+    }
+}
+
+/// What a confirmed request came to.
+struct Executed {
+    /// What AI6 answered, as data.
+    text: String,
+    /// A new password, which only the app is told.
+    secret: Option<String>,
+    /// The page a queued Mission reopens.
+    receipt: Option<Value>,
+    /// Whether the route answered `200` and held the change instead of making it.
+    held: bool,
+}
+
+/// What the audit record `moneypenny.confirmed` names of a proposal: the conversation, the
+/// proposal and its tool, the SHA-256 of the request's canonical body and of the reads it rested
+/// on, the request's path and, as far as the target's bound leaves room, the names of those
+/// reads. The digests come before the path, which is the part a bound cuts.
+fn confirmed_target(conversation_id: &str, proposal: &actions::Proposal) -> String {
+    let body = proposal
+        .draft
+        .call
+        .body
+        .as_ref()
+        .map_or_else(|| "null".to_owned(), canonical);
+    let reads = serde_json::to_string(&proposal.evidence.read).unwrap_or_default();
+    let names: Vec<&str> = proposal
+        .evidence
+        .read
+        .iter()
+        .map(|read| read.tool.as_str())
+        .collect();
+    format!(
+        "{conversation_id} {} {} body=sha256:{} evidence=sha256:{} {} reads={}",
+        proposal.id,
+        proposal.tool,
+        digest(&body),
+        digest(&reads),
+        proposal.draft.call.path,
+        names.join(",")
+    )
 }
 
 fn now() -> f64 {
@@ -1341,9 +1407,22 @@ impl Assistant {
         let Ok(person) = resolve_signed_in(gateway, &granted.bearer).await else {
             return tools::Outcome::error("The person's sign-in has ended; nothing was proposed.");
         };
-        // An empty action is a change the route lets the person make of their own, such as
-        // revoking their own key: the route decides when it is confirmed.
-        if !draft.action.is_empty()
+        // Where a change needs the person's rights may depend on a record, read as the person.
+        let fields = serde_json::Map::new();
+        if let Err(outcome) = actions::resolve(
+            gateway,
+            &granted.bearer,
+            tool.name,
+            input.as_object().unwrap_or(&fields),
+            &mut draft,
+        )
+        .await
+        {
+            return outcome;
+        }
+        // A change the route lets the person make of their own, such as revoking their own
+        // key, has no action to check here: the route decides when it is confirmed.
+        if draft.action != actions::ROUTE_DECIDES
             && authorize_resource_action(gateway, person, draft.scope.resource(), draft.action)
                 .await
                 .is_err()
@@ -1356,7 +1435,6 @@ impl Assistant {
             ));
         }
         // What confirming would do is read now, as the person, and shown with the proposal.
-        let fields = serde_json::Map::new();
         let guard = match actions::prepare(
             gateway,
             &granted.bearer,
@@ -1457,12 +1535,13 @@ impl Assistant {
             .execute(gateway, conversation_id, person, token, &draft)
             .await;
         let (status, result) = match &outcome {
-            Ok((text, _, _)) => ("done", text.clone()),
+            Ok(executed) if executed.held => ("held", executed.text.clone()),
+            Ok(executed) => ("done", executed.text.clone()),
             Err(text) => ("failed", text.clone()),
         };
         let note = format!(
-            "[App: the person confirmed {} ({}). {}]",
-            draft.id, draft.draft.summary, result
+            "[App: the person confirmed {}: {status}. {}]",
+            draft.id, result
         );
         let idle = {
             let mut desk = self.desk();
@@ -1476,14 +1555,18 @@ impl Assistant {
             {
                 proposal.status = status;
                 proposal.result = Some(result);
-                if let Ok((_, _, receipt)) = &outcome {
-                    proposal.receipt = receipt.clone();
+                if let Ok(executed) = &outcome {
+                    proposal.receipt = executed.receipt.clone();
                 }
                 let shown = proposal.clone();
                 conversation.show_proposal(&shown);
             }
             // The app, and only the app, is told the new password, once; it is in no entry.
-            if let Ok((_, Some(secret), _)) = &outcome {
+            if let Ok(Executed {
+                secret: Some(secret),
+                ..
+            }) = &outcome
+            {
                 let _ = conversation.events.send(serde_json::json!({
                     "type": "reveal", "proposal": proposal_id, "secret": secret
                 }));
@@ -1515,10 +1598,7 @@ impl Assistant {
         proposal: &actions::Proposal,
         commit: AssistantCommit,
     ) {
-        let target = format!(
-            "{conversation_id} {} {} {}",
-            proposal.id, proposal.tool, proposal.draft.call.path
-        );
+        let target = confirmed_target(conversation_id, proposal);
         let sent = match audit(
             gateway,
             person,
@@ -1767,7 +1847,7 @@ impl Assistant {
         person: &ai6::Person,
         token: &str,
         proposal: &actions::Proposal,
-    ) -> Result<(String, Option<String>, Option<Value>), String> {
+    ) -> Result<Executed, String> {
         // What the person was shown must be what they sign: a request that changed since is
         // not acted on, and nothing is audited as confirmed.
         if let Some(guard) = &proposal.guard {
@@ -1777,10 +1857,7 @@ impl Assistant {
             actions::Scope::Operation(operation) => (operation.clone(), None),
             actions::Scope::Resource(resource) => (String::new(), Some(resource.clone())),
         };
-        let target = format!(
-            "{conversation_id} {} {} {}",
-            proposal.id, proposal.tool, proposal.draft.call.path
-        );
+        let target = confirmed_target(conversation_id, proposal);
         // Recorded before it runs: a confirmation that cannot be audited is not carried out.
         audit(
             gateway,
@@ -1799,9 +1876,17 @@ impl Assistant {
                     .then(|| value.as_object_mut()?.remove("secret"))
                     .flatten()
                     .and_then(|secret| secret.as_str().map(str::to_owned));
+                // A route that answers 200 with `applied: false` held the change: a preview, not a
+                // change.
+                let held = value.get("applied").and_then(Value::as_bool) == Some(false);
                 let shown = format!(
-                    "AI6 answered {}: {}",
+                    "AI6 answered {}{}: {}",
                     status.as_u16(),
+                    if held {
+                        " but applied nothing (held: this was a preview)"
+                    } else {
+                        ""
+                    },
                     tools::wrap(proposal.tool, &value, self.config().gateway.result_chars)
                 );
                 // The Mission is named by what AI6 answered, never by what she wrote.
@@ -1812,7 +1897,12 @@ impl Assistant {
                         Some(json!({"page": "missions", "operation_id": operation, "mission_id": mission}))
                     })
                     .flatten();
-                Ok((shown, secret, receipt))
+                Ok(Executed {
+                    text: shown,
+                    secret,
+                    receipt,
+                    held,
+                })
             }
             Ok((status, value)) => Err(tools::refusal(
                 status,
@@ -1945,8 +2035,7 @@ impl Assistant {
         }
         if let Some(conversation) = self.desk().store.owned(conversation_id, person_id) {
             conversation.notes.push(format!(
-                "[App: the person submitted the form of {view_id}. {}]",
-                outcome.text
+                "[App: the person submitted the form of {view_id}; it is proposed, and you will be told whether they confirm it.]"
             ));
         }
         Ok(())
@@ -1970,10 +2059,9 @@ impl Assistant {
             .ok_or(("not_found", "There is no such pending proposal.".to_owned()))?;
         proposal.status = "cancelled";
         let shown = proposal.clone();
-        conversation.notes.push(format!(
-            "[App: the person cancelled {proposal_id} ({}).]",
-            shown.draft.summary
-        ));
+        conversation
+            .notes
+            .push(format!("[App: the person cancelled {proposal_id}.]"));
         conversation.show_proposal(&shown);
         drop(desk);
         // A held Cable is dropped by the Station that holds it.

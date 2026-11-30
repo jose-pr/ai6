@@ -28,6 +28,9 @@ pub(crate) async fn prepare(
     match tool {
         "propose_resources_apply" => apply(gateway, bearer, input, draft).await.map(|()| None),
         "propose_green_ink" => green_ink(gateway, bearer, input, draft).await.map(Some),
+        "propose_key_revoke" => key_revoke(gateway, bearer, input, draft)
+            .await
+            .map(|()| None),
         "propose_report_change" => report(gateway, bearer, input, draft).await.map(|()| None),
         "propose_agent_change" => agent_role(gateway, bearer, input, draft)
             .await
@@ -602,5 +605,96 @@ async fn compartment(
             lines.join("; ")
         }
     );
+    Ok(())
+}
+
+/// `propose_key_revoke`: the key must be one the person may see (their own, or anyone's for an
+/// account manager), and the summary names its owner and name.
+async fn key_revoke(
+    gateway: &Gateway,
+    bearer: &str,
+    input: &Map<String, Value>,
+    draft: &mut Draft,
+) -> Result<(), Outcome> {
+    let key = input.get("id").and_then(Value::as_str).unwrap_or_default();
+    let mut found = None;
+    for path in ["/v1/user/keys", "/v1/user/keys?all=true"] {
+        let (status, value) = ask(gateway, bearer, Method::GET, path.to_owned(), None).await?;
+        if !status.is_success() {
+            // The listing of everyone's keys is for account managers; for others it is refused.
+            if path.ends_with("all=true") {
+                break;
+            }
+            return Err(refused(tools::refusal(
+                status,
+                &value,
+                gateway_limits(gateway).result_chars,
+            )));
+        }
+        found = value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|each| each.get("id").and_then(Value::as_str) == Some(key))
+            .cloned();
+        if found.is_some() {
+            break;
+        }
+    }
+    let found = found.ok_or_else(|| {
+        refused(format!(
+            "there is no API key {key:?} among those the person may revoke; keys lists them"
+        ))
+    })?;
+    let text = |name| field(&found, name);
+    draft.summary = format!(
+        "Revoke API key {key} \"{}\" of {} ({})",
+        text("name"),
+        text("owner_name"),
+        text("owner_id")
+    );
+    Ok(())
+}
+
+/// What a proposal's scope and action are, when they depend on a record: a Report's change needs
+/// the control of the scope the Report is filed in, which is read from the Report as the person
+/// reads it and never taken from her words. Runs before the person's rights are checked.
+pub(crate) async fn resolve(
+    gateway: &Gateway,
+    bearer: &str,
+    tool: &str,
+    input: &Map<String, Value>,
+    draft: &mut Draft,
+) -> Result<(), Outcome> {
+    let change = input
+        .get("change")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if tool != "propose_report_change" || !["reopen", "mark", "assess"].contains(&change) {
+        return Ok(());
+    }
+    let id = input.get("id").and_then(Value::as_str).unwrap_or_default();
+    let report = read_record(
+        gateway,
+        bearer,
+        format!("/v1/reports/{}", tools::encode(id)),
+    )
+    .await?
+    .ok_or_else(|| {
+        refused(format!(
+            "there is no Report {id:?}, or the person may not read it"
+        ))
+    })?;
+    let scope = report
+        .get("scope")
+        .and_then(Value::as_str)
+        .ok_or_else(|| refused("the Report names no scope"))?;
+    let (rights, action) = super::more::control_of(scope).map_err(|_| {
+        refused(format!(
+            "a Report of scope {scope:?} is changed in the app, not through a proposal"
+        ))
+    })?;
+    draft.scope = rights;
+    draft.action = action;
     Ok(())
 }

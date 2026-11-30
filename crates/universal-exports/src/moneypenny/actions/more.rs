@@ -9,7 +9,7 @@
 use axum::http::Method;
 use serde_json::{Map, Value, json};
 
-use super::{Call, Draft, ROSTER_KINDS, Scope, WriteTool, assistant_record, post};
+use super::{Call, Draft, ROSTER_KINDS, ROUTE_DECIDES, Scope, WriteTool, assistant_record, post};
 use crate::moneypenny::tools::{encode, id, object, operation, optional_id, string, text};
 
 fn put(path: String, body: Option<Value>) -> Call {
@@ -66,7 +66,7 @@ fn on_operation(operation: &str, action: &'static str, call: Call, summary: Stri
 
 /// Where the person needs the control of a charge or of a Report's scope: `m`, `operation:ID`
 /// or `station:ID`.
-fn control_of(scope: &str) -> Result<(Scope, &'static str), String> {
+pub(super) fn control_of(scope: &str) -> Result<(Scope, &'static str), String> {
     match scope.parse::<ai6::ChargeScope>() {
         Ok(ai6::ChargeScope::Operation(operation)) => {
             Ok((Scope::Operation(operation), "mission.control"))
@@ -486,7 +486,7 @@ pub(super) static MORE: &[WriteTool] = &[
                 summary: format!("Revoke API key {key}"),
                 call: delete(format!("/v1/user/keys/{}", encode(key))),
                 scope: Scope::Resource("config:accounts".to_owned()),
-                action: "",
+                action: ROUTE_DECIDES,
             })
         },
     },
@@ -765,8 +765,8 @@ pub(super) static MORE: &[WriteTool] = &[
                       markings (mark, body {classification, handling, compartments, tearline}), \
                       assess it (assess, body {assessment, reason, ...} as the Reports page \
                       takes it), or grant or revoke a person's clearance (grant_clearance, \
-                      with subject and classification; revoke_clearance). For a Report, name \
-                      its scope as reports lists it. Nothing changes until the person confirms \
+                      with subject and classification; revoke_clearance). The Report's scope \
+                      is read from the Report. Nothing changes until the person confirms \
                       it in the app. Needs mission.control on its Operation (station.configure \
                       on a Station or M) and reading its content; access.manage for clearances.",
         schema: || {
@@ -786,10 +786,6 @@ pub(super) static MORE: &[WriteTool] = &[
                         ),
                     ),
                     ("id", text("The Report, for reopen, mark and assess.")),
-                    (
-                        "scope",
-                        text("The Report's scope: operation:ID, station:ID or m."),
-                    ),
                     ("reason", text("Why, for reopen.")),
                     ("body", body_schema("The markings or the assessment.")),
                     ("subject", text("Whose clearance, for the clearances.")),
@@ -830,7 +826,13 @@ pub(super) static MORE: &[WriteTool] = &[
                     action: "access.manage",
                 });
             }
-            let (rights, action) = control_of(string(input, "scope").ok_or("scope is required")?)?;
+            // Whose control the change needs is read from the Report as the person is proposing it
+            // ([`super::resolve`]), never taken from what she says; until then nothing is held that
+            // anyone has.
+            let (rights, action) = (
+                Scope::Resource("report:scope-not-read".to_owned()),
+                "mission.control",
+            );
             let (call, summary) = match change {
                 "reopen" => (
                     post(

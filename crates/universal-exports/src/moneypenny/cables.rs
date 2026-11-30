@@ -305,8 +305,8 @@ fn finish(
     let shown = proposal.clone();
     conversation.show_proposal(&shown);
     let note = format!(
-        "[App: the person confirmed {} ({}). {result}]",
-        shown.id, shown.draft.summary
+        "[App: the person confirmed {}: {status}. {result}]",
+        shown.id
     );
     if conversation.busy {
         conversation.notes.push(note);

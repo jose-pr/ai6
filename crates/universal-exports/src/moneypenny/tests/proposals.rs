@@ -183,6 +183,30 @@ async fn an_apply_shows_what_each_record_comes_to_and_what_it_loosens_and_stores
         1,
         "named once: {loosened}"
     );
+    // The one that loosens is held by the roster until it is confirmed there: a 200 that
+    // applied nothing is shown as held, not as done.
+    app.send(WsMessage::Text(
+        json!({"type": "confirm", "proposal": proposals[1]["id"]})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let frames = receive_until(&mut app, |frame| {
+        frame["type"] == "proposal"
+            && frame["proposal"]["status"] != "pending"
+            && frame["proposal"]["status"] != "confirming"
+    })
+    .await;
+    let settled = proposal_of(&frames);
+    assert_eq!(settled["status"], "held", "{settled}");
+    assert!(
+        settled["result"]
+            .as_str()
+            .unwrap()
+            .starts_with("AI6 answered 200 but applied nothing"),
+        "{settled}"
+    );
     assert!(source.load("").unwrap().roster.agent(None, "008").is_err());
     assert_eq!(source.revision("").unwrap(), revision);
 }
@@ -467,7 +491,7 @@ async fn a_report_marking_says_what_changes_and_when_it_declassifies() {
             &served,
             &job.mcp_token,
             "propose_report_change",
-            json!({"change": "mark", "id": report, "scope": "operation:G", "body": body}),
+            json!({"change": "mark", "id": report, "body": body}),
         )
         .await;
         assert_eq!(proposed["isError"], false, "{proposed}");
@@ -549,5 +573,87 @@ async fn a_compartment_and_a_role_are_shown_as_a_difference_from_what_is_stored(
     assert!(
         role.contains("purpose: Review changes -> Review Operation changes"),
         "{role}"
+    );
+}
+
+#[tokio::test]
+async fn a_report_change_needs_the_control_of_the_scope_the_report_is_filed_in() {
+    let served = served(AssistantConfig::default()).await;
+    let report = marked_report(&served);
+    let (mut app, job) = accepted(&served, &served.operator, "Reopen it.").await;
+    let token = &job.mcp_token;
+    // A scope she names is no input: where the Report is filed decides.
+    let claimed = call_tool(
+        &served,
+        token,
+        "propose_report_change",
+        json!({"change": "reopen", "id": report, "scope": "station:hq", "reason": "r"}),
+    )
+    .await;
+    assert_eq!(claimed["isError"], true, "{claimed}");
+    let missing = call_tool(
+        &served,
+        token,
+        "propose_report_change",
+        json!({"change": "reopen", "id": "no-such-report", "reason": "r"}),
+    )
+    .await;
+    assert_eq!(missing["isError"], true, "{missing}");
+    let reopened = call_tool(
+        &served,
+        token,
+        "propose_report_change",
+        json!({"change": "reopen", "id": report, "reason": "r"}),
+    )
+    .await;
+    assert_eq!(reopened["isError"], false, "{reopened}");
+    let frames = finish(&served, &mut app, &job).await;
+    let proposal = proposal_of(&frames);
+    assert_eq!(proposal["needs"]["action"], "mission.control");
+    assert_eq!(proposal["needs"]["on"], "operation:G");
+}
+
+#[tokio::test]
+async fn what_she_is_told_of_a_decision_carries_the_proposal_and_never_the_summary() {
+    let served = served(AssistantConfig::default()).await;
+    let (mut app, job) = accepted(&served, &served.operator, "Remove it.").await;
+    let proposed = call_tool(
+        &served,
+        &job.mcp_token,
+        "propose_roster_removal",
+        json!({"kind": "covers", "key": "zz-cover-needle"}),
+    )
+    .await;
+    assert_eq!(proposed["isError"], false, "{proposed}");
+    let frames = finish(&served, &mut app, &job).await;
+    let proposal = proposal_of(&frames);
+    assert!(
+        proposal["summary"]
+            .as_str()
+            .unwrap()
+            .contains("zz-cover-needle")
+    );
+    app.send(WsMessage::Text(
+        json!({"type": "cancel", "proposal": proposal["id"]})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    receive_until(&mut app, |frame| frame["type"] == "proposal").await;
+    say(&mut app, "Thanks.", None).await;
+    let next = take(&served, "hq").await;
+    assert!(
+        next.message.starts_with(&format!(
+            "[App: the person cancelled {}.]",
+            proposal["id"].as_str().unwrap()
+        )),
+        "{}",
+        next.message
+    );
+    assert!(
+        !next.message.contains("zz-cover-needle"),
+        "{}",
+        next.message
     );
 }
