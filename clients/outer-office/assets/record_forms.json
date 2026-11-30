@@ -6815,6 +6815,16 @@
           "description": "The secrets its Runs may be leased.",
           "default": []
         },
+        "accept": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "title": "Accepted weakenings",
+          "description": "What a handler that cannot apply it may leave unenforced, each reported as a weakening: `mcp_deny_unenforced`, `sandbox_write_unenforced`, `sandbox_network_unenforced`.",
+          "x-advanced": true,
+          "default": []
+        },
         "env": {
           "type": "object",
           "additionalProperties": {

@@ -580,6 +580,7 @@ fn family_example(record: ConfigRecord) -> Value {
             "mcp": ["files"],
             "overlays": ["house"],
             "secrets": ["token"],
+            "accept": ["mcp_deny_unenforced"],
             "env": {"LANG": "C"}
         }),
         ConfigRecord::Sandbox => json!({
