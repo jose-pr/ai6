@@ -242,20 +242,7 @@ pub ai6::bootstrap::PagesSettings::dir: core::option::Option<std::path::PathBuf>
 pub ai6::bootstrap::PagesSettings::listen: core::option::Option<core::net::socket_addr::SocketAddr>
 pub ai6::bootstrap::PagesSettings::origin: core::option::Option<alloc::string::String>
 #[non_exhaustive] pub struct ai6::bootstrap::PeerSettings
-pub ai6::bootstrap::PeerSettings::device: core::option::Option<bool>
-pub ai6::bootstrap::PeerSettings::device_ttl: core::option::Option<f64>
-pub ai6::bootstrap::PeerSettings::handshake_timeout: core::option::Option<f64>
-pub ai6::bootstrap::PeerSettings::invitation: core::option::Option<bool>
 pub ai6::bootstrap::PeerSettings::listen: core::option::Option<core::net::socket_addr::SocketAddr>
-pub ai6::bootstrap::PeerSettings::max_connections: core::option::Option<u32>
-pub ai6::bootstrap::PeerSettings::pin: core::option::Option<bool>
-pub ai6::bootstrap::PeerSettings::pin_attempts: core::option::Option<u32>
-pub ai6::bootstrap::PeerSettings::pin_ttl: core::option::Option<f64>
-impl ai6::bootstrap::PeerSettings
-pub fn ai6::bootstrap::PeerSettings::handshake_timeout(&self) -> core::time::Duration
-pub fn ai6::bootstrap::PeerSettings::max_connections(&self) -> usize
-pub fn ai6::bootstrap::PeerSettings::options(&self) -> core::result::Result<coqui_peer::pair::desk::PairingOptions, alloc::string::String>
-pub fn ai6::bootstrap::PeerSettings::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
 #[non_exhaustive] pub struct ai6::bootstrap::PluginSettings
 pub ai6::bootstrap::PluginSettings::keep_verified: core::option::Option<ai6::directorates::registry::bona_fides::KeepVerified>
 pub ai6::bootstrap::PluginSettings::paths: alloc::vec::Vec<std::path::PathBuf>
@@ -1326,6 +1313,7 @@ pub ai6::directorates::m::config::StationRuntime::ops: ai6::directorates::m::con
 pub ai6::directorates::m::config::StationRuntime::overlays: ai6::station::limits::OverlayLimits
 pub ai6::directorates::m::config::StationRuntime::oversight: ai6::station::limits::OversightLimits
 pub ai6::directorates::m::config::StationRuntime::partial_line_bytes: core::option::Option<ai6::bounds::Limit>
+pub ai6::directorates::m::config::StationRuntime::peers: ai6::station::limits::PeerLimits
 pub ai6::directorates::m::config::StationRuntime::placement: ai6::station::limits::PlacementLimits
 pub ai6::directorates::m::config::StationRuntime::probes: ai6::station::limits::ProbeLimits
 pub ai6::directorates::m::config::StationRuntime::providers: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
@@ -1353,6 +1341,7 @@ pub fn ai6::directorates::m::config::StationRuntime::duration(core::option::Opti
 pub fn ai6::directorates::m::config::StationRuntime::limits(&self) -> ai6::station::limits::StationLimits
 pub fn ai6::directorates::m::config::StationRuntime::restart_only_differs(&self, &Self) -> bool
 pub fn ai6::directorates::m::config::StationRuntime::validate(&self) -> core::result::Result<(), alloc::string::String>
+pub fn ai6::directorates::m::config::StationRuntime::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
 #[non_exhaustive] pub struct ai6::directorates::m::config::UnexRecord
 pub ai6::directorates::m::config::UnexRecord::access_cache_entries: core::option::Option<u64>
 pub ai6::directorates::m::config::UnexRecord::access_cache_negative_ttl: core::option::Option<f64>
@@ -1392,7 +1381,7 @@ pub fn ai6::directorates::m::config::UnexRecord::weakenings(&self) -> alloc::vec
 impl core::default::Default for ai6::directorates::m::config::UnexRecord
 pub fn ai6::directorates::m::config::UnexRecord::default() -> Self
 pub const ai6::directorates::m::config::IMPORT_ORDER: [ai6::directorates::m::config::ConfigRecord; 26]
-pub const ai6::directorates::m::config::TRUST_ROOT: [ai6::directorates::m::config::ConfigRecord; 4]
+pub const ai6::directorates::m::config::TRUST_ROOT: [ai6::directorates::m::config::ConfigRecord; 5]
 pub trait ai6::directorates::m::config::ConfigProvider: core::marker::Send + core::marker::Sync
 pub fn ai6::directorates::m::config::ConfigProvider::changes_since(&self, &str, ai6::directorates::m::config::ConfigRevision) -> core::result::Result<core::option::Option<ai6::directorates::m::config::ConfigSnapshot>, ai6::directorates::m::roster::RosterError>
 pub fn ai6::directorates::m::config::ConfigProvider::check_all(&self, &ai6::directorates::m::config::ConfigScope, &[(ai6::directorates::m::config::ConfigRecord, alloc::string::String, serde_json::value::Value)]) -> core::result::Result<(), ai6::directorates::m::roster::RosterError>
@@ -3477,6 +3466,33 @@ pub fn ai6::directorates::q::logins::login_accounts<'a>(impl core::iter::traits:
 pub fn ai6::directorates::q::logins::renewal_due(&ai6::directorates::registry::accounts::LoginState, &ai6::station::limits::AccountLimits, f64) -> bool
 pub fn ai6::directorates::q::logins::run_leases(&ai6::directorates::q::sealing::Vault, &[(ai6::directorates::registry::accounts::AccountRef, &ai6::Account)], &dyn ai6::directorates::q::logins::LoginRenewer, &std::path::Path, &ai6::station::limits::AccountLimits, f64) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::q::logins::LoginNotice>>
 pub fn ai6::directorates::q::logins::sealed_name(&ai6::directorates::registry::accounts::AccountRef) -> alloc::string::String
+pub mod ai6::directorates::q::mcp_listing
+pub struct ai6::directorates::q::mcp_listing::McpServerInfo
+pub ai6::directorates::q::mcp_listing::McpServerInfo::name: alloc::string::String
+pub ai6::directorates::q::mcp_listing::McpServerInfo::version: core::option::Option<alloc::string::String>
+pub struct ai6::directorates::q::mcp_listing::McpTool
+pub ai6::directorates::q::mcp_listing::McpTool::description: core::option::Option<alloc::string::String>
+pub ai6::directorates::q::mcp_listing::McpTool::input_schema: serde_json::value::Value
+pub ai6::directorates::q::mcp_listing::McpTool::name: alloc::string::String
+pub struct ai6::directorates::q::mcp_listing::McpToolsAnswer
+pub ai6::directorates::q::mcp_listing::McpToolsAnswer::at: f64
+pub ai6::directorates::q::mcp_listing::McpToolsAnswer::error: core::option::Option<alloc::string::String>
+pub ai6::directorates::q::mcp_listing::McpToolsAnswer::server: alloc::string::String
+pub ai6::directorates::q::mcp_listing::McpToolsAnswer::server_info: core::option::Option<ai6::directorates::q::mcp_listing::McpServerInfo>
+pub ai6::directorates::q::mcp_listing::McpToolsAnswer::station_id: alloc::string::String
+pub ai6::directorates::q::mcp_listing::McpToolsAnswer::tools: alloc::vec::Vec<ai6::directorates::q::mcp_listing::McpTool>
+pub struct ai6::directorates::q::mcp_listing::McpToolsRequest
+pub ai6::directorates::q::mcp_listing::McpToolsRequest::id: alloc::string::String
+pub ai6::directorates::q::mcp_listing::McpToolsRequest::server: alloc::string::String
+pub ai6::directorates::q::mcp_listing::McpToolsRequest::station: core::option::Option<alloc::string::String>
+pub struct ai6::directorates::q::mcp_listing::OverlayReport
+pub ai6::directorates::q::mcp_listing::OverlayReport::at: f64
+pub ai6::directorates::q::mcp_listing::OverlayReport::commit: core::option::Option<alloc::string::String>
+pub ai6::directorates::q::mcp_listing::OverlayReport::digest: alloc::string::String
+pub ai6::directorates::q::mcp_listing::OverlayReport::has_bin: bool
+pub ai6::directorates::q::mcp_listing::OverlayReport::has_python: bool
+pub ai6::directorates::q::mcp_listing::OverlayReport::name: alloc::string::String
+pub ai6::directorates::q::mcp_listing::OverlayReport::skills: alloc::vec::Vec<alloc::string::String>
 pub mod ai6::directorates::q::outbound
 pub enum ai6::directorates::q::outbound::Refusal
 pub ai6::directorates::q::outbound::Refusal::BarePath
@@ -3540,6 +3556,7 @@ pub ai6::directorates::q::overlays::IssuedOverlays::weakenings: alloc::vec::Vec<
 pub struct ai6::directorates::q::overlays::OverlayRecord
 impl ai6::directorates::q::overlays::OverlayRecord
 pub fn ai6::directorates::q::overlays::OverlayRecord::from(&self) -> &ai6::directorates::q::overlays::OverlayFrom
+pub fn ai6::directorates::q::overlays::OverlayRecord::hooks_allowed(&self) -> core::option::Option<coqui_aos::digest::Digest>
 pub fn ai6::directorates::q::overlays::OverlayRecord::identity(&self) -> alloc::string::String
 pub fn ai6::directorates::q::overlays::OverlayRecord::is_private(&self) -> bool
 pub fn ai6::directorates::q::overlays::OverlayRecord::name(&self) -> &str
@@ -3547,6 +3564,7 @@ pub fn ai6::directorates::q::overlays::OverlayRecord::new(impl core::convert::In
 pub fn ai6::directorates::q::overlays::OverlayRecord::pin(&self) -> core::option::Option<coqui_aos::digest::Digest>
 pub fn ai6::directorates::q::overlays::OverlayRecord::pinned(self, coqui_aos::digest::Digest) -> Self
 pub fn ai6::directorates::q::overlays::OverlayRecord::secrets(&self) -> &[alloc::string::String]
+pub fn ai6::directorates::q::overlays::OverlayRecord::with_hooks_allowed(self, coqui_aos::digest::Digest) -> Self
 pub fn ai6::directorates::q::overlays::OverlayRecord::with_private(self, bool) -> Self
 pub fn ai6::directorates::q::overlays::OverlayRecord::with_secrets(self, alloc::vec::Vec<alloc::string::String>) -> Self
 pub struct ai6::directorates::q::overlays::ReadOverlay
@@ -10036,7 +10054,19 @@ pub ai6::directorates::section_00::agent::OverlaySkill::name: alloc::string::Str
 pub ai6::directorates::section_00::agent::OverlaySkill::native: bool
 pub ai6::directorates::section_00::agent::OverlaySkill::overlay: alloc::string::String
 pub ai6::directorates::section_00::agent::OverlaySkill::path: alloc::string::String
+pub struct ai6::directorates::section_00::agent::RunHook
+pub ai6::directorates::section_00::agent::RunHook::argv: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::section_00::agent::RunHook::event: alloc::string::String
+pub ai6::directorates::section_00::agent::RunHook::overlay: alloc::string::String
+pub ai6::directorates::section_00::agent::RunHook::refuse: bool
+pub ai6::directorates::section_00::agent::RunHook::root: alloc::string::String
+pub ai6::directorates::section_00::agent::RunHook::select: core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub ai6::directorates::section_00::agent::RunHook::session: alloc::string::String
+pub ai6::directorates::section_00::agent::RunHook::sets: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::section_00::agent::RunHook::state: alloc::string::String
+pub ai6::directorates::section_00::agent::RunHook::timeout: u64
 pub struct ai6::directorates::section_00::agent::RunOverlays
+pub ai6::directorates::section_00::agent::RunOverlays::hooks: alloc::vec::Vec<ai6::directorates::section_00::agent::RunHook>
 pub ai6::directorates::section_00::agent::RunOverlays::plugin_dir: core::option::Option<alloc::string::String>
 pub ai6::directorates::section_00::agent::RunOverlays::roots: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::section_00::agent::RunOverlays::skills: alloc::vec::Vec<ai6::directorates::section_00::agent::OverlaySkill>
@@ -10507,6 +10537,15 @@ pub const ai6::directorates::section_00::loadout::ACCEPT_MCP_DENY: &str
 pub const ai6::directorates::section_00::loadout::ACCEPT_SANDBOX_NETWORK: &str
 pub const ai6::directorates::section_00::loadout::ACCEPT_SANDBOX_WRITE: &str
 pub const ai6::directorates::section_00::loadout::RESERVED_SERVERS: [&str; 2]
+pub mod ai6::directorates::section_00::overlay_hook
+pub const ai6::directorates::section_00::overlay_hook::WITHHELD: [&str; 2]
+pub fn ai6::directorates::section_00::overlay_hook::claude_code(&[ai6::directorates::section_00::agent::RunHook], &str) -> (alloc::string::String, alloc::vec::Vec<alloc::string::String>)
+pub fn ai6::directorates::section_00::overlay_hook::claude_enforces() -> [coqui_aos::hooks::HookEvent; 2]
+pub fn ai6::directorates::section_00::overlay_hook::claude_event(coqui_aos::hooks::HookEvent) -> core::option::Option<&'static str>
+pub fn ai6::directorates::section_00::overlay_hook::claude_event_named(&str) -> core::option::Option<&'static str>
+pub fn ai6::directorates::section_00::overlay_hook::claude_fires() -> alloc::vec::Vec<coqui_aos::hooks::HookEvent>
+pub fn ai6::directorates::section_00::overlay_hook::claude_tool_kind(&str) -> &'static str
+pub fn ai6::directorates::section_00::overlay_hook::hook_variables(impl core::iter::traits::collect::IntoIterator<Item = (std::ffi::os_str::OsString, std::ffi::os_str::OsString)>) -> alloc::vec::Vec<(std::ffi::os_str::OsString, std::ffi::os_str::OsString)>
 pub mod ai6::directorates::section_00::programs
 pub const ai6::directorates::section_00::programs::NO_PATH_SEARCH: &str
 pub const ai6::directorates::section_00::programs::STATION_CONFIG_ROOTS: [&str; 3]
@@ -10729,6 +10768,8 @@ pub ai6::station::limits::HarnessLimits::compaction: ai6::station::limits::Compa
 pub ai6::station::limits::HarnessLimits::manifest_bytes: ai6::bounds::Limit
 pub ai6::station::limits::HarnessLimits::manifest_file_bytes: ai6::bounds::Limit
 pub ai6::station::limits::HarnessLimits::manifest_files: ai6::bounds::Limit
+pub ai6::station::limits::HarnessLimits::mcp_tools_bytes: ai6::bounds::Limit
+pub ai6::station::limits::HarnessLimits::mcp_tools_timeout: ai6::bounds::TimeLimit
 pub ai6::station::limits::HarnessLimits::os_env: alloc::vec::Vec<alloc::string::String>
 impl core::default::Default for ai6::station::limits::HarnessLimits
 pub fn ai6::station::limits::HarnessLimits::default() -> Self
@@ -10784,6 +10825,19 @@ pub ai6::station::limits::OversightLimits::scan: ai6::bounds::Limit
 pub ai6::station::limits::OversightLimits::text_bytes: ai6::bounds::Limit
 impl core::default::Default for ai6::station::limits::OversightLimits
 pub fn ai6::station::limits::OversightLimits::default() -> Self
+#[non_exhaustive] pub struct ai6::station::limits::PeerLimits
+pub ai6::station::limits::PeerLimits::device: bool
+pub ai6::station::limits::PeerLimits::device_ttl: ai6::bounds::TimeLimit
+pub ai6::station::limits::PeerLimits::handshake_timeout: ai6::bounds::Seconds
+pub ai6::station::limits::PeerLimits::invitation: bool
+pub ai6::station::limits::PeerLimits::max_connections: u32
+pub ai6::station::limits::PeerLimits::pin: bool
+pub ai6::station::limits::PeerLimits::pin_attempts: u32
+pub ai6::station::limits::PeerLimits::pin_ttl: ai6::bounds::TimeLimit
+impl ai6::station::limits::PeerLimits
+pub fn ai6::station::limits::PeerLimits::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
+impl core::default::Default for ai6::station::limits::PeerLimits
+pub fn ai6::station::limits::PeerLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::station::limits::PlacementLimits
 pub ai6::station::limits::PlacementLimits::spread: bool
 impl core::default::Default for ai6::station::limits::PlacementLimits
@@ -10919,6 +10973,7 @@ pub ai6::station::limits::StationLimits::head_of_station: ai6::station::limits::
 pub ai6::station::limits::StationLimits::ledger: ai6::station::limits::LedgerSettings
 pub ai6::station::limits::StationLimits::overlays: ai6::station::limits::OverlayLimits
 pub ai6::station::limits::StationLimits::oversight: ai6::station::limits::OversightLimits
+pub ai6::station::limits::StationLimits::peers: ai6::station::limits::PeerLimits
 pub ai6::station::limits::StationLimits::placement: ai6::station::limits::PlacementLimits
 pub ai6::station::limits::StationLimits::probes: ai6::station::limits::ProbeLimits
 pub ai6::station::limits::StationLimits::providers: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
@@ -10937,6 +10992,7 @@ pub ai6::station::limits::StationLimits::transports: ai6::station::limits::Trans
 pub ai6::station::limits::StationLimits::vetting: ai6::station::limits::VettingLimits
 impl ai6::station::limits::StationLimits
 pub fn ai6::station::limits::StationLimits::validate(&self) -> core::result::Result<(), alloc::string::String>
+pub fn ai6::station::limits::StationLimits::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
 #[non_exhaustive] pub struct ai6::station::limits::TerminalOutputLimits
 pub ai6::station::limits::TerminalOutputLimits::csi_bytes: ai6::bounds::Limit
 pub ai6::station::limits::TerminalOutputLimits::json_line_bytes: ai6::bounds::Limit
@@ -10997,10 +11053,13 @@ impl core::fmt::Display for ai6::station::pairing::PairFailure
 pub fn ai6::station::pairing::PairFailure::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ai6::station::pairing::PeerService
 impl ai6::station::pairing::PeerService
-pub fn ai6::station::pairing::PeerService::desk(&self) -> &coqui_peer::pair::desk::PairingDesk
+pub fn ai6::station::pairing::PeerService::apply(&self, &ai6::station::limits::PeerLimits) -> core::result::Result<bool, alloc::string::String>
+pub fn ai6::station::pairing::PeerService::desk(&self) -> coqui_peer::pair::desk::PairingDesk
 pub fn ai6::station::pairing::PeerService::id(&self) -> coqui_peer::id::PeerId
+pub fn ai6::station::pairing::PeerService::limits(&self) -> ai6::station::limits::PeerLimits
 pub fn ai6::station::pairing::PeerService::listen(&self) -> core::net::socket_addr::SocketAddr
-pub fn ai6::station::pairing::PeerService::open(&std::path::Path, &coqui_peer_tls::policy::Policy, &ai6::bootstrap::PeerSettings) -> core::result::Result<core::option::Option<alloc::sync::Arc<Self>>, alloc::string::String>
+pub fn ai6::station::pairing::PeerService::open(&std::path::Path, core::option::Option<core::net::socket_addr::SocketAddr>, &coqui_peer_tls::policy::Policy, &ai6::station::limits::PeerLimits) -> core::result::Result<core::option::Option<alloc::sync::Arc<Self>>, alloc::string::String>
+pub fn ai6::station::pairing::PeerService::restarts(&self) -> u64
 pub async fn ai6::station::pairing::PeerService::serve(alloc::sync::Arc<Self>, impl core::future::future::Future<Output = ()> + core::marker::Send + 'static) -> core::io::error::Result<()>
 pub async fn ai6::station::pairing::PeerService::serve_on(alloc::sync::Arc<Self>, tokio::net::tcp::listener::TcpListener, impl core::future::future::Future<Output = ()> + core::marker::Send + 'static) -> core::io::error::Result<()>
 impl core::fmt::Debug for ai6::station::pairing::PeerService
@@ -14193,9 +14252,27 @@ impl ai6::directorates::q::McpServer
 pub fn ai6::directorates::q::McpServer::command(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::q::McpServer::deny(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::q::McpServer::name(&self) -> &str
+pub struct ai6::McpServerInfo
+pub ai6::McpServerInfo::name: alloc::string::String
+pub ai6::McpServerInfo::version: core::option::Option<alloc::string::String>
 pub struct ai6::McpServerRef
 pub ai6::McpServerRef::env_prefix: alloc::string::String
 pub ai6::McpServerRef::name: alloc::string::String
+pub struct ai6::McpTool
+pub ai6::McpTool::description: core::option::Option<alloc::string::String>
+pub ai6::McpTool::input_schema: serde_json::value::Value
+pub ai6::McpTool::name: alloc::string::String
+pub struct ai6::McpToolsAnswer
+pub ai6::McpToolsAnswer::at: f64
+pub ai6::McpToolsAnswer::error: core::option::Option<alloc::string::String>
+pub ai6::McpToolsAnswer::server: alloc::string::String
+pub ai6::McpToolsAnswer::server_info: core::option::Option<ai6::directorates::q::mcp_listing::McpServerInfo>
+pub ai6::McpToolsAnswer::station_id: alloc::string::String
+pub ai6::McpToolsAnswer::tools: alloc::vec::Vec<ai6::directorates::q::mcp_listing::McpTool>
+pub struct ai6::McpToolsRequest
+pub ai6::McpToolsRequest::id: alloc::string::String
+pub ai6::McpToolsRequest::server: alloc::string::String
+pub ai6::McpToolsRequest::station: core::option::Option<alloc::string::String>
 pub struct ai6::MemoryProvider
 impl ai6::directorates::m::config::MemoryProvider
 pub fn ai6::directorates::m::config::MemoryProvider::new(ai6::directorates::m::roster::Roster) -> Self
@@ -14412,6 +14489,14 @@ pub ai6::Output::stderr: guatiao::value::convert::Bytes
 pub ai6::Output::stdout: guatiao::value::convert::Bytes
 pub ai6::Output::timed_out: bool
 pub ai6::Output::truncated: bool
+pub struct ai6::OverlayReport
+pub ai6::OverlayReport::at: f64
+pub ai6::OverlayReport::commit: core::option::Option<alloc::string::String>
+pub ai6::OverlayReport::digest: alloc::string::String
+pub ai6::OverlayReport::has_bin: bool
+pub ai6::OverlayReport::has_python: bool
+pub ai6::OverlayReport::name: alloc::string::String
+pub ai6::OverlayReport::skills: alloc::vec::Vec<alloc::string::String>
 pub struct ai6::OverlaySkill
 pub ai6::OverlaySkill::description: alloc::string::String
 pub ai6::OverlaySkill::name: alloc::string::String
@@ -15057,6 +15142,17 @@ impl ai6::directorates::q::RunEnv
 pub fn ai6::directorates::q::RunEnv::values(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 impl core::convert::From<alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>> for ai6::directorates::q::RunEnv
 pub fn ai6::directorates::q::RunEnv::from(alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> Self
+pub struct ai6::RunHook
+pub ai6::RunHook::argv: alloc::vec::Vec<alloc::string::String>
+pub ai6::RunHook::event: alloc::string::String
+pub ai6::RunHook::overlay: alloc::string::String
+pub ai6::RunHook::refuse: bool
+pub ai6::RunHook::root: alloc::string::String
+pub ai6::RunHook::select: core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub ai6::RunHook::session: alloc::string::String
+pub ai6::RunHook::sets: alloc::vec::Vec<alloc::string::String>
+pub ai6::RunHook::state: alloc::string::String
+pub ai6::RunHook::timeout: u64
 pub struct ai6::RunId(_)
 impl ai6::directorates::m::identity::RunId
 pub fn ai6::directorates::m::identity::RunId::as_str(&self) -> &str
@@ -15142,6 +15238,7 @@ pub fn ai6::directorates::section_00::loadout::RunLoadout::accepts(&self, &str) 
 pub fn ai6::directorates::section_00::loadout::RunLoadout::check(&self, &ai6::directorates::section_00::loadout::LoadoutSupport, bool) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, alloc::string::String>
 pub fn ai6::directorates::section_00::loadout::RunLoadout::is_empty(&self) -> bool
 pub struct ai6::RunOverlays
+pub ai6::RunOverlays::hooks: alloc::vec::Vec<ai6::directorates::section_00::agent::RunHook>
 pub ai6::RunOverlays::plugin_dir: core::option::Option<alloc::string::String>
 pub ai6::RunOverlays::roots: alloc::vec::Vec<alloc::string::String>
 pub ai6::RunOverlays::skills: alloc::vec::Vec<ai6::directorates::section_00::agent::OverlaySkill>
@@ -16079,6 +16176,7 @@ pub ai6::StationRuntime::ops: ai6::directorates::m::config::StationOps
 pub ai6::StationRuntime::overlays: ai6::station::limits::OverlayLimits
 pub ai6::StationRuntime::oversight: ai6::station::limits::OversightLimits
 pub ai6::StationRuntime::partial_line_bytes: core::option::Option<ai6::bounds::Limit>
+pub ai6::StationRuntime::peers: ai6::station::limits::PeerLimits
 pub ai6::StationRuntime::placement: ai6::station::limits::PlacementLimits
 pub ai6::StationRuntime::probes: ai6::station::limits::ProbeLimits
 pub ai6::StationRuntime::providers: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
@@ -16106,6 +16204,7 @@ pub fn ai6::directorates::m::config::StationRuntime::duration(core::option::Opti
 pub fn ai6::directorates::m::config::StationRuntime::limits(&self) -> ai6::station::limits::StationLimits
 pub fn ai6::directorates::m::config::StationRuntime::restart_only_differs(&self, &Self) -> bool
 pub fn ai6::directorates::m::config::StationRuntime::validate(&self) -> core::result::Result<(), alloc::string::String>
+pub fn ai6::directorates::m::config::StationRuntime::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
 #[non_exhaustive] pub struct ai6::StationSettings
 impl ai6::directorates::registry::store::StationSettings
 pub fn ai6::directorates::registry::store::StationSettings::max_concurrent_missions(&self) -> usize
