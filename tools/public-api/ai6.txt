@@ -1371,6 +1371,7 @@ pub ai6::directorates::m::config::UnexRecord::login_tries_per_address: core::opt
 pub ai6::directorates::m::config::UnexRecord::login_tries_per_name: core::option::Option<u32>
 pub ai6::directorates::m::config::UnexRecord::page_authenticator: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::config::UnexRecord::page_authenticator_config: core::option::Option<ai6::directorates::m::config::ProviderConfig>
+pub ai6::directorates::m::config::UnexRecord::pairing: ai6::directorates::m::unex_limits::UnexPairingLimits
 pub ai6::directorates::m::config::UnexRecord::provider_config_depth: ai6::bounds::Limit
 pub ai6::directorates::m::config::UnexRecord::proxy_lookup_by: alloc::string::String
 pub ai6::directorates::m::config::UnexRecord::proxy_user_header: core::option::Option<alloc::string::String>
@@ -2933,12 +2934,19 @@ pub ai6::directorates::m::unex_limits::UnexLimits::attach: ai6::directorates::m:
 pub ai6::directorates::m::unex_limits::UnexLimits::controls: ai6::directorates::m::unex_limits::ControlLimits
 pub ai6::directorates::m::unex_limits::UnexLimits::gateway: ai6::directorates::m::unex_limits::UnexGatewayLimits
 pub ai6::directorates::m::unex_limits::UnexLimits::login: ai6::directorates::m::unex_limits::LoginTable
+pub ai6::directorates::m::unex_limits::UnexLimits::pairing: ai6::directorates::m::unex_limits::UnexPairingLimits
 pub ai6::directorates::m::unex_limits::UnexLimits::search: ai6::directorates::m::unex_limits::UnexSearchLimits
 pub ai6::directorates::m::unex_limits::UnexLimits::text: ai6::directorates::m::unex_limits::TextLimits
 pub ai6::directorates::m::unex_limits::UnexLimits::timeline: ai6::directorates::m::unex_limits::UnexTimelineLimits
 impl ai6::directorates::m::unex_limits::UnexLimits
 pub fn ai6::directorates::m::unex_limits::UnexLimits::validate(&self) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::directorates::m::unex_limits::UnexLimits::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
+#[non_exhaustive] pub struct ai6::directorates::m::unex_limits::UnexPairingLimits
+pub ai6::directorates::m::unex_limits::UnexPairingLimits::pending_per_person: ai6::bounds::Limit
+pub ai6::directorates::m::unex_limits::UnexPairingLimits::pending_per_station: ai6::bounds::Limit
+pub ai6::directorates::m::unex_limits::UnexPairingLimits::wait: ai6::bounds::Seconds
+impl core::default::Default for ai6::directorates::m::unex_limits::UnexPairingLimits
+pub fn ai6::directorates::m::unex_limits::UnexPairingLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::unex_limits::UnexSearchLimits
 pub ai6::directorates::m::unex_limits::UnexSearchLimits::filter_bytes: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::UnexSearchLimits::max_page: ai6::bounds::Limit
@@ -3987,6 +3995,7 @@ impl ai6::directorates::q::sealing::SigningKey
 pub fn ai6::directorates::q::sealing::SigningKey::from_pkcs8(&[u8]) -> core::option::Option<Self>
 pub fn ai6::directorates::q::sealing::SigningKey::from_text(&str) -> core::option::Option<Self>
 pub fn ai6::directorates::q::sealing::SigningKey::generate() -> Self
+pub fn ai6::directorates::q::sealing::SigningKey::open_existing(&std::path::Path) -> core::io::error::Result<Self>
 pub fn ai6::directorates::q::sealing::SigningKey::open_or_create(&std::path::Path) -> core::io::error::Result<Self>
 pub fn ai6::directorates::q::sealing::SigningKey::public_key(&self) -> ai6::directorates::q::sealing::PublicKey
 pub fn ai6::directorates::q::sealing::SigningKey::to_text(&self) -> zeroize::Zeroizing<alloc::string::String>
@@ -4077,6 +4086,15 @@ pub fn ai6::directorates::q::sealing::Vault::with_marks(self, alloc::sync::Arc<a
 pub fn ai6::directorates::q::sealing::Vault::with_signer(self, ai6::directorates::q::sealing::Signer) -> Self
 pub fn ai6::directorates::q::sealing::Vault::with_trust(self, ai6::directorates::q::sealing::Trust) -> Self
 impl ai6::directorates::q::sealing::Vault
+pub fn ai6::directorates::q::sealing::Vault::candidate_station_credential(&self, ai6::directorates::q::sealing::StationCertificate, f64) -> core::result::Result<ai6::directorates::q::sealing::StationCredential, alloc::string::String>
+pub fn ai6::directorates::q::sealing::Vault::own_certificate(&self, f64) -> core::result::Result<ai6::directorates::q::sealing::StationCertificate, alloc::string::String>
+pub fn ai6::directorates::q::sealing::Vault::publish_own_certificate(&self, f64) -> core::result::Result<ai6::directorates::q::sealing::StationCertificate, alloc::string::String>
+pub fn ai6::directorates::q::sealing::Vault::renewable_certificate(&self, f64) -> core::result::Result<core::option::Option<ai6::directorates::q::sealing::StationCertificate>, alloc::string::String>
+pub fn ai6::directorates::q::sealing::Vault::station_credential(&alloc::sync::Arc<Self>) -> core::option::Option<ai6::directorates::q::sealing::StationCredential>
+pub fn ai6::directorates::q::sealing::Vault::weakenings(&self, f64) -> alloc::vec::Vec<alloc::string::String>
+pub fn ai6::directorates::q::sealing::Vault::with_identity(self, ai6::directorates::q::sealing::StationIdentity) -> Self
+pub fn ai6::directorates::q::sealing::Vault::with_weakenings(self, alloc::vec::Vec<alloc::string::String>) -> Self
+impl ai6::directorates::q::sealing::Vault
 pub fn ai6::directorates::q::sealing::Vault::check_value(&self, &str, core::option::Option<&ai6::directorates::q::sealing::Scope>) -> core::result::Result<ai6::directorates::q::sealing::ValueDigest, ai6::directorates::q::sealing::VaultError>
 pub fn ai6::directorates::q::sealing::Vault::finish_rotation(&self, &ai6::directorates::q::sealing::Scope, f64) -> core::result::Result<(), ai6::directorates::q::sealing::VaultError>
 pub fn ai6::directorates::q::sealing::Vault::grant_station(&self, &ai6::directorates::q::sealing::Scope, &ai6::directorates::q::sealing::Recipient, f64) -> core::result::Result<ai6::directorates::q::sealing::ScopeKeyInfo, ai6::directorates::q::sealing::VaultError>
@@ -4098,13 +4116,6 @@ pub fn ai6::directorates::q::sealing::Vault::open_m_signer(&self) -> core::resul
 pub fn ai6::directorates::q::sealing::Vault::seal_m_key(&self, &ai6::directorates::q::sealing::SigningKey, &ai6::directorates::q::sealing::Certificate, &[ai6::directorates::q::sealing::Recipient], f64) -> core::result::Result<(), ai6::directorates::q::sealing::VaultError>
 pub fn ai6::directorates::q::sealing::Vault::take_up_m_key(&self, ai6::directorates::q::sealing::Signer, &ai6::directorates::q::sealing::EpochStore, f64) -> core::result::Result<ai6::directorates::q::sealing::Signer, ai6::directorates::q::sealing::VaultError>
 impl ai6::directorates::q::sealing::Vault
-pub fn ai6::directorates::q::sealing::Vault::own_certificate(&self, f64) -> core::result::Result<ai6::directorates::q::sealing::StationCertificate, alloc::string::String>
-pub fn ai6::directorates::q::sealing::Vault::publish_own_certificate(&self, f64) -> core::result::Result<ai6::directorates::q::sealing::StationCertificate, alloc::string::String>
-pub fn ai6::directorates::q::sealing::Vault::station_credential(&alloc::sync::Arc<Self>) -> core::option::Option<ai6::directorates::q::sealing::StationCredential>
-pub fn ai6::directorates::q::sealing::Vault::weakenings(&self, f64) -> alloc::vec::Vec<alloc::string::String>
-pub fn ai6::directorates::q::sealing::Vault::with_identity(self, ai6::directorates::q::sealing::StationIdentity) -> Self
-pub fn ai6::directorates::q::sealing::Vault::with_weakenings(self, alloc::vec::Vec<alloc::string::String>) -> Self
-impl ai6::directorates::q::sealing::Vault
 pub fn ai6::directorates::q::sealing::Vault::serve_requests(&self, f64) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, ai6::directorates::q::sealing::VaultError>
 impl core::fmt::Debug for ai6::directorates::q::sealing::Vault
 pub fn ai6::directorates::q::sealing::Vault::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -4120,6 +4131,7 @@ pub const ai6::directorates::q::sealing::DEFAULT_REQUEST_LIFETIME_MAX: f64
 pub const ai6::directorates::q::sealing::DEFAULT_REVOCATION_REFRESH: f64
 pub const ai6::directorates::q::sealing::EPOCH_FILE: &str
 pub const ai6::directorates::q::sealing::MARKS_FILE: &str
+pub const ai6::directorates::q::sealing::PREVIOUS_CERTIFICATE_FILE: &str
 pub const ai6::directorates::q::sealing::REGISTRY_PROVIDER: &str
 pub const ai6::directorates::q::sealing::REVOKED_FILE: &str
 pub const ai6::directorates::q::sealing::SEALING_KEY_FILE: &str
@@ -4128,12 +4140,16 @@ pub const ai6::directorates::q::sealing::STATION_PROOF_HEADER: &str
 pub const ai6::directorates::q::sealing::STATION_PROOF_MAX_BYTES: usize
 pub const ai6::directorates::q::sealing::TRUST_FILE: &str
 pub fn ai6::directorates::q::sealing::ask(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::q::sealing::Trust, &str, &ai6::directorates::q::sealing::SecretRequest, &[ai6::directorates::q::sealing::Recipient], core::option::Option<(&ai6::directorates::q::sealing::Signer, f64)>, f64) -> core::result::Result<(), ai6::directorates::q::sealing::VaultError>
+pub fn ai6::directorates::q::sealing::clear_previous_station_certificate(&dyn ai6::directorates::registry::backend::RegistryBackend, &str, u64, &str, f64) -> core::result::Result<bool, ai6::directorates::q::sealing::VaultError>
 pub fn ai6::directorates::q::sealing::create_private_file(&std::path::Path, &[u8]) -> core::io::error::Result<()>
 pub fn ai6::directorates::q::sealing::list_scopes(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::q::sealing::Trust, f64) -> core::result::Result<alloc::vec::Vec<ai6::directorates::q::sealing::ScopeKeyInfo>, ai6::directorates::q::sealing::VaultError>
 pub fn ai6::directorates::q::sealing::list_values(&dyn ai6::directorates::registry::backend::RegistryBackend) -> core::result::Result<alloc::vec::Vec<ai6::directorates::q::sealing::ValueInfo>, ai6::directorates::q::sealing::VaultError>
+pub fn ai6::directorates::q::sealing::previous_station_certificate(&dyn ai6::directorates::registry::backend::RegistryBackend, &str) -> core::result::Result<core::option::Option<ai6::directorates::q::sealing::StationCertificate>, ai6::directorates::q::sealing::VaultError>
 pub fn ai6::directorates::q::sealing::publish_revocation(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::q::sealing::Revocation, &str, f64) -> core::result::Result<(), ai6::directorates::q::sealing::VaultError>
 pub fn ai6::directorates::q::sealing::publish_station_certificate(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::q::sealing::StationCertificate, &str, f64) -> core::result::Result<(), ai6::directorates::q::sealing::VaultError>
+pub fn ai6::directorates::q::sealing::publish_station_rotation(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::q::sealing::StationCertificate, core::option::Option<&ai6::directorates::q::sealing::StationCertificate>, ai6::directorates::registry::sealed::SealedExpect, &str, f64) -> core::result::Result<(), ai6::directorates::q::sealing::VaultError>
 pub fn ai6::directorates::q::sealing::station_certificate(&dyn ai6::directorates::registry::backend::RegistryBackend, &str) -> core::result::Result<core::option::Option<ai6::directorates::q::sealing::StationCertificate>, ai6::directorates::q::sealing::VaultError>
+pub fn ai6::directorates::q::sealing::station_certificate_revision(&dyn ai6::directorates::registry::backend::RegistryBackend, &str) -> core::result::Result<(core::option::Option<ai6::directorates::q::sealing::StationCertificate>, core::option::Option<ai6::directorates::q::sealing::StationCertificate>, ai6::directorates::registry::sealed::SealedExpect), ai6::directorates::q::sealing::VaultError>
 pub fn ai6::directorates::q::sealing::station_subject(&str) -> alloc::string::String
 pub fn ai6::directorates::q::sealing::status(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::q::sealing::Trust, &str, f64) -> core::result::Result<ai6::directorates::q::sealing::RequestStatus, ai6::directorates::q::sealing::VaultError>
 pub fn ai6::directorates::q::sealing::write_sealing_file(&std::path::Path, &[u8]) -> core::io::error::Result<()>
@@ -10889,11 +10905,14 @@ pub ai6::station::limits::PeerLimits::device: bool
 pub ai6::station::limits::PeerLimits::device_ttl: ai6::bounds::TimeLimit
 pub ai6::station::limits::PeerLimits::handshake_timeout: ai6::bounds::Seconds
 pub ai6::station::limits::PeerLimits::invitation: bool
+pub ai6::station::limits::PeerLimits::invitation_ttl: ai6::bounds::TimeLimit
+pub ai6::station::limits::PeerLimits::invitation_uses: ai6::bounds::Limit
 pub ai6::station::limits::PeerLimits::max_connections: u32
 pub ai6::station::limits::PeerLimits::pin: bool
 pub ai6::station::limits::PeerLimits::pin_attempts: u32
 pub ai6::station::limits::PeerLimits::pin_ttl: ai6::bounds::TimeLimit
 impl ai6::station::limits::PeerLimits
+pub fn ai6::station::limits::PeerLimits::check_invitation(&self, u32, core::time::Duration) -> core::result::Result<(), (u16, alloc::string::String)>
 pub fn ai6::station::limits::PeerLimits::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
 impl core::default::Default for ai6::station::limits::PeerLimits
 pub fn ai6::station::limits::PeerLimits::default() -> Self
@@ -11113,20 +11132,101 @@ pub fn ai6::station::pairing::PairFailure::fmt(&self, &mut core::fmt::Formatter<
 pub struct ai6::station::pairing::PeerService
 impl ai6::station::pairing::PeerService
 pub fn ai6::station::pairing::PeerService::apply(&self, &ai6::station::limits::PeerLimits) -> core::result::Result<bool, alloc::string::String>
+pub fn ai6::station::pairing::PeerService::clear_pin(&self)
+pub fn ai6::station::pairing::PeerService::decide_device(&self, &str, &str, &str, core::option::Option<&str>, bool) -> core::result::Result<ai6::station::pairing_wire::PairingDevice, (u16, alloc::string::String)>
 pub fn ai6::station::pairing::PeerService::desk(&self) -> coqui_peer::pair::desk::PairingDesk
+pub fn ai6::station::pairing::PeerService::find_device(&self, &str, &str, &str) -> core::result::Result<ai6::station::pairing_wire::PairingDevice, (u16, alloc::string::String)>
 pub fn ai6::station::pairing::PeerService::id(&self) -> coqui_peer::id::PeerId
+pub fn ai6::station::pairing::PeerService::invite(&self, u32, core::time::Duration, &str, core::option::Option<&str>) -> core::result::Result<(alloc::string::String, ai6::station::pairing::JoinLink), (u16, alloc::string::String)>
 pub fn ai6::station::pairing::PeerService::limits(&self) -> ai6::station::limits::PeerLimits
 pub fn ai6::station::pairing::PeerService::listen(&self) -> core::net::socket_addr::SocketAddr
 pub fn ai6::station::pairing::PeerService::open(&std::path::Path, core::option::Option<core::net::socket_addr::SocketAddr>, &coqui_peer_tls::policy::Policy, &ai6::station::limits::PeerLimits) -> core::result::Result<core::option::Option<alloc::sync::Arc<Self>>, alloc::string::String>
 pub fn ai6::station::pairing::PeerService::restarts(&self) -> u64
 pub async fn ai6::station::pairing::PeerService::serve(alloc::sync::Arc<Self>, impl core::future::future::Future<Output = ()> + core::marker::Send + 'static) -> core::io::error::Result<()>
 pub async fn ai6::station::pairing::PeerService::serve_on(alloc::sync::Arc<Self>, tokio::net::tcp::listener::TcpListener, impl core::future::future::Future<Output = ()> + core::marker::Send + 'static) -> core::io::error::Result<()>
+pub fn ai6::station::pairing::PeerService::show_pin(&self, &str) -> core::result::Result<ai6::station::pairing_wire::PairingShownPin, (u16, alloc::string::String)>
+pub fn ai6::station::pairing::PeerService::status_wire(&self, &str, alloc::vec::Vec<alloc::string::String>) -> ai6::station::pairing_wire::PairingStatus
+pub fn ai6::station::pairing::PeerService::store(&self) -> &coqui_peer::store::TrustStore
+pub fn ai6::station::pairing::PeerService::submit_code(&self, core::option::Option<u8>, &str) -> core::result::Result<(), (u16, alloc::string::String)>
 impl core::fmt::Debug for ai6::station::pairing::PeerService
 pub fn ai6::station::pairing::PeerService::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub const ai6::station::pairing::STATION_HELLO: &[u8]
 pub async fn ai6::station::pairing::greet(&coqui_peer_tls::identity::Identity, &coqui_peer::id::PeerId, &coqui_peer_tls::policy::Policy, &str) -> core::result::Result<alloc::string::String, ai6::station::pairing::PairFailure>
 pub async fn ai6::station::pairing::join(&coqui_peer_tls::identity::Identity, &coqui_peer::store::TrustStore, &coqui_peer_tls::policy::Policy, &ai6::station::pairing::JoinLink, &str, &str, impl core::ops::function::FnOnce(&str)) -> core::result::Result<ai6::station::pairing::Joined, ai6::station::pairing::PairFailure>
 pub async fn ai6::station::pairing::join_with_pin(&coqui_peer_tls::identity::Identity, &coqui_peer::store::TrustStore, &coqui_peer_tls::policy::Policy, &str, &str) -> core::result::Result<ai6::station::pairing::Joined, ai6::station::pairing::PairFailure>
+pub mod ai6::station::pairing_wire
+pub enum ai6::station::pairing_wire::PairingAction
+pub ai6::station::pairing_wire::PairingAction::Approve
+pub ai6::station::pairing_wire::PairingAction::Approve::code: alloc::string::String
+pub ai6::station::pairing_wire::PairingAction::Approve::expected_peer_id: alloc::string::String
+pub ai6::station::pairing_wire::PairingAction::ClearPin
+pub ai6::station::pairing_wire::PairingAction::Deny
+pub ai6::station::pairing_wire::PairingAction::Deny::code: alloc::string::String
+pub ai6::station::pairing_wire::PairingAction::Device
+pub ai6::station::pairing_wire::PairingAction::Device::code: alloc::string::String
+pub ai6::station::pairing_wire::PairingAction::Invite(ai6::station::pairing_wire::PairingInviteRequest)
+pub ai6::station::pairing_wire::PairingAction::ShowPin
+pub ai6::station::pairing_wire::PairingAction::Status
+pub ai6::station::pairing_wire::PairingAction::SubmitCode(ai6::station::pairing_wire::PairingSubmitRequest)
+pub struct ai6::station::pairing_wire::PairingAnswer
+pub ai6::station::pairing_wire::PairingAnswer::error: core::option::Option<alloc::string::String>
+pub ai6::station::pairing_wire::PairingAnswer::id: alloc::string::String
+pub ai6::station::pairing_wire::PairingAnswer::payload: core::option::Option<serde_json::value::Value>
+pub ai6::station::pairing_wire::PairingAnswer::station_id: alloc::string::String
+pub ai6::station::pairing_wire::PairingAnswer::status: u16
+pub struct ai6::station::pairing_wire::PairingDevice
+pub ai6::station::pairing_wire::PairingDevice::expires: f64
+pub ai6::station::pairing_wire::PairingDevice::id: alloc::string::String
+pub ai6::station::pairing_wire::PairingDevice::label: alloc::string::String
+pub ai6::station::pairing_wire::PairingDevice::source: core::option::Option<alloc::string::String>
+pub ai6::station::pairing_wire::PairingDevice::station_id: alloc::string::String
+pub struct ai6::station::pairing_wire::PairingInvitation
+pub ai6::station::pairing_wire::PairingInvitation::expires: core::option::Option<f64>
+pub ai6::station::pairing_wire::PairingInvitation::id: alloc::string::String
+pub ai6::station::pairing_wire::PairingInvitation::link: alloc::string::String
+pub ai6::station::pairing_wire::PairingInvitation::station_id: alloc::string::String
+pub ai6::station::pairing_wire::PairingInvitation::uses: u32
+pub ai6::station::pairing_wire::PairingInvitation::valid_for: alloc::string::String
+pub struct ai6::station::pairing_wire::PairingInviteRequest
+pub ai6::station::pairing_wire::PairingInviteRequest::address: core::option::Option<alloc::string::String>
+pub ai6::station::pairing_wire::PairingInviteRequest::label: core::option::Option<alloc::string::String>
+pub ai6::station::pairing_wire::PairingInviteRequest::uses: core::option::Option<u32>
+pub ai6::station::pairing_wire::PairingInviteRequest::valid_for: core::option::Option<alloc::string::String>
+pub struct ai6::station::pairing_wire::PairingOptionsSummary
+pub ai6::station::pairing_wire::PairingOptionsSummary::device: bool
+pub ai6::station::pairing_wire::PairingOptionsSummary::invitation: bool
+pub ai6::station::pairing_wire::PairingOptionsSummary::pin: bool
+pub ai6::station::pairing_wire::PairingOptionsSummary::pin_attempts: u32
+pub struct ai6::station::pairing_wire::PairingPinSummary
+pub ai6::station::pairing_wire::PairingPinSummary::expires: f64
+pub struct ai6::station::pairing_wire::PairingRequest
+pub ai6::station::pairing_wire::PairingRequest::action: ai6::station::pairing_wire::PairingAction
+pub ai6::station::pairing_wire::PairingRequest::actor: core::option::Option<alloc::string::String>
+pub ai6::station::pairing_wire::PairingRequest::id: alloc::string::String
+pub ai6::station::pairing_wire::PairingRequest::station: alloc::string::String
+pub struct ai6::station::pairing_wire::PairingShownPin
+pub ai6::station::pairing_wire::PairingShownPin::expires: f64
+pub ai6::station::pairing_wire::PairingShownPin::pin: alloc::string::String
+pub ai6::station::pairing_wire::PairingShownPin::pin_attempts: u32
+pub ai6::station::pairing_wire::PairingShownPin::station_id: alloc::string::String
+pub struct ai6::station::pairing_wire::PairingSlotSummary
+pub ai6::station::pairing_wire::PairingSlotSummary::expires: f64
+pub ai6::station::pairing_wire::PairingSlotSummary::id: alloc::string::String
+pub ai6::station::pairing_wire::PairingSlotSummary::slot: u8
+pub ai6::station::pairing_wire::PairingSlotSummary::source: core::option::Option<alloc::string::String>
+pub struct ai6::station::pairing_wire::PairingStatus
+pub ai6::station::pairing_wire::PairingStatus::listen: core::option::Option<alloc::string::String>
+pub ai6::station::pairing_wire::PairingStatus::listening: bool
+pub ai6::station::pairing_wire::PairingStatus::options: ai6::station::pairing_wire::PairingOptionsSummary
+pub ai6::station::pairing_wire::PairingStatus::peer_id: core::option::Option<alloc::string::String>
+pub ai6::station::pairing_wire::PairingStatus::peers_weakened: alloc::vec::Vec<alloc::string::String>
+pub ai6::station::pairing_wire::PairingStatus::pin: core::option::Option<ai6::station::pairing_wire::PairingPinSummary>
+pub ai6::station::pairing_wire::PairingStatus::slots: alloc::vec::Vec<ai6::station::pairing_wire::PairingSlotSummary>
+pub ai6::station::pairing_wire::PairingStatus::station_id: alloc::string::String
+pub struct ai6::station::pairing_wire::PairingSubmitRequest
+pub ai6::station::pairing_wire::PairingSubmitRequest::pin: alloc::string::String
+pub ai6::station::pairing_wire::PairingSubmitRequest::slot: core::option::Option<u8>
+pub fn ai6::station::pairing_wire::parse_pairing_duration(&str) -> core::result::Result<core::time::Duration, alloc::string::String>
 pub mod ai6::station::plugins
 #[non_exhaustive] pub enum ai6::station::plugins::PluginBuildError
 pub ai6::station::plugins::PluginBuildError::ConfigurationRequired
@@ -11245,6 +11345,7 @@ pub fn ai6::station::publisher::PublisherError::fmt(&self, &mut core::fmt::Forma
 pub struct ai6::station::publisher::Config
 impl ai6::station::publisher::Config
 pub fn ai6::station::publisher::Config::try_new(&str, impl core::convert::Into<alloc::string::String>) -> core::result::Result<Self, ai6::station::publisher::PublisherError>
+pub fn ai6::station::publisher::Config::verify_station_credential(&self, &ai6::directorates::q::sealing::StationCredential, &str, u64) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::station::publisher::Config::with_ca_certificates(self, &[alloc::vec::Vec<u8>]) -> Self
 impl core::fmt::Debug for ai6::station::publisher::Config
 pub fn ai6::station::publisher::Config::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -11773,6 +11874,19 @@ pub ai6::PageNetwork::Own
 impl ai6::PageNetwork
 pub fn ai6::PageNetwork::as_str(self) -> &'static str
 pub fn ai6::PageNetwork::tighter(self, Self) -> Self
+pub enum ai6::PairingAction
+pub ai6::PairingAction::Approve
+pub ai6::PairingAction::Approve::code: alloc::string::String
+pub ai6::PairingAction::Approve::expected_peer_id: alloc::string::String
+pub ai6::PairingAction::ClearPin
+pub ai6::PairingAction::Deny
+pub ai6::PairingAction::Deny::code: alloc::string::String
+pub ai6::PairingAction::Device
+pub ai6::PairingAction::Device::code: alloc::string::String
+pub ai6::PairingAction::Invite(ai6::station::pairing_wire::PairingInviteRequest)
+pub ai6::PairingAction::ShowPin
+pub ai6::PairingAction::Status
+pub ai6::PairingAction::SubmitCode(ai6::station::pairing_wire::PairingSubmitRequest)
 #[non_exhaustive] pub enum ai6::PanelRefusal
 pub ai6::PanelRefusal::NoAgent
 pub ai6::PanelRefusal::NoAgent::seat: alloc::string::String
@@ -14569,6 +14683,64 @@ pub ai6::OverlaySkill::name: alloc::string::String
 pub ai6::OverlaySkill::native: bool
 pub ai6::OverlaySkill::overlay: alloc::string::String
 pub ai6::OverlaySkill::path: alloc::string::String
+pub struct ai6::PairingAnswer
+pub ai6::PairingAnswer::error: core::option::Option<alloc::string::String>
+pub ai6::PairingAnswer::id: alloc::string::String
+pub ai6::PairingAnswer::payload: core::option::Option<serde_json::value::Value>
+pub ai6::PairingAnswer::station_id: alloc::string::String
+pub ai6::PairingAnswer::status: u16
+pub struct ai6::PairingDevice
+pub ai6::PairingDevice::expires: f64
+pub ai6::PairingDevice::id: alloc::string::String
+pub ai6::PairingDevice::label: alloc::string::String
+pub ai6::PairingDevice::source: core::option::Option<alloc::string::String>
+pub ai6::PairingDevice::station_id: alloc::string::String
+pub struct ai6::PairingInvitation
+pub ai6::PairingInvitation::expires: core::option::Option<f64>
+pub ai6::PairingInvitation::id: alloc::string::String
+pub ai6::PairingInvitation::link: alloc::string::String
+pub ai6::PairingInvitation::station_id: alloc::string::String
+pub ai6::PairingInvitation::uses: u32
+pub ai6::PairingInvitation::valid_for: alloc::string::String
+pub struct ai6::PairingInviteRequest
+pub ai6::PairingInviteRequest::address: core::option::Option<alloc::string::String>
+pub ai6::PairingInviteRequest::label: core::option::Option<alloc::string::String>
+pub ai6::PairingInviteRequest::uses: core::option::Option<u32>
+pub ai6::PairingInviteRequest::valid_for: core::option::Option<alloc::string::String>
+pub struct ai6::PairingOptionsSummary
+pub ai6::PairingOptionsSummary::device: bool
+pub ai6::PairingOptionsSummary::invitation: bool
+pub ai6::PairingOptionsSummary::pin: bool
+pub ai6::PairingOptionsSummary::pin_attempts: u32
+pub struct ai6::PairingPinSummary
+pub ai6::PairingPinSummary::expires: f64
+pub struct ai6::PairingRequest
+pub ai6::PairingRequest::action: ai6::station::pairing_wire::PairingAction
+pub ai6::PairingRequest::actor: core::option::Option<alloc::string::String>
+pub ai6::PairingRequest::id: alloc::string::String
+pub ai6::PairingRequest::station: alloc::string::String
+pub struct ai6::PairingShownPin
+pub ai6::PairingShownPin::expires: f64
+pub ai6::PairingShownPin::pin: alloc::string::String
+pub ai6::PairingShownPin::pin_attempts: u32
+pub ai6::PairingShownPin::station_id: alloc::string::String
+pub struct ai6::PairingSlotSummary
+pub ai6::PairingSlotSummary::expires: f64
+pub ai6::PairingSlotSummary::id: alloc::string::String
+pub ai6::PairingSlotSummary::slot: u8
+pub ai6::PairingSlotSummary::source: core::option::Option<alloc::string::String>
+pub struct ai6::PairingStatus
+pub ai6::PairingStatus::listen: core::option::Option<alloc::string::String>
+pub ai6::PairingStatus::listening: bool
+pub ai6::PairingStatus::options: ai6::station::pairing_wire::PairingOptionsSummary
+pub ai6::PairingStatus::peer_id: core::option::Option<alloc::string::String>
+pub ai6::PairingStatus::peers_weakened: alloc::vec::Vec<alloc::string::String>
+pub ai6::PairingStatus::pin: core::option::Option<ai6::station::pairing_wire::PairingPinSummary>
+pub ai6::PairingStatus::slots: alloc::vec::Vec<ai6::station::pairing_wire::PairingSlotSummary>
+pub ai6::PairingStatus::station_id: alloc::string::String
+pub struct ai6::PairingSubmitRequest
+pub ai6::PairingSubmitRequest::pin: alloc::string::String
+pub ai6::PairingSubmitRequest::slot: core::option::Option<u8>
 #[non_exhaustive] pub struct ai6::PanelCandidate
 pub ai6::PanelCandidate::id: alloc::string::String
 pub ai6::PanelCandidate::models: alloc::collections::btree::set::BTreeSet<alloc::string::String>
@@ -16556,12 +16728,19 @@ pub ai6::UnexLimits::attach: ai6::directorates::m::unex_limits::UnexAttachLimits
 pub ai6::UnexLimits::controls: ai6::directorates::m::unex_limits::ControlLimits
 pub ai6::UnexLimits::gateway: ai6::directorates::m::unex_limits::UnexGatewayLimits
 pub ai6::UnexLimits::login: ai6::directorates::m::unex_limits::LoginTable
+pub ai6::UnexLimits::pairing: ai6::directorates::m::unex_limits::UnexPairingLimits
 pub ai6::UnexLimits::search: ai6::directorates::m::unex_limits::UnexSearchLimits
 pub ai6::UnexLimits::text: ai6::directorates::m::unex_limits::TextLimits
 pub ai6::UnexLimits::timeline: ai6::directorates::m::unex_limits::UnexTimelineLimits
 impl ai6::directorates::m::unex_limits::UnexLimits
 pub fn ai6::directorates::m::unex_limits::UnexLimits::validate(&self) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::directorates::m::unex_limits::UnexLimits::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
+#[non_exhaustive] pub struct ai6::UnexPairingLimits
+pub ai6::UnexPairingLimits::pending_per_person: ai6::bounds::Limit
+pub ai6::UnexPairingLimits::pending_per_station: ai6::bounds::Limit
+pub ai6::UnexPairingLimits::wait: ai6::bounds::Seconds
+impl core::default::Default for ai6::directorates::m::unex_limits::UnexPairingLimits
+pub fn ai6::directorates::m::unex_limits::UnexPairingLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::UnexRecord
 pub ai6::UnexRecord::access_cache_entries: core::option::Option<u64>
 pub ai6::UnexRecord::access_cache_negative_ttl: core::option::Option<f64>
@@ -16585,6 +16764,7 @@ pub ai6::UnexRecord::login_tries_per_address: core::option::Option<u32>
 pub ai6::UnexRecord::login_tries_per_name: core::option::Option<u32>
 pub ai6::UnexRecord::page_authenticator: core::option::Option<alloc::string::String>
 pub ai6::UnexRecord::page_authenticator_config: core::option::Option<ai6::directorates::m::config::ProviderConfig>
+pub ai6::UnexRecord::pairing: ai6::directorates::m::unex_limits::UnexPairingLimits
 pub ai6::UnexRecord::provider_config_depth: ai6::bounds::Limit
 pub ai6::UnexRecord::proxy_lookup_by: alloc::string::String
 pub ai6::UnexRecord::proxy_user_header: core::option::Option<alloc::string::String>
@@ -17922,6 +18102,7 @@ pub fn ai6::new_uid() -> alloc::string::String
 pub fn ai6::open_existing_sealing_vault(&std::path::Path, &alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>, &str) -> core::io::error::Result<alloc::sync::Arc<ai6::directorates::q::sealing::Vault>>
 pub fn ai6::open_sealing_vault(&std::path::Path, &alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>, &str) -> core::io::error::Result<alloc::sync::Arc<ai6::directorates::q::sealing::Vault>>
 pub fn ai6::page_call_digest(&str) -> alloc::string::String
+pub fn ai6::parse_pairing_duration(&str) -> core::result::Result<core::time::Duration, alloc::string::String>
 pub fn ai6::place(&ai6::directorates::m::placement::OperationPolicy, &ai6::directorates::m::placement::PlacementRequest, &[ai6::directorates::m::placement::StationFacts]) -> ai6::directorates::m::placement::Placement
 pub fn ai6::probe_resources(&ai6::directorates::q::transport::TransportClient, &ai6::directorates::q::transport::Capabilities, &ai6::station::limits::ProvisionLimits) -> core::result::Result<ai6::directorates::m::placement::Resources, alloc::string::String>
 pub fn ai6::propose_from_scorecard(&ai6::directorates::m::scorecard::Scorecard, &[ai6::directorates::m::placement::AgentFacts], &[ai6::directorates::registry::holds::RosterHold], &ai6::directorates::m::stewardship::StewardshipPolicy) -> alloc::vec::Vec<ai6::directorates::m::stewardship::Proposal>

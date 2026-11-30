@@ -254,6 +254,7 @@ pub universal_exports::BoardStation::headquarters: bool
 pub universal_exports::BoardStation::healthy: bool
 pub universal_exports::BoardStation::issues_weakened: alloc::vec::Vec<alloc::string::String>
 pub universal_exports::BoardStation::operations: alloc::vec::Vec<alloc::string::String>
+pub universal_exports::BoardStation::peers_weakened: alloc::vec::Vec<alloc::string::String>
 pub universal_exports::BoardStation::queue: alloc::vec::Vec<universal_exports::BoardQueueEntry>
 pub universal_exports::BoardStation::resources: core::option::Option<ai6::directorates::m::placement::Resources>
 pub universal_exports::BoardStation::roles: alloc::vec::Vec<alloc::string::String>
