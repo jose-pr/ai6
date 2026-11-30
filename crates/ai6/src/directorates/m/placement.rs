@@ -1000,6 +1000,12 @@ fn assumed_own_host() -> Capabilities {
 /// says `cables = "optional"`. Remote-hands mode runs the harness on the Station and needs only
 /// the transport's `run`. `agents` can force either.
 pub fn execution_mode(theater: &TheaterSummary) -> Result<ExecutionMode, String> {
+    execution_choice(theater).map(|(mode, _)| mode)
+}
+
+pub(crate) fn execution_choice(
+    theater: &TheaterSummary,
+) -> Result<(ExecutionMode, Option<String>), String> {
     if let Some(reason) = &theater.unavailable {
         return Err(format!("the Station cannot reach it: {reason}"));
     }
@@ -1074,18 +1080,24 @@ pub fn execution_mode(theater: &TheaterSummary) -> Result<ExecutionMode, String>
     };
     match theater.agents {
         AgentMode::Local => match field_missing.as_slice() {
-            [] => Ok(ExecutionMode::Field),
+            [] => Ok((ExecutionMode::Field, None)),
             missing => Err(format!("agents = \"local\" needs {}", missing.join(", "))),
         },
         AgentMode::RemoteHands => match hands_missing {
-            None => Ok(ExecutionMode::RemoteHands),
+            None => Ok((ExecutionMode::RemoteHands, None)),
             Some(missing) => Err(format!("agents = \"remote-hands\" needs {missing}")),
         },
         AgentMode::Auto => {
             if field_missing.is_empty() {
-                Ok(ExecutionMode::Field)
+                Ok((ExecutionMode::Field, None))
             } else if hands_missing.is_none() {
-                Ok(ExecutionMode::RemoteHands)
+                Ok((
+                    ExecutionMode::RemoteHands,
+                    Some(format!(
+                        "agents = \"auto\" chose remote-hands because field mode needs {}",
+                        field_missing.join(", ")
+                    )),
+                ))
             } else {
                 Err(reasons(&field_missing, hands_missing))
             }

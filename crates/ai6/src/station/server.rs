@@ -3172,6 +3172,8 @@ fn local_theater_of(theaters: &Theaters, operation: &roster::Operation) -> Optio
 struct LaunchPlan {
     theater_id: String,
     mode: ExecutionMode,
+    /// Why automatic placement chose remote hands, if it did.
+    auto_reason: Option<String>,
     /// The Theater is the Station's own host.
     own_host: bool,
     /// The Mission's working directory on a Theater other than the Station's own host, or
@@ -3222,7 +3224,7 @@ fn launch_plan_in(
         .transports
         .summary(&theater_id, terminal_available)
         .ok_or_else(|| format!("this Station does not reach a Theater {theater_id:?}"))?;
-    let mode = placement::execution_mode(&summary)
+    let (mode, auto_reason) = placement::execution_choice(&summary)
         .map_err(|reason| format!("Theater {theater_id:?} cannot host this Run: {reason}"))?;
     let own_host = state
         .transports
@@ -3235,6 +3237,7 @@ fn launch_plan_in(
     Ok(LaunchPlan {
         theater_id,
         mode,
+        auto_reason,
         own_host,
         root,
         summary,
@@ -3430,36 +3433,51 @@ fn runner_run(
         .into_object()
 }
 
-/// Whether the harness of Mission `mission_id` on `theater_id` reaches its Cable endpoint. Only
-/// the detached wrapper's harness can lack a way, on a transport without `forward`; placement
-/// rules that out unless the Theater says `cables = "optional"`, and then the Run starts
-/// without Cables, which is logged.
+/// Why a wrapped Run starts without a Cable endpoint under the Theater's optional policy.
 #[cfg(feature = "cables-mcp")]
-fn cables_reachable(
-    state: &DaemonState,
-    mission_id: &str,
-    theater_id: &str,
-    wrapped: bool,
-) -> bool {
-    let Some(summary) = wrapped
+fn optional_cables_reason(state: &DaemonState, theater_id: &str, wrapped: bool) -> Option<String> {
+    let summary = wrapped
         .then(|| state.transports.summary(theater_id, false))
-        .flatten()
-    else {
-        return true;
-    };
+        .flatten()?;
     let forwards = summary
         .capabilities
         .as_ref()
         .is_some_and(|capabilities| capabilities.forward);
-    if forwards || summary.cables != crate::directorates::m::theaters::CableReach::Optional {
-        return true;
-    }
-    eprintln!(
-        "ai6: Mission {mission_id:?} is weakened: it starts without Cables, since Theater \
-         {theater_id:?} has no runner, its transport has no `forward` and it says \
-         cables = \"optional\""
+    (!forwards && summary.cables == crate::directorates::m::theaters::CableReach::Optional).then(
+        || {
+            format!(
+                "The Run starts without Cables because Theater {theater_id:?} has no runner, its \
+             transport has no `forward` and cables = \"optional\"."
+            )
+        },
+    )
+}
+
+fn record_configured_start(
+    state: &DaemonState,
+    mission: &Mission,
+    action: &str,
+    theater: &str,
+    reason: Option<String>,
+) {
+    let (Some(operation), Some(reason)) = (mission.operation_id.as_deref(), reason) else {
+        return;
+    };
+    let reason = crate::directorates::m::review::one_line(
+        &reason,
+        state.intake.limits().timeline.text_bytes,
     );
-    false
+    let event = TimelineEvent::new("configured", action, operation, state.clock.now() as f64)
+        .station(state.station_id.clone())
+        .mission(mission.mission_id.as_str())
+        .detail("theater", theater)
+        .detail("reason", reason);
+    if let Err(error) = state.intake.record_event(&event) {
+        eprintln!(
+            "ai6: timeline event of Mission {:?} was not written: {error}",
+            mission.mission_id
+        );
+    }
 }
 
 /// Tells the harness gate of a Run with a Cable endpoint how long to wait for this
@@ -6005,10 +6023,12 @@ async fn start_mission(
     }
     let exposure = medical::open_gate(&state, &mission);
     #[cfg(feature = "cables-mcp")]
+    let cables_reason = optional_cables_reason(&state, &theater_id, wrapped);
+    #[cfg(feature = "cables-mcp")]
     let mut cables_mcp = if let Some(operation_id) = mission
         .operation_id
         .as_deref()
-        .filter(|_| !review && cables_reachable(&state, &mission_id, &theater_id, wrapped))
+        .filter(|_| !review && cables_reason.is_none())
     {
         let theater = state
             .roster
@@ -6691,6 +6711,9 @@ async fn start_mission(
             .await);
         }
     };
+    record_configured_start(&state, &working, "placement", &theater_id, plan.auto_reason);
+    #[cfg(feature = "cables-mcp")]
+    record_configured_start(&state, &working, "cables", &theater_id, cables_reason);
     let run = Arc::new(Mutex::new(run));
     #[cfg(feature = "publisher")]
     if !raw_input && let Some(telemetry) = &telemetry {
@@ -7218,9 +7241,13 @@ async fn resume_mission(
         .map_err(|reason| conflict(&reason))?
     };
     #[cfg(feature = "cables-mcp")]
-    let cables_mcp = if let Some(operation_id) = mission.operation_id.as_deref().filter(|_| {
-        !review && cables_reachable(&state, &mission_id, &resume_theater, resume_wrapped)
-    }) {
+    let cables_reason = optional_cables_reason(&state, &resume_theater, resume_wrapped);
+    #[cfg(feature = "cables-mcp")]
+    let cables_mcp = if let Some(operation_id) = mission
+        .operation_id
+        .as_deref()
+        .filter(|_| !review && cables_reason.is_none())
+    {
         let theater = state
             .roster
             .operation(operation_id)
@@ -7655,6 +7682,10 @@ async fn resume_mission(
             return Err(mission_error(error));
         }
     };
+    #[cfg(feature = "cables-mcp")]
+    if reattach.is_none() {
+        record_configured_start(&state, &working, "cables", &resume_theater, cables_reason);
+    }
     sync_run_record(&state, &mission_id);
     record_resumed_start(
         &state,
@@ -15558,7 +15589,6 @@ theater = \"other-box\"
         .await
         .unwrap_or_else(|error| panic!("start failed: {:?}", error.1.0.error));
         wait_for_state(&state, &mission_id, MissionState::Blocked).await;
-
         let started = RECORDED_STARTS
             .lock()
             .unwrap()
@@ -15638,6 +15668,20 @@ theater = \"other-box\"
             .await
             .unwrap_or_else(|error| panic!("finalize failed: {:?}", error.1.0.error));
         let _ = fs::remove_dir_all(&scratch);
+
+        let events = state.intake.timeline_events("G").unwrap();
+        let placed = events
+            .iter()
+            .find(|event| event.kind == "configured" && event.action == "placement")
+            .expect("automatic placement records its decision");
+        assert!(
+            placed.detail["reason"].contains("remote-hands"),
+            "{placed:?}"
+        );
+        assert!(
+            placed.detail["reason"].contains("declared harness"),
+            "{placed:?}"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -606,4 +606,14 @@ async fn a_theater_with_no_way_to_the_cable_endpoint_refuses_field_mode_unless_i
         ["cables:none"],
         "the Run started without Cables"
     );
+    let events = state.intake.timeline_events("G").unwrap();
+    let cables = events
+        .iter()
+        .find(|event| event.kind == "configured" && event.action == "cables")
+        .expect("optional Cables is recorded on the Mission");
+    assert!(
+        cables.detail["reason"].contains("without Cables"),
+        "{cables:?}"
+    );
+    assert!(cables.detail["reason"].contains("`forward`"), "{cables:?}");
 }
