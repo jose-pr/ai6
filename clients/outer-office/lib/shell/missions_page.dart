@@ -55,6 +55,24 @@ class MissionsPage extends StatefulWidget {
 class _MissionsPageState extends State<MissionsPage> {
   RunSummary? _selectedWebRun;
 
+  /// The route's Mission IDs the gateway was asked about because no Mission on the board goes
+  /// by them, each with what it answered: a handle a Mission had before a rename still opens it.
+  final _asked = <String, String?>{};
+  final _resolved = <String>{};
+
+  /// Asks the gateway which Mission [id] names, then opens it by its UID.
+  Future<void> _lookUp(String id) async {
+    final found = await board.resolveMission(route['operation_id'], id);
+    if (!mounted) return;
+    setState(() {
+      _asked[id] = found;
+      _resolved.add(id);
+    });
+    if (found != null && found != id && route['mission_id'] == id) {
+      widget.onRoute(route.withField('mission_id', found));
+    }
+  }
+
   Future<MissionGroup?>? _filedMission;
 
   /// The Missions the route's compartment covers, as (Operation, Mission), once read.
@@ -167,13 +185,25 @@ class _MissionsPageState extends State<MissionsPage> {
       onOpenRun: (run) => _openRun(context, run),
       onClose: () => widget.onRoute(listRoute),
     );
+    if (missionId != null &&
+        selected == null &&
+        !_resolved.contains(missionId)) {
+      if (!_asked.containsKey(missionId)) {
+        _asked[missionId] = null;
+        unawaited(_lookUp(missionId));
+      }
+      return EmptyFilter(text: 'Looking for Mission $missionId…');
+    }
     final operation = route['operation_id'];
     final detail = selected != null
         ? missionDetail(selected)
         : missionId != null && operation != null
         ? FutureBuilder<MissionGroup?>(
             key: ValueKey((operation, missionId)),
-            future: _filedMission ??= board.findMission(operation, missionId),
+            future: _filedMission ??= board.findMission(
+              operation,
+              _asked[missionId] ?? missionId,
+            ),
             builder: (context, read) {
               if (read.connectionState != ConnectionState.done) {
                 return EmptyFilter(text: 'Looking for Mission $missionId…');
@@ -182,7 +212,7 @@ class _MissionsPageState extends State<MissionsPage> {
                 return Center(
                   child: TextButton(
                     onPressed: () => setState(() => _filedMission = null),
-                    child: const Text('Could not read the Mission. Try again'),
+                    child: Text('Could not read Mission $missionId. Try again'),
                   ),
                 );
               }

@@ -4206,6 +4206,30 @@ class MissionBoard extends ChangeNotifier
       id == missionId ||
       handleOf(operationId, missionId).toLowerCase() == id.toLowerCase();
 
+  /// The UID of the Mission [id] names, in [operationId] when one is given: its UID, or any
+  /// handle it had, as Universal Exports looks it up; `null` when it names none this person
+  /// may read.
+  Future<String?> resolveMission(String? operationId, String id) async {
+    if (demo || accessToken == null) return null;
+    final response = await _core(
+      '/v1/missions?mission=${Uri.encodeQueryComponent(id)}'
+      '${operationId == null ? '' : '&operation=${Uri.encodeQueryComponent(operationId)}'}',
+    );
+    if (response?.statusCode != 200) return null;
+    final found = (jsonDecode(response!.body) as List<dynamic>)
+        .cast<Map<String, dynamic>>();
+    if (found.length != 1) return null;
+    final mission = found.single;
+    if (mission['handle'] case final String handle) {
+      missionHandles = {
+        ...missionHandles,
+        (mission['operation_id'] as String, mission['mission_id'] as String):
+            handle,
+      };
+    }
+    return mission['mission_id'] as String;
+  }
+
   /// Searches the Registry's briefs and outcomes in Universal Exports.
   Future<({List<Map<String, dynamic>> missions, bool more})> searchMissions(
     Map<String, String> filters,
@@ -4223,7 +4247,7 @@ class MissionBoard extends ChangeNotifier
     );
   }
 
-  /// The Mission [id] names by UID or handle, even when it is absent from the board.
+  /// The Mission [id] names by UID or handle, read from the Registry when the board does not hold it.
   Future<MissionGroup?> findMission(String operationId, String id) async {
     if (demo || accessToken == null) return null;
     final response = await _core(
