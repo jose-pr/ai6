@@ -465,6 +465,17 @@ async fn rotation_verifies_and_audits_the_successor_before_retirement() {
         response.json::<Value>().await.unwrap(),
         json!({"station_id": "alpha", "serial": 2})
     );
+    // Repeated calls with fresh proofs for the same Station and serial add no extra audits.
+    for _ in 0..3 {
+        let again_proof = next.header_value("GET", target, now()).unwrap();
+        let again = reqwest::Client::new()
+            .get(format!("{}{target}", rig.base))
+            .header(STATION_PROOF_HEADER, again_proof)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(again.status(), StatusCode::OK);
+    }
     let audit = rig.registry.list_audit(10).unwrap();
     assert_eq!(audit.len(), 1);
     assert_eq!(audit[0].action, "station.certificate.verified");

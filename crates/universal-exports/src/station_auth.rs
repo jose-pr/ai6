@@ -9,7 +9,7 @@
 //! [`StationCaller::Shared`] while [`SharedStationToken`] says so, and every use is a reported
 //! weakening, since any holder can speak for any Station.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -96,11 +96,38 @@ impl Replay {
     }
 }
 
+/// How many `(station, serial)` pairs have already been audited in memory.
+const MAX_VERIFIED_SERIALS: usize = 16_384;
+
+#[derive(Default)]
+struct VerifiedSerials {
+    seen: HashSet<(String, u64)>,
+    order: VecDeque<(String, u64)>,
+}
+
+impl VerifiedSerials {
+    fn contains(&self, key: &(String, u64)) -> bool {
+        self.seen.contains(key)
+    }
+
+    fn insert(&mut self, key: (String, u64)) {
+        if self.seen.insert(key.clone()) {
+            self.order.push_back(key);
+            if self.order.len() > MAX_VERIFIED_SERIALS
+                && let Some(oldest) = self.order.pop_front()
+            {
+                self.seen.remove(&oldest);
+            }
+        }
+    }
+}
+
 /// What the gateway keeps to authenticate Stations.
 pub(crate) struct StationAuth {
     shared: SharedStationToken,
     replay_entries: usize,
     replay: Mutex<Replay>,
+    verified_serials: Mutex<VerifiedSerials>,
     refused_said: AtomicBool,
     shared_said: AtomicBool,
 }
@@ -120,6 +147,7 @@ impl StationAuth {
             shared,
             replay_entries,
             replay: Mutex::default(),
+            verified_serials: Mutex::default(),
             refused_said: AtomicBool::new(false),
             shared_said: AtomicBool::new(false),
         }
@@ -315,6 +343,7 @@ pub(crate) async fn station_guard(
 
 /// Returns the Station and serial taken from a verified proof. The activation command
 /// uses this route to confirm that the gateway trusts the exact certificate it will install.
+/// Audits only once per `(station, serial)` so repeated probes cannot flood the audit log.
 pub(crate) async fn credential(
     State(gateway): State<Gateway>,
     axum::extract::Extension(caller): axum::extract::Extension<StationCaller>,
@@ -323,19 +352,46 @@ pub(crate) async fn credential(
         return Err(ApiError::unauthorized());
     };
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
-    let event = ai6::AuditRecord {
-        id: format!("station-cert-{}", uuid::Uuid::new_v4().simple()),
-        actor: format!("station:{id}"),
-        action: "station.certificate.verified".to_owned(),
-        operation: String::new(),
-        resource: Some(format!("station:{id}")),
-        target: format!("serial {serial}"),
-        at: crate::unix_timestamp()?,
-    };
-    tokio::task::spawn_blocking(move || registry.record_audit(&event))
+    let key = (id.clone(), serial);
+    let already_cached = gateway
+        .station_auth
+        .verified_serials
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains(&key);
+    if !already_cached {
+        let actor = format!("station:{id}");
+        let target = format!("serial {serial}");
+        let event = ai6::AuditRecord {
+            id: format!("station-cert-{}", uuid::Uuid::new_v4().simple()),
+            actor: actor.clone(),
+            action: "station.certificate.verified".to_owned(),
+            operation: String::new(),
+            resource: Some(actor.clone()),
+            target: target.clone(),
+            at: crate::unix_timestamp()?,
+        };
+        tokio::task::spawn_blocking(move || {
+            let already_audited = registry.list_audit(200)?.into_iter().any(|entry| {
+                entry.action == "station.certificate.verified"
+                    && entry.actor == actor
+                    && entry.target == target
+            });
+            if !already_audited {
+                registry.record_audit(&event)?;
+            }
+            Ok::<_, std::io::Error>(())
+        })
         .await
         .map_err(|_| ApiError::internal())?
         .map_err(|_| ApiError::internal())?;
+        gateway
+            .station_auth
+            .verified_serials
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(key);
+    }
     Ok((
         [(axum::http::header::CACHE_CONTROL, "no-store")],
         axum::Json(serde_json::json!({"station_id": id, "serial": serial})),
