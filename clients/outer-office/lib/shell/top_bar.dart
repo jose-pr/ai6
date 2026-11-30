@@ -1,13 +1,7 @@
-import 'operation_names.dart';
-
 import 'dart:async';
 
-import 'package:flutter/foundation.dart'
-    show defaultTargetPlatform, TargetPlatform;
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../assistant/chat_layout.dart' show keyTypesCharacter;
 import '../controls/mission_actions.dart';
 import '../held/held_briefs_page.dart' show revealInvisible;
 import '../main.dart';
@@ -17,6 +11,8 @@ import '../theme/oo_theme.dart';
 import 'attention_summary.dart';
 import 'oo_freshness.dart';
 import 'oo_shell.dart';
+
+export 'oo_search.dart' show OoSearch;
 
 /// One thing that needs the person: a blocked Run, a green ink request or Mission
 /// proposal waiting for a decision, a held brief, a dark Station, a Station's refused
@@ -73,20 +69,6 @@ class OoAttention {
 
 /// The sources the attention list is read from; it says "nothing" only when it is live.
 const attentionSources = [BoardSource.attention];
-
-/// [page] with [fields]; the page alone when a value is not one a route takes (an ID from
-/// outside AI6 may not be an identifier).
-OoRoute _route(OoPage page, [Map<String, String> fields = const {}]) {
-  try {
-    var route = OoRoute(page);
-    for (final MapEntry(:key, :value) in fields.entries) {
-      route = route.withField(key, value);
-    }
-    return route;
-  } on FormatException {
-    return OoRoute(page);
-  }
-}
 
 /// How an item's condition is said when it is not simply current, or null when it is.
 String? attentionStatus(OoAttention item) => switch (item.condition) {
@@ -261,218 +243,6 @@ class AttentionBell extends StatelessWidget {
           child: const OoIcon(OoIconName.notifications),
         ),
       ),
-    );
-  }
-}
-
-/// Search across what the board holds: Operations, Missions, Runs and Stations, each
-/// opening its page; it says it covers what loaded, not everything. A field when [expanded],
-/// else a button opening the same view. Ctrl+K (⌘K on macOS) opens it from anywhere, unless
-/// the key would type a character into a text field.
-class OoSearch extends StatefulWidget {
-  const OoSearch({
-    required this.board,
-    required this.pages,
-    required this.onOpen,
-    required this.expanded,
-    super.key,
-  });
-
-  final MissionBoard board;
-  final List<OoPage> pages;
-
-  /// Opens what a result names.
-  final ValueChanged<OoRoute> onOpen;
-  final bool expanded;
-
-  static const hint = 'Search operations, missions, runs, stations…';
-
-  /// What the search covers, for the button that stands in for its field.
-  static const tooltip = 'Search Operations, Missions, Runs and Stations';
-
-  @override
-  State<OoSearch> createState() => _OoSearchState();
-}
-
-class _OoSearchState extends State<OoSearch> {
-  final _controller = SearchController();
-
-  @override
-  void initState() {
-    super.initState();
-    HardwareKeyboard.instance.addHandler(_key);
-  }
-
-  @override
-  void dispose() {
-    HardwareKeyboard.instance.removeHandler(_key);
-    _controller.dispose();
-    super.dispose();
-  }
-
-  bool _key(KeyEvent event) {
-    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.keyK) {
-      return false;
-    }
-    final keyboard = HardwareKeyboard.instance;
-    final mac = defaultTargetPlatform == TargetPlatform.macOS;
-    if (!(mac ? keyboard.isMetaPressed : keyboard.isControlPressed) ||
-        keyboard.isAltPressed ||
-        keyboard.isShiftPressed) {
-      return false;
-    }
-    if (keyTypesCharacter(event, FocusManager.instance.primaryFocus)) {
-      return false;
-    }
-    if (!_controller.isOpen) _controller.openView();
-    return true;
-  }
-
-  /// Everything searchable, as (icon, title, detail, route).
-  List<(OoIconName, String, String, OoRoute)> _entries() => [
-    for (final operation
-        in widget.board.userSession?.operations ??
-            const <UserOperationAccess>[])
-      (
-        OoIconName.operations,
-        'Operation ${OperationNames.of(operation.operationId)}',
-        'Operation',
-        _route(OoPage.operations, {'operation_id': operation.operationId}),
-      ),
-    for (final mission in widget.board.missionGroups())
-      (
-        OoIconName.missions,
-        'Mission ${widget.board.handleOf(mission.operationId, mission.missionId)}',
-        [
-          ?widget.board
-              .missionBrief(mission.operationId, mission.missionId)
-              ?.name,
-          'Operation ${OperationNames.of(mission.operationId)}',
-          mission.state,
-        ].join(' · '),
-        _route(OoPage.missions, {
-          'operation_id': mission.operationId,
-          'mission_id': mission.missionId,
-        }),
-      ),
-    for (final run in widget.board.runs)
-      (
-        OoIconName.runs,
-        'Run ${run.runId}',
-        'Mission ${widget.board.handleOf(run.operationId, run.missionId)} · '
-            '${run.state ?? 'working'}',
-        _route(OoPage.runs, {
-          'operation_id': run.operationId,
-          'run_id': run.runId,
-        }),
-      ),
-    for (final station in widget.board.stationBoard.stations)
-      (
-        OoIconName.stations,
-        'Station ${station.stationId}',
-        station.healthy ? 'online' : 'dark',
-        _route(OoPage.stations, {'station_id': station.stationId}),
-      ),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = OoTokens.of(context);
-    return SearchAnchor(
-      searchController: _controller,
-      viewHintText: OoSearch.hint,
-      viewBackgroundColor: tokens.surface,
-      dividerColor: tokens.border,
-      // The field only opens the search view, which takes the typing: the top bar holds no
-      // text field of its own.
-      builder: (context, controller) => widget.expanded
-          ? Semantics(
-              button: true,
-              label: 'Search',
-              excludeSemantics: true,
-              child: Material(
-                color: tokens.raised,
-                shape: StadiumBorder(side: BorderSide(color: tokens.border)),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: controller.openView,
-                  child: SizedBox(
-                    height: 44,
-                    child: Row(
-                      children: [
-                        const SizedBox(width: 16),
-                        IconTheme.merge(
-                          data: IconThemeData(color: tokens.muted, size: 18),
-                          child: const OoIcon(OoIconName.search),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            OoSearch.hint,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: tokens.muted, fontSize: 14),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            )
-          : IconButton(
-              tooltip: OoSearch.tooltip,
-              onPressed: controller.openView,
-              icon: const OoIcon(OoIconName.search),
-            ),
-      suggestionsBuilder: (context, controller) {
-        final query = controller.text.trim().toLowerCase();
-        final found = _entries()
-            .where(
-              (entry) =>
-                  widget.pages.contains(entry.$4.page) &&
-                  (query.isEmpty ||
-                      '${entry.$2} ${entry.$3}'.toLowerCase().contains(query)),
-            )
-            .toList();
-        final limit = widget.board.limits.pages.search;
-        final matches = found.take(limit).toList();
-        if (matches.isEmpty) {
-          return [
-            ListTile(
-              title: Text(
-                query.isEmpty
-                    ? 'Nothing on the board yet.'
-                    : 'No matches in the loaded board',
-              ),
-            ),
-          ];
-        }
-        return [
-          ListTile(
-            dense: true,
-            title: Text(
-              found.length > limit
-                  ? 'First $limit of ${found.length} results in the loaded board'
-                  : 'Results in the loaded board',
-              style: TextStyle(color: tokens.muted),
-            ),
-          ),
-          for (final (icon, title, detail, route) in matches)
-            ListTile(
-              leading: IconTheme.merge(
-                data: IconThemeData(color: tokens.accent, size: 20),
-                child: OoIcon(icon),
-              ),
-              title: Text(title),
-              subtitle: Text(detail, style: TextStyle(color: tokens.muted)),
-              onTap: () {
-                controller.closeView(null);
-                widget.onOpen(route);
-              },
-            ),
-        ];
-      },
     );
   }
 }

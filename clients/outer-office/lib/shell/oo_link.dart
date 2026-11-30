@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../charges/charges_model.dart' show chargeRouteFields;
 import '../routes/oo_route.dart';
 import '../theme/oo_tokens.dart';
 import 'oo_shell.dart';
@@ -91,6 +92,11 @@ abstract final class OoLinkTo {
 
   static OoRoute run(String operation, String run) =>
       _route(OoPage.runs, {'operation_id': operation, 'run_id': run});
+
+  static OoRoute report(String id) => _route(OoPage.reports, {'report_id': id});
+
+  static OoRoute charge(String scope) =>
+      _route(OoPage.charges, chargeRouteFields(scope));
 
   /// The Runs of a [state], such as those a tile counts.
   static OoRoute runs({String? state}) => _route(OoPage.runs, {'state': state});

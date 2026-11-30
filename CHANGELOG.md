@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Outer Office's Ctrl+K command palette finds available pages, settings and loaded records. Type `>` for actions such as starting a Mission, previewing placement or switching themes.
+
 - Outer Office groups its rail into Work, Operations and people, Quartermaster, Machines and Administration. Configuration records live with their entities or under System settings. Existing Roster links open the corresponding destination.
 
 - Moneypenny previews library approvals as the person and shows the proposed changes and any weakenings. One Confirm applies the approval if the reported library and the Station's plugin record still match the preview.

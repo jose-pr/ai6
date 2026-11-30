@@ -74,6 +74,7 @@ import 'shell/demo_documents.dart';
 import 'shell/oo_markdown.dart' show OoDocument;
 import 'shell/attention_summary.dart';
 import 'shell/board_reads.dart';
+import 'shell/board_search.dart';
 import 'shell/stay_signed_in.dart';
 import 'shell/oo_shell.dart';
 import 'operations/operation_tree.dart';
@@ -84,10 +85,11 @@ import 'shell/new_mission_page.dart';
 import 'shell/oo_empty.dart';
 import 'shell/oo_freshness.dart';
 import 'shell/oo_link.dart';
+import 'shell/oo_search.dart';
 import 'shell/overview_page.dart';
 import 'shell/runs_page.dart';
 import 'shell/sign_in_page.dart';
-import 'shell/top_bar.dart';
+import 'shell/top_bar.dart' hide OoSearch;
 import 'theme/oo_art.dart';
 import 'theme/oo_icon.dart';
 import 'theme/oo_theme.dart';
@@ -597,6 +599,13 @@ class MissionBoard extends ChangeNotifier
   UserSessionSummary? _userSession;
   UserSessionSummary? get userSession => _userSession;
   set userSession(UserSessionSummary? session) {
+    if (!setEquals(_searchAccess(_userSession), _searchAccess(session))) {
+      _searchEpoch++;
+      _loadedAgents.clear();
+      _loadedIssues.clear();
+      _loadedCharges = const [];
+      _loadedReports = const [];
+    }
     _userSession = session;
     OperationNames.use({
       for (final operation
@@ -604,6 +613,52 @@ class MissionBoard extends ChangeNotifier
         operation.operationId: ?operation.name,
     });
   }
+
+  /// Loaded by the corresponding pages. A permission change invalidates cached
+  /// results and any in-flight reads under the old permissions.
+  int _searchEpoch = 0;
+  final _loadedAgents = <String, List<AgentSummary>>{};
+  final _loadedIssues = <(String, String), List<String>>{};
+  List<ChargeSummary> _loadedCharges = const [];
+  List<ReportSummary> _loadedReports = const [];
+
+  static Set<(String, String, String)> _searchAccess(
+    UserSessionSummary? session,
+  ) => {
+    if (session != null) ...{
+      ('person', session.personId, ''),
+      for (final group in session.groups) ('group', group, ''),
+      for (final op in session.operations) ...{
+        for (final action in op.actions) ('operation', op.operationId, action),
+        for (final compartment in op.compartments)
+          ('compartment', op.operationId, compartment),
+      },
+      for (final station in session.stations)
+        for (final action in station.actions)
+          ('station', station.stationId, action),
+      for (final action in session.reports) ('reports', action, ''),
+      for (final action in session.config['charges'] ?? const <String>[])
+        ('charges', action, ''),
+    },
+  };
+
+  Iterable<(String, AgentSummary)> get loadedAgents sync* {
+    for (final operation in agentOperations) {
+      for (final agent
+          in demo
+              ? _demoAgents
+              : _loadedAgents[operation] ?? const <AgentSummary>[]) {
+        yield (operation, agent);
+      }
+    }
+  }
+
+  List<ChargeSummary> get loadedCharges => demo ? _demoCharges : _loadedCharges;
+  List<ReportSummary> get loadedReports =>
+      demo ? _demoReports.reports : _loadedReports;
+
+  List<String> loadedIssueKeys(String operation, String mission) =>
+      _loadedIssues[(operation, mission)] ?? const [];
 
   StationBoardSummary stationBoard = const StationBoardSummary(
     headquartersStation: null,
@@ -1417,11 +1472,22 @@ class MissionBoard extends ChangeNotifier
     String operationId,
     String missionId,
   ) async {
-    if (demo) return _demoMissionIssues;
+    final key = (operationId, missionId);
+    if (demo) {
+      _loadedIssues[key] = [
+        for (final issue in _demoMissionIssues.issues) issue.issue,
+      ];
+      return _demoMissionIssues;
+    }
+    final epoch = _searchEpoch;
     final response = await _userRequest(
       'GET',
       _missionIssuesPath(operationId, missionId),
     );
+    if (epoch == _searchEpoch &&
+        (response.statusCode == 403 || response.statusCode == 404)) {
+      _loadedIssues.remove(key);
+    }
     if (response.statusCode == 404) return const MissionIssuesSummary();
     if (response.statusCode != 200) {
       throw GatewayRefused(
@@ -1429,9 +1495,13 @@ class MissionBoard extends ChangeNotifier
         'The gateway refused the linked issues.',
       );
     }
-    return MissionIssuesSummary.fromJson(
+    final issues = MissionIssuesSummary.fromJson(
       jsonDecode(response.body) as Map<String, dynamic>,
     );
+    if (epoch == _searchEpoch) {
+      _loadedIssues[key] = [for (final issue in issues.issues) issue.issue];
+    }
+    return issues;
   }
 
   Future<void> _issueWrite(
@@ -1864,17 +1934,23 @@ class MissionBoard extends ChangeNotifier
   /// Every charge this account may see: its Run's state, who keeps it and where it runs.
   Future<List<ChargeSummary>> loadCharges() async {
     if (demo) return _demoCharges;
+    final epoch = _searchEpoch;
     final response = await _userRequest('GET', '/v1/user/charges');
     if (response.statusCode != 200) {
+      if (epoch == _searchEpoch && response.statusCode == 403) {
+        _loadedCharges = const [];
+      }
       throw GatewayRefused(
         response.statusCode,
         'The gateway refused the Charges list.',
       );
     }
-    return [
+    final charges = [
       for (final charge in jsonDecode(response.body) as List<dynamic>)
         ChargeSummary.fromJson(charge as Map<String, dynamic>),
     ];
+    if (epoch == _searchEpoch) _loadedCharges = List.unmodifiable(charges);
+    return charges;
   }
 
   /// One charge with its logbook, for a person who may converse with it.
@@ -1957,6 +2033,7 @@ class MissionBoard extends ChangeNotifier
   /// Every Report of every scope this account reads.
   Future<ReportsListing> loadReports() async {
     if (demo) return _demoReports;
+    final epoch = _searchEpoch;
     final sweep = await _sweep<ReportsRead>(
       [
         ...reportScopes,
@@ -1993,7 +2070,7 @@ class MissionBoard extends ChangeNotifier
         for (final report in read.reports) report.id: report,
     };
     final first = sweep.items.firstOrNull;
-    return ReportsListing(
+    final listing = ReportsListing(
       reports: [
         for (final read in sweep.items)
           for (final report in read.reports) ?reports.remove(report.id),
@@ -2005,6 +2082,10 @@ class MissionBoard extends ChangeNotifier
       unread: {...sweep.unread, ...found.unread},
       refused: sweep.refused,
     );
+    if (epoch == _searchEpoch) {
+      _loadedReports = List.unmodifiable(listing.reports);
+    }
+    return listing;
   }
 
   /// The Reports tied to a Mission, by its UID.
@@ -3091,49 +3172,57 @@ class MissionBoard extends ChangeNotifier
   /// Operations whose Agents and records this account may read (`agent.read`).
   List<String> get agentOperations => _operationsWith('agent.read');
 
+  static const _demoAgents = [
+    AgentSummary(
+      agent: '007',
+      posted: true,
+      operation: AgentTallySummary(done: 12, failed: 1, stalled: 1),
+      routes: [AgentRouteSummary(handler: 'claude', model: 'sonnet')],
+      clearance: 'field',
+      configuredClearance: 'desk',
+      grant: ClearanceGrantSummary(
+        clearance: 'field',
+        signer: 'operator',
+        approval: 'green-ink-preview',
+      ),
+      retirement: RetirementSummary(
+        retireOn: '2027-01-31',
+        onRetire: 'desk',
+        status: 'retiring',
+      ),
+    ),
+    AgentSummary(
+      agent: '008',
+      posted: true,
+      operation: AgentTallySummary(done: 4),
+      routes: [AgentRouteSummary(handler: 'codex', model: 'gpt-5.6')],
+      clearance: 'field',
+      configuredClearance: 'field',
+    ),
+  ];
+
   /// The Agents of an Operation and their records there.
   Future<List<AgentSummary>> loadAgents(String operationId) async {
-    if (demo) {
-      return const [
-        AgentSummary(
-          agent: '007',
-          posted: true,
-          operation: AgentTallySummary(done: 12, failed: 1, stalled: 1),
-          routes: [AgentRouteSummary(handler: 'claude', model: 'sonnet')],
-          clearance: 'field',
-          configuredClearance: 'desk',
-          grant: ClearanceGrantSummary(
-            clearance: 'field',
-            signer: 'operator',
-            approval: 'green-ink-preview',
-          ),
-          retirement: RetirementSummary(
-            retireOn: '2027-01-31',
-            onRetire: 'desk',
-            status: 'retiring',
-          ),
-        ),
-        AgentSummary(
-          agent: '008',
-          posted: true,
-          operation: AgentTallySummary(done: 4),
-          routes: [AgentRouteSummary(handler: 'codex', model: 'gpt-5.6')],
-          clearance: 'field',
-          configuredClearance: 'field',
-        ),
-      ];
-    }
+    if (demo) return _demoAgents;
+    final epoch = _searchEpoch;
     final response = await _userRequest(
       'GET',
       '/v1/user/operations/${Uri.encodeComponent(operationId)}/agents',
     );
     if (response.statusCode != 200) {
+      if (epoch == _searchEpoch && response.statusCode == 403) {
+        _loadedAgents.remove(operationId);
+      }
       throw _readRefused(response.statusCode, 'the Operation\'s Agents');
     }
-    return [
+    final agents = [
       for (final agent in jsonDecode(response.body) as List<dynamic>)
         AgentSummary.fromJson(agent as Map<String, dynamic>),
     ];
+    if (epoch == _searchEpoch) {
+      _loadedAgents[operationId] = List.unmodifiable(agents);
+    }
+    return agents;
   }
 
   /// The models each account and route may use, as the Stations found them (`roster.read`).
@@ -7221,9 +7310,18 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
         search: (expanded) => AnimatedBuilder(
           animation: widget.board,
           builder: (context, _) => OoSearch(
-            board: widget.board,
-            pages: pages,
-            onOpen: _openRoute,
+            entries: () => boardSearch(
+              board: widget.board,
+              pages: [
+                ..._pages(widget.board),
+                if (widget.chat != null && !widget.board.demo) OoPage.pages,
+              ],
+              open: _openRoute,
+              previewPlacement: _previewPlacement,
+              askMoneypenny: widget.chat?.open,
+            ),
+            changes: widget.board,
+            limit: widget.board.limits.pages.search,
             expanded: expanded,
           ),
         ),
@@ -7312,6 +7410,30 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
     return chat == null || chat.talk == null
         ? shell
         : RunTalkScope(open: chat.showTalk, child: shell);
+  }
+
+  void _previewPlacement(String operation) {
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          content: SizedBox(
+            width: 600,
+            child: PlacementPanel(
+              board: widget.board,
+              initialOperation: operation,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -8522,9 +8644,10 @@ const moneypennyOffNote =
 /// Asks the gateway where a Mission for an Operation would run and shows the
 /// reason for every Station, Theater or Agent it would not.
 class PlacementPanel extends StatefulWidget {
-  const PlacementPanel({required this.board, super.key});
+  const PlacementPanel({required this.board, this.initialOperation, super.key});
 
   final MissionBoard board;
+  final String? initialOperation;
 
   @override
   State<PlacementPanel> createState() => _PlacementPanelState();
@@ -8535,11 +8658,20 @@ class _PlacementPanelState extends State<PlacementPanel> {
   Future<PlacementPreview>? _preview;
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.initialOperation case final operation?) {
+      _operationId = operation;
+      _preview = widget.board.loadPlacementPreview(operation);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final operations = widget.board.previewOperations;
     final selected = operations.contains(_operationId)
         ? _operationId
-        : operations.first;
+        : operations.firstOrNull;
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
       child: Card(

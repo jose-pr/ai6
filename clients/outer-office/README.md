@@ -436,6 +436,10 @@ pages sit in a bottom bar, **More** opens the same drawer, and the top bar keeps
 search, Moneypenny, the bell and the person's initials; Overview is one column, tables are
 lists, and Moneypenny's chat fills the screen.
 
+Open the command palette from the search button or with **Ctrl+K** (**⌘K** on macOS).
+It finds pages and settings you can open, and entities already loaded in Outer Office.
+Type **>** for actions, or press **Enter** to open the first result.
+
 How often each page asks again (`[oo.refresh]`), how a Mission control is followed
 (`[oo.controls]`), how much the timeline and audit log ask for (`[oo.pages]`), the live terminal's
 scrollback and reconnects (`[oo.terminal]`) and how much a text field takes (`[oo.limits]`) are
