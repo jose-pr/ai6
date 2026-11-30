@@ -256,7 +256,9 @@ impl Gateway {
         }
         if !self.station_auth.shared_said.swap(true, Ordering::Relaxed) {
             eprintln!(
-                "universal-exports: a Station request used the shared Station token (the first \n                 since this gateway started); no line like this after a few minutes means every \n                 Station proves itself with its certificate"
+                "universal-exports: a Station request used the shared Station token (the first \
+                 since this gateway started); no line like this after a few minutes means every \
+                 Station proves itself with its certificate"
             );
         }
         Ok(StationCaller::Shared)
