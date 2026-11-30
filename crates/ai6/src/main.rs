@@ -9,6 +9,7 @@ use ai6::station::identity;
 use clap::{Args, Parser, Subcommand};
 
 mod dial;
+mod station_rotation;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -213,14 +214,20 @@ enum SecretTrustCommand {
         /// Valid from now for this many days.
         #[arg(long)]
         days: f64,
-        /// Write the certificate here (`sealing.cert` in the Station's sealing directory), where the
-        /// Station picks it up at start.
+        /// Write the certificate here. Use the Station's sealing.cert for initial provisioning
+        /// or a staging file for rotate-station.
         #[arg(long, value_name = "PATH")]
         out: Option<PathBuf>,
         /// Store it in the Registry this host's bootstrap file reaches, where every Station and the
         /// gateway read it.
         #[arg(long)]
         publish: bool,
+    },
+    /// Verify a replacement Station certificate with Universal Exports and activate it live.
+    RotateStation {
+        /// Certificate issued by certify-station for this Station's existing keys.
+        #[arg(long, value_name = "PATH")]
+        certificate: PathBuf,
     },
     /// Revoke a certificate: the root signs that serial N of a subject's certificate no longer
     /// holds. Every Station and the gateway that read the Registry refuse it from then on, before
@@ -2351,6 +2358,9 @@ fn secret_trust_command(
             }
             Ok(said)
         }
+        SecretTrustCommand::RotateStation { certificate } => {
+            station_rotation::activate(bootstrap, &certificate, now)
+        }
         SecretTrustCommand::Pin {
             out,
             roots,
@@ -2410,6 +2420,15 @@ fn secret_trust_command(
                     now,
                 )
                 .map_err(|e| e.to_string())?;
+                if let Some(station) = subject.strip_prefix("station:") {
+                    station_rotation::audit(
+                        opened.registry.as_ref(),
+                        station,
+                        "station.certificate.revoked",
+                        &format!("serial {serial}"),
+                        now,
+                    )?;
+                }
                 said.push_str(&format!(
                     "Stored the revocation of {subject}'s serial {serial} in the Registry\n"
                 ));

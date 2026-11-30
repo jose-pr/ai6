@@ -155,25 +155,33 @@ impl SigningKey {
         Self::from_pkcs8(&self.pkcs8).expect("a key ring read once it reads again")
     }
 
-    /// The key in `path`, creating it readable only by this user on first use. On Unix, the key
-    /// file must be named directly.
+    /// Opens the existing signing key in this file. On Unix, the key file must be named
+    /// directly.
     ///
     /// # Errors
     ///
-    /// When the file cannot be read or made, or holds no key; the message names the path, never
-    /// the key.
+    /// When the file cannot be read or holds no key. The message names the path.
+    pub fn open_existing(path: &Path) -> io::Result<Self> {
+        let text =
+            super::read_key_file(path).map_err(|error| sealing_file_error(path, "read", error))?;
+        super::tighten_existing(path)?;
+        let text = Zeroizing::new(text);
+        Self::from_text(&text).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{} holds no signing key", path.display()),
+            )
+        })
+    }
+
+    /// The key in this file, creating it readable only by this user on first use. On Unix, the
+    /// key file must be named directly.
+    ///
+    /// # Errors
+    ///
+    /// When the file cannot be read or made, or holds no key. The message names the path.
     pub fn open_or_create(path: &Path) -> io::Result<Self> {
-        match super::read_key_file(path) {
-            Ok(text) => {
-                super::tighten_existing(path)?;
-                let text = Zeroizing::new(text);
-                Self::from_text(&text).ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        format!("{} holds no signing key", path.display()),
-                    )
-                })
-            }
+        match Self::open_existing(path) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let key = Self::generate();
                 if let Some(parent) = path.parent() {
@@ -189,7 +197,7 @@ impl SigningKey {
                     Err(error) => Err(sealing_file_error(path, "write", error)),
                 }
             }
-            Err(error) => Err(sealing_file_error(path, "read", error)),
+            result => result,
         }
     }
 }

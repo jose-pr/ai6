@@ -230,18 +230,11 @@ impl Vault {
                     .to_owned(),
             );
         }
-        let own_sealing = self.key.public_key().to_text();
-        let own_answers = identity.key.public_key();
         let mut why = String::new();
         let mut best: Option<StationCertificate> = None;
         for held in found {
-            match self
-                .trust
-                .certified_station(&self.station, &held, false, now)
-            {
-                Ok(certified)
-                    if certified.sealing == own_sealing && certified.answers == own_answers =>
-                {
+            match self.check_station_certificate(identity, &held, now) {
+                Ok(()) => {
                     if best
                         .as_ref()
                         .is_none_or(|kept| kept.certificate.serial < held.certificate.serial)
@@ -249,11 +242,62 @@ impl Vault {
                         best = Some(held);
                     }
                 }
-                Ok(_) => why = "its certificate names other keys than this Station's".to_owned(),
                 Err(refused) => why = refused,
             }
         }
         best.ok_or(why)
+    }
+
+    fn check_station_certificate(
+        &self,
+        identity: &StationIdentity,
+        held: &StationCertificate,
+        now: f64,
+    ) -> Result<(), String> {
+        let certified = self
+            .trust
+            .certified_station(&self.station, held, false, now)?;
+        if certified.sealing != self.key.public_key().to_text()
+            || certified.answers != identity.key.public_key()
+        {
+            return Err("its certificate names other keys than this Station's".to_owned());
+        }
+        Ok(())
+    }
+
+    /// Proves this Station's own keys with the supplied certificate, before activating it.
+    ///
+    /// # Errors
+    ///
+    /// Why the certificate or Station trust does not hold.
+    pub fn candidate_station_credential(
+        &self,
+        held: StationCertificate,
+        now: f64,
+    ) -> Result<StationCredential, String> {
+        if !self.trust.pins_roots() {
+            return Err("this Station pins no signing root".to_owned());
+        }
+        let identity = self
+            .identity
+            .as_ref()
+            .ok_or("this Station holds no key to sign its answers with")?;
+        self.trust
+            .refresh_revocations(self.registry.as_ref(), now)
+            .map_err(|error| error.to_string())?;
+        self.check_station_certificate(identity, &held, now)?;
+        if held.certificate.not_before > now
+            || held.certificate.not_after <= now
+            || held
+                .issuer
+                .as_ref()
+                .is_some_and(|issuer| issuer.not_after <= now)
+        {
+            return Err("the replacement certificate must already be valid".to_owned());
+        }
+        Ok(StationCredential::new(identity.key.clone(), move |_| {
+            Ok(held.clone())
+        }))
     }
 
     /// How this Station proves itself to a gateway (see [`StationCredential`]): its answers key

@@ -2573,6 +2573,7 @@ impl Gateway {
                 "/v1/station/mcp-tools/{id}/result",
                 post(mcp_tools::result),
             )
+            .route("/v1/station/credential", get(station_auth::credential))
             .route("/v1/station/pairing/next", get(stations_pairing::next))
             .route(
                 "/v1/station/pairing/{id}/result",

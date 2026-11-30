@@ -831,6 +831,69 @@ fn a_station_picks_its_certificate_up_and_reports_when_it_has_none() {
     assert!(vault.weakenings(NOW).is_empty());
 }
 
+#[test]
+fn rotation_keeps_peer_trust_until_signed_retirement() {
+    use crate::directorates::q::sealing::{Revocation, StationCredential, publish_revocation};
+
+    let dir = tempfile::tempdir().unwrap();
+    let registry = registry(dir.path());
+    let authority = Authority::new();
+    let (a, answers) = bare(&registry, "a", authority.trust());
+    let (b, _) = bare(
+        &registry,
+        "b",
+        authority.trust().with_revocation_refresh(0.0),
+    );
+    let sealing = a.key.public_key();
+    let at = |serial, from, until| StationCertificate {
+        certificate: Certificate::issue_station(
+            &authority.root,
+            "a",
+            &sealing.to_text(),
+            &answers.public_key(),
+            false,
+            serial,
+            (from, until),
+        ),
+        issuer: None,
+    };
+    let old = at(1, NOW - DAY, NOW + 14.0 * DAY);
+    let replacement = at(2, NOW - 1.0, NOW + 30.0 * DAY);
+    let pending = at(3, NOW + 1.0, NOW + 30.0 * DAY);
+    assert!(a.candidate_station_credential(pending, NOW).is_err());
+
+    publish_station_certificate(registry.as_ref(), &old, "a", NOW).unwrap();
+    let first = a.candidate_station_credential(old, NOW).unwrap();
+    let next = a
+        .candidate_station_credential(replacement.clone(), NOW)
+        .unwrap();
+    publish_station_certificate(registry.as_ref(), &replacement, "a", NOW).unwrap();
+    assert_eq!(a.own_certificate(NOW).unwrap(), replacement);
+    assert_eq!(
+        b.certified_key(&Recipient::named("a"), false, NOW).unwrap(),
+        sealing
+    );
+
+    let check = |credential: &StationCredential, now| {
+        let target = "/v1/station/credential";
+        let proof = credential.header_value("GET", target, now).unwrap();
+        b.trust().verify_station_proof(&proof, "GET", target, now)
+    };
+    assert_eq!(check(&first, NOW).unwrap().serial, 1);
+    assert_eq!(check(&next, NOW).unwrap().serial, 2);
+    let retire = NOW + 7.0 * DAY;
+    let revocation = Revocation::issue(&authority.root, "station:a", 1, retire);
+    publish_revocation(registry.as_ref(), &revocation, "operator", retire).unwrap();
+    assert_eq!(
+        b.trust()
+            .refresh_revocations(registry.as_ref(), retire)
+            .unwrap(),
+        1
+    );
+    assert!(check(&first, retire).is_err());
+    assert_eq!(check(&next, retire).unwrap().serial, 2);
+}
+
 /// The request's content, window and Stations stay bound, and purposes stay apart.
 #[test]
 fn purposes_are_not_interchangeable_and_a_request_s_content_is_bound() {

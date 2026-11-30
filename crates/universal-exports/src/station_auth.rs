@@ -52,7 +52,7 @@ impl SharedStationToken {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum StationCaller {
     /// The Station its certificate names.
-    Station(String),
+    Station { id: String, serial: u64 },
     /// Whoever holds the shared token: no Station in particular.
     Shared,
 }
@@ -62,7 +62,7 @@ impl StationCaller {
     /// no Station, so it may claim any.
     pub(crate) fn admits(&self, claimed: &str) -> Result<(), ApiError> {
         match self {
-            Self::Station(own) if own != claimed => Err(ApiError::forbidden()),
+            Self::Station { id, .. } if id != claimed => Err(ApiError::forbidden()),
             _ => Ok(()),
         }
     }
@@ -237,7 +237,10 @@ impl Gateway {
                 );
                 return Err(ApiError::unauthorized());
             }
-            return Ok(StationCaller::Station(verified.station));
+            return Ok(StationCaller::Station {
+                id: verified.station,
+                serial: verified.serial,
+            });
         }
         let presented = bearer(headers)?;
         if !constant_time_eq(self.config.station_token.as_bytes(), presented.as_bytes()) {
@@ -284,7 +287,7 @@ pub(crate) async fn station_guard(
         Ok(caller) => caller,
         Err(refused) => return refused.into_response(),
     };
-    if let StationCaller::Station(own) = &caller {
+    if let StationCaller::Station { id: own, .. } = &caller {
         // A Station asks for its own work: a `station` in the query that is not its own is
         // another's.
         if let Some(query) = request.uri().query()
@@ -308,6 +311,36 @@ pub(crate) async fn station_guard(
         .remove(ai6::directorates::q::sealing::STATION_PROOF_HEADER);
     request.extensions_mut().insert(caller);
     next.run(request).await
+}
+
+/// Returns the Station and serial taken from a verified proof. The activation command
+/// uses this route to confirm that the gateway trusts the exact certificate it will install.
+pub(crate) async fn credential(
+    State(gateway): State<Gateway>,
+    axum::extract::Extension(caller): axum::extract::Extension<StationCaller>,
+) -> Result<Response, ApiError> {
+    let StationCaller::Station { id, serial } = caller else {
+        return Err(ApiError::unauthorized());
+    };
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let event = ai6::AuditRecord {
+        id: format!("station-cert-{}", uuid::Uuid::new_v4().simple()),
+        actor: format!("station:{id}"),
+        action: "station.certificate.verified".to_owned(),
+        operation: String::new(),
+        resource: Some(format!("station:{id}")),
+        target: format!("serial {serial}"),
+        at: crate::unix_timestamp()?,
+    };
+    tokio::task::spawn_blocking(move || registry.record_audit(&event))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|_| ApiError::internal())?;
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        axum::Json(serde_json::json!({"station_id": id, "serial": serial})),
+    )
+        .into_response())
 }
 
 #[cfg(test)]
@@ -354,7 +387,10 @@ mod tests {
 
     #[test]
     fn a_certified_station_may_claim_only_itself() {
-        let station = StationCaller::Station("alpha".to_owned());
+        let station = StationCaller::Station {
+            id: "alpha".to_owned(),
+            serial: 1,
+        };
         assert!(station.admits("alpha").is_ok());
         assert!(station.admits("beta").is_err());
         assert!(StationCaller::Shared.admits("beta").is_ok());

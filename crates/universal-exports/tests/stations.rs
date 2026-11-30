@@ -8,6 +8,7 @@ use ai6::directorates::q::sealing::{
     Certificate, Revocation, STATION_PROOF_HEADER, SealingKey, SigningKey, StationCertificate,
     StationCredential, Trust,
 };
+use ai6::directorates::registry::backend::AuditStore;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -55,13 +56,18 @@ struct Rig {
     base: String,
     trust: Trust,
     gateway: Gateway,
+    registry: Arc<ai6::FileRegistry>,
+    _directory: tempfile::TempDir,
     _shutdown: oneshot::Sender<()>,
 }
 
 /// A gateway that pins `root` (or no root), with the shared token set to `shared`.
 async fn serve(root: Option<&SigningKey>, shared: SharedStationToken) -> Rig {
-    let trust = Trust::strict(root.map(SigningKey::public_key).into_iter().collect());
-    let gateway = Gateway::new(
+    let trust = Trust::strict(root.map(SigningKey::public_key).into_iter().collect())
+        .with_revocation_refresh(0.0);
+    let directory = tempfile::tempdir().unwrap();
+    let registry = Arc::new(ai6::FileRegistry::open(directory.path()));
+    let gateway = Gateway::with_registry(
         GatewayConfig::new(
             "https://exports.example",
             TOKEN,
@@ -70,6 +76,7 @@ async fn serve(root: Option<&SigningKey>, shared: SharedStationToken) -> Rig {
             Duration::from_secs(30),
         )
         .unwrap(),
+        registry.clone(),
     )
     .with_secret_trust(trust.clone())
     .with_station_auth(shared, 1_000);
@@ -89,6 +96,8 @@ async fn serve(root: Option<&SigningKey>, shared: SharedStationToken) -> Rig {
         base: format!("http://{address}"),
         trust,
         gateway,
+        registry,
+        _directory: directory,
         _shutdown: shutdown,
     }
 }
@@ -426,6 +435,57 @@ async fn a_revoked_certificate_stops_working_and_its_successor_does_not() {
     );
     assert_eq!(
         call(&rig, Method::GET, target, Credential::Proof(&second), None).await,
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[tokio::test]
+async fn rotation_verifies_and_audits_the_successor_before_retirement() {
+    use ai6::directorates::q::sealing::publish_revocation;
+
+    let root = SigningKey::generate();
+    let rig = serve(Some(&root), SharedStationToken::Allowed).await;
+    let first = certified(&root, "alpha", 1, current());
+    let next = certified(&root, "alpha", 2, current());
+    let target = "/v1/station/credential";
+    assert_eq!(
+        call(&rig, Method::GET, target, Credential::Token, None).await,
+        StatusCode::UNAUTHORIZED
+    );
+    let proof = next.header_value("GET", target, now()).unwrap();
+    let response = reqwest::Client::new()
+        .get(format!("{}{target}", rig.base))
+        .header(STATION_PROOF_HEADER, proof)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({"station_id": "alpha", "serial": 2})
+    );
+    let audit = rig.registry.list_audit(10).unwrap();
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0].action, "station.certificate.verified");
+    assert_eq!(audit[0].actor, "station:alpha");
+    assert_eq!(audit[0].target, "serial 2");
+
+    let inputs = "/v1/station/inputs/next?wait_ms=1";
+    for proof in [&first, &next] {
+        assert_eq!(
+            call(&rig, Method::GET, inputs, Credential::Proof(proof), None).await,
+            StatusCode::NO_CONTENT
+        );
+    }
+    let retirement = Revocation::issue(&root, "station:alpha", 1, now() - 1.0);
+    publish_revocation(rig.registry.as_ref(), &retirement, "alpha", now()).unwrap();
+    assert_eq!(
+        call(&rig, Method::GET, inputs, Credential::Proof(&first), None).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(&rig, Method::GET, inputs, Credential::Proof(&next), None).await,
         StatusCode::NO_CONTENT
     );
 }

@@ -630,7 +630,7 @@ async fn audit_relay(
     id: &str,
 ) -> Result<(), ApiError> {
     let actor = match caller {
-        StationCaller::Station(id) => format!("station:{id}"),
+        StationCaller::Station { id, .. } => format!("station:{id}"),
         StationCaller::Shared => "shared-station-token".to_owned(),
     };
     write_audit(gateway, actor, station, action, id).await

@@ -1905,6 +1905,12 @@ fn secret_trust_revoke_signs_for_the_root_and_publishes_to_the_registry() {
     .with_revocation_refresh(0.0);
     assert_eq!(other.refresh_revocations(&registry, 1.0).unwrap(), 0);
     assert!(!other.is_revoked("station:b", 1));
+    use ai6::directorates::registry::backend::AuditStore;
+    let records = registry.list_audit(10).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].action, "station.certificate.revoked");
+    assert_eq!(records[0].resource.as_deref(), Some("station:b"));
+    assert_eq!(records[0].target, "serial 1");
     // Without --publish it prints the signed revocation.
     let text = secret_trust(&[
         "revoke",
@@ -2738,4 +2744,139 @@ fn two_ai6_serve_processes_enroll_via_the_station_pairing_relay_and_speak_ai6_st
 
     stop.store(true, Ordering::Relaxed);
     let _ = srv.join();
+}
+
+#[test]
+fn secret_trust_rotation_preserves_the_live_certificate_until_the_gateway_verifies_the_replacement()
+{
+    use ai6::directorates::q::sealing::{
+        Certificate, STATION_PROOF_HEADER, SealingKey, SigningKey, StationCertificate, Trust,
+        TrustFile, create_private_file, publish_station_certificate, station_certificate,
+    };
+    use ai6::directorates::registry::backend::AuditStore;
+    use std::io::{BufRead as _, BufReader, Write as _};
+
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    std::fs::create_dir(&state).unwrap();
+    let gateway = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = gateway.local_addr().unwrap();
+    let config = bootstrap(
+        dir.path(),
+        &format!(
+            "id = \"rotation\"\n[registry]\nlocation = \"registry\"\n[unex]\nurl = \"http://{origin}\"\n\
+             station_token = {{ provider = \"inline\", value = \"unused-test-token\" }}\n"
+        ),
+    );
+    let root = SigningKey::generate();
+    let key = SealingKey::open_or_create(&state.join("sealing.key")).unwrap();
+    let signing = SigningKey::open_or_create(&state.join("sealing.sign")).unwrap();
+    TrustFile {
+        roots: vec![root.public_key().to_text()],
+        ..Default::default()
+    }
+    .save(&state.join("sealing.trust"))
+    .unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    let cert = |serial| StationCertificate {
+        certificate: Certificate::issue_station(
+            &root,
+            "rotation",
+            &key.public_key().to_text(),
+            &signing.public_key(),
+            false,
+            serial,
+            (now - 60.0, now + 3600.0),
+        ),
+        issuer: None,
+    };
+    let first = cert(1);
+    let next = cert(2);
+    let local = state.join("sealing.cert");
+    let candidate = dir.path().join("candidate.cert");
+    create_private_file(&local, first.to_json().as_bytes()).unwrap();
+    create_private_file(&candidate, next.to_json().as_bytes()).unwrap();
+    let registry = ai6::FileRegistry::open(dir.path().join("registry"));
+    publish_station_certificate(&registry, &first, "rotation", now).unwrap();
+
+    let trust = Trust::strict(vec![root.public_key()]);
+    gateway.set_nonblocking(true).unwrap();
+    let verify = std::thread::spawn(move || {
+        for reply in [
+            ("401 Unauthorized", "{}"),
+            ("200 OK", r#"{"station_id":"rotation","serial":2}"#),
+        ] {
+            let mut conn = until("the certificate verification request", || {
+                gateway.accept().ok().map(|(conn, _)| conn)
+            });
+            conn.set_read_timeout(Some(std::time::Duration::from_secs(2)))
+                .unwrap();
+            let mut lines = BufReader::new(&conn).lines();
+            assert_eq!(
+                lines.next().unwrap().unwrap(),
+                "GET /v1/station/credential HTTP/1.1"
+            );
+            let mut verified = false;
+            for line in lines {
+                let line = line.unwrap();
+                if line.is_empty() {
+                    break;
+                }
+                let (name, value) = line.split_once(':').unwrap();
+                assert!(
+                    !name.eq_ignore_ascii_case("authorization"),
+                    "a candidate must prove itself"
+                );
+                if name.eq_ignore_ascii_case(STATION_PROOF_HEADER) {
+                    let identity = trust
+                        .verify_station_proof(value.trim(), "GET", "/v1/station/credential", now)
+                        .unwrap();
+                    assert_eq!(
+                        (identity.station.as_str(), identity.serial),
+                        ("rotation", 2)
+                    );
+                    verified = true;
+                }
+            }
+            assert!(verified);
+            write!(
+                conn, "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                reply.0, reply.1.len(), reply.1
+            ).unwrap();
+        }
+    });
+    let rotate = || {
+        ai6()
+            .args(["secret-trust", "rotate-station", "--certificate"])
+            .arg(&candidate)
+            .arg("--config")
+            .arg(&config)
+            .output()
+            .unwrap()
+    };
+    let refused = rotate();
+    assert!(!refused.status.success());
+    assert!(text(&refused.stderr).contains("Universal Exports did not verify"));
+    assert_eq!(std::fs::read_to_string(&local).unwrap(), first.to_json());
+    assert_eq!(
+        station_certificate(&registry, "rotation").unwrap(),
+        Some(first)
+    );
+    assert!(registry.list_audit(10).unwrap().is_empty());
+
+    let activated = rotate();
+    assert!(activated.status.success(), "{}", text(&activated.stderr));
+    verify.join().unwrap();
+    assert_eq!(std::fs::read_to_string(&local).unwrap(), next.to_json());
+    assert_eq!(
+        station_certificate(&registry, "rotation").unwrap(),
+        Some(next)
+    );
+    let events = registry.list_audit(10).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].action, "station.certificate.activated");
+    assert_eq!(events[0].target, "serial 2");
 }

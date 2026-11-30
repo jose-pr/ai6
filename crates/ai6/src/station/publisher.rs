@@ -139,6 +139,58 @@ impl Config {
         self
     }
 
+    /// Checks that Universal Exports accepts this Station certificate. Only the candidate's
+    /// proof goes over this request.
+    ///
+    /// # Errors
+    ///
+    /// A connection error, a refusal or an answer naming another Station or serial.
+    pub fn verify_station_credential(
+        &self,
+        credential: &StationCredential,
+        station: &str,
+        serial: u64,
+    ) -> Result<(), String> {
+        const TARGET: &str = "/v1/station/credential";
+        #[derive(Deserialize)]
+        struct Answer {
+            station_id: String,
+            serial: u64,
+        }
+        let proof = credential.header_value("GET", TARGET, unix_seconds())?;
+        let mut proof = ureq::http::header::HeaderValue::from_str(&proof)
+            .map_err(|_| "the Station proof is not a header value".to_owned())?;
+        proof.set_sensitive(true);
+        let mut response = gateway_agent(&self.tls, self.limits.get().request_timeout.0)
+            .get(format!(
+                "{}{TARGET}",
+                self.origin.as_str().trim_end_matches('/')
+            ))
+            .header(STATION_PROOF_HEADER, proof)
+            .call()
+            .map_err(|error| format!("Universal Exports did not verify the candidate: {error}"))?;
+        if response.status() != ureq::http::StatusCode::OK {
+            return Err(format!(
+                "Universal Exports returned {} for the candidate",
+                response.status()
+            ));
+        }
+        let checked = response
+            .body_mut()
+            .with_config()
+            .limit(4096)
+            .read_json::<Answer>()
+            .map_err(|_| {
+                "Universal Exports did not return a verified Station certificate".to_owned()
+            })?;
+        if checked.station_id != station || checked.serial != serial {
+            return Err(
+                "Universal Exports verified a different Station or certificate serial".to_owned(),
+            );
+        }
+        Ok(())
+    }
+
     /// Proves this Station to the gateway with `credential` in place of the shared token.
     #[must_use]
     pub(crate) fn with_credential(mut self, credential: StationCredential) -> Self {
@@ -248,7 +300,8 @@ impl ureq::middleware::Middleware for Presenting {
             .header_value(request.method().as_str(), &target, unix_seconds())
             .and_then(|value| HeaderValue::from_str(&value).map_err(|error| error.to_string()))
         {
-            Ok(value) => {
+            Ok(mut value) => {
+                value.set_sensitive(true);
                 request.headers_mut().remove(AUTHORIZATION);
                 request
                     .headers_mut()

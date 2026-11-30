@@ -78,6 +78,11 @@ impl StationCredential {
         if let Some((at, held)) = kept.as_ref()
             && now >= *at
             && now - *at < CERTIFICATE_KEPT
+            && now < held.certificate.not_after
+            && held
+                .issuer
+                .as_ref()
+                .is_none_or(|issuer| now < issuer.not_after)
         {
             return Ok(held.clone());
         }
@@ -184,5 +189,49 @@ impl Trust {
             nonce: proof.nonce,
             at: proof.at,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::directorates::q::sealing::{Certificate, SealingKey};
+
+    #[test]
+    fn rotation_reloads_a_cached_proof_at_expiry() {
+        let root = SigningKey::generate();
+        let key = Arc::new(SigningKey::generate());
+        let sealing = SealingKey::generate().public_key().to_text();
+        let issued = |serial, expiry| StationCertificate {
+            certificate: Certificate::issue_station(
+                &root,
+                "alpha",
+                &sealing,
+                &key.public_key(),
+                false,
+                serial,
+                (0.0, expiry),
+            ),
+            issuer: None,
+        };
+        let first = issued(1, 100.0);
+        let next = issued(2, 300.0);
+        let station = StationCredential::new(key, move |now| {
+            Ok(if now < 100.0 {
+                first.clone()
+            } else {
+                next.clone()
+            })
+        });
+        let trust = Trust::strict(vec![root.public_key()]).with_clock_skew(0.0);
+        let serial = |now| {
+            let proof = station.header_value("GET", "/credential", now).unwrap();
+            trust
+                .verify_station_proof(&proof, "GET", "/credential", now)
+                .unwrap()
+                .serial
+        };
+        assert_eq!(serial(99.0), 1);
+        assert_eq!(serial(100.0), 2);
     }
 }
