@@ -4613,6 +4613,7 @@ impl core::default::Default for ai6::CommandLogin
 pub fn ai6::CommandLogin::default() -> Self
 pub struct ai6::directorates::q::Loadout
 impl ai6::directorates::q::Loadout
+pub fn ai6::directorates::q::Loadout::accepted(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::q::Loadout::agent(&self) -> &str
 pub fn ai6::directorates::q::Loadout::env(&self) -> &ai6::directorates::q::RunEnv
 pub fn ai6::directorates::q::Loadout::env_in(&self, core::option::Option<&str>, &[alloc::string::String]) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
@@ -4643,6 +4644,8 @@ pub fn ai6::directorates::q::LoadoutCatalog::secret_providers(&self) -> &alloc::
 pub fn ai6::directorates::q::LoadoutCatalog::secrets(&self) -> alloc::vec::Vec<ai6::directorates::q::SecretDefinition>
 pub fn ai6::directorates::q::LoadoutCatalog::servers_for(&self, &ai6::directorates::q::Loadout) -> core::result::Result<alloc::vec::Vec<&ai6::directorates::q::McpServer>, ai6::directorates::q::QError>
 pub fn ai6::directorates::q::LoadoutCatalog::with_pool(self, ai6::AccountPool) -> core::result::Result<Self, ai6::directorates::q::QError>
+impl ai6::directorates::q::LoadoutCatalog
+pub fn ai6::directorates::q::LoadoutCatalog::run_loadout(&self, &ai6::directorates::q::Loadout) -> core::result::Result<ai6::directorates::section_00::loadout::RunLoadout, ai6::directorates::q::QError>
 impl core::str::traits::FromStr for ai6::directorates::q::LoadoutCatalog
 pub type ai6::directorates::q::LoadoutCatalog::Err = ai6::directorates::q::QError
 pub fn ai6::directorates::q::LoadoutCatalog::from_str(&str) -> core::result::Result<Self, Self::Err>
@@ -9861,6 +9864,7 @@ pub ai6::directorates::section_00::acp::LaunchMeta::environment: alloc::collecti
 pub ai6::directorates::section_00::acp::LaunchMeta::handler: core::option::Option<ai6::directorates::section_00::acp::HandlerSpec>
 pub ai6::directorates::section_00::acp::LaunchMeta::initial_context: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::section_00::acp::LaunchMeta::key: core::option::Option<alloc::string::String>
+pub ai6::directorates::section_00::acp::LaunchMeta::loadout: ai6::directorates::section_00::loadout::RunLoadout
 pub ai6::directorates::section_00::acp::LaunchMeta::max_cost_micro_usd: core::option::Option<u64>
 pub ai6::directorates::section_00::acp::LaunchMeta::mission_id: ai6::directorates::m::identity::MissionId
 pub ai6::directorates::section_00::acp::LaunchMeta::model: core::option::Option<alloc::string::String>
@@ -9892,6 +9896,7 @@ pub ai6::directorates::section_00::acp::ResumeMeta::environment: alloc::collecti
 pub ai6::directorates::section_00::acp::ResumeMeta::handler: core::option::Option<ai6::directorates::section_00::acp::HandlerSpec>
 pub ai6::directorates::section_00::acp::ResumeMeta::initial_context: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::section_00::acp::ResumeMeta::key: core::option::Option<alloc::string::String>
+pub ai6::directorates::section_00::acp::ResumeMeta::loadout: ai6::directorates::section_00::loadout::RunLoadout
 pub ai6::directorates::section_00::acp::ResumeMeta::max_cost_micro_usd: core::option::Option<u64>
 pub ai6::directorates::section_00::acp::ResumeMeta::message: core::option::Option<alloc::string::String>
 pub ai6::directorates::section_00::acp::ResumeMeta::mission_id: ai6::directorates::m::identity::MissionId
@@ -9958,6 +9963,7 @@ pub ai6::directorates::section_00::agent::AgentResume::clearance: alloc::string:
 pub ai6::directorates::section_00::agent::AgentResume::effort: core::option::Option<alloc::string::String>
 pub ai6::directorates::section_00::agent::AgentResume::environment: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub ai6::directorates::section_00::agent::AgentResume::initial_context: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::section_00::agent::AgentResume::loadout: ai6::directorates::section_00::loadout::RunLoadout
 pub ai6::directorates::section_00::agent::AgentResume::max_cost_micro_usd: core::option::Option<u64>
 pub ai6::directorates::section_00::agent::AgentResume::message: core::option::Option<alloc::string::String>
 pub ai6::directorates::section_00::agent::AgentResume::mission_id: ai6::directorates::m::identity::MissionId
@@ -9975,6 +9981,7 @@ pub ai6::directorates::section_00::agent::AgentStart::clearance: alloc::string::
 pub ai6::directorates::section_00::agent::AgentStart::effort: core::option::Option<alloc::string::String>
 pub ai6::directorates::section_00::agent::AgentStart::environment: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub ai6::directorates::section_00::agent::AgentStart::initial_context: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::section_00::agent::AgentStart::loadout: ai6::directorates::section_00::loadout::RunLoadout
 pub ai6::directorates::section_00::agent::AgentStart::max_cost_micro_usd: core::option::Option<u64>
 pub ai6::directorates::section_00::agent::AgentStart::mission_id: ai6::directorates::m::identity::MissionId
 pub ai6::directorates::section_00::agent::AgentStart::model: core::option::Option<alloc::string::String>
@@ -10073,6 +10080,7 @@ pub fn ai6::directorates::section_00::agent::AgentHandler::assistant_scripts(&se
 pub fn ai6::directorates::section_00::agent::AgentHandler::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::section_00::agent::AgentHandler::loadout_support(&self) -> core::result::Result<ai6::directorates::section_00::loadout::LoadoutSupport, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::program(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::read_only_refusal(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::resume(&self, ai6::directorates::section_00::agent::AgentResume, guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
@@ -10090,6 +10098,7 @@ pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::loadout_support(&self) -> core::result::Result<ai6::directorates::section_00::loadout::LoadoutSupport, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::program(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::read_only_refusal(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::resume(&self, ai6::directorates::section_00::agent::AgentResume, guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
@@ -10107,6 +10116,7 @@ pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::loadout_support(&self) -> core::result::Result<ai6::directorates::section_00::loadout::LoadoutSupport, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::program(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::read_only_refusal(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::resume(&self, ai6::directorates::section_00::agent::AgentResume, guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
@@ -10463,6 +10473,46 @@ pub fn ai6::directorates::section_00::listing::Harness::send(&mut self, &serde_j
 impl core::ops::drop::Drop for ai6::directorates::section_00::listing::Harness
 pub fn ai6::directorates::section_00::listing::Harness::drop(&mut self)
 pub fn ai6::directorates::section_00::listing::ask<T>(&str, &[&str], &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, core::time::Duration, impl core::ops::function::FnOnce(&mut ai6::directorates::section_00::listing::Harness) -> core::result::Result<T, alloc::string::String>) -> core::result::Result<T, alloc::string::String>
+pub mod ai6::directorates::section_00::loadout
+pub struct ai6::directorates::section_00::loadout::LoadoutMcp
+pub ai6::directorates::section_00::loadout::LoadoutMcp::command: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::section_00::loadout::LoadoutMcp::deny: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::section_00::loadout::LoadoutMcp::name: alloc::string::String
+impl ai6::directorates::section_00::loadout::LoadoutMcp
+pub fn ai6::directorates::section_00::loadout::LoadoutMcp::command_in(&self, &str) -> alloc::vec::Vec<alloc::string::String>
+pub struct ai6::directorates::section_00::loadout::LoadoutSandbox
+pub ai6::directorates::section_00::loadout::LoadoutSandbox::name: alloc::string::String
+pub ai6::directorates::section_00::loadout::LoadoutSandbox::network: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::section_00::loadout::LoadoutSandbox::read_only: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::section_00::loadout::LoadoutSandbox::read_write: alloc::vec::Vec<alloc::string::String>
+impl ai6::directorates::section_00::loadout::LoadoutSandbox
+pub fn ai6::directorates::section_00::loadout::LoadoutSandbox::resolve(&self, &str) -> core::result::Result<ai6::directorates::section_00::loadout::ResolvedSandbox, alloc::string::String>
+pub struct ai6::directorates::section_00::loadout::LoadoutSupport
+pub ai6::directorates::section_00::loadout::LoadoutSupport::mcp: core::option::Option<alloc::string::String>
+pub ai6::directorates::section_00::loadout::LoadoutSupport::mcp_deny: core::option::Option<alloc::string::String>
+pub ai6::directorates::section_00::loadout::LoadoutSupport::sandbox_hosts: core::option::Option<alloc::string::String>
+pub ai6::directorates::section_00::loadout::LoadoutSupport::sandbox_no_network: core::option::Option<alloc::string::String>
+pub ai6::directorates::section_00::loadout::LoadoutSupport::sandbox_write: core::option::Option<alloc::string::String>
+impl ai6::directorates::section_00::loadout::LoadoutSupport
+pub fn ai6::directorates::section_00::loadout::LoadoutSupport::full() -> Self
+pub fn ai6::directorates::section_00::loadout::LoadoutSupport::none(impl core::convert::Into<alloc::string::String>) -> Self
+pub struct ai6::directorates::section_00::loadout::ResolvedSandbox
+pub ai6::directorates::section_00::loadout::ResolvedSandbox::network: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::section_00::loadout::ResolvedSandbox::read_only: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::section_00::loadout::ResolvedSandbox::read_write: alloc::vec::Vec<alloc::string::String>
+pub struct ai6::directorates::section_00::loadout::RunLoadout
+pub ai6::directorates::section_00::loadout::RunLoadout::accepted: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::section_00::loadout::RunLoadout::mcp_servers: alloc::vec::Vec<ai6::directorates::section_00::loadout::LoadoutMcp>
+pub ai6::directorates::section_00::loadout::RunLoadout::sandbox: core::option::Option<ai6::directorates::section_00::loadout::LoadoutSandbox>
+impl ai6::directorates::section_00::loadout::RunLoadout
+pub fn ai6::directorates::section_00::loadout::RunLoadout::accepts(&self, &str) -> bool
+pub fn ai6::directorates::section_00::loadout::RunLoadout::check(&self, &ai6::directorates::section_00::loadout::LoadoutSupport, bool) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, alloc::string::String>
+pub fn ai6::directorates::section_00::loadout::RunLoadout::is_empty(&self) -> bool
+pub const ai6::directorates::section_00::loadout::ACCEPTABLE: [&str; 3]
+pub const ai6::directorates::section_00::loadout::ACCEPT_MCP_DENY: &str
+pub const ai6::directorates::section_00::loadout::ACCEPT_SANDBOX_NETWORK: &str
+pub const ai6::directorates::section_00::loadout::ACCEPT_SANDBOX_WRITE: &str
+pub const ai6::directorates::section_00::loadout::RESERVED_SERVERS: [&str; 2]
 pub mod ai6::directorates::section_00::programs
 pub const ai6::directorates::section_00::programs::NO_PATH_SEARCH: &str
 pub const ai6::directorates::section_00::programs::STATION_CONFIG_ROOTS: [&str; 3]
@@ -12198,6 +12248,7 @@ pub ai6::AgentResume::clearance: alloc::string::String
 pub ai6::AgentResume::effort: core::option::Option<alloc::string::String>
 pub ai6::AgentResume::environment: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub ai6::AgentResume::initial_context: alloc::vec::Vec<alloc::string::String>
+pub ai6::AgentResume::loadout: ai6::directorates::section_00::loadout::RunLoadout
 pub ai6::AgentResume::max_cost_micro_usd: core::option::Option<u64>
 pub ai6::AgentResume::message: core::option::Option<alloc::string::String>
 pub ai6::AgentResume::mission_id: ai6::directorates::m::identity::MissionId
@@ -12247,6 +12298,7 @@ pub ai6::AgentStart::clearance: alloc::string::String
 pub ai6::AgentStart::effort: core::option::Option<alloc::string::String>
 pub ai6::AgentStart::environment: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub ai6::AgentStart::initial_context: alloc::vec::Vec<alloc::string::String>
+pub ai6::AgentStart::loadout: ai6::directorates::section_00::loadout::RunLoadout
 pub ai6::AgentStart::max_cost_micro_usd: core::option::Option<u64>
 pub ai6::AgentStart::mission_id: ai6::directorates::m::identity::MissionId
 pub ai6::AgentStart::model: core::option::Option<alloc::string::String>
@@ -14036,6 +14088,7 @@ pub fn ai6::Lineage::operations(&self) -> impl core::iter::traits::iterator::Ite
 pub fn ai6::Lineage::subtree(&self, &str) -> alloc::vec::Vec<&str>
 pub struct ai6::Loadout
 impl ai6::directorates::q::Loadout
+pub fn ai6::directorates::q::Loadout::accepted(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::q::Loadout::agent(&self) -> &str
 pub fn ai6::directorates::q::Loadout::env(&self) -> &ai6::directorates::q::RunEnv
 pub fn ai6::directorates::q::Loadout::env_in(&self, core::option::Option<&str>, &[alloc::string::String]) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
@@ -14066,9 +14119,33 @@ pub fn ai6::directorates::q::LoadoutCatalog::secret_providers(&self) -> &alloc::
 pub fn ai6::directorates::q::LoadoutCatalog::secrets(&self) -> alloc::vec::Vec<ai6::directorates::q::SecretDefinition>
 pub fn ai6::directorates::q::LoadoutCatalog::servers_for(&self, &ai6::directorates::q::Loadout) -> core::result::Result<alloc::vec::Vec<&ai6::directorates::q::McpServer>, ai6::directorates::q::QError>
 pub fn ai6::directorates::q::LoadoutCatalog::with_pool(self, ai6::AccountPool) -> core::result::Result<Self, ai6::directorates::q::QError>
+impl ai6::directorates::q::LoadoutCatalog
+pub fn ai6::directorates::q::LoadoutCatalog::run_loadout(&self, &ai6::directorates::q::Loadout) -> core::result::Result<ai6::directorates::section_00::loadout::RunLoadout, ai6::directorates::q::QError>
 impl core::str::traits::FromStr for ai6::directorates::q::LoadoutCatalog
 pub type ai6::directorates::q::LoadoutCatalog::Err = ai6::directorates::q::QError
 pub fn ai6::directorates::q::LoadoutCatalog::from_str(&str) -> core::result::Result<Self, Self::Err>
+pub struct ai6::LoadoutMcp
+pub ai6::LoadoutMcp::command: alloc::vec::Vec<alloc::string::String>
+pub ai6::LoadoutMcp::deny: alloc::vec::Vec<alloc::string::String>
+pub ai6::LoadoutMcp::name: alloc::string::String
+impl ai6::directorates::section_00::loadout::LoadoutMcp
+pub fn ai6::directorates::section_00::loadout::LoadoutMcp::command_in(&self, &str) -> alloc::vec::Vec<alloc::string::String>
+pub struct ai6::LoadoutSandbox
+pub ai6::LoadoutSandbox::name: alloc::string::String
+pub ai6::LoadoutSandbox::network: alloc::vec::Vec<alloc::string::String>
+pub ai6::LoadoutSandbox::read_only: alloc::vec::Vec<alloc::string::String>
+pub ai6::LoadoutSandbox::read_write: alloc::vec::Vec<alloc::string::String>
+impl ai6::directorates::section_00::loadout::LoadoutSandbox
+pub fn ai6::directorates::section_00::loadout::LoadoutSandbox::resolve(&self, &str) -> core::result::Result<ai6::directorates::section_00::loadout::ResolvedSandbox, alloc::string::String>
+pub struct ai6::LoadoutSupport
+pub ai6::LoadoutSupport::mcp: core::option::Option<alloc::string::String>
+pub ai6::LoadoutSupport::mcp_deny: core::option::Option<alloc::string::String>
+pub ai6::LoadoutSupport::sandbox_hosts: core::option::Option<alloc::string::String>
+pub ai6::LoadoutSupport::sandbox_no_network: core::option::Option<alloc::string::String>
+pub ai6::LoadoutSupport::sandbox_write: core::option::Option<alloc::string::String>
+impl ai6::directorates::section_00::loadout::LoadoutSupport
+pub fn ai6::directorates::section_00::loadout::LoadoutSupport::full() -> Self
+pub fn ai6::directorates::section_00::loadout::LoadoutSupport::none(impl core::convert::Into<alloc::string::String>) -> Self
 #[non_exhaustive] pub struct ai6::LogbookLimits
 pub ai6::LogbookLimits::entries: ai6::bounds::Limit
 pub ai6::LogbookLimits::finding_bytes: ai6::bounds::Limit
@@ -14772,6 +14849,10 @@ pub fn ai6::directorates::q::provision::Requirements::with_disk_mb(self, u64) ->
 pub fn ai6::directorates::q::provision::Requirements::with_harness(self, ai6::directorates::q::provision::RequiredProgram) -> Self
 pub fn ai6::directorates::q::provision::Requirements::with_os(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::q::provision::Requirements::with_tool(self, ai6::directorates::q::provision::RequiredProgram) -> Self
+pub struct ai6::ResolvedSandbox
+pub ai6::ResolvedSandbox::network: alloc::vec::Vec<alloc::string::String>
+pub ai6::ResolvedSandbox::read_only: alloc::vec::Vec<alloc::string::String>
+pub ai6::ResolvedSandbox::read_write: alloc::vec::Vec<alloc::string::String>
 #[non_exhaustive] pub struct ai6::ResourceLimits
 pub ai6::ResourceLimits::max_cpu_percent: u32
 pub ai6::ResourceLimits::min_free_memory_mb: u64
@@ -15060,6 +15141,14 @@ pub ai6::RunLimits::start_entries: ai6::bounds::Limit
 pub ai6::RunLimits::verdict_note_bytes: ai6::bounds::Limit
 impl core::default::Default for ai6::directorates::registry::limits::RunLimits
 pub fn ai6::directorates::registry::limits::RunLimits::default() -> Self
+pub struct ai6::RunLoadout
+pub ai6::RunLoadout::accepted: alloc::vec::Vec<alloc::string::String>
+pub ai6::RunLoadout::mcp_servers: alloc::vec::Vec<ai6::directorates::section_00::loadout::LoadoutMcp>
+pub ai6::RunLoadout::sandbox: core::option::Option<ai6::directorates::section_00::loadout::LoadoutSandbox>
+impl ai6::directorates::section_00::loadout::RunLoadout
+pub fn ai6::directorates::section_00::loadout::RunLoadout::accepts(&self, &str) -> bool
+pub fn ai6::directorates::section_00::loadout::RunLoadout::check(&self, &ai6::directorates::section_00::loadout::LoadoutSupport, bool) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, alloc::string::String>
+pub fn ai6::directorates::section_00::loadout::RunLoadout::is_empty(&self) -> bool
 pub struct ai6::RunOverlays
 pub ai6::RunOverlays::plugin_dir: core::option::Option<alloc::string::String>
 pub ai6::RunOverlays::roots: alloc::vec::Vec<alloc::string::String>
@@ -16511,6 +16600,9 @@ pub ai6::WriteSpec::append: bool
 pub ai6::WriteSpec::create_dirs: bool
 pub ai6::WriteSpec::data: guatiao::value::convert::Bytes
 pub ai6::WriteSpec::path: alloc::string::String
+pub const ai6::ACCEPT_MCP_DENY: &str
+pub const ai6::ACCEPT_SANDBOX_NETWORK: &str
+pub const ai6::ACCEPT_SANDBOX_WRITE: &str
 pub const ai6::ACTIONS: &[&str]
 pub const ai6::ASSISTANT_CABLE_MCP_ENV_PREFIX: &str
 pub const ai6::ASSISTANT_CABLE_MCP_SERVER: &str
@@ -16612,6 +16704,7 @@ pub const ai6::QUESTION_KIND: &str
 pub const ai6::READ_CLEARANCE: &str
 pub const ai6::READ_TIMED_OUT: i64
 pub const ai6::RESERVED_ROLES: [&str; 4]
+pub const ai6::RESERVED_SERVERS: [&str; 2]
 pub const ai6::REVIEW: &str
 pub const ai6::REVIEW_DATA_KEY: &str
 pub const ai6::REVIEW_REPLY_PREFIX: &str
@@ -16697,6 +16790,7 @@ pub fn ai6::AgentHandler::assistant_scripts(&self, alloc::collections::btree::ma
 pub fn ai6::AgentHandler::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn ai6::AgentHandler::loadout_support(&self) -> core::result::Result<ai6::directorates::section_00::loadout::LoadoutSupport, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::program(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::read_only_refusal(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::resume(&self, ai6::directorates::section_00::agent::AgentResume, guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
@@ -16714,6 +16808,7 @@ pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::loadout_support(&self) -> core::result::Result<ai6::directorates::section_00::loadout::LoadoutSupport, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::program(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::read_only_refusal(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::resume(&self, ai6::directorates::section_00::agent::AgentResume, guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
@@ -16731,6 +16826,7 @@ pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::assistant_skills(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::loadout_support(&self) -> core::result::Result<ai6::directorates::section_00::loadout::LoadoutSupport, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::program(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::read_only_refusal(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::resume(&self, ai6::directorates::section_00::agent::AgentResume, guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>

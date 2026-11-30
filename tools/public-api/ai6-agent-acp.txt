@@ -2,6 +2,7 @@ pub mod ai6_agent_acp
 pub struct ai6_agent_acp::AcpHandler
 impl ai6::directorates::section_00::agent::AgentHandler for ai6_agent_acp::AcpHandler
 pub fn ai6_agent_acp::AcpHandler::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn ai6_agent_acp::AcpHandler::loadout_support(&self) -> core::result::Result<ai6::directorates::section_00::loadout::LoadoutSupport, guatiao::library::kind::ProviderError>
 pub fn ai6_agent_acp::AcpHandler::program(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6_agent_acp::AcpHandler::resume(&self, ai6::directorates::section_00::agent::AgentResume, guatiao::library::kind::object::Object<dyn ai6::directorates::q::terminal::AgentTerminal>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_provider::kind::AgentSession>, guatiao::library::kind::ProviderError>
 pub fn ai6_agent_acp::AcpHandler::session_commands(&self) -> core::result::Result<ai6::directorates::section_00::session_command::SessionCommands, guatiao::library::kind::ProviderError>
