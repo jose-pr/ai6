@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Station pairing options (`invitation`, `device`, `pin`, `pin_ttl`, `device_ttl`, `pin_attempts`, `max_connections` and `handshake_timeout`) moved from bootstrap `[station.peers]` in `ai6.cfg` into the `station` record's `[peers]` table, edited live through Universal Exports with weakening confirmation (`station` in `TRUST_ROOT`) and reported at start, on change and at check-in (`peers_weakened`); `pin_ttl` and `device_ttl` take seconds or `"none"`/`null` instead of `0`. Only `[station.peers] listen` stays a bootstrap key. `handshake_timeout` takes effect on the next connection; changing pairing modes, lifetimes, `pin_attempts` or `max_connections` restarts the Station's peer listener loop itself without restarting `ai6 serve`.
 
+### Fixed
+
+- `ai6 secret-trust` and Station sealing helpers now match the sealing directory's owner (`uid`/`gid`) when run as `root` on Unix (and refuse a different non-root user), so `sealing.marks`, `sealing.marks.lock` and other sealing files are not left root-owned; Station errors reading or writing files in its sealing directory now name the file and the `chown` fix instead of blaming the Registry.
+
 ### Added
 
 - Green ink coalesces open decisions across Runs of the same Mission and pauses that Mission's route until the person rules or the request expires. A standing sleeper shows the request ID when its window waits. An Operation can opt into step coalescing or turn off the route pause in `green_ink`. The Station reports either change as a weakening.

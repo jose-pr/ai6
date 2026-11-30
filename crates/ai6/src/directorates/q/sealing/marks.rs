@@ -26,6 +26,7 @@ use std::sync::{Mutex, PoisonError};
 use serde::{Deserialize, Serialize};
 
 use super::VaultError;
+use super::ownership::{check_dir_owner, match_dir_owner, parent_dir, sealing_file_error};
 use super::signing::replace_file;
 
 /// The file beside a Station's identity that holds its marks.
@@ -110,9 +111,16 @@ impl Marks {
     ///
     /// When the file cannot be read or holds no marks; the message names the path.
     pub fn open(path: &Path) -> io::Result<Self> {
+        let loaded = read_marks(path).map_err(|error| {
+            if error.kind() == io::ErrorKind::InvalidData {
+                error
+            } else {
+                sealing_file_error(path, "read", error)
+            }
+        })?;
         Ok(Self {
             path: Some(path.to_path_buf()),
-            held: Mutex::new(read_marks(path)?),
+            held: Mutex::new(loaded),
         })
     }
 
@@ -153,7 +161,7 @@ impl Marks {
     ///
     /// # Errors
     ///
-    /// [`VaultError::Rollback`], or [`VaultError::Registry`] when the marks cannot be kept.
+    /// [`VaultError::Rollback`], or [`VaultError::SealingFile`] when the marks cannot be kept.
     pub(super) fn accept(
         &self,
         label: &str,
@@ -199,7 +207,7 @@ impl Marks {
     ///
     /// # Errors
     ///
-    /// [`VaultError::Registry`] when the marks cannot be kept: the request must not be acted on.
+    /// [`VaultError::SealingFile`] when the marks cannot be kept: the request must not be acted on.
     pub(super) fn serve(&self, id: &str, until: f64, now: f64) -> Result<bool, VaultError> {
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         let label = format!("{SERVED_PREFIX}{id}");
@@ -232,7 +240,11 @@ impl Marks {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        for (label, theirs) in read_marks(path)? {
+        let marks = read_marks(path).map_err(|error| VaultError::SealingFile {
+            path: path.clone(),
+            error,
+        })?;
+        for (label, theirs) in marks {
             match held.get_mut(&label) {
                 Some(ours) => ours.merge(&theirs),
                 None => {
@@ -263,14 +275,22 @@ impl Marks {
             prune(held);
             return Ok(());
         };
-        let mut lock_path = path.as_os_str().to_owned();
-        lock_path.push(".lock");
+        let file_err = |at: &Path, error: io::Error| VaultError::SealingFile {
+            path: at.to_path_buf(),
+            error,
+        };
+        check_dir_owner(parent_dir(path)).map_err(|error| file_err(path, error))?;
+        let mut lock_name = path.as_os_str().to_owned();
+        lock_name.push(".lock");
+        let lock_path = PathBuf::from(lock_name);
         let lock = std::fs::OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
-            .open(&lock_path)?;
-        lock.lock()?;
+            .open(&lock_path)
+            .map_err(|error| file_err(&lock_path, error))?;
+        match_dir_owner(&lock_path).map_err(|error| file_err(&lock_path, error))?;
+        lock.lock().map_err(|error| file_err(&lock_path, error))?;
         self.merge_file(held)?;
         match held.get_mut(label) {
             Some(held_mark) => held_mark.merge(&mark),
@@ -280,7 +300,7 @@ impl Marks {
         }
         prune(held);
         let bytes = serde_json::to_vec(&*held).map_err(io::Error::other)?;
-        replace_file(path, &bytes)?;
+        replace_file(path, &bytes).map_err(|error| file_err(path, error))?;
         drop(lock);
         Ok(())
     }

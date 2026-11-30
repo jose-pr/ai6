@@ -32,6 +32,7 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use super::envelope::{hex, put, unhex};
+use super::ownership::{check_dir_owner, match_dir_owner, parent_dir, sealing_file_error};
 use super::{VaultError, base64_text, from_base64};
 use crate::directorates::registry::sealed::SealedCopy;
 
@@ -173,7 +174,8 @@ impl SigningKey {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let key = Self::generate();
                 if let Some(parent) = path.parent() {
-                    std::fs::create_dir_all(parent)?;
+                    std::fs::create_dir_all(parent)
+                        .map_err(|error| sealing_file_error(parent, "create", error))?;
                 }
                 match super::write_new_private(path, key.to_text().as_bytes()) {
                     Ok(()) => Ok(key),
@@ -181,10 +183,10 @@ impl SigningKey {
                     Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                         Self::open_or_create(path)
                     }
-                    Err(error) => Err(error),
+                    Err(error) => Err(sealing_file_error(path, "write", error)),
                 }
             }
-            Err(error) => Err(error),
+            Err(error) => Err(sealing_file_error(path, "read", error)),
         }
     }
 }
@@ -679,16 +681,27 @@ pub(super) fn temporary_beside(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Writes `bytes` to `path` whole: to a file of its own beside it, then renamed over it.
+/// Writes `bytes` to `path` whole: to a file of its own beside it, matched to its directory's
+/// owner when running as `root` on Unix, then renamed over it.
 pub(super) fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    check_dir_owner(parent_dir(path))?;
     let temporary = temporary_beside(path);
-    {
+    let write = || -> io::Result<()> {
         use std::io::Write as _;
         let mut file = std::fs::File::create(&temporary)?;
         file.write_all(bytes)?;
         file.sync_all()?;
+        match_dir_owner(&temporary)
+    };
+    if let Err(error) = write() {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
     }
-    std::fs::rename(&temporary, path)
+    if let Err(error) = std::fs::rename(&temporary, path) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    Ok(())
 }
 
 impl TrustFile {
@@ -706,7 +719,7 @@ impl TrustFile {
                 )
             }),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(error) => Err(error),
+            Err(error) => Err(sealing_file_error(path, "read", error)),
         }
     }
 
@@ -717,7 +730,7 @@ impl TrustFile {
     /// When it cannot be written.
     pub fn save(&self, path: &Path) -> io::Result<()> {
         let bytes = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
-        replace_file(path, &bytes)
+        replace_file(path, &bytes).map_err(|error| sealing_file_error(path, "write", error))
     }
 
     /// The [`Trust`] it says.
@@ -1301,10 +1314,20 @@ impl super::Vault {
                 let held = match std::fs::read_to_string(path) {
                     Ok(text) => signer.read_epoch(&text).unwrap_or(0),
                     Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
-                    Err(error) => return Err(error.into()),
+                    Err(error) => {
+                        return Err(VaultError::SealingFile {
+                            path: path.clone(),
+                            error,
+                        });
+                    }
                 };
                 let epoch = held.max(self.marks.max_term()) + 1;
-                replace_file(path, signer.epoch_statement(epoch).as_bytes())?;
+                replace_file(path, signer.epoch_statement(epoch).as_bytes()).map_err(|error| {
+                    VaultError::SealingFile {
+                        path: path.clone(),
+                        error,
+                    }
+                })?;
                 epoch
             }
             EpochStore::Registry => {

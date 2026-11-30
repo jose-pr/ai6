@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
+use super::super::ownership::sealing_file_error;
 use super::{PublicKey, SigningKey, Trust, hex, put, replace_file, unhex};
 use crate::directorates::q::sealing::VaultError;
 use crate::directorates::registry::backend::RegistryBackend;
@@ -158,7 +159,7 @@ impl Trust {
         };
         let all: Vec<&Revocation> = known.held.values().collect();
         let bytes = serde_json::to_vec_pretty(&all).map_err(io::Error::other)?;
-        replace_file(path, &bytes)
+        replace_file(path, &bytes).map_err(|error| sealing_file_error(path, "write", error))
     }
 
     /// Keeps what this Trust reads of revocations in `path`, and takes what is already there:
@@ -177,7 +178,7 @@ impl Trust {
                 )
             })?,
             Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(error) => return Err(error),
+            Err(error) => return Err(sealing_file_error(path, "read", error)),
         };
         self.revoked.lock().path = Some(path.to_path_buf());
         for revocation in &loaded {
@@ -234,8 +235,18 @@ impl Trust {
             let known_before = self
                 .revoked
                 .contains(&revocation.subject, revocation.serial);
-            if self.revoke(&revocation)? && !known_before {
-                learned += 1;
+            match self.revoke(&revocation) {
+                Ok(true) if !known_before => learned += 1,
+                Ok(_) => {}
+                Err(error) => {
+                    let path = self
+                        .revoked
+                        .lock()
+                        .path
+                        .clone()
+                        .unwrap_or_else(|| PathBuf::from(REVOKED_FILE));
+                    return Err(VaultError::SealingFile { path, error });
+                }
             }
         }
         Ok(learned)

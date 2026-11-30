@@ -1920,6 +1920,170 @@ fn secret_trust_revoke_signs_for_the_root_and_publishes_to_the_registry() {
     assert!(pinned.is_revoked("m", 3));
 }
 
+#[test]
+fn secret_trust_run_as_root_leaves_sealing_files_owned_by_the_directory_owner() {
+    #[cfg(not(unix))]
+    {
+        eprintln!("skipped: Unix directory ownership test is Unix-only");
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+
+        let probe_dir = tempfile::tempdir().unwrap();
+        let probe_file = probe_dir.path().join("probe");
+        std::fs::write(&probe_file, b"").unwrap();
+        if std::fs::metadata(&probe_file).unwrap().uid() != 0 {
+            eprintln!(
+                "skipped: requires root (euid == 0) to chown a test directory to another user"
+            );
+            return;
+        }
+        let (uid, gid) = std::fs::read_to_string("/etc/passwd")
+            .ok()
+            .and_then(|passwd| {
+                passwd.lines().find_map(|line| {
+                    let mut fields = line.split(':');
+                    let name = fields.next()?;
+                    let _ = fields.next()?;
+                    let uid = fields.next()?.parse::<u32>().ok()?;
+                    let gid = fields.next()?.parse::<u32>().ok()?;
+                    (name == "nobody" && uid != 0).then_some((uid, gid))
+                })
+            })
+            .unwrap_or((65534, 65534));
+
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        std::os::unix::fs::chown(&state, Some(uid), Some(gid)).unwrap();
+        let config = bootstrap(
+            dir.path(),
+            "id = \"host-a\"\n[registry]\nlocation = \"registry\"\n",
+        );
+
+        let secret_trust = |args: &[&str]| {
+            let output = ai6()
+                .arg("secret-trust")
+                .args(args)
+                .output()
+                .expect("the AI6 command should start");
+            assert!(
+                output.status.success(),
+                "secret-trust {args:?} failed: {}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap()
+        };
+
+        let root_key = dir.path().join("root.key");
+        let root_pub = secret_trust(&["keygen", "--out", root_key.to_str().unwrap()])
+            .trim()
+            .to_owned();
+        let trust_path = state.join("sealing.trust");
+        secret_trust(&[
+            "pin",
+            "--out",
+            trust_path.to_str().unwrap(),
+            "--root",
+            &root_pub,
+        ]);
+
+        let keys = secret_trust(&["station-keys", "--config", config.to_str().unwrap()]);
+        let sealing_key = keys
+            .lines()
+            .find_map(|line| line.strip_prefix("sealing-key\t"))
+            .expect("sealing-key")
+            .to_owned();
+        let signing_key = keys
+            .lines()
+            .find_map(|line| line.strip_prefix("signing-key\t"))
+            .expect("signing-key")
+            .to_owned();
+        let cert_path = state.join("sealing.cert");
+        secret_trust(&[
+            "certify-station",
+            "--issuer",
+            root_key.to_str().unwrap(),
+            "--station",
+            "host-a",
+            "--sealing-key",
+            &sealing_key,
+            "--signing-key",
+            &signing_key,
+            "--headquarters",
+            "--serial",
+            "1",
+            "--days",
+            "30",
+            "--out",
+            cert_path.to_str().unwrap(),
+            "--publish",
+            "--config",
+            config.to_str().unwrap(),
+        ]);
+
+        let m_key = dir.path().join("m.key");
+        let m_pub = secret_trust(&["keygen", "--out", m_key.to_str().unwrap()])
+            .trim()
+            .to_owned();
+        let m_cert_json = secret_trust(&[
+            "certify",
+            "--root",
+            root_key.to_str().unwrap(),
+            "--subject",
+            "m",
+            "--key",
+            &m_pub,
+            "--purpose",
+            "scope-key-records",
+            "--purpose",
+            "secret-requests",
+            "--purpose",
+            "station-sealing",
+            "--serial",
+            "1",
+            "--days",
+            "30",
+        ]);
+        let m_cert = dir.path().join("m.cert");
+        std::fs::write(&m_cert, m_cert_json).unwrap();
+        secret_trust(&[
+            "seal-key",
+            "--key",
+            m_key.to_str().unwrap(),
+            "--certificate",
+            m_cert.to_str().unwrap(),
+            "--station",
+            "host-a",
+            "--config",
+            config.to_str().unwrap(),
+        ]);
+
+        for name in [
+            "sealing.trust",
+            "sealing.key",
+            "sealing.sign",
+            "sealing.cert",
+            "sealing.marks",
+            "sealing.marks.lock",
+        ] {
+            let path = state.join(name);
+            let meta = std::fs::metadata(&path).unwrap();
+            assert_eq!(
+                (meta.uid(), meta.gid()),
+                (uid, gid),
+                "{} was left owned by {}:{} instead of {uid}:{gid}",
+                path.display(),
+                meta.uid(),
+                meta.gid()
+            );
+        }
+    }
+}
+
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()

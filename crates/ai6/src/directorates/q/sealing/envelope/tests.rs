@@ -1239,3 +1239,49 @@ fn a_put_that_names_an_operation_and_no_scope_lands_in_the_operation_s_scope() {
     assert_eq!(scope_of("named"), Scope::global());
     assert_eq!(scope_of("neither"), Scope::global());
 }
+
+#[test]
+fn a_station_write_failure_in_its_sealing_directory_names_the_file_and_fix() {
+    use crate::directorates::q::sealing::{MARKS_FILE, Marks};
+
+    let dir = tempfile::tempdir().unwrap();
+    let registry = registry(dir.path());
+    let sealing_dir = dir.path().join("sealing");
+    std::fs::create_dir_all(&sealing_dir).unwrap();
+
+    // A directory at `sealing.marks.lock` prevents opening the lock file (even as root).
+    let lock_path = sealing_dir.join("sealing.marks.lock");
+    std::fs::create_dir_all(&lock_path).unwrap();
+    let marks_path = sealing_dir.join(MARKS_FILE);
+    let marks = Arc::new(Marks::open(&marks_path).unwrap());
+    let a = station(&registry, "a").with_marks(marks);
+    let error = a
+        .put_scope_key(&Scope::global(), &named(&["a"]), NOW)
+        .unwrap_err();
+    let text = error.to_string();
+    assert!(
+        text.contains(&lock_path.display().to_string()),
+        "error should name the lock file path: {text}"
+    );
+    assert!(
+        text.contains("chown") && !text.contains("the Registry failed"),
+        "error should name the fix, not the Registry: {text}"
+    );
+
+    // Once the lock opens, a blocked `sealing.marks.tmp` fails replacing `sealing.marks` and
+    // names `sealing.marks` and the fix.
+    std::fs::remove_dir(&lock_path).unwrap();
+    std::fs::create_dir_all(sealing_dir.join("sealing.marks.tmp")).unwrap();
+    let error = a
+        .put_scope_key(&Scope::operation("alpha").unwrap(), &named(&["a"]), NOW)
+        .unwrap_err();
+    let text = error.to_string();
+    assert!(
+        text.contains(&marks_path.display().to_string()),
+        "error should name the marks file path: {text}"
+    );
+    assert!(
+        text.contains("chown") && !text.contains("the Registry failed"),
+        "error should name the fix, not the Registry: {text}"
+    );
+}

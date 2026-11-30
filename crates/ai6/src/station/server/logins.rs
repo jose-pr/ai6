@@ -152,6 +152,9 @@ fn published(dir: &Path, station: &str, key: &SealingKey) -> StationSealingKey {
     let signed = crate::station::identity::open_identity(dir)
         .map_err(|error| error.to_string())
         .and_then(|identity| {
+            let _ = crate::directorates::q::sealing::match_dir_owner(
+                &dir.join(crate::station::identity::IDENTITY_FILE),
+            );
             crate::station::identity::sign_sealing_key(&identity, station, &public)
         });
     signed.unwrap_or_else(|error| {

@@ -18,9 +18,13 @@ mod envelope;
 mod marks;
 #[cfg(windows)]
 mod owner_only;
+mod ownership;
 mod requests;
 mod signing;
 mod stations;
+
+pub(crate) use ownership::match_dir_owner;
+use ownership::{check_dir_owner, parent_dir, sealing_file_error};
 
 pub use envelope::{OpenedValue, Scope, ScopeKeyInfo, ValueInfo, list_scopes, list_values};
 pub use marks::{MARKS_FILE, Marks};
@@ -84,7 +88,8 @@ impl SealingKey {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let key = Self::generate();
                 if let Some(parent) = path.parent() {
-                    std::fs::create_dir_all(parent)?;
+                    std::fs::create_dir_all(parent)
+                        .map_err(|error| sealing_file_error(parent, "create", error))?;
                 }
                 let text = Zeroizing::new(base64_text(&key.0.to_bytes()) + "\n");
                 match write_new_private(path, text.as_bytes()) {
@@ -93,10 +98,10 @@ impl SealingKey {
                     Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                         Self::open_or_create(path)
                     }
-                    Err(error) => Err(error),
+                    Err(error) => Err(sealing_file_error(path, "write", error)),
                 }
             }
-            Err(error) => Err(error),
+            Err(error) => Err(sealing_file_error(path, "read", error)),
         }
     }
 
@@ -136,17 +141,37 @@ pub fn create_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_new_private(path, bytes)
 }
 
+/// Writes `bytes` to `path` atomically, matching its parent directory's owner when running as
+/// `root` on Unix so files created in a Station's sealing directory stay owned by the Station
+/// user.
+///
+/// # Errors
+///
+/// When the file cannot be written or its ownership cannot be matched; the message names `path`
+/// and the fix.
+pub fn write_sealing_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    signing::replace_file(path, bytes).map_err(|error| sealing_file_error(path, "write", error))
+}
+
 #[cfg(unix)]
 fn write_new_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt as _;
+    check_dir_owner(parent_dir(path))?;
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
         .open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
+    if let Err(error) = match_dir_owner(path) {
+        let _ = std::fs::remove_file(path);
+        return Err(error);
+    }
+    if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        let _ = std::fs::remove_file(path);
+        return Err(error);
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -240,6 +265,13 @@ pub enum VaultError {
     },
     /// The Registry failed.
     Registry(io::Error),
+    /// A file in the Station's sealing directory could not be read or written.
+    SealingFile {
+        /// The file that could not be accessed.
+        path: std::path::PathBuf,
+        /// What the system returned.
+        error: io::Error,
+    },
     /// The scope has no key yet.
     NoScopeKey(String),
     /// A scope that is not `global`, `operation:<id>` or `compartment:<id>`.
@@ -288,6 +320,19 @@ impl fmt::Display for VaultError {
             }
             Self::Conflict { held: None } => f.write_str("the sealed value does not exist"),
             Self::Registry(error) => write!(f, "the Registry failed: {error}"),
+            Self::SealingFile { path, error } => {
+                if error.to_string().contains("Station's sealing directory") {
+                    write!(f, "cannot access {}: {error}", path.display())
+                } else {
+                    write!(
+                        f,
+                        "cannot access {}: {error}; ensure files in the Station's sealing \
+                         directory belong to and are writable by the Station user (for example \
+                         `chown` to the Station user)",
+                        path.display()
+                    )
+                }
+            }
             Self::NoScopeKey(scope) => write!(f, "scope {scope:?} has no key"),
             Self::BadScope(scope) => write!(
                 f,

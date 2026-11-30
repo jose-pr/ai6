@@ -2319,7 +2319,7 @@ fn secret_trust_command(
             };
             let mut said = String::new();
             if let Some(out) = &out {
-                std::fs::write(out, held.to_json())
+                ai6::directorates::q::sealing::write_sealing_file(out, held.to_json().as_bytes())
                     .map_err(|e| format!("{}: {e}", out.display()))?;
                 said.push_str(&format!("Wrote {}\n", out.display()));
             }
@@ -2382,8 +2382,11 @@ fn secret_trust_command(
                 ai6::directorates::q::sealing::Revocation::issue(&root, &subject, serial, now);
             let mut said = String::new();
             if let Some(out) = &out {
-                std::fs::write(out, revocation.to_json())
-                    .map_err(|e| format!("{}: {e}", out.display()))?;
+                ai6::directorates::q::sealing::write_sealing_file(
+                    out,
+                    revocation.to_json().as_bytes(),
+                )
+                .map_err(|e| format!("{}: {e}", out.display()))?;
                 said.push_str(&format!("Wrote {}\n", out.display()));
             }
             if publish {
