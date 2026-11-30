@@ -41,8 +41,50 @@ struct Book {
 struct Waiting {
     station: String,
     person: String,
+    action: &'static str,
     delivered: bool,
     sender: oneshot::Sender<PairingAnswer>,
+}
+
+fn action_label(action: &PairingAction) -> &'static str {
+    match action {
+        PairingAction::Status => "status",
+        PairingAction::Invite(_) => "invite",
+        PairingAction::ShowPin => "pin.show",
+        PairingAction::ClearPin => "pin.clear",
+        PairingAction::SubmitCode(_) => "pin.submit",
+        PairingAction::Device { .. } => "device.inspect",
+        PairingAction::Approve { .. } => "device.approve",
+        PairingAction::Deny { .. } => "device.deny",
+    }
+}
+
+fn result_audit_target(action: &'static str, answer: &PairingAnswer) -> String {
+    let id = &answer.id;
+    let status = answer.status;
+    if !(200..300).contains(&status) {
+        return format!("id={id} {action} status={status} refused");
+    }
+    let Some(payload) = answer.payload.as_ref() else {
+        return format!("id={id} {action} status={status}");
+    };
+    match action {
+        "invite" => {
+            if let Some(invitation) = payload.get("id").and_then(serde_json::Value::as_str) {
+                format!("id={id} {action} status={status} invitation={invitation}")
+            } else {
+                format!("id={id} {action} status={status}")
+            }
+        }
+        "device.inspect" | "device.approve" | "device.deny" => {
+            if let Some(peer) = payload.get("id").and_then(serde_json::Value::as_str) {
+                format!("id={id} {action} status={status} peer={peer}")
+            } else {
+                format!("id={id} {action} status={status}")
+            }
+        }
+        _ => format!("id={id} {action} status={status}"),
+    }
 }
 
 enum AskError {
@@ -103,6 +145,7 @@ impl StationPairing {
                 Waiting {
                     station: request.station.clone(),
                     person: person_id.to_owned(),
+                    action: action_label(&request.action),
                     delivered: false,
                     sender,
                 },
@@ -142,7 +185,7 @@ impl StationPairing {
         }
     }
 
-    fn admits_answer(&self, answer: &PairingAnswer) -> Result<(), ApiError> {
+    fn admits_answer(&self, answer: &PairingAnswer) -> Result<&'static str, ApiError> {
         let book = self.book();
         let waiting = book
             .waiting
@@ -151,7 +194,7 @@ impl StationPairing {
         if waiting.station != answer.station_id || !waiting.delivered {
             return Err(ApiError::forbidden());
         }
-        Ok(())
+        Ok(waiting.action)
     }
 
     fn answer(&self, answer: PairingAnswer) -> bool {
@@ -198,6 +241,14 @@ pub(crate) struct SubmitBody {
 pub(crate) struct DeviceBody {
     station_id: Option<String>,
     code: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ApproveBody {
+    station_id: Option<String>,
+    code: String,
+    expected_peer_id: String,
 }
 
 async fn resolve_target(
@@ -346,6 +397,7 @@ async fn relay(
     let request = PairingRequest {
         id: uuid::Uuid::new_v4().to_string(),
         station: station_id,
+        actor: Some(person_id.clone()),
         action,
     };
     let answer = match gateway.pairing.ask(request, &person_id, &limits).await {
@@ -581,9 +633,17 @@ pub(crate) async fn approve(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Query(query): Query<StationSelectQuery>,
-    Json(body): Json<DeviceBody>,
+    Json(body): Json<ApproveBody>,
 ) -> Result<Response, ApiError> {
     let code = valid_code(&body.code)?;
+    let expected_peer_id = body.expected_peer_id.trim();
+    if expected_peer_id.is_empty()
+        || expected_peer_id.len() > 256
+        || expected_peer_id.chars().any(char::is_control)
+    {
+        return Err(ApiError::bad_request());
+    }
+    let expected_peer_id = expected_peer_id.to_owned();
     let (station_id, person_id) = authorize_enroll(
         &gateway,
         &headers,
@@ -596,7 +656,10 @@ pub(crate) async fn approve(
         &gateway,
         station_id,
         person_id,
-        PairingAction::Approve { code },
+        PairingAction::Approve {
+            code,
+            expected_peer_id,
+        },
     )
     .await
 }
@@ -688,13 +751,14 @@ pub(crate) async fn result(
     {
         return Err(ApiError::forbidden());
     }
-    gateway.pairing.admits_answer(&answer)?;
+    let action = gateway.pairing.admits_answer(&answer)?;
+    let outcome = result_audit_target(action, &answer);
     audit_relay(
         &gateway,
         &caller,
         &answer.station_id,
         "station.enroll.result",
-        &id,
+        &outcome,
     )
     .await?;
     if gateway.pairing.answer(answer) {

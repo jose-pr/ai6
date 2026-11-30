@@ -61,10 +61,13 @@ pub(crate) enum PairCommand {
         /// PIN when SLOT is passed as the first positional argument.
         second: Option<String>,
     },
-    /// Approve a waiting device-flow joiner by its user code.
+    /// Approve a waiting device-flow joiner by its user code and inspected peer id.
     Approve {
         /// User code shown by the joining Station.
         code: String,
+        /// Peer id returned when inspecting `CODE` (`pending CODE`).
+        #[arg(long, value_name = "PEER_ID")]
+        peer_id: String,
     },
     /// Deny a waiting device-flow joiner by its user code.
     Deny {
@@ -174,7 +177,7 @@ pub(crate) async fn run_pair(
                 .await?,
             )?;
             println!(
-                "A Station waits with that code:\n{}Use ai6ctl stations pair approve CODE or deny CODE.",
+                "A Station waits with that code:\n{}Use ai6ctl stations pair approve CODE --peer-id ID or deny CODE.",
                 device_lines(&device),
             );
         }
@@ -248,7 +251,7 @@ pub(crate) async fn run_pair(
             exchange(client, token, Method::POST, target, None, Some(body)).await?;
             println!("PIN accepted for waiting slot.");
         }
-        PairCommand::Approve { code } => {
+        PairCommand::Approve { code, peer_id } => {
             let target = pairing_url(server, &["devices", "approve"], station_ref)?;
             let device: PairingDevice = decode(
                 exchange(
@@ -257,7 +260,7 @@ pub(crate) async fn run_pair(
                     Method::POST,
                     target,
                     None,
-                    Some(json!({"code": code})),
+                    Some(json!({"code": code, "expected_peer_id": peer_id})),
                 )
                 .await?,
             )?;

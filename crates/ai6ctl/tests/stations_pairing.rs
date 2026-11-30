@@ -352,7 +352,32 @@ async fn stations_pair_invite_joins_second_station_and_shows_both_in_stations_li
     assert!(inspected.status.success(), "{inspected_out}");
     assert!(inspected_out.contains("third-device"), "{inspected_out}");
 
-    let approved = run_ai6ctl(&server, &operator, &["stations", "pair", "approve", &code]).await;
+    let wrong_peer = run_ai6ctl(
+        &server,
+        &operator,
+        &[
+            "stations",
+            "pair",
+            "approve",
+            &code,
+            "--peer-id",
+            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        ],
+    )
+    .await;
+    assert!(!wrong_peer.status.success());
+
+    let peer_line = inspected_out
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("Station"))
+        .map(str::trim)
+        .expect("inspected output should include Station peer id");
+    let approved = run_ai6ctl(
+        &server,
+        &operator,
+        &["stations", "pair", "approve", &code, "--peer-id", peer_line],
+    )
+    .await;
     assert!(
         approved.status.success(),
         "{}",

@@ -17,6 +17,9 @@ pub struct PairingRequest {
     pub id: String,
     /// Target Station id (`station_id`).
     pub station: String,
+    /// Gateway person id requesting the action, used for per-operator throttling on the Station.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<String>,
     /// Operation to run on the Station's peer pairing desk or store.
     pub action: PairingAction,
 }
@@ -45,6 +48,8 @@ pub enum PairingAction {
     Approve {
         /// User code shown by the joining Station.
         code: String,
+        /// Peer id returned when inspecting `code`, bound to prevent approving another joiner.
+        expected_peer_id: String,
     },
     /// Deny a waiting device-flow joiner by its user code.
     Deny {

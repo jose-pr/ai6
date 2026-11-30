@@ -16,8 +16,12 @@ use crate::station::pairing_wire::{
 };
 use crate::station::publisher::gateway_agent;
 
-/// Throttling identity used by remote Universal Exports operators deciding codes on this Station.
-const REMOTE_APPROVER: &str = "operator";
+fn remote_approver(actor: Option<&str>) -> String {
+    match actor.map(str::trim).filter(|id| !id.is_empty()) {
+        Some(id) => format!("remote:{id}"),
+        None => "remote:operator".to_owned(),
+    }
+}
 
 /// Spawns the long-poll worker taking pairing requests queued at Universal Exports.
 pub(super) fn spawn(state: &DaemonState, peers: Peers) -> std::io::Result<()> {
@@ -67,7 +71,7 @@ pub(super) fn answer(
 
     #[cfg(feature = "station-tls")]
     if let Some(service) = service {
-        return answer_with_service(state, service, request, peers_weakened);
+        return answer_with_service(&state.station_id, service, request, peers_weakened);
     }
 
     match &request.action {
@@ -102,24 +106,25 @@ pub(super) fn answer(
 
 #[cfg(feature = "station-tls")]
 fn answer_with_service(
-    state: &DaemonState,
+    station_id: &str,
     service: &crate::station::pairing::PeerService,
     request: &PairingRequest,
     peers_weakened: Vec<String>,
 ) -> PairingAnswer {
+    let approver = remote_approver(request.actor.as_deref());
     match &request.action {
         PairingAction::Status => ok_answer(
             &request.id,
-            &state.station_id,
+            station_id,
             200,
-            &service.status_wire(&state.station_id, peers_weakened),
+            &service.status_wire(station_id, peers_weakened),
         ),
         PairingAction::Invite(invite) => {
             let uses = invite.uses.unwrap_or(1);
             let valid_text = invite.valid_for.as_deref().unwrap_or("1h").trim();
             let valid_for = match parse_pairing_duration(valid_text) {
                 Ok(duration) => duration,
-                Err(error) => return err_answer(&request.id, &state.station_id, 400, error),
+                Err(error) => return err_answer(&request.id, station_id, 400, error),
             };
             match service.invite(
                 uses,
@@ -129,28 +134,28 @@ fn answer_with_service(
             ) {
                 Ok((id, link)) => ok_answer(
                     &request.id,
-                    &state.station_id,
+                    station_id,
                     200,
                     &PairingInvitation {
-                        station_id: state.station_id.clone(),
+                        station_id: station_id.to_owned(),
                         id,
                         link: link.to_string(),
                         uses,
                         valid_for: valid_text.to_owned(),
                     },
                 ),
-                Err((status, error)) => err_answer(&request.id, &state.station_id, status, error),
+                Err((status, error)) => err_answer(&request.id, station_id, status, error),
             }
         }
-        PairingAction::ShowPin => match service.show_pin(&state.station_id) {
-            Ok(shown) => ok_answer(&request.id, &state.station_id, 200, &shown),
-            Err((status, error)) => err_answer(&request.id, &state.station_id, status, error),
+        PairingAction::ShowPin => match service.show_pin(station_id) {
+            Ok(shown) => ok_answer(&request.id, station_id, 200, &shown),
+            Err((status, error)) => err_answer(&request.id, station_id, status, error),
         },
         PairingAction::ClearPin => {
             service.clear_pin();
             PairingAnswer {
                 id: request.id.clone(),
-                station_id: state.station_id.clone(),
+                station_id: station_id.to_owned(),
                 status: 204,
                 payload: None,
                 error: None,
@@ -159,31 +164,31 @@ fn answer_with_service(
         PairingAction::SubmitCode(submit) => match service.submit_code(submit.slot, &submit.pin) {
             Ok(()) => ok_answer(
                 &request.id,
-                &state.station_id,
+                station_id,
                 200,
                 &serde_json::json!({
-                    "station_id": state.station_id,
+                    "station_id": station_id,
                     "submitted": true,
                 }),
             ),
-            Err((status, error)) => err_answer(&request.id, &state.station_id, status, error),
+            Err((status, error)) => err_answer(&request.id, station_id, status, error),
         },
-        PairingAction::Device { code } => {
-            match service.find_device(&state.station_id, REMOTE_APPROVER, code) {
-                Ok(device) => ok_answer(&request.id, &state.station_id, 200, &device),
-                Err((status, error)) => err_answer(&request.id, &state.station_id, status, error),
-            }
-        }
-        PairingAction::Approve { code } => {
-            match service.decide_device(&state.station_id, REMOTE_APPROVER, code, true) {
-                Ok(device) => ok_answer(&request.id, &state.station_id, 200, &device),
-                Err((status, error)) => err_answer(&request.id, &state.station_id, status, error),
-            }
-        }
+        PairingAction::Device { code } => match service.find_device(station_id, &approver, code) {
+            Ok(device) => ok_answer(&request.id, station_id, 200, &device),
+            Err((status, error)) => err_answer(&request.id, station_id, status, error),
+        },
+        PairingAction::Approve {
+            code,
+            expected_peer_id,
+        } => match service.decide_device(station_id, &approver, code, Some(expected_peer_id), true)
+        {
+            Ok(device) => ok_answer(&request.id, station_id, 200, &device),
+            Err((status, error)) => err_answer(&request.id, station_id, status, error),
+        },
         PairingAction::Deny { code } => {
-            match service.decide_device(&state.station_id, REMOTE_APPROVER, code, false) {
-                Ok(device) => ok_answer(&request.id, &state.station_id, 200, &device),
-                Err((status, error)) => err_answer(&request.id, &state.station_id, status, error),
+            match service.decide_device(station_id, &approver, code, None, false) {
+                Ok(device) => ok_answer(&request.id, station_id, 200, &device),
+                Err((status, error)) => err_answer(&request.id, station_id, status, error),
             }
         }
     }
@@ -275,5 +280,185 @@ fn give(
         .send_json(answered)
     {
         eprintln!("ai6: a pairing request could not be answered: {error}");
+    }
+}
+
+#[cfg(all(test, feature = "station-tls"))]
+mod tests {
+    use std::net::SocketAddr;
+    use std::time::Duration;
+
+    use tokio::net::TcpListener;
+    use tokio::sync::oneshot;
+
+    use super::*;
+    use crate::station::identity::{Policy, open_identity, open_peers};
+    use crate::station::limits::PeerLimits;
+    use crate::station::pairing::{JoinLink, PeerService, join};
+
+    #[tokio::test]
+    async fn remote_approvers_throttle_per_person_and_approve_binds_expected_peer_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = Policy::default();
+        let listen: SocketAddr = "127.0.0.1:0".parse().unwrap();
+        let limits = PeerLimits::default();
+        let service = PeerService::open(dir.path(), Some(listen), &policy, &limits)
+            .unwrap()
+            .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let (stop, stopped) = oneshot::channel::<()>();
+        tokio::spawn(service.clone().serve_on(listener, async move {
+            let _ = stopped.await;
+        }));
+
+        let joiner_dir = tempfile::tempdir().unwrap();
+        let joiner_id = open_identity(joiner_dir.path()).unwrap();
+        let joiner_fp = joiner_id.fingerprint().to_string();
+        let joiner_store = open_peers(joiner_dir.path(), &policy).unwrap();
+        let link = JoinLink {
+            inviter: service.id(),
+            secret: None,
+            address: Some(address.clone()),
+        };
+        let (code_tx, code_rx) = oneshot::channel::<String>();
+        let join_handle = tokio::spawn(async move {
+            let mut tx = Some(code_tx);
+            join(
+                &joiner_id,
+                &joiner_store,
+                &policy,
+                &link,
+                &address,
+                "joiner-a",
+                |code| {
+                    if let Some(sender) = tx.take() {
+                        let _ = sender.send(code.to_owned());
+                    }
+                },
+            )
+            .await
+        });
+
+        let code = tokio::time::timeout(Duration::from_secs(5), code_rx)
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Generate a genuine syntactically valid code from an independent desk so find_device
+        // treats it as WrongCode (404) and counts toward Alice's per-person throttle.
+        let other_dir = tempfile::tempdir().unwrap();
+        let other_policy = Policy::default();
+        let other_service =
+            PeerService::open(other_dir.path(), Some(listen), &other_policy, &limits)
+                .unwrap()
+                .unwrap();
+        let other_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let other_address = other_listener.local_addr().unwrap().to_string();
+        let (other_stop, other_stopped) = oneshot::channel::<()>();
+        tokio::spawn(other_service.clone().serve_on(other_listener, async move {
+            let _ = other_stopped.await;
+        }));
+        let other_joiner_dir = tempfile::tempdir().unwrap();
+        let other_id = open_identity(other_joiner_dir.path()).unwrap();
+        let other_store = open_peers(other_joiner_dir.path(), &other_policy).unwrap();
+        let other_link = JoinLink {
+            inviter: other_service.id(),
+            secret: None,
+            address: Some(other_address.clone()),
+        };
+        let (other_tx, other_rx) = oneshot::channel::<String>();
+        tokio::spawn(async move {
+            let mut tx = Some(other_tx);
+            let _ = join(
+                &other_id,
+                &other_store,
+                &other_policy,
+                &other_link,
+                &other_address,
+                "other-joiner",
+                |c| {
+                    if let Some(sender) = tx.take() {
+                        let _ = sender.send(c.to_owned());
+                    }
+                },
+            )
+            .await;
+        });
+        let wrong_code = tokio::time::timeout(Duration::from_secs(5), other_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        let _ = other_stop.send(());
+
+        // Exhaust Alice's remote approver throttle with wrong_code.
+        let mut alice_throttled = false;
+        let mut last_status = 0;
+        for i in 0..50 {
+            let req = PairingRequest {
+                id: format!("req-alice-{i}"),
+                station: "hq".to_owned(),
+                actor: Some("alice".to_owned()),
+                action: PairingAction::Device {
+                    code: wrong_code.clone(),
+                },
+            };
+            let ans = answer_with_service("hq", &service, &req, Vec::new());
+            last_status = ans.status;
+            if ans.status == 429 {
+                alice_throttled = true;
+                break;
+            }
+        }
+        assert!(
+            alice_throttled,
+            "alice should eventually hit per-person throttle (last_status={last_status})"
+        );
+
+        // Bob is a separate person and is NOT throttled by Alice's bad guesses.
+        let bob_inspect = PairingRequest {
+            id: "req-bob-inspect".to_owned(),
+            station: "hq".to_owned(),
+            actor: Some("bob".to_owned()),
+            action: PairingAction::Device { code: code.clone() },
+        };
+        let inspected = answer_with_service("hq", &service, &bob_inspect, Vec::new());
+        assert_eq!(inspected.status, 200, "{:?}", inspected.error);
+        assert_eq!(inspected.payload.unwrap()["id"], joiner_fp);
+
+        // Wrong expected_peer_id is refused with 409 without approving the joiner.
+        let mismatch = PairingRequest {
+            id: "req-bob-mismatch".to_owned(),
+            station: "hq".to_owned(),
+            actor: Some("bob".to_owned()),
+            action: PairingAction::Approve {
+                code: code.clone(),
+                expected_peer_id:
+                    "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+                        .to_owned(),
+            },
+        };
+        let mismatched = answer_with_service("hq", &service, &mismatch, Vec::new());
+        assert_eq!(mismatched.status, 409, "{:?}", mismatched.error);
+
+        // Matching expected_peer_id approves and completes the join.
+        let approve = PairingRequest {
+            id: "req-bob-approve".to_owned(),
+            station: "hq".to_owned(),
+            actor: Some("bob".to_owned()),
+            action: PairingAction::Approve {
+                code,
+                expected_peer_id: joiner_fp,
+            },
+        };
+        let approved = answer_with_service("hq", &service, &approve, Vec::new());
+        assert_eq!(approved.status, 200, "{:?}", approved.error);
+        let outcome = tokio::time::timeout(Duration::from_secs(5), join_handle)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(outcome.mode, "device flow");
+        let _ = stop.send(());
     }
 }

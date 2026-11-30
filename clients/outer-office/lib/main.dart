@@ -3972,11 +3972,15 @@ class MissionBoard extends ChangeNotifier
     String stationId,
     String code, {
     required bool approve,
+    String? expectedPeerId,
   }) async {
+    if (approve && (expectedPeerId == null || expectedPeerId.isEmpty)) {
+      throw StateError('Inspect the device code before approving it.');
+    }
     if (demo) {
       return StationPairingDevice(
         stationId: stationId,
-        id: 'sha256:demo-joiner',
+        id: expectedPeerId ?? 'sha256:demo-joiner',
         source: '10.0.0.5:51234',
         label: 'demo worker',
         expires: _demoNow() + 300,
@@ -3993,7 +3997,10 @@ class MissionBoard extends ChangeNotifier
         'authorization': 'Bearer $token',
         'content-type': 'application/json',
       },
-      body: jsonEncode({'code': code}),
+      body: jsonEncode({
+        'code': code,
+        if (approve) 'expected_peer_id': expectedPeerId,
+      }),
     );
     if (response.statusCode != 200) {
       throw GatewayRefused(

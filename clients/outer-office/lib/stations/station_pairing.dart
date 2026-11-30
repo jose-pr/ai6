@@ -193,10 +193,17 @@ class _StationPairingPanelState extends State<StationPairingPanel> {
     if (code.isEmpty) {
       throw StateError('Enter the device code first.');
     }
+    final expectedPeerId = _device?.id;
+    if (approve && (expectedPeerId == null || expectedPeerId.isEmpty)) {
+      throw StateError(
+        'Inspect the code to check the joiner ID before approving.',
+      );
+    }
     final decided = await widget.board.decidePairingDevice(
       _stationId,
       code,
       approve: approve,
+      expectedPeerId: expectedPeerId,
     );
     if (!mounted) return;
     setState(() {

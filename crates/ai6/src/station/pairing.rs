@@ -683,22 +683,45 @@ impl PeerService {
             .map_err(|error| pairing_error(&error))
     }
 
-    /// Approves or denies a waiting device-flow joiner by user `code`.
+    /// Approves or denies a waiting device-flow joiner by user `code`. When `approved` is true and
+    /// `expected_peer_id` is given, refuses with `409` if the waiting joiner has a different peer
+    /// id.
     ///
     /// # Errors
     ///
-    /// The desk's HTTP status and error message when `code` cannot be found or settled.
+    /// The desk's HTTP status and error message when `code` cannot be found, does not match
+    /// `expected_peer_id`, or cannot be settled.
     pub fn decide_device(
         &self,
         station_id: &str,
         approver: &str,
         code: &str,
+        expected_peer_id: Option<&str>,
         approved: bool,
     ) -> Result<PairingDevice, (u16, String)> {
         let desk = self.desk();
         let device = desk
             .find_device(approver, code)
             .map_err(|error| pairing_error(&error))?;
+        if approved && let Some(expected) = expected_peer_id {
+            let expected = expected.trim();
+            if expected.is_empty() {
+                return Err((400, "expected_peer_id cannot be empty".to_owned()));
+            }
+            let matches = expected.parse::<PeerId>().map_or_else(
+                |_| device.peer.to_string() == expected,
+                |peer| device.peer == peer,
+            );
+            if !matches {
+                return Err((
+                    409,
+                    format!(
+                        "waiting peer {} does not match expected peer {expected}",
+                        device.peer
+                    ),
+                ));
+            }
+        }
         let settled = if approved {
             desk.approve(&device)
         } else {

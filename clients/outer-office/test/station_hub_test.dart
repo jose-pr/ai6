@@ -619,7 +619,10 @@ void main() {
           }
           if (request.url.path == '/v1/user/stations/pairing/devices/approve' &&
               request.method == 'POST') {
-            expect(jsonDecode(request.body), {'code': 'JOINCODE'});
+            expect(jsonDecode(request.body), {
+              'code': 'JOINCODE',
+              'expected_peer_id': 'sha256:joiner99',
+            });
             return http.Response(
               jsonEncode({
                 'station_id': 'hq',

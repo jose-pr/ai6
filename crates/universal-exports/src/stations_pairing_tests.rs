@@ -94,7 +94,7 @@ async fn a_person_without_station_enroll_is_refused_403_on_every_pairing_route()
         (
             reqwest::Method::POST,
             "/v1/user/stations/pairing/devices/approve",
-            Some(json!({"code": "ABCD"})),
+            Some(json!({"code": "ABCD", "expected_peer_id": "sha256:0000"})),
         ),
         (
             reqwest::Method::POST,
@@ -217,6 +217,10 @@ async fn pairing_relays_to_headquarters_by_default_and_never_audits_secrets() {
         assert_eq!(entries[0].resource.as_deref(), Some("station:hq"));
         assert!(!entries[0].target.contains("SECRETBASE32TOKEN"));
     }
+    let result_entries = audits(&served, "station.enroll.result");
+    assert!(result_entries[0].target.contains("invite"));
+    assert!(result_entries[0].target.contains("invitation=inv-1"));
+    assert!(result_entries[0].target.contains("status=200"));
 }
 
 #[tokio::test]
@@ -580,5 +584,123 @@ async fn thirty_two_plus_waiters_on_an_offline_station_do_not_block_polling_hq()
             .count(),
         2,
         "{statuses:?}"
+    );
+}
+
+#[tokio::test]
+async fn device_flow_relay_audits_non_secret_result_forwards_actor_and_requires_expected_peer_id() {
+    let served = served(SharedStationToken::Allowed).await;
+    let client = Arc::new(reqwest::Client::new());
+
+    // Approve without expected_peer_id is refused before reaching the Station queue.
+    let missing = client
+        .post(format!(
+            "{}/v1/user/stations/pairing/devices/approve",
+            served.base
+        ))
+        .bearer_auth(&served.operator)
+        .json(&json!({"code": "ABCD-EFGH"}))
+        .send()
+        .await
+        .unwrap();
+    assert!(missing.status().is_client_error(), "{}", missing.status());
+
+    let worker_client = client.clone();
+    let worker_base = served.base.clone();
+    let responder = tokio::spawn(async move {
+        for (expected_kind, peer_id) in [
+            ("approve", "sha256:joiner-approved"),
+            ("deny", "sha256:joiner-denied"),
+        ] {
+            let request: Value = worker_client
+                .get(format!(
+                    "{worker_base}/v1/station/pairing/next?station=hq&wait_ms=2000"
+                ))
+                .bearer_auth(STATION_TOKEN)
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            let id = request["id"].as_str().unwrap().to_owned();
+            assert_eq!(request["actor"], "operator-007");
+            assert_eq!(request["action"]["kind"], expected_kind);
+            if expected_kind == "approve" {
+                assert_eq!(request["action"]["expected_peer_id"], peer_id);
+            }
+            let posted = worker_client
+                .post(format!(
+                    "{worker_base}/v1/station/pairing/{id}/result?station=hq"
+                ))
+                .bearer_auth(STATION_TOKEN)
+                .json(&json!({
+                    "id": id,
+                    "station_id": "hq",
+                    "status": 200,
+                    "payload": {
+                        "station_id": "hq",
+                        "id": peer_id,
+                        "source": "10.0.0.2:4444",
+                        "label": "lab-worker",
+                        "expires": 2000000000.0
+                    },
+                    "error": null
+                }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(posted.status(), StatusCode::NO_CONTENT);
+        }
+    });
+
+    let approved = client
+        .post(format!(
+            "{}/v1/user/stations/pairing/devices/approve",
+            served.base
+        ))
+        .bearer_auth(&served.operator)
+        .json(&json!({
+            "code": "ABCD-EFGH",
+            "expected_peer_id": "sha256:joiner-approved"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(approved.status(), StatusCode::OK);
+
+    let denied = client
+        .post(format!(
+            "{}/v1/user/stations/pairing/devices/deny",
+            served.base
+        ))
+        .bearer_auth(&served.operator)
+        .json(&json!({"code": "WXYZ-1234"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), StatusCode::OK);
+    responder.await.unwrap();
+
+    let results = audits(&served, "station.enroll.result");
+    assert_eq!(results.len(), 2, "{results:?}");
+    let targets: Vec<&str> = results.iter().map(|r| r.target.as_str()).collect();
+    assert!(
+        targets
+            .iter()
+            .any(|t| t.contains("device.approve") && t.contains("peer=sha256:joiner-approved")),
+        "{targets:?}"
+    );
+    assert!(
+        targets
+            .iter()
+            .any(|t| t.contains("device.deny") && t.contains("peer=sha256:joiner-denied")),
+        "{targets:?}"
+    );
+    assert!(
+        !targets
+            .iter()
+            .any(|t| t.contains("ABCD-EFGH") || t.contains("WXYZ-1234")),
+        "device codes must never appear in audit targets: {targets:?}"
     );
 }

@@ -102,14 +102,14 @@ async fn device(State(peers): State<Arc<PeerService>>, Path(code): Path<String>)
 }
 
 async fn approve(State(peers): State<Arc<PeerService>>, Path(code): Path<String>) -> Response {
-    match peers.decide_device("local", APPROVER, &code, true) {
+    match peers.decide_device("local", APPROVER, &code, None, true) {
         Ok(device) => Json(device_json(&device)).into_response(),
         Err((code, message)) => refused(code, &message),
     }
 }
 
 async fn deny(State(peers): State<Arc<PeerService>>, Path(code): Path<String>) -> Response {
-    match peers.decide_device("local", APPROVER, &code, false) {
+    match peers.decide_device("local", APPROVER, &code, None, false) {
         Ok(device) => Json(device_json(&device)).into_response(),
         Err((code, message)) => refused(code, &message),
     }
