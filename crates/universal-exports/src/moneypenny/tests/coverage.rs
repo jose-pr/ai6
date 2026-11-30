@@ -166,7 +166,9 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     (
         "DELETE",
         "/v1/user/access/sign-in",
-        Cover::Propose("propose_sign_in_policy"),
+        Cover::Exempt(
+            "the conditions of sign-in are the same class of credential as a second factor; the person sets the policy in the app",
+        ),
     ),
     (
         "GET",
@@ -176,7 +178,9 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     (
         "PUT",
         "/v1/user/access/sign-in",
-        Cover::Propose("propose_sign_in_policy"),
+        Cover::Exempt(
+            "the conditions of sign-in are the same class of credential as a second factor; the person sets the policy in the app",
+        ),
     ),
     ("GET", "/v1/user/accounts", Cover::Tool("accounts")),
     (
@@ -192,7 +196,7 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     (
         "POST",
         "/v1/user/accounts/{name}/pins",
-        Cover::Propose("propose_account_pins"),
+        Cover::Exempt("a sign-in credential; the person adds it in the app"),
     ),
     (
         "POST",
@@ -1207,14 +1211,6 @@ fn drafts() -> Vec<DraftCase> {
             "agent.configure",
         ),
         (
-            "propose_account_pins",
-            json!({"name": "ann", "body": {"add": ["x"]}}),
-            "POST",
-            "/v1/user/accounts/ann/pins",
-            at("config:accounts"),
-            "account.manage",
-        ),
-        (
             "propose_agent_change",
             json!({"operation_id": "G", "change": "release_quarantine", "agent": "007",
                    "reason": "cleared"}),
@@ -1340,14 +1336,6 @@ fn drafts() -> Vec<DraftCase> {
             "roster.manage",
         ),
         (
-            "propose_sign_in_policy",
-            json!({"change": "set", "revision": "r1", "body": {"provider": "p"}}),
-            "PUT",
-            "/v1/user/access/sign-in?revision=r1",
-            at("config:access"),
-            "access.manage",
-        ),
-        (
             "propose_sleeper",
             json!({"operation_id": "G", "name": "nightly", "change": "fire", "supersede": true}),
             "POST",
@@ -1431,10 +1419,6 @@ fn a_proposal_missing_what_its_route_needs_is_refused_before_anything_is_recorde
         (
             "propose_report_change",
             json!({"change": "mark", "id": "r", "scope": "m"}),
-        ),
-        (
-            "propose_sign_in_policy",
-            json!({"change": "set", "revision": "r"}),
         ),
         ("propose_resources_apply", json!({"records": []})),
         (
@@ -1526,4 +1510,32 @@ async fn a_confirmed_key_revocation_goes_through_the_route_and_is_audited_as_the
     let confirmed = audits(&served, "moneypenny.confirmed");
     assert_eq!(confirmed.len(), 1);
     assert_eq!(confirmed[0].actor, "operator-007");
+}
+
+#[test]
+fn a_sign_in_credential_has_no_proposal_tool_and_its_routes_say_why() {
+    let listed = listed_names();
+    for gone in ["propose_account_pins", "propose_sign_in_policy"] {
+        assert!(!listed.contains(gone), "{gone} is offered");
+        assert!(
+            super::super::actions::write_tools()
+                .iter()
+                .all(|tool| tool.name != gone),
+            "{gone} is a write tool"
+        );
+    }
+    for (method, path) in [
+        ("POST", "/v1/user/accounts/{name}/pins"),
+        ("PUT", "/v1/user/access/sign-in"),
+        ("DELETE", "/v1/user/access/sign-in"),
+    ] {
+        let covered = ROUTES
+            .iter()
+            .find(|(m, p, _)| *m == method && *p == path)
+            .unwrap_or_else(|| panic!("{method} {path} is not in the table"));
+        assert!(
+            matches!(covered.2, Cover::Exempt(_)),
+            "{method} {path} has a proposal tool"
+        );
+    }
 }

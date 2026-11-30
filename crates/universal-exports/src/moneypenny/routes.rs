@@ -930,10 +930,7 @@ pub(crate) fn opens(tool: &str, call: &Call) -> Option<Route> {
             "propose_access_change",
             ["v1", "user", "operations", operation, "access", change, ..],
         ) => json!({"page": "access", "tab": access_tab(change), "operation_id": operation}),
-        ("propose_account_change" | "propose_account_pins", ["v1", "user", "accounts", ..]) => {
-            json!({"page": "access", "tab": "accounts"})
-        }
-        ("propose_sign_in_policy", ["v1", "user", "access", "sign-in"]) => {
+        ("propose_account_change", ["v1", "user", "accounts", ..]) => {
             json!({"page": "access", "tab": "accounts"})
         }
         ("propose_agent_change", ["v1", "user", "operations", operation, "agent-roles", role]) => {

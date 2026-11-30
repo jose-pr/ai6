@@ -83,10 +83,6 @@ fn control_of(scope: &str) -> Result<(Scope, &'static str), String> {
     }
 }
 
-fn revision_query(input: &Map<String, Value>) -> Result<String, String> {
-    Ok(format!("?revision={}", encode(id(input, "revision")?)))
-}
-
 pub(super) static MORE: &[WriteTool] = &[
     WriteTool {
         name: "propose_agent_change",
@@ -253,38 +249,6 @@ pub(super) static MORE: &[WriteTool] = &[
                 call,
                 format!("{summary} in Operation {operation}"),
             ))
-        },
-    },
-    WriteTool {
-        name: "propose_account_pins",
-        description: "Propose changing the pins of an account: what remove and match_remove \
-                      name is taken away, then what add and match_add name is added. Nothing \
-                      changes until the person confirms it in the app. Needs account.manage.",
-        schema: || {
-            object(
-                &[
-                    ("name", text("The account name.")),
-                    (
-                        "body",
-                        body_schema(
-                            "{add, remove, match_add, match_remove}, as account_pins shows them.",
-                        ),
-                    ),
-                ],
-                &["name", "body"],
-            )
-        },
-        plan: |input, _| {
-            let name = id(input, "name")?;
-            Ok(Draft {
-                summary: format!("Change the pins of account {name}"),
-                call: post(
-                    format!("/v1/user/accounts/{}/pins", encode(name)),
-                    Some(body_of(input)?),
-                ),
-                scope: Scope::Resource("config:accounts".to_owned()),
-                action: "account.manage",
-            })
         },
     },
     WriteTool {
@@ -905,37 +869,6 @@ pub(super) static MORE: &[WriteTool] = &[
                 ),
                 scope: Scope::Resource("config:roster".to_owned()),
                 action: "roster.manage",
-            })
-        },
-    },
-    WriteTool {
-        name: "propose_sign_in_policy",
-        description: "Propose setting how people may sign in (set, body {provider, config}) or \
-                      removing the stored policy (remove), naming the revision sign_in_policy \
-                      showed. Nothing changes until the person confirms it in the app. Needs \
-                      access.manage.",
-        schema: || {
-            object(
-                &[
-                    ("change", choices(&["set", "remove"], "What to do.")),
-                    ("revision", text("The revision sign_in_policy showed.")),
-                    ("body", body_schema("{provider, config}, for set.")),
-                ],
-                &["change", "revision"],
-            )
-        },
-        plan: |input, _| {
-            let path = format!("/v1/user/access/sign-in{}", revision_query(input)?);
-            let (call, summary) = match change_of(input)? {
-                "set" => (put(path, Some(body_of(input)?)), "Set"),
-                "remove" => (delete(path), "Remove"),
-                _ => return Err("change is set or remove".to_owned()),
-            };
-            Ok(Draft {
-                summary: format!("{summary} the sign-in policy"),
-                call,
-                scope: Scope::Resource("config:access".to_owned()),
-                action: "access.manage",
             })
         },
     },
