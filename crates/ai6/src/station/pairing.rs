@@ -588,9 +588,7 @@ impl PeerService {
                     .to_owned(),
             ));
         }
-        if uses == 0 {
-            return Err((400, "uses must be at least 1".to_owned()));
-        }
+        self.limits().check_invitation(uses, valid_for)?;
         let mut options = InvitationOptions::default();
         options.uses = uses;
         options.valid_for = valid_for;

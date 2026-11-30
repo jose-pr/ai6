@@ -2891,12 +2891,12 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
     let located = load_bootstrap(bootstrap)?;
     let dir = located.identity_dir().map_err(|error| error.to_string())?;
     let opened = open_station(&located)?;
-    let policy = opened
+    let station_record = opened
         .provider
         .load(&station_of(&located, &opened))
-        .map_err(|error| error.to_string())?
-        .settings
-        .tls_policy()?;
+        .map_err(|error| error.to_string())?;
+    let policy = station_record.settings.tls_policy()?;
+    let peers_limits = station_record.settings.station.limits().peers;
     let peers = identity::open_peers(&dir, &policy).map_err(|error| error.to_string())?;
     match command {
         PeerCommand::Accept { id } => {
@@ -2934,6 +2934,9 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
             let mut options = ai6::station::identity::InvitationOptions::default();
             options.uses = uses;
             options.valid_for = parse_valid_for(&valid_for)?;
+            peers_limits
+                .check_invitation(options.uses, options.valid_for)
+                .map_err(|(_, error)| error)?;
             let invitation = peers
                 .invite(
                     &ai6::station::identity::random(),

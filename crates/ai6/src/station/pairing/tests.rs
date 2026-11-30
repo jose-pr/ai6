@@ -697,10 +697,36 @@ async fn the_operator_service_methods_never_leak_shown_pins_in_status_and_enforc
             .is_none()
     );
 
+    // Requests exceeding strict invitation_uses (1) or invitation_ttl (24h) are refused naming
+    // the limit, while bounds raised via apply() take effect immediately.
+    let too_many = strict
+        .service
+        .invite(2, Duration::from_secs(300), "enroll-test", None)
+        .unwrap_err();
+    assert_eq!(too_many.0, 400);
+    assert!(
+        too_many.1.contains("station.peers.invitation_uses"),
+        "{too_many:?}"
+    );
+    let too_long = strict
+        .service
+        .invite(
+            1,
+            Duration::from_secs(24 * 60 * 60 + 1),
+            "enroll-test",
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(too_long.0, 400);
+    assert!(
+        too_long.1.contains("station.peers.invitation_ttl"),
+        "{too_long:?}"
+    );
+
     // Creating an invitation via PeerService mints a link carrying its bound listener address.
     let (id, link) = strict
         .service
-        .invite(2, Duration::from_secs(300), "enroll-test", None)
+        .invite(1, Duration::from_secs(300), "enroll-test", None)
         .unwrap();
     assert!(!id.is_empty());
     assert!(link.secret.is_some());
@@ -708,4 +734,16 @@ async fn the_operator_service_methods_never_leak_shown_pins_in_status_and_enforc
     let joined = join_by(&joiner, &link).await.unwrap();
     assert_eq!(joined.peer, strict.identity.fingerprint());
     assert!(strict.store.is_accepted(&joiner.identity.fingerprint()));
+
+    let raised = PeerLimits {
+        invitation_uses: crate::bounds::Limit::at(3),
+        invitation_ttl: TimeLimit::secs(7 * 24 * 60 * 60),
+        ..PeerLimits::default()
+    };
+    strict.service.apply(&raised).unwrap();
+    let (raised_id, _) = strict
+        .service
+        .invite(3, Duration::from_secs(48 * 60 * 60), "raised", None)
+        .unwrap();
+    assert!(!raised_id.is_empty());
 }

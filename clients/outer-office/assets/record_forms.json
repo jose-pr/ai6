@@ -12539,6 +12539,48 @@
               "description": "Tries one shown PIN allows before it is spent; more than 1 is a weakening.",
               "default": 1
             },
+            "invitation_uses": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Uses an invitation allows",
+              "description": "Maximum uses one invitation may allow; `none` sets no upper bound, a weakening.",
+              "default": 1
+            },
+            "invitation_ttl": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "format": "seconds"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "seconds",
+              "title": "Longest invitation lifetime",
+              "description": "Seconds an invitation may remain valid at most; `none` sets no upper bound, a weakening.",
+              "default": 86400.0
+            },
             "max_connections": {
               "type": "integer",
               "minimum": 0,
@@ -12566,6 +12608,8 @@
             "pin_ttl": 600.0,
             "device_ttl": 600.0,
             "pin_attempts": 1,
+            "invitation_uses": 1,
+            "invitation_ttl": 86400.0,
             "max_connections": 256,
             "handshake_timeout": 10.0
           }

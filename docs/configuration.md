@@ -1662,7 +1662,8 @@ Turning `redact_issued_secrets` off is reported as a weakening when the Station 
 
 `[peers]`: how other Stations pair with this one, and how the peer listener bounds its
 connections. Where the listener binds stays in the bootstrap file's `[station.peers] listen`.
-`pin = true`, `pin_attempts > 1`, and a `pin_ttl` or `device_ttl` longer than 600 seconds (or
+`pin = true`, `pin_attempts > 1`, `invitation_uses > 1` (or `none`), a `pin_ttl` or `device_ttl`
+longer than 600 seconds (or `none`), and an `invitation_ttl` longer than 86,400 seconds (or
 `none`) are weakenings, confirmed when saved through Universal Exports and logged at start and on
 change. `handshake_timeout` takes effect on the next connection; the other keys restart the
 Station's peer listener loop itself without restarting the Station.
@@ -1676,6 +1677,8 @@ Station's peer listener loop itself without restarting the Station.
 | `pin_ttl` | 600 | **A PIN lasts.** Seconds a shown PIN lasts; `none` lasts until replaced, a weakening. |
 | `device_ttl` | 600 | **A device code waits.** Seconds a device-flow code waits for the operator; `none` waits for ever, a weakening. |
 | `pin_attempts` | 1 | **Tries for a PIN.** Tries one shown PIN allows before it is spent; more than 1 is a weakening. |
+| `invitation_uses` | 1 | **Uses an invitation allows.** Maximum uses one invitation may allow; `none` sets no upper bound, a weakening. |
+| `invitation_ttl` | 86,400 (a day) | **Longest invitation lifetime.** Seconds an invitation may remain valid at most; `none` sets no upper bound, a weakening. |
 | `max_connections` | 256 | **Connections at once.** Connections served at once on the listener; more are closed unanswered. |
 | `handshake_timeout` | 10 | **Handshake time.** Seconds a connection has to finish its TLS handshake. |
 <!-- schema:record.station.peers:end -->

@@ -169,6 +169,12 @@ impl StationLimits {
         if self.peers.device_ttl.get() == Some(std::time::Duration::ZERO) {
             return Err("station.peers.device_ttl: seconds past 0, or \"none\"".to_owned());
         }
+        if self.peers.invitation_uses.get() == Some(0) {
+            return Err("station.peers.invitation_uses: at least 1, or \"none\"".to_owned());
+        }
+        if self.peers.invitation_ttl.get() == Some(std::time::Duration::ZERO) {
+            return Err("station.peers.invitation_ttl: seconds past 0, or \"none\"".to_owned());
+        }
         if self.peers.handshake_timeout.0.is_zero() {
             return Err("station.peers.handshake_timeout: seconds past 0".to_owned());
         }
@@ -1873,6 +1879,14 @@ pub struct PeerLimits {
     #[schema(title = "Tries for a PIN")]
     #[map(default = PeerLimits::default().pin_attempts)]
     pub pin_attempts: u32,
+    /// Maximum uses one invitation may allow; `none` sets no upper bound, a weakening.
+    #[schema(title = "Uses an invitation allows")]
+    #[map(default = PeerLimits::default().invitation_uses)]
+    pub invitation_uses: Limit,
+    /// Seconds an invitation may remain valid at most; `none` sets no upper bound, a weakening.
+    #[schema(title = "Longest invitation lifetime")]
+    #[map(default = PeerLimits::default().invitation_ttl)]
+    pub invitation_ttl: TimeLimit,
     /// Connections served at once on the listener; more are closed unanswered.
     #[schema(title = "Connections at once")]
     #[map(default = PeerLimits::default().max_connections)]
@@ -1892,6 +1906,8 @@ impl Default for PeerLimits {
             pin_ttl: TimeLimit::secs(600),
             device_ttl: TimeLimit::secs(600),
             pin_attempts: 1,
+            invitation_uses: Limit::at(1),
+            invitation_ttl: TimeLimit::secs(24 * 60 * 60),
             max_connections: 256,
             handshake_timeout: Seconds::new(10),
         }
@@ -1899,6 +1915,45 @@ impl Default for PeerLimits {
 }
 
 impl PeerLimits {
+    /// Checks an invitation's `uses` and `valid_for` against this Station's pairing bounds.
+    ///
+    /// # Errors
+    ///
+    /// `(400, ...)` naming the violated bound (`station.peers.invitation_uses` or
+    /// `station.peers.invitation_ttl`) when exceeded, or when `uses == 0` / `valid_for == 0`.
+    pub fn check_invitation(
+        &self,
+        uses: u32,
+        valid_for: std::time::Duration,
+    ) -> Result<(), (u16, String)> {
+        if uses == 0 {
+            return Err((400, "uses must be at least 1".to_owned()));
+        }
+        if valid_for.is_zero() {
+            return Err((400, "valid_for must be greater than 0".to_owned()));
+        }
+        if !self.invitation_uses.allows(uses) {
+            return Err((
+                400,
+                format!(
+                    "invitation uses {uses} exceeds station.peers.invitation_uses ({})",
+                    self.invitation_uses
+                ),
+            ));
+        }
+        if !self.invitation_ttl.allows(valid_for) {
+            return Err((
+                400,
+                format!(
+                    "invitation lifetime {}s exceeds station.peers.invitation_ttl ({})",
+                    valid_for.as_secs(),
+                    self.invitation_ttl
+                ),
+            ));
+        }
+        Ok(())
+    }
+
     /// What these settings give up against the defaults, worded for a log line and confirmation.
     #[must_use]
     pub fn weakenings(&self) -> Vec<String> {
@@ -1917,11 +1972,15 @@ impl PeerLimits {
                 "pin_attempts": self.pin_attempts,
                 "pin_ttl": self.pin_ttl,
                 "device_ttl": self.device_ttl,
+                "invitation_uses": self.invitation_uses,
+                "invitation_ttl": self.invitation_ttl,
             }),
             &serde_json::json!({
                 "pin_attempts": default.pin_attempts,
                 "pin_ttl": default.pin_ttl,
                 "device_ttl": default.device_ttl,
+                "invitation_uses": default.invitation_uses,
+                "invitation_ttl": default.invitation_ttl,
             }),
             &[],
         ));
@@ -1988,13 +2047,16 @@ mod tests {
         assert_eq!(strict.pin_ttl, TimeLimit::secs(600));
         assert_eq!(strict.device_ttl, TimeLimit::secs(600));
         assert_eq!(strict.pin_attempts, 1);
+        assert_eq!(strict.invitation_uses, Limit::at(1));
+        assert_eq!(strict.invitation_ttl, TimeLimit::secs(86_400));
         assert_eq!(strict.max_connections, 256);
         assert_eq!(strict.handshake_timeout, Seconds::new(10));
         assert!(strict.weakenings().is_empty());
 
         let loose = read(
             "[peers]\npin = true\npin_attempts = 5\npin_ttl = \"none\"\n\
-             device_ttl = 86400\nmax_connections = 64\nhandshake_timeout = 3\n",
+             device_ttl = 86400\ninvitation_uses = 4\ninvitation_ttl = 172800\n\
+             max_connections = 64\nhandshake_timeout = 3\n",
         )
         .unwrap();
         loose.validate().unwrap();
@@ -2004,6 +2066,8 @@ mod tests {
             "station.peers.pin_attempts 5",
             "station.peers.pin_ttl none",
             "station.peers.device_ttl 86400",
+            "station.peers.invitation_uses 4",
+            "station.peers.invitation_ttl 172800",
         ] {
             assert!(weakened.contains(expected), "{expected}: {weakened}");
         }
@@ -2015,6 +2079,8 @@ mod tests {
 
         for (bad, key) in [
             ("[peers]\npin_attempts = 0\n", "peers.pin_attempts"),
+            ("[peers]\ninvitation_uses = 0\n", "peers.invitation_uses"),
+            ("[peers]\ninvitation_ttl = 0\n", "peers.invitation_ttl"),
             ("[peers]\nmax_connections = 0\n", "peers.max_connections"),
             ("[peers]\npin_ttl = 0\n", "peers.pin_ttl"),
             ("[peers]\ndevice_ttl = 0\n", "peers.device_ttl"),
