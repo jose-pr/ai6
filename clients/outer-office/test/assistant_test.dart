@@ -455,9 +455,21 @@ void main() {
           'data': {'diff': '--- before\n+++ after\n+Prefers\u200b tables.\n'},
         },
         {'role': 'notice', 'text': 'Stopped.', 'at': 2.0},
+        {
+          'role': 'notice',
+          'text': 'Risk status: Scripts can reach the Station network.',
+          'at': 3.0,
+        },
       ],
     });
     await tester.pumpAndSettle();
+    expect(
+      find.widgetWithText(
+        Chip,
+        'Risk status: Scripts can reach the Station network.',
+      ),
+      findsOneWidget,
+    );
     expect(find.textContaining('keeps in her memory'), findsOneWidget);
     expect(find.text('  +++ after'), findsOneWidget);
     expect(

@@ -90,6 +90,7 @@ import 'shell/overview_page.dart';
 import 'shell/runs_page.dart';
 import 'shell/sign_in_page.dart';
 import 'shell/top_bar.dart' hide OoSearch;
+import 'settings/settings_status.dart';
 import 'theme/oo_art.dart';
 import 'theme/oo_icon.dart';
 import 'theme/oo_theme.dart';
@@ -5372,14 +5373,19 @@ class StationBoardSummary {
   const StationBoardSummary({
     required this.headquartersStation,
     required this.stations,
+    this.gatewaySettingsStatus = const [],
   });
 
   final String? headquartersStation;
   final List<StationSummary> stations;
+  final List<SettingsNotice> gatewaySettingsStatus;
 
   factory StationBoardSummary.fromJson(Map<String, dynamic> json) =>
       StationBoardSummary(
         headquartersStation: json['headquarters_station'] as String?,
+        gatewaySettingsStatus: SettingsNotice.read(
+          json['gateway_settings_status'],
+        ),
         stations: (json['stations'] as List<dynamic>)
             .map(
               (station) =>
@@ -5406,6 +5412,7 @@ class StationSummary {
     this.headOfStation,
     this.issuesWeakened = const [],
     this.peersWeakened = const [],
+    this.settingsStatus = const [],
     this.degraded = const [],
   });
 
@@ -5420,6 +5427,7 @@ class StationSummary {
 
   /// Lines naming `[peers]` settings looser than the strict defaults.
   final List<String> peersWeakened;
+  final List<SettingsNotice> settingsStatus;
 
   final String stationId;
   final bool healthy;
@@ -5470,6 +5478,7 @@ class StationSummary {
         .cast<String>(),
     peersWeakened: ((json['peers_weakened'] as List<dynamic>?) ?? const [])
         .cast<String>(),
+    settingsStatus: SettingsNotice.read(json['settings_status']),
     degraded: ((json['degraded'] as List<dynamic>?) ?? const [])
         .map(
           (item) => StationDegradation.fromJson(item as Map<String, dynamic>),
@@ -5921,6 +5930,7 @@ class TheaterSummary {
     this.harnesses = const [],
     this.unavailable,
     this.weakened = const [],
+    this.settingsStatus = const [],
     this.requires,
     this.report,
     this.madeFor,
@@ -5948,6 +5958,11 @@ class TheaterSummary {
   /// Settings looser than their defaults, and credentials found on the Theater outside
   /// AI6's leases.
   final List<String> weakened;
+  final List<SettingsNotice> settingsStatus;
+
+  List<SettingsNotice> get notices => settingsStatus.isNotEmpty
+      ? settingsStatus
+      : weakened.map(SettingsNotice.legacyTheater).toList(growable: false);
 
   /// What the Theater must have before Runs run there.
   final TheaterRequirements? requires;
@@ -5986,6 +6001,7 @@ class TheaterSummary {
         .cast<String>(),
     unavailable: json['unavailable'] as String?,
     weakened: ((json['weakened'] as List<dynamic>?) ?? const []).cast<String>(),
+    settingsStatus: SettingsNotice.read(json['settings_status']),
     requires: json['requires'] == null
         ? null
         : TheaterRequirements.fromJson(
@@ -6019,7 +6035,6 @@ class TheaterSummary {
       if (requires != null) 'requires ${requires!.description}',
       if (requires != null && report == null) 'requirements not checked yet',
       ...?report?.lines,
-      ...weakened.map((setting) => 'weakened: $setting'),
     ].join('\n');
   }
 }
@@ -8068,12 +8083,8 @@ class StationTheatersTab extends StatelessWidget {
                     key: Key('theater-unavailable-${theater.id}'),
                     style: TextStyle(color: tokens.danger),
                   ),
-                for (final line in theater.weakened)
-                  Text(
-                    'Weakened: $line',
-                    key: Key('theater-weakened-${theater.id}'),
-                    style: TextStyle(color: tokens.warning),
-                  ),
+                if (theater.notices.isNotEmpty)
+                  SettingsNotices(theater.notices),
               ],
             ),
             isThreeLine: true,
@@ -8648,12 +8659,24 @@ class _StationSettingsPageState extends State<StationSettingsPage> {
                   return const Center(child: CircularProgressIndicator());
                 }
                 final settings = snapshot.requireData;
+                final board = widget.board.stationBoard;
+                final notices = [
+                  ...?board.stations
+                      .where((item) => item.stationId == settings.stationId)
+                      .firstOrNull
+                      ?.settingsStatus,
+                  ...board.gatewaySettingsStatus,
+                ];
                 final canConfigure =
                     !widget.board.demo &&
                     settings.executionEnabled &&
                     widget.board.canConfigureStation(settings.stationId);
                 return ListView(
                   children: [
+                    if (notices.isNotEmpty) ...[
+                      SettingsNotices(notices),
+                      const SizedBox(height: 20),
+                    ],
                     Text(
                       'Execution',
                       style: Theme.of(context).textTheme.titleMedium,

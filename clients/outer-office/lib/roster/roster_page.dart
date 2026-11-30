@@ -43,16 +43,20 @@ class RosterRecord {
     required this.key,
     required this.definition,
     this.revision = '0',
+    this.settingsDiffer = const [],
   });
 
   final String key;
   final Map<String, dynamic> definition;
   final String revision;
+  final List<String> settingsDiffer;
 
   factory RosterRecord.fromJson(Map<String, dynamic> json) => RosterRecord(
     key: json['key'] as String,
     definition: json['definition'] as Map<String, dynamic>,
     revision: json['revision'] as String? ?? '0',
+    settingsDiffer: ((json['settings_differ'] as List<dynamic>?) ?? const [])
+        .cast<String>(),
   );
 }
 
@@ -263,9 +267,6 @@ class _ConfigurationRecordsState extends State<ConfigurationRecords> {
   /// How many records of this kind each Station has of its own, once read.
   Map<String, int> _overrides = const {};
 
-  /// What the last accepted edit weakens, as the gateway words it.
-  List<String> _weakened = const [];
-
   @override
   void initState() {
     super.initState();
@@ -282,7 +283,6 @@ class _ConfigurationRecordsState extends State<ConfigurationRecords> {
       setState(() {
         _records = null;
         _spec = null;
-        _weakened = const [];
         _station = widget.station;
         _overrides = const {};
       });
@@ -419,7 +419,6 @@ class _ConfigurationRecordsState extends State<ConfigurationRecords> {
       station: _station,
     );
     if (change == null || !mounted) return;
-    setState(() => _weakened = change.weakened);
     _say(
       'Saved as roster revision ${change.revision}; each Station takes it up at its next poll.',
     );
@@ -450,7 +449,6 @@ class _ConfigurationRecordsState extends State<ConfigurationRecords> {
         station: _station,
       );
       if (change == null || !mounted) return;
-      setState(() => _weakened = change.weakened);
       _say('Removed; roster revision ${change.revision}.');
       await _load();
     } on RosterRefused catch (refused) {
@@ -473,6 +471,9 @@ class _ConfigurationRecordsState extends State<ConfigurationRecords> {
       for (final record in records?.records ?? const <RosterRecord>[])
         if (key == null || record.key == key) record,
     ];
+    final settingsDiffer = shown
+        .expand((record) => record.settingsDiffer)
+        .toList();
     final canEdit =
         widget.board.canManageRecords(widget.kind) &&
         (records?.writable ?? false);
@@ -535,10 +536,10 @@ class _ConfigurationRecordsState extends State<ConfigurationRecords> {
             !widget.board.demo &&
             widget.board.canReadRecords('secrets'))
           SecretValuesPanel(board: widget.board),
-        if (_weakened.isNotEmpty)
+        if (settingsDiffer.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-            child: _Weakened(_weakened),
+            child: _Weakened(settingsDiffer),
           ),
         Expanded(
           child: switch (records) {
@@ -613,34 +614,21 @@ class _Weakened extends StatelessWidget {
   final List<String> lines;
 
   @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Card(
-      margin: EdgeInsets.zero,
-      color: colors.errorContainer,
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 4,
-          children: [
-            Row(
-              spacing: 8,
-              children: [
-                Icon(Icons.warning_amber, color: colors.onErrorContainer),
-                Expanded(
-                  child: Text(
-                    "Moneypenny's settings now weaken these defaults:",
-                    style: TextStyle(color: colors.onErrorContainer),
-                  ),
-                ),
-              ],
-            ),
-            for (final line in lines)
-              Text(line, style: TextStyle(color: colors.onErrorContainer)),
-          ],
-        ),
+  Widget build(BuildContext context) => Card(
+    margin: EdgeInsets.zero,
+    child: Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 4,
+        children: [
+          Text(
+            'Settings that differ from the default',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          for (final line in lines) Text(line),
+        ],
       ),
-    );
-  }
+    ),
+  );
 }

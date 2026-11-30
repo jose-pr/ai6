@@ -366,17 +366,13 @@ class _RolesTab extends StatelessWidget {
           Wrap(
             spacing: 6,
             children: [
-              for (final action in view.delegable)
-                Chip(
-                  label: Text(action),
-                  backgroundColor: view.weakenings.contains(action)
-                      ? Theme.of(context).colorScheme.errorContainer
-                      : null,
-                ),
+              for (final action in view.delegable) Chip(label: Text(action)),
             ],
           ),
           if (view.weakenings.isNotEmpty)
-            Text('Weakened against the default: ${view.weakenings.join(', ')}'),
+            Text(
+              'Delegable by configuration (default: restricted): ${view.weakenings.join(', ')}',
+            ),
           const SizedBox(height: 16),
           Text('Chief', style: Theme.of(context).textTheme.titleSmall),
           for (final subject in view.chiefHost)

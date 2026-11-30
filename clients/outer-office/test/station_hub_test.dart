@@ -519,15 +519,97 @@ void main() {
               {
                 'id': 'box',
                 'access': 'ssh',
-                'weakened': ['host key check is off'],
+                'weakened': ['existing wire format'],
+                'settings_status': [
+                  {
+                    'class': 'configured',
+                    'text': 'cables is set to optional (default required)',
+                  },
+                  {
+                    'class': 'risk_status',
+                    'text': 'SSH trusts the first host key',
+                  },
+                  {
+                    'class': 'fallback',
+                    'text': 'ambient credential on the Theater: shell login',
+                  },
+                ],
               },
             ],
           }),
         ],
       ),
     );
-    expect(find.text('Weakened: host key check is off'), findsOneWidget);
+    expect(find.text('Settings that differ from the default'), findsOneWidget);
+    expect(
+      find.text('cables is set to optional (default required)'),
+      findsOneWidget,
+    );
+    expect(
+      find.widgetWithText(Chip, 'Risk status: SSH trusts the first host key'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Warning: ambient credential on the Theater: shell login'),
+      findsOneWidget,
+    );
   });
+
+  testWidgets(
+    'Station settings displays defaults, risk badges and fallback warnings',
+    (tester) async {
+      await _open(
+        tester,
+        '/stations?station_id=$_hq&tab=settings',
+        prepare: (board) {
+          board.stationBoard = StationBoardSummary(
+            headquartersStation: _hq,
+            stations: [
+              StationSummary.fromJson({
+                'station_id': _hq,
+                'healthy': true,
+                'headquarters': true,
+                'seen': 1000,
+                'roles': ['execution'],
+                'running': 0,
+                'capacity': 2,
+                'operations': <String>[],
+                'settings_status': [
+                  {
+                    'class': 'configured',
+                    'text': 'invitation_uses is set to 8 (default 1)',
+                  },
+                  {
+                    'class': 'risk_status',
+                    'text': 'The Agent inherits the credential',
+                  },
+                  {
+                    'class': 'fallback',
+                    'text': 'Handler settings could not be applied',
+                  },
+                ],
+              }),
+            ],
+          );
+        },
+      );
+      expect(
+        find.text('invitation_uses is set to 8 (default 1)'),
+        findsOneWidget,
+      );
+      expect(
+        find.widgetWithText(
+          Chip,
+          'Risk status: The Agent inherits the credential',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Warning: Handler settings could not be applied'),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets('a Station that reports peers_weakened shows it in the hub', (
     tester,
@@ -660,7 +742,10 @@ void main() {
         StationPairingPanel(board: board, station: hqStation),
       );
       expect(find.text('Listening on 127.0.0.1:7443'), findsOneWidget);
-      expect(find.text('Weakened: station.peers.pin = true'), findsOneWidget);
+      expect(
+        find.text('Risk status: station.peers.pin = true'),
+        findsOneWidget,
+      );
 
       await tester.enterText(
         find.byKey(const ValueKey('pairing-device-code-input')),

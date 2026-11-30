@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
+import '../settings/settings_status.dart';
 import '../theme/oo_theme.dart';
 
 /// Peer-pairing and enrollment desk for one Station (`station.enroll`).
@@ -290,12 +291,9 @@ class _StationPairingPanelState extends State<StationPairingPanel> {
     final tokens = OoTokens.of(context);
     final textTheme = Theme.of(context).textTheme;
     final status = _status;
-    final weakened = [
-      ...widget.station.peersWeakened,
-      if (status != null)
-        for (final line in status.peersWeakened)
-          if (!widget.station.peersWeakened.contains(line)) line,
-    ];
+    final notices = (status?.peersWeakened ?? widget.station.peersWeakened)
+        .map(SettingsNotice.legacyPeer)
+        .toList(growable: false);
 
     return ListView(
       padding: const EdgeInsets.all(24),
@@ -333,20 +331,7 @@ class _StationPairingPanelState extends State<StationPairingPanel> {
               child: Text(_notice!),
             ),
           ),
-        for (final line in weakened)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Card(
-              color: tokens.warning.withValues(alpha: 0.14),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(
-                  'Weakened: $line',
-                  style: TextStyle(color: tokens.warning),
-                ),
-              ),
-            ),
-          ),
+        if (notices.isNotEmpty) SettingsNotices(notices),
         if (status != null) ...[
           const SizedBox(height: 12),
           Card(

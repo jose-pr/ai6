@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../access/access_words.dart';
 import 'oo_link.dart';
 import '../main.dart';
+import '../settings/settings_status.dart';
 import '../routes/oo_route.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_theme.dart';
@@ -101,13 +102,9 @@ class _OperationSummaryState extends State<OperationSummary> {
         if (_issuesWeakened(board) case final weakened
             when weakened.isNotEmpty) ...[
           const SizedBox(height: 20),
-          Text(
-            'ISSUE SETTINGS LOOSER THAN THE DEFAULT',
-            style: ooSectionLabel(context),
+          SettingsNotices(
+            weakened.map(SettingsNotice.legacyConfigured).toList(),
           ),
-          const SizedBox(height: 6),
-          for (final line in weakened)
-            Text(line, style: text.bodySmall?.copyWith(color: tokens.warning)),
         ],
         const SizedBox(height: 20),
         Text('MISSIONS', style: ooSectionLabel(context)),

@@ -428,8 +428,7 @@ class _CompartmentCard extends StatelessWidget {
                 Tooltip(
                   message: weakening,
                   child: Chip(
-                    avatar: const Icon(Icons.warning_amber, size: 18),
-                    label: const Text('Weakened'),
+                    label: const Text('Setting differs from default'),
                     key: Key('compartment-weakening-${view.id}'),
                   ),
                 ),

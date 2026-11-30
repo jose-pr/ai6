@@ -9,6 +9,7 @@ import '../main.dart';
 import '../roster/record_editor.dart';
 import '../roster/roster_page.dart';
 import '../routes/oo_route.dart';
+import '../settings/settings_status.dart';
 import '../shell/missions_board.dart' show DemoBanner, ErrorBanner;
 import '../shell/oo_freshness.dart';
 import '../shell/oo_shell.dart' show OoPage;
@@ -258,11 +259,20 @@ class StationHub extends StatelessWidget {
     final config = station.config;
     final refused = config?.refused ?? const <String>[];
     final restart = config?.needsRestart ?? const <String>[];
-    final weakened = [
+    final notices = [
+      ...station.settingsStatus,
+      if (station.settingsStatus.isEmpty)
+        ...station.peersWeakened.map(SettingsNotice.legacyPeer),
       for (final theater in station.theaters)
-        for (final setting in theater.weakened) '${theater.id}: $setting',
-      ...station.peersWeakened,
+        for (final notice in theater.notices)
+          SettingsNotice(notice.kind, '${theater.id}: ${notice.text}'),
     ];
+    final risks = notices.where(
+      (notice) => notice.kind == SettingsClass.riskStatus,
+    );
+    final fallbacks = notices.where(
+      (notice) => notice.kind == SettingsClass.fallback,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -318,13 +328,21 @@ class StationHub extends StatelessWidget {
                 tokens.muted,
                 tip: 'The roster revision this Station runs.',
               ),
-            if (weakened.isNotEmpty)
+            if (risks.isNotEmpty)
               chip(
                 'hub-posture',
+                Icons.info_outline,
+                'Risk status (${risks.length})',
+                tokens.muted,
+                tip: risks.map((notice) => notice.text).join('\n'),
+              ),
+            if (fallbacks.isNotEmpty)
+              chip(
+                'hub-fallback',
                 Icons.warning_amber,
-                'Weakened (${weakened.length})',
+                'Warnings (${fallbacks.length})',
                 tokens.warning,
-                tip: weakened.join('\n'),
+                tip: fallbacks.map((notice) => notice.text).join('\n'),
               ),
           ],
         ),

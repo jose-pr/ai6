@@ -1120,11 +1120,12 @@ void main() {
         'agents auto \u00b7 egress direct\n'
         'requires claude>=2.1, git\n'
         'unmet: claude>=2.1: not installed\n'
-        'found git git version 2.47.0\n'
-        'weakened: ambient credential on the Theater: an SSH agent (SSH_AUTH_SOCK)',
+        'found git git version 2.47.0',
       ),
       findsOneWidget,
     );
+    // What the Theater found outside AI6's leases is a warning in the Station's Theaters tab
+    // (see station_hub_test), no longer a line of this tooltip.
     expect(
       find.byTooltip(
         'ephemeral ephemeral-container\n'

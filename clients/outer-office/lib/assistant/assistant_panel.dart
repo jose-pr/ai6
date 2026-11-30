@@ -21,6 +21,7 @@ import '../routes/oo_route.dart';
 import '../shell/oo_markdown.dart';
 import '../settings/oo_config.dart' show ControlSettings;
 import '../shell/oo_shell.dart' show OoPage;
+import '../settings/settings_status.dart';
 import '../theme/oo_theme.dart';
 import 'assistant_controller.dart';
 import 'chat_commands.dart';
@@ -361,6 +362,9 @@ class _AssistantPanelState extends State<AssistantPanel> {
     final controller = widget.controller;
     final look = context.chatLook;
     return switch (entry.role) {
+      'notice' when data.text.startsWith('Risk status: ') => RiskStatusBadge(
+        data.text.substring('Risk status: '.length),
+      ),
       'person' => switch (_imagesOf(entry)) {
         final images when images.isEmpty => null,
         final images => MessageBox(

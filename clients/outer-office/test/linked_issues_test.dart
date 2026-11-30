@@ -444,9 +444,9 @@ void main() {
     tester,
   ) async {
     await openAt(tester, await waitingBoard(), '/operations?operation_id=G');
-    expect(find.text('ISSUE SETTINGS LOOSER THAN THE DEFAULT'), findsOneWidget);
+    expect(find.text('Settings that differ from the default'), findsOneWidget);
     expect(
-      find.text('issues.create direct is looser than the default propose'),
+      find.text('issues.create is set to direct (default propose)'),
       findsOneWidget,
     );
   });
