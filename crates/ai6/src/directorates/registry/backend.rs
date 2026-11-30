@@ -36,6 +36,7 @@ pub use super::knowledge::KnowledgeStore;
 pub use super::ledgers::RunLedgerStore;
 pub use super::logbook::LogbookStore;
 pub use super::mission_issues::MissionIssueStore;
+pub use super::oo_preferences::OoPreferenceStore;
 pub use super::principals::PrincipalStore;
 pub use super::quarantine::QuarantineStore;
 pub use super::reports::ReportStore;
@@ -94,6 +95,7 @@ pub trait RegistryBackend:
     + LogbookStore
     + MissionIssueStore
     + MissionReviewStore
+    + OoPreferenceStore
     + QuarantineStore
     + ReportStore
     + SealedStore
@@ -185,6 +187,7 @@ impl<T> RegistryBackend for T where
         + LogbookStore
         + MissionIssueStore
         + MissionReviewStore
+        + OoPreferenceStore
         + QuarantineStore
         + ReportStore
         + SealedStore

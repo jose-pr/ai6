@@ -684,6 +684,12 @@ CREATE TABLE IF NOT EXISTS ai6_run_ledger_lines (
     PRIMARY KEY (mission, seq)
 );
 
+CREATE TABLE IF NOT EXISTS ai6_oo_preferences (
+    person TEXT PRIMARY KEY NOT NULL,
+    record TEXT NOT NULL,
+    revision BIGINT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS ai6_principals (
     id TEXT PRIMARY KEY,
     record TEXT NOT NULL,

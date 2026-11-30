@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Universal Exports stores each person's Outer Office preferences in the Registry. Signed-in people can read and save their own settings at `/v1/user/oo-preferences`. Account administrators can name another person explicitly, and saves are audited.  Moneypenny reads a person's own with `oo_preferences` and proposes replacing them with `propose_oo_preferences`: the card shows each changed field before and after, and the person's Confirm saves them as that person.
+
 - `ai6 secret-trust rotate-station` verifies a higher-serial Station certificate with Universal Exports before publishing or installing it. Stations adopt the replacement live and the Registry audits verification, activation and signed revocation. The Station guide includes the serial-1 renewal procedure.
 
 - Operators can enroll and pair peer Stations from Universal Exports (`/v1/user/stations/pairing/*` under the new `station.enroll` action on `station:<id>`, audited without logging credentials and relayed over `/v1/station/pairing/{next,{id}/result}` to `--station` or the active Headquarters Station), `ai6ctl stations pair` (`invite`, `pin`, `pending`, `submit`, `approve`, `deny`), Outer Office's Station **Pairing** tab (`#/stations?station_id=ID&tab=pairing`), and Moneypenny (`station_pairing` and `propose_station_pairing`; `invite`, `pin`, `submit` and device-code routes stay exempt as credentials). `/v1/stations` and Outer Office also surface `peers_weakened`.

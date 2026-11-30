@@ -1,5 +1,5 @@
-//! `[oo]`: Outer Office's settings, declared here for the app, its settings page and the docs. No
-//! Rust program reads them: a key this file does not know is the app's to refuse. The app takes
+//! `[oo]`: Outer Office's settings, declared here for the app, its settings page and the docs.
+//! Universal Exports validates personal web preferences against this declaration. The app takes
 //! this schema with its build (`clients/outer-office/lib/settings/oo_settings.g.dart`).
 //!
 //! Each default is the value the app applies when the file says nothing. What a bound below says
@@ -489,6 +489,30 @@ pub struct OoSettings {
     #[map(default)]
     #[form(form = OoAssets)]
     pub assets: OoAssets,
+}
+
+impl OoSettings {
+    /// Reads `[oo]` settings from JSON, including the relationships between chat widths.
+    ///
+    /// # Errors
+    ///
+    /// Names an invalid setting when the object has an unknown field or an out-of-bounds value.
+    pub fn from_json(value: &serde_json::Value) -> Result<Self, String> {
+        let settings: Self = crate::directorates::m::records::from_json(value)?;
+        if settings.appearance.theme.as_deref().is_some_and(|theme| {
+            !matches!(
+                theme,
+                "night-ops" | "black-ops" | "dusk" | "classic" | "light" | "red-file" | "system"
+            )
+        }) {
+            return Err("oo.appearance.theme is not a known theme".to_owned());
+        }
+        let chat = &settings.chat;
+        if !(chat.min_width..=chat.max_width).contains(&chat.width) {
+            return Err("oo.chat.width must be between min_width and max_width".to_owned());
+        }
+        Ok(settings)
+    }
 }
 
 /// `#[map(with = ..)]` of [`Bootstrap::oo`](super::Bootstrap::oo): a Rust program keeps the table

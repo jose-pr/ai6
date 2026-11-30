@@ -812,6 +812,16 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     ("GET", "/v1/user/principals", Cover::Tool("principals")),
     ("POST", "/v1/user/principals", Cover::Tool("principals")),
     ("GET", "/v1/user/profile", Cover::Tool("profile")),
+    (
+        "GET",
+        "/v1/user/oo-preferences",
+        Cover::Tool("oo_preferences"),
+    ),
+    (
+        "PUT",
+        "/v1/user/oo-preferences",
+        Cover::Propose("propose_oo_preferences"),
+    ),
     ("GET", "/v1/user/providers", Cover::Tool("providers")),
     ("GET", "/v1/user/reports/unassessed", Cover::Tool("reports")),
     ("GET", "/v1/user/resources", Cover::Tool("resources")),
@@ -1396,6 +1406,14 @@ fn drafts() -> Vec<DraftCase> {
             "access.manage",
         ),
         (
+            "propose_oo_preferences",
+            json!({"body": {"appearance": {"theme": "dusk"}}}),
+            "PUT",
+            "/v1/user/oo-preferences",
+            at("config:accounts"),
+            ROUTE_DECIDES,
+        ),
+        (
             "propose_station_pairing",
             json!({"station_id": "hq"}),
             "DELETE",
@@ -1673,5 +1691,143 @@ fn enrollment_credentials_are_exempt_and_have_no_proposal_tool() {
             "{method} {path} must be Cover::Exempt citing credential: {:?}",
             covered.2
         );
+    }
+}
+
+fn saved(settings: Value) -> ai6::directorates::registry::oo_preferences::OoPreferences {
+    ai6::directorates::registry::oo_preferences::OoPreferences::from_json(settings).unwrap()
+}
+
+#[tokio::test]
+async fn an_oo_preferences_proposal_changes_nothing_until_the_person_confirms_it() {
+    use ai6::directorates::registry::oo_preferences::OoPreferenceStore;
+    let served = served(AssistantConfig::default()).await;
+    served
+        .registry
+        .put_oo_preferences(
+            "operator-007",
+            &saved(json!({"appearance": {"theme": "light"}, "chat": {"width": 420}})),
+        )
+        .unwrap();
+    let (mut app, job) = accepted(&served, &served.operator, "Make the app dusk.").await;
+    // The assistant key and the other person's fields are no proposal.
+    for refused in [
+        json!({"body": {"assets": {"cdn": "all"}}}),
+        json!({"body": {"appearance": {"theme": "no-such-theme"}}}),
+        json!({"person_id": "viewer-007", "body": {}}),
+    ] {
+        let answer = call_tool(&served, &job.mcp_token, "propose_oo_preferences", refused).await;
+        assert_eq!(answer["isError"], true, "{answer}");
+    }
+    let proposed = call_tool(
+        &served,
+        &job.mcp_token,
+        "propose_oo_preferences",
+        json!({"body": {"appearance": {"theme": "dusk"}, "chat": {"width": 420}}}),
+    )
+    .await;
+    assert_eq!(proposed["isError"], false, "{proposed}");
+    let frames = finish(&served, &mut app, &job).await;
+    let proposal = proposal_of(&frames);
+    assert_eq!(proposal["status"], "pending");
+    assert_eq!(proposal["request"]["method"], "PUT");
+    assert_eq!(proposal["request"]["path"], "/v1/user/oo-preferences");
+    // The card shows the changed field before and after, and not the one that did not change.
+    let summary = proposal["summary"].as_str().unwrap();
+    assert!(
+        summary.contains("appearance.theme: light -> dusk"),
+        "{summary}"
+    );
+    assert!(!summary.contains("chat.width"), "{summary}");
+    // Nothing was written, and nothing audited, before Confirm.
+    assert_eq!(
+        served.registry.oo_preferences("operator-007").unwrap(),
+        Some(saved(
+            json!({"appearance": {"theme": "light"}, "chat": {"width": 420}})
+        ))
+    );
+    assert!(audits(&served, "oo_preferences.write_requested").is_empty());
+    assert!(audits(&served, "moneypenny.confirmed").is_empty());
+
+    app.send(WsMessage::Text(
+        json!({"type": "confirm", "proposal": proposal["id"]})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    receive_until(&mut app, |frame| {
+        frame["type"] == "proposal"
+            && frame["proposal"]["status"] != "pending"
+            && frame["proposal"]["status"] != "confirming"
+    })
+    .await;
+    assert_eq!(
+        served.registry.oo_preferences("operator-007").unwrap(),
+        Some(saved(
+            json!({"appearance": {"theme": "dusk"}, "chat": {"width": 420}})
+        ))
+    );
+    let written = audits(&served, "oo_preferences.write_requested");
+    assert_eq!(written.len(), 1);
+    assert_eq!(written[0].actor, "operator-007");
+    assert_eq!(written[0].target, "operator-007");
+    let confirmed = audits(&served, "moneypenny.confirmed");
+    assert_eq!(confirmed.len(), 1);
+    assert_eq!(confirmed[0].actor, "operator-007");
+    assert!(
+        confirmed[0]
+            .target
+            .contains(" propose_oo_preferences body=sha256:"),
+        "{}",
+        confirmed[0].target
+    );
+    // Nobody else's preferences were touched.
+    assert!(
+        served
+            .registry
+            .oo_preferences("viewer-007")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn the_oo_preferences_tool_reads_only_the_signed_in_persons_own() {
+    use ai6::directorates::registry::oo_preferences::OoPreferenceStore;
+    let served = served(AssistantConfig::default()).await;
+    served
+        .registry
+        .put_oo_preferences(
+            "operator-007",
+            &saved(json!({"appearance": {"theme": "dusk"}})),
+        )
+        .unwrap();
+    served
+        .registry
+        .put_oo_preferences(
+            "viewer-007",
+            &saved(json!({"appearance": {"theme": "light"}})),
+        )
+        .unwrap();
+    for (token, mine, theirs) in [
+        (&served.operator, "dusk", "light"),
+        (&served.viewer, "light", "dusk"),
+    ] {
+        let (_app, job) = accepted(&served, token, "What are my settings?").await;
+        let read = call_tool(&served, &job.mcp_token, "oo_preferences", json!({})).await;
+        assert_eq!(read["isError"], false, "{read}");
+        let text = read["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains(mine), "{text}");
+        assert!(!text.contains(theirs), "{text}");
+        // The tool takes no person: naming one is refused, never read.
+        let other = call_tool(
+            &served,
+            &job.mcp_token,
+            "oo_preferences",
+            json!({"person_id": "operator-007"}),
+        )
+        .await;
+        assert_eq!(other["isError"], true, "{other}");
     }
 }

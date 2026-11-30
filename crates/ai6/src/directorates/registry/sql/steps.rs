@@ -263,4 +263,17 @@ pub(super) const STEPS: &[Step] = &[
                    SELECT scope, record, revision FROM ai6_watches; \
                    DROP TABLE ai6_watches",
     },
+    Step {
+        name: "016.oo_preferences",
+        table: "ai6_oo_preferences",
+        column: "person",
+        retires: false,
+        into: "",
+        #[cfg(feature = "sqlite")]
+        sqlite: "CREATE TABLE ai6_oo_preferences (person TEXT PRIMARY KEY NOT NULL, \
+                 record TEXT NOT NULL, revision INTEGER NOT NULL)",
+        #[cfg(feature = "postgres")]
+        postgres: "CREATE TABLE ai6_oo_preferences (person TEXT PRIMARY KEY NOT NULL, \
+                   record TEXT NOT NULL, revision BIGINT NOT NULL)",
+    },
 ];

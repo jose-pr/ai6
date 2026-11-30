@@ -697,6 +697,21 @@ static READ_TOOLS: &[Tool] = &[
         post: None,
     },
     Tool {
+        name: "oo_preferences",
+        description: "The person's own Outer Office preferences (theme, wallpaper, polling, \
+                      page sizes): the settings they saved, or null when they saved none and \
+                      the deployment's defaults apply. Only the person's own; no other \
+                      person's can be read.",
+        schema: || object(&[], &[]),
+        plan: |_, _| {
+            Ok(Plan::Read(vec![(
+                "result",
+                Call::get("/v1/user/oo-preferences".to_owned()),
+            )]))
+        },
+        post: None,
+    },
+    Tool {
         name: "pools",
         description: "The account pools an Operation's Runs draw from: each account's \
                       Runs, quota windows, tokens today and limits. Needs pool.read. Without \

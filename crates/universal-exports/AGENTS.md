@@ -591,7 +591,7 @@ runs, and identifiers are percent-encoded into paths. Results are JSON inside
 (`/v1/user/charges`, each with the Charges page `link`), `class_authorizations`,
 `compartments`, `config_refusals` (the attention summary's refusals, with each one's revision and the record
 editor on that Station's records), `field_guide` (the `docs/` pages, compiled in), `green_ink`, `held_briefs`, `mission`,
-`mission_proposals`, `missions`, `placement_preview`, `pools`, `profile`, `quarantines`,
+`mission_proposals`, `missions`, `oo_preferences`, `placement_preview`, `pools`, `profile`, `quarantines`,
 `reports` (`/v1/user/reports/unassessed`), `roster`, `source_item` and `source_items` (the `source-item` and `source-items` routes: an
 Operation's tracker items read live), `station_settings`, `timeline`, and, in `moneypenny/tools/more.rs`, `account_pins`,
 `accounts`, `agents`, `document`, `issue_proposal`, `keys`, `libraries`, `mission_control_status`, `mission_products`,
@@ -610,7 +610,7 @@ is the idempotency key), `propose_mission_proposal_decision` (mission.create),
 `propose_station_settings` (station.configure on `station:<id>`), and, in `moneypenny/actions/more.rs`,
 `propose_agent_change`, `propose_charge_change`, `propose_class_authorization_revoke`,
 `propose_compartment_change`, `propose_green_ink` (the person's Confirm is the signature), `propose_key_revoke`
-(`ROUTE_DECIDES` in place of an action: the route decides; the app is told `route_decides`), `propose_library_approval`, `propose_mcp_tools` (`config.read` on `config:mcp`, with Confirm starting the named server's configured command on the named Station for the listing), `propose_mission_backfill`, `propose_mission_decision`, `propose_pool_change`,
+(`ROUTE_DECIDES` in place of an action: the route decides; the app is told `route_decides`), `propose_library_approval`, `propose_mcp_tools` (`config.read` on `config:mcp`, with Confirm starting the named server's configured command on the named Station for the listing), `propose_mission_backfill`, `propose_mission_decision`, `propose_oo_preferences` (the person's own `PUT /v1/user/oo-preferences`; `ROUTE_DECIDES`; the card lists each changed field as `path: old -> new`, dotted, with a field the body leaves out shown `-> default`), `propose_pool_change`,
 `propose_report_change`, `propose_resources_apply` and `propose_sleeper`; a tool that takes
 a `body` sends the route's own JSON, which the route reads strictly when it is confirmed. Each checks its input and
 the person's permission through the Authorizer first: without it the tool answers "Refused"
@@ -1278,6 +1278,8 @@ A revision is `0` for no stored record, else a digest of the stored record.
 | `GET /v1/user/accounts` | `account.manage` at `config:accounts` | accounts, never a secret |
 | `PUT /v1/user/accounts/{name}` | same | `{groups?, disabled?, expires_unix?}`; makes or changes; a new account's password is in `secret` once; a `groups` change also needs `access.manage` (`400`); an account that is, or would become, chief needs a chief (`400`) |
 | `POST /v1/user/accounts/{name}/secret` | same | a new password in `secret`, once, in no audit record or log |
+| `GET /v1/user/oo-preferences[?person_id=ID]` | a sign-in bearer for the owner or `account.manage` at `config:accounts` for a different person | `{settings}` with the saved `[oo]` object or `null` before the first save |
+| `PUT /v1/user/oo-preferences[?person_id=ID]` | the same access as `GET` | Takes a `[oo]` object as the JSON body, replaces the person's Registry record and returns `{settings}`. The deployment sets `[oo.assets]` before sign-in. Audits `oo_preferences.write_requested` before replacing the record. |
 | `GET /v1/user/keys[?all=true]` | a signed-in person (not a key); `all` needs `account.manage` at `config:accounts` | `[{id, name, scopes: ["ACTION@SCOPE"], created_at, expires_at\|null, last_used_at\|null, owner_id, owner_name}]`, never a value |
 | `POST /v1/user/keys` | a signed-in person (not a key) | `{name, scopes: [..] (one at least, each held now, none for every resource), expires_in?: seconds (absent: `key_ttl`; 0 never)}` -> `201 {key, secret}`; the value is in `secret` once and in no audit record or log; `400` with the reason; `409` without a key provider |
 | `DELETE /v1/user/keys/{id}` | the owner, or `account.manage` at `config:accounts` | `{revoked: true}`; another person's key is `404`; refused from the next request on |

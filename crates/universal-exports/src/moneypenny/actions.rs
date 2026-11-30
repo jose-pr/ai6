@@ -1599,6 +1599,11 @@ mod tests {
             ),
             ("propose_key_revoke", json!({"id": "k1"}), None),
             (
+                "propose_oo_preferences",
+                json!({"body": {"appearance": {"theme": "dusk"}}}),
+                None,
+            ),
+            (
                 "propose_library_approval",
                 json!({"station_id": "hq", "body": {"file": "a", "digest": "d", "trust": "pin"}}),
                 Some("app:/stations?station_id=hq&tab=overview"),

@@ -238,6 +238,7 @@ says so. When the person signs out, her tools stop working.
 | `audit` | Audit records |
 | `agent_roles`, `quarantines`, `placement_preview`, `station_settings` | Operation and Station settings |
 | `profile` | Who the person is and what they may do |
+| `oo_preferences` | The person's own Outer Office preferences (theme, wallpaper, polling, page sizes), or none saved; never another person's |
 | `field_guide` | A page of this guide |
 | `overlays` | The overlays each Station reported at its last check-in |
 | `mission_search`, `mission_products`, `mission_reports`, `mission_reviews`, `mission_ledger`, `mission_control_status` | Missions searched by Operation, Agent, state, handle, ticket and words; what a Mission produced, the Reports it filed, its review gates, its ledger, and how a control asked of it came out |
@@ -319,6 +320,7 @@ Moneypenny changes nothing herself. Her write tools only propose:
 | `propose_report_change` | A Report reopened, marked or assessed, a person's Report clearance granted or revoked | `mission.control` on its Operation (`station.configure` on a Station or M); `access.manage` for clearances |
 | `propose_compartment_change` | A compartment set or removed, a cover or a read-in added or removed | `compartment.manage` |
 | `propose_key_revoke` | One of your own API keys revoked (an account manager's: anyone's) | none to propose; the route decides when you confirm |
+| `propose_oo_preferences` | Your Outer Office preferences replaced. The card shows each changed field before and after; Confirm saves them as you | none to propose; the route decides when you confirm |
 | `propose_library_approval` | A library a Station found, approved by its digest and the trust shown on the card | `plugin.manage` on `config:plugin` and `station.read` on the Station |
 | `propose_mcp_tools` | Listing a configured MCP server's tools on a named Station. Confirm starts the server's configured command there, lists its tools and stops it | `config.read` on `config:mcp` |
 | `propose_resources_apply` | Several roster records (operations, agents, roles, covers or your own `assistant` settings, at most `[assistant.gateway] apply_records` of them) applied at once, all or none. The card shows what each would create or change, and what it loosens, from a dry run made as you | `roster.manage` for every kind it takes, which is what the route asks of each kind named; the configuration families that need `config.manage` (secrets, providers, the Station's own tables) are not offered |

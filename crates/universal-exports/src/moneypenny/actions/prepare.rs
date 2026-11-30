@@ -35,6 +35,7 @@ pub(crate) async fn prepare(
         "propose_key_revoke" => key_revoke(gateway, bearer, input, draft)
             .await
             .map(|()| None),
+        "propose_oo_preferences" => oo_preferences(gateway, bearer, draft).await.map(|()| None),
         "propose_report_change" => report(gateway, bearer, input, draft).await.map(|()| None),
         "propose_agent_change" => agent_role(gateway, bearer, input, draft)
             .await
@@ -669,6 +670,66 @@ async fn compartment(
         },
         if lines.is_empty() {
             "nothing differs from the record now".to_owned()
+        } else {
+            lines.join("; ")
+        }
+    );
+    Ok(())
+}
+
+/// Every leaf of `value` by its dotted path (`appearance.theme`); a non-object is one leaf.
+fn leaves(prefix: &str, value: &Value, into: &mut Map<String, Value>) {
+    match value.as_object() {
+        Some(object) if !object.is_empty() => {
+            for (key, inner) in object {
+                let path = if prefix.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{prefix}.{key}")
+                };
+                leaves(&path, inner, into);
+            }
+        }
+        _ => {
+            into.insert(prefix.to_owned(), value.clone());
+        }
+    }
+}
+
+/// `propose_oo_preferences`: the person's saved preferences, read as them, against what the
+/// route will write. The route replaces the whole record, so a field left out is reset and is
+/// shown as such.
+async fn oo_preferences(gateway: &Gateway, bearer: &str, draft: &mut Draft) -> Result<(), Outcome> {
+    let current = read_record(gateway, bearer, "/v1/user/oo-preferences".to_owned())
+        .await?
+        .and_then(|read| read.get("settings").cloned())
+        .filter(|settings| !settings.is_null());
+    let (mut before, mut after) = (Map::new(), Map::new());
+    if let Some(current) = &current {
+        leaves("", current, &mut before);
+    }
+    leaves(
+        "",
+        draft.call.body.as_ref().unwrap_or(&Value::Null),
+        &mut after,
+    );
+    let mut lines = field_changes(Some(&Value::Object(before.clone())), &after);
+    // `field_changes` reads a dotted name as one key, which is what `before` holds.
+    lines.extend(
+        before
+            .keys()
+            .filter(|field| !after.contains_key(*field))
+            .map(|field| format!("{field}: {} -> default", shown(&before[field]))),
+    );
+    draft.summary = format!(
+        "Replace the person's Outer Office preferences ({}): {}",
+        if current.is_some() {
+            "changes what they saved"
+        } else {
+            "they saved none"
+        },
+        if lines.is_empty() {
+            "nothing differs from what they saved".to_owned()
         } else {
             lines.join("; ")
         }

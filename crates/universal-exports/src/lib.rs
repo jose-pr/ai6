@@ -36,6 +36,9 @@ mod mcp_tools;
 mod mcp_tools_tests;
 mod models;
 mod moneypenny;
+mod oo_preferences;
+#[cfg(test)]
+mod oo_preferences_tests;
 mod orders;
 mod page_access;
 mod pools;
@@ -2513,6 +2516,10 @@ impl Gateway {
             .route("/v1/user/attention", get(attention::read))
             .route("/v1/user/reports/unassessed", get(reports::unassessed))
             .route("/v1/user/profile", get(user_profile))
+            .route(
+                "/v1/user/oo-preferences",
+                get(oo_preferences::read).put(oo_preferences::write),
+            )
             .route("/v1/user/audit", get(user_audit))
             .route(
                 "/v1/user/principals",

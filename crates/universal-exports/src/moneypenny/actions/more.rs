@@ -719,6 +719,36 @@ pub(super) static MORE: &[WriteTool] = &[
         },
     },
     WriteTool {
+        name: "propose_oo_preferences",
+        description: "Propose replacing the person's own Outer Office preferences (theme, \
+                      wallpaper, polling, page sizes and the other [oo] settings, as the \
+                      oo_preferences tool shows them). The route replaces the whole record, so \
+                      send the complete object: read oo_preferences first and change only what \
+                      the person asked for. The card shows each changed field before and \
+                      after; nothing changes until the person confirms it in the app. \
+                      [oo.assets] is the deployment's and is refused.",
+        schema: || {
+            object(
+                &[(
+                    "body",
+                    body_schema("The person's whole [oo] settings, as oo_preferences shows them."),
+                )],
+                &["body"],
+            )
+        },
+        plan: |input, _| {
+            let body = body_of(input)?;
+            // The route checks the same at Confirm; refusing here keeps a bad proposal off the card.
+            ai6::directorates::registry::oo_preferences::OoPreferences::from_json(body.clone())?;
+            Ok(Draft {
+                summary: "Replace the person's Outer Office preferences".to_owned(),
+                call: put("/v1/user/oo-preferences".to_owned(), Some(body)),
+                scope: Scope::Resource("config:accounts".to_owned()),
+                action: ROUTE_DECIDES,
+            })
+        },
+    },
+    WriteTool {
         name: "propose_pool_change",
         description: "Propose a change of an account pool: lift an account's provider limit \
                       (clear_limit), ask for a fresh read of its usage (read_usage), forget its \

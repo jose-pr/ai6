@@ -35,6 +35,7 @@ mod holds;
 mod knowledge;
 mod ledgers;
 mod mission_issues;
+mod oo_preferences;
 #[cfg(feature = "postgres")]
 mod postgres;
 mod principals;
@@ -720,6 +721,34 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn a_registry_from_before_oo_preferences_gains_the_table() {
+        use crate::directorates::registry::oo_preferences::{OoPreferenceStore, OoPreferences};
+
+        on_each_database(|location| {
+            let old = SqlRegistry::open(location).unwrap();
+            old.check_in("worker", Default::default()).unwrap();
+            alter(&old, "DROP TABLE ai6_oo_preferences");
+            alter(
+                &old,
+                "DELETE FROM ai6_schema_steps WHERE name = '016.oo_preferences'",
+            );
+
+            let upgraded = SqlRegistry::open(location).unwrap();
+            assert!(step_names(&upgraded).contains(&"016.oo_preferences".to_owned()));
+            assert_eq!(upgraded.stations(Duration::from_secs(60)).unwrap().len(), 1);
+            assert!(upgraded.oo_preferences("viewer").unwrap().is_none());
+            let preferences = OoPreferences::from_json(serde_json::json!({})).unwrap();
+            upgraded.put_oo_preferences("viewer", &preferences).unwrap();
+            let reopened = SqlRegistry::open(location).unwrap();
+            assert_eq!(
+                reopened.oo_preferences("viewer").unwrap(),
+                Some(preferences)
+            );
+            assert_eq!(step_records(&upgraded), step_records(&reopened));
+        });
     }
 
     #[test]
