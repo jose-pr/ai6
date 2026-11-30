@@ -2158,6 +2158,46 @@ mod tests {
             ".station.identity.dir",
             "the identity directory, read before the Station can sign in",
         ),
+        (
+            ".station.peers",
+            "the table for the listener other Stations pair and speak through",
+        ),
+        (
+            ".station.peers.listen",
+            "a bound listener has one address, and the invitation must be reachable before any record is",
+        ),
+        (
+            ".station.peers.invitation",
+            "the pairing desk is built once, while the listener starts",
+        ),
+        (
+            ".station.peers.device",
+            "the pairing desk is built once, while the listener starts",
+        ),
+        (
+            ".station.peers.pin",
+            "the pairing desk is built once, while the listener starts",
+        ),
+        (
+            ".station.peers.pin_ttl",
+            "the pairing desk is built once, while the listener starts",
+        ),
+        (
+            ".station.peers.device_ttl",
+            "the pairing desk is built once, while the listener starts",
+        ),
+        (
+            ".station.peers.pin_attempts",
+            "the pairing desk is built once, while the listener starts",
+        ),
+        (
+            ".station.peers.max_connections",
+            "the listener's accept loop is sized when it binds",
+        ),
+        (
+            ".station.peers.handshake_timeout",
+            "applies to each connection from the first accept",
+        ),
         (".station.secrets", "the table for the host's secret files"),
         (
             ".station.secrets.dir",
