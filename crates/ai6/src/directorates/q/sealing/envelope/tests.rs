@@ -1294,10 +1294,9 @@ fn a_station_write_failure_in_its_sealing_directory_names_the_file_and_fix() {
         "error should name the fix, not the Registry: {text}"
     );
 
-    // Once the lock opens, a blocked `sealing.marks.tmp` fails replacing `sealing.marks` and
-    // names `sealing.marks` and the fix.
+    // Once the lock opens, an invalid marks path still reports `sealing.marks` and the fix.
     std::fs::remove_dir(&lock_path).unwrap();
-    std::fs::create_dir_all(sealing_dir.join("sealing.marks.tmp")).unwrap();
+    std::fs::create_dir(&marks_path).unwrap();
     let error = a
         .put_scope_key(&Scope::operation("alpha").unwrap(), &named(&["a"]), NOW)
         .unwrap_err();

@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- On Unix, sealing file writes and `ai6 secret-trust` outputs use unique temporary files and set ownership on open files. Sealing writes replace destination symlinks atomically or refuse them, and the marks lock refuses symlinks.
+
 - `ai6 secret-trust` and Station sealing helpers now match the sealing directory's owner (`uid`/`gid`) when run as `root` on Unix (and refuse a different non-root user), so `sealing.marks`, `sealing.marks.lock` and other sealing files are not left root-owned; Station errors reading or writing files in its sealing directory now name the file and the `chown` fix instead of blaming the Registry.
 
 ### Added

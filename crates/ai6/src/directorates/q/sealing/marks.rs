@@ -26,7 +26,7 @@ use std::sync::{Mutex, PoisonError};
 use serde::{Deserialize, Serialize};
 
 use super::VaultError;
-use super::ownership::{check_dir_owner, match_dir_owner, parent_dir, sealing_file_error};
+use super::ownership::{check_dir_owner, match_open_file_owner, parent_dir, sealing_file_error};
 use super::signing::replace_file;
 
 /// The file beside a Station's identity that holds its marks.
@@ -279,17 +279,35 @@ impl Marks {
             path: at.to_path_buf(),
             error,
         };
-        check_dir_owner(parent_dir(path)).map_err(|error| file_err(path, error))?;
+        let owner = check_dir_owner(parent_dir(path)).map_err(|error| file_err(path, error))?;
         let mut lock_name = path.as_os_str().to_owned();
         lock_name.push(".lock");
         let lock_path = PathBuf::from(lock_name);
-        let lock = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
+        let mut options = std::fs::OpenOptions::new();
+        options.create(true).truncate(false).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        let lock = options
             .open(&lock_path)
             .map_err(|error| file_err(&lock_path, error))?;
-        match_dir_owner(&lock_path).map_err(|error| file_err(&lock_path, error))?;
+        #[cfg(unix)]
+        if !lock
+            .metadata()
+            .map_err(|error| file_err(&lock_path, error))?
+            .is_file()
+        {
+            return Err(file_err(
+                &lock_path,
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "sealing lock is not a regular file",
+                ),
+            ));
+        }
+        match_open_file_owner(&lock, owner).map_err(|error| file_err(&lock_path, error))?;
         lock.lock().map_err(|error| file_err(&lock_path, error))?;
         self.merge_file(held)?;
         match held.get_mut(label) {

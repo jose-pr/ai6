@@ -23,8 +23,9 @@ mod requests;
 mod signing;
 mod stations;
 
+#[cfg(feature = "station-tls")]
 pub(crate) use ownership::match_dir_owner;
-use ownership::{check_dir_owner, parent_dir, sealing_file_error};
+use ownership::sealing_file_error;
 
 pub use envelope::{
     OpenedValue, Scope, ScopeKeyInfo, ValueDigest, ValueInfo, list_scopes, list_values,
@@ -79,14 +80,15 @@ impl SealingKey {
         Ok(Self(crypto_box::SecretKey::from_bytes(bytes)))
     }
 
-    /// Opens an existing sealing key in `path` without creating one.
+    /// Opens an existing sealing key in `path` without creating one. On Unix, the key file
+    /// must be named directly.
     ///
     /// # Errors
     ///
     /// When the file does not exist, cannot be read, or holds no key; the message names the path,
     /// never the key.
     pub fn open_existing(path: &Path) -> io::Result<Self> {
-        let text = match std::fs::read_to_string(path) {
+        let text = match read_key_file(path) {
             Ok(text) => text,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 return Err(io::Error::new(
@@ -103,14 +105,15 @@ impl SealingKey {
         Self::from_text_for(path, &text)
     }
 
-    /// The key in `path`, creating it readable only by this user on first use.
+    /// The key in `path`, creating it readable only by this user on first use. On Unix, the key
+    /// file must be named directly.
     ///
     /// # Errors
     ///
     /// When the file cannot be read or made, or holds no key; the message names the path, never
     /// the key.
     pub fn open_or_create(path: &Path) -> io::Result<Self> {
-        match std::fs::read_to_string(path) {
+        match read_key_file(path) {
             Ok(text) => {
                 tighten_existing(path)?;
                 Self::from_text_for(path, &text)
@@ -173,7 +176,7 @@ pub fn create_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// Writes `bytes` to `path` atomically, matching its parent directory's owner when running as
 /// `root` on Unix so files created in a Station's sealing directory stay owned by the Station
-/// user.
+/// user. On Unix, a symlink at `path` is replaced as a directory entry.
 ///
 /// # Errors
 ///
@@ -185,23 +188,10 @@ pub fn write_sealing_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 #[cfg(unix)]
 fn write_new_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    use std::io::Write as _;
-    use std::os::unix::fs::OpenOptionsExt as _;
-    check_dir_owner(parent_dir(path))?;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
-    if let Err(error) = match_dir_owner(path) {
-        let _ = std::fs::remove_file(path);
-        return Err(error);
-    }
-    if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
-        let _ = std::fs::remove_file(path);
-        return Err(error);
-    }
-    Ok(())
+    ownership::stage_file(path, bytes, 0o600)?
+        .persist_noclobber(path)
+        .map(|_| ())
+        .map_err(|error| error.error)
 }
 
 #[cfg(windows)]
@@ -219,6 +209,25 @@ fn write_new_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .open(path)?;
     file.write_all(bytes)?;
     file.sync_all()
+}
+
+#[cfg(unix)]
+fn read_key_file(path: &Path) -> io::Result<String> {
+    use std::io::Read as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    let mut text = String::new();
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)?
+        .read_to_string(&mut text)?;
+    Ok(text)
+}
+
+#[cfg(not(unix))]
+fn read_key_file(path: &Path) -> io::Result<String> {
+    std::fs::read_to_string(path)
 }
 
 /// Takes every access but this user's off a key file made before keys were kept that way. Unix

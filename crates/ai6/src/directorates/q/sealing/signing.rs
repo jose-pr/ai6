@@ -32,7 +32,9 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use super::envelope::{hex, put, unhex};
-use super::ownership::{check_dir_owner, match_dir_owner, parent_dir, sealing_file_error};
+use super::ownership::sealing_file_error;
+#[cfg(unix)]
+use super::ownership::stage_file;
 use super::{VaultError, base64_text, from_base64};
 use crate::directorates::registry::sealed::SealedCopy;
 
@@ -153,14 +155,15 @@ impl SigningKey {
         Self::from_pkcs8(&self.pkcs8).expect("a key ring read once it reads again")
     }
 
-    /// The key in `path`, creating it readable only by this user on first use.
+    /// The key in `path`, creating it readable only by this user on first use. On Unix, the key
+    /// file must be named directly.
     ///
     /// # Errors
     ///
     /// When the file cannot be read or made, or holds no key; the message names the path, never
     /// the key.
     pub fn open_or_create(path: &Path) -> io::Result<Self> {
-        match std::fs::read_to_string(path) {
+        match super::read_key_file(path) {
             Ok(text) => {
                 super::tighten_existing(path)?;
                 let text = Zeroizing::new(text);
@@ -674,24 +677,26 @@ pub struct TrustFile {
     pub revocation_refresh: Option<f64>,
 }
 
-/// The file beside `path` a new version of it is written to before it replaces it.
-pub(super) fn temporary_beside(path: &Path) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(".tmp");
-    PathBuf::from(name)
-}
-
 /// Writes `bytes` to `path` whole: to a file of its own beside it, matched to its directory's
 /// owner when running as `root` on Unix, then renamed over it.
+#[cfg(unix)]
 pub(super) fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    check_dir_owner(parent_dir(path))?;
-    let temporary = temporary_beside(path);
+    stage_file(path, bytes, 0o666)?
+        .persist(path)
+        .map(|_| ())
+        .map_err(|error| error.error)
+}
+
+#[cfg(not(unix))]
+pub(super) fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".tmp");
+    let temporary = PathBuf::from(name);
     let write = || -> io::Result<()> {
         use std::io::Write as _;
         let mut file = std::fs::File::create(&temporary)?;
         file.write_all(bytes)?;
-        file.sync_all()?;
-        match_dir_owner(&temporary)
+        file.sync_all()
     };
     if let Err(error) = write() {
         let _ = std::fs::remove_file(&temporary);
