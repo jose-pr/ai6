@@ -842,9 +842,11 @@ pub(crate) async fn next(
 pub(crate) async fn frames(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
+    axum::Extension(caller): axum::Extension<crate::station_auth::StationCaller>,
     Json(delivery): Json<HubDelivery>,
 ) -> Result<StatusCode, ApiError> {
     gateway.authenticate_station(bearer(&headers)?)?;
+    caller.admits(&delivery.station)?;
     if gateway
         .attach
         .deliver(gateway.config.unex().attach.backlog, delivery)

@@ -28,8 +28,9 @@ pub use requests::{RequestStatus, SecretOutcome, SecretRequest, ask, status};
 pub use signing::{
     CERTIFICATE_FILE, Certificate, DEFAULT_CLOCK_SKEW, DEFAULT_REQUEST_LIFETIME,
     DEFAULT_REQUEST_LIFETIME_MAX, DEFAULT_REVOCATION_REFRESH, EPOCH_FILE, EpochStore, PublicKey,
-    Purpose, REVOKED_FILE, Revocation, SIGNING_KEY_FILE, Signer, SigningKey, StationCertificate,
-    TRUST_FILE, Trust, TrustFile, publish_revocation, station_subject,
+    Purpose, REVOKED_FILE, Revocation, SIGNING_KEY_FILE, STATION_PROOF_HEADER,
+    STATION_PROOF_MAX_BYTES, Signer, SigningKey, StationCertificate, StationCredential, TRUST_FILE,
+    Trust, TrustFile, VerifiedStation, publish_revocation, station_subject,
 };
 pub use stations::{StationIdentity, publish_station_certificate, station_certificate};
 

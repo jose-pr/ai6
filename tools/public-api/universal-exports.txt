@@ -86,6 +86,12 @@ pub universal_exports::SealError::Unreadable
 impl core::error::Error for universal_exports::SealError
 impl core::fmt::Display for universal_exports::SealError
 pub fn universal_exports::SealError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub enum universal_exports::SharedStationToken
+pub universal_exports::SharedStationToken::Allowed
+pub universal_exports::SharedStationToken::Auto
+pub universal_exports::SharedStationToken::Refused
+impl universal_exports::SharedStationToken
+pub fn universal_exports::SharedStationToken::parse(&str) -> core::option::Option<Self>
 pub struct universal_exports::AccessProviders
 impl universal_exports::AccessProviders
 pub fn universal_exports::AccessProviders::from_reverse_proxy(alloc::sync::Arc<dyn coqui_access::kind::Directory>, alloc::sync::Arc<dyn coqui_access::kind::Authorizer>, http::header::name::HeaderName, impl core::convert::Into<alloc::string::String>) -> Self
@@ -379,6 +385,10 @@ pub fn universal_exports::Gateway::with_secret_requester(self, ai6::directorates
 pub fn universal_exports::Gateway::with_secret_trust(self, ai6::directorates::q::sealing::signing::Trust) -> Self
 impl universal_exports::Gateway
 pub async fn universal_exports::Gateway::serve_tls<F>(self, tokio::net::tcp::listener::TcpListener, alloc::sync::Arc<rustls::server::server_conn::ServerConfig>, F) -> core::io::error::Result<()> where F: core::future::future::Future<Output = ()> + core::marker::Send + 'static
+impl universal_exports::Gateway
+pub fn universal_exports::Gateway::shared_station_token_accepted(&self) -> bool
+pub fn universal_exports::Gateway::station_auth_weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
+pub fn universal_exports::Gateway::with_station_auth(self, universal_exports::SharedStationToken, usize) -> Self
 impl core::fmt::Debug for universal_exports::Gateway
 pub fn universal_exports::Gateway::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct universal_exports::GatewayConfig
@@ -611,6 +621,7 @@ pub universal_exports::ViewLimits::text_bytes: usize
 pub universal_exports::ViewLimits::view_bytes: usize
 impl core::default::Default for universal_exports::ViewLimits
 pub fn universal_exports::ViewLimits::default() -> Self
+pub const universal_exports::DEFAULT_REPLAY_ENTRIES: usize
 pub const universal_exports::PROXY_SECRET_HEADER: &str
 pub const universal_exports::TOTP_PROVIDER: &str
 pub trait universal_exports::SignInLoader: core::marker::Send + core::marker::Sync

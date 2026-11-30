@@ -19,6 +19,7 @@ use url::{Host, Url};
 
 use crate::MissionId;
 use crate::directorates::m::identity::RunId;
+use crate::directorates::q::sealing::{STATION_PROOF_HEADER, StationCredential};
 use crate::directorates::q::terminal::TerminalInputTarget;
 use crate::station::limits::PublisherLimits;
 use ai6_diptel::{
@@ -36,7 +37,7 @@ pub struct Config {
     origin: Url,
     token: String,
     limits: LiveLimits,
-    tls: TlsConfig,
+    tls: GatewayTrust,
 }
 
 /// The `[publisher]` table as the Station runs by it now: whoever holds a handle reads the
@@ -66,14 +67,14 @@ impl LiveLimits {
 
 /// The agent of one link, rebuilt when the timeout a request is to have changes.
 pub(crate) struct Agents {
-    tls: TlsConfig,
+    tls: GatewayTrust,
     current: Mutex<Option<(Duration, ureq::Agent)>>,
 }
 
 impl Agents {
-    pub(crate) fn new(tls: TlsConfig) -> Self {
+    pub(crate) fn new(tls: impl Into<GatewayTrust>) -> Self {
         Self {
-            tls,
+            tls: tls.into(),
             current: Mutex::new(None),
         }
     }
@@ -125,7 +126,7 @@ impl Config {
             origin,
             token,
             limits: LiveLimits::new(PublisherLimits::default()),
-            tls: TlsConfig::default(),
+            tls: TlsConfig::default().into(),
         })
     }
 
@@ -134,7 +135,14 @@ impl Config {
     /// it. Without this call only the public roots are trusted.
     #[must_use]
     pub fn with_ca_certificates(mut self, certificates: &[Vec<u8>]) -> Self {
-        self.tls = crate::tls::trusting(certificates);
+        self.tls.tls = crate::tls::trusting(certificates);
+        self
+    }
+
+    /// Proves this Station to the gateway with `credential` in place of the shared token.
+    #[must_use]
+    pub(crate) fn with_credential(mut self, credential: StationCredential) -> Self {
+        self.tls = self.tls.with_credential(Arc::new(credential));
         self
     }
 
@@ -184,15 +192,103 @@ fn is_loopback(host: Host<&str>) -> bool {
     }
 }
 
+/// What a link to Universal Exports trusts and presents: the roots it trusts, and the credential
+/// the Station proves itself with when it holds one. With a credential, every request carries the
+/// proof in place of the shared Station token. A Station whose certificate does not hold sends the
+/// token after all and says so once; a gateway that pins a root refuses it.
+#[derive(Clone)]
+pub(crate) struct GatewayTrust {
+    tls: TlsConfig,
+    credential: Option<Arc<StationCredential>>,
+}
+
+impl From<TlsConfig> for GatewayTrust {
+    fn from(tls: TlsConfig) -> Self {
+        Self {
+            tls,
+            credential: None,
+        }
+    }
+}
+
+impl GatewayTrust {
+    pub(crate) fn with_credential(mut self, credential: Arc<StationCredential>) -> Self {
+        self.credential = Some(credential);
+        self
+    }
+}
+
+/// Seconds since the epoch, for a proof's time.
+fn unix_seconds() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |elapsed| elapsed.as_secs_f64())
+}
+
+/// Puts the Station's proof for each request in the place of the shared token.
+struct Presenting {
+    credential: Arc<StationCredential>,
+    reported: Mutex<Option<String>>,
+}
+
+impl ureq::middleware::Middleware for Presenting {
+    fn handle(
+        &self,
+        mut request: ureq::http::Request<ureq::SendBody>,
+        next: ureq::middleware::MiddlewareNext,
+    ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+        use ureq::http::header::{AUTHORIZATION, HeaderName, HeaderValue};
+        let target = request
+            .uri()
+            .path_and_query()
+            .map_or("/", |target| target.as_str())
+            .to_owned();
+        match self
+            .credential
+            .header_value(request.method().as_str(), &target, unix_seconds())
+            .and_then(|value| HeaderValue::from_str(&value).map_err(|error| error.to_string()))
+        {
+            Ok(value) => {
+                request.headers_mut().remove(AUTHORIZATION);
+                request
+                    .headers_mut()
+                    .insert(HeaderName::from_static(STATION_PROOF_HEADER), value);
+            }
+            Err(why) => {
+                // Said once for each reason, not at every poll.
+                let mut said = self
+                    .reported
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if said.as_deref() != Some(why.as_str()) {
+                    eprintln!(
+                        "ai6: this Station cannot prove itself to Universal Exports ({why}); it sends \n                         the shared Station token, which a gateway that pins a root refuses"
+                    );
+                    *said = Some(why);
+                }
+            }
+        }
+        next.handle(request)
+    }
+}
+
 /// An agent for one link to Universal Exports: no redirects, the Station's trust, and at most
 /// `timeout` per request.
-pub(crate) fn gateway_agent(tls: &TlsConfig, timeout: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder()
+pub(crate) fn gateway_agent(trust: &GatewayTrust, timeout: Duration) -> ureq::Agent {
+    let builder = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
         .max_redirects(0)
-        .tls_config(tls.clone())
-        .build()
-        .into()
+        .tls_config(trust.tls.clone());
+    match &trust.credential {
+        Some(credential) => builder
+            .middleware(Presenting {
+                credential: credential.clone(),
+                reported: Mutex::new(None),
+            })
+            .build()
+            .into(),
+        None => builder.build().into(),
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -362,7 +458,7 @@ pub(crate) struct Publisher {
     origin: Url,
     token: String,
     limits: LiveLimits,
-    tls: TlsConfig,
+    tls: GatewayTrust,
     outbox: Arc<Outbox>,
     running: Arc<AtomicBool>,
     healthy: Arc<AtomicBool>,
@@ -590,7 +686,7 @@ impl Publisher {
 
     /// The origin, Station credential and trust of Universal Exports, for another worker of
     /// this Station that talks to it on a link of its own (the assistant desk).
-    pub(crate) fn link(&self) -> (Url, String, TlsConfig) {
+    pub(crate) fn link(&self) -> (Url, String, GatewayTrust) {
         (self.origin.clone(), self.token.clone(), self.tls.clone())
     }
 
@@ -2196,11 +2292,11 @@ mod tests {
 
         let config = Config::try_new("https://gateway.example", "secret").unwrap();
         assert!(
-            matches!(config.tls.root_certs(), RootCerts::WebPki),
+            matches!(config.tls.tls.root_certs(), RootCerts::WebPki),
             "unset, the built-in roots"
         );
         let config = config.with_ca_certificates(&[vec![1, 2, 3]]);
-        let RootCerts::Specific(roots) = config.tls.root_certs() else {
+        let RootCerts::Specific(roots) = config.tls.tls.root_certs() else {
             panic!("a list of roots");
         };
         let public = webpki_root_certs::TLS_SERVER_ROOT_CERTS;
@@ -2522,6 +2618,126 @@ mod tests {
             RecordedInput::Resize(40, 120)
         );
         gateway.join().unwrap();
+    }
+
+    /// The request head a one-shot server read, from the first line to the blank line.
+    fn head_of_one_request(gateway_agent_request: impl FnOnce(&str) + Send + 'static) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (sender, head) = mpsc::channel();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut text = String::new();
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                text.push_str(&line);
+            }
+            stream
+                .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            sender.send(text).unwrap();
+        });
+        gateway_agent_request(&format!(
+            "http://{address}/v1/station/inputs/next?wait_ms=1"
+        ));
+        server.join().unwrap();
+        head.recv().unwrap()
+    }
+
+    fn a_certified_credential(window: (f64, f64)) -> Arc<StationCredential> {
+        use crate::directorates::q::sealing::{
+            Certificate, SealingKey, SigningKey, StationCertificate,
+        };
+        let root = SigningKey::generate();
+        let answers = Arc::new(SigningKey::generate());
+        let held = StationCertificate {
+            certificate: Certificate::issue_station(
+                &root,
+                "alpha",
+                &SealingKey::generate().public_key().to_text(),
+                &answers.public_key(),
+                false,
+                1,
+                window,
+            ),
+            issuer: None,
+        };
+        let window_text = window;
+        let credential = StationCredential::new(answers, move |_| {
+            let now = unix_seconds();
+            if now >= window_text.0 && now < window_text.1 {
+                Ok(held.clone())
+            } else {
+                Err("its certificate has expired".to_owned())
+            }
+        });
+        Arc::new(credential)
+    }
+
+    #[test]
+    fn a_station_with_a_credential_sends_its_proof_in_place_of_the_shared_token() {
+        let now = unix_seconds();
+        let credential = a_certified_credential((now - 60.0, now + 3600.0));
+        let trust = GatewayTrust::from(TlsConfig::default()).with_credential(credential);
+        let head = head_of_one_request(move |url| {
+            let agent = gateway_agent(&trust, Duration::from_secs(5));
+            agent
+                .get(url)
+                .header("Authorization", "Bearer shared-station-token")
+                .call()
+                .unwrap();
+        })
+        .to_ascii_lowercase();
+        assert!(head.contains("ai6-station-proof: "), "{head}");
+        assert!(!head.contains("authorization"), "{head}");
+        assert!(!head.contains("shared-station-token"), "{head}");
+    }
+
+    #[test]
+    fn a_station_whose_certificate_does_not_hold_falls_back_to_the_shared_token() {
+        let now = unix_seconds();
+        let credential = a_certified_credential((now - 7200.0, now - 3600.0));
+        let trust = GatewayTrust::from(TlsConfig::default()).with_credential(credential);
+        let head = head_of_one_request(move |url| {
+            let agent = gateway_agent(&trust, Duration::from_secs(5));
+            agent
+                .get(url)
+                .header("Authorization", "Bearer shared-station-token")
+                .call()
+                .unwrap();
+        })
+        .to_ascii_lowercase();
+        assert!(!head.contains("ai6-station-proof"), "{head}");
+        assert!(
+            head.contains("authorization: bearer shared-station-token"),
+            "{head}"
+        );
+    }
+
+    #[test]
+    fn a_station_with_no_credential_sends_the_token_as_before() {
+        let head = head_of_one_request(|url| {
+            let agent = gateway_agent(
+                &GatewayTrust::from(TlsConfig::default()),
+                Duration::from_secs(5),
+            );
+            agent
+                .get(url)
+                .header("Authorization", "Bearer shared-station-token")
+                .call()
+                .unwrap();
+        })
+        .to_ascii_lowercase();
+        assert!(!head.contains("ai6-station-proof"), "{head}");
+        assert!(
+            head.contains("authorization: bearer shared-station-token"),
+            "{head}"
+        );
     }
 
     #[test]

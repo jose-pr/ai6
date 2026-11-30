@@ -35,7 +35,11 @@ use super::envelope::{hex, put, unhex};
 use super::{VaultError, base64_text, from_base64};
 use crate::directorates::registry::sealed::SealedCopy;
 
+mod proof;
 mod revocation;
+pub use proof::{
+    STATION_PROOF_HEADER, STATION_PROOF_MAX_BYTES, StationCredential, VerifiedStation,
+};
 use revocation::Revocations;
 pub use revocation::{DEFAULT_REVOCATION_REFRESH, REVOKED_FILE, Revocation, publish_revocation};
 

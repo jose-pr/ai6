@@ -63,6 +63,7 @@ mod sleepers;
 #[cfg(test)]
 mod sleepers_tests;
 mod source_reads;
+mod station_auth;
 mod timeline;
 mod tls;
 mod totp_store;
@@ -133,6 +134,7 @@ pub use pools::{
 pub use roster::{EffectiveOperation, RosterChange, RosterRecord, RosterRecords};
 pub use second_factor::{TOTP as TOTP_PROVIDER, totp_builder, totp_provider};
 pub use sign_in::{LiveSignIn, SignInLoader, nothing_offered};
+pub use station_auth::{DEFAULT_REPLAY_ENTRIES, SharedStationToken};
 pub use timeline::{TimelineItem, TimelinePage};
 pub use tls::tls_server_config;
 pub use unstarted::BoardPending;
@@ -794,6 +796,8 @@ pub struct Gateway {
     input_tx: mpsc::Sender<AgentInput>,
     input_rx: std::sync::Arc<Mutex<mpsc::Receiver<AgentInput>>>,
     registry: Option<Arc<dyn RegistryBackend>>,
+    /// How a Station proves itself on `/v1/station/*` (see [`station_auth`]).
+    station_auth: std::sync::Arc<station_auth::StationAuth>,
     #[cfg(feature = "cli")]
     /// The key that signs the secret requests this gateway leaves for the Stations, and how long
     /// each stays valid in seconds.
@@ -968,6 +972,7 @@ impl Gateway {
             input_tx,
             input_rx: std::sync::Arc::new(Mutex::new(input_rx)),
             registry: None,
+            station_auth: std::sync::Arc::default(),
             #[cfg(feature = "cli")]
             secret_requester: None,
             #[cfg(feature = "cli")]
@@ -2574,7 +2579,11 @@ impl Gateway {
             .merge(secret_routes())
             .layer(axum::extract::DefaultBodyLimit::max(max_frame_bytes))
             .merge(base)
-            .with_state(self.clone());
+            .with_state(self.clone())
+            .layer(axum::middleware::from_fn_with_state(
+                self.clone(),
+                station_auth::station_guard,
+            ));
         match pages {
             Some(pages) => router.merge(pages.with_state(self)),
             None => router,

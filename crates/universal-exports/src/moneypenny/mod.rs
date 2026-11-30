@@ -2849,9 +2849,11 @@ fn announced(event: &AssistantEvent, config: &AssistantConfig) -> Vec<AssistantC
 pub(crate) async fn reports(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
+    axum::Extension(caller): axum::Extension<crate::station_auth::StationCaller>,
     Json(report): Json<AssistantReport>,
 ) -> Result<StatusCode, ApiError> {
     gateway.authenticate_station(bearer(&headers)?)?;
+    caller.admits(&report.station_id)?;
     let Some(assistant) = gateway.assistant() else {
         return Err(ApiError::not_found());
     };

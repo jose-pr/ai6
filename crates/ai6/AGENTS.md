@@ -4649,6 +4649,11 @@ impl Trust { pub fn is_revoked(&self, subject, serial) -> bool; pub fn revoke(&s
     pub fn refresh_revocations(&self, registry, now) -> Result<usize, VaultError>;   // at most every DEFAULT_REVOCATION_REFRESH (5 s) seconds; Vault, ask, status, list_scopes do it
     pub fn with_revocations_ignored(self) -> Self; pub fn ignores_revocations(&self) -> bool; pub fn with_revocation_refresh(self, seconds) -> Self; }   // TrustFile { ignore_revocations, revocation_refresh }
 pub struct Signer;   // ::new(Arc<SigningKey>, Certificate) .with_term(|| Option<u64>) ::from_file(path) (key, and FILE.cert); no term, nothing signed
+// A Station proves itself to a gateway with its certificate (sealing::signing::proof): the root-signed `StationCertificate` it already holds for sealing, used a second way.
+pub struct StationCredential;   // ::new(Arc<SigningKey>, impl Fn(now) -> Result<StationCertificate, String>) .header_value(method, target, now) -> Result<String, String>: the `STATION_PROOF_HEADER` ("ai6-station-proof") value, a base64 JSON of the certificate, the time, a nonce and a signature of method + target; the certificate is asked for again every 30 s. Vault::station_credential(&Arc<Self>) -> Option<StationCredential> (None with no answers key or no pinned root)
+pub struct VerifiedStation { pub station, pub serial, pub nonce, pub at }
+impl Trust { pub fn pins_roots(&self) -> bool; pub fn verify_station_proof(&self, header_value, method, target, now) -> Result<VerifiedStation, String>; }   // a pinned root (or M's certified key) signed the certificate, it is current and not revoked, and the time (within the clock skew) and signature hold; refuses with no root. The caller keeps the nonce (a proof is used once) and reads revocations first (refresh_revocations)
+pub const STATION_PROOF_MAX_BYTES: usize;   // 16 KiB
 impl Vault { pub fn with_trust(self, Trust) -> Self; pub fn with_signer(self, Signer) -> Self; pub fn with_clock(self, impl Fn() -> f64) -> Self; pub fn can_sign(&self) -> bool;
     pub fn seal_m_key(&self, &SigningKey, &Certificate, eligible: &[Recipient], now) -> Result<(), VaultError>;   // the registry fallback: sealed to the Headquarters-eligible Stations
     pub fn open_m_signer(&self, term: impl Fn() -> Option<u64>) -> Result<Option<Signer>, VaultError>;

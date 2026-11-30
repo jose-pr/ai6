@@ -48,6 +48,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+#[cfg(test)]
 use ureq::tls::TlsConfig;
 use url::Url;
 
@@ -78,7 +79,7 @@ use crate::directorates::section_00::assistant::{
 };
 use crate::directorates::section_00::content::{CONTENT_PREFIX, MessageContent, MessageImage};
 use crate::guatiao::library::Object;
-use crate::station::publisher::gateway_agent;
+use crate::station::publisher::{GatewayTrust, gateway_agent};
 use coqui_acp_provider::{
     AgentEvent, AgentMessage, AgentSession, CANCELLED_EVENT, DENIED_EVENT, LIMIT_EVENT,
     TURN_CANCELLED,
@@ -3234,7 +3235,7 @@ impl Dispatch {
 struct Link {
     origin: Url,
     token: String,
-    tls: TlsConfig,
+    tls: GatewayTrust,
     station: String,
     /// `[assistant.desk]` paces its polls and retries.
     tables: Tables,
@@ -5786,7 +5787,7 @@ event_bytes = 7
             origin,
             token: "station-token".to_owned(),
             station: "hq".to_owned(),
-            tls: TlsConfig::default(),
+            tls: TlsConfig::default().into(),
             tables: Arc::new(|| {
                 let mut desk = AssistantDeskLimits::default();
                 // Past the server's deadline: pacing by this would lose the second poll.
@@ -5852,10 +5853,10 @@ event_bytes = 7
         use crate::tls::trusting;
 
         let gateway = tls_gateway::start("127.0.0.1");
-        let link = |tls| Link {
+        let link = |tls: TlsConfig| Link {
             origin: Url::parse(&gateway.origin).unwrap(),
             token: "station-token".to_owned(),
-            tls,
+            tls: tls.into(),
             station: "hq".to_owned(),
             tables: Arc::new(Default::default),
         };
@@ -5890,7 +5891,7 @@ event_bytes = 7
             let link = Link {
                 origin,
                 token: "station-token".to_owned(),
-                tls: TlsConfig::default(),
+                tls: TlsConfig::default().into(),
                 station: "hq".to_owned(),
                 tables: Arc::new(Default::default),
             };

@@ -800,6 +800,14 @@ impl Gateway {
     #[must_use]
     pub fn with_roster(self, source: Arc<dyn ai6::ConfigProvider>) -> Self;
     pub fn with_degraded(self, degraded: Vec<ai6::Degradation>) -> Self;   // shown as `StationBoard::gateway_degraded`
+    /// How the shared Station token is treated (`SharedStationToken::{Auto, Allowed, Refused}`, `AI6_EXPORTS_SHARED_STATION_TOKEN`
+    /// `auto|on|off`; `Auto` accepts it only while no root is pinned) and how many proof nonces are kept
+    /// (`DEFAULT_REPLAY_ENTRIES`, 100000).
+    #[must_use]
+    pub fn with_station_auth(self, shared: SharedStationToken, replay_entries: usize) -> Self;
+    pub fn shared_station_token_accepted(&self) -> bool;
+    /// One line each: the shared token being accepted (reported at start and in `with_degraded`).
+    pub fn station_auth_weakenings(&self) -> Vec<String>;
     /// How long a Station's assistant job poll is held while Moneypenny is not served
     /// (`[assistant.gateway] max_wait`); once she is, her config decides.
     #[must_use]
@@ -1099,7 +1107,16 @@ client-supplied `X-Forwarded-Proto`, and set the header to `https`.
 | `POST /v1/attach` | Requires exact `Origin` and trusted HTTPS proxy marker; exchanges token from JSON body for a scoped cookie. |
 | `GET /v1/socket/{run_id}?after={sequence}` | Requires the cookie, exact `Origin` and trusted HTTPS marker. Streams binary guatiao messages. |
 
-Only the `/v1/station/` routes accept the Station bearer credential. The configured Station token
+Only the `/v1/station/` routes accept a Station credential, and every one of them is authenticated
+by one middleware (`station_auth`) before the route runs. A Station proves itself with its Station
+certificate: the `ai6-station-proof` header (a `ai6::directorates::q::sealing::StationCredential`'s
+`header_value`) carries the certificate and a signature of the request's method, target and time with a nonce;
+the gateway checks it against `AI6_EXPORTS_SECRET_TRUST` (pinned roots, revocations, clock skew) and keeps each
+nonce for twice the skew (`AI6_EXPORTS_STATION_PROOF_NONCES`). A route reads who asked from the
+`StationCaller` extension: `Station(id)`, or `Shared` for the older shared Station token, which
+`AI6_EXPORTS_SHARED_STATION_TOKEN` (`auto`, `on`, `off`) admits (`auto`: only while no root is pinned) and
+`Gateway::station_auth_weakenings` reports. A `station` in a query or body that is not the certificate's is `403`
+(query by the middleware, body by the route through `StationCaller::admits`). The configured Station token
 must be loaded from Q's scoped credential lease and must never be logged. Browser
 users authenticate at `/v1/auth/login`; Authenticator and Directory calls execute
 on the blocking pool. Reverse-proxy identity is accepted only from the configured

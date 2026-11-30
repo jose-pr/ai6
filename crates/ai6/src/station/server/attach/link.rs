@@ -13,7 +13,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use serde_json::json;
-use ureq::tls::TlsConfig;
 use url::Url;
 
 use super::super::{DaemonState, unix_now};
@@ -21,7 +20,7 @@ use crate::directorates::section_00::hub::{
     Attachment, HubCommand, HubDelivery, HubError, HubFrame, HubOp, RunHub, RunTarget,
 };
 use crate::station::limits::AttachLimits;
-use crate::station::publisher::Agents;
+use crate::station::publisher::{Agents, GatewayTrust};
 
 /// What became of a delivery.
 #[derive(Debug, PartialEq, Eq)]
@@ -53,7 +52,7 @@ impl Link {
     fn new(
         origin: Url,
         token: String,
-        tls: &TlsConfig,
+        tls: &GatewayTrust,
         station: String,
         config: Arc<crate::station::server::reload::LiveConfig>,
     ) -> Self {
@@ -472,7 +471,7 @@ mod tests {
         let link = Link::new(
             origin,
             "station-token".to_owned(),
-            &TlsConfig::default(),
+            &ureq::tls::TlsConfig::default().into(),
             "hq".to_owned(),
             config_with(AttachLimits {
                 command_wait: Seconds::new(1),
@@ -614,7 +613,7 @@ mod tests {
         let link = Link::new(
             origin,
             "station-token".to_owned(),
-            &TlsConfig::default(),
+            &ureq::tls::TlsConfig::default().into(),
             "hq".to_owned(),
             config_with(AttachLimits {
                 command_wait: Seconds::new(1),

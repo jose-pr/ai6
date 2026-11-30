@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::signing::{CertifiedStation, sign_answer};
+use super::signing::{CertifiedStation, StationCredential, sign_answer};
 use super::{
     Recipient, SealingPublicKey, SigningKey, StationCertificate, Trust, Vault, VaultError,
     base64_text, check_published, from_base64,
@@ -254,6 +254,21 @@ impl Vault {
             }
         }
         best.ok_or(why)
+    }
+
+    /// How this Station proves itself to a gateway (see [`StationCredential`]): its answers key
+    /// and the certificate [`own_certificate`](Self::own_certificate) finds. `None` when this
+    /// Station holds no such key or pins no root, since a certificate is then believed by no one
+    /// and the Station is left to present its shared token as before.
+    pub fn station_credential(self: &Arc<Self>) -> Option<StationCredential> {
+        let identity = self.identity.as_ref()?;
+        if !self.trust.pins_roots() {
+            return None;
+        }
+        let vault = self.clone();
+        Some(StationCredential::new(identity.key.clone(), move |now| {
+            vault.own_certificate(now)
+        }))
     }
 
     /// Puts this Station's certificate from its sealing directory in the Registry, when it holds

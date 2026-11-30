@@ -1003,7 +1003,7 @@ impl AssistantCable {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AssistantReport {
-    /// The reporting Station; Stations share one credential, so this is its own word.
+    /// The reporting Station; a certified Station may name only its own certificate's.
     pub station_id: String,
     /// The conversation the events belong to.
     pub conversation_id: String,

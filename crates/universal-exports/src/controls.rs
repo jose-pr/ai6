@@ -997,9 +997,11 @@ pub(crate) async fn report_station_control(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(control_id): Path<String>,
+    axum::Extension(caller): axum::Extension<crate::station_auth::StationCaller>,
     Json(mut report): Json<ControlReport>,
 ) -> Result<StatusCode, ApiError> {
     gateway.authenticate_station(bearer(&headers)?)?;
+    caller.admits(&report.station)?;
     StationSettings::try_new(report.station.clone(), 1).map_err(|_| ApiError::bad_request())?;
     if !matches!(report.outcome.as_str(), "applied" | "rejected")
         || report

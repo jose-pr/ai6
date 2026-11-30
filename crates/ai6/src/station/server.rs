@@ -985,13 +985,28 @@ where
     let startup_recovery = recover_startup_missions(&mut missions)?;
     let listener = TcpListener::bind(config.address).await?;
     #[cfg(feature = "publisher")]
-    let publisher = config
-        .publisher
-        .take()
-        .map(|publisher| {
-            Publisher::start(publisher.with_limits(config.station.limits().publisher.clone()))
-        })
-        .transpose()?;
+    let publisher = {
+        // A Station whose sealing trust pins a root proves itself to the gateway with its
+        // certificate, and then sends no shared token (see `GatewayTrust`).
+        let credential = config
+            .station
+            .credentials
+            .accounts
+            .logins
+            .vault()
+            .and_then(|vault| vault.station_credential());
+        config
+            .publisher
+            .take()
+            .map(|publisher| match credential {
+                Some(credential) => publisher.with_credential(credential),
+                None => publisher,
+            })
+            .map(|publisher| {
+                Publisher::start(publisher.with_limits(config.station.limits().publisher.clone()))
+            })
+            .transpose()?
+    };
     let roster = Arc::new(roster);
     let live_config = Arc::new(
         reload::LiveConfig::new(

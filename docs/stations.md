@@ -474,6 +474,60 @@ fingerprint is read, grouped base32 included.
 listens on it today, so no peer comes to wait through a Station, and accepting one changes nothing
 yet.
 
+## How a Station proves itself to Universal Exports
+
+Every request a Station makes under `/v1/station/` is authenticated in one place at the gateway, before
+any route runs. A Station that holds a [certificate](agents.md#logins-kept-in-the-registry) proves itself with
+it: the request carries an `ai6-station-proof` header, the Station's certificate (the one `ai6 secret-trust
+certify-station` makes, signed by a root the gateway pins) and a signature of the request's method, path and
+query, the time and a random nonce with the key the certificate names. The gateway checks the certificate
+against `AI6_EXPORTS_SECRET_TRUST` (its pinned roots, its clock skew and the revocations it has read), the
+signature, and that the nonce is new, and the route then knows which Station asked. A `station` the request
+names, in its query or its body, that is not the certificate's own is refused with `403` on every route that
+carries one (controls, the assistant desk, attach, pages). The certificate is the one a Station already holds
+for its sealing, so there is no second credential to make, rotate or revoke: `ai6 secret-trust revoke`
+stops a Station here as it stops it there, within `revocation_refresh` (5 seconds by default).
+
+A Station proves itself this way when its `sealing.trust` pins a root and it has a certificate that holds. A
+Station that has no certificate that holds sends the shared `[unex] station_token` after all, and says so
+once on standard error; a gateway that pins a root refuses it. A Station never sends both.
+
+**The shared token.** The `station_token` names no Station: any holder can poll, report and answer for any
+other. `AI6_EXPORTS_SHARED_STATION_TOKEN` on the gateway sets whether it is still accepted:
+
+| Value | Meaning |
+| --- | --- |
+| `auto` (default) | Accepted while the gateway pins no root (`AI6_EXPORTS_SECRET_TRUST` names none), since no certificate could be believed; refused as soon as one root is pinned. |
+| `on` | Accepted always. A weakening, reported. |
+| `off` | Refused always. |
+
+While the token is accepted the gateway says so on standard error at start and `/v1/stations` lists it among the
+gateway's degradations (`station-credentials`). `AI6_EXPORTS_STATION_PROOF_NONCES` (100000 by default) is how many
+proof nonces the gateway keeps, each for twice its clock skew; a proof is refused when they are all in use.
+
+**Moving a Station off the shared token.** A Station that proves itself and one that sends the token can use
+one gateway together, so a deployment moves one Station at a time:
+
+1. Upgrade the gateway first: an older one does not read proofs, so a Station that proves itself is refused by it.
+   A gateway that already pins a root refuses the token under `auto` as soon as it is upgraded, so put
+   `AI6_EXPORTS_SHARED_STATION_TOKEN=on` in its environment before the upgrade. This is the weakening, and it is
+   reported (start-up line, `/v1/stations`). Stations that have not moved keep working.
+2. Make each Station prove itself: pin the root in its `sealing.trust` and certify it (`ai6 secret-trust pin` and
+   `certify-station`, see [Secrets](agents.md#logins-kept-in-the-registry)), then upgrade and restart it. It sends
+   proofs from its first request; with no certificate that holds it sends the token and says so on its standard
+   error (`cannot prove itself`).
+3. When every Station has moved, restart the gateway with `AI6_EXPORTS_SHARED_STATION_TOKEN=on` and watch its
+   standard error: it prints `a Station request used the shared Station token` at the first use after it
+   starts, so no such line after a few minutes of polling means no Station uses the token any more.
+4. Set `AI6_EXPORTS_SHARED_STATION_TOKEN=off`, or remove the setting (`auto` refuses the token while a root is pinned).
+   A Station's `[unex] station_token` is then never sent while its certificate holds; the gateway still needs its own
+   copy to start.
+
+The proof says nothing of a request's body, which a TLS connection keeps whole: a gateway behind a reverse proxy
+that ends TLS should be reached from the proxy over a network no one else is on. What the gateway does not yet
+bind to a Station is a Run (any certified Station can write any Run's events), the input queue and the source-read
+queue; those have no `station` to check.
+
 ## When Universal Exports goes away
 
 A Station publishes each Run's states and terminal output to Universal Exports. A gateway that

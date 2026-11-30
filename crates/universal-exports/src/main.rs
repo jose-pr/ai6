@@ -334,9 +334,36 @@ async fn run(cli: Cli) -> Result<(), String> {
             "universal-exports: secret requests are left unsigned: set AI6_EXPORTS_SECRET_REQUESTER \n             to a certified key, or a Station that pins a root refuses them"
         );
     }
+    // Whether the shared Station token is still accepted, and how many proofs it remembers. The
+    // choice is a local setting, never a Registry record, so a Station that writes the Registry
+    // cannot widen it.
+    let shared = match std::env::var("AI6_EXPORTS_SHARED_STATION_TOKEN") {
+        Ok(text) => universal_exports::SharedStationToken::parse(&text)
+            .ok_or("AI6_EXPORTS_SHARED_STATION_TOKEN is not auto, on or off")?,
+        Err(_) => universal_exports::SharedStationToken::default(),
+    };
+    let proof_nonces = match std::env::var("AI6_EXPORTS_STATION_PROOF_NONCES") {
+        Ok(text) => text
+            .parse::<usize>()
+            .ok()
+            .filter(|count| *count > 0)
+            .ok_or("AI6_EXPORTS_STATION_PROOF_NONCES is not a count above zero")?,
+        Err(_) => universal_exports::DEFAULT_REPLAY_ENTRIES,
+    };
+    gateway = gateway.with_station_auth(shared, proof_nonces);
+    let mut degraded = degradations(&settings, &snapshot);
+    for weakening in gateway.station_auth_weakenings() {
+        eprintln!("universal-exports: warning: {weakening}");
+        degraded.push(ai6::Degradation::new(
+            "station-credentials",
+            "the shared Station token",
+            weakening,
+            vec!["which Station each /v1/station request comes from".to_owned()],
+        ));
+    }
     gateway = gateway
         .with_roster(provider.clone())
-        .with_degraded(degradations(&settings, &snapshot))
+        .with_degraded(degraded)
         .with_job_poll_max_wait(snapshot.roster.assistant().gateway().max_wait.0);
     // She is always wired in, so a later change to the record can switch her on, off or to another
     // Agent; until it does, a disabled one answers as if absent.
