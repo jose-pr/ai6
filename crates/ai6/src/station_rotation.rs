@@ -42,6 +42,19 @@ pub(crate) fn activate(
     )
 }
 
+/// Opens the activation lock for reading only. On Unix a link in its place is refused, since the
+/// sealing directory may be one an unprivileged user can write while this runs as root.
+fn open_lock(path: &Path) -> io::Result<fs::File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    options.open(path)
+}
+
 pub(crate) fn activate_with(
     registry: &Arc<dyn RegistryBackend>,
     identity_dir: &Path,
@@ -65,11 +78,8 @@ pub(crate) fn activate_with(
     {
         return Err(error.to_string());
     }
-    let lock = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(lock_path)
-        .map_err(|error| error.to_string())?;
+    let lock =
+        open_lock(&lock_path).map_err(|error| format!("{}: {error}", lock_path.display()))?;
     fs2::FileExt::lock_exclusive(&lock).map_err(|error| error.to_string())?;
 
     let key = SealingKey::open_existing(&identity_dir.join(SEALING_KEY_FILE))
@@ -365,6 +375,40 @@ mod tests {
                 Arc::new(answers),
                 Some(identity_dir.join(CERTIFICATE_FILE)),
             ))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_place_of_the_activation_lock_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, state, root, key, answers) = setup_station(dir.path(), "lnk");
+        let now = 1_700_000_000.0;
+        let first = issue(&root, "lnk", &key, &answers, 1, (now - 60.0, now + 3600.0));
+        let second = issue(&root, "lnk", &key, &answers, 2, (now - 10.0, now + 7200.0));
+        write_sealing_file(&state.join(CERTIFICATE_FILE), first.to_json().as_bytes()).unwrap();
+        publish_station_certificate(registry.as_ref(), &first, "lnk", now).unwrap();
+        let target = dir.path().join("elsewhere");
+        fs::write(&target, b"keep").unwrap();
+        std::os::unix::fs::symlink(&target, state.join("sealing.cert.lock")).unwrap();
+
+        let candidate_path = dir.path().join("second.cert");
+        write_sealing_file(&candidate_path, second.to_json().as_bytes()).unwrap();
+        let err = activate_with(
+            &registry,
+            &state,
+            "lnk",
+            &candidate_path,
+            false,
+            now,
+            |_, _, _| Ok(()),
+        )
+        .unwrap_err();
+        assert!(err.contains("sealing.cert.lock"), "{err}");
+        assert_eq!(fs::read(&target).unwrap(), b"keep");
+        assert_eq!(
+            fs::read_to_string(state.join(CERTIFICATE_FILE)).unwrap(),
+            first.to_json()
+        );
     }
 
     #[test]
