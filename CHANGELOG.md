@@ -404,6 +404,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   default) and a recorded last use, is shown once, and is in no log or audit record. Service accounts
   stay available under `account.manage`.
 
+- Run tool instructions direct Agents to post linked-issue comments through `issue_comment` or an
+  AI6 skill that calls it. The Station sends them using the Source's tracker identity.
+
 - Pool accounts' usage is read when something asks, never on a timer. Handlers report their usage (`AgentHandler::usage_support` and `usage`,
   with the buckets of `coqui-acp`'s usage model): Codex through `account/rateLimits/read`, Antigravity through
   agy's loopback quota (a running Session's, else a private `agy acp` with an empty session), Claude Code and

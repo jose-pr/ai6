@@ -445,6 +445,9 @@ A Mission linked to tracker issues ([Linked issues](missions.md#linked-issues)) 
 Agent the **issue tools**. Every `issue` argument is `TRACKER:ITEM` and must be an active link
 of the Agent's own Mission; anything else answers "not linked to this Mission".
 
+Use `issue_comment`, or an AI6 skill that calls it, to post to a linked issue. The
+Headquarters Station sends the post using the Source's tracker identity.
+
 | Tool | What it does |
 | --- | --- |
 | `issues` | Lists the Mission's links: relation, whether the Agent may write, the title (untrusted), the last status and whether a question is open |
