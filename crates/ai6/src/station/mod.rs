@@ -17,6 +17,8 @@ pub(crate) mod issues;
 pub mod limits;
 #[cfg(feature = "daemon")]
 pub(crate) mod overlays;
+#[cfg(all(feature = "daemon", feature = "station-tls"))]
+pub mod pairing;
 #[cfg(feature = "daemon")]
 pub mod plugins;
 #[cfg(feature = "daemon")]

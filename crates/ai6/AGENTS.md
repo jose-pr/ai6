@@ -37,7 +37,7 @@ node that runs them: `station::server` (daemon service and `serve*`), `station::
 (provider host), `station::served` (`daemon`: `ServedTerminal::wrap(terminal, link)` serves an ACP agent's `fs/*` and `terminal/*` requests from a Theater through a `coqui_acp_env::Link`; `own_work(name)` names AI6's own harnesses; `SERVED_ENV`), `station::safehouse` (opens a Mission's safe house through a provider),
 `station::runner` (the field runner), `station::publisher` (`publisher` feature) and
 `station::identity` (`station-tls` feature). The command exposes `ai6 serve`,
-`ai6 runner serve|connect`, `ai6 theater provision|dial`, `ai6 identity`, `ai6 peer waiting|accept`
+`ai6 runner serve|connect`, `ai6 theater provision|dial`, `ai6 identity`, `ai6 peer waiting|accept|invite|join|ping|pin|pending|approve|deny`
 and `ai6 config path`.
 Each reads the bootstrap file `ai6.cfg` (`ai6::bootstrap`, below; `--config PATH`). `ai6
 serve --provider LOCATION` and `--registry LOCATION` take a directory, `sqlite:PATH` or a
@@ -4502,6 +4502,15 @@ pub const IDENTITY_FILE: &str = "identity.pem";
 pub fn sign_sealing_key(identity: &Identity, station: &str, public_key: &str) -> Result<StationSealingKey, String>;
 /// A signature it carries must hold; `fingerprint`, when named, must be its certificate's.
 pub fn check_sealing_key(record: &StationSealingKey, fingerprint: Option<&str>) -> Result<(), ()>;
+// directorates/station::pairing (features `daemon` + `station-tls`): how two Stations come to pin each other. One TLS port, two ALPNs: `ai6-station/1` (strict: only an accepted certificate completes, the rest are recorded waiting; the Station answers `STATION_HELLO`, "ai6-station/1\n", and closes) and `coqui-pair/1` (admits a key-proven unknown certificate, carries only the pairing exchange).
+pub struct JoinLink { pub inviter: PeerId, pub secret: Option<[u8; 32]>, pub address: Option<String> }   // `ai6-join:sha256:HEX[/BASE32SECRET][@HOST:PORT]`: ::parse(text) Display; no secret = ask the inviter's operator (device flow); Debug hides the secret; the address is a hint, the id says who answers
+pub async fn join(&Identity, &TrustStore, &Policy, &JoinLink, address: &str, label: &str, show: impl FnOnce(&str)) -> Result<Joined, PairFailure>;   // pins the inviter before sending anything; `show` gets the device-flow code before the wait for the operator
+pub async fn join_with_pin(&Identity, &TrustStore, &Policy, address: &str, pin: &str) -> Result<Joined, PairFailure>;
+pub async fn greet(&Identity, peer: &PeerId, &Policy, address: &str) -> Result<String, PairFailure>;   // an `ai6-station/1` connection pinned to `peer`; what the Station says
+pub struct Joined { pub peer: PeerId, pub mode: &'static str }   // PairFailure: Display, no secret in it
+pub struct PeerService;   // ::open(dir, &Policy, &PeerSettings) -> Result<Option<Arc<Self>>, String> (None with no `listen`) .desk() -> &PairingDesk .id() .listen() .serve(shutdown) / .serve_on(listener, shutdown); ServeConfig::with_peers(Arc<PeerService>) starts it with `ai6 serve` and mounts GET /internal/pairing, POST|DELETE /internal/pairing/pin, GET /internal/pairing/devices/{code}, POST /internal/pairing/devices/{code}/approve|deny
+// bootstrap::PeerSettings `[station.peers]` { listen, invitation (true), device (true), pin (false), pin_ttl (600, 0 = never), device_ttl (600, 0 = never), pin_attempts (1), max_connections (256), handshake_timeout (10) } .options() -> PairingOptions .weakenings() (in Located::weakenings)
+// station::identity also re-exports InvitationOptions and random. `ai6 peer`: invite, join, ping, pin, pending, approve, deny beside accept and waiting.
 pub fn open_identity(state_dir: &Path) -> Result<Identity, StationIdentityError>;
 pub fn open_peers(state_dir: &Path, policy: &Policy) -> Result<TrustStore, StationIdentityError>;
 pub fn trust_peers(store: TrustStore) -> Trust;
@@ -6790,6 +6799,7 @@ declare (or a value it does not accept), naming the provider and the key. `handl
 - `ai6 theater provision` also takes `--config`, `--plugin-path` and `--plugin-profile`.
 - `ai6 identity` creates or prints this Station's certificate fingerprint.
 - `ai6 peer waiting` lists rejected peer certificates; `ai6 peer accept <ID>` pins one.
+- `ai6 peer invite [--uses N] [--valid-for TIME] [--label L] [--address HOST:PORT]` prints a join link; `ai6 peer join LINK [--address HOST:PORT] [--label L]` or `join --pin PIN ADDRESS` pairs with the Station that made it; `ai6 peer ping ID ADDRESS` speaks `ai6-station/1` to a pinned Station; `ai6 peer pin [--clear]`, `pending [CODE]`, `approve CODE` and `deny CODE` decide at the running Station (`/internal/pairing`). `ai6 serve --peer-listen ADDRESS` (or `[station.peers] listen`) opens the listener.
 - `ai6 sleeper [--config PATH] list|authorize <OPERATION> <NAME>|revoke <OPERATION> <NAME>`:
   show and approve an Operation's standing orders. It reads the roster from the
   configuration provider and the Registry the bootstrap file names, like the Station.

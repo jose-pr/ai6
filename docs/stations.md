@@ -470,9 +470,46 @@ fingerprint is read, grouped base32 included.
 
 `ai6::station::identity` also holds the mutual TLS configurations for a link between Stations, the
 `ai6-station/1` protocol with the modern policy by default (TLS 1.3, SHA-2 pins), on the shared
-[coqui-peer-tls](https://boriken-dev.github.io/coqui-peer-tls/) crate. Nothing in `ai6 serve` dials or
-listens on it today, so no peer comes to wait through a Station, and accepting one changes nothing
-yet.
+[coqui-peer-tls](https://boriken-dev.github.io/coqui-peer-tls/) crate. A Station listens for other
+Stations only when `[station.peers] listen` (or `ai6 serve --peer-listen ADDRESS`) names an address;
+see the next section for how two Stations come to accept each other.
+
+## Pairing Stations
+
+Two Stations meet without anyone copying a fingerprint. Both pin each other's certificate in their
+`peers/` store; pairing is how that happens. One port serves two ALPN protocols: `ai6-station/1`, strict (a
+peer whose certificate this Station has not accepted is refused at the handshake and left waiting, as
+`ai6 peer waiting` lists it), and `coqui-pair/1`, which takes a certificate nobody trusts yet, carries only
+the pairing exchange, and ends with each side accepting the other's certificate. An unknown key that offers
+`ai6-station/1` is still refused. The listener answers a connection that completed `ai6-station/1` with the
+protocol's name and closes: nothing else travels yet, so the point is that both ends pinned each other.
+
+Three ways in, each switchable under `[station.peers]` (restart to change):
+
+| Mode | How | Default |
+| --- | --- | --- |
+| Invitation | `ai6 peer invite` makes a one-use link (`--uses N`, `--valid-for 24h`, `--label L`, `--address HOST:PORT`) and prints `ai6-join:sha256:ID/SECRET@HOST:PORT`. The joiner runs `ai6 peer join LINK`. The joiner pins the inviter's id first and sends the secret only to that certificate, so a wrong address leaks nothing. | on |
+| Device flow | `ai6 peer join ai6-join:sha256:ID@HOST:PORT` (a link with no secret) prints a code and waits. The operator at the other Station runs `ai6 peer pending CODE` (the joiner's id, address and label, which is its own word and proves nothing), then `ai6 peer approve CODE` or `deny CODE`. | on |
+| PIN | `ai6 peer pin` at the listening Station shows a PIN; the joiner runs `ai6 peer join --pin PIN ADDRESS`. | off |
+
+`ai6 peer ping ID ADDRESS` connects over `ai6-station/1`, pinned by id, and prints what the Station says, to
+check that both ends accepted each other. `invite` needs no running Station (the invitations are files in the
+store); `pin`, `pending`, `approve` and `deny` call the running Station's `/internal/pairing` routes with its
+API token, so they run on its host.
+
+| Key | Default | |
+| --- | --- | --- |
+| `listen` | none | Where it listens for Stations. With none it listens nowhere. |
+| `invitation`, `device` | true | Turn a mode off to refuse it (stricter). |
+| `pin` | false | **A weakening, reported at start:** a short secret, with `pin_attempts` as its only guard. |
+| `pin_ttl`, `device_ttl` | 600 | Seconds a PIN or a device code lasts; `0` never expires, reported. |
+| `pin_attempts` | 1 | Tries a shown PIN allows; more is reported. A wrong PIN spends the try, so the right one then finds none. |
+| `max_connections` | 256 | Connections served at once; more are closed unanswered. |
+| `handshake_timeout` | 10 | Seconds to finish the TLS handshake. |
+
+Not yet available: the joiner-shows-a-PIN direction, `ai6 serve --join`, and any operator surface beyond the
+command (Universal Exports, `ai6ctl` and Outer Office, the next phase of the plan). A device-flow joiner cannot
+be listed, only found by the code it shows: the pairing library keeps no list of them.
 
 ## How a Station proves itself to Universal Exports
 

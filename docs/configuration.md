@@ -149,6 +149,17 @@ keep_verified = 8                     # verified copies kept besides those loade
 [station.identity]
 dir = "/var/lib/ai6"                  # identity.pem, peers/ and sealing.key; default: the state directory
 
+[station.peers]                       # other Stations: how they reach this one and pair with it; below
+listen = "0.0.0.0:7443"               # default: none, and it listens for Stations nowhere
+# invitation = true                   # pair by an invitation (ai6 peer invite); turn off to refuse
+# device = true                       # pair by the device flow, an operator here approves
+# pin = false                         # pair by a PIN (ai6 peer pin): a weakening, reported
+# pin_ttl = 600                       # seconds a PIN lasts; 0 never expires, reported
+# device_ttl = 600                    # seconds a device code waits; 0 waits for ever, reported
+# pin_attempts = 1                    # tries a shown PIN allows; more is reported
+# max_connections = 256               # connections served at once; more are closed unanswered
+# handshake_timeout = 10              # seconds to finish the TLS handshake
+
 [station.secrets]
 dir = "secrets"                       # where loadout secret files are read; default secrets/ beside this file
 

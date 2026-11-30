@@ -15,8 +15,8 @@ use coqui_builder::builder::BuildError;
 pub use coqui_peer::{Digest, WaitingEntry, WaitingLimits};
 use coqui_peer_tls::{Alpn, ClientAuth, ClientBuilder, PeerError, ServerBuilder};
 pub use coqui_peer_tls::{
-    Built, CaPolicy, Identity, NonDefault, PeerId, PeerIdentity, Pins, Policy, Trust, TrustStore,
-    TrustStoreExt,
+    Built, CaPolicy, Identity, InvitationOptions, NonDefault, PeerId, PeerIdentity, Pins, Policy,
+    Trust, TrustStore, TrustStoreExt, random,
 };
 use rustls::{ClientConfig, ServerConfig};
 

@@ -38,6 +38,7 @@ fn serve_help_lists_only_what_starting_needs() {
         [
             "--config",
             "--listen",
+            "--peer-listen",
             "--plugin-path",
             "--plugin-profile",
             "--provider",
@@ -1965,4 +1966,221 @@ fn secret_trust_revoke_signs_for_the_root_and_publishes_to_the_registry() {
     let revocation = Revocation::from_json(text.trim()).unwrap();
     assert!(pinned.revoke(&revocation).unwrap());
     assert!(pinned.is_revoked("m", 3));
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+/// A Station of a test: its bootstrap file, its peer address and the process serving them.
+struct PeerStation {
+    config: std::path::PathBuf,
+    peer: String,
+    root: tempfile::TempDir,
+    _serving: Running,
+}
+
+fn peer_station(extra: &str) -> PeerStation {
+    let root = tempfile::tempdir().unwrap();
+    let (api, peer) = (free_port(), free_port());
+    let config = bootstrap(
+        root.path(),
+        &format!(
+            "listen = \"127.0.0.1:{api}\"\n[station.peers]\nlisten = \"127.0.0.1:{peer}\"\n{extra}"
+        ),
+    );
+    let log = std::fs::File::create(root.path().join("station.log")).unwrap();
+    let serving = Running(
+        ai6()
+            .args(["serve", "--config"])
+            .arg(&config)
+            .stdin(std::process::Stdio::null())
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .spawn()
+            .expect("the AI6 command should start"),
+    );
+    let address = format!("127.0.0.1:{peer}");
+    until("the peer listener to accept", || {
+        std::net::TcpStream::connect(&address).ok()
+    });
+    PeerStation {
+        config,
+        peer: address,
+        root,
+        _serving: serving,
+    }
+}
+
+/// `ai6 peer ARGS --config CONFIG`: whether it succeeded, what it printed and what it said.
+fn peer(station: &PeerStation, args: &[&str]) -> (bool, String, String) {
+    let output = ai6()
+        .arg("peer")
+        .args(args)
+        .arg("--config")
+        .arg(&station.config)
+        .output()
+        .expect("the AI6 command should start");
+    (
+        output.status.success(),
+        text(&output.stdout),
+        text(&output.stderr),
+    )
+}
+
+fn id_of(station: &PeerStation) -> String {
+    let output = ai6()
+        .args(["identity", "--config"])
+        .arg(&station.config)
+        .output()
+        .unwrap();
+    text(&output.stdout).trim().to_owned()
+}
+
+fn link_in(printed: &str) -> String {
+    printed
+        .lines()
+        .find(|line| line.starts_with("ai6-join:"))
+        .expect("the link is printed")
+        .to_owned()
+}
+
+/// The code a device-flow joiner showed on standard error: eight capital letters.
+fn code_in(shown: &str) -> Option<String> {
+    shown
+        .split_whitespace()
+        .find(|word| word.len() == 8 && word.chars().all(|c| c.is_ascii_uppercase()))
+        .map(str::to_owned)
+}
+
+/// A device-flow `ai6 peer join` of `joiner` for the Station `inviter`, running.
+fn device_joiner(
+    inviter: &PeerStation,
+    joiner: &PeerStation,
+    inviter_id: &str,
+) -> (Running, String) {
+    let open = format!("ai6-join:{inviter_id}@{}", inviter.peer);
+    let err = joiner.root.path().join("join.err");
+    let waiting = Running(
+        ai6()
+            .args(["peer", "join", &open, "--label", "lab Station", "--config"])
+            .arg(&joiner.config)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::fs::File::create(&err).unwrap())
+            .spawn()
+            .unwrap(),
+    );
+    let code = until("the joiner to show its code", || {
+        code_in(&std::fs::read_to_string(&err).ok()?)
+    });
+    (waiting, code)
+}
+
+#[test]
+fn two_serving_stations_pair_by_invitation_and_then_speak_ai6_station_1_pinned_both_ways() {
+    let (inviter, joiner) = (peer_station(""), peer_station(""));
+    let (inviter_id, joiner_id) = (id_of(&inviter), id_of(&joiner));
+    assert_ne!(inviter_id, joiner_id);
+
+    // Strangers: the strict protocol refuses both ways.
+    assert!(!peer(&joiner, &["ping", &inviter_id, &inviter.peer]).0);
+    assert!(!peer(&inviter, &["ping", &joiner_id, &joiner.peer]).0);
+
+    let (ok, made, said) = peer(&inviter, &["invite", "--label", "the test"]);
+    assert!(ok, "{said}");
+    let link = link_in(&made);
+    assert!(link.contains(&inviter_id), "{link}");
+    assert!(link.ends_with(&format!("@{}", inviter.peer)), "{link}");
+    assert!(
+        !said.contains("ai6-join"),
+        "the secret is on standard output only"
+    );
+
+    let (ok, joined, said) = peer(&joiner, &["join", &link]);
+    assert!(ok, "{joined} {said}");
+    assert!(joined.contains(&inviter_id), "{joined}");
+    let (ok, hello, said) = peer(&joiner, &["ping", &inviter_id, &inviter.peer]);
+    assert!(ok && hello.trim() == "ai6-station/1", "{hello} {said}");
+    let (ok, hello, said) = peer(&inviter, &["ping", &joiner_id, &joiner.peer]);
+    assert!(ok && hello.trim() == "ai6-station/1", "{hello} {said}");
+
+    // The invitation had one use.
+    let third = peer_station("");
+    let (ok, _, said) = peer(&third, &["join", &link]);
+    assert!(!ok && said.contains("not the one it holds"), "{said}");
+}
+
+#[test]
+fn a_serving_station_refuses_a_wrong_secret_and_an_expired_invitation() {
+    let (inviter, joiner) = (peer_station(""), peer_station(""));
+    let inviter_id = id_of(&inviter);
+    let (_, made, _) = peer(&inviter, &["invite"]);
+    let real = link_in(&made);
+    // The same inviter, another secret.
+    let wrong = format!("ai6-join:{inviter_id}/{}@{}", "A".repeat(52), inviter.peer);
+    let (ok, _, said) = peer(&joiner, &["join", &wrong]);
+    assert!(!ok && said.contains("not the one it holds"), "{said}");
+    assert!(
+        !peer(&joiner, &["ping", &inviter_id, &inviter.peer]).0,
+        "a refused joiner pins nothing"
+    );
+
+    let (_, made, _) = peer(&inviter, &["invite", "--valid-for", "1"]);
+    let short = link_in(&made);
+    std::thread::sleep(std::time::Duration::from_millis(1600));
+    let (ok, _, said) = peer(&joiner, &["join", &short]);
+    assert!(!ok && said.contains("expired"), "{said}");
+    // The first invitation is untouched by either refusal.
+    assert!(peer(&joiner, &["join", &real]).0);
+}
+
+#[test]
+fn a_device_flow_joiner_waits_for_the_operator_at_the_serving_station() {
+    let (inviter, joiner) = (peer_station(""), peer_station(""));
+    let (inviter_id, joiner_id) = (id_of(&inviter), id_of(&joiner));
+    let (mut waiting, code) = device_joiner(&inviter, &joiner, &inviter_id);
+
+    let (ok, shown, said) = peer(&inviter, &["pending", &code]);
+    assert!(ok, "{said}");
+    assert!(shown.contains(&joiner_id), "{shown}");
+    assert!(shown.contains("lab Station"), "{shown}");
+    assert!(
+        !peer(&joiner, &["ping", &inviter_id, &inviter.peer]).0,
+        "not yet"
+    );
+
+    let (ok, approved, said) = peer(&inviter, &["approve", &code]);
+    assert!(ok, "{said}");
+    assert!(approved.contains(&joiner_id), "{approved}");
+    let finished = until("the joiner to finish", || {
+        waiting.0.try_wait().ok().flatten()
+    });
+    assert!(finished.success());
+    assert!(peer(&joiner, &["ping", &inviter_id, &inviter.peer]).0);
+    assert!(peer(&inviter, &["ping", &joiner_id, &joiner.peer]).0);
+}
+
+#[test]
+fn a_denied_device_flow_joiner_and_a_pin_turned_off_pin_nothing() {
+    let (inviter, joiner) = (peer_station(""), peer_station(""));
+    let (inviter_id, joiner_id) = (id_of(&inviter), id_of(&joiner));
+    let (mut waiting, code) = device_joiner(&inviter, &joiner, &inviter_id);
+    let (ok, _, said) = peer(&inviter, &["deny", &code]);
+    assert!(ok, "{said}");
+    let finished = until("the joiner to be told", || {
+        waiting.0.try_wait().ok().flatten()
+    });
+    assert!(!finished.success());
+    assert!(!peer(&joiner, &["ping", &inviter_id, &inviter.peer]).0);
+    assert!(!peer(&inviter, &["ping", &joiner_id, &joiner.peer]).0);
+
+    // PIN pairing is off by default, at both ends of the command.
+    let (ok, _, said) = peer(&inviter, &["pin"]);
+    assert!(!ok && said.contains("off"), "{said}");
+    let (ok, _, said) = peer(&joiner, &["join", "--pin", "123456", &inviter.peer]);
+    assert!(!ok && said.contains("turned off"), "{said}");
 }

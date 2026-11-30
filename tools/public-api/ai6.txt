@@ -241,6 +241,21 @@ pub fn ai6::bootstrap::Located<T>::dir(&self) -> core::option::Option<&std::path
 pub ai6::bootstrap::PagesSettings::dir: core::option::Option<std::path::PathBuf>
 pub ai6::bootstrap::PagesSettings::listen: core::option::Option<core::net::socket_addr::SocketAddr>
 pub ai6::bootstrap::PagesSettings::origin: core::option::Option<alloc::string::String>
+#[non_exhaustive] pub struct ai6::bootstrap::PeerSettings
+pub ai6::bootstrap::PeerSettings::device: core::option::Option<bool>
+pub ai6::bootstrap::PeerSettings::device_ttl: core::option::Option<f64>
+pub ai6::bootstrap::PeerSettings::handshake_timeout: core::option::Option<f64>
+pub ai6::bootstrap::PeerSettings::invitation: core::option::Option<bool>
+pub ai6::bootstrap::PeerSettings::listen: core::option::Option<core::net::socket_addr::SocketAddr>
+pub ai6::bootstrap::PeerSettings::max_connections: core::option::Option<u32>
+pub ai6::bootstrap::PeerSettings::pin: core::option::Option<bool>
+pub ai6::bootstrap::PeerSettings::pin_attempts: core::option::Option<u32>
+pub ai6::bootstrap::PeerSettings::pin_ttl: core::option::Option<f64>
+impl ai6::bootstrap::PeerSettings
+pub fn ai6::bootstrap::PeerSettings::handshake_timeout(&self) -> core::time::Duration
+pub fn ai6::bootstrap::PeerSettings::max_connections(&self) -> usize
+pub fn ai6::bootstrap::PeerSettings::options(&self) -> core::result::Result<coqui_peer::pair::desk::PairingOptions, alloc::string::String>
+pub fn ai6::bootstrap::PeerSettings::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
 #[non_exhaustive] pub struct ai6::bootstrap::PluginSettings
 pub ai6::bootstrap::PluginSettings::keep_verified: core::option::Option<ai6::directorates::registry::bona_fides::KeepVerified>
 pub ai6::bootstrap::PluginSettings::paths: alloc::vec::Vec<std::path::PathBuf>
@@ -292,6 +307,7 @@ pub fn ai6::bootstrap::StartRetry::next_wait(&self, core::option::Option<core::t
 pub ai6::bootstrap::StationSettings::id: core::option::Option<alloc::string::String>
 pub ai6::bootstrap::StationSettings::identity: ai6::bootstrap::IdentitySettings
 pub ai6::bootstrap::StationSettings::listen: core::option::Option<core::net::socket_addr::SocketAddr>
+pub ai6::bootstrap::StationSettings::peers: ai6::bootstrap::PeerSettings
 pub ai6::bootstrap::StationSettings::plugins: ai6::bootstrap::PluginSettings
 pub ai6::bootstrap::StationSettings::secrets: ai6::bootstrap::SecretSettings
 pub ai6::bootstrap::StationSettings::state_dir: core::option::Option<std::path::PathBuf>
@@ -10548,6 +10564,7 @@ pub use ai6::station::identity::Built
 pub use ai6::station::identity::CaPolicy
 pub use ai6::station::identity::Digest
 pub use ai6::station::identity::Identity
+pub use ai6::station::identity::InvitationOptions
 pub use ai6::station::identity::NonDefault
 pub use ai6::station::identity::PeerId
 pub use ai6::station::identity::PeerIdentity
@@ -10558,6 +10575,7 @@ pub use ai6::station::identity::TrustStore
 pub use ai6::station::identity::TrustStoreExt
 pub use ai6::station::identity::WaitingEntry
 pub use ai6::station::identity::WaitingLimits
+pub use ai6::station::identity::random
 #[non_exhaustive] pub enum ai6::station::identity::StationIdentityError
 pub ai6::station::identity::StationIdentityError::Incomplete(alloc::string::String)
 pub ai6::station::identity::StationIdentityError::Peers(coqui_peer::error::Error)
@@ -10914,6 +10932,40 @@ pub ai6::station::limits::VettingLimits::review_work: ai6::bounds::Limit
 pub ai6::station::limits::VettingLimits::template_age: ai6::bounds::Seconds
 impl core::default::Default for ai6::station::limits::VettingLimits
 pub fn ai6::station::limits::VettingLimits::default() -> Self
+pub mod ai6::station::pairing
+pub struct ai6::station::pairing::JoinLink
+pub ai6::station::pairing::JoinLink::address: core::option::Option<alloc::string::String>
+pub ai6::station::pairing::JoinLink::inviter: coqui_peer::id::PeerId
+pub ai6::station::pairing::JoinLink::secret: core::option::Option<[u8; 32]>
+impl ai6::station::pairing::JoinLink
+pub fn ai6::station::pairing::JoinLink::parse(&str) -> core::result::Result<Self, alloc::string::String>
+impl core::fmt::Debug for ai6::station::pairing::JoinLink
+pub fn ai6::station::pairing::JoinLink::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for ai6::station::pairing::JoinLink
+pub fn ai6::station::pairing::JoinLink::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ai6::station::pairing::Joined
+pub ai6::station::pairing::Joined::mode: &'static str
+pub ai6::station::pairing::Joined::peer: coqui_peer::id::PeerId
+pub struct ai6::station::pairing::PairFailure(_)
+impl core::convert::From<coqui_peer_tls::error::PeerError> for ai6::station::pairing::PairFailure
+pub fn ai6::station::pairing::PairFailure::from(coqui_peer_tls::error::PeerError) -> Self
+impl core::error::Error for ai6::station::pairing::PairFailure
+impl core::fmt::Display for ai6::station::pairing::PairFailure
+pub fn ai6::station::pairing::PairFailure::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ai6::station::pairing::PeerService
+impl ai6::station::pairing::PeerService
+pub fn ai6::station::pairing::PeerService::desk(&self) -> &coqui_peer::pair::desk::PairingDesk
+pub fn ai6::station::pairing::PeerService::id(&self) -> coqui_peer::id::PeerId
+pub fn ai6::station::pairing::PeerService::listen(&self) -> core::net::socket_addr::SocketAddr
+pub fn ai6::station::pairing::PeerService::open(&std::path::Path, &coqui_peer_tls::policy::Policy, &ai6::bootstrap::PeerSettings) -> core::result::Result<core::option::Option<alloc::sync::Arc<Self>>, alloc::string::String>
+pub async fn ai6::station::pairing::PeerService::serve(alloc::sync::Arc<Self>, impl core::future::future::Future<Output = ()> + core::marker::Send + 'static) -> core::io::error::Result<()>
+pub async fn ai6::station::pairing::PeerService::serve_on(alloc::sync::Arc<Self>, tokio::net::tcp::listener::TcpListener, impl core::future::future::Future<Output = ()> + core::marker::Send + 'static) -> core::io::error::Result<()>
+impl core::fmt::Debug for ai6::station::pairing::PeerService
+pub fn ai6::station::pairing::PeerService::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub const ai6::station::pairing::STATION_HELLO: &[u8]
+pub async fn ai6::station::pairing::greet(&coqui_peer_tls::identity::Identity, &coqui_peer::id::PeerId, &coqui_peer_tls::policy::Policy, &str) -> core::result::Result<alloc::string::String, ai6::station::pairing::PairFailure>
+pub async fn ai6::station::pairing::join(&coqui_peer_tls::identity::Identity, &coqui_peer::store::TrustStore, &coqui_peer_tls::policy::Policy, &ai6::station::pairing::JoinLink, &str, &str, impl core::ops::function::FnOnce(&str)) -> core::result::Result<ai6::station::pairing::Joined, ai6::station::pairing::PairFailure>
+pub async fn ai6::station::pairing::join_with_pin(&coqui_peer_tls::identity::Identity, &coqui_peer::store::TrustStore, &coqui_peer_tls::policy::Policy, &str, &str) -> core::result::Result<ai6::station::pairing::Joined, ai6::station::pairing::PairFailure>
 pub mod ai6::station::plugins
 #[non_exhaustive] pub enum ai6::station::plugins::PluginBuildError
 pub ai6::station::plugins::PluginBuildError::ConfigurationRequired
@@ -11131,6 +11183,7 @@ pub fn ai6::station::server::ServeConfig::with_config_dir(self, impl core::conve
 pub fn ai6::station::server::ServeConfig::with_config_provider(self, alloc::sync::Arc<dyn ai6::directorates::m::config::ConfigProvider>) -> Self
 pub fn ai6::station::server::ServeConfig::with_keep_verified(self, ai6::directorates::registry::bona_fides::KeepVerified) -> Self
 pub fn ai6::station::server::ServeConfig::with_max_concurrent_missions(self, usize) -> Self
+pub fn ai6::station::server::ServeConfig::with_peers(self, alloc::sync::Arc<ai6::station::pairing::PeerService>) -> Self
 pub fn ai6::station::server::ServeConfig::with_plugin_paths(self, impl core::iter::traits::collect::IntoIterator<Item = std::path::PathBuf>) -> Self
 pub fn ai6::station::server::ServeConfig::with_plugin_policy(self, ai6::station::plugins::PluginPolicy) -> Self
 pub fn ai6::station::server::ServeConfig::with_plugin_profile(self, ai6::directorates::registry::bona_fides::PluginProfile) -> Self
@@ -15303,6 +15356,7 @@ pub fn ai6::station::server::ServeConfig::with_config_dir(self, impl core::conve
 pub fn ai6::station::server::ServeConfig::with_config_provider(self, alloc::sync::Arc<dyn ai6::directorates::m::config::ConfigProvider>) -> Self
 pub fn ai6::station::server::ServeConfig::with_keep_verified(self, ai6::directorates::registry::bona_fides::KeepVerified) -> Self
 pub fn ai6::station::server::ServeConfig::with_max_concurrent_missions(self, usize) -> Self
+pub fn ai6::station::server::ServeConfig::with_peers(self, alloc::sync::Arc<ai6::station::pairing::PeerService>) -> Self
 pub fn ai6::station::server::ServeConfig::with_plugin_paths(self, impl core::iter::traits::collect::IntoIterator<Item = std::path::PathBuf>) -> Self
 pub fn ai6::station::server::ServeConfig::with_plugin_policy(self, ai6::station::plugins::PluginPolicy) -> Self
 pub fn ai6::station::server::ServeConfig::with_plugin_profile(self, ai6::directorates::registry::bona_fides::PluginProfile) -> Self

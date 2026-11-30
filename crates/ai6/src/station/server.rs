@@ -455,6 +455,8 @@ pub struct ServeConfig {
     station: StationConfig,
     max_concurrent_missions: usize,
     watchdog: WatchdogConfig,
+    #[cfg(all(feature = "daemon", feature = "station-tls"))]
+    peers: Option<Arc<crate::station::pairing::PeerService>>,
     #[cfg(feature = "publisher")]
     publisher: Option<PublisherConfig>,
 }
@@ -476,6 +478,8 @@ impl ServeConfig {
             station: StationConfig::default(),
             max_concurrent_missions: DEFAULT_MAX_CONCURRENT_MISSIONS,
             watchdog: WatchdogConfig::default(),
+            #[cfg(all(feature = "daemon", feature = "station-tls"))]
+            peers: None,
             #[cfg(feature = "publisher")]
             publisher: None,
         }
@@ -565,6 +569,15 @@ impl ServeConfig {
     /// Sets the thresholds used to detect stalled, blocked and looping Agent Runs.
     pub fn with_watchdog(mut self, watchdog: WatchdogConfig) -> Self {
         self.watchdog = watchdog;
+        self
+    }
+
+    /// Listens for other Stations and pairs with them: the service a `[station.peers] listen`
+    /// opens, whose desk the `/internal/pairing` routes decide at.
+    #[cfg(all(feature = "daemon", feature = "station-tls"))]
+    #[must_use]
+    pub fn with_peers(mut self, peers: Arc<crate::station::pairing::PeerService>) -> Self {
+        self.peers = Some(peers);
         self
     }
 
@@ -1168,7 +1181,11 @@ where
         .set_compartments(Arc::new(compartments::CableAnswers::new(state.clone())));
     let token_file = state_dir.join(API_TOKEN_FILE);
     let token = crate::station::runner::ensure_token_at(&token_file)?;
-    let app = api(state.clone(), token, Some(&token_file));
+    #[cfg(all(feature = "daemon", feature = "station-tls"))]
+    let peers: Peers = config.peers.take();
+    #[cfg(not(all(feature = "daemon", feature = "station-tls")))]
+    let peers: Peers = None;
+    let app = api(state.clone(), token, Some(&token_file), peers.clone());
     let declaring = state.clone();
     let _ = tokio::task::spawn_blocking(move || {
         reload::declare(&declaring);
@@ -1186,6 +1203,21 @@ where
     attach::link::spawn(&state)?;
     #[cfg(feature = "publisher")]
     source_reads::spawn(&state)?;
+    #[cfg(all(feature = "daemon", feature = "station-tls"))]
+    let peering = peers.map(|peers| {
+        let stopped = state.stopping.clone();
+        tokio::spawn(async move {
+            let own = peers.id();
+            let until = async move {
+                while !stopped.load(Ordering::Acquire) {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+            };
+            if let Err(error) = peers.serve(until).await {
+                eprintln!("ai6: the peer listener (Station {own}) stopped: {error}");
+            }
+        })
+    });
     let stopping = state.stopping.clone();
     let served = axum::serve(listener, app)
         .with_graceful_shutdown(async move {
@@ -1196,6 +1228,10 @@ where
     state.stopping.store(true, Ordering::Release);
     let shutdown_wait = state.station.limits().scheduler.shutdown_wait.0;
     let _ = tokio::time::timeout(shutdown_wait, scheduler).await;
+    #[cfg(all(feature = "daemon", feature = "station-tls"))]
+    if let Some(peering) = peering {
+        let _ = tokio::time::timeout(shutdown_wait, peering).await;
+    }
     if let Some(reloading) = reloading {
         let _ = tokio::time::timeout(shutdown_wait, reloading).await;
     }
@@ -1231,7 +1267,17 @@ pub const API_TOKEN_FILE: &str = "api-token";
 
 /// The Station API: `/healthz` open, every `/internal` route only with `token` as a bearer
 /// token, whatever address the request comes from.
-fn api(state: DaemonState, token: String, token_file: Option<&std::path::Path>) -> Router {
+#[cfg(all(feature = "daemon", feature = "station-tls"))]
+type Peers = Option<Arc<crate::station::pairing::PeerService>>;
+#[cfg(not(all(feature = "daemon", feature = "station-tls")))]
+type Peers = Option<std::convert::Infallible>;
+
+fn api(
+    state: DaemonState,
+    token: String,
+    token_file: Option<&std::path::Path>,
+    peers: Peers,
+) -> Router {
     let app = Router::new()
         .route("/internal/agent-handlers", get(list_agent_handlers))
         .route("/internal/agent-roles", get(list_agent_roles))
@@ -1313,6 +1359,13 @@ fn api(state: DaemonState, token: String, token_file: Option<&std::path::Path>) 
     let app = app.merge(reads);
     #[cfg(feature = "publisher")]
     let app = app.route("/internal/publisher", get(publisher_health));
+    #[cfg(all(feature = "daemon", feature = "station-tls"))]
+    let app = match peers {
+        Some(peers) => app.merge(crate::station::pairing::routes::routes(peers)),
+        None => app,
+    };
+    #[cfg(not(all(feature = "daemon", feature = "station-tls")))]
+    let _ = peers;
     let mut bearer = crate::station::runner::Bearer::new(token, &state.station.limits().api);
     if let Some(file) = token_file {
         bearer = bearer.following(file);
@@ -11375,7 +11428,7 @@ queue = 1
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let served = tokio::spawn(async move {
-            axum::serve(listener, api(state, "t".repeat(64), None))
+            axum::serve(listener, api(state, "t".repeat(64), None, None))
                 .await
                 .unwrap()
         });

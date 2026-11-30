@@ -678,6 +678,11 @@ struct ServeArgs {
     /// Local address for the daemon service (default: `listen`, else 127.0.0.1:7081).
     #[arg(long)]
     listen: Option<SocketAddr>,
+    /// Where to listen for other Stations, over TLS (default: `[station.peers] listen`, else
+    /// nowhere). Pairing (`ai6 peer invite`, `join`, `pin`, `approve`) and `ai6-station/1` are served
+    /// there.
+    #[arg(long, value_name = "ADDRESS")]
+    peer_listen: Option<SocketAddr>,
     /// A directory or library path to scan for Guatiao AgentHandler providers, besides the
     /// bootstrap file's `[station.plugins] paths`.
     #[arg(long = "plugin-path")]
@@ -709,6 +714,73 @@ enum PeerCommand {
     },
     /// List certificates waiting for acceptance.
     Waiting,
+    /// Make an invitation and print the link to hand to the Station that is to join. Whoever
+    /// holds the link before it is used up or expires can join, so hand it over by a channel only
+    /// its reader can see. Needs no running Station.
+    Invite {
+        /// How many Stations may join with it.
+        #[arg(long, default_value_t = 1)]
+        uses: u32,
+        /// How long it is good for: seconds, or a number and `m`, `h` or `d`.
+        #[arg(long, value_name = "TIME", default_value = "24h")]
+        valid_for: String,
+        /// What it is for, shown in the invitation list (one line).
+        #[arg(long)]
+        label: Option<String>,
+        /// Where this Station listens, for the link's address hint (default: `[station.peers]
+        /// listen`, when it names one that is not a wildcard).
+        #[arg(long, value_name = "HOST:PORT")]
+        address: Option<String>,
+    },
+    /// Join the Station a link names: with its invitation when the link holds a secret, else by
+    /// the device flow, which prints a code for that Station's operator to approve. With `--pin`,
+    /// the first argument is the Station's address and the PIN is the one `ai6 peer pin` shows
+    /// there.
+    Join {
+        /// The link `ai6 peer invite` printed (`ai6-join:sha256:HEX/SECRET@HOST:PORT`), or with
+        /// `--pin` the address.
+        link: Option<String>,
+        /// Where the Station listens, when the link names no address.
+        #[arg(long, value_name = "HOST:PORT")]
+        address: Option<String>,
+        /// The PIN shown at the Station.
+        #[arg(long, value_name = "PIN")]
+        pin: Option<String>,
+        /// What the device flow tells that Station's operator this one is (it proves nothing).
+        #[arg(long)]
+        label: Option<String>,
+    },
+    /// Connect to a Station over `ai6-station/1`, pinned by its id, and print what it says: a
+    /// check that both of you accepted each other.
+    Ping {
+        /// The Station's certificate id.
+        id: String,
+        /// Where it listens.
+        address: String,
+    },
+    /// Show a PIN at the running Station for a joiner to type (`join --pin`), or with `--clear`
+    /// withdraw it. Only with `[station.peers] pin = true`.
+    Pin {
+        /// Withdraw the PIN shown.
+        #[arg(long)]
+        clear: bool,
+    },
+    /// What the running Station pairs by and who waits at it; with a code a device-flow joiner
+    /// showed, which Station that is (its id, address and label) before you decide.
+    Pending {
+        /// The code the joining Station shows.
+        code: Option<String>,
+    },
+    /// Approve the device-flow joiner showing `code`; it is pinned from then on.
+    Approve {
+        /// The code the joining Station shows.
+        code: String,
+    },
+    /// Refuse the device-flow joiner showing `code`.
+    Deny {
+        /// The code the joining Station shows.
+        code: String,
+    },
 }
 
 #[tokio::main]
@@ -770,7 +842,7 @@ async fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Command::Peer { bootstrap, command } => match peer_command(&bootstrap, command) {
+        Command::Peer { bootstrap, command } => match peer_command(&bootstrap, command).await {
             Ok(output) => {
                 print!("{output}");
                 ExitCode::SUCCESS
@@ -914,6 +986,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
         state_dir,
         station,
         listen,
+        peer_listen,
         plugin_paths,
         plugin_profile,
     } = args;
@@ -931,6 +1004,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
     own.state_dir = state_dir.or(own.state_dir.take());
     own.id = station.or(own.id.take());
     own.listen = listen.or(own.listen);
+    own.peers.listen = peer_listen.or(own.peers.listen);
     own.plugins.paths.extend(plugin_paths);
     own.plugins.profile = plugin_profile.or(own.plugins.profile);
     let opened = match open_station_retrying(&located, shutdown_signal()).await {
@@ -963,6 +1037,13 @@ async fn serve(args: ServeArgs) -> ExitCode {
         .with_bootstrap_refusals(bootstrap_refusals(&located))
         .with_config_poll(located.value.provider.poll())
         .with_headquarters_lease(opened.lease);
+    let peers = match peer_service(&located, &opened) {
+        Ok(peers) => peers,
+        Err(error) => {
+            eprintln!("ai6: the peer listener could not be set up: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
     let mut config = ai6::ServeConfig::new(located.listen())
         .with_plugin_paths(located.value.station.plugins.paths.clone())
         .with_station_config(station_config)
@@ -979,6 +1060,14 @@ async fn serve(args: ServeArgs) -> ExitCode {
     }
     if let Some(publisher) = publisher {
         config = config.with_publisher(publisher);
+    }
+    if let Some(peers) = peers {
+        eprintln!(
+            "ai6: listening for Stations on {} as {}",
+            peers.listen(),
+            peers.id()
+        );
+        config = config.with_peers(peers);
     }
     match ai6::serve_with_options(config, shutdown_signal()).await {
         Ok(()) => ExitCode::SUCCESS,
@@ -2578,7 +2667,96 @@ fn quarantine_command(
     }
 }
 
-fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<String, String> {
+fn parse_valid_for(text: &str) -> Result<Duration, String> {
+    let text = text.trim();
+    let (digits, unit) = text.split_at(
+        text.find(|character: char| !character.is_ascii_digit())
+            .unwrap_or(text.len()),
+    );
+    let count: u64 = digits
+        .parse()
+        .map_err(|_| format!("{text:?} is not a time: write 90, 30m, 24h or 7d"))?;
+    let seconds = match unit {
+        "" | "s" => 1,
+        "m" => 60,
+        "h" => 60 * 60,
+        "d" => 24 * 60 * 60,
+        _ => return Err(format!("{text:?} is not a time: write 90, 30m, 24h or 7d")),
+    };
+    count
+        .checked_mul(seconds)
+        .map(Duration::from_secs)
+        .ok_or_else(|| format!("{text:?} is too long"))
+}
+
+/// The address the running Station's `/internal` API is at, and its token.
+fn station_api(located: &Located<Bootstrap>, opened: &Opened) -> Result<(String, String), String> {
+    let mut address = located.listen();
+    if address.ip().is_unspecified() {
+        address.set_ip(std::net::Ipv4Addr::LOCALHOST.into());
+    }
+    let file = opened.state_dir.join(ai6::station::server::API_TOKEN_FILE);
+    let token = std::fs::read_to_string(&file)
+        .map_err(|error| format!("the Station's API token ({}): {error}", file.display()))?;
+    Ok((format!("http://{address}"), token.trim().to_owned()))
+}
+
+/// One call to the running Station's pairing routes; the answer is its JSON, or why it refused.
+fn station_pairing_call(
+    (base, token): &(String, String),
+    method: &str,
+    path: &str,
+) -> Result<serde_json::Value, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let url = format!("{base}{path}");
+    let authorization = format!("Bearer {token}");
+    let mut response = match method {
+        "GET" => agent.get(&url).header("Authorization", &authorization).call(),
+        "DELETE" => agent
+            .delete(&url)
+            .header("Authorization", &authorization)
+            .call(),
+        _ => agent
+            .post(&url)
+            .header("Authorization", &authorization)
+            .send_empty(),
+    }
+    .map_err(|error| {
+        format!("this Station's API at {base} did not answer ({error}); is `ai6 serve` running with [station.peers] listen set?")
+    })?;
+    let status = response.status().as_u16();
+    let body: serde_json::Value = response
+        .body_mut()
+        .read_json()
+        .unwrap_or(serde_json::Value::Null);
+    if (200..300).contains(&status) {
+        return Ok(body);
+    }
+    Err(match status {
+        401 => "the Station's API refused its token".to_owned(),
+        404 if body.is_null() => format!(
+            "the Station answered 404 for {path}: it may run no peer listener (set [station.peers] listen and restart it)"
+        ),
+        _ => body["error"]
+            .as_str()
+            .map_or_else(|| format!("the Station answered {status}"), str::to_owned),
+    })
+}
+
+/// A device-flow joiner as the Station shows it to the person who decides.
+fn device_text(device: &serde_json::Value) -> String {
+    format!(
+        "  Station  {}\n  from     {}\n  label    {:?} (the joiner's own word: it proves nothing)\n",
+        device["id"].as_str().unwrap_or("?"),
+        device["source"].as_str().unwrap_or("an address not shown"),
+        device["label"].as_str().unwrap_or(""),
+    )
+}
+
+async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<String, String> {
     let located = load_bootstrap(bootstrap)?;
     let dir = located.identity_dir().map_err(|error| error.to_string())?;
     let opened = open_station(&located)?;
@@ -2615,7 +2793,201 @@ fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<String
                 ))
             }
         }
+        PeerCommand::Invite {
+            uses,
+            valid_for,
+            label,
+            address,
+        } => {
+            let identity = identity::open_identity(&dir).map_err(|error| error.to_string())?;
+            let mut options = ai6::station::identity::InvitationOptions::default();
+            options.uses = uses;
+            options.valid_for = parse_valid_for(&valid_for)?;
+            let invitation = peers
+                .invite(
+                    &ai6::station::identity::random(),
+                    options,
+                    label.as_deref().unwrap_or(""),
+                )
+                .map_err(|error| error.to_string())?;
+            let address = address.or_else(|| {
+                located
+                    .value
+                    .station
+                    .peers
+                    .listen
+                    .filter(|listen| !listen.ip().is_unspecified())
+                    .map(|listen| listen.to_string())
+            });
+            let link = ai6::station::pairing::JoinLink {
+                inviter: identity.fingerprint(),
+                secret: Some(invitation.secret),
+                address,
+            };
+            Ok(format!(
+                "Invitation {} for {uses} use(s), good for {valid_for}.\n\
+                 Hand this link to the joining Station's operator by a channel only they can read; \
+                 whoever holds it before it is used up or expires can join:\n{link}\n\
+                 There: ai6 peer join LINK\n",
+                invitation.id()
+            ))
+        }
+        PeerCommand::Join {
+            link,
+            address,
+            pin,
+            label,
+        } => {
+            let identity = identity::open_identity(&dir).map_err(|error| error.to_string())?;
+            let joined = match pin {
+                Some(pin) => {
+                    let address = address
+                        .or(link)
+                        .ok_or("--pin needs the Station's address: ai6 peer join --pin PIN ADDRESS")?;
+                    ai6::station::pairing::join_with_pin(&identity, &peers, &policy, &address, &pin)
+                        .await
+                }
+                None => {
+                    let link = ai6::station::pairing::JoinLink::parse(
+                        &link.ok_or("give the link: ai6 peer join LINK")?,
+                    )?;
+                    let address = address
+                        .or_else(|| link.address.clone())
+                        .ok_or("the link names no address: add --address HOST:PORT")?;
+                    let label = label.unwrap_or_else(|| "an AI6 Station".to_owned());
+                    ai6::station::pairing::join(
+                        &identity,
+                        &peers,
+                        &policy,
+                        &link,
+                        &address,
+                        &label,
+                        |code| {
+                            eprintln!(
+                                "Give this code to the operator of that Station, who runs `ai6 peer approve {code}` there:\n  {code}"
+                            );
+                        },
+                    )
+                    .await
+                }
+            }
+            .map_err(|error| error.to_string())?;
+            Ok(format!(
+                "Paired by {}: this Station now pins Station {}.\n",
+                joined.mode, joined.peer
+            ))
+        }
+        PeerCommand::Ping { id, address } => {
+            let identity = identity::open_identity(&dir).map_err(|error| error.to_string())?;
+            let id = id
+                .parse::<identity::PeerId>()
+                .map_err(|error| error.to_string())?;
+            let said = ai6::station::pairing::greet(&identity, &id, &policy, &address)
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok(format!("{said}\n"))
+        }
+        PeerCommand::Pin { clear } => {
+            let api = station_api(&located, &opened)?;
+            if clear {
+                station_pairing_call(&api, "DELETE", "/internal/pairing/pin")?;
+                return Ok("The shown PIN is withdrawn.\n".to_owned());
+            }
+            let shown = station_pairing_call(&api, "POST", "/internal/pairing/pin")?;
+            Ok(format!(
+                "PIN {} (replaces any shown before; {} tries). Type it at the joining Station: \
+                 ai6 peer join --pin PIN ADDRESS\n",
+                shown["pin"].as_str().unwrap_or("?"),
+                station_pairing_call(&api, "GET", "/internal/pairing")?["options"]["pin_attempts"],
+            ))
+        }
+        PeerCommand::Pending { code } => {
+            let api = station_api(&located, &opened)?;
+            match code {
+                Some(code) => {
+                    let device = station_pairing_call(
+                        &api,
+                        "GET",
+                        &format!("/internal/pairing/devices/{code}"),
+                    )?;
+                    Ok(format!(
+                        "A Station waits with that code:\n{}ai6 peer approve {code}, or ai6 peer deny {code}\n",
+                        device_text(&device)
+                    ))
+                }
+                None => {
+                    let status = station_pairing_call(&api, "GET", "/internal/pairing")?;
+                    let mut text = format!(
+                        "This Station {} pairs by: invitation {}, device flow {}, PIN {}.\n",
+                        status["id"].as_str().unwrap_or("?"),
+                        on_off(&status["options"]["invitation"]),
+                        on_off(&status["options"]["device"]),
+                        on_off(&status["options"]["pin"]),
+                    );
+                    if let Some(pin) = status["pin"]["pin"].as_str() {
+                        text.push_str(&format!("A PIN is shown: {pin}\n"));
+                    }
+                    for slot in status["slots"].as_array().into_iter().flatten() {
+                        text.push_str(&format!(
+                            "PIN slot {}: Station {}\n",
+                            slot["slot"],
+                            slot["id"].as_str().unwrap_or("?")
+                        ));
+                    }
+                    text.push_str(
+                        "A device-flow joiner shows its code to its own operator, who gives it to you: \
+                         ai6 peer pending CODE.\n",
+                    );
+                    Ok(text)
+                }
+            }
+        }
+        PeerCommand::Approve { code } => {
+            let api = station_api(&located, &opened)?;
+            let device = station_pairing_call(
+                &api,
+                "POST",
+                &format!("/internal/pairing/devices/{code}/approve"),
+            )?;
+            Ok(format!("Approved:\n{}", device_text(&device)))
+        }
+        PeerCommand::Deny { code } => {
+            let api = station_api(&located, &opened)?;
+            let device = station_pairing_call(
+                &api,
+                "POST",
+                &format!("/internal/pairing/devices/{code}/deny"),
+            )?;
+            Ok(format!("Denied:\n{}", device_text(&device)))
+        }
     }
+}
+
+fn on_off(value: &serde_json::Value) -> &'static str {
+    if value.as_bool().unwrap_or(false) {
+        "on"
+    } else {
+        "off"
+    }
+}
+
+/// The listener for other Stations `[station.peers] listen` (or `--peer-listen`) asks for, under
+/// the Station's TLS policy; none when it names no address.
+fn peer_service(
+    located: &Located<Bootstrap>,
+    opened: &Opened,
+) -> Result<Option<Arc<ai6::station::pairing::PeerService>>, String> {
+    let settings = &located.value.station.peers;
+    if settings.listen.is_none() {
+        return Ok(None);
+    }
+    let policy = opened
+        .provider
+        .load(&station_of(located, opened))
+        .map_err(|error| error.to_string())?
+        .settings
+        .tls_policy()?;
+    ai6::station::pairing::PeerService::open(&opened.identity_dir, &policy, settings)
 }
 
 /// Publication to Universal Exports: `[unex] url` with `station_token`, trusting `ca_file` as well

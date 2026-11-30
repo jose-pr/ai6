@@ -80,7 +80,7 @@ flutter run -d web-server --web-hostname 127.0.0.1 --web-port 7357 --release \
 
 ```text
 ai6 serve [--config PATH] [--provider LOCATION] [--registry LOCATION] [--state-dir PATH]
-          [--station ID] [--listen ADDRESS] [--plugin-path PATH]...
+          [--station ID] [--listen ADDRESS] [--peer-listen ADDRESS] [--plugin-path PATH]...
           [--plugin-profile strict|report|off]
 ai6 config path|public|schema|migrate [--config PATH]
 ai6 plugins keygen --out PATH
@@ -91,6 +91,10 @@ ai6 harness pin DIR
 ai6 identity
 ai6 peer waiting
 ai6 peer accept FINGERPRINT
+ai6 peer invite [--uses N] [--valid-for TIME] [--label L] [--address HOST:PORT]
+ai6 peer join LINK | --pin PIN ADDRESS
+ai6 peer ping ID ADDRESS
+ai6 peer pin [--clear] | pending [CODE] | approve CODE | deny CODE
 
 universal-exports [--config PATH] [--provider LOCATION] [--registry LOCATION]
           [--listen ADDRESS] [--public-origin HTTPS_ORIGIN] [--plugin-path PATH]...

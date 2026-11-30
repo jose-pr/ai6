@@ -168,6 +168,9 @@ The same file holds the gateway's part of `[unex]` and Outer Office's `[oo]`
 - `ai6 identity` creates or prints this Station's certificate fingerprint.
 - `ai6 peer waiting` lists certificates a peer-trust listener rejected; `ai6 peer accept`
   pins one of them.
+- `ai6 peer invite`, `join`, `ping`, `pin`, `pending`, `approve` and `deny` pair two Stations without
+  copying a fingerprint (see `docs/stations.md`, "Pairing Stations"); the Station listens for Stations only
+  with `[station.peers] listen` or `ai6 serve --peer-listen`.
 - `ai6 sleeper` lists an Operation's standing orders and authorizes or revokes them; a
   sleeper queues briefs on its schedule only while its current definition is authorized.
 
