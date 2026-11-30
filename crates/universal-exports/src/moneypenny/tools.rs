@@ -730,10 +730,17 @@ static READ_TOOLS: &[Tool] = &[
     },
     Tool {
         name: "quarantines",
-        description: "The Agents quarantined for an Operation, why and by whom. Needs \
-                      agent.read.",
-        schema: || object(&[operation()], &["operation_id"]),
-        plan: |input, _| operation_path(input, "quarantine"),
+        description: "The Agents quarantined for an Operation, why and by whom; without \
+                      operation_id, the quarantines of every Operation. Needs agent.read on the \
+                      Operation (agent.configure for every Operation's).",
+        schema: || object(&[operation()], &[]),
+        plan: |input, _| match optional_id(input, "operation_id")? {
+            Some(_) => operation_path(input, "quarantine"),
+            None => Ok(Plan::Read(vec![(
+                "result",
+                Call::get("/v1/user/quarantine".to_owned()),
+            )])),
+        },
         post: None,
     },
     Tool {

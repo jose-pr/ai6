@@ -112,6 +112,7 @@ pub(super) static MORE: &[WriteTool] = &[
                                 "restore_clearance",
                                 "quarantine",
                                 "release_quarantine",
+                                "release_quarantine_everywhere",
                             ],
                             "What to do.",
                         ),
@@ -122,7 +123,10 @@ pub(super) static MORE: &[WriteTool] = &[
                         text("The Agent's codename, for every change but the roles."),
                     ),
                     ("body", body_schema("The role, for set_role.")),
-                    ("reason", text("Why, for lower_clearance and quarantine.")),
+                    (
+                        "reason",
+                        text("Why, for lower_clearance, quarantine and its release."),
+                    ),
                     (
                         "clearance",
                         choices(&["desk", "field", "00"], "For lower_clearance."),
@@ -138,10 +142,27 @@ pub(super) static MORE: &[WriteTool] = &[
                     ("model", text("For lift_hold, with handler.")),
                     ("pool", text("For lift_hold, with handler.")),
                 ],
-                &["operation_id", "change"],
+                &["change"],
             )
         },
         plan: |input, _| {
+            // The record of every Operation is lifted by the one who holds `agent.configure` on
+            // the Agents' own resource, not on an Operation.
+            if change_of(input)? == "release_quarantine_everywhere" {
+                let agent = id(input, "agent")?;
+                return Ok(Draft {
+                    summary: format!(
+                        "Release Agent {agent} from quarantine in every Operation: {}",
+                        reason_of(input)?
+                    ),
+                    call: post(
+                        format!("/v1/user/quarantine/{}/release", encode(agent)),
+                        Some(json!({"reason": reason_of(input)?})),
+                    ),
+                    scope: Scope::Resource("config:agent".to_owned()),
+                    action: "agent.configure",
+                });
+            }
             let operation = id(input, "operation_id")?;
             let base = format!("/v1/user/operations/{}", encode(operation));
             let change = change_of(input)?;
@@ -216,9 +237,13 @@ pub(super) static MORE: &[WriteTool] = &[
                 "release_quarantine" => (
                     post(
                         format!("{base}/quarantine/{}/release", encode(id(input, "agent")?)),
-                        Some(json!({})),
+                        Some(json!({"reason": reason_of(input)?})),
                     ),
-                    format!("Release Agent {} from quarantine", id(input, "agent")?),
+                    format!(
+                        "Release Agent {} from quarantine: {}",
+                        id(input, "agent")?,
+                        reason_of(input)?
+                    ),
                 ),
                 _ => return Err("unknown change".to_owned()),
             };

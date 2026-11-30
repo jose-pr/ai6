@@ -709,15 +709,11 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         "/v1/user/operations/{operation_id}/quarantine/{agent_id}/release",
         Cover::Propose("propose_agent_change"),
     ),
-    (
-        "GET",
-        "/v1/user/quarantine",
-        Cover::Exempt("no tool reads it yet"),
-    ),
+    ("GET", "/v1/user/quarantine", Cover::Tool("quarantines")),
     (
         "POST",
         "/v1/user/quarantine/{agent_id}/release",
-        Cover::Exempt("no tool proposes it yet"),
+        Cover::Propose("propose_agent_change"),
     ),
     (
         "GET",
@@ -1217,6 +1213,23 @@ fn drafts() -> Vec<DraftCase> {
             "/v1/user/accounts/ann/pins",
             at("config:accounts"),
             "account.manage",
+        ),
+        (
+            "propose_agent_change",
+            json!({"operation_id": "G", "change": "release_quarantine", "agent": "007",
+                   "reason": "cleared"}),
+            "POST",
+            "/v1/user/operations/G/quarantine/007/release",
+            on("G"),
+            "agent.configure",
+        ),
+        (
+            "propose_agent_change",
+            json!({"change": "release_quarantine_everywhere", "agent": "007", "reason": "cleared"}),
+            "POST",
+            "/v1/user/quarantine/007/release",
+            at("config:agent"),
+            "agent.configure",
         ),
         (
             "propose_charge_change",
