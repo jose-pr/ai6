@@ -12484,7 +12484,7 @@
             "pin": {
               "type": "boolean",
               "title": "Pair by PIN",
-              "description": "Whether a Station may join with a PIN this one shows (`ai6 peer pin`). A weakening: the PIN is a short secret, with `pin_attempts` as its only guard.",
+              "description": "Whether a Station may join with a Station-shown PIN (`ai6 peer pin`) or a joiner-shown PIN. A weakening: the PIN is a short secret, with `pin_attempts` as its only guard.",
               "default": false
             },
             "pin_ttl": {

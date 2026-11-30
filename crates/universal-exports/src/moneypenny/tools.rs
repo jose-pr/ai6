@@ -909,7 +909,8 @@ static READ_TOOLS: &[Tool] = &[
     },
     Tool {
         name: "station_pairing",
-        description: "Read a Station's peer-pairing options, whether a PIN is active,                       pending PIN slots and weakenings. Needs station.enroll.",
+        description: "Read a Station's peer-pairing options, whether a PIN is active, pending PIN \
+                      slots and weakenings. Needs station.enroll.",
         schema: || {
             object(
                 &[(

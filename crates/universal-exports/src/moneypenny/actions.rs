@@ -1288,7 +1288,8 @@ static WRITE_TOOLS: &[WriteTool] = &[
     },
     WriteTool {
         name: "propose_station_pairing",
-        description: "Propose withdrawing a Station's active pairing PIN. The person must confirm                       the proposal in the app. Needs station.enroll.",
+        description: "Propose withdrawing a Station's active pairing PIN. The person must confirm \
+                      the proposal in the app. Needs station.enroll.",
         schema: || object(&[("station_id", text("The Station."))], &["station_id"]),
         plan: |input, _| {
             let station = id(input, "station_id")?;

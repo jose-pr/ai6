@@ -1862,8 +1862,8 @@ pub struct PeerLimits {
     #[schema(title = "Pair by device flow")]
     #[map(default = PeerLimits::default().device)]
     pub device: bool,
-    /// Whether a Station may join with a PIN this one shows (`ai6 peer pin`). A weakening: the PIN
-    /// is a short secret, with `pin_attempts` as its only guard.
+    /// Whether a Station may join with a Station-shown PIN (`ai6 peer pin`) or a joiner-shown
+    /// PIN. A weakening: the PIN is a short secret, with `pin_attempts` as its only guard.
     #[schema(title = "Pair by PIN")]
     #[map(default = PeerLimits::default().pin)]
     pub pin: bool,
@@ -1960,8 +1960,9 @@ impl PeerLimits {
         let mut weakened = Vec::new();
         if self.pin {
             weakened.push(
-                "station.peers.pin = true: a Station that reaches the listener and learns a \
-                 shown PIN joins, with its tries as the only guard"
+                "station.peers.pin = true: enables both Station-shown and joiner-shown PINs; a \
+                 Station that reaches the listener and learns or shows a PIN joins, with its \
+                 tries as the only guard"
                     .to_owned(),
             );
         }
@@ -2063,6 +2064,7 @@ mod tests {
         let weakened = loose.peers.weakenings().join("\n");
         for expected in [
             "station.peers.pin = true",
+            "joiner-shown PINs",
             "station.peers.pin_attempts 5",
             "station.peers.pin_ttl none",
             "station.peers.device_ttl 86400",

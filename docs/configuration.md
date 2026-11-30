@@ -1673,7 +1673,7 @@ Station's peer listener loop itself without restarting the Station.
 | --- | --- | --- |
 | `invitation` | `true` | **Pair by invitation.** Whether a Station may join with an invitation (`ai6 peer invite`). |
 | `device` | `true` | **Pair by device flow.** Whether a Station may join by the device flow, waiting for an operator here to approve the code it shows. |
-| `pin` | `false` | **Pair by PIN.** Whether a Station may join with a PIN this one shows (`ai6 peer pin`). A weakening: the PIN is a short secret, with `pin_attempts` as its only guard. |
+| `pin` | `false` | **Pair by PIN.** Whether a Station may join with a Station-shown PIN (`ai6 peer pin`) or a joiner-shown PIN. A weakening: the PIN is a short secret, with `pin_attempts` as its only guard. |
 | `pin_ttl` | 600 | **A PIN lasts.** Seconds a shown PIN lasts; `none` lasts until replaced, a weakening. |
 | `device_ttl` | 600 | **A device code waits.** Seconds a device-flow code waits for the operator; `none` waits for ever, a weakening. |
 | `pin_attempts` | 1 | **Tries for a PIN.** Tries one shown PIN allows before it is spent; more than 1 is a weakening. |
