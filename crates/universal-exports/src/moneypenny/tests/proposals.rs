@@ -186,3 +186,146 @@ async fn an_apply_shows_what_each_record_comes_to_and_what_it_loosens_and_stores
     assert!(source.load("").unwrap().roster.agent(None, "008").is_err());
     assert_eq!(source.revision("").unwrap(), revision);
 }
+
+/// A green ink request of Agent 007 to push `origin/main` in Mission `mission-g`, waiting.
+fn waiting(
+    served: &Served,
+    retry: &str,
+    options: Vec<ai6::ApprovalOption>,
+) -> ai6::ApprovalRequest {
+    let now = crate::unix_timestamp().ok().unwrap();
+    let request = ai6::ApprovalRequest::try_new(
+        "G",
+        ai6::MissionId::try_new("mission-g").unwrap(),
+        ai6::RunId::try_new("run-g").unwrap(),
+        "007",
+        ai6::ActionScope::try_new("push", "origin/main").unwrap(),
+        "Ship the fix.",
+        retry,
+        &Default::default(),
+    )
+    .unwrap()
+    .with_options(options)
+    .expiring(now, Duration::from_secs(3600));
+    served.registry.request_approval(&request).unwrap();
+    request
+}
+
+#[tokio::test]
+async fn a_green_ink_proposal_shows_what_the_dialog_shows_and_is_refused_for_what_is_not_there() {
+    let served = served(AssistantConfig::default()).await;
+    let request = waiting(
+        &served,
+        "a",
+        vec![ai6::ApprovalOption::new(
+            "safe",
+            "Push the reviewed branch",
+            "detail",
+            "origin/review",
+        )],
+    );
+    let (mut app, job) = accepted(&served, &served.operator, "Decide.").await;
+    let token = &job.mcp_token;
+    let approve = call_tool(
+        &served,
+        token,
+        "propose_green_ink",
+        json!({"operation_id": "G", "request_id": request.id, "change": "approve",
+               "body": {"option": "safe", "expires_in_secs": 600, "note": "ok"}}),
+    )
+    .await;
+    assert_eq!(approve["isError"], false, "{approve}");
+    let reject = call_tool(
+        &served,
+        token,
+        "propose_green_ink",
+        json!({"operation_id": "G", "request_id": request.id, "change": "reject"}),
+    )
+    .await;
+    assert_eq!(reject["isError"], false, "{reject}");
+    for refused in [
+        json!({"operation_id": "G", "request_id": request.id, "change": "approve",
+               "body": {"option": "nothing"}}),
+        json!({"operation_id": "G", "request_id": "green-ink-not-there", "change": "approve"}),
+    ] {
+        let answer = call_tool(&served, token, "propose_green_ink", refused).await;
+        assert_eq!(answer["isError"], true, "{answer}");
+    }
+    let frames = finish(&served, &mut app, &job).await;
+    let proposals = proposals_in(&frames);
+    assert_eq!(proposals.len(), 2, "{proposals:?}");
+    let approving = proposals[0]["summary"].as_str().unwrap();
+    for shown in [
+        "007 push Push the reviewed branch (origin/review) in Mission mission-g",
+        "600 seconds",
+        "expires at Unix time",
+    ] {
+        assert!(approving.contains(shown), "{shown}: {approving}");
+    }
+    let refusing = proposals[1]["summary"].as_str().unwrap();
+    assert!(
+        refusing.starts_with("Refuse 007 push origin/main in Mission mission-g"),
+        "{refusing}"
+    );
+}
+
+#[tokio::test]
+async fn a_green_ink_proposal_is_signed_only_while_the_request_is_what_the_person_was_shown() {
+    let served = served(AssistantConfig::default()).await;
+    let steady = waiting(&served, "steady", Vec::new());
+    let moved = waiting(&served, "moved", Vec::new());
+    let (mut app, job) = accepted(&served, &served.operator, "Decide.").await;
+    for request in [&steady, &moved] {
+        let proposed = call_tool(
+            &served,
+            &job.mcp_token,
+            "propose_green_ink",
+            json!({"operation_id": "G", "request_id": request.id, "change": "approve"}),
+        )
+        .await;
+        assert_eq!(proposed["isError"], false, "{proposed}");
+    }
+    let frames = finish(&served, &mut app, &job).await;
+    let proposals = proposals_in(&frames);
+    // Another person's decision lands between the proposal and the Confirm.
+    let rejected = reqwest::Client::new()
+        .post(format!(
+            "{}/v1/user/operations/G/green-ink/{}/reject",
+            served.base, moved.id
+        ))
+        .bearer_auth(&served.operator)
+        .json(&json!({"reason": "no"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rejected.status(), StatusCode::OK);
+    for (proposal, outcome) in [(&proposals[1], "failed"), (&proposals[0], "done")] {
+        app.send(WsMessage::Text(
+            json!({"type": "confirm", "proposal": proposal["id"]})
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+        let frames = receive_until(&mut app, |frame| {
+            frame["type"] == "proposal"
+                && frame["proposal"]["status"] != "pending"
+                && frame["proposal"]["status"] != "confirming"
+        })
+        .await;
+        let settled = proposal_of(&frames);
+        assert_eq!(settled["status"], outcome, "{settled}");
+        if outcome == "failed" {
+            assert!(
+                settled["result"]
+                    .as_str()
+                    .unwrap()
+                    .contains("not what the proposal showed"),
+                "{settled}"
+            );
+        }
+    }
+    // Only the request that held was signed, and only it was audited as confirmed.
+    assert_eq!(audits(&served, "green_ink.approved").len(), 1);
+    assert_eq!(audits(&served, "moneypenny.confirmed").len(), 1);
+}

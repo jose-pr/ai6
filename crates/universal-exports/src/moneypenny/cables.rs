@@ -228,6 +228,7 @@ fn propose(
         work: None,
         cable: Some(hold),
         evidence: conversation.evidence(),
+        guard: None,
     };
     conversation.push(
         Entry {

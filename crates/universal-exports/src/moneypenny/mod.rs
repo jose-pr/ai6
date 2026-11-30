@@ -1357,7 +1357,7 @@ impl Assistant {
         }
         // What confirming would do is read now, as the person, and shown with the proposal.
         let fields = serde_json::Map::new();
-        if let Err(outcome) = actions::prepare(
+        let guard = match actions::prepare(
             gateway,
             &granted.bearer,
             tool.name,
@@ -1366,8 +1366,9 @@ impl Assistant {
         )
         .await
         {
-            return outcome;
-        }
+            Ok(guard) => guard,
+            Err(outcome) => return outcome,
+        };
         let summary = draft.summary.clone();
         let proposal = actions::Proposal {
             id: id.clone(),
@@ -1381,6 +1382,7 @@ impl Assistant {
             work: None,
             cable: None,
             evidence: actions::Evidence::default(),
+            guard,
         };
         let max_entries = self.config().bounds();
         {
@@ -1766,6 +1768,11 @@ impl Assistant {
         token: &str,
         proposal: &actions::Proposal,
     ) -> Result<(String, Option<String>, Option<Value>), String> {
+        // What the person was shown must be what they sign: a request that changed since is
+        // not acted on, and nothing is audited as confirmed.
+        if let Some(guard) = &proposal.guard {
+            actions::recheck(gateway, token, guard).await?;
+        }
         let (operation, resource) = match &proposal.draft.scope {
             actions::Scope::Operation(operation) => (operation.clone(), None),
             actions::Scope::Resource(resource) => (String::new(), Some(resource.clone())),
@@ -2172,6 +2179,7 @@ fn commit_proposal(
         work: Some(commit),
         cable: None,
         evidence: actions::Evidence::default(),
+        guard: None,
     }
 }
 

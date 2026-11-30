@@ -75,6 +75,20 @@ pub(crate) struct Proposal {
     pub(crate) cable: Option<CableHold>,
     /// What she had read when she made it.
     pub(crate) evidence: Evidence,
+    /// What the person was shown that must still hold when they confirm.
+    pub(crate) guard: Option<Guard>,
+}
+
+/// What the person was shown of a request that confirming acts on, which must be the same when
+/// they confirm: a digest of it, taken when it was proposed.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Guard {
+    /// A green ink request: its Operation, its ID and the digest of what the gateway said of it.
+    GreenInk {
+        operation: String,
+        request: String,
+        digest: String,
+    },
 }
 
 /// Where a Cable waiting for the person's confirmation is held.
@@ -366,7 +380,7 @@ pub(crate) fn write_tools() -> &'static [&'static WriteTool] {
 mod more;
 mod prepare;
 
-pub(crate) use prepare::prepare;
+pub(crate) use prepare::{prepare, recheck};
 
 static WRITE_TOOLS: &[WriteTool] = &[
     WriteTool {
@@ -1524,11 +1538,6 @@ mod tests {
                 Some("app:/agents?operation_id=G&agent=007"),
             ),
             (
-                "propose_account_pins",
-                json!({"name": "ann", "body": {}}),
-                Some("app:/access?tab=accounts"),
-            ),
-            (
                 "propose_charge_change",
                 json!({"scope": "operation:G", "change": "restart"}),
                 Some("app:/charges?operation_id=G"),
@@ -1573,11 +1582,6 @@ mod tests {
                 "propose_resources_apply",
                 json!({"records": [{"kind": "agents", "key": "k", "definition": {}}]}),
                 Some("app:/roster"),
-            ),
-            (
-                "propose_sign_in_policy",
-                json!({"change": "remove", "revision": "r"}),
-                Some("app:/access?tab=accounts"),
             ),
             (
                 "propose_sleeper",

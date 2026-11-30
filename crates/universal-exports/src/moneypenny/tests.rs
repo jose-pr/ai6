@@ -193,6 +193,7 @@ const ROLES: &str = r#"
     actions = [
         "mission.read", "mission.control", "mission.create", "audit.read", "cable.send", "cable.read",
         "pool.read", "issue.link", "issue.comment", "issue.update", "issue.create", "run.context",
+        "approval.decide",
     ]
 
     [role.roster-reader]
