@@ -78,7 +78,7 @@ README has the details).
    context, accepts later messages and decodes events. Claude and Codex handlers are
    Guatiao providers in `crates/providers/agents/`.
 2. **Q Branch owns gear.** Terminals (`ai6::directorates::q::terminal`, provider `pty`),
-   validated loadouts, Mission-scoped secret leases, Claude MCP configuration,
+   validated loadouts, Mission-scoped secret leases, a loadout's MCP servers and sandbox profile as each handler is handed them,
    bubblewrap argument translation and Theater provisioning. A Run's loadout secrets
    are leased when it starts and handed to the harness in its environment only. Secrets
    never enter a worktree, event log or terminal stream.

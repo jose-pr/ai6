@@ -1165,9 +1165,12 @@ network = []                                 # the hosts it may reach; none is n
 | `acp` | `session/new` `mcpServers` stdio entries | declared unsupported: ACP cannot deny a tool | declared unsupported: the agent applies its own sandbox | declared unsupported |
 | `antigravity` | declared unsupported: only URL servers are measured | declared unsupported | declared unsupported: `--sandbox` is not measured | declared unsupported |
 
-What is applied has been checked against stand-in harnesses (a fake Codex app server, a recording
-terminal, a fake ACP agent); the Claude Code and Codex sandboxes themselves were not run for this
-change, so the write and network limits are as documented by each harness until measured on a host.
+AI6 hands the profile and the servers to the harness; whether a write outside `read_write` is
+stopped, a network host is refused or a denied tool is kept from the Run is the harness's own
+enforcement. What AI6 applies has been measured only against stand-ins (a fake Codex app server, a
+recording terminal, a fake ACP agent): the real Claude Code, Codex and Antigravity CLI sandboxes and
+MCP handling have not been run, so the write, network and `deny` limits are as each harness documents
+them, not as measured, until they are checked on a host.
 The Theater's own sandbox (the container profile) is not driven by a loadout.
 
 ### Account pools
