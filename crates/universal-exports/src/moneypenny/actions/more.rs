@@ -694,6 +694,96 @@ pub(super) static MORE: &[WriteTool] = &[
         },
     },
     WriteTool {
+        name: "propose_mission_delete",
+        description: "Propose deleting settled Missions (done or failed) with everything the \
+                      Registry keeps by them: their Runs, final reports, ledger, usage, \
+                      reviews, linked issues and green ink requests. A handle is never given \
+                      again and the audit log stays. Give one Mission or several; the card \
+                      lists each. A Mission that is queued or working, or has a live Run, is \
+                      refused when the person confirms. Nothing is deleted until the person \
+                      confirms it in the app. Needs mission.delete on the Operation.",
+        schema: || {
+            object(
+                &[
+                    operation(),
+                    (
+                        "mission_ids",
+                        super::strings("The Missions to delete: each a UID or any handle."),
+                    ),
+                ],
+                &["operation_id", "mission_ids"],
+            )
+        },
+        plan: |input, _| {
+            let operation = id(input, "operation_id")?;
+            let missions: Vec<String> = super::string_list(input, "mission_ids")
+                .iter()
+                .filter_map(|value| value.as_str().map(str::to_owned))
+                .collect();
+            if missions.is_empty() {
+                return Err("mission_ids is required: at least one Mission".to_owned());
+            }
+            for mission in &missions {
+                if !ai6::directorates::section_00::assistant::valid_identity(mission) {
+                    return Err("mission_ids holds an identifier that is not valid".to_owned());
+                }
+            }
+            let what = "its Runs, final reports, ledger, usage, reviews, linked issues and \
+                        green ink requests";
+            let base = format!("/v1/user/operations/{}/missions", encode(operation));
+            let (call, summary) = if let [mission] = missions.as_slice() {
+                (
+                    delete(format!("{base}/{}", encode(mission))),
+                    format!(
+                        "Delete Mission {mission} in Operation {operation}: {what} go with it, \
+                         and its handle is never given again"
+                    ),
+                )
+            } else {
+                (
+                    post(
+                        format!("{base}/delete"),
+                        Some(json!({"missions": missions})),
+                    ),
+                    format!(
+                        "Delete {} Missions in Operation {operation}: {}. For each, {what} go \
+                         with it, and its handle is never given again",
+                        missions.len(),
+                        missions.join(", ")
+                    ),
+                )
+            };
+            Ok(on_operation(operation, "mission.delete", call, summary))
+        },
+    },
+    WriteTool {
+        name: "propose_run_delete",
+        description: "Propose deleting an ended or lost Run (by its AI6 ID, as a Mission's \
+                      history shows it) with its final report, harness context and share of \
+                      its Mission's usage; the Mission stays. A live Run is refused when the \
+                      person confirms. Nothing is deleted until the person confirms it in the \
+                      app. Needs run.delete on the Run's Operation.",
+        schema: || {
+            object(
+                &[operation(), ("run_id", text("The Run's AI6 ID."))],
+                &["operation_id", "run_id"],
+            )
+        },
+        plan: |input, _| {
+            let operation = id(input, "operation_id")?;
+            let run = id(input, "run_id")?;
+            Ok(on_operation(
+                operation,
+                "run.delete",
+                delete(format!("/v1/user/runs/{}", encode(run))),
+                format!(
+                    "Delete Run {run} of Operation {operation}: its final report, harness \
+                     context and share of its Mission's usage go with it; the Mission stays"
+                ),
+            ))
+        },
+    },
+    WriteTool {
         name: "propose_mission_backfill",
         description: "Propose recovering an Operation's historical Mission Reports and links \
                       from the Registry: closed Reports filed from finished Missions' retained \

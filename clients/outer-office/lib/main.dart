@@ -1094,6 +1094,24 @@ class MissionBoard extends ChangeNotifier
       ) ??
       false;
 
+  /// Whether this person may delete settled Missions of [operationId] (`mission.delete`).
+  bool canDeleteMission(String operationId) =>
+      userSession?.operations.any(
+        (operation) =>
+            operation.operationId == operationId &&
+            operation.actions.contains('mission.delete'),
+      ) ??
+      false;
+
+  /// Whether this person may delete ended Runs of [operationId] (`run.delete`).
+  bool canDeleteRun(String operationId) =>
+      userSession?.operations.any(
+        (operation) =>
+            operation.operationId == operationId &&
+            operation.actions.contains('run.delete'),
+      ) ??
+      false;
+
   /// The latest control asked for each Mission, by Operation and Mission ID.
   Map<(String, String), ControlStatusSummary> controls = const {};
   int _controlSerial = 0;
@@ -4765,6 +4783,75 @@ class MissionBoard extends ChangeNotifier
     }
     return RunSummary.fromJson(
       jsonDecode(response!.body) as Map<String, dynamic>,
+    );
+  }
+
+  /// Deletes the settled Mission [missionId] of [operationId] with everything kept by it, and
+  /// reads the board again. A refusal (a Mission that is not settled, a person without
+  /// `mission.delete`) is a [GatewayRefused] in Universal Exports' own words.
+  Future<void> deleteMission({
+    required String operationId,
+    required String missionId,
+  }) async {
+    if (demo) throw StateError('Deleting a Mission is unavailable in preview.');
+    final response = await _userRequest(
+      'DELETE',
+      '/v1/user/operations/${Uri.encodeComponent(operationId)}'
+          '/missions/${Uri.encodeComponent(missionId)}',
+    );
+    _requireDeleted(response, 'delete the Mission');
+    missionHandles = {
+      for (final entry in missionHandles.entries)
+        if (entry.key != (operationId, missionId)) entry.key: entry.value,
+    };
+    missionRuns = {
+      for (final entry in missionRuns.entries)
+        if (entry.key != (operationId, missionId)) entry.key: entry.value,
+    };
+    notifyListeners();
+    await refresh();
+  }
+
+  /// Deletes the ended Run [runId] (AI6's ID) of [operationId] with its final report and context;
+  /// its Mission stays. Refusals are as for [deleteMission].
+  Future<void> deleteRun({
+    required String operationId,
+    required String missionId,
+    required String runId,
+  }) async {
+    if (demo) throw StateError('Deleting a Run is unavailable in preview.');
+    final response = await _userRequest(
+      'DELETE',
+      '/v1/user/runs/${Uri.encodeComponent(runId)}',
+    );
+    _requireDeleted(response, 'delete the Run');
+    final key = (operationId, missionId);
+    if (missionRuns[key] case final runs?) {
+      missionRuns = {
+        ...missionRuns,
+        key: [
+          for (final run in runs)
+            if (run.runId != runId) run,
+        ],
+      };
+    }
+    notifyListeners();
+    await refresh();
+  }
+
+  void _requireDeleted(http.Response response, String what) {
+    if (response.statusCode == 200) return;
+    String? words;
+    try {
+      words =
+          (jsonDecode(response.body) as Map<String, dynamic>)['error']
+              as String?;
+    } on Object {
+      words = null;
+    }
+    throw GatewayRefused(
+      response.statusCode,
+      words ?? 'The gateway refused to $what (HTTP ${response.statusCode}).',
     );
   }
 

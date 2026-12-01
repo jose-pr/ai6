@@ -178,7 +178,7 @@ const ROLES: &str = r#"
     [role.admin]
     actions = [
         "mission.read", "mission.control", "audit.read", "roster.read", "roster.manage",
-        "assistant.memory.admin", "run.context",
+        "assistant.memory.admin", "run.context", "mission.delete", "run.delete",
     ]
 
     [[rule]]

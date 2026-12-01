@@ -114,11 +114,13 @@ fn the_seeded_roles_hold_exactly_the_default_table() {
             "compartment.manage",
             "config.manage",
             "memory.write",
+            "mission.delete",
             "mission.review",
             "mission.verify",
             "pool.manage",
             "roster.manage",
             "run.context",
+            "run.delete",
             "station.configure",
             "station.enroll",
         ][..],
@@ -151,10 +153,16 @@ fn the_seeded_roles_hold_exactly_the_default_table() {
 #[test]
 fn the_default_cap_withholds_the_actions_that_must_not_be_delegated() {
     let cap = default_delegable();
-    for withheld in ["access.manage", "approval.class", "compartment.cover"] {
+    for withheld in [
+        "access.manage",
+        "approval.class",
+        "compartment.cover",
+        "mission.delete",
+        "run.delete",
+    ] {
         assert!(!cap.iter().any(|action| action == withheld), "{withheld}");
     }
-    assert_eq!(cap.len(), OPERATION_ACTIONS.len() - 3);
+    assert_eq!(cap.len(), OPERATION_ACTIONS.len() - 5);
 }
 
 #[test]

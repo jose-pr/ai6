@@ -48,6 +48,9 @@ mod principals_tests;
 #[cfg(test)]
 mod profile_tests;
 mod providers;
+mod purge;
+#[cfg(test)]
+mod purge_tests;
 mod quarantines;
 mod refused;
 #[cfg(test)]
@@ -1483,6 +1486,18 @@ impl Gateway {
             .await
     }
 
+    /// Forgets the live Runs and the published brief of a Mission whose records were deleted, so
+    /// the board stops listing them.
+    pub(crate) async fn forget_mission(&self, operation: &str, mission: &str) {
+        let mut inner = self.inner.lock().await;
+        inner.runs.retain(|_, run| {
+            run.operation_id.as_str() != operation || run.mission_id.as_str() != mission
+        });
+        inner
+            .missions
+            .retain(|(station, id), _| station.as_str() != operation || id.as_str() != mission);
+    }
+
     async fn publish_mission_brief(
         &self,
         station_token: &str,
@@ -2217,6 +2232,15 @@ impl Gateway {
                 "/v1/user/quarantine/{agent_id}/release",
                 post(quarantines::release_all),
             )
+            .route(
+                "/v1/user/operations/{operation_id}/missions/{mission_id}",
+                axum::routing::delete(purge::delete_mission),
+            )
+            .route(
+                "/v1/user/operations/{operation_id}/missions/delete",
+                post(purge::delete_missions),
+            )
+            .route("/v1/user/runs/{run_id}", axum::routing::delete(purge::delete_run))
             .route(
                 "/v1/operations/{operation_id}/missions/{mission_id}",
                 get(mission_detail),
@@ -3140,6 +3164,12 @@ async fn mission_detail(
         mission.usage = usage;
         mission.history = attempts.remove(&mission.mission_id).unwrap_or_default();
         mission.conversation_tokens = conversation_tokens(&mission.history, mission.usage.as_ref());
+        let (registry, uid) = (gateway.registry.clone(), mission.mission_id.clone());
+        mission.revision = tokio::task::spawn_blocking(move || {
+            registry.and_then(|registry| registry.mission_revision(&uid).ok().flatten())
+        })
+        .await
+        .map_err(|_| ApiError::internal())?;
     }
     Ok(Json(mission))
 }
@@ -3977,6 +4007,7 @@ fn group_missions(runs: Vec<BoardRun>) -> Vec<BoardMission> {
             history: Vec::new(),
             conversation_tokens: None,
             pending: None,
+            revision: None,
         })
         .collect()
 }
@@ -6412,6 +6443,10 @@ pub struct BoardMission {
     /// before one; absent once it has a Run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending: Option<unstarted::BoardPending>,
+    /// Where the Mission stands in the Registry, which a delete may name (`if_revision`) to be
+    /// refused when the Mission has moved on; given by the Mission's own route, not by lists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u64>,
 }
 
 /// One run at a Mission: which Station ran it on which Theater, and how it stands.

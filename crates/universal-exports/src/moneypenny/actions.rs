@@ -1624,6 +1624,16 @@ mod tests {
                 Some("app:/missions?operation_id=G"),
             ),
             (
+                "propose_mission_delete",
+                json!({"operation_id": "G", "mission_ids": ["m-1"]}),
+                Some("app:/missions?operation_id=G"),
+            ),
+            (
+                "propose_run_delete",
+                json!({"operation_id": "G", "run_id": "r-1"}),
+                None,
+            ),
+            (
                 "propose_pool_change",
                 json!({"operation_id": "G", "pool": "p", "account": "a", "change": "clear_limit"}),
                 Some("app:/pools?operation_id=G"),

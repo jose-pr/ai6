@@ -571,6 +571,21 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     ),
     (
         "POST",
+        "/v1/user/operations/{operation_id}/missions/delete",
+        Cover::Propose("propose_mission_delete"),
+    ),
+    (
+        "DELETE",
+        "/v1/user/operations/{operation_id}/missions/{mission_id}",
+        Cover::Propose("propose_mission_delete"),
+    ),
+    (
+        "DELETE",
+        "/v1/user/runs/{run_id}",
+        Cover::Propose("propose_run_delete"),
+    ),
+    (
+        "POST",
         "/v1/user/operations/{operation_id}/missions/{mission_id}/actions",
         Cover::Propose("propose_mission_control"),
     ),
@@ -1428,6 +1443,30 @@ fn drafts() -> Vec<DraftCase> {
             Scope::Resource("station:hq".to_owned()),
             "station.enroll",
         ),
+        (
+            "propose_mission_delete",
+            json!({"operation_id": "G", "mission_ids": ["G-3"]}),
+            "DELETE",
+            "/v1/user/operations/G/missions/G-3",
+            on("G"),
+            "mission.delete",
+        ),
+        (
+            "propose_mission_delete",
+            json!({"operation_id": "G", "mission_ids": ["G-3", "G-4"]}),
+            "POST",
+            "/v1/user/operations/G/missions/delete",
+            on("G"),
+            "mission.delete",
+        ),
+        (
+            "propose_run_delete",
+            json!({"operation_id": "G", "run_id": "r-9"}),
+            "DELETE",
+            "/v1/user/runs/r-9",
+            on("G"),
+            "run.delete",
+        ),
     ]
 }
 
@@ -1837,4 +1876,104 @@ async fn the_oo_preferences_tool_reads_only_the_signed_in_persons_own() {
         .await;
         assert_eq!(other["isError"], true, "{other}");
     }
+}
+
+#[tokio::test]
+async fn a_delete_proposal_removes_nothing_until_the_person_confirms_it() {
+    use ai6::directorates::registry::backend::*;
+    let served = served(AssistantConfig::default()).await;
+    let brief: ai6::Brief = serde_json::from_value(
+        json!({"title": "old", "id": "old", "operation": "G", "source": "manual"}),
+    )
+    .unwrap();
+    let entered = served
+        .registry
+        .enter_brief(&brief, &ai6::MissionEntry::person(Some("G")))
+        .unwrap();
+    let (uid, handle) = (entered.key(), entered.handle.clone().unwrap());
+    served
+        .registry
+        .claim_with_lease(
+            Some(&uid),
+            "worker",
+            Duration::from_secs(60),
+            BTreeMap::new(),
+        )
+        .unwrap()
+        .unwrap();
+    let claimed = served.registry.read_claimed(&uid).unwrap().unwrap();
+    served
+        .registry
+        .finish(
+            &claimed,
+            &json!({"state": "failed"}),
+            false,
+            None,
+            Some("worker"),
+        )
+        .unwrap();
+
+    // Someone who may not delete is given no proposal.
+    let (_app, other) = accepted(&served, &served.operator, "Delete the old Mission.").await;
+    let refused = call_tool(
+        &served,
+        &other.mcp_token,
+        "propose_mission_delete",
+        json!({"operation_id": "G", "mission_ids": [handle]}),
+    )
+    .await;
+    assert_eq!(refused["isError"], true, "{refused}");
+
+    let (mut app, job) = accepted(&served, &served.admin, "Delete the old Mission.").await;
+    for malformed in [
+        json!({"operation_id": "G", "mission_ids": []}),
+        json!({"operation_id": "G"}),
+    ] {
+        let answer = call_tool(&served, &job.mcp_token, "propose_mission_delete", malformed).await;
+        assert_eq!(answer["isError"], true, "{answer}");
+    }
+    let proposed = call_tool(
+        &served,
+        &job.mcp_token,
+        "propose_mission_delete",
+        json!({"operation_id": "G", "mission_ids": [handle]}),
+    )
+    .await;
+    assert_eq!(proposed["isError"], false, "{proposed}");
+    let frames = finish(&served, &mut app, &job).await;
+    let proposal = proposal_of(&frames);
+    assert_eq!(proposal["status"], "pending");
+    assert_eq!(proposal["request"]["method"], "DELETE");
+    assert_eq!(
+        proposal["request"]["path"],
+        format!("/v1/user/operations/G/missions/{handle}")
+    );
+    assert_eq!(proposal["needs"]["action"], "mission.delete");
+    let summary = proposal["summary"].as_str().unwrap();
+    assert!(summary.contains(&handle), "{summary}");
+    // Nothing was deleted, and nothing audited, before Confirm.
+    assert!(served.registry.filed_brief(&uid).unwrap().is_some());
+    assert!(audits(&served, "mission.delete").is_empty());
+
+    app.send(WsMessage::Text(
+        json!({"type": "confirm", "proposal": proposal["id"]})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    receive_until(&mut app, |frame| {
+        frame["type"] == "proposal"
+            && frame["proposal"]["status"] != "pending"
+            && frame["proposal"]["status"] != "confirming"
+    })
+    .await;
+    assert!(served.registry.filed_brief(&uid).unwrap().is_none());
+    let written = audits(&served, "mission.delete");
+    assert_eq!(written.len(), 1);
+    assert_eq!(written[0].actor, "admin-007");
+    assert_eq!(
+        written[0].resource.as_deref(),
+        Some(format!("mission:{uid}").as_str())
+    );
 }

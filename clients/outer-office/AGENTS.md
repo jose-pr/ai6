@@ -99,7 +99,7 @@ A Mission is shown by its handle (`MissionBoard.handleOf`) and routed and linked
 `mission_id` the gateway sends. A route's `mission_id` may be a handle, current or former: the
 board matches the current one without case, and the Missions page asks `GET
 /v1/missions?mission=` for any other and moves the route to the UID. Renaming is
-`lib/shell/mission_rename.dart`.
+`lib/shell/mission_rename.dart`. Delete is `lib/shell/mission_delete.dart`: `DeleteMissionButton` on a done, failed, blown or abandoned Mission (with `mission.delete`, `MissionBoard.canDeleteMission`) and `DeleteRunButton` on an ended or lost Run (`run.delete`), each behind a confirmation that names what goes; `MissionBoard.deleteMission` and `deleteRun` send `DELETE` and read the board again, and a refusal shows in the gateway's words.
 
 `lib/sleepers/` is the Sleepers page: `MissionBoard.loadSleepers` reads `GET /v1/user/operations/{op}/sleepers`
 for each Operation (All is the default), and `sleeperVerb` posts `authorize`, `revoke`, `disable`, `enable` and `fire`;

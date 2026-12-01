@@ -312,6 +312,8 @@ Moneypenny changes nothing herself. Her write tools only propose:
 | `propose_green_ink` | Your decision on a request waiting for green ink: approve, answer, reject, rework, say, rearm or revoke. Your Confirm is the signature, made as you | `approval.decide` |
 | `propose_mission_decision` | Settling, withdrawing or renaming a Mission, a verdict, a verification or a probe, overruling a review gate | `mission.control`, `mission.verify` or `mission.review` |
 | `propose_mission_backfill` | Recovering an Operation's historical Mission Reports and links from the Registry | `mission.control` |
+| `propose_mission_delete` | Deleting settled Missions (one, or a list the card shows) with everything kept by them | `mission.delete` |
+| `propose_run_delete` | Deleting an ended Run with its final report, context and usage share | `run.delete` |
 | `propose_sleeper` | Authorizing, revoking, firing, disabling or enabling a Sleeper | `mission.control` |
 | `propose_agent_change` | An Agent role set or removed, a hold lifted, a clearance held down or restored, an Agent quarantined or released | `agent.configure` |
 | `propose_pool_change` | An account's limit lifted, its usage read again, its login forgotten or its login Stations changed | `pool.manage` (`pool.read` for the usage read; `config.manage` for her own pools) |

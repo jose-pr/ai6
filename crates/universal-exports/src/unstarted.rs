@@ -77,6 +77,7 @@ fn pending_mission(
             history: Vec::new(),
             conversation_tokens: None,
             pending: Some(pending),
+            revision: None,
         },
     )
 }

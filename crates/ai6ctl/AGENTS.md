@@ -154,6 +154,13 @@ origin leaves the public roots alone.
 - `ai6ctl missions rename <MISSION> <HANDLE> [--operation <ID>]` (`mission.control`) posts
   `.../missions/{mission}/rename` and prints `UID: OLD is now NEW`; a refusal prints the
   gateway's words and exits `1`. The Operation is looked up when not given.
+- `ai6ctl missions delete <MISSION> [--operation <ID>] [--if-revision N]` (`mission.delete`) sends `DELETE
+  .../missions/{mission}` (the Operation is looked up when not given) and prints `deleted HANDLE: KIND=N ...`;
+  `ai6ctl missions delete --operation O --state done|failed [--no-runs] [--yes]` gets `/v1/missions/search`,
+  prints `would delete<TAB>HANDLE<TAB>N runs<TAB>TITLE` per match (`--no-runs`: only those with no Run record) and
+  deletes nothing without `--yes`; with it each is deleted on its own, one refused is reported on stderr and
+  the command exits `1` after the rest. `ai6ctl runs delete <RUN> [--if-revision N]` (`run.delete`) sends
+  `DELETE /v1/user/runs/{run}`.
 - `ai6ctl missions search [--operation O] [--agent A] [--state new|held|claimed|done|failed]
   [--handle H] [--ticket K] [--text WORDS] [--limit N]` gets `/v1/missions/search` and prints
   `HANDLE<TAB>STATE<TAB>OPERATION<TAB>TITLE` per Mission, then a line saying more matched.

@@ -182,10 +182,10 @@ first rule that matches decides, and no match denies. The actions Universal Expo
 are `access.manage`, `access.read`, `account.manage`, `agent.configure`, `agent.read`, `approval.class`, `approval.decide`,
 `assistant.memory.admin`, `audit.read`,
 `cable.read`, `cable.send`, `charge.converse`, `issue.comment`, `issue.create`, `issue.link`, `issue.update`,
-`memory.write`, `mission.control`, `mission.create`, `mission.read`,
+`memory.write`, `mission.control`, `mission.create`, `mission.delete`, `mission.read`,
 `mission.control`, `mission.create`, `mission.read`, `mission.review`, `mission.verify`,
 `config.manage`, `config.read`, `plugin.manage`, `pool.manage`, `pool.read`,
-`roster.manage`, `roster.read`, `run.context`, `run.input`, `run.read`,
+`roster.manage`, `roster.read`, `run.context`, `run.delete`, `run.input`, `run.read`,
 `station.configure`, `station.enroll` and `station.read`. `run.context` reads what an agent was given and did
 in a Run ([Run context](missions.md#run-context)): on an Operation its Missions'
 Runs, and with `audit.read` on `config:assistant` another person's conversations with
@@ -203,7 +203,7 @@ neither comes with `mission.create` or `mission.control`. `mission.review` decid
 Mission's [review](review.md) panel, with a reason, and lets a brief name a review policy, which
 may weaken one. `charge.converse` attaches a person to a [charge's live Run](charges.md#attaching-to-a-charges-run), at `operation:<id>`, `station:<id>` or `config:charge` (M's), to read it, type into it and answer it; it is in no seeded role. `mission.verify` gives a [verdict](missions.md#checking-an-outcome) on a Mission's
 outcome, which counts on its Agent's scorecard and settles a held Mission; it does not come with
-`mission.control`. `cable.send` and `cable.read` on
+`mission.control`. `mission.delete` and `run.delete` delete a settled Mission or Run with everything kept by it ([Deleting Missions and Runs](missions.md#deleting-missions-and-runs)); each is audited, comes with `mission.control` in no role, and is seeded only on `controller` (and held by the chief).  `cable.send` and `cable.read` on
 `operation:<id>` are what [Moneypenny](assistant.md#cables) may do with Cables there for
 the person: send and reply, and read what is sent to her. The Station's `cables` record still
 has to let her Agent do it. A person reads and changes [Moneypenny's memory of
@@ -820,7 +820,7 @@ The policy has four built-in role names and two places to write more.
 | Role | What it holds | Written |
 | --- | --- | --- |
 | `chief` | every action, including any added later; not stored and not editable | only through the chief list (`chief = [...]` in the `access` record, `[unex.access] chief` in `ai6.cfg`) |
-| `controller` | everything an `operator` does, plus `roster.manage`, `config.manage`, `agent.configure`, `station.configure`, `station.enroll`, `pool.manage`, `approval.class`, `mission.review`, `mission.verify`, `access.manage`, `account.manage`, `audit.read`, `access.read` and `run.context` | seeded; ordinary data you may edit or delete |
+| `controller` | everything an `operator` does, plus `roster.manage`, `config.manage`, `agent.configure`, `station.configure`, `station.enroll`, `pool.manage`, `approval.class`, `mission.review`, `mission.verify`, `mission.delete`, `run.delete`, `access.manage`, `account.manage`, `audit.read`, `access.read` and `run.context` | seeded; ordinary data you may edit or delete |
 | `operator` | the read actions (`mission.read`, `run.read`, `agent.read`, `roster.read`, `config.read`, `station.read`, `pool.read`, `cable.read`) and `mission.create`, `mission.control`, `run.input`, `cable.send`, `approval.decide`, `issue.link`, `issue.comment`, `issue.update`, `issue.create` | seeded |
 | `auditor` | the read actions, `audit.read`, `access.read`, `run.context` and `mission.verify` | seeded |
 
@@ -859,9 +859,9 @@ An editor may add an action to a role, or bind a role at a scope, only if they h
 there through the access tiers. A rule that reaches down
 the tree needs the action held at every Operation it reaches. Removing an action or a rule needs
 only `access.manage`. The global `delegable` cap lists the Operation actions an Operation's own
-roles may hold; by default every one but `access.manage`, `approval.class` and
-`compartment.cover`, so a delegate cannot appoint deputies, give standing green ink or open the
-Operation to a compartment. A cap that adds any of those is shown as a weakening. A compartment
+roles may hold; by default every one but `access.manage`, `approval.class`, `compartment.cover`,
+`mission.delete` and `run.delete`, so a delegate cannot appoint deputies, give standing green ink, open the
+Operation to a compartment or delete its Missions. A cap that adds any of those is shown as a weakening. A compartment
 grant does not count towards what an editor may hand out. What a changed tree or cap leaves without effect
 is skipped and listed as orphaned; the rest of the record stays in force.
 

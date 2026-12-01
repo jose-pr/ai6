@@ -165,6 +165,63 @@ environment's own `PATH`, never its own, and fails the Mission with "Agent X has
 environment (no `[loadout.X] env`)" or "... is not on its PATH"; the brief is filed failed with
 that reason.
 
+## Deleting Missions and Runs
+
+A Mission, or one of its Runs, that is over can be deleted, with everything the Registry keeps by it.
+Delete is for the Missions nobody needs any more: ones that failed before they started, the clutter of a
+test, a brief that should never have been filed. Deleting needs `mission.delete` (or `run.delete`) on the
+Operation. Both are held by the chief and the seeded `controller` role, and by no other seeded role; the
+default cap withholds them from an Operation's own roles, so an Operation's administrator cannot hand them
+out unless the global policy says so.
+
+```bash
+# One Mission, by its UID or any handle it had; --if-revision refuses when it moved on since you read it.
+curl -f -X DELETE "$UNEX_URL/v1/user/operations/G/missions/G-12?if_revision=$REVISION" \
+  -H "Authorization: Bearer $UNEX_ACCESS_TOKEN"
+
+# Several at once: one answer per Mission, and one refused Mission does not stop the rest.
+curl -f -X POST "$UNEX_URL/v1/user/operations/G/missions/delete" \
+  -H "Authorization: Bearer $UNEX_ACCESS_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"missions": ["G-12", "G-13"]}'
+
+# One Run, by its AI6 ID; its Mission stays.
+curl -f -X DELETE "$UNEX_URL/v1/user/runs/$RUN_ID" -H "Authorization: Bearer $UNEX_ACCESS_TOKEN"
+```
+
+The Registry refuses a Mission that is queued, held or claimed (`409`), one that has a Run that is still
+live, and a Run that is live; only a Mission whose brief is `done` or `failed` and whose Runs all ended or
+were lost goes. `GET /v1/operations/{operation_id}/missions/{id}` names the Mission's `revision`: a number
+that changes whenever its state, its count of claims or its outcome does; a delete that names an older one
+(`if_revision`) is refused `409`, with the revision it is at now.
+
+What goes, in one step (one transaction in SQL, the Registry lock for files): the Mission's brief with its
+lease, outcome and provenance, every handle it was given and the entry that named it, the Mission proposal
+that became it, its Runs with their final reports and harness contexts, its Run ledger, usage, reviews,
+green ink requests, linked issues, the questions and replies on them and the issues its Agents proposed.
+Deleting a Run alone takes its final report, its harness context and its share of the Mission's usage; the
+Run ledger is the Mission's and stays. The route answers `{operation_id, mission_id, handle, removed}` with
+how many records of each kind went.
+
+What stays: the Operation's Mission counter, so a handle is never given again; the audit log, which holds
+`mission.delete` (or `run.delete`) with the person and resource `mission:UID`, written **before** the Registry
+is touched, so a refused delete is audited too; and the Operation's timeline, which gets a `control`
+`delete.done` event naming the handle and what went. A Mission that came from a tracker item or a Sleeper's
+window is entered again by that item or window if it comes again, as a new Mission. Money already spent stays
+spent but leaves the Operation's daily total with the Mission's usage ledger, so deleting does not make room
+under a budget.
+
+Every Station drops a deleted Mission from its book, board and check-in at its next check-in, with no restart
+(`failed_starts` included); a Station that was away drops it when it comes back. The gateway forgets the
+Mission's live Runs at once.
+
+`ai6ctl missions delete MISSION [--operation OP] [--if-revision N]` and `ai6ctl runs delete RUN` do the
+same. `ai6ctl missions delete --operation OP --state failed [--no-runs]` lists what it would delete (with
+`--no-runs`, only Missions with no Run record, those that failed before a harness started) and deletes
+nothing until it is run again with `--yes`. Outer Office has a Delete action on a done or failed Mission's
+page and on each ended Run, each with a confirmation that names what goes. Moneypenny proposes a delete
+(`propose_mission_delete`, one Mission or a list, and `propose_run_delete`); nothing happens before the person
+confirms it, and the confirmed request is the route above, as that person.
+
 ## Searching Missions
 
 `GET /v1/missions/search` finds Missions in the Registry, whether or not anything was published for

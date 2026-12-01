@@ -142,7 +142,13 @@ pub fn default_delegable() -> Vec<String> {
 }
 
 /// The Operation actions the default cap withholds.
-pub const NOT_DELEGABLE: [&str; 3] = ["access.manage", "approval.class", "compartment.cover"];
+pub const NOT_DELEGABLE: [&str; 5] = [
+    "access.manage",
+    "approval.class",
+    "compartment.cover",
+    "mission.delete",
+    "run.delete",
+];
 
 impl AccessPolicy {
     /// Reads a policy document.
@@ -250,7 +256,9 @@ pub fn seeded_policy() -> AccessPolicy {
         "issue.update",
         "issue.create",
     ];
-    const ADMINISTER: [&str; 13] = [
+    const ADMINISTER: [&str; 15] = [
+        "mission.delete",
+        "run.delete",
         "config.manage",
         "memory.write",
         "mission.review",

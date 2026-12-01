@@ -80,7 +80,9 @@ pub const CONFIG_ACCOUNTS: &str = "config:accounts";
 /// changes the memory of `operation:<id>`, or of everyone at `config:memory`.
 /// `run.context` reads what an agent was given and did in a Run: on `operation:<id>` a
 /// Mission's, and with `audit.read` on `config:assistant` another person's conversations with
-/// Moneypenny. `mission.verify` gives a verdict on a Mission's outcome.
+/// Moneypenny. `mission.verify` gives a verdict on a Mission's outcome. `mission.delete` and `run.delete`
+/// delete a settled Mission or Run with everything kept by it (audited); they are held by the chief
+/// and the seeded `controller` role, and the default cap withholds them from an Operation's own roles.
 /// `charge.converse` attaches a person to a charge's live Run, at `operation:<id>`, `station:<id>` or
 /// `config:charge` (M's charge), to read it, prompt it and answer what it asks.
 pub const ACTIONS: &[&str] = &[
@@ -108,6 +110,7 @@ pub const ACTIONS: &[&str] = &[
     "memory.write",
     "mission.control",
     "mission.create",
+    "mission.delete",
     "mission.read",
     "mission.review",
     "mission.status",
@@ -119,6 +122,7 @@ pub const ACTIONS: &[&str] = &[
     "roster.manage",
     "roster.read",
     "run.context",
+    "run.delete",
     "run.input",
     "run.read",
     "station.configure",
@@ -156,6 +160,7 @@ pub const OPERATION_ACTIONS: &[&str] = &[
     "memory.write",
     "mission.control",
     "mission.create",
+    "mission.delete",
     "mission.read",
     "mission.review",
     "mission.status",
@@ -164,6 +169,7 @@ pub const OPERATION_ACTIONS: &[&str] = &[
     "pool.read",
     "product.read",
     "run.context",
+    "run.delete",
     "run.input",
     "run.read",
 ];

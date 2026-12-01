@@ -23,6 +23,7 @@ const _areas = <(String, Map<String, String>)>[
       'mission.create': 'queue new',
       'mission.control': 'cancel, retry, resume, interrupt',
       'mission.verify': 'give a verdict on',
+      'mission.delete': 'delete settled',
       'mission.review': 'decide over a review of',
       'mission.status': 'set the status of',
     },
@@ -34,6 +35,7 @@ const _areas = <(String, Map<String, String>)>[
       'run.input': 'type into',
       'charge.converse': 'attach to a charge of',
       'run.context': 'read the context of',
+      'run.delete': 'delete settled',
     },
   ),
   (

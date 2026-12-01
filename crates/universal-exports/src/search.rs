@@ -61,6 +61,8 @@ pub(crate) struct Found {
     created: String,
     /// How many times a Station claimed it.
     attempts: u32,
+    /// How many Run records it has.
+    runs: usize,
 }
 
 /// The answer: a page of Missions, and whether more matched.
@@ -86,7 +88,7 @@ fn filter(value: Option<&String>, longest: usize) -> Result<Option<String>, ApiE
     }
 }
 
-fn found_of(filed: &FiledBrief) -> Found {
+fn found_of(filed: &FiledBrief, runs: usize) -> Found {
     let brief = &filed.brief;
     let ticket = brief
         .data
@@ -108,6 +110,7 @@ fn found_of(filed: &FiledBrief) -> Found {
         ticket,
         created: brief.created.clone(),
         attempts: filed.runs,
+        runs,
     }
 }
 
@@ -147,6 +150,10 @@ pub(crate) async fn search(
     let tree = operation_tree(&gateway).await?;
     let page = tokio::task::spawn_blocking(move || {
         let candidates = registry.search_briefs(&request, usize::MAX)?;
+        let mut recorded = HashMap::<String, usize>::new();
+        for run in registry.runs()? {
+            *recorded.entry(run.mission_id).or_default() += 1;
+        }
         let mut readable = HashMap::<String, bool>::new();
         let mut missions = Vec::new();
         let mut more = false;
@@ -179,7 +186,10 @@ pub(crate) async fn search(
                 more = true;
                 break;
             }
-            missions.push(found_of(&filed));
+            missions.push(found_of(
+                &filed,
+                recorded.get(&filed.brief.key()).copied().unwrap_or(0),
+            ));
         }
         Ok::<_, std::io::Error>(Page { missions, more })
     })

@@ -12,6 +12,7 @@ import '../theme/oo_theme.dart';
 import '../theme/oo_icon.dart';
 import '../charges/mission_attach.dart';
 import 'mission_outcome.dart';
+import 'mission_delete.dart';
 import 'mission_rename.dart';
 import 'mission_pending.dart';
 import 'mission_verification.dart';
@@ -133,6 +134,14 @@ class MissionDetail extends StatelessWidget {
                 board: board,
                 operationId: operationId,
                 missionId: missionId,
+              ),
+              DeleteMissionButton(
+                board: board,
+                operationId: operationId,
+                missionId: missionId,
+                state: mission.state,
+                runs: attempts.length,
+                onDeleted: onClose,
               ),
               MissionActionsMenu(
                 board: board,
@@ -542,6 +551,14 @@ class MissionRunCard extends StatelessWidget {
                 fallback: attempt.finalReport,
               ),
             ],
+            if (runId != null)
+              DeleteRunButton(
+                board: board,
+                operationId: operationId,
+                missionId: missionId,
+                runId: runId,
+                status: attempt.status,
+              ),
             if (runs.isEmpty)
               Text(
                 'No Run of this Mission is recorded on this Station.',

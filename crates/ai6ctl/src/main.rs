@@ -12,6 +12,7 @@ mod keys;
 mod ledger;
 mod liaison;
 mod login;
+mod purge;
 mod quartermaster;
 mod reports;
 mod resources;
@@ -319,7 +320,8 @@ enum Command {
         #[command(subcommand)]
         command: QuarantineCommand,
     },
-    /// List Runs, optionally filtered by Operation, Mission or state.
+    /// List Runs, optionally filtered by Operation, Mission or state; or delete one.
+    #[command(args_conflicts_with_subcommands = true)]
     Runs {
         /// Keep Runs from this Operation.
         #[arg(long)]
@@ -330,6 +332,8 @@ enum Command {
         /// Keep Runs in this lifecycle state.
         #[arg(long)]
         state: Option<String>,
+        #[command(subcommand)]
+        command: Option<RunsCommand>,
     },
     /// Show one Run by its Run ID, or interrupt it.
     #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
@@ -1103,6 +1107,31 @@ enum MissionsCommand {
         #[arg(long)]
         operation: Option<String>,
     },
+    /// Delete settled Missions with everything kept by them: their Runs, final reports, Run ledger,
+    /// usage, handles, reviews, linked issues and green ink requests (needs mission.delete; every
+    /// delete is audited). Only a done or failed Mission with no live Run goes; a handle is never
+    /// given again. Name one Mission, or give --operation and --state to list what would go; the
+    /// list is deleted only with --yes.
+    Delete {
+        /// The Mission: its UID, or any handle it had. Leave it out for the bulk form.
+        mission_id: Option<String>,
+        /// The Operation; with no Mission, the one to clean up.
+        #[arg(long)]
+        operation: Option<String>,
+        /// The bulk form: Missions whose brief is in this state.
+        #[arg(long, value_parser = ["done", "failed"], conflicts_with = "mission_id")]
+        state: Option<String>,
+        /// The bulk form: only Missions with no Run record (those that failed before a harness
+        /// started).
+        #[arg(long, conflicts_with = "mission_id")]
+        no_runs: bool,
+        /// One Mission: refuse unless it is still at this revision.
+        #[arg(long, requires = "mission_id")]
+        if_revision: Option<u64>,
+        /// The bulk form: delete what was listed. Without it nothing is deleted.
+        #[arg(long, conflicts_with = "mission_id")]
+        yes: bool,
+    },
     /// Say what you found when you checked a Mission's outcome (needs mission.verify): a disputed
     /// or failed one counts against its Agent, and a held one is settled by it. A later verdict
     /// replaces it.
@@ -1382,6 +1411,21 @@ enum PagesCommand {
     Rm {
         /// The page's id.
         id: String,
+    },
+}
+
+/// What `ai6ctl runs` does besides listing.
+#[derive(Debug, Subcommand)]
+enum RunsCommand {
+    /// Delete an ended or lost Run with its final report, harness context and share of its
+    /// Mission's usage (needs run.delete on its Operation); its Mission stays. A live Run is
+    /// refused.
+    Delete {
+        /// The Run's AI6 ID.
+        run_id: String,
+        /// Refuse unless the Run is still at this revision.
+        #[arg(long)]
+        if_revision: Option<u64>,
     },
 }
 
@@ -2390,6 +2434,64 @@ async fn run() -> Result<(), String> {
         }
         Command::Missions {
             command:
+                Some(MissionsCommand::Delete {
+                    mission_id,
+                    operation,
+                    state,
+                    no_runs,
+                    if_revision,
+                    yes,
+                }),
+            ..
+        } => {
+            let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
+            match mission_id {
+                Some(mission_id) => {
+                    let operation = match operation {
+                        Some(operation) => operation,
+                        None => mission_operation(&client, &server, &token, &mission_id).await?,
+                    };
+                    purge::delete_mission(
+                        &client,
+                        &server,
+                        &token,
+                        (&operation, &mission_id),
+                        if_revision,
+                    )
+                    .await?;
+                }
+                None => {
+                    let operation =
+                        operation.ok_or("name a Mission, or pass --operation and --state")?;
+                    let state = state.ok_or("the bulk form needs --state done or failed")?;
+                    purge::delete_matching(
+                        &client,
+                        &server,
+                        &token,
+                        &purge::Selection {
+                            operation: &operation,
+                            state: &state,
+                            no_runs,
+                        },
+                        yes,
+                    )
+                    .await?;
+                }
+            }
+        }
+        Command::Runs {
+            command:
+                Some(RunsCommand::Delete {
+                    run_id,
+                    if_revision,
+                }),
+            ..
+        } => {
+            let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
+            purge::delete_run(&client, &server, &token, &run_id, if_revision).await?;
+        }
+        Command::Missions {
+            command:
                 Some(MissionsCommand::Verdict {
                     mission_id,
                     verdict,
@@ -2888,6 +2990,7 @@ async fn run() -> Result<(), String> {
             operation,
             mission,
             state,
+            command: None,
         } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
             let runs = board(&client, &server, &token).await?;
