@@ -62,7 +62,12 @@ impl SqlRegistry {
         }) {
             return Err(invalid_data("an agent link with that ID exists"));
         }
-        for gone in past_keeping(&stored, link.created_at, limits.agent_links.revoked_keep) {
+        for gone in past_keeping(
+            &stored,
+            link.created_at,
+            limits.agent_links.revoked_keep,
+            limits.agent_links.pending_ttl,
+        ) {
             tx.execute(
                 "DELETE FROM ai6_agent_links WHERE link_id = $1",
                 &[gone.as_str().into()],
@@ -192,6 +197,17 @@ impl AgentLinkStore for SqlRegistry {
         per_person: Limit,
     ) -> io::Result<CodeBind> {
         validate_registry_key(digest)?;
+        // A code nobody holds is refused on a read: a wrong guess writes nothing and moves no
+        // clock, so a flood of them is not a flood of write transactions.
+        let held = self.read(|tx| {
+            tx.query_opt(
+                "SELECT digest FROM ai6_agent_link_codes WHERE digest = $1",
+                &[digest.into()],
+            )
+        })?;
+        if held.is_none() {
+            return Ok(CodeBind::UnknownCode);
+        }
         self.write(|tx, revision| {
             let Some(row) = tx.query_opt(
                 "SELECT person, expires FROM ai6_agent_link_codes WHERE digest = $1",

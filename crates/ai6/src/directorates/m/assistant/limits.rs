@@ -777,6 +777,11 @@ pub struct AssistantOwnAgentLimits {
     #[schema(title = "Sockets proving a key, per address")]
     #[map(default = AssistantOwnAgentLimits::default().sockets_per_address)]
     pub sockets_per_address: Limit,
+    /// Sockets from all addresses together that have not finished proving a key; one more is
+    /// turned away with 429. Each holds a thread once it has sent its first message.
+    #[schema(title = "Sockets proving a key, in all")]
+    #[map(default = AssistantOwnAgentLimits::default().sockets)]
+    pub sockets: Limit,
     /// Seconds a socket has to finish proving its key; kept under `hello_timeout`, which also
     /// covers the code.
     #[schema(title = "A key is proved within")]
@@ -806,6 +811,7 @@ impl Default for AssistantOwnAgentLimits {
             unlinked: Limit::at(8),
             unlinked_per_address: Limit::at(2),
             sockets_per_address: Limit::at(32),
+            sockets: Limit::at(256),
             proof_timeout: Seconds::new(5),
             connections_per_person: Limit::at(4),
             refusal_window: Seconds::new(60),
@@ -841,6 +847,7 @@ impl AssistantOwnAgentLimits {
                 ("unlinked", self.unlinked),
                 ("unlinked_per_address", self.unlinked_per_address),
                 ("sockets_per_address", self.sockets_per_address),
+                ("sockets", self.sockets),
                 ("connections_per_person", self.connections_per_person),
             ],
         )
@@ -1140,6 +1147,7 @@ default_ttl = 3600",
             "unlinked",
             "unlinked_per_address",
             "sockets_per_address",
+            "sockets",
             "proof_timeout",
             "connections_per_person",
             "refusal_window",

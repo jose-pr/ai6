@@ -647,6 +647,11 @@ pub struct AgentLinkLimits {
     #[schema(title = "Keep a revoked link for")]
     #[map(default = AgentLinkLimits::default().revoked_keep)]
     pub revoked_keep: TimeLimit,
+    /// Seconds a link may wait for its person to confirm it; past it the link no longer counts and
+    /// the next bind removes it.
+    #[schema(title = "A link waits to be confirmed for")]
+    #[map(default = AgentLinkLimits::default().pending_ttl)]
+    pub pending_ttl: TimeLimit,
     /// Bytes of a link's label, person and peer ID.
     #[schema(title = "Longest link label", format = "bytes")]
     #[map(default = AgentLinkLimits::default().text_bytes)]
@@ -659,6 +664,7 @@ impl Default for AgentLinkLimits {
             record_bytes: Limit::at(4 * KIB),
             links: Limit::at(100_000),
             revoked_keep: TimeLimit::secs(90 * 24 * 3_600),
+            pending_ttl: TimeLimit::secs(24 * 3_600),
             text_bytes: Limit::at(512),
         }
     }

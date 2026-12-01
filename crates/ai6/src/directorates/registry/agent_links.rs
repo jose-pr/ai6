@@ -76,6 +76,18 @@ impl AgentLinkRecord {
         self.confirmed_at.is_none()
     }
 
+    /// Whether the link may be given tools: the person confirmed it and has not revoked it. A
+    /// pending link connects and is given none; the conversation reads this and nothing else.
+    pub fn may_use_tools(&self) -> bool {
+        !self.pending() && !self.revoked()
+    }
+
+    /// Whether the link was never confirmed and has waited longer than `ttl` at `now`: it no
+    /// longer counts, and the next bind removes it.
+    pub fn lapsed(&self, now: f64, ttl: crate::bounds::TimeLimit) -> bool {
+        self.pending() && !self.revoked() && !ttl.allows_secs(now - self.created_at)
+    }
+
     /// Checks the record's bounds.
     ///
     /// # Errors
@@ -199,19 +211,22 @@ pub(super) fn decide_bind(
     Ok(AgentLinkBind::Bound)
 }
 
-/// The revoked links of `stored` older than `keep` at `now`.
+/// The links of `stored` to remove at `now`: revoked ones older than `keep`, and pending ones that
+/// waited longer than `pending_ttl`.
 pub(super) fn past_keeping(
     stored: &[Stored],
     now: f64,
     keep: crate::bounds::TimeLimit,
+    pending_ttl: crate::bounds::TimeLimit,
 ) -> Vec<String> {
     stored
         .iter()
         .filter_map(|row| match row {
-            Stored::Link(link) => link
+            Stored::Link(link) => (link
                 .revoked_at
-                .filter(|at| !keep.allows_secs(now - at))
-                .map(|_| link.link_id.clone()),
+                .is_some_and(|at| !keep.allows_secs(now - at))
+                || link.lapsed(now, pending_ttl))
+            .then(|| link.link_id.clone()),
             Stored::Unreadable { .. } => None,
         })
         .collect()
@@ -435,7 +450,12 @@ impl FileRegistry {
         }) {
             return Err(invalid_data("an agent link with that ID exists"));
         }
-        for gone in past_keeping(&stored, link.created_at, limits.agent_links.revoked_keep) {
+        for gone in past_keeping(
+            &stored,
+            link.created_at,
+            limits.agent_links.revoked_keep,
+            limits.agent_links.pending_ttl,
+        ) {
             match fs::remove_file(self.agent_link_path(&gone)) {
                 Ok(()) => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -662,7 +682,8 @@ mod tests {
         agent_links_hold_their_bounds,
         an_agent_link_code_binds_once_in_one_write,
         an_agent_link_is_pending_until_confirmed,
-        agent_link_counts_ignore_revoked_links_and_old_revoked_links_go
+        agent_link_counts_ignore_revoked_links_and_old_revoked_links_go,
+        an_unconfirmed_link_lapses_and_stops_counting
     );
 
     fn link(id: &str, person: &str, peer: &str, at: f64) -> AgentLinkRecord {
@@ -910,9 +931,21 @@ mod tests {
             .bind_agent_link(&link("l1", "alice", "aa", 10.0), Limit::at(4))
             .unwrap();
         assert!(registry.agent_link("l1").unwrap().unwrap().pending());
+        assert!(
+            !registry.agent_link("l1").unwrap().unwrap().may_use_tools(),
+            "a pending link is given no tools"
+        );
         let confirmed = registry.confirm_agent_link("l1", 20.0).unwrap().unwrap();
         assert_eq!(confirmed.confirmed_at, Some(20.0));
         assert!(!confirmed.pending());
+        assert!(confirmed.may_use_tools());
+        assert!(
+            !registry
+                .revoke_agent_link("l1", 25.0)
+                .unwrap()
+                .unwrap()
+                .may_use_tools()
+        );
         let again = registry.confirm_agent_link("l1", 30.0).unwrap().unwrap();
         assert_eq!(again.confirmed_at, Some(20.0), "the first time is kept");
         assert!(
@@ -933,6 +966,35 @@ mod tests {
                 .pending(),
             "a revoked link is not confirmed"
         );
+    }
+
+    fn an_unconfirmed_link_lapses_and_stops_counting(store: &dyn Store) {
+        let mut limits = RegistryLimits::default();
+        limits.agent_links.pending_ttl = TimeLimit::secs(100);
+        let registry = store.handle_with(limits);
+        let one = Limit::at(1);
+        for (id, person, peer, at) in [("l1", "alice", "aa", 10.0), ("l2", "bob", "bb", 11.0)] {
+            registry
+                .bind_agent_link(&link(id, person, peer, at), one)
+                .unwrap();
+        }
+        registry.confirm_agent_link("l2", 12.0).unwrap();
+        // Within its time a pending link counts against its person.
+        assert_eq!(
+            registry
+                .bind_agent_link(&link("l3", "alice", "cc", 50.0), one)
+                .unwrap(),
+            AgentLinkBind::PersonFull
+        );
+        // Past it, it does not, and the bind removes it; a confirmed link never lapses.
+        assert_eq!(
+            registry
+                .bind_agent_link(&link("l3", "alice", "cc", 200.0), one)
+                .unwrap(),
+            AgentLinkBind::Bound
+        );
+        assert!(registry.agent_link("l1").unwrap().is_none());
+        assert!(registry.agent_link("l2").unwrap().is_some());
     }
 
     fn agent_link_counts_ignore_revoked_links_and_old_revoked_links_go(store: &dyn Store) {

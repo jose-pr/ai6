@@ -1305,7 +1305,13 @@ and revokes their own links.
 A new link is **pending**: it connects, and is given no tools until the person confirms it in the app or
 with the confirm route, after checking that its peer ID is the one the command printed. Moneypenny reads
 the list with `agent_links` and proposes `propose_agent_link_accept` and `propose_agent_link_revoke`, each
-the person's own Confirm. Only the code itself is kept out of her reach.
+the person's own Confirm. The accept card names the link's label and its relay key's peer ID and says to
+compare that with the peer ID the relay printed, since a confirmed link may be given tools. A link its
+person never confirms lapses after `[registry.limits.agent_links] pending_ttl` (a day): it stops counting
+against `links_per_person`, its key is a key without a link again, and the next bind removes it. Only the
+code itself is kept out of her reach. The list shows `tools`, true only for a live connection whose stream
+was opened on a confirmed link; the conversation that runs on a link reads that, and gives a pending
+link's connection no tool and no MCP token.
 
 What each side keeps. The Registry holds a code only as a SHA-256 digest, for `code_ttl` and one use, and a
 person has one at a time: asking again replaces it. It is spent in the same write that stores the link, so
@@ -1328,14 +1334,23 @@ How a connection is admitted:
    action and has a place left (`links_per_person`). A code used twice, one past `code_ttl` and one that was
    never issued are refused with the same words ("that code is not good"). A stream with no code is
    refused at admission. Either closes the connection at once, and neither is audited one by one: they are
-   counted against the address in the gateway's login limits, which holds an address off with `429` and
-   a `Retry-After` once it has been refused too often, and written to the audit log as one
+   counted against the address in the gateway's login limits, which holds the address off once it has been
+   refused too often (a key without a link from it is closed after its proof, with nothing said), and
+   written to the audit log as one
    `moneypenny.own_agent.refused` record per address per `refusal_window`, with a count of the rest at the
    next window.
 3. A revoked key is no one's: it has the same one stream for a new code.
 
+What an address is held off from is a key without a link, and only after its proof: a linked relay from
+the same address is admitted, and a refusal of a linked key (its person lost the action) is not counted
+against the address. A socket's place in `sockets_per_address` and `sockets` is given back as soon as its
+proof is done, so a linked relay waits only while its address or the gateway has that many sockets still
+proving. Behind a proxy the gateway is not told to read the client's address from (`client_address_header`),
+every client has the proxy's address and these per-address limits count them as one; the gateway says so
+in its log when it starts.
+
 A socket that says nothing costs the gateway a task and no thread; it may hold at most
-`sockets_per_address` sockets from one address, must send its first message and finish its proof within
+`sockets_per_address` sockets from one address and `sockets` in all (more are turned away with `429`), must send its first message and finish its proof within
 `proof_timeout`, and a key without a link must have presented its code within `hello_timeout` of the socket
 opening in all. The link's loop runs on a thread of its own, not on the pool the Registry routes use.
 
@@ -1358,13 +1373,13 @@ another's.
 | The longest message on a link | 1 MiB | `frame_bytes` |
 | A connection says hello within | 30 seconds | `hello_timeout` |
 | A key is proved within | 5 seconds | `proof_timeout` |
-| Sockets proving a key, per address | 32 | `sockets_per_address` |
+| Sockets proving a key, per address and in all | 32 and 256 | `sockets_per_address`, `sockets` |
 | Connections of keys without a link, in all and per address | 8 and 2 | `unlinked`, `unlinked_per_address` |
 | Refused codes of an address are audited as one record per | 60 seconds | `refusal_window` |
 | A permission request their agent forwards waits | 120 seconds, then it is refused | `permission_timeout` (read by the conversation that runs on the link) |
 | A quiet link is checked every | 30 seconds; three silent ones close it | `idle_ping` |
 
-Revoked links are kept for the person to see for `[registry.limits.agent_links] revoked_keep` (90 days) and
+Revoked links are kept for the person to see for `[registry.limits.agent_links] revoked_keep` (90 days), and a link never confirmed lapses after `pending_ttl` (a day), and
 removed by the next bind after that; only links that stand count against `links`. A row of the Registry
 that cannot be read counts as standing for its key and person, so it cannot be bound around.
 

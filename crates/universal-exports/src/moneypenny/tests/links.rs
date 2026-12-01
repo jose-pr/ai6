@@ -257,7 +257,7 @@ async fn a_good_code_binds_a_peer_once() {
     assert_eq!(links_of(&served, "operator-007").len(), 1);
     let refused = audits(&served, "moneypenny.own_agent.refused");
     assert_eq!(refused.len(), 1);
-    assert!(refused[0].target.contains("unknown or used code"));
+    assert!(refused[0].target.contains("unknown, used or expired code"));
 
     // Nothing reversible was stored of the code.
     for audit in served.registry.list_audit(500).unwrap() {
@@ -1009,4 +1009,209 @@ async fn an_upgrade_is_counted_before_anything_is_read_from_the_roster() {
         "six upgrades read the roster not at all"
     );
     drop(held);
+}
+
+#[tokio::test]
+async fn wrong_codes_from_one_address_do_not_stop_a_linked_relay_from_it() {
+    let served = served(AssistantConfig::default()).await;
+    let (code, gateway) = new_code(&served, &served.operator).await;
+    let mut relay = Relay::new();
+    relay.dial(&served, &gateway, hello(&code, "laptop"));
+    bound_link(&served, &relay, "operator-007").await;
+    relay.finished().await;
+
+    // Guesses from this address until it is held off: the sixth is past the gateway's count.
+    for attempt in 0..8 {
+        let mut guesser = Relay::new();
+        guesser.dial(&served, &gateway, hello(&format!("wrong-{attempt}"), "x"));
+        until("the guess to end", || guesser.ended()).await;
+        guesser.finished().await;
+    }
+    // A key without a link is not heard from a held-off address, whatever its code.
+    let (good, _) = new_code(&served, &served.operator).await;
+    let mut stranger = Relay::new();
+    stranger.dial(&served, &gateway, hello(&good, "stranger"));
+    until("the held-off stranger to be closed", || stranger.ended()).await;
+    assert_eq!(
+        links_of(&served, "operator-007").len(),
+        1,
+        "no link was made"
+    );
+    stranger.finished().await;
+
+    // The linked relay, from the same address, is.
+    let mut again = Relay::with(relay.identity.clone());
+    again.dial(&served, &gateway, Some(Vec::new()));
+    until("the linked relay to connect", || {
+        !audits(&served, "moneypenny.own_agent.connected").is_empty()
+    })
+    .await;
+    assert!(again.stream_end().is_none());
+    assert!(!again.ended());
+    again.finished().await;
+}
+
+#[tokio::test]
+async fn the_ceiling_on_sockets_in_proof_is_enforced() {
+    let served = served(own_agent_config(json!({"sockets": 2}))).await;
+    let url = format!(
+        "{}/v1/assistant/agent-link",
+        served.base.replacen("http", "ws", 1)
+    );
+    let first = tokio_tungstenite::connect_async(url.clone()).await.unwrap();
+    let second = tokio_tungstenite::connect_async(url.clone()).await.unwrap();
+    // The per-address count is 32 and holds nothing back here: the ceiling in all does.
+    assert!(tokio_tungstenite::connect_async(url.clone()).await.is_err());
+    drop(first);
+    drop(second);
+    // Sockets that ended give their places back.
+    let mut freed = false;
+    for _ in 0..250 {
+        if tokio_tungstenite::connect_async(url.clone()).await.is_ok() {
+            freed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    assert!(freed, "a place was never given back");
+}
+
+#[tokio::test]
+async fn the_accept_card_names_the_label_and_the_peer_id_to_compare() {
+    let served = served(AssistantConfig::default()).await;
+    served
+        .registry
+        .bind_agent_link(
+            &ai6::AgentLinkRecord::new(
+                "link-1",
+                "operator-007",
+                "the office laptop",
+                "sha256:abc123",
+                now(),
+            ),
+            ai6::Limit::at(4),
+        )
+        .unwrap();
+    let (mut app, job) = accepted(&served, &served.operator, "Accept my new link.").await;
+    let proposed = call_tool(
+        &served,
+        &job.mcp_token,
+        "propose_agent_link_accept",
+        json!({"link_id": "link-1"}),
+    )
+    .await;
+    assert_eq!(proposed["isError"], false, "{proposed}");
+    let frames = finish(&served, &mut app, &job).await;
+    let proposal = proposal_of(&frames);
+    assert_eq!(
+        proposal["request"]["path"],
+        "/v1/user/assistant/agent-links/link-1/confirm"
+    );
+    let summary = proposal["summary"].as_str().unwrap();
+    assert!(summary.contains("sha256:abc123"), "{summary}");
+    assert!(summary.contains("the office laptop"), "{summary}");
+    assert!(
+        summary.contains("compare it with the peer ID the relay printed"),
+        "{summary}"
+    );
+    // Nothing is confirmed until the person confirms the card.
+    assert!(
+        served
+            .registry
+            .agent_link("link-1")
+            .unwrap()
+            .unwrap()
+            .pending()
+    );
+
+    // A link that is not pending, or not theirs, gets no card.
+    served.registry.confirm_agent_link("link-1", now()).unwrap();
+    let again = call_tool(
+        &served,
+        &job.mcp_token,
+        "propose_agent_link_accept",
+        json!({"link_id": "link-1"}),
+    )
+    .await;
+    assert_eq!(again["isError"], true, "{again}");
+}
+
+#[tokio::test]
+async fn a_pending_links_connection_is_given_no_tools_or_mcp_token() {
+    let served = served(AssistantConfig::default()).await;
+    let (code, gateway) = new_code(&served, &served.operator).await;
+    let mut relay = Relay::new();
+    relay.dial(&served, &gateway, hello(&code, "laptop"));
+    let link = bound_link(&served, &relay, "operator-007").await;
+    assert!(link.pending() && !link.may_use_tools());
+    until("the link to be up", || relay.up()).await;
+    let client = reqwest::Client::new();
+    let list = || async {
+        let listed: Value = client
+            .get(route(&served, "/v1/user/assistant/agent-links"))
+            .bearer_auth(&served.operator)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        listed["links"][0].clone()
+    };
+    let listed = list().await;
+    assert_eq!(listed["connected"], true);
+    assert_eq!(
+        listed["tools"], false,
+        "a pending link holds no tools: {listed}"
+    );
+    let granted = |served: &Served| {
+        served
+            .assistant
+            .desk()
+            .tokens
+            .values()
+            .filter(|grant| grant.station == format!("link:{}", link.link_id))
+            .count()
+    };
+    assert_eq!(granted(&served), 0, "and no MCP token");
+
+    // The same key connecting again before it is confirmed is a known key with a link, and is
+    // still given nothing.
+    let mut again = Relay::with(relay.identity.clone());
+    again.dial(&served, &gateway, Some(Vec::new()));
+    until("the pending key to be recognised", || {
+        !audits(&served, "moneypenny.own_agent.connected").is_empty()
+    })
+    .await;
+    until("the first connection to be replaced", || relay.ended()).await;
+    let listed = list().await;
+    assert_eq!(listed["connected"], true, "{listed}");
+    assert_eq!(listed["tools"], false, "{listed}");
+    assert_eq!(granted(&served), 0);
+    again.finished().await;
+
+    // Confirmed, a connection that opens its stream afterwards may be given them.
+    let confirm = client
+        .post(route(
+            &served,
+            &format!("/v1/user/assistant/agent-links/{}/confirm", link.link_id),
+        ))
+        .bearer_auth(&served.operator)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(confirm.status(), 200);
+    let mut next = Relay::with(relay.identity.clone());
+    next.dial(&served, &gateway, Some(Vec::new()));
+    let mut given = false;
+    for _ in 0..250 {
+        if list().await["tools"] == true {
+            given = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    assert!(given, "the confirmed link was never given tools");
+    relay.finished().await;
+    next.finished().await;
 }

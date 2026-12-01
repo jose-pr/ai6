@@ -36,6 +36,9 @@ pub(crate) async fn prepare(
             .await
             .map(|()| None),
         "propose_oo_preferences" => oo_preferences(gateway, bearer, draft).await.map(|()| None),
+        "propose_agent_link_accept" => agent_link_accept(gateway, bearer, input, draft)
+            .await
+            .map(|()| None),
         "propose_report_change" => report(gateway, bearer, input, draft).await.map(|()| None),
         "propose_agent_change" => agent_role(gateway, bearer, input, draft)
             .await
@@ -734,6 +737,54 @@ async fn oo_preferences(gateway: &Gateway, bearer: &str, draft: &mut Draft) -> R
         } else {
             lines.join("; ")
         }
+    );
+    Ok(())
+}
+
+/// `propose_agent_link_accept`: the pending link must be one of the person's own, and the card names
+/// its label and the relay key's peer ID, which the person compares with the one the relay printed
+/// before confirming: that comparison is what stops a stranger's relay becoming theirs.
+async fn agent_link_accept(
+    gateway: &Gateway,
+    bearer: &str,
+    input: &Map<String, Value>,
+    draft: &mut Draft,
+) -> Result<(), Outcome> {
+    let wanted = input
+        .get("link_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let path = "/v1/user/assistant/agent-links".to_owned();
+    let (status, value) = ask(gateway, bearer, Method::GET, path, None).await?;
+    if !status.is_success() {
+        return Err(refused(tools::refusal(
+            status,
+            &value,
+            gateway_limits(gateway).result_chars,
+        )));
+    }
+    let found = value
+        .get("links")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|each| each.get("link_id").and_then(Value::as_str) == Some(wanted))
+        .ok_or_else(|| {
+            refused(format!(
+                "there is no link {wanted:?} among the person's own; agent_links lists them"
+            ))
+        })?;
+    if found.get("pending") != Some(&Value::Bool(true)) || !found["revoked_at"].is_null() {
+        return Err(refused(format!(
+            "the link {wanted:?} is not waiting for the person's confirmation"
+        )));
+    }
+    draft.summary = format!(
+        "Confirm the pending link {wanted} \"{}\" to the person's own agent. Its relay key is {}: \
+         compare it with the peer ID the relay printed (\"this agent's peer ID\") and confirm only \
+         if they are the same, since a confirmed link may be given tools",
+        field(found, "label"),
+        field(found, "peer_id"),
     );
     Ok(())
 }

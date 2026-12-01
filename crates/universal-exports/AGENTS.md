@@ -784,12 +784,12 @@ read when a socket opens from the config the gateway already holds.
   manager's (`404` to the rest); the record is revoked, the live connection closed and
   `Assistant::withdraw_link_tokens` drops every tool token whose `Grant.station` is `link:{id}`, and only then
   `moneypenny.own_agent.revoked` is audited; the answer says `audited: false` when that failed and the revoke
-  stands. A pending link connects and is given no tools: the conversation of Phase 3 grants tokens to a link
+  stands. A pending link connects and is given no tools: the conversation that attaches later grants tokens to a link
   with `!pending()` only.
 - `GET /v1/assistant/agent-link`: a WebSocket of binary messages carrying a cabuya link. No bearer: the
   proof is the credential (`auth::prove`, Noise; `Trust::asked` admitting any proven key). Before anything
   else is read it is `503` without Moneypenny or the key, `429` with `Retry-After` for an address held off
-  (refused too often, by the gateway's resume guard) or past `sockets_per_address` sockets. A socket costs a
+  (refused too often, by the gateway's resume guard; read after the proof, for a key without a link only) or past `sockets_per_address` or `sockets` sockets. A socket costs a
   task until its first message arrives (`SocketChannel::first_message`), then a thread of its own (not the
   blocking pool) that proves within `proof_timeout` and serves the link. A key with an unrevoked link is
   recognised at once and holds no place; its person is asked again, `connections_per_person` bounds the
@@ -800,7 +800,7 @@ read when a socket opens from the config the gateway already holds.
   the address, audited once per `refusal_window` with a count (`.refused`). `hello_timeout` is counted from
   the socket opening. A connection is rechecked each second (the link not revoked, the person holding the
   action), so a revoke on another gateway reaches it within about a second; `.disconnected` on the way out.
-  The `acp/1` stream is held and its lines are not read yet: the conversation is `link` Phase 3.
+  The `acp/1` stream is held and its lines are not read yet: the conversation that attaches later reads them.
 - `SocketChannel` (`links/socket.rs`) is the accepted axum WebSocket as a `coqui_transport_web::Channel`
   (read-ahead bounded in messages and in bytes, send waits 250 ms for room before `NoProgress`).
 - Moneypenny: `agent_links` reads the list, `propose_agent_link_revoke` and `propose_agent_link_accept`

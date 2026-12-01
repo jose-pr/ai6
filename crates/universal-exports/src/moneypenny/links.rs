@@ -57,6 +57,9 @@ const ACP: &str = "acp/1";
 const CLAIM_LINK: &str = "link";
 /// A claim on the record of a key nobody has linked, or whose link was revoked.
 const CLAIM_PROVISIONAL: &str = "provisional";
+/// A claim on the record of a key whose link its person confirmed: the only stream that may be
+/// given tools.
+const CLAIM_TOOLS: &str = "tools";
 /// The audit action of every refusal.
 const REFUSED: &str = "moneypenny.own_agent.refused";
 /// Messages the link may carry when `frame_bytes` is `none`: the link library's own bound.
@@ -90,6 +93,9 @@ struct Conn {
     bound: AtomicBool,
     /// This connection was refused: a code, or a stream with none.
     refused: AtomicBool,
+    /// Its stream was opened on a confirmed link and may be given tools. The conversation that attaches later reads this and
+    /// gives a pending link's connection no tool and no MCP token.
+    tools: AtomicBool,
     /// The link it serves, once it is known and counted among the live ones.
     link: Mutex<Option<AgentLinkRecord>>,
     /// The place it holds while its key has no link.
@@ -104,6 +110,7 @@ impl Conn {
             bind_started: AtomicBool::new(false),
             bound: AtomicBool::new(false),
             refused: AtomicBool::new(false),
+            tools: AtomicBool::new(false),
             link: Mutex::new(None),
             place: Mutex::new(None),
         }
@@ -144,6 +151,7 @@ struct Refusals {
 struct Places {
     unlinked: usize,
     unlinked_by: HashMap<IpAddr, usize>,
+    sockets: usize,
     sockets_by: HashMap<IpAddr, usize>,
 }
 
@@ -181,6 +189,7 @@ struct SocketPlace {
 impl Drop for SocketPlace {
     fn drop(&mut self) {
         let mut places = self.links.places();
+        places.sockets = places.sockets.saturating_sub(1);
         if let Some(held) = places.sockets_by.get_mut(&self.source) {
             *held = held.saturating_sub(1);
             if *held == 0 {
@@ -248,15 +257,25 @@ impl Links {
         self.live.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A place for a socket from `source` to prove its key, unless `limit` from that address do.
-    fn take_socket(self: &Arc<Self>, source: IpAddr, limit: Limit) -> Option<SocketPlace> {
+    /// A place for a socket from `source` to prove its key, unless `per_address` from that address
+    /// or `global` in all already hold one.
+    fn take_socket(
+        self: &Arc<Self>,
+        source: IpAddr,
+        per_address: Limit,
+        global: Limit,
+    ) -> Option<SocketPlace> {
         let source = network(source);
         let mut places = self.places();
-        let held = places.sockets_by.entry(source).or_insert(0);
-        if !limit.allows(*held + 1) {
+        let (all, here) = (
+            places.sockets,
+            places.sockets_by.get(&source).copied().unwrap_or(0),
+        );
+        if !global.allows(all + 1) || !per_address.allows(here + 1) {
             return None;
         }
-        *held += 1;
+        places.sockets += 1;
+        *places.sockets_by.entry(source).or_insert(0) += 1;
         Some(SocketPlace {
             links: self.clone(),
             source,
@@ -380,6 +399,13 @@ impl Links {
     fn connected(&self, link_id: &str) -> bool {
         self.live().get(link_id).is_some_and(|conn| !conn.closed())
     }
+
+    /// Whether the live connection of `link_id` opened its stream on a confirmed link.
+    fn tools(&self, link_id: &str) -> bool {
+        self.live()
+            .get(link_id)
+            .is_some_and(|conn| !conn.closed() && conn.tools.load(Ordering::SeqCst))
+    }
 }
 
 impl Assistant {
@@ -458,8 +484,10 @@ impl Context {
     /// A refusal from this connection's address: counted against the address, which is held off
     /// once it has been refused too often, and audited once per window with a count of the
     /// rest. What an unauthenticated peer can make the Registry write is bounded by that.
-    fn refuse(&self, actor: &str, target: &str) {
-        if let Some(wait) = self.refusals.tried_address(self.source) {
+    fn refuse(&self, actor: &str, target: &str, unknown_key: bool) {
+        // A linked key refused (its person lost the action) is no guess at a code, and does not
+        // hold its address off from the relays that are linked.
+        if unknown_key && let Some(wait) = self.refusals.tried_address(self.source) {
             self.links.hold(self.source, wait);
         }
         let window = self.settings.refusal_window.0;
@@ -488,12 +516,15 @@ impl Context {
     fn bind(&self, peer: &str, code: &str, label: &str) -> Result<AgentLinkRecord, Refusal> {
         let digest = digest(code);
         let at = now();
-        if let Some(person_id) = self
+        // A code nobody holds, or that lapsed, is refused on a read: a wrong guess is no write.
+        let Some(person_id) = self
             .registry
             .agent_link_code_person(&digest, at)
             .map_err(|_| Refusal::Failed)?
-            && !self.authority.allows(&person_id)
-        {
+        else {
+            return Err(Refusal::Code(CodeRefusal::Unknown));
+        };
+        if !self.authority.allows(&person_id) {
             let _ = self.registry.remove_agent_link_code(&digest);
             return Err(Refusal::NotAllowed(person_id));
         }
@@ -518,11 +549,17 @@ impl Context {
         }
     }
 
-    /// Whether the link and its person still stand: the record not revoked and the person still
-    /// holding the action.
+    /// Whether `link` still admits its key: not revoked, and not a link its person never
+    /// confirmed in time.
+    fn stands(&self, link: &AgentLinkRecord) -> bool {
+        !link.revoked() && !link.lapsed(now(), self.registry.limits().agent_links.pending_ttl)
+    }
+
+    /// Whether the link and its person still stand: the record not revoked or lapsed and the
+    /// person still holding the action.
     fn standing(&self, link_id: &str) -> bool {
         match self.registry.agent_link(link_id) {
-            Ok(Some(link)) => !link.revoked() && self.authority.allows(&link.person_id),
+            Ok(Some(link)) => self.stands(&link) && self.authority.allows(&link.person_id),
             _ => false,
         }
     }
@@ -561,7 +598,7 @@ impl Refusal {
     /// What the audit record says, and whose it is when the code named a person.
     fn audited(&self) -> (&'static str, Option<&str>) {
         match self {
-            Self::Code(CodeRefusal::Unknown) => ("unknown or used code", None),
+            Self::Code(CodeRefusal::Unknown) => ("unknown, used or expired code", None),
             Self::Code(CodeRefusal::Expired) => ("expired code", None),
             Self::NotAllowed(person) => (
                 "the person no longer holds assistant.own_agent",
@@ -618,15 +655,19 @@ impl PeerStore for LinkPeers {
             .agent_link_for_peer(peer)
             .map_err(|error| cabuya::Error::Identity(error.to_string()))?;
         match link {
-            Some(link) if !link.revoked() => {
+            Some(link) if self.context.stands(&link) => {
                 if !self.context.authority.allows(&link.person_id) {
                     return Ok(None);
                 }
-                Ok(Some(
-                    PeerRecord::new(peer)
-                        .claiming(CLAIM_LINK, &link.link_id)
-                        .granting(ACP),
-                ))
+                let mut record = PeerRecord::new(peer)
+                    .claiming(CLAIM_LINK, &link.link_id)
+                    .granting(ACP);
+                // What the conversation may be given is the record's to say, and a pending link
+                // is given nothing: only a confirmed link's stream carries this claim.
+                if link.may_use_tools() {
+                    record = record.claiming(CLAIM_TOOLS, "yes");
+                }
+                Ok(Some(record))
             }
             // No link, or a revoked one: this key may present a code, and nothing else.
             _ => Ok(Some(
@@ -651,7 +692,7 @@ impl PeerStore for LinkPeers {
 }
 
 /// Serves one proven peer's streams: a key nobody linked presents its code once; a linked key's
-/// `acp/1` stream is held for the conversation that Phase 3 attaches.
+/// `acp/1` stream is held for the conversation that attaches later.
 fn handle(
     stream: &dyn LinkStream,
     accepted: &link::Accepted,
@@ -687,7 +728,7 @@ fn handle(
                     .links
                     .register(&link, conn, context.settings.connections_per_person)
                 {
-                    context.refuse(&link.person_id, "connections_per_person reached");
+                    context.refuse(&link.person_id, "connections_per_person reached", false);
                     conn.close();
                     return;
                 }
@@ -697,6 +738,7 @@ fn handle(
                 context.refuse(
                     person.unwrap_or(&format!("peer {}", accepted.peer)),
                     &format!("{} {why}", accepted.peer),
+                    true,
                 );
                 conn.refused.store(true, Ordering::SeqCst);
                 stream.close_with(CloseReason::Refused, refusal.said());
@@ -704,6 +746,8 @@ fn handle(
             }
         }
     }
+    conn.tools
+        .store(accepted.claims.contains_key(CLAIM_TOOLS), Ordering::SeqCst);
     hold(stream, conn);
 }
 
@@ -714,7 +758,7 @@ fn hold(stream: &dyn LinkStream, conn: &Conn) {
             return;
         }
         match stream.receive(Some(Duration::from_millis(250))) {
-            // What the agent says is read by the conversation that Phase 3 attaches here.
+            // What the agent says is read by the conversation that attaches here later.
             Ok(Some(_)) | Err(Failure::Timeout) => {}
             Ok(None) | Err(_) => return,
         }
@@ -730,6 +774,7 @@ fn admit_known(context: &Arc<Context>, conn: &Arc<Conn>, link: AgentLinkRecord) 
                 "{} the person no longer holds assistant.own_agent",
                 link.link_id
             ),
+            false,
         );
         conn.close();
         return;
@@ -741,6 +786,7 @@ fn admit_known(context: &Arc<Context>, conn: &Arc<Conn>, link: AgentLinkRecord) 
         context.refuse(
             &link.person_id,
             &format!("{} connections_per_person reached", link.link_id),
+            false,
         );
         conn.close();
         return;
@@ -784,7 +830,12 @@ fn run(channel: &SocketChannel, context: &Arc<Context>, proving: SocketPlace, st
     // A key with a link is recognised at once and costs no place; any other holds one while it
     // may present a code.
     match context.registry.agent_link_for_peer(&peer) {
-        Ok(Some(link)) if !link.revoked() => admit_known(context, &conn, link),
+        Ok(Some(link)) if context.stands(&link) => admit_known(context, &conn, link),
+        Ok(_) if context.links.held_off(context.source).is_some() => {
+            // Refused too often from this address: a key without a link is not heard, and a
+            // linked relay behind the same address was admitted above.
+            conn.close();
+        }
         Ok(_) => {
             match context.links.take_unlinked(
                 context.source,
@@ -795,7 +846,11 @@ fn run(channel: &SocketChannel, context: &Arc<Context>, proving: SocketPlace, st
                     *conn.place.lock().unwrap_or_else(PoisonError::into_inner) = Some(place);
                 }
                 None => {
-                    context.refuse(&format!("peer {peer}"), "no place for a key without a link");
+                    context.refuse(
+                        &format!("peer {peer}"),
+                        "no place for a key without a link",
+                        true,
+                    );
                     conn.close();
                 }
             }
@@ -878,7 +933,7 @@ fn admit(
         return Ok(());
     }
     if !conn.refused.swap(true, Ordering::SeqCst) {
-        context.refuse("a key without a link", "a stream with no code");
+        context.refuse("a key without a link", "a stream with no code", true);
     }
     Err("a key that is not linked presents a code first")
 }
@@ -981,8 +1036,9 @@ async fn filed(
     .map_err(|_| ApiError::internal())
 }
 
-fn link_json(link: &AgentLinkRecord, connected: bool) -> Value {
+fn link_json(link: &AgentLinkRecord, connected: bool, tools: bool) -> Value {
     json!({
+        "tools": tools,
         "link_id": link.link_id,
         "person_id": link.person_id,
         "label": link.label,
@@ -1009,12 +1065,13 @@ pub(crate) async fn create(
     let served = prepare(&gateway)?;
     let registry = served.registry.clone();
     let owner = person.id.clone();
+    let (at_now, lapse) = (now(), served.registry.limits().agent_links.pending_ttl);
     let standing = tokio::task::spawn_blocking(move || registry.agent_links(Some(&owner)))
         .await
         .map_err(|_| ApiError::internal())?
         .map_err(|_| ApiError::internal())?
         .iter()
-        .filter(|link| !link.revoked())
+        .filter(|link| !link.revoked() && !link.lapsed(at_now, lapse))
         .count();
     if !settings.links_per_person.allows(standing + 1) {
         return Err(ApiError::refused(
@@ -1103,7 +1160,13 @@ pub(crate) async fn list(
         .map_err(|_| ApiError::internal())?;
     let links: Vec<_> = links
         .iter()
-        .map(|link| link_json(link, served.links.connected(&link.link_id)))
+        .map(|link| {
+            link_json(
+                link,
+                served.links.connected(&link.link_id),
+                served.links.tools(&link.link_id),
+            )
+        })
         .collect();
     Ok((
         [(CACHE_CONTROL, "no-store")],
@@ -1217,7 +1280,11 @@ pub(crate) async fn confirm(
         .ok_or_else(ApiError::not_found)?;
     Ok((
         [(CACHE_CONTROL, "no-store")],
-        Json(link_json(&link, served.links.connected(&id))),
+        Json(link_json(
+            &link,
+            served.links.connected(&id),
+            served.links.tools(&id),
+        )),
     )
         .into_response())
 }
@@ -1261,10 +1328,8 @@ pub(crate) async fn socket(
     let settings = assistant.config().own_agent.clone();
     let address = connection.map(|Extension(axum::extract::ConnectInfo(address))| address);
     let source = gateway.login_guard().source(&headers, address);
-    if let Some(wait) = links.held_off(source) {
-        return busy(wait);
-    }
-    let Some(proving) = links.take_socket(source, settings.sockets_per_address) else {
+    let Some(proving) = links.take_socket(source, settings.sockets_per_address, settings.sockets)
+    else {
         return busy(Duration::from_secs(5));
     };
     let context = Arc::new(Context {

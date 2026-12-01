@@ -785,6 +785,50 @@ mod tests {
     }
 
     #[test]
+    fn a_wrong_agent_link_code_moves_no_clock_and_writes_nothing() {
+        use crate::bounds::Limit;
+        use crate::directorates::registry::agent_links::{AgentLinkStore, CodeBind};
+
+        fn clocks(registry: &SqlRegistry) -> Vec<i64> {
+            registry
+                .db
+                .read(|tx| tx.query("SELECT revision FROM ai6_clock ORDER BY name", &[]))
+                .unwrap()
+                .iter()
+                .map(|row| row.int(0).unwrap())
+                .collect()
+        }
+
+        on_each_database(|location| {
+            let registry = SqlRegistry::open(location).unwrap();
+            registry
+                .put_agent_link_code("held", "alice", 1_000.0, 10.0)
+                .unwrap();
+            let before = clocks(&registry);
+            for guess in 0..20 {
+                assert_eq!(
+                    registry
+                        .bind_agent_link_by_code(
+                            &format!("guess{guess}"),
+                            "l1",
+                            "x",
+                            "sha256:aa",
+                            20.0,
+                            Limit::at(4),
+                        )
+                        .unwrap(),
+                    CodeBind::UnknownCode
+                );
+            }
+            assert_eq!(clocks(&registry), before, "a wrong code is not a write");
+            assert_eq!(
+                registry.agent_link_code_person("held", 20.0).unwrap(),
+                Some("alice".to_owned())
+            );
+        });
+    }
+
+    #[test]
     fn an_unreadable_agent_link_row_still_counts_as_standing_for_its_key_and_person() {
         use crate::bounds::Limit;
         use crate::directorates::registry::agent_links::{

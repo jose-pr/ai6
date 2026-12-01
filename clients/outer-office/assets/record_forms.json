@@ -5402,6 +5402,26 @@
               "description": "Sockets from one address that have not finished proving a key; waiting for the first message costs no thread.",
               "default": 32
             },
+            "sockets": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Sockets proving a key, in all",
+              "description": "Sockets from all addresses together that have not finished proving a key; one more is turned away with 429. Each holds a thread once it has sent its first message.",
+              "default": 256
+            },
             "proof_timeout": {
               "type": "number",
               "minimum": 0,
@@ -5454,6 +5474,7 @@
             "unlinked": 8,
             "unlinked_per_address": 2,
             "sockets_per_address": 32,
+            "sockets": 256,
             "proof_timeout": 5.0,
             "connections_per_person": 4,
             "refusal_window": 60.0
@@ -13709,6 +13730,28 @@
                   "description": "Seconds a revoked link is kept for the person to see; past it the next bind removes it.",
                   "default": 7776000.0
                 },
+                "pending_ttl": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "format": "seconds"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "none"
+                      ],
+                      "x-enum-labels": {
+                        "none": "No limit"
+                      }
+                    }
+                  ],
+                  "format": "seconds",
+                  "title": "A link waits to be confirmed for",
+                  "description": "Seconds a link may wait for its person to confirm it; past it the link no longer counts and the next bind removes it.",
+                  "default": 86400.0
+                },
                 "text_bytes": {
                   "anyOf": [
                     {
@@ -13738,6 +13781,7 @@
                 "record_bytes": 4096,
                 "links": 100000,
                 "revoked_keep": 7776000.0,
+                "pending_ttl": 86400.0,
                 "text_bytes": 512
               }
             },
@@ -17052,6 +17096,7 @@
               "record_bytes": 4096,
               "links": 100000,
               "revoked_keep": 7776000.0,
+              "pending_ttl": 86400.0,
               "text_bytes": 512
             },
             "agent_roles": {

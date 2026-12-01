@@ -435,6 +435,11 @@ async fn run(cli: Cli) -> Result<(), String> {
             });
         }
     }
+    if let Some(weakening) =
+        agent_link_address_weakening(tls.is_some(), record.client_address_header.is_some())
+    {
+        log("universal-exports", SettingsNotice::configured(weakening));
+    }
     let liaison_settings = &settings.located.value.unex.liaison;
     if liaison_settings.listen.is_some() || !liaison_settings.peer.is_empty() {
         gateway = gateway.with_liaison(
@@ -1401,6 +1406,15 @@ async fn shutdown_signal() {
 
 /// What a public link gives up when pages share the API's origin: an outsider then sees a page
 /// she made under the app's own address.
+/// What the agent link's per-address limits cannot do when a proxy is in front and the gateway is not
+/// told where to read the client's address: a gateway with no TLS of its own serves behind one, since
+/// its public origin is https.
+fn agent_link_address_weakening(own_tls: bool, address_header: bool) -> Option<&'static str> {
+    (!own_tls && !address_header).then_some(
+        "the agent link route (/v1/assistant/agent-link) counts sockets, refused codes and places per \n         address, and with no `client_address_header` and no TLS of its own the gateway sees only its \n         proxy's address, so those limits count every client as one",
+    )
+}
+
 fn public_pages_weakening(own_origin: bool, public: bool) -> Option<&'static str> {
     (public && !own_origin).then_some(
         "[assistant.pages] public is set to true (default false) with no [unex.pages] origin: a public link shows a page \
@@ -1438,6 +1452,14 @@ mod tests {
         assert!(super::public_pages_weakening(false, true).is_some());
         assert!(super::public_pages_weakening(true, true).is_none());
         assert!(super::public_pages_weakening(false, false).is_none());
+    }
+
+    #[test]
+    fn a_gateway_behind_a_proxy_that_cannot_tell_clients_apart_reports_the_agent_link_limits() {
+        let line = super::agent_link_address_weakening(false, false).unwrap();
+        assert!(line.contains("/v1/assistant/agent-link"), "{line}");
+        assert!(super::agent_link_address_weakening(false, true).is_none());
+        assert!(super::agent_link_address_weakening(true, false).is_none());
     }
 
     use super::*;

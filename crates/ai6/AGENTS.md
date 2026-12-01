@@ -905,8 +905,8 @@ impl AssistantSettings { pub fn pages(&self) -> &AssistantPageLimits;
                          pub fn with_pages(self, pages: AssistantPageLimits) -> Self; }
 pub struct AssistantOwnAgentLimits { pub code_ttl, hello_timeout, permission_timeout, idle_ping,
     proof_timeout, refusal_window: Seconds, pub links_per_person, frame_bytes, unlinked, unlinked_per_address,
-    sockets_per_address, connections_per_person: Limit }   // [assistant.own_agent]: 300 s, 30 s, 120 s, 30 s, 5 s, 60 s;
-    // 4, 1 MiB, 8, 2, 32, 4; validate() refuses a zero; weakenings() reports every raised bound but idle_ping and
+    sockets_per_address, sockets, connections_per_person: Limit }   // [assistant.own_agent]: 300 s, 30 s, 120 s, 30 s, 5 s, 60 s;
+    // 4, 1 MiB, 8, 2, 32 (256 in all), 4; validate() refuses a zero; weakenings() reports every raised bound but idle_ping and
     // refusal_window (pace)
 impl AssistantSettings { pub fn own_agent(&self) -> &AssistantOwnAgentLimits;
                          pub fn with_own_agent(self, own_agent: AssistantOwnAgentLimits) -> Self; }
@@ -1342,7 +1342,7 @@ pub struct SignInPolicyProvider { provider: String /* default "coqui_signin_rule
 /// that stands, else the latest revoked), `revoke_agent_link(id, at)` (a revoked link keeps its
 /// first time and its record), `touch_agent_link(id, at, within)`. Files `agent-links/ID.json`;
 /// SQL table `ai6_agent_links` (step `017.agent_links`); limits at `[registry.limits.agent_links]`
-/// (`AgentLinkLimits`: record_bytes, links (standing ones), text_bytes, revoked_keep 90 days); files `agent-link-codes/DIGEST.json`, table `ai6_agent_link_codes` (step `018.agent_link_codes`).
+/// (`AgentLinkLimits`: record_bytes, links (standing ones), text_bytes, revoked_keep 90 days, pending_ttl 1 day); `AgentLinkRecord::may_use_tools()` (confirmed and not revoked) and `lapsed(now, ttl)` (pending too long: no longer counts, removed by the next bind); files `agent-link-codes/DIGEST.json`, table `ai6_agent_link_codes` (step `018.agent_link_codes`).
 /// Personal API keys. The Registry holds the record (`ApiKeyRecord`: id = the key provider's
 /// account ID, account, owner, owner_name, name, scopes `ACTION@SCOPE`, created_at, expires_at,
 /// last_used_at); the secret and its hash are the key provider's. `ApiKeyStore`: `put_api_key`,
