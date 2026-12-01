@@ -3,7 +3,8 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../assistant/chat_layout.dart' show keyTypesCharacter;
+import 'package:xterm2/xterm.dart' show TerminalView;
+
 import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
 import 'oo_shell.dart' show OoBreakpoints;
@@ -70,6 +71,17 @@ class OoSearch extends StatefulWidget {
   State<OoSearch> createState() => _OoSearchState();
 }
 
+/// Whether [focused] is a terminal or a text input, which keep Ctrl+K for themselves (a shell
+/// and an editor both use it to kill a line) and are never taken from by the palette.
+bool focusTakesKeys(FocusNode? focused) {
+  final context = focused?.context;
+  if (context == null) return false;
+  return context.widget is EditableText ||
+      context.widget is TerminalView ||
+      context.findAncestorWidgetOfExactType<EditableText>() != null ||
+      context.findAncestorWidgetOfExactType<TerminalView>() != null;
+}
+
 class _OoSearchState extends State<OoSearch> {
   final _controller = SearchController();
 
@@ -95,7 +107,7 @@ class _OoSearchState extends State<OoSearch> {
     if (!(mac ? keyboard.isMetaPressed : keyboard.isControlPressed) ||
         keyboard.isAltPressed ||
         keyboard.isShiftPressed ||
-        keyTypesCharacter(event, FocusManager.instance.primaryFocus) ||
+        focusTakesKeys(FocusManager.instance.primaryFocus) ||
         !_controller.isAttached) {
       return false;
     }

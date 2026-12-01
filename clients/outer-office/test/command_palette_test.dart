@@ -6,8 +6,12 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/main.dart';
+import 'package:outer_office/forms/form_host.dart'
+    show flutterMaterialLocalizations;
 import 'package:outer_office/roster/roster_page.dart' show ConfigurationRecords;
+import 'package:outer_office/shell/oo_search.dart' show focusTakesKeys;
 import 'package:outer_office/widgets/oo_entity_hub.dart';
+import 'package:xterm2/xterm.dart' show Terminal, TerminalView;
 
 import 'shell_test.dart' show demoAt;
 
@@ -31,6 +35,7 @@ Finder result(String text) => find.byWidgetPredicate(
 );
 
 void main() {
+  keyTests();
   for (final size in [const Size(1400, 900), const Size(390, 844)]) {
     testWidgets('finds a page at ${size.width} px', (tester) async {
       await demoAt(tester, size);
@@ -228,4 +233,44 @@ void main() {
       expect(result('Agent Fable'), findsNothing);
     },
   );
+}
+
+void keyTests() {
+  testWidgets('Ctrl+K stays with a focused terminal and a text field', (
+    tester,
+  ) async {
+    final terminalFocus = FocusNode();
+    final fieldFocus = FocusNode();
+    final plainFocus = FocusNode();
+    addTearDown(terminalFocus.dispose);
+    addTearDown(fieldFocus.dispose);
+    addTearDown(plainFocus.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: const [flutterMaterialLocalizations],
+        home: Scaffold(
+          body: Column(
+            children: [
+              SizedBox(
+                height: 200,
+                child: TerminalView(Terminal(), focusNode: terminalFocus),
+              ),
+              TextField(focusNode: fieldFocus),
+              Focus(focusNode: plainFocus, child: const SizedBox(height: 10)),
+            ],
+          ),
+        ),
+      ),
+    );
+    terminalFocus.requestFocus();
+    await tester.pump();
+    expect(focusTakesKeys(FocusManager.instance.primaryFocus), isTrue);
+    fieldFocus.requestFocus();
+    await tester.pump();
+    expect(focusTakesKeys(FocusManager.instance.primaryFocus), isTrue);
+    plainFocus.requestFocus();
+    await tester.pump();
+    expect(focusTakesKeys(FocusManager.instance.primaryFocus), isFalse);
+    expect(focusTakesKeys(null), isFalse);
+  });
 }

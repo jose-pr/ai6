@@ -485,7 +485,7 @@ void main() {
     expect(find.text('Run run-1'), findsOneWidget);
   });
 
-  testWidgets('Ctrl+K opens search from the page and from a field', (
+  testWidgets('Ctrl+K opens search from the page, never from a text field', (
     tester,
   ) async {
     final board = await signedIn(Gateway());
@@ -500,26 +500,27 @@ void main() {
       findsNothing,
       reason: "Overview has only its lists' search fields",
     );
-    await tester.tap(find.byTooltip('Ask Moneypenny (Ctrl+Alt+I)'));
-    await tester.pumpAndSettle();
-    expect(field, findsOneWidget, reason: "Moneypenny's composer");
+    // From the page, with no field focused, it opens the search.
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
-    expect(field, findsNWidgets(2), reason: 'the search view opened');
+    expect(field, findsOneWidget, reason: 'the search view opened');
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
-    expect(field, findsOneWidget);
+    expect(field, findsNothing);
 
-    // A key press without a character, in a text field, is the shortcut as well.
+    // In a text field Ctrl+K is the field's: the palette does not take it.
+    await tester.tap(find.byTooltip('Ask Moneypenny (Ctrl+Alt+I)'));
+    await tester.pumpAndSettle();
+    expect(field, findsOneWidget, reason: "Moneypenny's composer");
     await tester.tap(field);
     await tester.pump();
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
-    expect(field, findsNWidgets(2));
+    expect(field, findsOneWidget, reason: 'no search view over a text field');
   });
 
   testWidgets('the same keys typing a character in a text field do not open '
