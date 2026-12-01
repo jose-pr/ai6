@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 
 - Moneypenny conversations can run over a person's confirmed own-agent link (`runner: {"kind": "own_agent", "link_id"}`), speaking ACP with her MCP tools, model and effort options, manual/plan/auto/full-access permission modes, cancellation, resume/load reconnect recovery, mandatory `moneypenny.own_agent.mcp` tool auditing, and `GET /v1/user/assistant/conversations/{id}/transcript` Markdown downloads.
+  A link carries one conversation at a time; the agent's "allow once" option is the only one a click or a mode sends (its "allow always" only when nothing else allows, said so on the card), and plan mode allows `read`, `search` and `think` only; its tool token lasts `[assistant.own_agent] token_ttl` and is new for each connection; what it files or publishes through that token waits as a proposal; and `[assistant.own_agent]` gains `pending_permissions`, `log_rows_per_minute`, `token_ttl` and `card_input_bytes`.
 
 ### Changed
 

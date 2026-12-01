@@ -1519,11 +1519,14 @@ async fn handle_permission(
         Refuse,
         Ask,
     }
-    let read_like = matches!(kind.as_deref(), Some("read" | "search" | "think" | "fetch"));
+    // Plan allows what only looks: a fetch sends the machine's data out, so it asks like the rest
+    // would in the other modes, and is refused here.
+    let looks = matches!(kind.as_deref(), Some("read" | "search" | "think"));
+    let read_like = looks || kind.as_deref() == Some("fetch");
     let action = match mode {
         PermissionMode::FullAccess => Action::Allow,
         PermissionMode::Plan => {
-            if read_like {
+            if looks {
                 Action::Allow
             } else {
                 Action::Refuse

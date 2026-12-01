@@ -1714,3 +1714,20 @@ async fn a_transcript_fences_what_an_agent_wrote_so_it_makes_no_heading() {
     assert_eq!(headings, 1, "the forged heading is fenced: {transcript}");
     relay.finished().await;
 }
+
+#[tokio::test]
+async fn plan_mode_refuses_a_fetch_as_it_would_send_the_machine_s_data_out() {
+    let (served, mut relay, link_id) =
+        setup_confirmed_agent(AssistantConfig::default(), &[("FAKE_ASK", "fetch")]).await;
+    let (mut socket, _) = open_ws_with_hello(&served, own_agent_hello(&served, &link_id)).await;
+    ws_send(&mut socket, json!({"type": "set_mode", "mode": "plan"})).await;
+    super::receive_until(&mut socket, |frame| frame["type"] == "permission_mode").await;
+    ws_send(&mut socket, json!({"type": "message", "text": "fetch it"})).await;
+    let frames = collect_until_idle(&mut socket).await;
+    assert!(card_of(&frames).is_none(), "{frames:?}");
+    assert!(
+        joined_moneypenny_text(&frames).contains("asked:no"),
+        "{frames:?}"
+    );
+    relay.finished().await;
+}

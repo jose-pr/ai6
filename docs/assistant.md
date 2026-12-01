@@ -1403,6 +1403,38 @@ settings are read when a socket opens, from the gateway's loaded roster, so a so
 accepted never reads the roster. A key that is trusted is a key kept somewhere: whoever holds the relay's
 private key is that person's agent, so keep it as private as the agent's own login.
 
+### A conversation on a link
+
+A link carries one conversation at a time: while one holds its stream, a second conversation opened on the
+same link answers "Your agent is busy in another conversation." and the first keeps working. The agent is
+heard only for the session the conversation opened, and its tool calls, text and permission requests count
+only while a message of the person's is being answered; its tool token lasts `token_ttl` from that
+message and dies with the connection.
+
+What the agent asks to do is decided by the conversation's permission mode:
+
+| Mode | A request of kind |
+| --- | --- |
+| Manual | always asks the person |
+| Plan | `read`, `search` and `think` are allowed; every other kind, `fetch` included, is refused |
+| Auto | `read`, `search`, `think`, `fetch` and `edit` are allowed; the rest asks |
+| Full access | allowed |
+
+A request is answered with the agent's own "allow once" option. Only when the agent offers no such option
+is its "allow always" taken, and then the card, and the log, say it allows the tool permanently in the
+agent; an option of any other kind is never taken for an allowance, and a request with none is refused.
+Plan is the mode that lets nothing leave the machine, which is why a `fetch`, a request that sends the
+machine's data to an address, is not among its kinds. A mode the agent has no name for is carried by the
+most restrictive mode it offers, and the mode it says it is in is shown with its options.
+
+Through the link's tool token Moneypenny's writes are proposals the person confirms: `file_report` and
+`forget_report` are filed as proposals in every scope, and `publish_page` and `unpublish_page` wait as
+proposals too, beside the `propose_*` tools. `show` and `navigate` run, since the person sees them. A
+turn that stays silent for `[assistant.gateway] answer_deadline` is cancelled, and a permission card's
+title and input are cut to `card_input_bytes` with the person's tokens taken out; the log keeps a
+card's title and kind, never the tool's input. A transcript fences each entry's text, so nothing an agent
+wrote can pass for a heading.
+
 ## In the app
 
 With `assistant = false` in the `unex` record she is not served: the profile says so
