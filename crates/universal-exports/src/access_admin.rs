@@ -1413,8 +1413,11 @@ mod tests {
         let provider = Arc::new(MemoryProvider::new(Roster::default()));
         let live = LiveAccess::new(provider.clone(), vec!["account:boss".into()], None).unwrap();
         let mut good = Settings::default();
-        good.access = Some(json!({"role": {"v": {"actions": ["mission.read"]}},
-            "rule": [{"subject": "account:ann", "scope": "operation:G", "role": "v"}]}));
+        good.access = Some(
+            AccessPolicy::from_json(&json!({"role": {"v": {"actions": ["mission.read"]}},
+                "rule": [{"subject": "account:ann", "scope": "operation:G", "role": "v"}]}))
+            .unwrap(),
+        );
         provider.replace_all(Roster::default(), good);
         live.reload().unwrap();
         let ann = Person {
@@ -1434,8 +1437,12 @@ mod tests {
         assert!(allowed(&live) && live.invalid().is_none());
 
         let mut bad = Settings::default();
-        bad.access =
-            Some(json!({"rule": [{"subject": "account:ann", "scope": "*", "role": "chief"}]}));
+        bad.access = Some(
+            AccessPolicy::from_json(
+                &json!({"rule": [{"subject": "account:ann", "scope": "*", "role": "chief"}]}),
+            )
+            .unwrap(),
+        );
         provider.replace_all(Roster::default(), bad);
         live.reload().unwrap();
         assert!(allowed(&live), "the last good policy stays in force");
