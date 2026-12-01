@@ -197,6 +197,15 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
   `person:`, `group:`, `account:`, `compartment:` or `operation:` subject a line) and deletes
   it. Her menu's **Her pages** lists your pages, then those shared with you, which say whose
   they are and only open. Only you, and whoever you share a page with, can open it.
+- Her menu's **Your agents** (`#/own-agent`) connects, lists and disconnects relays running on
+  your own machine (`ai6 theater dial`). It opens with plain words on what reads still stay
+  in AI6 and what AI6 cannot enforce once an agent runs outside a Theater. With
+  `assistant.own_agent`, **Connect an agent** asks Universal Exports for a one-time code with
+  a countdown and shows the `ai6 theater dial` command with the gateway WebSocket URL and
+  peer ID filled in (copying pipes the code on standard input rather than putting it on a
+  command line); pending relays show a **Confirm** action with the peer ID to compare against
+  the relay's output before activating tools. Anyone signed in can still list and disconnect
+  their own links behind a confirmation when the page loads.
 - Audit log for operators with `audit.read`, each action in words with its name on hover;
   the account page (`#/profile`, tabs Overview, Permissions with a tester, API keys, Compartments,
   Moneypenny memory, Preferences and Audit trail) and sign-out.
