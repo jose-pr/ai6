@@ -34,6 +34,7 @@ pub(crate) mod commands;
 mod guide;
 pub(crate) mod images;
 pub(crate) mod knowledge;
+pub(crate) mod links;
 pub(crate) mod log;
 pub(crate) mod mcp;
 pub(crate) mod page_tools;

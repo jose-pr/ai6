@@ -730,6 +730,96 @@ impl AssistantPageLimits {
     }
 }
 
+/// `[assistant.own_agent]`: how a person's own agent links to Universal Exports. Every default is
+/// strict; an operator may raise each, and a raised bound is reported as a weakening.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
+#[map(deny_unknown_fields)]
+pub struct AssistantOwnAgentLimits {
+    /// Seconds a code a person asks for stays good. It is single use as well.
+    #[schema(title = "A link code lasts")]
+    #[map(default = AssistantOwnAgentLimits::default().code_ttl)]
+    pub code_ttl: Seconds,
+    /// Links to their own agents one person may hold at once; a revoked link frees its place.
+    #[schema(title = "Links per person")]
+    #[map(default = AssistantOwnAgentLimits::default().links_per_person)]
+    pub links_per_person: Limit,
+    /// Bytes of one message on a link.
+    #[schema(title = "Longest message on a link", format = "bytes")]
+    #[map(default = AssistantOwnAgentLimits::default().frame_bytes)]
+    pub frame_bytes: Limit,
+    /// Seconds a connection has to finish its proof and, when its key is not known, to present
+    /// its code.
+    #[schema(title = "A link says hello within")]
+    #[map(default = AssistantOwnAgentLimits::default().hello_timeout)]
+    pub hello_timeout: Seconds,
+    /// Seconds the person has to answer a permission request their agent forwards before it is
+    /// refused.
+    #[schema(title = "A permission request waits")]
+    #[map(default = AssistantOwnAgentLimits::default().permission_timeout)]
+    pub permission_timeout: Seconds,
+    /// Seconds between two checks that a quiet link is still there; a link that stays silent for
+    /// three of them is closed.
+    #[schema(title = "Check a quiet link every")]
+    #[map(default = AssistantOwnAgentLimits::default().idle_ping)]
+    pub idle_ping: Seconds,
+    /// Connections held at once that are not yet a person's link: proving, or presenting a code.
+    #[schema(title = "Connections not yet linked")]
+    #[map(default = AssistantOwnAgentLimits::default().unlinked)]
+    pub unlinked: Limit,
+}
+
+impl Default for AssistantOwnAgentLimits {
+    fn default() -> Self {
+        Self {
+            code_ttl: Seconds::new(300),
+            links_per_person: Limit::at(4),
+            frame_bytes: Limit::at(MIB),
+            hello_timeout: Seconds::new(30),
+            permission_timeout: Seconds::new(120),
+            idle_ping: Seconds::new(30),
+            unlinked: Limit::at(8),
+        }
+    }
+}
+
+impl AssistantOwnAgentLimits {
+    /// Checks what cannot work: a code that lasts no time, a person who may hold no link, a
+    /// message of no bytes, or a wait or check of no seconds.
+    ///
+    /// # Errors
+    ///
+    /// Names the first key that is not acceptable.
+    pub fn validate(&self) -> Result<(), String> {
+        for (key, seconds) in [
+            ("code_ttl", self.code_ttl),
+            ("hello_timeout", self.hello_timeout),
+            ("permission_timeout", self.permission_timeout),
+            ("idle_ping", self.idle_ping),
+        ] {
+            if seconds.0.is_zero() {
+                return Err(format!("assistant.own_agent.{key}: more than 0"));
+            }
+        }
+        at_least_one(
+            "assistant.own_agent",
+            &[
+                ("links_per_person", self.links_per_person),
+                ("frame_bytes", self.frame_bytes),
+                ("unlinked", self.unlinked),
+            ],
+        )
+    }
+
+    /// One line per bound looser than its default; `idle_ping`, which paces the link, is left
+    /// out.
+    pub fn weakenings(&self) -> Vec<String> {
+        looser("assistant.own_agent", self, OWN_AGENT_PACE, &[])
+    }
+}
+
+const OWN_AGENT_PACE: &[&str] = &["idle_ping"];
+
 /// The keys of each table that pace work rather than bound it: never a weakening.
 const DESK_PACE: &[&str] = &[
     "token_margin",
@@ -974,5 +1064,52 @@ default_ttl = 3600",
         assert!(
             crate::directorates::m::records::from_toml::<AssistantDeskLimits>("lives = 2").is_err()
         );
+    }
+
+    #[test]
+    fn own_agent_links_are_strict_by_default_and_a_raised_bound_is_reported() {
+        use crate::directorates::m::records::from_toml;
+        let strict = AssistantOwnAgentLimits::default();
+        assert_eq!(strict.code_ttl, Seconds::new(300));
+        assert_eq!(strict.links_per_person.get(), Some(4));
+        assert_eq!(strict.frame_bytes.get(), Some(MIB));
+        assert_eq!(strict.hello_timeout, Seconds::new(30));
+        assert_eq!(strict.permission_timeout, Seconds::new(120));
+        assert_eq!(strict.idle_ping, Seconds::new(30));
+        assert_eq!(strict.unlinked.get(), Some(8));
+        assert_eq!(strict.validate(), Ok(()));
+        assert!(strict.weakenings().is_empty());
+        let raised: AssistantOwnAgentLimits = from_toml(
+            "code_ttl = 3600\nlinks_per_person = 9\nframe_bytes = \"none\"\nidle_ping = 300",
+        )
+        .unwrap();
+        let mut lines = raised.weakenings();
+        lines.sort();
+        assert_eq!(
+            lines,
+            [
+                "assistant.own_agent.code_ttl 3600.0 is looser than the default 300.0",
+                "assistant.own_agent.frame_bytes none is looser than the default 1048576",
+                "assistant.own_agent.links_per_person 9 is looser than the default 4",
+            ],
+            "idle_ping paces the link and is no weakening"
+        );
+        assert!(from_toml::<AssistantOwnAgentLimits>("codes = 1").is_err());
+        for key in [
+            "code_ttl",
+            "links_per_person",
+            "frame_bytes",
+            "hello_timeout",
+            "permission_timeout",
+            "idle_ping",
+            "unlinked",
+        ] {
+            let zero: AssistantOwnAgentLimits = from_toml(&format!("{key} = 0")).unwrap();
+            let refused = zero.validate().unwrap_err();
+            assert!(
+                refused.contains(&format!("assistant.own_agent.{key}")),
+                "{refused}"
+            );
+        }
     }
 }

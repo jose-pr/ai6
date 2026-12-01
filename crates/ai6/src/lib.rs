@@ -52,8 +52,8 @@ pub use directorates::m::approvals::{
 };
 pub use directorates::m::assistant::{
     AssistantDeskLimits, AssistantGatewayLimits, AssistantLimits, AssistantNarrowing,
-    AssistantPageLimits, AssistantSettings, AssistantViewLimits, NetworkPolicy, PageNetwork,
-    RepoKind, SharedRepo,
+    AssistantOwnAgentLimits, AssistantPageLimits, AssistantSettings, AssistantViewLimits,
+    NetworkPolicy, PageNetwork, RepoKind, SharedRepo,
 };
 pub use directorates::m::charges::{Charge, ChargeDefinition, ChargeScope};
 pub use directorates::m::compartments::{

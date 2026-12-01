@@ -5265,6 +5265,118 @@
             "max_shares": 32,
             "public": true
           }
+        },
+        "own_agent": {
+          "type": "object",
+          "properties": {
+            "code_ttl": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A link code lasts",
+              "description": "Seconds a code a person asks for stays good. It is single use as well.",
+              "default": 300.0
+            },
+            "links_per_person": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Links per person",
+              "description": "Links to their own agents one person may hold at once; a revoked link frees its place.",
+              "default": 4
+            },
+            "frame_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Longest message on a link",
+              "description": "Bytes of one message on a link.",
+              "default": 1048576
+            },
+            "hello_timeout": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A link says hello within",
+              "description": "Seconds a connection has to finish its proof and, when its key is not known, to present its code.",
+              "default": 30.0
+            },
+            "permission_timeout": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A permission request waits",
+              "description": "Seconds the person has to answer a permission request their agent forwards before it is refused.",
+              "default": 120.0
+            },
+            "idle_ping": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Check a quiet link every",
+              "description": "Seconds between two checks that a quiet link is still there; a link that stays silent for three of them is closed.",
+              "default": 30.0
+            },
+            "unlinked": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Connections not yet linked",
+              "description": "Connections held at once that are not yet a person's link: proving, or presenting a code.",
+              "default": 8
+            }
+          },
+          "additionalProperties": false,
+          "title": "Links to people's own agents",
+          "description": "How a person's own agent links to Universal Exports.",
+          "x-section": "limits",
+          "x-advanced": true,
+          "default": {
+            "code_ttl": 300.0,
+            "links_per_person": 4,
+            "frame_bytes": 1048576,
+            "hello_timeout": 30.0,
+            "permission_timeout": 120.0,
+            "idle_ping": 30.0,
+            "unlinked": 8
+          }
         }
       },
       "additionalProperties": false
@@ -5335,6 +5447,9 @@
           "form": {}
         },
         "pages": {
+          "form": {}
+        },
+        "own_agent": {
           "form": {}
         }
       }

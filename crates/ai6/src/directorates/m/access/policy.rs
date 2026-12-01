@@ -245,6 +245,7 @@ pub fn seeded_policy() -> AccessPolicy {
     ];
     const CHARGE: [&str; 3] = ["audit.read", "access.read", "run.context"];
     const VERIFY: [&str; 1] = ["mission.verify"];
+    const ASSISTANT: [&str; 1] = ["assistant.own_agent"];
     const WORK: [&str; 9] = [
         "mission.create",
         "mission.control",
@@ -290,18 +291,21 @@ pub fn seeded_policy() -> AccessPolicy {
         "controller".into(),
         role(
             "Administers: everything an operator does, plus roster, Agents, Stations, pools, green-ink classes, access and accounts",
-            &[&READ, &CHARGE, &VERIFY, &WORK, &ADMINISTER],
+            &[&READ, &CHARGE, &VERIFY, &WORK, &ADMINISTER, &ASSISTANT],
         ),
     );
     policy.roles.insert(
         "operator".into(),
-        role("A regular user: reads and runs work", &[&READ, &WORK]),
+        role(
+            "A regular user: reads and runs work",
+            &[&READ, &WORK, &ASSISTANT],
+        ),
     );
     policy.roles.insert(
         "auditor".into(),
         role(
             "Views everything and gives verdicts on Missions' outcomes; changes nothing else",
-            &[&READ, &CHARGE, &VERIFY],
+            &[&READ, &CHARGE, &VERIFY, &ASSISTANT],
         ),
     );
     policy

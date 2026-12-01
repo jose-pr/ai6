@@ -763,6 +763,42 @@ REASON" and adds nothing; a valid call adds a `navigation` entry, `data: {"id": 
 opens when they choose it." It is not audited. The `audit` tool's `operation_id` and `station_id`
 are an Audit route's (not both).
 
+### Links to a person's own agent (`moneypenny/links.rs`)
+
+`Gateway::with_agent_links(identity_path) -> Result<Gateway, GatewayError>` serves the links: the
+gateway's own key (made the first time, Noise) and the routes below; without it they answer `503`, and
+they need Moneypenny served for a code and a connect (a list and a revoke work without). the
+`universal-exports` command keeps the key at `{unex state dir}/moneypenny/agent-link-identity`.
+
+- `POST /v1/user/assistant/agent-links` (sign-in bearer, `assistant.own_agent` on `config:assistant`):
+  `{code, expires_at, gateway_peer_id}`, `Cache-Control: no-store`. The code (24 random bytes, base64url) is
+  kept only as its SHA-256 in memory, once, for `[assistant.own_agent] code_ttl`; a person has one at a time
+  (asking again replaces it). `409` naming `links_per_person` when the person already holds that many links
+  that stand. Audited `moneypenny.own_agent.code_created` before the code exists.
+- `GET /v1/user/assistant/agent-links`: the person's links, `{link_id, label, peer_id, created_at,
+  last_seen, revoked_at, connected}`. `DELETE /v1/user/assistant/agent-links/{id}`: audited
+  `moneypenny.own_agent.revoked`, then the record is revoked, the live connections are closed and
+  `Assistant::withdraw_link_tokens` drops every tool token whose `Grant.station` is `link:{id}`; answers
+  `{revoked, link_id, tokens_withdrawn}`. Another person's link is `404`.
+- `GET /v1/assistant/agent-link`: a WebSocket of binary messages carrying a cabuya link. No bearer: the
+  proof is the credential (`auth::prove`, Noise or WebCrypto, `Trust::asked` admitting any proven key). `503`
+  without Moneypenny or the key, `429` with `Retry-After` past `[assistant.own_agent] unlinked`
+  connections not yet a person's link. A key with an unrevoked link of a person who holds the action is
+  recognised at once (`moneypenny.own_agent.connected`); any other key may open one `acp/1` stream whose
+  metadata is `{"code","label"?}`, which binds it (`moneypenny.own_agent.linked`) or is closed `Refused`
+  with "that code is not good" (every reason alike: unknown, used, expired), `refused` audited with the
+  reason; a refused code, or no hello within `hello_timeout`, closes the connection. A connection is
+  rechecked each second (the link not revoked, the person still holding the action) and a failed check
+  closes it; `moneypenny.own_agent.disconnected` on the way out. The `acp/1` stream is held and its
+  lines are not read yet: the conversation that runs on it is `link` Phase 3.
+- `SocketChannel` (`links/socket.rs`) is the accepted axum WebSocket as a `coqui_transport_web::Channel`
+  (bounded read-ahead and write-behind, send waits 250 ms for room before `NoProgress`); the cabuya link
+  runs on a blocking thread.
+- Settings: `[assistant.own_agent]` of the roster, read per connection. `frame_bytes` is the link's
+  `max_message` (`none` is cabuya's own 16 MiB); `idle_ping` is the mux heartbeat interval with three
+  misses.
+- `Registry`: `AgentLinkStore` (`bind_agent_link` is atomic over the person's count and the key).
+
 ### Pages she publishes
 
 `Gateway::with_pages(PagesConfig { dir, origin, listen })` keeps pages (`{dir}/{id}/meta.json`
@@ -1127,6 +1163,10 @@ client-supplied `X-Forwarded-Proto`, and set the header to `https`.
 | `GET /v1/user/moneypenny` | WebSocket, text frames only. First frame within 10 s: `{"type":"hello","token":ACCESS_TOKEN,"conversation"?:ID}` (the token in the socket, since a browser cannot set a header); a bad token gets `{"type":"error","code":"unauthorized","message"}` and close 1008. Answers `{"type":"ready","conversation","entries":[{role,text,at}],"earlier","busy","view_limits":{…}}` (the newest 100 entries within 512 KiB; `earlier` counts those left out); a conversation of another person is never opened (a new one is). Then `{"type":"message","text":1..=16 KiB,"route"?:ROUTE,"images"?:[{"media_type","data"}]}` (an app route in its JSON form, `{"page":"missions","operation_id":"G",…}`; images base64, PNG, JPEG, WebP or GIF by their bytes, at most `[assistant.limits] images` of `image_bytes` each, kept per person by SHA-256 in `{pages dir}/.images`; the person's entry carries `data.images: [{sha256, media_type, bytes}]` and the job `images`; the socket takes a frame of `socket_message_bytes` plus that many images) (`error` `busy` while one is answered, `unauthorized` once the token ended) `{"type":"new"}`, `{"type":"confirm","proposal":ID}`, `{"type":"cancel","proposal":ID}`, `{"type":"submit","view":ID,"values":{…}}` and `{"type":"interrupt"}` (answered `{"type":"interrupt","stopping":bool}`; see Moneypenny, the assistant); the gateway sends `{"type":"entry","entry":{"role":"person"\|"moneypenny"\|"tools"\|"error"\|"proposal"\|"view"\|"navigation"\|"notice","text","at","data"?}}`, `{"type":"proposal","proposal":{…}}` and `{"type":"busy","busy"}`. `503` without `with_assistant`. |
 | `GET /v1/user/moneypenny/images/{sha256}` | User bearer; an image the person sent her, in its own type with `nosniff`, `no-store` and a sandbox CSP; `404` for anyone else's, an administrator included. |
 | `GET /v1/user/moneypenny/commands[?conversation=ID]` | User bearer; what the composer offers after `/`: `{"commands":[{name, description, argument_hint, source}]}`, `source` `skill` (the person's catalog skills, less `user-invocable: false` ones, and none when every route of her Agent is Codex) or `harness` (what a Station last reported in an `EVENT_COMMANDS` event of that conversation; a skill of the same name wins). `404` for a conversation that is not the person's. A message opening with `/name` of one of those skills reaches her harness as an instruction to run `ai6:name`; the conversation shows what was typed. |
+| `POST /v1/user/assistant/agent-links` | User bearer holding `assistant.own_agent` on `config:assistant`; `{code, expires_at, gateway_peer_id}` (the one-time code, Unix seconds, the gateway's key ID), `no-store`; `409` naming `links_per_person`; `403` without the action, `503` without Moneypenny or the link key. See Links to a person's own agent. |
+| `GET /v1/user/assistant/agent-links` | The same access; `{links: [{link_id, label, peer_id, created_at, last_seen, revoked_at, connected}]}`, the person's own. |
+| `DELETE /v1/user/assistant/agent-links/{id}` | The same access; revokes one of the person's links, closes it and withdraws its tool tokens before answering `{revoked, link_id, tokens_withdrawn}`; another person's is `404`. |
+| `GET /v1/assistant/agent-link` | WebSocket of binary messages, no bearer: a cabuya link whose peers prove their keys in-band; a key with a link of a person holding the action is admitted, any other may open one `acp/1` stream with `{"code","label"?}`. `429` past `[assistant.own_agent] unlinked`, `503` without Moneypenny or the link key. |
 | `GET /v1/station/assistant/images/{sha256}?station=&conversation=` | Station token; an image the person of a conversation the Station runs sent; `403` for a conversation another Station runs, `404` for an image not kept for that person. |
 | `POST /v1/moneypenny/mcp` | Moneypenny's tools (see Moneypenny, the assistant); bearer: a job's MCP token only. |
 | `GET /v1/user/assistant/conversations[?person=ID\|?everyone=true]` | User bearer. `{"conversations":[{conversation,person,first_at,last_at,entries,bytes}]}` from her conversation log, newest first: the person's own, or another's or everyone's with `audit.read` and `run.context` on `config:assistant` (`403`), audited `assistant.log.list`. |
@@ -1362,6 +1402,7 @@ pub struct Liaison;                                          // Clone; impl coqu
 pub fn Liaison::new(gateway: Gateway, config: LiaisonConfig) -> Liaison
 pub fn Gateway::with_liaison(self, config: LiaisonConfig) -> Gateway   // also serves POST /v1/a2a
 pub fn Gateway::liaison(&self) -> Option<Liaison>
+pub fn Gateway::with_agent_links(self, identity: impl AsRef<Path>) -> Result<Gateway, GatewayError>   // the links to people's own agents (see Links to a person's own agent); key made the first time
 pub struct LinkListener;                                     // Drop stops it and its outbound thread
 pub fn LinkListener::start(liaison: &Liaison, address: SocketAddr, tls: Option<Arc<rustls::ServerConfig>>,
     identity: &Path) -> Result<LinkListener, LiaisonError>   // key made the first time (Noise)

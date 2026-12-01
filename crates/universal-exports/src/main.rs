@@ -389,6 +389,15 @@ async fn run(cli: Cli) -> Result<(), String> {
         };
         gateway = gateway.with_assistant(configured);
         gateway.set_assistant(record.assistant, None);
+        let identity = settings
+            .located
+            .unex_state_dir()
+            .map_err(|error| format!("the own-agent link key's directory: {error}"))?
+            .join("moneypenny")
+            .join("agent-link-identity");
+        gateway = gateway.with_agent_links(&identity).map_err(|error| {
+            format!("the own-agent link key at {}: {error}", identity.display())
+        })?;
         let pages = &settings.located.value.unex.pages;
         let pages_dir = settings
             .located

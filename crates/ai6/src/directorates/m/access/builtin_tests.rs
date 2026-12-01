@@ -93,11 +93,17 @@ fn the_seeded_roles_hold_exactly_the_default_table() {
         "mission.create",
         "run.input",
     ];
-    let mut operator: Vec<&str> = [&read[..], &work[..]].concat();
+    let mut operator: Vec<&str> = [&read[..], &work[..], &["assistant.own_agent"][..]].concat();
     operator.sort_unstable();
     let mut auditor: Vec<&str> = [
         &read[..],
-        &["access.read", "audit.read", "mission.verify", "run.context"][..],
+        &[
+            "access.read",
+            "assistant.own_agent",
+            "audit.read",
+            "mission.verify",
+            "run.context",
+        ][..],
     ]
     .concat();
     auditor.sort_unstable();

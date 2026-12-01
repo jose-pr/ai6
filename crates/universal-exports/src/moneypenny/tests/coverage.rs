@@ -130,6 +130,34 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         Cover::Tool("report_versions"),
     ),
     ("GET", "/v1/stations", Cover::Tool("board")),
+    (
+        "GET",
+        "/v1/assistant/agent-link",
+        Cover::Exempt(
+            "a relay's own transport: a key proved in-band authenticates it, and no person's request is behind it",
+        ),
+    ),
+    (
+        "GET",
+        "/v1/user/assistant/agent-links",
+        Cover::Exempt(
+            "the links are listed and revoked on the link page; the agent that may be running her is not one she reasons about or reads the access of",
+        ),
+    ),
+    (
+        "POST",
+        "/v1/user/assistant/agent-links",
+        Cover::Exempt(
+            "the code is a credential: it binds a relay to the person once, so it is shown in the app and never passes through a conversation",
+        ),
+    ),
+    (
+        "DELETE",
+        "/v1/user/assistant/agent-links/{id}",
+        Cover::Exempt(
+            "revoking cuts off the agent that may be running her, so the person does it on the link page, not by a proposal that agent could make or hold back",
+        ),
+    ),
     ("GET", "/v1/user/access", Cover::Tool("access")),
     ("GET", "/v1/user/access/check", Cover::Tool("access")),
     (

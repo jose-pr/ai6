@@ -178,7 +178,8 @@ const ROLES: &str = r#"
     [role.admin]
     actions = [
         "mission.read", "mission.control", "audit.read", "roster.read", "roster.manage",
-        "assistant.memory.admin", "run.context", "mission.delete", "run.delete",
+        "assistant.memory.admin", "assistant.own_agent", "run.context", "mission.delete",
+        "run.delete",
     ]
 
     [[rule]]
@@ -200,7 +201,7 @@ const ROLES: &str = r#"
     actions = ["roster.read", "roster.manage"]
 
     [role.memory-admin]
-    actions = ["assistant.memory.admin"]
+    actions = ["assistant.memory.admin", "assistant.own_agent"]
 
     [role.compartments]
     actions = ["compartment.manage", "compartment.read"]
@@ -330,6 +331,9 @@ fn test_gateway(
         None => crate::PagesConfig::new(pages_dir),
     };
     let gateway = gateway.with_pages(pages).unwrap();
+    let gateway = gateway
+        .with_agent_links(pages_dir.with_file_name("own-agent").join("identity"))
+        .unwrap();
     match setup.roster.clone() {
         Some(roster) => gateway.with_roster(roster),
         None => gateway,
@@ -6852,6 +6856,7 @@ mod coverage;
 mod guides;
 mod handoff;
 mod images;
+mod links;
 mod mission_loop;
 mod opening;
 mod privacy;

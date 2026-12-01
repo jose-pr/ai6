@@ -68,7 +68,7 @@ pub const SCOPE_KINDS: [&str; 5] = ["station", "operation", "theater", "config",
                               // CONFIG_ACCOUNTS ("config:accounts") the accounts
 pub const ACTIONS: &[&str];   // sorted: access.manage, access.read, account.manage,
                               // agent.configure, agent.read, approval.class,
-                              // approval.decide, assistant.memory.admin, audit.read,
+                              // approval.decide, assistant.memory.admin, assistant.own_agent, audit.read,
                               // cable.read, cable.send, charge.converse, compartment.cover, compartment.manage,
                               // compartment.read, config.manage, config.read, mission.control, mission.create, mission.read, mission.review,
                               // mission.status, mission.verify, pool.manage, pool.read, product.read, roster.manage,
@@ -76,7 +76,8 @@ pub const ACTIONS: &[&str];   // sorted: access.manage, access.read, account.man
                               // station.configure, station.read; cable.* on operation:<id>
                               // bound Moneypenny's Cables for the person;
                               // assistant.memory.admin on config:assistant reads another
-                              // person's memory; access.read / access.manage read and change
+                              // person's memory; assistant.own_agent on config:assistant lets a
+                              // person link their own agent (every seeded role holds it); access.read / access.manage read and change
                               // a policy at config:access (global) or operation:<id>
 pub const STATION_ACTIONS: &[&str];     // those that mean something at station:<id>: audit.read,
                               // station.configure, station.enroll, station.read
@@ -902,6 +903,11 @@ pub struct AssistantPageLimits { pub max_file_bytes, max_page_bytes, max_page_fi
 #[non_exhaustive] pub enum PageNetwork { Open, Own, None }   // serde lowercase; default Own; as_str(), tighter(other)
 impl AssistantSettings { pub fn pages(&self) -> &AssistantPageLimits;
                          pub fn with_pages(self, pages: AssistantPageLimits) -> Self; }
+pub struct AssistantOwnAgentLimits { pub code_ttl, hello_timeout, permission_timeout, idle_ping: Seconds,
+    pub links_per_person, frame_bytes, unlinked: Limit }   // [assistant.own_agent]: 300 s, 30 s, 120 s, 30 s; 4, 1 MiB, 8;
+    // validate() refuses a zero; weakenings() reports every raised bound but idle_ping (pace)
+impl AssistantSettings { pub fn own_agent(&self) -> &AssistantOwnAgentLimits;
+                         pub fn with_own_agent(self, own_agent: AssistantOwnAgentLimits) -> Self; }
 // AssistantLimits also images (4) and image_bytes (5 MiB): what one message carries.
 // AssistantLimits also page_file_bytes (8 MiB), page_files (200), page_bytes (16 MiB): what a
 // Station reads of a page. AssistantPageFile { path, bytes, sha256 } is the manifest

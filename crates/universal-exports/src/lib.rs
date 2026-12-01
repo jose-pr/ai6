@@ -851,6 +851,9 @@ pub struct Gateway {
     images: Option<Arc<moneypenny::images::ImageStore>>,
     /// The peers Liaison serves A2A to, on links and on `/v1/a2a`.
     liaison: Option<Arc<liaison::LiaisonConfig>>,
+    /// The key, codes and live connections of the links to people's own agents; without it
+    /// those routes answer 503.
+    agent_links: Option<Arc<moneypenny::links::Links>>,
     /// The providers this gateway process has loaded, reported beside each Station's.
     own_providers: Arc<Vec<ai6::providers::ProviderEntry>>,
     /// What keeps this gateway from being whole while it serves: the stored records it left out
@@ -1020,6 +1023,7 @@ impl Gateway {
             attach: Arc::default(),
             images: None,
             liaison: None,
+            agent_links: None,
             own_providers: Arc::default(),
             degraded: Arc::default(),
             sightings: Arc::default(),
@@ -1090,6 +1094,23 @@ impl Gateway {
     pub fn with_liaison(mut self, config: liaison::LiaisonConfig) -> Self {
         self.liaison = Some(Arc::new(config));
         self
+    }
+
+    /// Serves the links to people's own agents: the WebSocket a relay dials at
+    /// `/v1/assistant/agent-link` and the routes that ask for its codes and list and revoke its
+    /// links, proving the gateway by the key kept at `identity` (made the first time, by Noise).
+    ///
+    /// # Errors
+    ///
+    /// [`GatewayError::InvalidConfiguration`] when the key cannot be read or made.
+    pub fn with_agent_links(
+        mut self,
+        identity: impl AsRef<std::path::Path>,
+    ) -> Result<Self, GatewayError> {
+        let links = moneypenny::links::Links::open(identity.as_ref())
+            .map_err(|_| GatewayError::InvalidConfiguration)?;
+        self.agent_links = Some(Arc::new(links));
+        Ok(self)
     }
 
     /// Liaison's A2A agent over this gateway, when [`Gateway::with_liaison`] set one up.
@@ -2542,6 +2563,15 @@ impl Gateway {
             .route("/v1/user/attach-grants", post(issue_user_attach_token))
             .route("/v1/user/moneypenny", get(moneypenny::socket))
             .route("/v1/user/moneypenny/commands", get(moneypenny::commands::list))
+            .route(
+                "/v1/user/assistant/agent-links",
+                post(moneypenny::links::create).get(moneypenny::links::list),
+            )
+            .route(
+                "/v1/user/assistant/agent-links/{id}",
+                axum::routing::delete(moneypenny::links::revoke),
+            )
+            .route("/v1/assistant/agent-link", get(moneypenny::links::socket))
             .route(
                 "/v1/user/moneypenny/images/{sha256}",
                 get(moneypenny::user_image),
@@ -5472,6 +5502,7 @@ async fn user_profile(
                 ("access.manage", ai6::CONFIG_ACCESS),
                 ("account.manage", ai6::CONFIG_ACCOUNTS),
                 ("assistant.memory.admin", "config:assistant"),
+                ("assistant.own_agent", "config:assistant"),
                 ("compartment.manage", "compartment:*"),
                 ("memory.write", "config:memory"),
                 ("plugin.manage", "config:plugin"),

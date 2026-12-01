@@ -269,7 +269,8 @@ fn full_example(record: ConfigRecord) -> Value {
             "limits": {"message_bytes": "none", "events": 3},
             "desk": {"idle": "none", "live": 2, "job_wait": 0.5},
             "gateway": {"conversations": 3, "conversation_age": 60, "token_ttl": 60},
-            "pages": {"max_pages": 3, "network": "own", "scripts": false, "open_ttl": 60}
+            "pages": {"max_pages": 3, "network": "own", "scripts": false, "open_ttl": 60},
+            "own_agent": {"code_ttl": 120, "links_per_person": 2, "idle_ping": 10}
         }),
         ConfigRecord::Roster => json!({
             "max_operation_depth": 3,
@@ -479,6 +480,7 @@ fn a_full_example_reads_through_the_type_and_through_its_schema() {
                 && !key.starts_with(".desk.")
                 && !key.starts_with(".gateway.")
                 && !key.starts_with(".pages.")
+                && !key.starts_with(".own_agent.")
                 && !key.starts_with(".promotion.00.")
         });
         assert_eq!(missing, Vec::<String>::new(), "{record:?} example");

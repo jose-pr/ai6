@@ -58,7 +58,8 @@ use crate::directorates::section_00::denied::DenyList;
 mod limits;
 
 pub use limits::{
-    AssistantDeskLimits, AssistantGatewayLimits, AssistantLimits, AssistantPageLimits, PageNetwork,
+    AssistantDeskLimits, AssistantGatewayLimits, AssistantLimits, AssistantOwnAgentLimits,
+    AssistantPageLimits, PageNetwork,
 };
 
 /// The name a person's identifier takes in `personal_repo`.
@@ -185,6 +186,11 @@ pub struct AssistantSettings {
     #[map(default, skip_serializing_if = is_default)]
     #[form(form)]
     pages: AssistantPageLimits,
+    /// How a person's own agent links to Universal Exports.
+    #[schema(title = "Links to people's own agents", section = "limits", advanced)]
+    #[map(default, skip_serializing_if = is_default)]
+    #[form(form)]
+    own_agent: AssistantOwnAgentLimits,
 }
 
 fn is_default<T: Default + PartialEq>(value: &T) -> bool {
@@ -213,6 +219,7 @@ impl Default for AssistantSettings {
             desk: AssistantDeskLimits::default(),
             gateway: AssistantGatewayLimits::default(),
             pages: AssistantPageLimits::default(),
+            own_agent: AssistantOwnAgentLimits::default(),
         }
     }
 }
@@ -962,6 +969,18 @@ impl AssistantSettings {
         self
     }
 
+    /// How a person's own agent links to Universal Exports, `[assistant.own_agent]`.
+    pub fn own_agent(&self) -> &AssistantOwnAgentLimits {
+        &self.own_agent
+    }
+
+    /// Sets how a person's own agent links to Universal Exports.
+    #[must_use]
+    pub fn with_own_agent(mut self, own_agent: AssistantOwnAgentLimits) -> Self {
+        self.own_agent = own_agent;
+        self
+    }
+
     /// Whether her scripts may run unsandboxed where the harness has no sandbox.
     pub fn unsandboxed_scripts(&self) -> bool {
         self.unsandboxed_scripts
@@ -1127,6 +1146,7 @@ impl AssistantSettings {
         self.desk.validate()?;
         self.gateway.validate()?;
         self.pages.validate()?;
+        self.own_agent.validate()?;
         if let Some(template) = &self.personal_repo {
             RepoKind::of(template)
                 .map_err(|reason| format!("assistant.personal_repo: {reason}"))?;
@@ -1308,6 +1328,7 @@ impl AssistantSettings {
         weakened.extend(self.desk.weakenings());
         weakened.extend(self.gateway.weakenings());
         weakened.extend(self.pages().weakenings());
+        weakened.extend(self.own_agent.weakenings());
         weakened
     }
 
@@ -1866,6 +1887,45 @@ mod tests {
         assert!(
             crate::directorates::m::records::from_toml::<AssistantSettings>("shell = true")
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn a_raised_own_agent_bound_is_a_weakening_of_the_record_and_a_zero_is_refused() {
+        let settings: AssistantSettings = crate::directorates::m::records::from_toml(
+            "[own_agent]\nlinks_per_person = 9\ncode_ttl = 900",
+        )
+        .unwrap();
+        assert_eq!(settings.validate(), Ok(()));
+        assert_eq!(
+            settings.own_agent().links_per_person,
+            crate::bounds::Limit::at(9)
+        );
+        let mut lines = settings.weakenings();
+        lines.sort();
+        assert_eq!(
+            lines,
+            [
+                "assistant.own_agent.code_ttl 900.0 is looser than the default 300.0",
+                "assistant.own_agent.links_per_person 9 is looser than the default 4",
+            ]
+        );
+        let default = AssistantSettings::default();
+        assert_eq!(
+            records::to_json(&default).unwrap().get("own_agent"),
+            None,
+            "defaults are not written out"
+        );
+        assert!(settings.changes_from(&default).contains(
+            &"assistant.own_agent.links_per_person 9 is looser than the default 4".to_owned()
+        ));
+        let zero: AssistantSettings =
+            crate::directorates::m::records::from_toml("[own_agent]\nlinks_per_person = 0")
+                .unwrap();
+        assert!(
+            zero.validate()
+                .unwrap_err()
+                .contains("assistant.own_agent.links_per_person")
         );
     }
 
