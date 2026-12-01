@@ -1246,7 +1246,7 @@ impl ai6::directorates::m::config::RegistryRecord
 pub fn ai6::directorates::m::config::RegistryRecord::apply_to(&self, &dyn ai6::directorates::registry::backend::Limited)
 pub fn ai6::directorates::m::config::RegistryRecord::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
 #[non_exhaustive] pub struct ai6::directorates::m::config::Settings
-pub ai6::directorates::m::config::Settings::access: core::option::Option<serde_json::value::Value>
+pub ai6::directorates::m::config::Settings::access: core::option::Option<ai6::AccessPolicy>
 pub ai6::directorates::m::config::Settings::cables: ai6::CableConfig
 pub ai6::directorates::m::config::Settings::compartments: ai6::directorates::m::compartments::Compartments
 pub ai6::directorates::m::config::Settings::limits: ai6::directorates::m::config::ConfigLimits
@@ -1256,7 +1256,7 @@ pub ai6::directorates::m::config::Settings::pins: core::option::Option<ai6::dire
 pub ai6::directorates::m::config::Settings::registry: ai6::directorates::m::config::RegistryRecord
 pub ai6::directorates::m::config::Settings::station: ai6::directorates::m::config::StationRuntime
 pub ai6::directorates::m::config::Settings::theaters: ai6::directorates::m::theaters::Theaters
-pub ai6::directorates::m::config::Settings::tls: core::option::Option<serde_json::value::Value>
+pub ai6::directorates::m::config::Settings::tls: core::option::Option<coqui_peer_tls::policy::Policy>
 pub ai6::directorates::m::config::Settings::unex: ai6::directorates::m::config::UnexRecord
 impl ai6::directorates::m::config::Settings
 pub fn ai6::directorates::m::config::Settings::access_policy(&self) -> core::result::Result<core::option::Option<ai6::AccessPolicy>, alloc::string::String>
@@ -4703,6 +4703,11 @@ pub fn ai6::directorates::q::LoadoutCatalog::run_loadout(&self, &ai6::directorat
 impl core::str::traits::FromStr for ai6::directorates::q::LoadoutCatalog
 pub type ai6::directorates::q::LoadoutCatalog::Err = ai6::directorates::q::QError
 pub fn ai6::directorates::q::LoadoutCatalog::from_str(&str) -> core::result::Result<Self, Self::Err>
+impl guatiao::schema::describe::Schema for ai6::directorates::q::LoadoutCatalog
+pub fn ai6::directorates::q::LoadoutCatalog::kind(guatiao::value::alloc::Alloc) -> guatiao::schema::build::KindBuilder
+impl guatiao::value::convert::FromValue for ai6::directorates::q::LoadoutCatalog
+pub const ai6::directorates::q::LoadoutCatalog::KINDS: guatiao::value::convert::kinds::Kinds
+pub fn ai6::directorates::q::LoadoutCatalog::from_value(&guatiao::value::value::Value) -> core::result::Result<Self, guatiao::value::convert::MapError>
 pub struct ai6::directorates::q::McpServer
 impl ai6::directorates::q::McpServer
 pub fn ai6::directorates::q::McpServer::command(&self) -> &[alloc::string::String]
@@ -14391,6 +14396,11 @@ pub fn ai6::directorates::q::LoadoutCatalog::run_loadout(&self, &ai6::directorat
 impl core::str::traits::FromStr for ai6::directorates::q::LoadoutCatalog
 pub type ai6::directorates::q::LoadoutCatalog::Err = ai6::directorates::q::QError
 pub fn ai6::directorates::q::LoadoutCatalog::from_str(&str) -> core::result::Result<Self, Self::Err>
+impl guatiao::schema::describe::Schema for ai6::directorates::q::LoadoutCatalog
+pub fn ai6::directorates::q::LoadoutCatalog::kind(guatiao::value::alloc::Alloc) -> guatiao::schema::build::KindBuilder
+impl guatiao::value::convert::FromValue for ai6::directorates::q::LoadoutCatalog
+pub const ai6::directorates::q::LoadoutCatalog::KINDS: guatiao::value::convert::kinds::Kinds
+pub fn ai6::directorates::q::LoadoutCatalog::from_value(&guatiao::value::value::Value) -> core::result::Result<Self, guatiao::value::convert::MapError>
 pub struct ai6::LoadoutMcp
 pub ai6::LoadoutMcp::command: alloc::vec::Vec<alloc::string::String>
 pub ai6::LoadoutMcp::deny: alloc::vec::Vec<alloc::string::String>
@@ -15840,7 +15850,7 @@ pub struct ai6::SessionList
 pub ai6::SessionList::incomplete: core::option::Option<alloc::string::String>
 pub ai6::SessionList::sessions: alloc::vec::Vec<ai6::directorates::section_00::agent::SessionInfo>
 #[non_exhaustive] pub struct ai6::Settings
-pub ai6::Settings::access: core::option::Option<serde_json::value::Value>
+pub ai6::Settings::access: core::option::Option<ai6::AccessPolicy>
 pub ai6::Settings::cables: ai6::CableConfig
 pub ai6::Settings::compartments: ai6::directorates::m::compartments::Compartments
 pub ai6::Settings::limits: ai6::directorates::m::config::ConfigLimits
@@ -15850,7 +15860,7 @@ pub ai6::Settings::pins: core::option::Option<ai6::directorates::registry::bona_
 pub ai6::Settings::registry: ai6::directorates::m::config::RegistryRecord
 pub ai6::Settings::station: ai6::directorates::m::config::StationRuntime
 pub ai6::Settings::theaters: ai6::directorates::m::theaters::Theaters
-pub ai6::Settings::tls: core::option::Option<serde_json::value::Value>
+pub ai6::Settings::tls: core::option::Option<coqui_peer_tls::policy::Policy>
 pub ai6::Settings::unex: ai6::directorates::m::config::UnexRecord
 impl ai6::directorates::m::config::Settings
 pub fn ai6::directorates::m::config::Settings::access_policy(&self) -> core::result::Result<core::option::Option<ai6::AccessPolicy>, alloc::string::String>
