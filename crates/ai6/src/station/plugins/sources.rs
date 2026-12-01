@@ -1000,10 +1000,9 @@ pub(super) fn copy_bundle(
     Ok((target.clone(), hold_copy(&target.join(HELD))))
 }
 
-/// Leaves `directory` (and what is made in it) reachable by the account the process runs as,
-/// named by the SID of its token (`whoami /user`), and by no other: inheritance is cut, the
-/// account is granted full control, and any other entry that remains is removed. Fails when an
-/// entry for anyone else is still there.
+/// Leaves `directory` and its contents reachable by the account the process runs as, named by
+/// the SID of its token (`whoami /user`). The directory grants full control to that account
+/// alone, and existing children inherit the resulting ACL.
 #[cfg(windows)]
 pub(super) fn restrict_to_owner(directory: &Path) -> std::io::Result<()> {
     use std::process::Command;
@@ -1062,7 +1061,15 @@ pub(super) fn restrict_to_owner(directory: &Path) -> std::io::Result<()> {
             .filter(|name| !name.eq_ignore_ascii_case(&account))
             .collect();
         if others.is_empty() {
-            return Ok(());
+            return inherit_child_acls(directory, &|parent| {
+                icacls(vec![
+                    parent.join("*").into_os_string(),
+                    "/reset".into(),
+                    "/C".into(),
+                    "/L".into(),
+                ])
+                .map(|_| ())
+            });
         }
         for name in others {
             icacls(vec![dir.clone(), "/remove:g".into(), name.into()])?;
@@ -1071,6 +1078,31 @@ pub(super) fn restrict_to_owner(directory: &Path) -> std::io::Result<()> {
     Err(std::io::Error::other(
         "the verified directory still grants access to an account besides its owner",
     ))
+}
+
+/// Resets one level at a time because `icacls /T` follows directory junctions even with `/L`.
+#[cfg(windows)]
+fn inherit_child_acls(
+    directory: &Path,
+    reset: &impl Fn(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+
+    let mut children = std::fs::read_dir(directory)?.peekable();
+    // The wildcard leaves the parent ACL in place, and an unmatched wildcard is an error.
+    if children.peek().is_some() {
+        reset(directory)?;
+    }
+    for child in children {
+        let child = child?;
+        if child.file_type()?.is_dir()
+            && child.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+        {
+            inherit_child_acls(&child.path(), reset)?;
+        }
+    }
+    Ok(())
 }
 
 /// The account names an `icacls` listing of `directory` shows access entries for.

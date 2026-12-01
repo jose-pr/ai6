@@ -1041,6 +1041,73 @@ fn a_link_named_like_a_copy_is_never_followed_or_cleared() {
 }
 
 #[cfg(windows)]
+fn leave_without_inherited_access(path: &Path) {
+    use std::io::ErrorKind::PermissionDenied;
+    let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+    let output = std::process::Command::new(system.join("icacls.exe"))
+        .arg(path)
+        .arg("/inheritance:r")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap_err()
+            .kind(),
+        PermissionDenied
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn restricting_the_verified_directory_restores_existing_children() {
+    let verified = tempfile::tempdir().unwrap();
+    let subdirectory = verified.path().join("nested");
+    std::fs::create_dir(&subdirectory).unwrap();
+    let lock = verified.path().join(VERIFIED_LOCK);
+    let nested = subdirectory.join("child");
+    for child in [&lock, &nested] {
+        std::fs::write(child, b"existing").unwrap();
+        leave_without_inherited_access(child);
+    }
+
+    sources::restrict_to_owner(verified.path()).unwrap();
+
+    for child in [&lock, &nested] {
+        assert_eq!(std::fs::read(child).unwrap(), b"existing");
+        OpenOptions::new().write(true).open(child).unwrap();
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_verified_lock_with_no_access_does_not_prevent_cleanup() {
+    let verified = tempfile::tempdir().unwrap();
+    sources::restrict_to_owner(verified.path()).unwrap();
+    let path = verified.path().join(VERIFIED_LOCK);
+    std::fs::write(&path, b"old lock").unwrap();
+    leave_without_inherited_access(&path);
+    let old = verified.path().join(format!("sha256-old.{DLL_EXTENSION}"));
+    std::fs::write(&old, b"old copy").unwrap();
+
+    let lock = enter_verified(verified.path()).expect("recreate the denied lock");
+    assert_eq!(lock.metadata().unwrap().len(), 0);
+    let mut summary = PluginScanSummary::default();
+    clear_verified(
+        verified.path(),
+        Ok(lock),
+        &BTreeMap::new(),
+        KeepVerified::Newest(0),
+        &mut summary,
+    );
+    assert!(summary.verified_held.is_empty(), "{summary:?}");
+    assert!(!old.exists());
+}
+
+#[cfg(windows)]
 #[test]
 fn a_verified_script_copy_is_read_only_and_its_directory_owner_only() {
     // Built on Windows, not run by this repository's gate: the copy's files carry the read-only

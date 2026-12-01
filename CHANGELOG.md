@@ -36,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- On Windows, Stations restore access to existing verified plugin files when securing their directory and recreate an inaccessible lock so old copies can be cleared.
+
 - On Unix, discarding a Git safe-house clone changes directory permissions through handles that reject symbolic links, keeping files outside the clone untouched.
 
 - A page hand-off is tied to the browser that asked for it (a short-lived `ai6_pages_hand` cookie, on the API's own origin), so an address sent to another person no longer signs their browser in as the sender; and a request for a page's frame that another site makes with `<img>`, `<script>` or `fetch` no longer writes an "opened" audit record or mints a view token.

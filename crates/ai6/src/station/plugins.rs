@@ -1573,16 +1573,38 @@ fn copy_verified(directory: &Path, digest: &PeerId, bytes: &[u8]) -> std::io::Re
 /// being loaded.
 const VERIFIED_LOCK: &str = ".lock";
 
-/// Opens the lock of `directory`, creating both, and waits for any clearing to end. A clearing
-/// holds it only while it deletes, and the system releases it when the holder dies.
+/// Opens the lock of `directory`, replacing a lock it is denied permission to open, and waits
+/// for any clearing to end. The system releases the lock when the holder dies.
 fn enter_verified(directory: &Path) -> std::io::Result<File> {
+    enter_verified_with(directory, |options, path| options.open(path))
+}
+
+fn enter_verified_with(
+    directory: &Path,
+    mut open: impl FnMut(&OpenOptions, &Path) -> std::io::Result<File>,
+) -> std::io::Result<File> {
     std::fs::create_dir_all(directory)?;
-    let lock = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(directory.join(VERIFIED_LOCK))?;
+    let path = directory.join(VERIFIED_LOCK);
+    let mut options = OpenOptions::new();
+    options.create(true).truncate(false).read(true).write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+        // A racing recovery cannot delete an open lock.
+        options.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
+    }
+    let lock = match open(&options, &path) {
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            match std::fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+            open(&options, &path)?
+        }
+        result => result?,
+    };
     lock.lock_shared()?;
     Ok(lock)
 }
@@ -2556,6 +2578,62 @@ tty = false
             .set_modified(written)
             .unwrap();
         copy
+    }
+
+    #[test]
+    fn an_unopenable_verified_lock_is_recreated_once() {
+        let verified = scratch();
+        let path = verified.path().join(VERIFIED_LOCK);
+        std::fs::write(&path, "old lock").unwrap();
+        let mut attempts = 0;
+        let lock = enter_verified_with(verified.path(), |options, lock_path| {
+            assert_eq!(lock_path, path);
+            attempts += 1;
+            if attempts == 1 {
+                Err(std::io::ErrorKind::PermissionDenied.into())
+            } else {
+                assert!(!lock_path.exists(), "the old lock should have been removed");
+                options.open(lock_path)
+            }
+        })
+        .expect("recreate the denied lock");
+        assert_eq!(attempts, 2);
+        assert_eq!(lock.metadata().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn other_open_errors_leave_the_verified_lock_in_place() {
+        let verified = scratch();
+        let path = verified.path().join(VERIFIED_LOCK);
+        std::fs::write(&path, "old lock").unwrap();
+        let mut attempts = 0;
+        let error = enter_verified_with(verified.path(), |_, _| {
+            attempts += 1;
+            Err(std::io::ErrorKind::InvalidInput.into())
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        assert_eq!(attempts, 1);
+        assert_eq!(std::fs::read(&path).unwrap(), b"old lock");
+    }
+
+    #[test]
+    fn a_verified_lock_retry_failure_is_returned() {
+        let verified = scratch();
+        let path = verified.path().join(VERIFIED_LOCK);
+        std::fs::write(&path, "old lock").unwrap();
+        let mut attempts = 0;
+        let error = enter_verified_with(verified.path(), |_, _| {
+            attempts += 1;
+            Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("attempt {attempts}"),
+            ))
+        })
+        .unwrap_err();
+        assert_eq!(error.to_string(), "attempt 2");
+        assert_eq!(attempts, 2);
+        assert!(!path.exists());
     }
 
     #[test]
