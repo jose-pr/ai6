@@ -16,6 +16,7 @@ import 'chat_layout.dart';
 import 'chat_scope.dart';
 import 'chat_talk.dart';
 import 'chat_parts.dart' show ChatAvatar;
+import 'entry_kind.dart' show holdsMarks;
 import 'navigation_card.dart';
 
 /// How long [chat] takes to move, unless the platform asks for no animations.
@@ -79,13 +80,15 @@ class _ChatShellState extends State<ChatShell> {
   }
 
   /// Opens a page she offers at once when the person chose that and nothing (a dialog, a
-  /// sheet) covers the page. Otherwise the card waits for Open.
+  /// sheet) covers the page. Otherwise the card waits for Open: always when the conversation
+  /// holds marks (she read what an exposed Run wrote), whatever the person chose.
   void _arrived(AssistantEntry entry) {
     final chat = widget.chat;
     if (entry.role != 'navigation' ||
         chat == null ||
         !mounted ||
         !chat.followAtOnce ||
+        holdsMarks(entry.data) ||
         !(_route?.isCurrent ?? true)) {
       return;
     }

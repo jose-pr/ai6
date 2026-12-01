@@ -481,3 +481,64 @@ async fn review_her_replace_changes_a_public_and_shared_page_without_the_person(
     assert!(!seen(link).await.contains("Third report"));
     assert_eq!(audits(&served, "moneypenny.page.published").len(), 2);
 }
+
+#[tokio::test]
+async fn review_what_she_offers_after_reading_an_exposed_runs_writing_carries_its_mark() {
+    let served = served(AssistantConfig::default()).await;
+    let poisoned = stored(&served, "deploy needle", &[], &["tool:WebFetch"]);
+    let (mut app, job) = accepted(&served, &served.operator, "What do we know?").await;
+    let token = &job.mcp_token;
+    let to = json!({"page": "missions", "operation_id": "G"});
+    let offer = |label: &'static str| {
+        call_tool(
+            &served,
+            token,
+            "navigate",
+            json!({"to": to.clone(), "label": label}),
+        )
+    };
+    let page = |title: &'static str| {
+        publish(
+            &served,
+            token,
+            json!({"kind": "report", "title": title, "content": "<p>x</p>", "format": "html"}),
+        )
+    };
+    // She starts with the memory an exposed Run wrote in her context, and reads it too.
+    let found = call_tool(&served, token, "reports", json!({"words": "needle"})).await;
+    assert_eq!(found["isError"], false, "{found}");
+    assert_eq!(offer("After").await["isError"], false);
+    let marked = published_id(&page("After").await);
+
+    let frames = finish(&served, &mut app, &job).await;
+    let entry_data = |role: &str, which: usize| -> Value {
+        frames
+            .iter()
+            .filter(|frame| frame["type"] == "entry" && frame["entry"]["role"] == role)
+            .map(|frame| frame["entry"]["data"].clone())
+            .nth(which)
+            .unwrap_or_else(|| panic!("no {role} entry {which}"))
+    };
+    let want = json!([format!("report:{poisoned}")]);
+    assert_eq!(entry_data("navigation", 0)["marks"], want);
+    assert_eq!(entry_data("page", 0)["marks"], want);
+    // The page's own frame says so, to its person and whoever it is shared with.
+    let bar = |id: &str| {
+        let id = id.to_owned();
+        let (served, bearer) = (&served, &served.operator);
+        async move {
+            open_frame(&frame_url(served, bearer, &id, None).await)
+                .await
+                .reload()
+                .await
+                .text()
+                .await
+                .unwrap()
+        }
+    };
+    assert!(
+        bar(&marked)
+            .await
+            .contains("after reading what an exposed Run wrote")
+    );
+}

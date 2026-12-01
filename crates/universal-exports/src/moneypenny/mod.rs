@@ -1972,7 +1972,11 @@ impl Assistant {
         else {
             return tools::Outcome::error("The conversation is gone.");
         };
-        let data = json!({"id": id, "route": route.to_json(), "label": label});
+        let mut data = json!({"id": id, "route": route.to_json(), "label": label});
+        // What she had read from an exposed Run's writing marks what she offers from it.
+        if !conversation.memory_marks.is_empty() {
+            data["marks"] = json!(conversation.memory_marks);
+        }
         conversation.push(
             Entry {
                 role: Role::Navigation,

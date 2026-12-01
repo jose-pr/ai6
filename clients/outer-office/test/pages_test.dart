@@ -151,6 +151,19 @@ void main() {
     );
   });
 
+  testWidgets('a page made after she read an exposed Run\'s writing says so', (
+    tester,
+  ) async {
+    await show(tester, {
+      ...fixture(),
+      'marks': ['report:r-1'],
+    });
+    expect(find.byKey(const ValueKey('page-marked-page-1')), findsOneWidget);
+    expect(find.textContaining('unverified'), findsOneWidget);
+    await show(tester, fixture());
+    expect(find.byKey(const ValueKey('page-marked-page-1')), findsNothing);
+  });
+
   testWidgets('a remembered page says so, and no page names what she read', (
     tester,
   ) async {

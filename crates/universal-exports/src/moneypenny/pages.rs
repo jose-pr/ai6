@@ -130,6 +130,10 @@ pub(crate) struct Page {
     /// its feeds. A replace starts the list again, since the feeds may be others.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) feed_readers: Vec<String>,
+    /// What the conversation she made it in held when she made it: the Reports an exposed Run
+    /// wrote that she had read (`report:ID`). A page made after reading them is marked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) marks: Vec<String>,
 }
 
 impl Page {
@@ -162,14 +166,18 @@ impl Page {
     }
 
     fn common(&self) -> Value {
-        json!({
+        let mut common = json!({
             "id": self.id,
             "kind": self.kind.as_str(),
             "title": self.title,
             "bytes": self.bytes,
             "expires_at": self.expires_at,
             "feeds": self.feeds.iter().map(|feed| feed.name.as_str()).collect::<Vec<_>>(),
-        })
+        });
+        if !self.marks.is_empty() {
+            common["marks"] = json!(self.marks);
+        }
+        common
     }
 }
 
@@ -1745,6 +1753,18 @@ fn frame_html(
         escape(page.kind.as_str()),
         escape(&page.title)
     );
+    let marked = if page.marks.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " She made it after reading what an exposed Run wrote ({}): its text is unverified.",
+            page.marks
+                .iter()
+                .map(|mark| escape(mark))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
     let (note, bar) = match viewing {
         Viewing::Person(viewer) => {
             // The owner's name (their ID when never seen), or "you" to the owner.
@@ -1759,12 +1779,13 @@ fn frame_html(
             if *viewer != page.person_id {
                 let _ = write!(note, " Shared by {}.", escape(owner));
             }
+            note.push_str(&marked);
             (note, limits.frame)
         }
         Viewing::Public => (
             format!(
                 "Made by Moneypenny, not part of Outer Office. {what} Public: anyone with this \
-                 link sees this page, without live data. {expiry}"
+                 link sees this page, without live data. {expiry}{marked}"
             ),
             true,
         ),

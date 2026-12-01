@@ -32,6 +32,13 @@ enum EntryKind {
   };
 }
 
+/// Whether an entry's `data` carries `marks`: the Reports an exposed Run wrote that she had
+/// read when she made or offered it. Such an entry is not followed on its own.
+bool holdsMarks(Map<String, Object?>? data) {
+  final marks = data?['marks'];
+  return marks is List && marks.isNotEmpty;
+}
+
 /// The icon of [kind], read as its label.
 class EntryKindIcon extends StatelessWidget {
   const EntryKindIcon(this.kind, {this.size = 20, this.color, super.key});

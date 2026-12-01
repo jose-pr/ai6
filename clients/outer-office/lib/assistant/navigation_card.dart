@@ -79,6 +79,13 @@ class NavigationCard extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodySmall,
               ),
+            if (holdsMarks(data))
+              Text(
+                'Offered after she read what an exposed Run wrote: it opens '
+                'only when you choose it.',
+                key: ValueKey('navigation-marked-${data?['id']}'),
+                style: theme.textTheme.bodySmall,
+              ),
           ],
         ),
       ),

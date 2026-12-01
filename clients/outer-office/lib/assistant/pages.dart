@@ -318,6 +318,13 @@ class _PageCardState extends State<PageCard> {
                 'Public: anyone with its public link sees it',
                 style: theme.textTheme.bodySmall,
               ),
+            if (holdsMarks(_data))
+              Text(
+                'Made after she read what an exposed Run wrote: its text is '
+                'unverified.',
+                key: ValueKey('page-marked-${_data['id']}'),
+                style: theme.textTheme.bodySmall,
+              ),
             if (_failed != null)
               Text(
                 'The link could not be made; open it again later.',

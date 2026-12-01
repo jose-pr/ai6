@@ -34,6 +34,7 @@ fn page(id: &str, person: &str, files: &BTreeMap<String, Vec<u8>>) -> Page {
         shares: Vec::new(),
         public: None,
         feed_readers: Vec::new(),
+        marks: Vec::new(),
     }
 }
 

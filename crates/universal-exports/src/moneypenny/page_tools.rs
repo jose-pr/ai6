@@ -248,6 +248,12 @@ impl Assistant {
                 .unwrap_or_default(),
             public: previous.as_ref().and_then(|page| page.public.clone()),
             feed_readers: Vec::new(),
+            marks: self
+                .desk()
+                .store
+                .owned(&granted.conversation_id, &granted.person_id)
+                .map(|conversation| conversation.memory_marks.clone())
+                .unwrap_or_default(),
         };
         let prepared = match store.prepare(page, &files, &limits) {
             Ok(prepared) => prepared,

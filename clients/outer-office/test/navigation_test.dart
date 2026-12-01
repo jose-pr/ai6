@@ -108,6 +108,7 @@ Future<void> _offer(
   FakeChannel channel,
   Map<String, Object?> route, {
   String label = 'Look here',
+  List<String> marks = const [],
 }) async {
   final id = 'nav-${++_clock}';
   channel.answer({
@@ -116,7 +117,12 @@ Future<void> _offer(
       'role': 'navigation',
       'text': label,
       'at': _clock.toDouble(),
-      'data': {'id': id, 'route': route, 'label': label},
+      'data': {
+        'id': id,
+        'route': route,
+        'label': label,
+        if (marks.isNotEmpty) 'marks': marks,
+      },
     },
   });
   await tester.pumpAndSettle();
@@ -239,6 +245,43 @@ void main() {
     );
     expect(find.text('Busy'), findsOneWidget);
   });
+
+  testWidgets(
+    'a card offered after she read an exposed Run\'s writing waits for '
+    'Open even with the follow preference on',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({'oo.chat.ana.follow': true});
+      final channel = FakeChannel();
+      final board = _board(channel, []);
+      addTearDown(board.dispose);
+      final (chat, reported) = await _open(tester, board, channel);
+      expect(chat.followAtOnce, isTrue);
+      final before = locations(reported).length;
+
+      await _offer(
+        tester,
+        channel,
+        {
+          'page': 'missions',
+          'operation_id': 'G',
+          'state': ['failed'],
+        },
+        marks: ['report:r-1'],
+      );
+      expect(locations(reported).length, before, reason: 'nothing opened');
+      expect(find.text('Mission g-failed'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('navigation-marked-nav-1')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('opened-by-moneypenny')), findsNothing);
+
+      // The person's own click opens it, as ever.
+      await tester.tap(_openButton('nav-1'));
+      await tester.pumpAndSettle();
+      expect(find.text('Mission g-failed'), findsOneWidget);
+    },
+  );
 
   testWidgets('the menu turns the follow preference on for this person', (
     tester,
