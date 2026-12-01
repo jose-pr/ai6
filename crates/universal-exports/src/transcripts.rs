@@ -344,16 +344,14 @@ pub(crate) async fn conversation_transcript(
             .await
             .map_err(|_| ApiError::internal())?
             .map_err(|_| ApiError::internal())?;
-        let rebuilt = crate::moneypenny::log::rebuild(
-            &rows,
-            "",
-            crate::moneypenny::store::Bounds {
-                entries: usize::MAX,
-                bytes: usize::MAX,
-            },
-            1,
-        )
-        .ok_or_else(ApiError::not_found)?;
+        // What a conversation keeps in memory is what a transcript of it holds: the newest
+        // entries that fit the gateway's bounds, however much the log has gathered.
+        let bounds = gateway.assistant().map_or_else(
+            || crate::moneypenny::AssistantConfig::default().bounds(),
+            |assistant| assistant.config().bounds(),
+        );
+        let rebuilt = crate::moneypenny::log::rebuild(&rows, "", bounds, 1)
+            .ok_or_else(ApiError::not_found)?;
         rebuilt.entries.into_iter().collect()
     };
 
@@ -404,9 +402,10 @@ fn format_transcript_markdown(id: &str, entries: &[crate::moneypenny::store::Ent
             Role::Notice => "Notice",
         };
         out.push_str(&format!("## {heading}\n\n"));
+        // Fenced as text, so what an agent wrote cannot make a heading of its own.
         if !entry.text.trim().is_empty() {
-            out.push_str(&entry.text);
-            out.push_str("\n\n");
+            let fence = safe_fence(&entry.text);
+            out.push_str(&format!("{fence}text\n{}\n{fence}\n\n", entry.text));
         }
         if let Some(data) = &entry.data {
             let body = serde_json::to_string_pretty(data).unwrap_or_default();

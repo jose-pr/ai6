@@ -208,7 +208,7 @@ impl AssistantConfig {
         self
     }
 
-    fn bounds(&self) -> Bounds {
+    pub(crate) fn bounds(&self) -> Bounds {
         Bounds {
             entries: self.gateway.conversation_entries.or_max(),
             bytes: self.gateway.conversation_bytes.or_max(),
