@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show immutable;
 import 'package:http/http.dart' as http;
 
+import '../forms/form_host.dart';
 import '../main.dart';
 
 /// The actions that mean something on an Operation: what a role bound at an Operation, or an
@@ -54,6 +55,7 @@ class AccessRole {
     this.builtIn = false,
     this.editable = true,
     this.description,
+    this.fields = const {},
   });
 
   final String name;
@@ -65,6 +67,7 @@ class AccessRole {
   /// `chief` cannot be edited or deleted.
   final bool editable;
   final String? description;
+  final Map<String, Object?> fields;
 
   factory AccessRole.fromJson(Map<String, dynamic> json) => AccessRole(
     name: json['name'] as String,
@@ -72,6 +75,10 @@ class AccessRole {
     builtIn: json['built_in'] as bool? ?? false,
     editable: json['editable'] as bool? ?? true,
     description: json['description'] as String?,
+    fields: {...json}
+      ..remove('name')
+      ..remove('built_in')
+      ..remove('editable'),
   );
 }
 
@@ -335,6 +342,18 @@ class AccessApi {
   Future<AccessView> load() async =>
       AccessView.fromJson(_ok(await board.accessRequest('GET', _base)));
 
+  Future<RecordFormSpec> roleForm() =>
+      board.loadRecordForm('access_roles', path: '$_base/forms/roles');
+
+  Future<RecordFormSpec> ruleForm() =>
+      board.loadRecordForm('access_rules', path: '$_base/forms/rules');
+
+  Future<RecordFormSpec> accountForm({required bool groups}) =>
+      board.loadRecordForm(
+        groups ? 'account_groups' : 'accounts',
+        path: '/v1/user/account-forms/${groups ? 'groups' : 'new'}',
+      );
+
   Future<String> _write(
     String method,
     String tail,
@@ -355,12 +374,8 @@ class AccessApi {
   Future<String> setRole(
     String revision,
     String name,
-    List<String> actions, {
-    String? description,
-  }) => _write('PUT', '/roles/${Uri.encodeComponent(name)}', revision, {
-    'actions': actions,
-    'description': ?description,
-  });
+    Map<String, Object?> fields,
+  ) => _write('PUT', '/roles/${Uri.encodeComponent(name)}', revision, fields);
 
   Future<String> removeRole(String revision, String name) =>
       _write('DELETE', '/roles/${Uri.encodeComponent(name)}', revision, null);

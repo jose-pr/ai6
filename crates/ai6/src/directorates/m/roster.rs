@@ -581,25 +581,32 @@ impl PinProblem {
 /// A role carries no model settings. The Agent (codename) holds its harness, model and
 /// effort; a role's backups are the other Agents qualified for it, chosen by priority.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Schema, Form)]
 #[serde(deny_unknown_fields)]
 pub struct AgentRole {
     /// Stable role identifier, such as `case-officer`.
+    #[schema(title = "Role ID")]
     pub id: String,
     /// Human-readable description of the work suited to this role.
+    #[schema(title = "Purpose")]
     pub purpose: String,
     /// Instructions for performing this role. These do not grant permissions.
+    #[schema(title = "Policy instructions")]
+    #[form(widget = "textarea")]
     pub policy: String,
     /// Which review policy applies to this role's Missions at each gate, before the Operation's.
     #[serde(default, skip_serializing_if = "review_choice_is_empty")]
+    #[map(default)]
     pub review: ReviewChoice,
     /// Whether a Run of this role that ends done with no green ink request decided in that
     /// run is held for a person's verdict instead of being `done`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[map(default)]
     pub require_approval_before_done: bool,
     /// What every Mission of this role is to deliver, each `kind` or `kind:target` (see
     /// [`Deliverable`](crate::directorates::m::deliverables::Deliverable)); a brief may add more.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[map(default)]
     pub deliverables: Vec<String>,
 }
 

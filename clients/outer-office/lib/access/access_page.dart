@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../forms/form_host.dart';
 import '../main.dart';
 import '../routes/oo_route.dart';
 import '../widgets/oo_principals.dart';
@@ -245,13 +246,9 @@ class _AccessPageState extends State<AccessPage> {
                     operationId: _operation,
                     board: widget.board,
                     canEdit: _canManage && view.writable,
-                    onSet: (name, actions, description) => _change(
-                      (revision) => _api.setRole(
-                        revision,
-                        name,
-                        actions,
-                        description: description,
-                      ),
+                    onSet: (role) => _change(
+                      (revision) =>
+                          _api.setRole(revision, role.name, role.fields),
                     ),
                     onRemove: (name) =>
                         _change((revision) => _api.removeRole(revision, name)),
@@ -281,7 +278,7 @@ class _RolesTab extends StatelessWidget {
   final String? operationId;
   final MissionBoard board;
   final bool canEdit;
-  final void Function(String, List<String>, String?) onSet;
+  final ValueChanged<RoleDraft> onSet;
   final ValueChanged<String> onRemove;
   final ValueChanged<List<String>> onChief;
 
@@ -393,9 +390,12 @@ class _RolesTab extends StatelessWidget {
     AccessRole? role,
     Set<String> held,
   ) async {
-    final result = await showDialog<RoleDraft>(
+    final result = await showOoFormEditor<RoleDraft>(
       context: context,
-      builder: (context) => RoleEditor(
+      form: AccessApi(board, operationId: operationId).roleForm,
+      title: role == null ? 'New role' : 'Edit ${role.name}',
+      editor: (spec) => RoleEditor(
+        spec: spec,
         role: role,
         universe: operationId == null
             ? view.roles.firstWhere((r) => r.name == 'chief').actions
@@ -405,8 +405,8 @@ class _RolesTab extends StatelessWidget {
         cap: view.delegable.toSet(),
       ),
     );
-    if (result != null) {
-      onSet(result.name, result.actions, result.description);
+    if (result != null && context.mounted) {
+      onSet(result);
     }
   }
 }

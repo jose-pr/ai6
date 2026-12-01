@@ -5,6 +5,7 @@ use std::io::Read;
 use std::path::Path;
 
 use guatiao::{FromValue, Schema, ToValue};
+use guatiao_intake::Form;
 use serde::{Deserialize, Serialize};
 
 use super::{AccessPolicyError, OPERATION_ACTIONS};
@@ -12,12 +13,13 @@ use crate::bounds::Limit;
 
 /// A role: the actions it grants where a rule binds it.
 #[derive(
-    Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema,
+    Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema, Form,
 )]
 #[serde(deny_unknown_fields)]
 #[map(deny_unknown_fields)]
 pub struct RoleDef {
     /// The actions the role grants.
+    #[schema(title = "Actions", format = "access:actions")]
     pub actions: Vec<String>,
     /// What the role is for, for the people who edit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -36,19 +38,23 @@ impl RoleDef {
 
 /// A rule: `subject` holds `role` at `scope`. Rules are tried in order and the first one that
 /// matches decides.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema, Form)]
 #[serde(deny_unknown_fields)]
 #[map(deny_unknown_fields)]
 pub struct RuleDef {
     /// `account:<name>`, `person:<id>` or `group:<name>`.
+    #[schema(title = "Subject (a name, or account:NAME, person:ID, group:NAME)")]
     pub subject: String,
     /// `*`, or `<kind>:<id>`.
+    #[schema(title = "Scope (*, operation:ID, station:ID, config:NAME)")]
     pub scope: String,
     /// The role bound.
+    #[schema(title = "Role", format = "access:roles")]
     pub role: String,
     /// Whether the rule on an Operation reaches the Operations under it (default true).
     #[serde(default = "propagates", skip_serializing_if = "is_true")]
     #[map(default = propagates())]
+    #[schema(title = "Reaches Operations under the scope")]
     pub propagate: bool,
     /// Who last wrote the rule, filled in by the gateway.
     #[serde(default, skip_serializing_if = "Option::is_none")]

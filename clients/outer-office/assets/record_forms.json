@@ -17458,5 +17458,162 @@
       "description": "",
       "fixed": "settings"
     }
+  },
+  "agent_roles": {
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "title": "Role ID",
+          "description": "Stable role identifier, such as `case-officer`."
+        },
+        "purpose": {
+          "type": "string",
+          "title": "Purpose",
+          "description": "Human-readable description of the work suited to this role."
+        },
+        "policy": {
+          "type": "string",
+          "title": "Policy instructions",
+          "description": "Instructions for performing this role. These do not grant permissions."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "purpose",
+        "policy"
+      ]
+    },
+    "form": {
+      "fields": {
+        "policy": {
+          "widget": "textarea"
+        }
+      }
+    },
+    "key": {
+      "title": "Role ID",
+      "description": ""
+    }
+  },
+  "access_roles": {
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "title": "Name"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "format": "access:actions",
+          "title": "Actions",
+          "description": "The actions the role grants."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "actions"
+      ]
+    },
+    "form": {},
+    "key": {
+      "title": "Name",
+      "description": ""
+    }
+  },
+  "access_rules": {
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string",
+          "title": "Subject (a name, or account:NAME, person:ID, group:NAME)",
+          "description": "`account:<name>`, `person:<id>` or `group:<name>`."
+        },
+        "scope": {
+          "type": "string",
+          "title": "Scope (*, operation:ID, station:ID, config:NAME)",
+          "description": "`*`, or `<kind>:<id>`."
+        },
+        "role": {
+          "type": "string",
+          "format": "access:roles",
+          "title": "Role",
+          "description": "The role bound."
+        },
+        "propagate": {
+          "type": "boolean",
+          "title": "Reaches Operations under the scope",
+          "description": "Whether the rule on an Operation reaches the Operations under it (default true).",
+          "default": true
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "subject",
+        "scope",
+        "role"
+      ]
+    },
+    "form": {},
+    "key": {
+      "title": "Rule",
+      "description": "",
+      "fixed": "settings"
+    }
+  },
+  "accounts": {
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "title": "Account name"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "form": {},
+    "key": {
+      "title": "Account name",
+      "description": ""
+    }
+  },
+  "account_groups": {
+    "schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "groups": {
+          "type": "string",
+          "title": "Comma separated",
+          "description": "The groups as a comma-separated list, trimmed before the account update."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "groups"
+      ]
+    },
+    "form": {},
+    "key": {
+      "title": "Groups",
+      "description": "",
+      "fixed": "settings"
+    }
   }
 }

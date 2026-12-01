@@ -1,12 +1,17 @@
 import 'dart:convert';
+import 'dart:io';
 
+// Guatiao uses Flutter's Material controls.
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart' as flutter;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/access/access_api.dart';
-import 'package:outer_office/access/role_editor.dart';
+import 'package:outer_office/forms/form_host.dart';
 import 'package:outer_office/main.dart';
+import 'package:outer_office/routes/oo_route.dart';
 
 import 'shell_navigation.dart';
 
@@ -67,7 +72,11 @@ MissionBoard board(
     client: MockClient((request) async {
       requests.add(request);
       final path = request.url.path;
-      if (path.contains('/access') || path.startsWith('/v1/user/accounts')) {
+      if (path.contains('/access') ||
+          path.startsWith('/v1/user/accounts') ||
+          path.startsWith('/v1/user/account-forms/') ||
+          path.contains('/agent-role') ||
+          path == '/v1/user/principals') {
         return respond(request);
       }
       return http.Response('[]', 200);
@@ -105,7 +114,53 @@ Future<void> openAccess(WidgetTester tester, MissionBoard board) async {
 http.Response json(Object? body, [int status = 200]) =>
     http.Response(jsonEncode(body), status);
 
+final _forms = jsonDecode(
+  File('assets/record_forms.json').readAsStringSync(),
+) as Map<String, dynamic>;
+
+Finder _field(String path) => find.byKey(ValueKey('form-field-$path'));
+
 void main() {
+  testWidgets('a field supplied by the role schema is rendered and saved', (
+    tester,
+  ) async {
+    final requests = <http.Request>[];
+    final controller = board(requests, ['access.read', 'access.manage'], (
+      request,
+    ) {
+      if (request.url.path.endsWith('/forms/roles')) {
+        final form = _forms['access_roles'] as Map<String, dynamic>;
+        final schema = form['schema'] as Map<String, dynamic>;
+        return json({
+          ...form,
+          'schema': {
+            ...schema,
+            'properties': {
+              ...schema['properties'] as Map<String, dynamic>,
+              'editor_note': {'type': 'string', 'title': 'Editor note'},
+            },
+          },
+        });
+      }
+      if (request.method == 'PUT') return json({'revision': 'r2'});
+      return json(_view());
+    });
+    await openAccess(tester, controller);
+    await tester.tap(find.byTooltip('Edit operator'));
+    await tester.pumpAndSettle();
+    final note = find.byKey(const ValueKey('form-field-editor_note'));
+    expect(note, findsOneWidget);
+    await tester.enterText(note, 'Checked on Monday');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    final write = requests.singleWhere((request) => request.method == 'PUT');
+    expect(write.headers['if-match'], '"r1"');
+    expect(jsonDecode(write.body), {
+      'actions': ['mission.read'],
+      'editor_note': 'Checked on Monday',
+    });
+  });
+
   test('the rail offers Access to whoever may read or manage something', () {
     final controller = board([], [
       'access.read',
@@ -173,26 +228,46 @@ void main() {
   testWidgets(
     'the role editor greys what the person does not hold, with the reason',
     (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: RoleEditor(
-              universe: _chiefActions,
-              held: const {'access.manage', 'mission.read', 'pool.manage'},
-              operationScope: false,
-              cap: const {},
-            ),
-          ),
-        ),
+      final requests = <http.Request>[];
+      final controller = board(
+        requests,
+        ['access.read', 'access.manage', 'mission.read', 'pool.manage'],
+        (request) {
+          if (request.url.path.endsWith('/forms/roles')) {
+            return json(_forms['access_roles']);
+          }
+          if (request.method == 'PUT') return json({'revision': 'r2'});
+          return json(_view());
+        },
       );
-      SwitchListTile tile(String action) =>
-          tester.widget(find.widgetWithText(SwitchListTile, action));
-      expect(tile('assistant.memory.admin').onChanged, isNull);
-      expect(tile('pool.manage').onChanged, isNotNull);
+      await openAccess(tester, controller);
+      await tester.tap(find.text('New role'));
+      await tester.pumpAndSettle();
+      Finder offer(String action) => find.ancestor(
+        of: find.textContaining('$action ·'),
+        matching: find.byType(flutter.ActionChip),
+      );
+      expect(offer('assistant.memory.admin'), findsOneWidget);
+      final blocked = tester.widget<flutter.ActionChip>(
+        offer('assistant.memory.admin'),
+      );
+      expect(blocked.onPressed, isNull);
       expect(
-        find.byTooltip('You do not hold this action, so you cannot give it.'),
-        findsWidgets,
+        blocked.tooltip,
+        'You do not hold this action, so you cannot give it.',
       );
+      final save = find.widgetWithText(FilledButton, 'Save');
+      expect(tester.widget<FilledButton>(save).onPressed, isNull);
+      await tester.tap(offer('pool.manage'));
+      await tester.enterText(_field('name'), '  custom  ');
+      await tester.pumpAndSettle();
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      final write = requests.singleWhere((request) => request.method == 'PUT');
+      expect(write.url.path, '/v1/user/access/roles/custom');
+      expect(jsonDecode(write.body), {
+        'actions': ['pool.manage'],
+      });
     },
   );
 
@@ -252,6 +327,188 @@ void main() {
     await tester.tap(find.text('Access').first);
     await tester.pumpAndSettle();
     expect(requests.any((r) => r.url.path == '/v1/user/access'), isFalse);
+  });
+
+  testWidgets('a rule looks up its subject and saves in list order', (
+    tester,
+  ) async {
+    final requests = <http.Request>[];
+    final controller = board(requests, ['access.read', 'access.manage'], (
+      request,
+    ) {
+      final path = request.url.path;
+      if (path.endsWith('/forms/rules')) return json(_forms['access_rules']);
+      if (path.endsWith('/principals')) {
+        return json({
+          'groups': ['field agents'],
+        });
+      }
+      if (request.method == 'PUT') return json({'revision': 'r2'});
+      return json(_view());
+    });
+    await openAccess(tester, controller);
+    await tester.tap(find.text('Rules'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add rule'));
+    await tester.pumpAndSettle();
+    expect(_field('subject'), findsOneWidget);
+    await tester.enterText(_field('subject'), 'field');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('field agents'));
+    await tester.enterText(_field('scope'), '  operation:G  ');
+    final propagate = _field('propagate');
+    expect(tester.widget<flutter.SwitchListTile>(propagate).value, isTrue);
+    await tester.tap(propagate);
+    await tester.tap(find.widgetWithText(FilledButton, 'Add'));
+    await tester.pumpAndSettle();
+    expect(requests.where((request) => request.method == 'PUT'), isEmpty);
+    await tester.tap(find.byTooltip('Move rule 2 up'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    final write = requests.singleWhere((request) => request.method == 'PUT');
+    expect(write.headers['if-match'], '"r1"');
+    expect(jsonDecode(write.body), {
+      'rules': [
+        {
+          'subject': 'group:field agents',
+          'scope': 'operation:G',
+          'role': 'operator',
+          'propagate': false,
+        },
+        {'subject': 'group:ops', 'scope': 'operation:G', 'role': 'operator'},
+      ],
+    });
+  });
+
+  testWidgets('the account dialogs create and change groups', (tester) async {
+    final requests = <http.Request>[];
+    final controller = board(requests, ['account.manage', 'access.manage'], (
+      request,
+    ) {
+      final path = request.url.path;
+      if (path == '/v1/user/account-forms/new') return json(_forms['accounts']);
+      if (path == '/v1/user/account-forms/groups') {
+        return json(_forms['account_groups']);
+      }
+      if (request.method == 'PUT') return json({});
+      if (path.endsWith('/secret')) {
+        return json({'secret': 'one-time-password'});
+      }
+      return json([
+        {
+          'name': 'ann',
+          'groups': ['ops'],
+          'disabled': false,
+        },
+      ]);
+    });
+    await openAccess(tester, controller);
+    await tester.tap(find.text('New account'));
+    await tester.pumpAndSettle();
+    expect(_field('name'), findsOneWidget);
+    await tester.enterText(_field('name'), '  ');
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.pumpAndSettle();
+    expect(requests.where((request) => request.method == 'PUT'), isEmpty);
+    await tester.tap(find.text('New account'));
+    await tester.pumpAndSettle();
+    await tester.enterText(_field('name'), '  second  ');
+    await tester.tap(find.widgetWithText(FilledButton, 'Create'));
+    await tester.pumpAndSettle();
+    expect(find.text('New password for second'), findsOneWidget);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Groups of ann'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<flutter.TextField>(_field('groups')).controller!.text,
+      'ops',
+    );
+    await tester.enterText(_field('groups'), ' ops, , readers ');
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    final writes = requests
+        .where((request) => request.method == 'PUT')
+        .toList();
+    expect(writes.map((request) => request.url.path), [
+      '/v1/user/accounts/second',
+      '/v1/user/accounts/ann',
+    ]);
+    expect(jsonDecode(writes.first.body), {});
+    expect(jsonDecode(writes.last.body), {
+      'groups': ['ops', 'readers'],
+    });
+  });
+
+  testWidgets('the Agent role form keeps its ID and validates before saving', (
+    tester,
+  ) async {
+    final requests = <http.Request>[];
+    final controller = board(
+      requests,
+      [],
+      (request) {
+        if (request.url.path.endsWith('/agent-role-form')) {
+          return json(_forms['agent_roles']);
+        }
+        if (request.method == 'PUT') return http.Response('', 204);
+        return json([
+          {
+            'id': 'reviewer',
+            'purpose': 'Review work',
+            'policy': 'Review carefully',
+            'require_approval_before_done': true,
+            'operation_override': true,
+          },
+        ]);
+      },
+      operations: [
+        ('G', ['agent.read', 'agent.configure']),
+      ],
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: const [flutterMaterialLocalizations],
+        home: Scaffold(
+          body: AgentRolesPage(
+            board: controller,
+            route: OoRoute.fromLocation(Uri.parse('/agents?tab=roles')),
+            onRoute: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Edit reviewer'));
+    await tester.pumpAndSettle();
+    expect(_field('id'), findsOneWidget);
+    expect(tester.widget<flutter.TextField>(_field('id')).enabled, isFalse);
+    expect(
+      find.text('The ID of an existing Agent role cannot be changed.'),
+      findsOneWidget,
+    );
+    expect(_field('require_approval_before_done'), findsNothing);
+    final save = find.widgetWithText(FilledButton, 'Save');
+    await tester.enterText(_field('purpose'), ' ');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.text('Required'), findsOneWidget);
+    expect(requests.where((request) => request.method == 'PUT'), isEmpty);
+    await tester.enterText(_field('purpose'), '  Review changes  ');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    final write = requests.singleWhere((request) => request.method == 'PUT');
+    expect(write.url.path, '/v1/user/operations/G/agent-roles/reviewer');
+    expect(jsonDecode(write.body), {
+      'id': 'reviewer',
+      'purpose': 'Review changes',
+      'policy': 'Review carefully',
+      'require_approval_before_done': true,
+    });
   });
 
   testWidgets('a stale save shows the reload prompt and saves nothing', (

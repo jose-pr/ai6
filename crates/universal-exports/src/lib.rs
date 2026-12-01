@@ -2286,6 +2286,10 @@ impl Gateway {
                 get(list_user_agent_roles),
             )
             .route(
+                "/v1/user/operations/{operation_id}/agent-role-form",
+                get(user_agent_role_form),
+            )
+            .route(
                 "/v1/user/operations/{operation_id}/agent-roles/{role_id}",
                 axum::routing::put(put_user_agent_role).delete(delete_user_agent_role),
             )
@@ -2437,6 +2441,7 @@ impl Gateway {
                 axum::routing::delete(pools::remove_login_station),
             )
             .route("/v1/user/access", get(access_admin::read_global_policy))
+            .route("/v1/user/access/forms/{kind}", get(access_admin::global_form))
             .route(
                 "/v1/user/access/roles/{role}",
                 axum::routing::put(access_admin::put_role).delete(access_admin::delete_role),
@@ -2463,6 +2468,10 @@ impl Gateway {
             .route(
                 "/v1/user/operations/{operation_id}/access",
                 get(access_admin::read_operation_policy),
+            )
+            .route(
+                "/v1/user/operations/{operation_id}/access/forms/{kind}",
+                get(access_admin::operation_form),
             )
             .route(
                 "/v1/user/operations/{operation_id}/access/roles/{role}",
@@ -2493,6 +2502,7 @@ impl Gateway {
             .route("/v1/user/keys", get(keys::list).post(keys::create))
             .route("/v1/user/keys/{id}", axum::routing::delete(keys::revoke))
             .route("/v1/user/accounts", get(accounts::list))
+            .route("/v1/user/account-forms/{kind}", get(accounts::form))
             .route("/v1/user/models", get(models::list))
             .route(
                 "/v1/user/accounts/{name}",
@@ -5913,6 +5923,25 @@ async fn list_user_agent_roles(
     .await
     .map_err(|_| ApiError::internal())??;
     Ok(Json(roles))
+}
+
+async fn user_agent_role_form(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path(operation_id): Path<String>,
+) -> Result<Json<ai6::RecordForm>, ApiError> {
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    let operation_id = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
+    authorize_operation_action(&gateway, person, &operation_id, "agent.configure").await?;
+    let registry = gateway
+        .registry
+        .as_ref()
+        .ok_or_else(ApiError::unavailable)?;
+    ensure_operation_registered(registry, &operation_id).await?;
+    ai6::directorates::m::records::EditorForm::AgentRole
+        .form()
+        .map(Json)
+        .map_err(|_| ApiError::internal())
 }
 
 async fn put_user_agent_role(
@@ -10286,6 +10315,25 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(viewer_role_list.status(), StatusCode::FORBIDDEN);
+
+        let role_form = format!("{base}/v1/user/operations/G/agent-role-form");
+        let refused = client
+            .get(&role_form)
+            .bearer_auth(&viewer_token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+        let form = client
+            .get(&role_form)
+            .bearer_auth(&operator_token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(form.status(), StatusCode::OK);
+        let form: serde_json::Value = form.json().await.unwrap();
+        assert_eq!(form["schema"]["properties"]["id"]["title"], "Role ID");
+        assert_eq!(form["form"]["fields"]["policy"]["widget"], "textarea");
 
         let operator_role_update = client
             .put(format!("{base}/v1/user/operations/G/agent-roles/reviewer"))

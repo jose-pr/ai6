@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../forms/form_host.dart';
 import '../main.dart';
 import '../routes/oo_route.dart';
 import '../widgets/oo_data_table.dart';
@@ -94,29 +95,18 @@ class _AccountsTabState extends State<AccountsTab> {
   }
 
   Future<void> _create() async {
-    final name = TextEditingController();
-    final made = await showDialog<String>(
+    final made = await showOoFormEditor<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('New account'),
-        content: TextField(
-          controller: name,
-          decoration: const InputDecoration(labelText: 'Account name'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, name.text.trim()),
-            child: const Text('Create'),
-          ),
-        ],
+      form: () => widget.api.accountForm(groups: false),
+      title: 'New account',
+      editor: (spec) => _AccountTextDialog(
+        spec: spec,
+        title: 'New account',
+        field: 'name',
+        submit: 'Create',
       ),
     );
-    name.dispose();
-    if (made == null || made.isEmpty) return;
+    if (made == null || made.isEmpty || !mounted) return;
     // Creating sets the first password the way a reset does.
     await _run(() => widget.api.putAccount(made));
     await _reset(made);
@@ -139,32 +129,24 @@ class _AccountsTabState extends State<AccountsTab> {
   }
 
   Future<void> _groups(AccountEntry account) async {
-    final groups = TextEditingController(text: account.groups.join(', '));
-    final chosen = await showDialog<List<String>>(
+    final title = 'Groups of ${account.name}';
+    final groups = await showOoFormEditor<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Groups of ${account.name}'),
-        content: TextField(
-          controller: groups,
-          decoration: const InputDecoration(labelText: 'Comma separated'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, [
-              for (final group in groups.text.split(','))
-                if (group.trim().isNotEmpty) group.trim(),
-            ]),
-            child: const Text('Save'),
-          ),
-        ],
+      form: () => widget.api.accountForm(groups: true),
+      title: title,
+      editor: (spec) => _AccountTextDialog(
+        spec: spec,
+        title: title,
+        field: 'groups',
+        initial: account.groups.join(', '),
+        submit: 'Save',
       ),
     );
-    groups.dispose();
-    if (chosen != null) {
+    if (groups != null && mounted) {
+      final chosen = [
+        for (final group in groups.split(','))
+          if (group.trim().isNotEmpty) group.trim(),
+      ];
       await _run(() => widget.api.putAccount(account.name, groups: chosen));
     }
   }
@@ -289,6 +271,55 @@ class _AccountsTabState extends State<AccountsTab> {
       ],
     );
   }
+}
+
+class _AccountTextDialog extends StatefulWidget {
+  const _AccountTextDialog({
+    required this.spec,
+    required this.title,
+    required this.field,
+    required this.submit,
+    this.initial = '',
+  });
+
+  final RecordFormSpec spec;
+  final String title;
+  final String field;
+  final String submit;
+  final String initial;
+
+  @override
+  State<_AccountTextDialog> createState() => _AccountTextDialogState();
+}
+
+class _AccountTextDialogState extends State<_AccountTextDialog> {
+  late final _model = widget.spec.model({widget.field: widget.initial});
+
+  @override
+  void dispose() {
+    _model.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.title),
+    content: SizedBox(
+      width: 420,
+      child: SingleChildScrollView(child: OoFormView(model: _model)),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () =>
+            Navigator.pop(context, _model.text(widget.field)?.trim() ?? ''),
+        child: Text(widget.submit),
+      ),
+    ],
+  );
 }
 
 /// Shows a new password once. It is held only by this dialog: closing it drops it.

@@ -116,6 +116,14 @@ List<AccessGroup> accessGroups(Iterable<String> actions) {
   return groups;
 }
 
+/// The words shown beside an action in the role editor.
+Map<String, String> accessActionLabels(Iterable<String> actions) => {
+  for (final group in accessGroups(actions))
+    if (group.name != 'Other')
+      for (final (index, action) in group.actions.indexed)
+        action: '$action · ${group.name}: ${group.words[index]}',
+};
+
 /// What the person may do with [actions]: a line per area in plain words, the action names on
 /// hover (a long press on a phone).
 class OoAccessSummary extends StatelessWidget {

@@ -1,22 +1,22 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../forms/form_host.dart';
 import 'access_api.dart';
+import 'access_words.dart';
 
 /// What the role editor returns.
 @immutable
 class RoleDraft {
-  const RoleDraft(this.name, this.actions, this.description);
+  const RoleDraft(this.name, this.fields);
 
   final String name;
-  final List<String> actions;
-  final String? description;
+  final Map<String, Object?> fields;
 }
 
-/// Edits one role: its actions as switches. A switch the person cannot give is greyed with
-/// the reason as its tooltip, so the editor matches the gateway's guard (which stays the
-/// authority).
+/// Edits one role. Each action the person cannot give is greyed with the reason.
 class RoleEditor extends StatefulWidget {
   const RoleEditor({
+    required this.spec,
     required this.universe,
     required this.held,
     required this.operationScope,
@@ -27,6 +27,7 @@ class RoleEditor extends StatefulWidget {
 
   /// A role being edited, or `null` for a new one.
   final AccessRole? role;
+  final RecordFormSpec spec;
 
   /// Every action a role may list here.
   final List<String> universe;
@@ -43,97 +44,82 @@ class RoleEditor extends StatefulWidget {
 }
 
 class _RoleEditorState extends State<RoleEditor> {
-  late final _name = TextEditingController(text: widget.role?.name ?? '');
-  late final Set<String> _chosen = {...?widget.role?.actions};
+  late final _model = widget.spec.model({
+    ...?widget.role?.fields,
+    'description': ?widget.role?.description,
+    'name': widget.role?.name ?? '',
+    'actions': widget.role?.actions ?? const <String>[],
+  });
+  late final _choices = FieldChoices(
+    widget.universe,
+    labels: accessActionLabels(widget.universe),
+  );
 
   @override
   void dispose() {
-    _name.dispose();
+    _model.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final existing = widget.role != null;
-    return AlertDialog(
-      title: Text(existing ? 'Edit ${widget.role!.name}' : 'New role'),
-      content: SizedBox(
-        width: 420,
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            TextField(
-              controller: _name,
-              enabled: !existing,
-              decoration: const InputDecoration(labelText: 'Name'),
-            ),
-            for (final action in widget.universe)
-              _ActionSwitch(
-                action: action,
-                value: _chosen.contains(action),
-                block: _chosen.contains(action) && existing
-                    ? null
-                    : actionBlock(
-                        action,
-                        held: widget.held,
-                        operationScope: widget.operationScope,
-                        cap: widget.cap,
-                      ),
-                onChanged: (on) => setState(() {
-                  on ? _chosen.add(action) : _chosen.remove(action);
-                }),
+    return ListenableBuilder(
+      listenable: _model,
+      builder: (context, _) {
+        final name = _model.text('name')?.trim() ?? '';
+        final chosen = (_model.read('actions') as List).cast<String>();
+        final blocks = <String, String>{};
+        for (final action in widget.universe) {
+          if (existing && chosen.contains(action)) continue;
+          final reason = actionBlock(
+            action,
+            held: widget.held,
+            operationScope: widget.operationScope,
+            cap: widget.cap,
+          );
+          if (reason != null) blocks[action] = reason;
+        }
+        return AlertDialog(
+          title: Text(existing ? 'Edit ${widget.role!.name}' : 'New role'),
+          content: SizedBox(
+            width: 560,
+            child: SingleChildScrollView(
+              child: OoFormView(
+                model: _model,
+                choicesFor: (format) =>
+                    format == 'access:actions' ? _choices : null,
+                unavailable: {
+                  if (existing)
+                    'name': 'The name of an existing role cannot be changed.',
+                },
+                unavailableChoices: {'actions': blocks},
               ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed:
+                  chosen.isEmpty || name.isEmpty || _model.issues.isNotEmpty
+                  ? null
+                  : () => Navigator.pop(
+                      context,
+                      RoleDraft(name, {
+                        ...(_model.value()..remove('name')),
+                        'actions': widget.universe
+                            .where(chosen.contains)
+                            .toList(),
+                      }),
+                    ),
+              child: const Text('Save'),
+            ),
           ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _chosen.isEmpty || _name.text.trim().isEmpty
-              ? null
-              : () => Navigator.pop(
-                  context,
-                  RoleDraft(
-                    _name.text.trim(),
-                    widget.universe.where(_chosen.contains).toList(),
-                    widget.role?.description,
-                  ),
-                ),
-          child: const Text('Save'),
-        ),
-      ],
+        );
+      },
     );
-  }
-}
-
-class _ActionSwitch extends StatelessWidget {
-  const _ActionSwitch({
-    required this.action,
-    required this.value,
-    required this.block,
-    required this.onChanged,
-  });
-
-  final String action;
-  final bool value;
-
-  /// Why the switch cannot be turned on, when it cannot.
-  final String? block;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final tile = SwitchListTile(
-      title: Text(action),
-      dense: true,
-      value: value,
-      onChanged: block == null || value ? onChanged : null,
-    );
-    return block == null || value
-        ? tile
-        : Tooltip(message: block!, child: tile);
   }
 }

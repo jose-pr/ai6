@@ -9,6 +9,10 @@ use guatiao_intake::{Screen, check};
 use guatiao_serde::{Serializable, from_serde};
 use serde::Serialize;
 
+use crate::directorates::m::access::{
+    RuleDef,
+    forms::{AccountGroups, NamedRole, NewAccount},
+};
 use crate::directorates::m::assistant::AssistantSettings;
 use crate::directorates::m::charges::ChargeDefinition;
 use crate::directorates::m::compartments::CompartmentSettings;
@@ -20,7 +24,8 @@ use crate::directorates::m::family_forms::{
 };
 use crate::directorates::m::review::ReviewPolicy;
 use crate::directorates::m::roster::{
-    AgentDefinition, AgentRoleDefinition, FragmentDefinition, OperationDefinition, RosterSettings,
+    AgentDefinition, AgentRole, AgentRoleDefinition, FragmentDefinition, OperationDefinition,
+    RosterSettings,
 };
 
 /// `T` from a value.
@@ -133,6 +138,127 @@ fn the_one(title: &str) -> RecordKey {
 /// When its declaration does not make a schema and a form that fit; a test holds it to that.
 pub fn oo_settings_form() -> Result<RecordForm, RecordFormError> {
     built::<crate::bootstrap::oo::OoSettings>(the_one("Outer Office settings"))
+}
+
+/// Record editors on the access and Operation routes.
+#[derive(Debug, Clone, Copy)]
+pub enum EditorForm {
+    /// An Operation's Agent role override.
+    AgentRole,
+    /// A global or Operation access role.
+    AccessRole,
+    /// A binding in the policy's ordered rule list.
+    AccessRule,
+    /// A new local account.
+    Account,
+    /// A change to a local account's groups.
+    AccountGroups,
+}
+
+impl EditorForm {
+    /// The schema and form served by the gateway and shipped with Outer Office.
+    ///
+    /// # Errors
+    ///
+    /// When the declaration fails to build a matching schema and form.
+    pub fn form(self) -> Result<RecordForm, RecordFormError> {
+        match self {
+            Self::AgentRole => built::<AgentRole>(named("Role ID", "")).map(|form| {
+                omit(
+                    form,
+                    &["review", "require_approval_before_done", "deliverables"],
+                )
+            }),
+            Self::AccessRole => {
+                built::<NamedRole>(named("Name", "")).map(|form| omit(form, &["description"]))
+            }
+            Self::AccessRule => built::<RuleDef>(the_one("Rule"))
+                .map(|form| omit(form, &["editor", "changed_unix"])),
+            Self::Account => built::<NewAccount>(named("Account name", "")),
+            Self::AccountGroups => built::<AccountGroups>(the_one("Groups")),
+        }
+    }
+}
+
+/// Leaves fields managed elsewhere out of this editor's schema and form.
+fn omit(mut record: RecordForm, keys: &[&str]) -> RecordForm {
+    if let Some(properties) = record
+        .schema
+        .get_mut("properties")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        properties.retain(|key, _| !keys.contains(&key.as_str()));
+    }
+    if let Some(required) = record
+        .schema
+        .get_mut("required")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        required.retain(|key| key.as_str().is_none_or(|key| !keys.contains(&key)));
+    }
+    if let Some(fields) = record
+        .form
+        .get_mut("fields")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        fields.retain(|key, _| !keys.contains(&key.as_str()));
+    }
+    record
+}
+
+/// The gateway's forms as shipped for preview and tests.
+pub(crate) fn record_forms_json() -> Result<String, String> {
+    let mut forms = serde_json::Map::new();
+    for (kind, record) in [
+        ("operations", ConfigRecord::Operation),
+        ("agents", ConfigRecord::Agent),
+        ("roles", ConfigRecord::Role),
+        ("covers", ConfigRecord::Cover),
+        ("assistant", ConfigRecord::Assistant),
+        ("roster", ConfigRecord::Roster),
+        ("compartments", ConfigRecord::Compartment),
+        ("reviews", ConfigRecord::Review),
+        ("charges", ConfigRecord::Charge),
+        ("theaters", ConfigRecord::Theater),
+        ("loadouts", ConfigRecord::Loadout),
+        ("sandboxes", ConfigRecord::Sandbox),
+        ("mcps", ConfigRecord::Mcp),
+        ("overlays", ConfigRecord::Overlay),
+        ("secrets", ConfigRecord::Secret),
+        ("secret_providers", ConfigRecord::SecretProvider),
+        ("pools", ConfigRecord::Pool),
+        ("unex", ConfigRecord::Unex),
+        ("station", ConfigRecord::Station),
+        ("plugins", ConfigRecord::Plugin),
+        ("tls", ConfigRecord::Tls),
+        ("cables", ConfigRecord::Cables),
+        ("registry", ConfigRecord::Registry),
+    ] {
+        let form = record
+            .form()
+            .map_err(|error| format!("{kind}: {error}"))?
+            .ok_or_else(|| format!("{kind} has no form"))?;
+        forms.insert(
+            kind.to_owned(),
+            serde_json::to_value(form).map_err(|error| error.to_string())?,
+        );
+    }
+    for (kind, editor) in [
+        ("agent_roles", EditorForm::AgentRole),
+        ("access_roles", EditorForm::AccessRole),
+        ("access_rules", EditorForm::AccessRule),
+        ("accounts", EditorForm::Account),
+        ("account_groups", EditorForm::AccountGroups),
+    ] {
+        let form = editor.form().map_err(|error| format!("{kind}: {error}"))?;
+        forms.insert(
+            kind.to_owned(),
+            serde_json::to_value(form).map_err(|error| error.to_string())?,
+        );
+    }
+    serde_json::to_string_pretty(&forms)
+        .map(|value| value + "\n")
+        .map_err(|error| error.to_string())
 }
 
 impl ConfigRecord {

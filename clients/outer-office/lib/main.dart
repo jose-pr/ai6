@@ -62,6 +62,7 @@ import 'reports/reports_model.dart';
 import 'reports/reports_page.dart';
 import 'roster/found_libraries.dart';
 import 'roster/record_editor.dart';
+import 'forms/form_host.dart';
 import 'roster/reported_providers.dart';
 import 'roster/roster_page.dart';
 import 'routes/oo_filters.dart';
@@ -3006,8 +3007,9 @@ class MissionBoard extends ChangeNotifier
   }
 
   /// How records of one kind are shown, from the type that declares them; read once.
-  Future<RecordFormSpec> loadRecordForm(String kind) async {
-    final known = _recordForms[kind];
+  Future<RecordFormSpec> loadRecordForm(String kind, {String? path}) async {
+    final cacheKey = path ?? kind;
+    final known = _recordForms[cacheKey];
     if (known != null) return known;
     final Map<String, dynamic> answer;
     if (demo) {
@@ -3018,14 +3020,14 @@ class MissionBoard extends ChangeNotifier
     } else {
       final response = await _userRequest(
         'GET',
-        '/v1/user/roster/${Uri.encodeComponent(kind)}/schema',
+        path ?? '/v1/user/roster/${Uri.encodeComponent(kind)}/schema',
       );
       if (response.statusCode != 200) {
         throw StateError('The gateway refused the form of these records.');
       }
       answer = jsonDecode(response.body) as Map<String, dynamic>;
     }
-    return _recordForms[kind] = RecordFormSpec.fromJson(answer);
+    return _recordForms[cacheKey] = RecordFormSpec.fromJson(answer);
   }
 
   final _recordForms = <String, RecordFormSpec>{};
@@ -6588,12 +6590,14 @@ class AgentRoleSummary {
     required this.purpose,
     required this.policy,
     this.operationOverride = false,
+    this._fields = const {},
   });
 
   final String id;
   final String purpose;
   final String policy;
   final bool operationOverride;
+  final Map<String, Object?> _fields;
 
   factory AgentRoleSummary.fromJson(Map<String, dynamic> json) =>
       AgentRoleSummary(
@@ -6601,9 +6605,11 @@ class AgentRoleSummary {
         purpose: json['purpose'] as String,
         policy: json['policy'] as String,
         operationOverride: json['operation_override'] as bool? ?? false,
+        fields: {...json}..remove('operation_override'),
       );
 
-  Map<String, dynamic> toJson() => {
+  Map<String, Object?> toJson() => {
+    ..._fields,
     'id': id,
     'purpose': purpose,
     'policy': policy,
@@ -9077,9 +9083,15 @@ class _AgentRolesPageState extends State<AgentRolesPage> {
         !widget.board.canConfigureAgentRoles(operationId)) {
       return;
     }
-    final edited = await showDialog<AgentRoleSummary>(
+    final edited = await showOoFormEditor<AgentRoleSummary>(
       context: context,
-      builder: (_) => AgentRoleEditorDialog(initial: role),
+      form: () => widget.board.loadRecordForm(
+        'agent_roles',
+        path:
+            '/v1/user/operations/${Uri.encodeComponent(operationId)}/agent-role-form',
+      ),
+      title: role == null ? 'Add Agent role' : 'Edit ${role.id}',
+      editor: (spec) => AgentRoleEditorDialog(initial: role, spec: spec),
     );
     if (edited == null || !mounted) return;
     try {
@@ -9284,49 +9296,42 @@ class _AgentRolesPageState extends State<AgentRolesPage> {
 }
 
 class AgentRoleEditorDialog extends StatefulWidget {
-  const AgentRoleEditorDialog({required this.initial, super.key});
+  const AgentRoleEditorDialog({
+    required this.initial,
+    required this.spec,
+    super.key,
+  });
 
   final AgentRoleSummary? initial;
+  final RecordFormSpec spec;
 
   @override
   State<AgentRoleEditorDialog> createState() => _AgentRoleEditorDialogState();
 }
 
 class _AgentRoleEditorDialogState extends State<AgentRoleEditorDialog> {
-  final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _id;
-  late final TextEditingController _purpose;
-  late final TextEditingController _policy;
-
-  @override
-  void initState() {
-    super.initState();
-    final initial = widget.initial;
-    _id = TextEditingController(text: initial?.id ?? '');
-    _purpose = TextEditingController(text: initial?.purpose ?? '');
-    _policy = TextEditingController(text: initial?.policy ?? '');
-  }
+  late final _model = widget.spec.model(widget.initial?.toJson() ?? const {});
+  Map<String, String> _problems = const {};
 
   @override
   void dispose() {
-    _id.dispose();
-    _purpose.dispose();
-    _policy.dispose();
+    _model.dispose();
     super.dispose();
   }
 
-  String? _required(String? value) =>
-      value == null || value.trim().isEmpty ? 'Required' : null;
-
   void _save() {
-    if (!_formKey.currentState!.validate()) return;
-    Navigator.of(context).pop(
-      AgentRoleSummary(
-        id: _id.text.trim(),
-        purpose: _purpose.text.trim(),
-        policy: _policy.text.trim(),
-      ),
-    );
+    final fields = _model.value();
+    final problems = <String, String>{..._model.issues};
+    for (final key in ['id', 'purpose', 'policy']) {
+      final value = _model.text(key)?.trim() ?? '';
+      if (value.isEmpty) problems[key] = 'Required';
+      fields[key] = value;
+    }
+    if (problems.isNotEmpty) {
+      setState(() => _problems = problems);
+      return;
+    }
+    Navigator.of(context).pop(AgentRoleSummary.fromJson(fields));
   }
 
   @override
@@ -9336,34 +9341,14 @@ class _AgentRoleEditorDialogState extends State<AgentRoleEditorDialog> {
     ),
     content: SizedBox(
       width: 560,
-      child: Form(
-        key: _formKey,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                controller: _id,
-                enabled: widget.initial == null,
-                validator: _required,
-                decoration: const InputDecoration(labelText: 'Role ID'),
-              ),
-              TextFormField(
-                controller: _purpose,
-                validator: _required,
-                decoration: const InputDecoration(labelText: 'Purpose'),
-              ),
-              TextFormField(
-                controller: _policy,
-                validator: _required,
-                minLines: 2,
-                maxLines: 5,
-                decoration: const InputDecoration(
-                  labelText: 'Policy instructions',
-                ),
-              ),
-            ],
-          ),
+      child: SingleChildScrollView(
+        child: OoFormView(
+          model: _model,
+          problems: _problems,
+          unavailable: {
+            if (widget.initial != null)
+              'id': 'The ID of an existing Agent role cannot be changed.',
+          },
         ),
       ),
     ),

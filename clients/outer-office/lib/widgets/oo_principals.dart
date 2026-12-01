@@ -236,7 +236,7 @@ String ooPrincipalText(OoPrincipals? principals, String principal) {
 
 /// A field for a rule's subject that finds a person or a group by name as it is typed, and still
 /// takes `person:ID`, `group:NAME` or `account:NAME` written out.
-class OoPrincipalPicker extends StatefulWidget {
+class OoPrincipalPicker extends StatelessWidget {
   const OoPrincipalPicker({
     required this.controller,
     required this.principals,
@@ -254,42 +254,93 @@ class OoPrincipalPicker extends StatefulWidget {
   final List<String> accounts;
 
   @override
-  State<OoPrincipalPicker> createState() => _OoPrincipalPickerState();
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      TextField(
+        key: const ValueKey('principal-picker'),
+        controller: controller,
+        decoration: InputDecoration(labelText: label),
+      ),
+      OoPrincipalSuggestions(
+        listenable: controller,
+        query: () => controller.text,
+        principals: principals,
+        accounts: accounts,
+        onSelect: (subject) => controller.text = subject,
+      ),
+    ],
+  );
 }
 
-class _OoPrincipalPickerState extends State<OoPrincipalPicker> {
-  final _focus = FocusNode();
+/// Name matches for the text a person types into a principal field.
+class OoPrincipalSuggestions extends StatefulWidget {
+  const OoPrincipalSuggestions({
+    required this.listenable,
+    required this.query,
+    required this.principals,
+    required this.onSelect,
+    this.accounts = const [],
+    super.key,
+  });
+
+  final Listenable listenable;
+  final String Function() query;
+  final OoPrincipals principals;
+  final ValueChanged<String> onSelect;
+  final List<String> accounts;
+
+  @override
+  State<OoPrincipalSuggestions> createState() => _OoPrincipalSuggestionsState();
+}
+
+class _OoPrincipalSuggestionsState extends State<OoPrincipalSuggestions> {
   Timer? _debounce;
   int _asked = 0;
+  String _text = '';
   List<(String, String)> _options = const [];
 
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_typed);
+    _text = widget.query().trim();
+    widget.listenable.addListener(_typed);
+  }
+
+  @override
+  void didUpdateWidget(OoPrincipalSuggestions oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.listenable != widget.listenable) {
+      oldWidget.listenable.removeListener(_typed);
+      widget.listenable.addListener(_typed);
+      _typed();
+    }
+  }
+
+  void _typed() {
+    final text = widget.query().trim();
+    if (text == _text) return;
+    _text = text;
+    _debounce?.cancel();
+    final asked = ++_asked;
+    if (_options.isNotEmpty) setState(() => _options = const []);
+    if (text.isEmpty || RegExp(r'^(person|group|account):').hasMatch(text)) {
+      return;
+    }
+    _debounce = Timer(
+      const Duration(milliseconds: 200),
+      () => _find(text, asked),
+    );
   }
 
   @override
   void dispose() {
-    widget.controller.removeListener(_typed);
+    widget.listenable.removeListener(_typed);
     _debounce?.cancel();
-    _focus.dispose();
     super.dispose();
   }
 
-  void _typed() {
-    final text = widget.controller.text.trim();
-    _debounce?.cancel();
-    // A subject already written out is not searched for.
-    if (text.isEmpty || RegExp(r'^(person|group|account):').hasMatch(text)) {
-      if (_options.isNotEmpty) setState(() => _options = const []);
-      return;
-    }
-    _debounce = Timer(const Duration(milliseconds: 200), () => _find(text));
-  }
-
-  Future<void> _find(String text) async {
-    final asked = ++_asked;
+  Future<void> _find(String text, int asked) async {
     OoPrincipalHits hits;
     try {
       hits = await widget.principals.search(text);
@@ -311,40 +362,23 @@ class _OoPrincipalPickerState extends State<OoPrincipalPicker> {
 
   @override
   Widget build(BuildContext context) {
+    if (_options.isEmpty) return const SizedBox.shrink();
     final tokens = OoTokens.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        TextField(
-          key: const ValueKey('principal-picker'),
-          controller: widget.controller,
-          focusNode: _focus,
-          decoration: InputDecoration(labelText: widget.label),
-        ),
-        if (_options.isNotEmpty)
-          Container(
-            key: const ValueKey('principal-options'),
-            constraints: const BoxConstraints(maxHeight: 220),
-            child: ListView(
-              shrinkWrap: true,
-              children: [
-                for (final (label, subject) in _options)
-                  ListTile(
-                    dense: true,
-                    title: Text(label),
-                    subtitle: Text(
-                      subject,
-                      style: TextStyle(color: tokens.muted),
-                    ),
-                    onTap: () {
-                      widget.controller.text = subject;
-                      setState(() => _options = const []);
-                    },
-                  ),
-              ],
+    return Container(
+      key: const ValueKey('principal-options'),
+      constraints: const BoxConstraints(maxHeight: 220),
+      child: ListView(
+        shrinkWrap: true,
+        children: [
+          for (final (label, subject) in _options)
+            ListTile(
+              dense: true,
+              title: Text(label),
+              subtitle: Text(subject, style: TextStyle(color: tokens.muted)),
+              onTap: () => widget.onSelect(subject),
             ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 }

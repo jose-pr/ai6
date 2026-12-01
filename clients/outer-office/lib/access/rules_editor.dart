@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../forms/form_host.dart';
 import '../main.dart';
 import '../routes/oo_route.dart';
 import '../widgets/oo_data_table.dart';
@@ -63,9 +64,12 @@ class _RulesEditorState extends State<RulesEditor> {
   }
 
   Future<void> _add() async {
-    final rule = await showDialog<AccessRule>(
+    final rule = await showOoFormEditor<AccessRule>(
       context: context,
-      builder: (context) => _RuleDialog(
+      form: AccessApi(widget.board, operationId: widget.operationId).ruleForm,
+      title: 'Add rule',
+      editor: (spec) => _RuleDialog(
+        spec: spec,
         principals: widget.board.principals,
         roles: [for (final role in widget.view.roles) role.name],
         scope: widget.operationId == null
@@ -73,7 +77,7 @@ class _RulesEditorState extends State<RulesEditor> {
             : 'operation:${widget.operationId}',
       ),
     );
-    if (rule != null) setState(() => _rules.add(rule));
+    if (rule != null && mounted) setState(() => _rules.add(rule));
   }
 
   @override
@@ -217,12 +221,14 @@ class _RulesEditorState extends State<RulesEditor> {
 
 class _RuleDialog extends StatefulWidget {
   const _RuleDialog({
+    required this.spec,
     required this.roles,
     required this.scope,
     required this.principals,
   });
 
   final OoPrincipals principals;
+  final RecordFormSpec spec;
   final List<String> roles;
   final String scope;
 
@@ -231,65 +237,64 @@ class _RuleDialog extends StatefulWidget {
 }
 
 class _RuleDialogState extends State<_RuleDialog> {
-  final _subject = TextEditingController();
-  late final _scope = TextEditingController(text: widget.scope);
-  late String _role = widget.roles.contains('operator')
-      ? 'operator'
-      : widget.roles.first;
-  bool _propagate = true;
+  late final _model = widget.spec.model({
+    'scope': widget.scope,
+    'role': widget.roles.contains('operator')
+        ? 'operator'
+        : widget.roles.firstOrNull,
+  });
 
   @override
   void dispose() {
-    _subject.dispose();
-    _scope.dispose();
+    _model.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => AlertDialog(
     title: const Text('Add rule'),
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        OoPrincipalPicker(controller: _subject, principals: widget.principals),
-        TextField(
-          controller: _scope,
-          decoration: const InputDecoration(
-            labelText: 'Scope (*, operation:ID, station:ID, config:NAME)',
-          ),
-        ),
-        DropdownButton<String>(
-          value: _role,
-          isExpanded: true,
-          items: [
-            for (final role in widget.roles)
-              DropdownMenuItem(value: role, child: Text(role)),
+    content: SizedBox(
+      width: 540,
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            OoFormView(
+              model: _model,
+              choicesFor: (format) =>
+                  format == 'access:roles' ? FieldChoices(widget.roles) : null,
+            ),
+            OoPrincipalSuggestions(
+              listenable: _model,
+              query: () => _model.text('subject') ?? '',
+              principals: widget.principals,
+              onSelect: (subject) => _model.setText('subject', subject),
+            ),
           ],
-          onChanged: (role) => setState(() => _role = role ?? _role),
         ),
-        SwitchListTile(
-          title: const Text('Reaches Operations under the scope'),
-          value: _propagate,
-          onChanged: (on) => setState(() => _propagate = on),
-        ),
-      ],
+      ),
     ),
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
         child: const Text('Cancel'),
       ),
-      FilledButton(
-        onPressed: () => Navigator.pop(
-          context,
-          AccessRule(
-            subject: _subject.text.trim(),
-            scope: _scope.text.trim(),
-            role: _role,
-            propagate: _propagate,
-          ),
+      ListenableBuilder(
+        listenable: _model,
+        builder: (context, _) => FilledButton(
+          onPressed: !widget.roles.contains(_model.text('role'))
+              ? null
+              : () => Navigator.pop(
+                  context,
+                  AccessRule(
+                    subject: _model.text('subject')?.trim() ?? '',
+                    scope: _model.text('scope')?.trim() ?? '',
+                    role: _model.text('role')!,
+                    propagate: _model.read('propagate') != false,
+                  ),
+                ),
+          child: const Text('Add'),
         ),
-        child: const Text('Add'),
       ),
     ],
   );

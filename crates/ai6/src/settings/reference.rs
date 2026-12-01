@@ -1,6 +1,7 @@
 //! What is generated from the declarations and kept in the repository: the reference tables of
 //! the narrative docs, between `<!-- schema:SECTION:begin -->` and its end, and Outer Office's
-//! copy of `[oo]` ([`OO_DART`]). `cargo run -p ai6 --example settings_reference --features cli`
+//! copy of `[oo]` ([`OO_DART`]) and the gateway's record forms.
+//! `cargo run -p ai6 --example settings_reference --features cli`
 //! writes them, and `-- --check` fails when one differs.
 
 use std::fmt::Write as _;
@@ -23,6 +24,7 @@ pub const DOCS: [&str; 6] = [
 /// What Outer Office reads of `[oo]`, from the repository's root: the schema, the form and each
 /// default as a constant, since a default is written in a `const` constructor.
 pub const OO_DART: &str = "clients/outer-office/lib/settings/oo_settings.g.dart";
+const RECORD_FORMS: &str = "clients/outer-office/assets/record_forms.json";
 
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * 1024;
@@ -292,7 +294,13 @@ pub fn models() -> Result<Vec<(String, String)>, String> {
 
 /// One generated file: its path from the repository's root and what it should hold.
 fn generated(root: &Path) -> Result<Vec<(String, String)>, String> {
-    let mut files = vec![(OO_DART.to_owned(), oo_dart()?)];
+    let mut files = vec![
+        (OO_DART.to_owned(), oo_dart()?),
+        (
+            RECORD_FORMS.to_owned(),
+            crate::directorates::m::records::record_forms_json()?,
+        ),
+    ];
     files.extend(models()?);
     for doc in DOCS {
         let text =
@@ -386,7 +394,7 @@ mod tests {
             .collect();
         let files = DOCS
             .into_iter()
-            .chain([OO_DART])
+            .chain([OO_DART, RECORD_FORMS])
             .chain(models.iter().map(String::as_str));
         for file in files {
             let to = copy.path().join(file);
@@ -414,6 +422,14 @@ mod tests {
         assert_eq!(stale(copy.path()), Ok(Vec::<String>::new()));
         let text = std::fs::read_to_string(copy.path().join("docs/configuration.md")).unwrap();
         assert!(text.contains(row));
+    }
+
+    #[test]
+    fn a_stale_copy_of_the_record_forms_is_found_and_written_back() {
+        let copy = copied(RECORD_FORMS, |_| "{}\n".to_owned());
+        assert_eq!(stale(copy.path()), Ok(vec![RECORD_FORMS.to_owned()]));
+        write(copy.path()).unwrap();
+        assert_eq!(stale(copy.path()), Ok(Vec::<String>::new()));
     }
 
     #[test]

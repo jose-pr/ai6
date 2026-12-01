@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::{Arc, PoisonError, RwLock};
 
+use ai6::directorates::m::records::EditorForm;
 use ai6::directorates::registry::backend::RegistryBackend;
 use ai6::{
     ACTIONS, AccessPolicy, AccessSet, AuditRecord, AuthorizationDecision, AuthorizationRequest,
@@ -515,9 +516,8 @@ struct RoleView {
     built_in: bool,
     /// Whether the role can be edited or deleted (`chief` cannot).
     editable: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    description: Option<String>,
-    actions: Vec<String>,
+    #[serde(flatten)]
+    role: RoleDef,
 }
 
 #[derive(Serialize)]
@@ -555,15 +555,16 @@ fn role_views(roles: &BTreeMap<String, RoleDef>) -> Vec<RoleView> {
         name: ai6::CHIEF_ROLE.to_owned(),
         built_in: true,
         editable: false,
-        description: Some("Holds every action; named only in the chief list".to_owned()),
-        actions: ACTIONS.iter().map(|action| (*action).to_owned()).collect(),
+        role: RoleDef {
+            description: Some("Holds every action; named only in the chief list".to_owned()),
+            ..RoleDef::new(ACTIONS.iter().copied())
+        },
     }];
     views.extend(roles.iter().map(|(name, role)| RoleView {
         name: name.clone(),
         built_in: ai6::RESERVED_ROLES.contains(&name.as_str()),
         editable: true,
-        description: role.description.clone(),
-        actions: role.actions.clone(),
+        role: role.clone(),
     }));
     views
 }
@@ -604,13 +605,37 @@ pub(crate) async fn read_global_policy(
     }))
 }
 
-/// A role as a body.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RoleBody {
-    actions: Vec<String>,
-    #[serde(default)]
-    description: Option<String>,
+/// The editing schemas for the global access policy.
+pub(crate) async fn global_form(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path(kind): Path<String>,
+) -> Result<Json<ai6::RecordForm>, AdminError> {
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    authorize_resource_action(&gateway, person, CONFIG_ACCESS.to_owned(), "access.manage").await?;
+    access_form(&kind)
+}
+
+/// The same editing schemas for an Operation's own access policy.
+pub(crate) async fn operation_form(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path((operation, kind)): Path<(String, String)>,
+) -> Result<Json<ai6::RecordForm>, AdminError> {
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    known_operation(&gateway, &operation).await?;
+    let resource = crate::tree::operation_resource(&operation);
+    authorize_resource_action(&gateway, person, resource, "access.manage").await?;
+    access_form(&kind)
+}
+
+fn access_form(kind: &str) -> Result<Json<ai6::RecordForm>, AdminError> {
+    let form = match kind {
+        "roles" => EditorForm::AccessRole,
+        "rules" => EditorForm::AccessRule,
+        _ => return Err(ApiError::not_found().into()),
+    };
+    form.form().map(Json).map_err(|_| internal())
 }
 
 /// The whole ordered rule list.
@@ -778,7 +803,7 @@ pub(crate) async fn put_role(
     headers: HeaderMap,
     Query(query): Query<WriteQuery>,
     Path(role): Path<String>,
-    Json(body): Json<RoleBody>,
+    Json(body): Json<RoleDef>,
 ) -> Result<Json<Changed>, AdminError> {
     checked_name(&gateway, &role)?;
     write_global(
@@ -787,13 +812,7 @@ pub(crate) async fn put_role(
         query,
         "access.update",
         Box::new(move |policy| {
-            policy.roles.insert(
-                role.clone(),
-                RoleDef {
-                    actions: body.actions,
-                    description: body.description,
-                },
-            );
+            policy.roles.insert(role.clone(), body);
             Ok(format!("role {role}"))
         }),
     )
@@ -1080,8 +1099,7 @@ fn role_views_operation(roles: &BTreeMap<String, RoleDef>) -> Vec<RoleView> {
             name: name.clone(),
             built_in: false,
             editable: true,
-            description: role.description.clone(),
-            actions: role.actions.clone(),
+            role: role.clone(),
         })
         .collect()
 }
@@ -1211,7 +1229,7 @@ pub(crate) async fn put_operation_role(
     headers: HeaderMap,
     Query(query): Query<WriteQuery>,
     Path((operation, role)): Path<(String, String)>,
-    Json(body): Json<RoleBody>,
+    Json(body): Json<RoleDef>,
 ) -> Result<Json<Changed>, AdminError> {
     checked_name(&gateway, &role)?;
     write_operation(
@@ -1221,13 +1239,7 @@ pub(crate) async fn put_operation_role(
         operation,
         "access.update",
         Box::new(move |record| {
-            record.roles.insert(
-                role.clone(),
-                RoleDef {
-                    actions: body.actions,
-                    description: body.description,
-                },
-            );
+            record.roles.insert(role.clone(), body);
             Ok(format!("role {role}"))
         }),
     )

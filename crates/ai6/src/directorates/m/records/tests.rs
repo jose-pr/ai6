@@ -1052,60 +1052,6 @@ fn a_refused_setting_names_its_key_and_never_its_value() {
     }
 }
 
-/// The forms as the app's preview and tests read them: the routes' answers, generated here.
-const APP_COPY: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../clients/outer-office/assets/record_forms.json"
-);
-
-#[test]
-fn the_app_s_copy_of_the_forms_is_current() {
-    let forms: serde_json::Map<String, Value> = [
-        ("operations", ConfigRecord::Operation),
-        ("agents", ConfigRecord::Agent),
-        ("roles", ConfigRecord::Role),
-        ("covers", ConfigRecord::Cover),
-        ("assistant", ConfigRecord::Assistant),
-        ("roster", ConfigRecord::Roster),
-        ("compartments", ConfigRecord::Compartment),
-        ("reviews", ConfigRecord::Review),
-        ("charges", ConfigRecord::Charge),
-        ("theaters", ConfigRecord::Theater),
-        ("loadouts", ConfigRecord::Loadout),
-        ("sandboxes", ConfigRecord::Sandbox),
-        ("mcps", ConfigRecord::Mcp),
-        ("overlays", ConfigRecord::Overlay),
-        ("secrets", ConfigRecord::Secret),
-        ("secret_providers", ConfigRecord::SecretProvider),
-        ("pools", ConfigRecord::Pool),
-        ("unex", ConfigRecord::Unex),
-        ("station", ConfigRecord::Station),
-        ("plugins", ConfigRecord::Plugin),
-        ("tls", ConfigRecord::Tls),
-        ("cables", ConfigRecord::Cables),
-        ("registry", ConfigRecord::Registry),
-    ]
-    .into_iter()
-    .map(|(kind, record)| {
-        (
-            kind.to_owned(),
-            serde_json::to_value(record.form().unwrap().unwrap()).unwrap(),
-        )
-    })
-    .collect();
-    let text = serde_json::to_string_pretty(&forms).unwrap()
-        + "
-";
-    if std::env::var_os("AI6_UPDATE_RECORD_FORMS").is_some() {
-        std::fs::write(APP_COPY, &text).unwrap();
-    }
-    let held = std::fs::read_to_string(APP_COPY).unwrap_or_default();
-    assert!(
-        held == text,
-        "the app's copy of the forms is stale: run with AI6_UPDATE_RECORD_FORMS=1"
-    );
-}
-
 #[test]
 fn a_limit_keeps_its_three_spellings() {
     use crate::Limit;

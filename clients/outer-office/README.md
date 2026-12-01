@@ -228,7 +228,8 @@ section, whether it is rarely changed), and `GET /v1/user/roster/{kind}/schema` 
 `format` names what a field refers to (`record:agents`, `reported:handlers`), and the page says what
 to offer for it (`lib/roster/record_editor.dart`). `assets/record_forms.json` holds the same answers
 for the preview's summaries and the tests; a test in the `ai6` crate fails when it is stale, and
-`AI6_UPDATE_RECORD_FORMS=1 cargo test -p ai6 --all-features --lib records` writes it.
+`cargo run -p ai6 --features cli --example settings_reference` writes it.
+The same example with `-- --check` checks it alongside the generated settings.
 
 `[oo]` is declared the same way, on `OoSettings` in the `ai6` crate.
 `lib/settings/oo_settings.g.dart` holds its schema and form and each default as a constant, since a

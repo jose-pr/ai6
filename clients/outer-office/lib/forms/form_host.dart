@@ -179,3 +179,73 @@ Map<String, Object?> _withUnits(FieldSchema at, Map<String, Object?> form) {
   }
   return {...form, 'fields': fields};
 }
+
+/// What the gateway says about one kind of record, for a form and a summary.
+@immutable
+class RecordFormSpec {
+  const RecordFormSpec({
+    required this.schema,
+    required this.form,
+    required this.keyTitle,
+    required this.keyDescription,
+    this.fixedKey,
+  });
+
+  final Map<String, Object?> schema;
+  final Map<String, Object?> form;
+
+  /// What a record's key is called, and what it is for.
+  final String keyTitle;
+  final String keyDescription;
+
+  /// The one key of a family with one record; a person does not choose it.
+  final String? fixedKey;
+
+  factory RecordFormSpec.fromJson(Map<String, dynamic> json) {
+    final key = json['key'] as Map<String, dynamic>;
+    return RecordFormSpec(
+      schema: json['schema'] as Map<String, Object?>,
+      form: json['form'] as Map<String, Object?>,
+      keyTitle: key['title'] as String,
+      keyDescription: key['description'] as String? ?? '',
+      fixedKey: key['fixed'] as String?,
+    );
+  }
+
+  OoFormModel model([Map<String, Object?> value = const {}]) =>
+      ooFormModel(schema: schema, form: form, value: value);
+}
+
+/// Opens an editor once the gateway's form has arrived.
+Future<T?> showOoFormEditor<T>({
+  required BuildContext context,
+  required Future<RecordFormSpec> Function() form,
+  required String title,
+  required Widget Function(RecordFormSpec) editor,
+}) {
+  Future<RecordFormSpec>? pending;
+  return showDialog<T>(
+    context: context,
+    builder: (context) => FutureBuilder<RecordFormSpec>(
+      future: pending ??= form(),
+      builder: (context, snapshot) {
+        if (snapshot.data case final spec?) return editor(spec);
+        return AlertDialog(
+          title: Text(title),
+          content: snapshot.hasError
+              ? Text(snapshot.error.toString())
+              : const Center(
+                  heightFactor: 1,
+                  child: CircularProgressIndicator(),
+                ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cancel'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+}

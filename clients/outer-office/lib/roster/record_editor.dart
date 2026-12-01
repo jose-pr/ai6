@@ -16,39 +16,6 @@ import 'provider_settings.dart';
 import 'reported_providers.dart';
 import 'roster_page.dart';
 
-/// What the gateway's roster route says about one kind of record, for a form and a summary.
-@immutable
-class RecordFormSpec {
-  const RecordFormSpec({
-    required this.schema,
-    required this.form,
-    required this.keyTitle,
-    required this.keyDescription,
-    this.fixedKey,
-  });
-
-  final Map<String, Object?> schema;
-  final Map<String, Object?> form;
-
-  /// What a record's key is called, and what it is for.
-  final String keyTitle;
-  final String keyDescription;
-
-  /// The one key of a family with one record; a person does not choose it.
-  final String? fixedKey;
-
-  factory RecordFormSpec.fromJson(Map<String, dynamic> json) {
-    final key = json['key'] as Map<String, dynamic>;
-    return RecordFormSpec(
-      schema: json['schema'] as Map<String, Object?>,
-      form: json['form'] as Map<String, Object?>,
-      keyTitle: key['title'] as String,
-      keyDescription: key['description'] as String? ?? '',
-      fixedKey: key['fixed'] as String?,
-    );
-  }
-}
-
 /// A change another person made first: the record no longer has the revision read.
 class RosterChanged implements Exception {
   const RosterChanged();

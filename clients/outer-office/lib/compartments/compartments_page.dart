@@ -8,7 +8,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../forms/form_host.dart';
 import '../main.dart';
-import '../roster/record_editor.dart' show RecordFormSpec;
 import '../routes/oo_route.dart';
 import '../shell/oo_shell.dart' show OoPage;
 

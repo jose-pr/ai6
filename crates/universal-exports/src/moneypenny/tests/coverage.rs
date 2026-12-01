@@ -160,6 +160,26 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         Cover::Propose("propose_agent_link_accept"),
     ),
     ("GET", "/v1/user/access", Cover::Tool("access")),
+    (
+        "GET",
+        "/v1/user/access/forms/{kind}",
+        Cover::Exempt("form metadata for Outer Office's access editor"),
+    ),
+    (
+        "GET",
+        "/v1/user/operations/{operation_id}/access/forms/{kind}",
+        Cover::Exempt("form metadata for Outer Office's Operation access editor"),
+    ),
+    (
+        "GET",
+        "/v1/user/account-forms/{kind}",
+        Cover::Exempt("form metadata for Outer Office's account dialogs"),
+    ),
+    (
+        "GET",
+        "/v1/user/operations/{operation_id}/agent-role-form",
+        Cover::Exempt("form metadata for Outer Office's Agent role editor"),
+    ),
     ("GET", "/v1/user/access/check", Cover::Tool("access")),
     (
         "PUT",

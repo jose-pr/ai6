@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use ai6::directorates::m::records::EditorForm;
 use ai6::{AccountInfo, AccountPut, Accounts, CONFIG_ACCESS, CONFIG_ACCOUNTS, Editor, Person};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -122,6 +123,34 @@ pub(crate) async fn list(
             .map(AccountView::from)
             .collect(),
     ))
+}
+
+/// The account dialogs' schemas, under the permissions needed to submit them.
+pub(crate) async fn form(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path(kind): Path<String>,
+) -> Result<Json<ai6::RecordForm>, AdminError> {
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    authorize_resource_action(
+        &gateway,
+        person.clone(),
+        CONFIG_ACCOUNTS.to_owned(),
+        "account.manage",
+    )
+    .await?;
+    let form = match kind.as_str() {
+        "new" => EditorForm::Account,
+        "groups" => {
+            authorize_resource_action(&gateway, person, CONFIG_ACCESS.to_owned(), "access.manage")
+                .await?;
+            EditorForm::AccountGroups
+        }
+        _ => return Err(ApiError::not_found().into()),
+    };
+    form.form()
+        .map(Json)
+        .map_err(|_| ApiError::internal().into())
 }
 
 /// A password for an account: 48 hex characters from the generator the access tokens use.

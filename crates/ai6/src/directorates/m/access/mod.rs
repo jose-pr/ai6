@@ -9,6 +9,7 @@
 #[cfg(feature = "daemon")]
 mod certificate;
 mod effective;
+pub(super) mod forms;
 mod guard;
 mod keys;
 mod lineage;

@@ -504,6 +504,48 @@ async fn staffed_sql(chiefs: &[&str], plugin: bool) -> Harness {
 }
 
 #[tokio::test]
+async fn access_and_account_forms_follow_the_permissions_to_edit() {
+    use ai6::directorates::m::records::EditorForm;
+
+    let h = staffed_sql(&["account:boss"], false).await;
+    let ctl = login(&h.base, "ctl").await;
+    let aud = login(&h.base, "aud").await;
+    let acc = login(&h.base, "acc").await;
+    for (path, editor, writer, reader) in [
+        (
+            "/v1/user/access/forms/roles",
+            EditorForm::AccessRole,
+            &ctl,
+            &aud,
+        ),
+        (
+            "/v1/user/operations/P/access/forms/rules",
+            EditorForm::AccessRule,
+            &ctl,
+            &aud,
+        ),
+        (
+            "/v1/user/account-forms/new",
+            EditorForm::Account,
+            &acc,
+            &aud,
+        ),
+        (
+            "/v1/user/account-forms/groups",
+            EditorForm::AccountGroups,
+            &ctl,
+            &acc,
+        ),
+    ] {
+        let (status, body) = call(&h, writer, Method::GET, path, None, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        assert_eq!(body, serde_json::to_value(editor.form().unwrap()).unwrap());
+        let (status, _) = call(&h, reader, Method::GET, path, None, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+    }
+}
+
+#[tokio::test]
 async fn removing_the_last_chief_without_a_host_chief_is_refused() {
     let h = staffed_sql(&[], false).await;
     let boss = login(&h.base, "boss").await;
