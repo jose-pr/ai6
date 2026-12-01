@@ -71,6 +71,9 @@ mod sign_in;
 mod sleepers;
 #[cfg(test)]
 mod sleepers_tests;
+mod source_facts;
+#[cfg(test)]
+mod source_facts_tests;
 mod source_reads;
 mod station_auth;
 mod stations_pairing;
@@ -144,10 +147,19 @@ pub use moneypenny::{AssistantConfig, PagesConfig, ViewLimits};
 pub use pools::{
     BoardAccount, BoardClaim, BoardLogin, BoardLoginRequest, BoardUsageRead, BoardWindow, PoolBoard,
 };
-/// What a Source provider says of an instance, from its provider ID and the instance's settings.
+/// What is known of a Source instance, from its Operation ID, its name, its provider ID and its
+/// settings; `None` when nothing is, and the gateway falls back to the instance's own `labels`.
 pub type SourceFactsFn = Arc<
-    dyn Fn(&str, &serde_json::Map<String, serde_json::Value>) -> ai6::SourceFacts + Send + Sync,
+    dyn Fn(
+            &str,
+            &str,
+            &str,
+            &serde_json::Map<String, serde_json::Value>,
+        ) -> Option<ai6::SourceFacts>
+        + Send
+        + Sync,
 >;
+pub use source_facts::published_source_facts;
 
 pub use roster::{EffectiveOperation, RosterChange, RosterRecord, RosterRecords};
 pub use second_factor::{TOTP as TOTP_PROVIDER, totp_builder, totp_provider};
@@ -1129,9 +1141,10 @@ impl Gateway {
         self
     }
 
-    /// Reads what a Source provider says of an instance (its web page, intake labels) through
-    /// `facts`, which builds the provider from the instance's settings. A gateway that loads no
-    /// Source provider lists no page, and takes intake labels from the instances' own `labels`.
+    /// Reads what is known of a Source instance (its web page, intake labels) through `facts`;
+    /// [`published_source_facts`] reads what the Stations publish at check-in, since this gateway
+    /// loads no Source provider. An instance `facts` knows nothing of lists no page, and takes
+    /// intake labels from its own `labels`.
     #[must_use]
     pub fn with_source_facts(mut self, facts: SourceFactsFn) -> Self {
         self.source_facts = Some(facts);
@@ -1148,8 +1161,11 @@ impl Gateway {
             .iter()
             .map(|(name, instance)| {
                 let provider = instance.provider.clone().unwrap_or_else(|| name.clone());
-                let facts = match &self.source_facts {
-                    Some(facts) => facts(&provider, &instance.settings),
+                let known = self.source_facts.as_ref().and_then(|facts| {
+                    facts(operation.id.as_str(), name, &provider, &instance.settings)
+                });
+                let facts = match known {
+                    Some(facts) => facts,
                     None => ai6::SourceFacts {
                         intake_labels: instance
                             .settings

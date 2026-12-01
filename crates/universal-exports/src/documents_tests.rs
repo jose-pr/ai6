@@ -105,7 +105,11 @@ async fn fixture() -> Fixture {
         ROLES,
         Some(source.clone() as Arc<dyn ConfigProvider>),
         Some(unex),
-        |gateway| gateway.with_source_facts(Arc::new(source_pages_stand_in)),
+        |gateway| {
+            gateway.with_source_facts(Arc::new(|_, _, provider, settings| {
+                Some(source_pages_stand_in(provider, settings))
+            }))
+        },
     )
     .await;
     for (mission, operation) in [("mission-g", "G"), ("mission-l", "L")] {
@@ -607,7 +611,11 @@ async fn a_text_past_the_documents_limits_is_cut_and_its_references_stay_text() 
             ROLES,
             Some(source.clone() as Arc<dyn ConfigProvider>),
             Some(unex),
-            |gateway| gateway.with_source_facts(Arc::new(source_pages_stand_in)),
+            |gateway| {
+                gateway.with_source_facts(Arc::new(|_, _, provider, settings| {
+                    Some(source_pages_stand_in(provider, settings))
+                }))
+            },
         )
         .await;
         Fixture {

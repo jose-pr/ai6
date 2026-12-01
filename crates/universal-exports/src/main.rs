@@ -376,6 +376,10 @@ async fn run(cli: Cli) -> Result<(), String> {
     }
     gateway = gateway
         .with_roster(provider.clone())
+        // This gateway loads no Source provider: the Stations publish what theirs say.
+        .with_source_facts(universal_exports::published_source_facts(
+            followed_registry.clone(),
+        ))
         .with_degraded(degraded)
         .with_job_poll_max_wait(snapshot.roster.assistant().gateway().max_wait.0);
     // She is always wired in, so a later change to the record can switch her on, off or to another
