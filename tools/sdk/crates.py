@@ -3,8 +3,9 @@
 
 crates/ is a cargo vendor directory: each package Cargo.lock names, from crates.io or git, is a
 directory `<name>-<version>/` of unpacked source with a `.cargo-checksum.json`. Tests, examples,
-benchmarks, fixtures and anything an archive scanner would refuse are left out, since compiling
-reads none of them.
+benchmarks, fixtures, certificates that no built source includes, every private key or key store,
+and anything an archive scanner would refuse are left out, since compiling reads none of them. A
+package whose built code includes a private key stops the refresh.
 
 Usage:
   crates.py sync DEPS_DIR      make DEPS_DIR/crates match Cargo.lock: fetch, verify, remove
@@ -72,9 +73,19 @@ INCLUDE_BYTES = re.compile(r'(\*\s*)?include_bytes!\s*\(\s*"([^"]+)"\s*,?\s*\)')
 TEST_ONLY = re.compile(r"(^|/)(fuzz|tests?|test_vectors|test-vectors|benches|bench|examples?)(\.rs)?(/|$)")
 # The big-endian copy of a table; no target of ours has that byte order.
 BIG_ENDIAN = re.compile(r"(^|[._-])bigendian([._-]|$)")
-# The markers of a PEM private key, which one dash fewer no longer reads as.
+# The markers of a PEM private key quoted in a source file, which one dash fewer no longer reads as.
 PEM_MARKER = re.compile(rb"-----(BEGIN|END) ((?:[A-Z0-9-]+ )?PRIVATE KEY)-----")
 PEM_REPLACEMENT = rb"----\1 \2-----"
+# A PEM private key, with up to one dash fewer than the standard five (an older refresh wrote that).
+PEM_PRIVATE = re.compile(rb"-{4,5}BEGIN (?:[A-Z0-9-]+ )?PRIVATE KEY-{4,5}")
+# Files only a private key or a key store is kept in; a build does not read them.
+SECRET_EXT = re.compile(r"\.(pfx|p12|jks|keystore|key)$", re.IGNORECASE)
+# Certificates, requests and revocation lists: test data unless a built source includes them.
+CERT_EXT = re.compile(r"\.(pem|crt|cer|csr|crl|p7b|p7c)$", re.IGNORECASE)
+# A module only tests compile.
+CFG_TEST_MOD = re.compile(
+    r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{"
+)
 RESERVED = re.compile(r"^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$", re.IGNORECASE)
 
 # What an archive scanner refuses, judged by a file's leading bytes (the same list as the
@@ -641,19 +652,58 @@ PATCHES = {
 }
 
 
+def is_secret(path: str, body: bytes) -> bool:
+    """Whether a file is a private key or a key store, which the branch never holds.
+
+    A source file that quotes a key in a literal is not one; `write_package` defaces the quote.
+    """
+    return bool(SECRET_EXT.search(path) or (body.lstrip()[:5] == b"-----" and PEM_PRIVATE.search(body)))
+
+
+def built_source(path: str, body: bytes) -> str:
+    """A source file's text as compiling it reads it: no comments, no `#[cfg(test)]` module.
+
+    Empty for a file only tests, fuzzing or benchmarks compile. A brace inside a string or a
+    character literal can end a removed module early; the offline build of the result catches that.
+    """
+    if not path.endswith(".rs") or TEST_ONLY.search(path):
+        return ""
+    try:
+        text = body.decode("utf-8")
+    except UnicodeDecodeError:
+        return ""
+    text = "\n".join(line for line in text.split("\n") if not line.lstrip().startswith("//"))
+    out, at = [], 0
+    while found := CFG_TEST_MOD.search(text, at):
+        out.append(text[at : found.start()])
+        depth, at = 1, found.end()
+        while depth and at < len(text):
+            depth += (text[at] == "{") - (text[at] == "}")
+            at += 1
+    out.append(text[at:])
+    return "".join(out)
+
+
+def included_by(path: str, body: bytes, files: dict[str, bytes]) -> Iterator[str]:
+    """The files of the package that a source file's `include_*!` names, built code only."""
+    for found in INCLUDE.finditer(built_source(path, body)):
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(path), found[1] or found[2]))
+        if target in files:
+            yield target
+
+
 def include_closure(files: dict[str, bytes]) -> dict[str, bytes]:
-    """The files compiling can read: `keeps`, and whatever a kept source file includes by path."""
-    kept = {p: b for p, b in files.items() if keeps(p)}
+    """The files compiling can read: `keeps`, and whatever a kept source file includes by path.
+
+    A certificate file is kept only when built code includes it; what tests or doc comments
+    include is not followed.
+    """
+    kept = {p: b for p, b in files.items() if keeps(p) and not CERT_EXT.search(p)}
     pending = [p for p in kept if p.endswith(".rs")]
     while pending:
         path = pending.pop()
-        try:
-            text = kept[path].decode("utf-8")
-        except UnicodeDecodeError:
-            continue
-        for found in INCLUDE.finditer(text):
-            target = posixpath.normpath(posixpath.join(posixpath.dirname(path), found[1] or found[2]))
-            if target in files and target not in kept:
+        for target in included_by(path, kept[path], files):
+            if target not in kept:
                 kept[target] = files[target]
                 if target.endswith(".rs"):
                     pending.append(target)
@@ -666,6 +716,12 @@ def write_package(target: Path, everything: dict[str, bytes], checksum: str | No
     The files map lists what was written, so cargo checks each file it reads against it.
     """
     files = include_closure(everything)
+    secret = {p for p, body in files.items() if is_secret(p, body)}
+    for path in sorted(files):
+        for read in included_by(path, files[path], files):
+            if read in secret:
+                raise Problem(f"{target.name}/{path} includes {read}, a private key a build would need")
+    files = {p: b for p, b in files.items() if p not in secret}
     seen: dict[str, str] = {}
     for path in files:
         if seen.setdefault(path.lower(), path) != path:
