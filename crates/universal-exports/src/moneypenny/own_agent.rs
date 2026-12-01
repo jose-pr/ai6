@@ -1,0 +1,1433 @@
+//! Moneypenny conversations running over a person's linked own agent (`acp/1`).
+//!
+//! Each live own-agent conversation attaches once to [`super::links::Links::attach`] for its link,
+//! negotiates ACP v1 with HTTP MCP capabilities, opens (`session/resume`, `session/load`, or
+//! fresh `session/new`), streams updates through [`super::apply_event`], routes tool permission
+//! requests per [`super::store::PermissionMode`], and cleanly releases on disconnect with no pool
+//! fallback.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use agent_client_protocol::{
+    Client, ConnectionTo, Responder, UntypedMessage, on_receive_notification, on_receive_request,
+};
+use ai6::{AssistantEvent, EVENT_COMPLETED, EVENT_FAILED, EVENT_TEXT, EVENT_TOOL};
+use serde_json::{Value, json};
+use tokio::sync::{mpsc, oneshot};
+use uuid::Uuid;
+
+use super::links::AttachedLines;
+use super::store::{
+    AgentConfigOption, AgentOptionChoice, AgentOptions, Bounds, Entry, PermissionMode, Role, Runner,
+};
+use super::{
+    Assistant, AssistantConfig, Desk, apply_event, assistant_settings, cut, guide, knowledge, now,
+    or_unknown, recap_with_heading, stopped,
+};
+use crate::{Gateway, Person, resolve_signed_in};
+
+const LOST_LINK_NOTICE: &str = "Your agent is not connected.";
+
+/// Commands delivered to a live own-agent ACP session worker.
+pub(crate) enum Command {
+    Prompt {
+        text: String,
+        session_seed: String,
+    },
+    Cancel,
+    SetMode {
+        mode: PermissionMode,
+    },
+    SetConfigOption {
+        config_id: String,
+        value: String,
+        ack: Option<oneshot::Sender<Result<(), (&'static str, String)>>>,
+    },
+}
+
+/// Active worker handle kept on [`Desk`] for a live own-agent conversation.
+pub(crate) struct OwnAgentHandle {
+    pub(crate) id: String,
+    pub(crate) link_id: String,
+    pub(crate) tx: mpsc::UnboundedSender<Command>,
+}
+
+/// Starts a background ACP attachment immediately when an own-agent conversation opens on an
+/// already-connected confirmed link so model and effort options appear before the first turn.
+pub(crate) fn warm_attach(gateway: Gateway, assistant: Arc<Assistant>, conversation_id: String) {
+    tokio::spawn(async move {
+        let Ok(token_info) = prepare_worker(&gateway, &assistant, &conversation_id).await else {
+            return;
+        };
+        if let Some((link_id, mcp_url, mcp_token, attached, worker_id, rx)) = token_info {
+            run_worker(
+                gateway,
+                assistant,
+                conversation_id,
+                worker_id,
+                link_id,
+                mcp_url,
+                mcp_token,
+                attached,
+                rx,
+            )
+            .await;
+        }
+    });
+}
+
+/// Dispatches a user turn on an `OwnAgent` conversation: checks link state, mints an MCP token
+/// bound to `link:{id}`, attaches ACP if needed, and sends the prompt without any pool fallback.
+pub(crate) async fn send_prompt(
+    assistant: &Arc<Assistant>,
+    gateway: &Gateway,
+    conversation_id: &str,
+    person: &Person,
+    message: &str,
+    shown: Option<(&str, &[super::images::KeptImage])>,
+) -> Result<(), (&'static str, String)> {
+    let link_id = {
+        let mut desk = assistant.desk();
+        let conversation = desk
+            .store
+            .owned(conversation_id, &person.id)
+            .ok_or(("not_found", "The conversation is gone.".to_owned()))?;
+        if conversation.busy {
+            return Err((
+                "busy",
+                "Moneypenny is still answering the last message.".to_owned(),
+            ));
+        }
+        let Runner::OwnAgent { link_id } = &conversation.runner else {
+            return Err((
+                "bad_request",
+                "This conversation does not use a linked agent.".to_owned(),
+            ));
+        };
+        link_id.clone()
+    };
+
+    if !link_ready(gateway, &link_id, &person.id).await {
+        record_lost_link(assistant, conversation_id, person, shown);
+        return Ok(());
+    }
+
+    let remembered = knowledge::starting_reports(gateway, person).await;
+    let settings = assistant_settings(gateway).await.ok();
+    let cfg = assistant.config();
+    let bounds = cfg.bounds();
+
+    let (full_prompt, session_seed, handle_tx) = {
+        let mut desk = assistant.desk();
+        let marks_kept = gateway
+            .registry
+            .as_ref()
+            .map_or(ai6::Limit::UNBOUNDED, |registry| {
+                registry.limits().runs.exposures
+            });
+        let (remembered_reports, marks) = remembered;
+        let conversation = desk
+            .store
+            .owned(conversation_id, &person.id)
+            .ok_or(("not_found", "The conversation is gone.".to_owned()))?;
+        conversation.note_memory_marks(marks, marks_kept);
+
+        let seed = build_session_seed(conversation, &cfg, &remembered_reports, settings.as_ref());
+        let mut parts = std::mem::take(&mut conversation.notes);
+        parts.push(message.to_owned());
+        let full_prompt = cut(&parts.join("\n\n"), cfg.limits.message_bytes.or_max());
+        conversation.turn_reads.clear();
+        if let Some((text, kept)) = shown {
+            conversation.push(
+                Entry {
+                    role: Role::Person,
+                    text: text.to_owned(),
+                    at: now(),
+                    data: (!kept.is_empty()).then(|| super::images::KeptImage::data(kept)),
+                },
+                bounds,
+            );
+        }
+        conversation.answered = false;
+        conversation.set_busy(true);
+        let existing = desk
+            .own_agents
+            .get(conversation_id)
+            .filter(|handle| !handle.tx.is_closed())
+            .map(|handle| handle.tx.clone());
+        (full_prompt, seed, existing)
+    };
+
+    let tx = match handle_tx {
+        Some(tx) => tx,
+        None => match prepare_worker(gateway, assistant, conversation_id).await {
+            Ok(Some((link_id, mcp_url, mcp_token, attached, worker_id, rx))) => {
+                let handle = assistant
+                    .desk()
+                    .own_agents
+                    .get(conversation_id)
+                    .map(|h| h.tx.clone());
+                let gw = gateway.clone();
+                let ast = Arc::clone(assistant);
+                let conv = conversation_id.to_owned();
+                tokio::spawn(async move {
+                    run_worker(
+                        gw, ast, conv, worker_id, link_id, mcp_url, mcp_token, attached, rx,
+                    )
+                    .await;
+                });
+                let Some(tx) = handle else {
+                    record_lost_link_after_turn(assistant, conversation_id);
+                    return Ok(());
+                };
+                tx
+            }
+            Ok(None) => {
+                let Some(tx) = assistant
+                    .desk()
+                    .own_agents
+                    .get(conversation_id)
+                    .filter(|h| !h.tx.is_closed())
+                    .map(|h| h.tx.clone())
+                else {
+                    record_lost_link_after_turn(assistant, conversation_id);
+                    return Ok(());
+                };
+                tx
+            }
+            Err(()) => {
+                record_lost_link_after_turn(assistant, conversation_id);
+                return Ok(());
+            }
+        },
+    };
+
+    if tx
+        .send(Command::Prompt {
+            text: full_prompt,
+            session_seed,
+        })
+        .is_err()
+    {
+        record_lost_link_after_turn(assistant, conversation_id);
+    }
+    Ok(())
+}
+
+/// Sends `session/cancel` and clears any pending permission cards for an interrupted own-agent turn.
+pub(crate) fn interrupt(desk: &mut Desk, conversation_id: &str, bounds: Bounds) -> bool {
+    let Some(handle) = desk.own_agents.get(conversation_id) else {
+        return false;
+    };
+    let sent = handle.tx.send(Command::Cancel).is_ok();
+    cancel_pending_permissions(desk, conversation_id);
+    if !sent && let Some(conversation) = desk.store.conversations.get_mut(conversation_id) {
+        stopped(conversation, bounds);
+    }
+    true
+}
+
+/// Answers a pending `Role::Permission` prompt card (`allow` vs refuse).
+pub(crate) fn answer_permission(
+    assistant: &Assistant,
+    conversation_id: &str,
+    person_id: &str,
+    request_id: &str,
+    allow: bool,
+) -> Result<(), (&'static str, String)> {
+    let mut desk = assistant.desk();
+    if desk.store.owned(conversation_id, person_id).is_none() {
+        return Err(("not_found", "The conversation is gone.".to_owned()));
+    }
+    let Some(tx) = desk
+        .pending_permissions
+        .remove(&(conversation_id.to_owned(), request_id.to_owned()))
+    else {
+        return Err((
+            "not_found",
+            "That permission request is no longer pending.".to_owned(),
+        ));
+    };
+    let _ = tx.send(Some(allow));
+    Ok(())
+}
+
+/// Updates the permission mode on an own-agent conversation and forwards `session/set_mode` if supported.
+pub(crate) fn set_mode(
+    assistant: &Assistant,
+    conversation_id: &str,
+    person_id: &str,
+    mode: PermissionMode,
+) -> Result<(), (&'static str, String)> {
+    let mut desk = assistant.desk();
+    let conversation = desk
+        .store
+        .owned(conversation_id, person_id)
+        .ok_or(("not_found", "The conversation is gone.".to_owned()))?;
+    let Runner::OwnAgent { .. } = &conversation.runner else {
+        return Err((
+            "bad_request",
+            "Permission modes apply only to linked agents.".to_owned(),
+        ));
+    };
+    conversation.permission_mode = mode;
+    let meta = json!({
+        "runner": conversation.runner,
+        "permission_mode": conversation.permission_mode,
+        "seed_recap": conversation.seed_recap,
+    });
+    conversation.record(super::log::META, "", Some(&meta), false);
+    let _ = conversation
+        .events
+        .send(json!({"type": "permission_mode", "permission_mode": mode}));
+    if let Some(handle) = desk.own_agents.get(conversation_id) {
+        let _ = handle.tx.send(Command::SetMode { mode });
+    }
+    Ok(())
+}
+
+/// Changes a `configOptions` selection on the connected own agent (`session/set_config_option`).
+pub(crate) async fn set_config_option(
+    assistant: &Arc<Assistant>,
+    gateway: &Gateway,
+    conversation_id: &str,
+    person_id: &str,
+    config_id: &str,
+    value: &str,
+) -> Result<(), (&'static str, String)> {
+    let mut handle_tx = {
+        let desk = assistant.desk();
+        let conversation = desk
+            .store
+            .conversations
+            .get(conversation_id)
+            .filter(|conv| conv.person_id == person_id)
+            .ok_or(("not_found", "The conversation is gone.".to_owned()))?;
+        let Runner::OwnAgent { .. } = &conversation.runner else {
+            return Err((
+                "bad_request",
+                "Config options apply only to linked agents.".to_owned(),
+            ));
+        };
+        if !conversation.agent_options.config_options.is_empty() {
+            let valid = conversation
+                .agent_options
+                .config_options
+                .iter()
+                .find(|opt| opt.id == config_id)
+                .is_some_and(|opt| opt.options.iter().any(|choice| choice.value == value));
+            if !valid {
+                return Err((
+                    "bad_request",
+                    "That option value is not offered by this agent.".to_owned(),
+                ));
+            }
+        }
+        desk.own_agents
+            .get(conversation_id)
+            .filter(|handle| !handle.tx.is_closed())
+            .map(|handle| handle.tx.clone())
+    };
+
+    if handle_tx.is_none()
+        && let Ok(Some((link_id, mcp_url, mcp_token, attached, worker_id, rx))) =
+            prepare_worker(gateway, assistant, conversation_id).await
+    {
+        handle_tx = assistant
+            .desk()
+            .own_agents
+            .get(conversation_id)
+            .map(|h| h.tx.clone());
+        let gw = gateway.clone();
+        let ast = Arc::clone(assistant);
+        let conv = conversation_id.to_owned();
+        tokio::spawn(async move {
+            run_worker(
+                gw, ast, conv, worker_id, link_id, mcp_url, mcp_token, attached, rx,
+            )
+            .await;
+        });
+    }
+
+    let Some(tx) = handle_tx else {
+        return Err(("unavailable", LOST_LINK_NOTICE.to_owned()));
+    };
+    let (ack_tx, ack_rx) = oneshot::channel();
+    if tx
+        .send(Command::SetConfigOption {
+            config_id: config_id.to_owned(),
+            value: value.to_owned(),
+            ack: Some(ack_tx),
+        })
+        .is_err()
+    {
+        return Err(("unavailable", LOST_LINK_NOTICE.to_owned()));
+    }
+    ack_rx
+        .await
+        .unwrap_or_else(|_| Err(("unavailable", LOST_LINK_NOTICE.to_owned())))
+}
+
+/// Called from [`super::links`] when a link connection closes so idle workers detach and
+/// busy conversations stop cleanly.
+pub(crate) fn on_link_disconnected(assistant: &Assistant, link_id: &str) {
+    let mut desk = assistant.desk();
+    let bounds = assistant.config().bounds();
+    desk.own_agents
+        .retain(|_, handle| handle.link_id != link_id);
+    let affected: Vec<String> = desk
+        .store
+        .conversations
+        .values()
+        .filter(|conv| {
+            matches!(&conv.runner, Runner::OwnAgent { link_id: id } if id == link_id) && conv.busy
+        })
+        .map(|conv| conv.id.clone())
+        .collect();
+    for id in &affected {
+        cancel_pending_permissions(&mut desk, id);
+        if let Some(conv) = desk.store.conversations.get_mut(id) {
+            conv.push(
+                Entry {
+                    role: Role::Error,
+                    text: LOST_LINK_NOTICE.to_owned(),
+                    at: now(),
+                    data: None,
+                },
+                bounds,
+            );
+            conv.set_busy(false);
+        }
+    }
+}
+
+fn record_lost_link(
+    assistant: &Assistant,
+    conversation_id: &str,
+    person: &Person,
+    shown: Option<(&str, &[super::images::KeptImage])>,
+) {
+    let bounds = assistant.config().bounds();
+    let mut desk = assistant.desk();
+    let Some(conversation) = desk.store.owned(conversation_id, &person.id) else {
+        return;
+    };
+    if let Some((text, kept)) = shown {
+        conversation.push(
+            Entry {
+                role: Role::Person,
+                text: text.to_owned(),
+                at: now(),
+                data: (!kept.is_empty()).then(|| super::images::KeptImage::data(kept)),
+            },
+            bounds,
+        );
+    }
+    conversation.push(
+        Entry {
+            role: Role::Error,
+            text: LOST_LINK_NOTICE.to_owned(),
+            at: now(),
+            data: None,
+        },
+        bounds,
+    );
+    conversation.set_busy(false);
+}
+
+fn record_lost_link_after_turn(assistant: &Assistant, conversation_id: &str) {
+    let bounds = assistant.config().bounds();
+    let mut desk = assistant.desk();
+    let Some(conversation) = desk.store.conversations.get_mut(conversation_id) else {
+        return;
+    };
+    if conversation.busy {
+        conversation.push(
+            Entry {
+                role: Role::Error,
+                text: LOST_LINK_NOTICE.to_owned(),
+                at: now(),
+                data: None,
+            },
+            bounds,
+        );
+        conversation.set_busy(false);
+    }
+}
+
+fn cancel_pending_permissions(desk: &mut Desk, conversation_id: &str) {
+    let keys: Vec<(String, String)> = desk
+        .pending_permissions
+        .keys()
+        .filter(|(conv, _)| conv == conversation_id)
+        .cloned()
+        .collect();
+    for key in keys {
+        if let Some(tx) = desk.pending_permissions.remove(&key) {
+            let _ = tx.send(None);
+        }
+    }
+}
+
+async fn link_ready(gateway: &Gateway, link_id: &str, person_id: &str) -> bool {
+    let Some(links) = gateway.agent_links.as_ref() else {
+        return false;
+    };
+    if !links.tools(link_id) {
+        return false;
+    }
+    let Some(registry) = gateway.registry.clone() else {
+        return false;
+    };
+    let wanted = link_id.to_owned();
+    let Ok(Ok(Some(record))) =
+        tokio::task::spawn_blocking(move || registry.agent_link(&wanted)).await
+    else {
+        return false;
+    };
+    record.person_id == person_id && record.may_use_tools()
+}
+
+type PreparedWorker = (
+    String,
+    String,
+    String,
+    AttachedLines,
+    String,
+    mpsc::UnboundedReceiver<Command>,
+);
+
+async fn prepare_worker(
+    gateway: &Gateway,
+    assistant: &Assistant,
+    conversation_id: &str,
+) -> Result<Option<PreparedWorker>, ()> {
+    let (link_id, person_id, bearer) = {
+        let desk = assistant.desk();
+        let Some(conv) = desk.store.conversations.get(conversation_id) else {
+            return Err(());
+        };
+        let Runner::OwnAgent { link_id } = &conv.runner else {
+            return Err(());
+        };
+        if let Some(existing) = desk.own_agents.get(conversation_id)
+            && !existing.tx.is_closed()
+        {
+            return Ok(None);
+        }
+        (link_id.clone(), conv.person_id.clone(), conv.bearer.clone())
+    };
+    if resolve_signed_in(gateway, &bearer).await.is_err() {
+        return Err(());
+    }
+    if !link_ready(gateway, &link_id, &person_id).await {
+        return Err(());
+    }
+    let worker_id = Uuid::new_v4().to_string();
+    let (tx, rx) = mpsc::unbounded_channel();
+    {
+        let mut desk = assistant.desk();
+        if let Some(existing) = desk.own_agents.get(conversation_id)
+            && !existing.tx.is_closed()
+        {
+            return Ok(None);
+        }
+        desk.own_agents.insert(
+            conversation_id.to_owned(),
+            OwnAgentHandle {
+                id: worker_id.clone(),
+                link_id: link_id.clone(),
+                tx,
+            },
+        );
+    }
+    let cleanup = |assistant: &Assistant, worker_id: &str| {
+        let mut desk = assistant.desk();
+        if desk
+            .own_agents
+            .get(conversation_id)
+            .is_some_and(|h| h.id == worker_id)
+        {
+            desk.own_agents.remove(conversation_id);
+        }
+        drop(desk);
+        record_lost_link_after_turn(assistant, conversation_id);
+    };
+    let Some(links) = gateway.agent_links.as_ref() else {
+        cleanup(assistant, &worker_id);
+        return Err(());
+    };
+    let Some(attached) = links.attach(&link_id) else {
+        cleanup(assistant, &worker_id);
+        return Err(());
+    };
+    let cfg = assistant.config();
+    let station = format!("link:{link_id}");
+    let Some((mcp_token, _)) = assistant.issue_token(conversation_id, &station, &cfg) else {
+        cleanup(assistant, &worker_id);
+        return Err(());
+    };
+    let mcp_url = format!("{}/v1/moneypenny/mcp", assistant.mcp_origin(gateway));
+    Ok(Some((link_id, mcp_url, mcp_token, attached, worker_id, rx)))
+}
+
+fn build_session_seed(
+    conversation: &super::store::Conversation,
+    config: &AssistantConfig,
+    remembered: &[ai6::directorates::registry::reports::Report],
+    _settings: Option<&ai6::AssistantSettings>,
+) -> String {
+    let mut parts = guide::context();
+    if let Some(seed_recap) = &conversation.seed_recap {
+        parts.push(seed_recap.clone());
+    }
+    if let Some(recap) = recap_with_heading(
+        conversation,
+        config,
+        "Earlier in this conversation (a recap; your session started anew):",
+    ) {
+        parts.push(recap);
+    }
+    let used: usize = parts.iter().map(String::len).sum();
+    let room = match config.limits.context_bytes.get() {
+        Some(bound) => bound
+            .saturating_sub(u64::try_from(used).unwrap_or(u64::MAX))
+            .min(
+                config
+                    .gateway
+                    .memory_context_bytes
+                    .get()
+                    .unwrap_or(u64::MAX),
+            ),
+        None => config
+            .gateway
+            .memory_context_bytes
+            .get()
+            .unwrap_or(u64::MAX),
+    };
+    parts.extend(knowledge::starting_summaries(
+        remembered,
+        ai6::Limit::at(room),
+        config.gateway.result_chars,
+    ));
+    parts.join("\n\n")
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_worker(
+    gateway: Gateway,
+    assistant: Arc<Assistant>,
+    conversation_id: String,
+    worker_id: String,
+    link_id: String,
+    mcp_url: String,
+    mcp_token: String,
+    attached: AttachedLines,
+    mut rx: mpsc::UnboundedReceiver<Command>,
+) {
+    let suppress_replay = Arc::new(AtomicBool::new(false));
+    let seen_tools: Arc<std::sync::Mutex<HashSet<String>>> = Arc::default();
+
+    let ast_req = Arc::clone(&assistant);
+    let conv_req = conversation_id.clone();
+
+    let ast_notif = Arc::clone(&assistant);
+    let conv_notif = conversation_id.clone();
+    let replay_notif = Arc::clone(&suppress_replay);
+    let tools_notif = Arc::clone(&seen_tools);
+
+    let ast_main = Arc::clone(&assistant);
+    let gw_main = gateway.clone();
+    let conv_main = conversation_id.clone();
+    let link_main = link_id.clone();
+
+    let result = Client
+        .builder()
+        .name("moneypenny".to_owned())
+        .on_receive_request(
+            async move |message: UntypedMessage, responder: Responder<Value>, _cx| {
+                if message.method() == "session/request_permission" {
+                    let ast = Arc::clone(&ast_req);
+                    let conv = conv_req.clone();
+                    let params = message.params().clone();
+                    tokio::spawn(async move {
+                        let answer = handle_permission(ast, conv, params).await;
+                        let _ = responder.respond(answer);
+                    });
+                } else {
+                    let _ = responder
+                        .respond_with_error(agent_client_protocol::Error::method_not_found());
+                }
+                Ok(())
+            },
+            on_receive_request!(),
+        )
+        .on_receive_notification(
+            async move |message: UntypedMessage, _cx| {
+                if message.method() == "session/update" {
+                    let update = &message.params()["update"];
+                    handle_session_update(
+                        &ast_notif,
+                        &conv_notif,
+                        update,
+                        replay_notif.load(Ordering::Acquire),
+                        &tools_notif,
+                    );
+                }
+                Ok(())
+            },
+            on_receive_notification!(),
+        )
+        .connect_with(
+            attached,
+            async move |cx: ConnectionTo<agent_client_protocol::Agent>| {
+                drive_session(
+                    &gw_main,
+                    &ast_main,
+                    &conv_main,
+                    &link_main,
+                    &mcp_url,
+                    &mcp_token,
+                    &suppress_replay,
+                    &seen_tools,
+                    cx,
+                    &mut rx,
+                )
+                .await
+            },
+        )
+        .await;
+
+    let bounds = assistant.config().bounds();
+    let mut desk = assistant.desk();
+    let is_ours = desk
+        .own_agents
+        .get(&conversation_id)
+        .is_some_and(|handle| handle.id == worker_id);
+    if is_ours {
+        desk.own_agents.remove(&conversation_id);
+    }
+    cancel_pending_permissions(&mut desk, &conversation_id);
+    if let Some(conv) = desk.store.conversations.get_mut(&conversation_id)
+        && conv.busy
+    {
+        let disconnected = !gateway
+            .agent_links
+            .as_ref()
+            .is_some_and(|links| links.connected(&link_id));
+        let text = match result {
+            Ok(()) if !disconnected => None,
+            Ok(()) => Some(LOST_LINK_NOTICE.to_owned()),
+            Err(_) if disconnected => Some(LOST_LINK_NOTICE.to_owned()),
+            Err(error) => Some(format!("Moneypenny stopped: {error}")),
+        };
+        if let Some(msg) = text {
+            conv.push(
+                Entry {
+                    role: Role::Error,
+                    text: msg,
+                    at: now(),
+                    data: None,
+                },
+                bounds,
+            );
+        }
+        conv.set_busy(false);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn drive_session(
+    gateway: &Gateway,
+    assistant: &Arc<Assistant>,
+    conversation_id: &str,
+    link_id: &str,
+    mcp_url: &str,
+    mcp_token: &str,
+    suppress_replay: &AtomicBool,
+    seen_tools: &std::sync::Mutex<HashSet<String>>,
+    cx: ConnectionTo<agent_client_protocol::Agent>,
+    rx: &mut mpsc::UnboundedReceiver<Command>,
+) -> Result<(), agent_client_protocol::Error> {
+    let init = UntypedMessage::new(
+        "initialize",
+        json!({
+            "protocolVersion": 1,
+            "clientCapabilities": {},
+            "clientInfo": {"name": "moneypenny", "version": env!("CARGO_PKG_VERSION")},
+        }),
+    )?;
+    let init_res: Value = cx.send_request(init).block_task().await?;
+    let caps = &init_res["agentCapabilities"];
+    if init_res["protocolVersion"].as_u64() != Some(1)
+        || caps["mcpCapabilities"]["http"] != json!(true)
+    {
+        let mut desk = assistant.desk();
+        let bounds = assistant.config().bounds();
+        if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
+            conv.push(
+                Entry {
+                    role: Role::Error,
+                    text: "Your agent does not support ACP v1 HTTP MCP.".to_owned(),
+                    at: now(),
+                    data: None,
+                },
+                bounds,
+            );
+            conv.set_busy(false);
+        }
+        return Ok(());
+    }
+
+    let mcp_servers = json!([{
+        "type": "http",
+        "name": "moneypenny",
+        "url": mcp_url,
+        "headers": [{"name": "Authorization", "value": format!("Bearer {mcp_token}")}],
+    }]);
+
+    let (prior_run, desired_mode) = {
+        let desk = assistant.desk();
+        let Some(conv) = desk.store.conversations.get(conversation_id) else {
+            return Ok(());
+        };
+        (conv.run_id.clone(), conv.permission_mode)
+    };
+
+    let (session_id, session_res, fresh) = open_or_reconnect_session(
+        caps,
+        &cx,
+        &mcp_servers,
+        prior_run.as_deref(),
+        suppress_replay,
+    )
+    .await?;
+
+    let opts = parse_agent_options(&session_res);
+    {
+        let mut desk = assistant.desk();
+        let bounds = assistant.config().bounds();
+        if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
+            conv.run_id = Some(session_id.clone());
+            conv.station = Some(format!("link:{link_id}"));
+            if fresh {
+                conv.session_needs_seed = true;
+                if prior_run.is_some() {
+                    conv.push(
+                        Entry {
+                            role: Role::Notice,
+                            text: "Started a new session with your agent because the previous session could not be resumed.".to_owned(),
+                            at: now(),
+                            data: None,
+                        },
+                        bounds,
+                    );
+                }
+            } else {
+                conv.session_needs_seed = false;
+            }
+            conv.agent_options = opts.clone();
+            if opts.model.is_some() {
+                conv.model.clone_from(&opts.model);
+            }
+            let _ = conv
+                .events
+                .send(json!({"type": "agent_options", "agent_options": conv.agent_options}));
+        }
+    }
+
+    if opts.mode_ids.iter().any(|id| id == desired_mode.id()) {
+        let _ = send_set_mode(&cx, &session_id, desired_mode).await;
+    }
+
+    while let Some(cmd) = rx.recv().await {
+        match cmd {
+            Command::SetMode { mode } => {
+                let has_mode = assistant
+                    .desk()
+                    .store
+                    .conversations
+                    .get(conversation_id)
+                    .is_some_and(|conv| {
+                        conv.agent_options.mode_ids.iter().any(|id| id == mode.id())
+                    });
+                if has_mode {
+                    let _ = send_set_mode(&cx, &session_id, mode).await;
+                }
+            }
+            Command::SetConfigOption {
+                config_id,
+                value,
+                ack,
+            } => {
+                let res = send_set_config_option(
+                    assistant,
+                    conversation_id,
+                    &cx,
+                    &session_id,
+                    &config_id,
+                    &value,
+                )
+                .await;
+                if let Some(tx) = ack {
+                    let _ = tx.send(res);
+                }
+            }
+            Command::Cancel => {}
+            Command::Prompt { text, session_seed } => {
+                let bearer = assistant
+                    .desk()
+                    .store
+                    .conversations
+                    .get(conversation_id)
+                    .map(|c| c.bearer.clone())
+                    .unwrap_or_default();
+                if resolve_signed_in(gateway, &bearer).await.is_err() {
+                    let mut desk = assistant.desk();
+                    let bounds = assistant.config().bounds();
+                    if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
+                        conv.push(
+                            Entry {
+                                role: Role::Error,
+                                text: "Sign in again to talk to Moneypenny.".to_owned(),
+                                at: now(),
+                                data: None,
+                            },
+                            bounds,
+                        );
+                        conv.set_busy(false);
+                    }
+                    break;
+                }
+                seen_tools
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clear();
+                let include_seed = {
+                    let mut desk = assistant.desk();
+                    let Some(conv) = desk.store.conversations.get_mut(conversation_id) else {
+                        break;
+                    };
+                    let needs = conv.session_needs_seed && !session_seed.is_empty();
+                    conv.session_needs_seed = false;
+                    needs
+                };
+                let body = if include_seed {
+                    format!("{session_seed}\n\n{text}")
+                } else {
+                    text
+                };
+                let prompt_msg = UntypedMessage::new(
+                    "session/prompt",
+                    json!({
+                        "sessionId": session_id,
+                        "prompt": [{"type": "text", "text": body}],
+                    }),
+                )?;
+                let mut prompt_fut = std::pin::pin!(cx.send_request(prompt_msg).block_task());
+                let prompt_result: Result<Value, agent_client_protocol::Error> = loop {
+                    tokio::select! {
+                        res = &mut prompt_fut => break res,
+                        maybe_cmd = rx.recv() => match maybe_cmd {
+                            Some(Command::Cancel) => {
+                                if let Ok(cancel) = UntypedMessage::new(
+                                    "session/cancel",
+                                    json!({"sessionId": session_id}),
+                                ) {
+                                    let _ = cx.send_notification(cancel);
+                                }
+                            }
+                            Some(Command::SetMode { mode }) => {
+                                let has_mode = assistant
+                                    .desk()
+                                    .store
+                                    .conversations
+                                    .get(conversation_id)
+                                    .is_some_and(|conv| conv.agent_options.mode_ids.iter().any(|id| id == mode.id()));
+                                if has_mode {
+                                    let _ = send_set_mode(&cx, &session_id, mode).await;
+                                }
+                            }
+                            Some(Command::SetConfigOption { ack, .. }) => {
+                                if let Some(tx) = ack {
+                                    let _ = tx.send(Err(("busy", "Wait for the current answer to finish.".to_owned())));
+                                }
+                            }
+                            Some(Command::Prompt { .. }) => {}
+                            None => return Ok(()),
+                        }
+                    }
+                };
+                // Let queued notifications arriving just ahead of the prompt answer finish processing.
+                tokio::task::yield_now().await;
+                let bounds = assistant.config().bounds();
+                match prompt_result {
+                    Ok(answer) => {
+                        let cancelled = answer["stopReason"].as_str() == Some("cancelled");
+                        let mut desk = assistant.desk();
+                        if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
+                            if cancelled {
+                                stopped(conv, bounds);
+                            } else {
+                                let text = answer["text"].as_str().map(str::to_owned);
+                                let done = AssistantEvent::new(EVENT_COMPLETED, text);
+                                apply_event(conv, &done, bounds);
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        let disconnected = !gateway
+                            .agent_links
+                            .as_ref()
+                            .is_some_and(|links| links.connected(link_id));
+                        let mut desk = assistant.desk();
+                        if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
+                            if disconnected {
+                                conv.push(
+                                    Entry {
+                                        role: Role::Error,
+                                        text: LOST_LINK_NOTICE.to_owned(),
+                                        at: now(),
+                                        data: None,
+                                    },
+                                    bounds,
+                                );
+                                conv.set_busy(false);
+                            } else {
+                                let msg = err.to_string();
+                                let failed = AssistantEvent::new(
+                                    EVENT_FAILED,
+                                    Some(or_unknown(&msg).to_owned()),
+                                );
+                                apply_event(conv, &failed, bounds);
+                            }
+                        }
+                        if disconnected {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn open_or_reconnect_session(
+    caps: &Value,
+    cx: &ConnectionTo<agent_client_protocol::Agent>,
+    mcp_servers: &Value,
+    prior_run: Option<&str>,
+    suppress_replay: &AtomicBool,
+) -> Result<(String, Value, bool), agent_client_protocol::Error> {
+    if let Some(existing) = prior_run {
+        if !caps["sessionCapabilities"]["resume"].is_null() {
+            let msg = UntypedMessage::new(
+                "session/resume",
+                json!({
+                    "sessionId": existing,
+                    "cwd": ".",
+                    "mcpServers": mcp_servers,
+                }),
+            )?;
+            if let Ok(res) = cx.send_request(msg).block_task().await {
+                let sid = res["sessionId"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(existing)
+                    .to_owned();
+                return Ok((sid, res, false));
+            }
+        }
+        if caps["loadSession"] == json!(true) {
+            let msg = UntypedMessage::new(
+                "session/load",
+                json!({
+                    "sessionId": existing,
+                    "cwd": ".",
+                    "mcpServers": mcp_servers,
+                }),
+            )?;
+            suppress_replay.store(true, Ordering::Release);
+            let loaded = cx.send_request(msg).block_task().await;
+            tokio::task::yield_now().await;
+            suppress_replay.store(false, Ordering::Release);
+            if let Ok(res) = loaded {
+                return Ok((existing.to_owned(), res, false));
+            }
+        }
+    }
+
+    let msg = UntypedMessage::new(
+        "session/new",
+        json!({
+            "cwd": ".",
+            "mcpServers": mcp_servers,
+        }),
+    )?;
+    let res: Value = cx.send_request(msg).block_task().await?;
+    let sid = res["sessionId"].as_str().unwrap_or("session-1").to_owned();
+    Ok((sid, res, true))
+}
+
+async fn send_set_mode(
+    cx: &ConnectionTo<agent_client_protocol::Agent>,
+    session_id: &str,
+    mode: PermissionMode,
+) -> Result<(), String> {
+    let msg = UntypedMessage::new(
+        "session/set_mode",
+        json!({"sessionId": session_id, "modeId": mode.id()}),
+    )
+    .map_err(|e| e.to_string())?;
+    let _: Value = cx
+        .send_request(msg)
+        .block_task()
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+async fn send_set_config_option(
+    assistant: &Assistant,
+    conversation_id: &str,
+    cx: &ConnectionTo<agent_client_protocol::Agent>,
+    session_id: &str,
+    config_id: &str,
+    value: &str,
+) -> Result<(), (&'static str, String)> {
+    let msg = UntypedMessage::new(
+        "session/set_config_option",
+        json!({
+            "sessionId": session_id,
+            "configId": config_id,
+            "value": value,
+        }),
+    )
+    .map_err(|e| ("internal", e.to_string()))?;
+    let answer: Value = cx
+        .send_request(msg)
+        .block_task()
+        .await
+        .map_err(|e| ("unavailable", e.to_string()))?;
+    let mut desk = assistant.desk();
+    if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
+        let mut updated = parse_agent_options(&answer);
+        if updated.config_options.is_empty() {
+            updated = conv.agent_options.clone();
+            for opt in &mut updated.config_options {
+                if opt.id == config_id {
+                    opt.current_value = value.to_owned();
+                }
+            }
+            refresh_model_effort(&mut updated);
+        } else if updated.mode_ids.is_empty() {
+            updated.mode_ids.clone_from(&conv.agent_options.mode_ids);
+        }
+        conv.agent_options = updated;
+        if conv.agent_options.model.is_some() {
+            conv.model.clone_from(&conv.agent_options.model);
+        }
+        let _ = conv
+            .events
+            .send(json!({"type": "agent_options", "agent_options": conv.agent_options}));
+    }
+    Ok(())
+}
+
+fn parse_agent_options(payload: &Value) -> AgentOptions {
+    let mut out = AgentOptions::default();
+    if let Some(items) = payload["configOptions"].as_array() {
+        for item in items {
+            if item["type"].as_str().unwrap_or("select") != "select" {
+                continue;
+            }
+            let Some(id) = item["id"].as_str().map(str::to_owned) else {
+                continue;
+            };
+            let name = item["name"].as_str().unwrap_or(&id).to_owned();
+            let category = item["category"].as_str().map(str::to_owned);
+            let current_value = item["currentValue"].as_str().unwrap_or_default().to_owned();
+            let options = item["options"]
+                .as_array()
+                .map(|choices| {
+                    choices
+                        .iter()
+                        .filter_map(|choice| {
+                            Some(AgentOptionChoice {
+                                value: choice["value"].as_str()?.to_owned(),
+                                name: choice["name"]
+                                    .as_str()
+                                    .or_else(|| choice["value"].as_str())?
+                                    .to_owned(),
+                                description: choice["description"].as_str().map(str::to_owned),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            out.config_options.push(AgentConfigOption {
+                id,
+                name,
+                category,
+                current_value,
+                options,
+            });
+        }
+    }
+    if let Some(modes) = payload["modes"]["availableModes"].as_array() {
+        out.mode_ids = modes
+            .iter()
+            .filter_map(|m| m["id"].as_str().map(str::to_owned))
+            .collect();
+    }
+    refresh_model_effort(&mut out);
+    out
+}
+
+fn refresh_model_effort(opts: &mut AgentOptions) {
+    opts.model = opts
+        .config_options
+        .iter()
+        .find(|o| o.category.as_deref() == Some("model") || o.id == "model")
+        .map(|o| o.current_value.clone())
+        .filter(|v| !v.is_empty());
+    opts.effort = opts
+        .config_options
+        .iter()
+        .find(|o| o.category.as_deref() == Some("thought_level") || o.id == "effort")
+        .map(|o| o.current_value.clone())
+        .filter(|v| !v.is_empty());
+}
+
+fn handle_session_update(
+    assistant: &Assistant,
+    conversation_id: &str,
+    update: &Value,
+    suppress: bool,
+    seen_tools: &std::sync::Mutex<HashSet<String>>,
+) {
+    let kind = update["sessionUpdate"].as_str().unwrap_or_default();
+    let bounds = assistant.config().bounds();
+    match kind {
+        "agent_message_chunk" if !suppress => {
+            if update["content"]["type"].as_str() == Some("text")
+                && let Some(text) = update["content"]["text"].as_str()
+                && !text.is_empty()
+            {
+                let mut desk = assistant.desk();
+                if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
+                    conv.heard_at = now();
+                    let event = AssistantEvent::new(EVENT_TEXT, Some(text.to_owned()));
+                    apply_event(conv, &event, bounds);
+                }
+            }
+        }
+        "tool_call" | "tool_call_update" if !suppress => {
+            let call_id = update["toolCallId"].as_str().unwrap_or_default();
+            let Some(title) = update["title"].as_str().filter(|t| !t.trim().is_empty()) else {
+                return;
+            };
+            let fresh = {
+                let mut seen = seen_tools
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                call_id.is_empty() || seen.insert(call_id.to_owned())
+            };
+            if fresh {
+                let mut desk = assistant.desk();
+                if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
+                    conv.heard_at = now();
+                    let mut event = AssistantEvent::new(EVENT_TOOL, None);
+                    event.tools = vec![title.to_owned()];
+                    apply_event(conv, &event, bounds);
+                }
+            }
+        }
+        "config_option_update" => {
+            let mut opts = parse_agent_options(update);
+            let mut desk = assistant.desk();
+            if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
+                if opts.mode_ids.is_empty() {
+                    opts.mode_ids.clone_from(&conv.agent_options.mode_ids);
+                }
+                conv.agent_options = opts;
+                if conv.agent_options.model.is_some() {
+                    conv.model.clone_from(&conv.agent_options.model);
+                }
+                let _ = conv
+                    .events
+                    .send(json!({"type": "agent_options", "agent_options": conv.agent_options}));
+            }
+        }
+        "available_commands_update" => {
+            if let Some(cmds) = update["availableCommands"].as_array() {
+                let commands: Vec<ai6::AssistantCommand> = cmds
+                    .iter()
+                    .filter_map(|cmd| {
+                        Some(ai6::AssistantCommand {
+                            name: cmd["name"].as_str()?.to_owned(),
+                            description: cmd["description"].as_str().unwrap_or_default().to_owned(),
+                            input_hint: None,
+                        })
+                    })
+                    .collect();
+                let mut desk = assistant.desk();
+                if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
+                    conv.commands = commands;
+                }
+            }
+        }
+        "usage_update" => {
+            let mut desk = assistant.desk();
+            if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
+                if let Some(used) = update["used"].as_u64() {
+                    conv.spent_tokens = conv.spent_tokens.saturating_add(used);
+                }
+                if let Some(amount) = update["cost"]["amount"].as_f64() {
+                    let micros = (amount * 1_000_000.0).round().max(0.0) as u64;
+                    conv.spent_micro_usd = conv.spent_micro_usd.saturating_add(micros);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+async fn handle_permission(
+    assistant: Arc<Assistant>,
+    conversation_id: String,
+    params: Value,
+) -> Value {
+    let tool_call = &params["toolCall"];
+    let title = tool_call["title"]
+        .as_str()
+        .unwrap_or("Use a tool")
+        .to_owned();
+    let kind = tool_call["kind"].as_str().map(str::to_owned);
+    let raw_input = tool_call.get("rawInput").cloned().unwrap_or(Value::Null);
+    let options = params["options"].as_array().cloned().unwrap_or_default();
+    let allow_opt = pick_option(&options, &["allow_once", "allow_always"]).or_else(|| {
+        options
+            .first()
+            .and_then(|o| o["optionId"].as_str().map(str::to_owned))
+    });
+    let reject_opt = pick_option(&options, &["reject_once", "reject_always"]);
+
+    let mode = assistant
+        .desk()
+        .store
+        .conversations
+        .get(&conversation_id)
+        .map(|conv| conv.permission_mode)
+        .unwrap_or_default();
+
+    enum Action {
+        Allow,
+        Refuse,
+        Ask,
+    }
+    let read_like = matches!(kind.as_deref(), Some("read" | "search" | "think" | "fetch"));
+    let action = match mode {
+        PermissionMode::FullAccess => Action::Allow,
+        PermissionMode::Plan => {
+            if read_like {
+                Action::Allow
+            } else {
+                Action::Refuse
+            }
+        }
+        PermissionMode::Auto => {
+            if read_like || kind.as_deref() == Some("edit") {
+                Action::Allow
+            } else {
+                Action::Ask
+            }
+        }
+        PermissionMode::Manual => Action::Ask,
+    };
+
+    match action {
+        Action::Allow => return select_outcome(allow_opt.as_deref()),
+        Action::Refuse => return select_outcome(reject_opt.as_deref()),
+        Action::Ask => {}
+    }
+
+    let request_id = format!("perm-{}", Uuid::new_v4().simple());
+    let (tx, rx) = oneshot::channel::<Option<bool>>();
+    let bounds = assistant.config().bounds();
+    let timeout = assistant.config().own_agent.permission_timeout.0;
+    let card = json!({
+        "id": request_id,
+        "title": title,
+        "kind": kind,
+        "input": raw_input,
+        "status": "pending",
+        "allow_label": "Allow once",
+        "refuse_label": "Refuse",
+    });
+
+    {
+        let mut desk = assistant.desk();
+        if let Some(conv) = desk.store.conversations.get_mut(&conversation_id) {
+            conv.push(
+                Entry {
+                    role: Role::Permission,
+                    text: title,
+                    at: now(),
+                    data: Some(card.clone()),
+                },
+                bounds,
+            );
+            desk.pending_permissions
+                .insert((conversation_id.clone(), request_id.clone()), tx);
+        } else {
+            return json!({"outcome": {"outcome": "cancelled"}});
+        }
+    }
+
+    let decision = tokio::time::timeout(timeout, rx).await;
+    let (status, outcome) = match decision {
+        Ok(Ok(Some(true))) => ("allowed", select_outcome(allow_opt.as_deref())),
+        Ok(Ok(Some(false))) => ("refused", select_outcome(reject_opt.as_deref())),
+        Ok(Ok(None)) | Ok(Err(_)) => ("cancelled", json!({"outcome": {"outcome": "cancelled"}})),
+        Err(_) => {
+            assistant
+                .desk()
+                .pending_permissions
+                .remove(&(conversation_id.clone(), request_id.clone()));
+            ("refused", select_outcome(reject_opt.as_deref()))
+        }
+    };
+
+    let mut updated = card;
+    updated["status"] = json!(status);
+    if decision.is_err() {
+        updated["reason"] = json!("timed out");
+    }
+    let mut desk = assistant.desk();
+    if let Some(conv) = desk.store.conversations.get_mut(&conversation_id) {
+        conv.show_permission(updated);
+    }
+    outcome
+}
+
+fn pick_option(options: &[Value], wanted_kinds: &[&str]) -> Option<String> {
+    options
+        .iter()
+        .find(|opt| {
+            opt["kind"]
+                .as_str()
+                .is_some_and(|k| wanted_kinds.contains(&k))
+        })
+        .and_then(|opt| opt["optionId"].as_str().map(str::to_owned))
+}
+
+fn select_outcome(option_id: Option<&str>) -> Value {
+    match option_id {
+        Some(id) => json!({"outcome": {"outcome": "selected", "optionId": id}}),
+        None => json!({"outcome": {"outcome": "cancelled"}}),
+    }
+}

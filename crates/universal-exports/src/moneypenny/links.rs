@@ -1056,6 +1056,7 @@ fn run(channel: &SocketChannel, context: &Arc<Context>, proving: SocketPlace, st
         // A connection a newer one replaced leaves the newer one's tokens alone.
         if context.links.unregister(&link.link_id, &conn) {
             context.assistant.withdraw_link_tokens(&link.link_id);
+            super::own_agent::on_link_disconnected(&context.assistant, &link.link_id);
         }
         context.audit(
             &link.person_id,
@@ -1361,10 +1362,11 @@ pub(crate) async fn revoke(
         .map_err(|_| ApiError::internal())?
         .ok_or_else(ApiError::not_found)?;
     served.links.close_link(&id);
-    let withdrawn = gateway
-        .assistant
-        .as_ref()
-        .map_or(0, |assistant| assistant.withdraw_link_tokens(&id));
+    let withdrawn = gateway.assistant.as_ref().map_or(0, |assistant| {
+        let count = assistant.withdraw_link_tokens(&id);
+        super::own_agent::on_link_disconnected(assistant, &id);
+        count
+    });
     let audited = filed(
         &gateway,
         &person,

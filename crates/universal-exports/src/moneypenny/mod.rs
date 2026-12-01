@@ -37,10 +37,11 @@ pub(crate) mod knowledge;
 pub(crate) mod links;
 pub(crate) mod log;
 pub(crate) mod mcp;
+mod own_agent;
 pub(crate) mod page_tools;
 pub(crate) mod pages;
 pub(crate) mod routes;
-mod store;
+pub(crate) mod store;
 mod svg;
 pub(crate) mod tools;
 pub(crate) mod views;
@@ -255,6 +256,10 @@ struct Desk {
     /// Confirmed Cables waiting for their Station, by control job ID: the conversation, the
     /// proposal and when they are given up, Unix seconds.
     cable_deadlines: HashMap<String, (String, String, f64)>,
+    /// Active own-agent ACP session workers, keyed by conversation ID.
+    own_agents: HashMap<String, own_agent::OwnAgentHandle>,
+    /// Pending own-agent permission prompts `(conversation_id, request_id) -> decision`.
+    pending_permissions: HashMap<(String, String), tokio::sync::oneshot::Sender<Option<bool>>>,
 }
 
 /// What a control job asks of a Station.
@@ -467,6 +472,8 @@ pub(crate) struct Assistant {
     based: Notify,
     /// Where every conversation's entries are kept, once the gateway has a Registry.
     log: OnceLock<log::Sink>,
+    #[cfg(test)]
+    mcp_origin: std::sync::RwLock<Option<String>>,
 }
 
 impl fmt::Debug for Assistant {
@@ -590,7 +597,40 @@ impl Assistant {
             ready: Notify::new(),
             based: Notify::new(),
             log: OnceLock::new(),
+            #[cfg(test)]
+            mcp_origin: std::sync::RwLock::new(None),
         }
+    }
+
+    pub(crate) fn mcp_origin(&self, gateway: &Gateway) -> String {
+        #[cfg(test)]
+        if let Some(origin) = self
+            .mcp_origin
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+        {
+            return origin;
+        }
+        gateway.config.public_origin.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_mcp_origin(&self, origin: impl Into<String>) {
+        *self
+            .mcp_origin
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(origin.into());
+    }
+
+    /// Snapshot of entries in memory for `id` when owned by `person_id`.
+    pub(crate) fn snapshot_entries(&self, id: &str, person_id: &str) -> Option<Vec<Entry>> {
+        self.desk()
+            .store
+            .conversations
+            .get(id)
+            .filter(|conv| conv.person_id == person_id)
+            .map(|conv| conv.entries.iter().cloned().collect())
     }
 
     /// Keeps every conversation's entries in `registry` from now on.
@@ -689,27 +729,99 @@ impl Assistant {
 
     /// Opens `requested` when it is the person's, else a new conversation; returns its ID,
     /// what the app shows and a subscription to what follows.
-    fn open(
+    async fn open_with_options(
         &self,
-        person_id: &str,
+        gateway: &Gateway,
+        person: &crate::Person,
         bearer: &str,
         requested: Option<&str>,
-    ) -> (String, Value, broadcast::Receiver<Value>) {
-        let mut desk = self.desk();
-        let now = now();
+        runner: Option<store::Runner>,
+        from: Option<&str>,
+    ) -> Result<(String, Value, broadcast::Receiver<Value>), (&'static str, String)> {
         if let Some(id) = requested
-            && let Some(conversation) = desk.store.owned(id, person_id)
+            && let Some(existing) = {
+                let mut desk = self.desk();
+                desk.store.owned(id, &person.id).map(|conversation| {
+                    conversation.bearer = bearer.to_owned();
+                    let is_own = matches!(conversation.runner, store::Runner::OwnAgent { .. });
+                    (
+                        conversation.id.clone(),
+                        ready(conversation, &self.config().views, &self.config().gateway),
+                        conversation.events.subscribe(),
+                        is_own,
+                    )
+                })
+            }
         {
-            conversation.bearer = bearer.to_owned();
-            return (
-                conversation.id.clone(),
-                ready(conversation, &self.config().views, &self.config().gateway),
-                conversation.events.subscribe(),
-            );
+            if existing.3
+                && let Some(ast) = gateway.assistant()
+            {
+                own_agent::warm_attach(gateway.clone(), ast, existing.0.clone());
+            }
+            return Ok((existing.0, existing.1, existing.2));
         }
-        let limits = &self.config().gateway;
+
+        let chosen_runner = runner.unwrap_or_default();
+        if let store::Runner::OwnAgent { link_id } = &chosen_runner {
+            crate::authorize_resource_action(
+                gateway,
+                person.clone(),
+                "config:assistant".to_owned(),
+                "assistant.own_agent",
+            )
+            .await
+            .map_err(|_| ("forbidden", "You may not run your own agent.".to_owned()))?;
+            let registry = gateway
+                .registry
+                .clone()
+                .ok_or(("unavailable", "Registry unavailable.".to_owned()))?;
+            let wanted = link_id.clone();
+            let record = tokio::task::spawn_blocking(move || registry.agent_link(&wanted))
+                .await
+                .map_err(|_| ("unavailable", "Could not read that agent link.".to_owned()))?
+                .map_err(|_| ("unavailable", "Could not read that agent link.".to_owned()))?;
+            let Some(link) = record.filter(|link| link.person_id == person.id) else {
+                return Err(("not_found", "That agent link was not found.".to_owned()));
+            };
+            if !link.may_use_tools() {
+                return Err((
+                    "forbidden",
+                    "Confirm that agent link before starting a conversation with it.".to_owned(),
+                ));
+            }
+        }
+
+        if let Some(source_id) = from {
+            self.restore(gateway, &person.id, bearer, source_id).await;
+        }
+
+        let cfg = self.config();
+        let limits = &cfg.gateway;
+        let marks_kept = gateway
+            .registry
+            .as_ref()
+            .map_or(Limit::UNBOUNDED, |registry| {
+                registry.limits().runs.exposures
+            });
+
+        let mut desk = self.desk();
+        let (seed_recap, seed_marks) = from
+            .and_then(|src_id| desk.store.owned(src_id, &person.id))
+            .map(|src| {
+                (
+                    recap_with_heading(
+                        src,
+                        &cfg,
+                        "Continued from a previous conversation (a recap):",
+                    ),
+                    src.memory_marks.clone(),
+                )
+            })
+            .unwrap_or((None, Vec::new()));
+
+        let now = now();
         desk.store.make_room(
-            person_id,
+            &person.id,
             now,
             limits.conversation_age.as_secs_f64(),
             limits.conversations_per_person.or_max(),
@@ -718,17 +830,35 @@ impl Assistant {
         let id = Uuid::new_v4().to_string();
         let mut conversation = Conversation::new(
             id.clone(),
-            person_id.to_owned(),
+            person.id.clone(),
             bearer.to_owned(),
             now,
             usize::try_from(limits.event_buffer).unwrap_or(usize::MAX),
         );
         conversation.log = self.log.get().cloned();
-        conversation.agent = Some(self.config().agent_id.clone());
-        let shown = ready(&conversation, &self.config().views, limits);
+        conversation.agent = Some(cfg.agent_id.clone());
+        conversation.runner = chosen_runner;
+        conversation.seed_recap = seed_recap;
+        conversation.note_memory_marks(seed_marks, marks_kept);
+        if matches!(conversation.runner, store::Runner::OwnAgent { .. })
+            || conversation.seed_recap.is_some()
+        {
+            let meta = json!({
+                "runner": conversation.runner,
+                "permission_mode": conversation.permission_mode,
+                "seed_recap": conversation.seed_recap,
+            });
+            conversation.record(log::META, "", Some(&meta), false);
+        }
+        let is_own = matches!(conversation.runner, store::Runner::OwnAgent { .. });
+        let shown = ready(&conversation, &cfg.views, limits);
         let events = conversation.events.subscribe();
         desk.store.conversations.insert(id.clone(), conversation);
-        (id, shown, events)
+        drop(desk);
+        if is_own && let Some(ast) = gateway.assistant() {
+            own_agent::warm_attach(gateway.clone(), ast, id.clone());
+        }
+        Ok((id, shown, events))
     }
 
     /// Queues the person's message for a Station, after the page line of `route` (the app page
@@ -844,11 +974,16 @@ impl Assistant {
     ) -> Result<(), (&'static str, String)> {
         let now = now();
         // The workspace is the person's, as their own sign-in names them.
-        let bearer = self
+        let (bearer, is_own_agent) = self
             .desk()
             .store
             .owned(conversation_id, person_id)
-            .map(|conversation| conversation.bearer.clone())
+            .map(|conversation| {
+                (
+                    conversation.bearer.clone(),
+                    !matches!(conversation.runner, store::Runner::Pool),
+                )
+            })
             .ok_or(("not_found", "The conversation is gone.".to_owned()))?;
         let person = resolve_signed_in(gateway, &bearer).await.map_err(|_| {
             (
@@ -856,6 +991,13 @@ impl Assistant {
                 "Sign in again to talk to Moneypenny.".to_owned(),
             )
         })?;
+        if is_own_agent {
+            let ast = gateway
+                .assistant()
+                .ok_or(("unavailable", "Moneypenny is not available.".to_owned()))?;
+            return own_agent::send_prompt(&ast, gateway, conversation_id, &person, message, shown)
+                .await;
+        }
         let settings = assistant_settings(gateway).await.map_err(|reason| {
             (
                 "unavailable",
@@ -934,7 +1076,13 @@ impl Assistant {
                 });
             conversation.note_memory_marks(marks, marks_kept);
             let mut context = guide::context();
-            let recap = recap(conversation, &self.config());
+            let mut recap = conversation.seed_recap.clone();
+            if let Some(turn_recap) = self::recap(conversation, &self.config()) {
+                recap = Some(match recap {
+                    Some(seed) => format!("{seed}\n\n{turn_recap}"),
+                    None => turn_recap,
+                });
+            }
             // What is left of the job's bound takes her memory's summaries; she searches for more.
             let used = context.iter().map(String::len).sum::<usize>()
                 + recap.as_ref().map_or(0, String::len);
@@ -1029,6 +1177,63 @@ impl Assistant {
         Ok(())
     }
 
+    /// Mints or reuses an MCP token bound to `conversation_id` and `station`.
+    pub(crate) fn issue_token(
+        &self,
+        conversation_id: &str,
+        station: &str,
+        config: &AssistantConfig,
+    ) -> Option<(String, f64)> {
+        let mut desk = self.desk();
+        Self::issue_token_in_desk(&mut desk, config, conversation_id, station)
+    }
+
+    fn issue_token_in_desk(
+        desk: &mut Desk,
+        config: &AssistantConfig,
+        conversation_id: &str,
+        station: &str,
+    ) -> Option<(String, f64)> {
+        let now = now();
+        let conversation = desk.store.conversations.get_mut(conversation_id)?;
+        let reuse = conversation
+            .token
+            .clone()
+            .filter(|(_, held_by, expires_at)| {
+                *held_by == station
+                    && *expires_at > now + config.gateway.token_reuse_margin.0.as_secs_f64()
+            });
+        let (token, expires_at) = match reuse {
+            Some((token, _, expires_at)) => (token, expires_at),
+            None => (
+                format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()),
+                now + config.gateway.token_ttl.0.as_secs_f64(),
+            ),
+        };
+        conversation.token = Some((token.clone(), station.to_owned(), expires_at));
+        let person_id = conversation.person_id.clone();
+        let deadline = config.gateway.answer_deadline.0.as_secs_f64();
+        let Desk { store, tokens, .. } = desk;
+        tokens.retain(|key, grant| {
+            let current = grant.expires_at > now
+                || store
+                    .conversations
+                    .get(&grant.conversation_id)
+                    .is_some_and(|held| held.outlasts_its_token(key, now, deadline));
+            current && (grant.conversation_id != conversation_id || grant.station == station)
+        });
+        desk.tokens.insert(
+            digest(&token),
+            Grant {
+                conversation_id: conversation_id.to_owned(),
+                person_id,
+                station: station.to_owned(),
+                expires_at,
+            },
+        );
+        Some((token, expires_at))
+    }
+
     /// Queues the conversation's pending job for the Station that runs its harness, else the
     /// Headquarters Station, else any healthy Station that has not refused it.
     async fn place(&self, gateway: &Gateway, conversation_id: &str) {
@@ -1058,52 +1263,22 @@ impl Assistant {
         };
         match chosen {
             Some(station) => {
-                // The harness on that Station keeps its token while it lasts; a new one is
-                // made for a new Station or before the old one runs out, and the tokens of
-                // any other Station are withdrawn, so a harness left there stops working.
-                let now = now();
-                let reuse = conversation
-                    .token
-                    .clone()
-                    .filter(|(_, held_by, expires_at)| {
-                        *held_by == station
-                            && *expires_at
-                                > now + self.config().gateway.token_reuse_margin.0.as_secs_f64()
-                    });
-                let (token, expires_at) = match reuse {
-                    Some((token, _, expires_at)) => (token, expires_at),
-                    None => (
-                        format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()),
-                        now + self.config().gateway.token_ttl.0.as_secs_f64(),
-                    ),
+                let Some((token, expires_at)) =
+                    Self::issue_token_in_desk(&mut desk, &self.config(), conversation_id, &station)
+                else {
+                    return;
                 };
-                conversation.token = Some((token.clone(), station.clone(), expires_at));
-                pending.job.mcp_token = token.clone();
+                let Some(conversation) = desk.store.conversations.get_mut(conversation_id) else {
+                    return;
+                };
+                let Some(pending) = conversation.pending.as_mut() else {
+                    return;
+                };
+                pending.job.mcp_token = token;
                 pending.job.token_expires_at = expires_at;
-                pending.station = Some(station.clone());
+                pending.station = Some(station);
                 pending.taken_at = None;
-                pending.queued_at = now;
-                let person_id = conversation.person_id.clone();
-                let deadline = self.config().gateway.answer_deadline.0.as_secs_f64();
-                let Desk { store, tokens, .. } = &mut *desk;
-                tokens.retain(|key, grant| {
-                    let current = grant.expires_at > now
-                        || store
-                            .conversations
-                            .get(&grant.conversation_id)
-                            .is_some_and(|held| held.outlasts_its_token(key, now, deadline));
-                    current
-                        && (grant.conversation_id != conversation_id || grant.station == station)
-                });
-                desk.tokens.insert(
-                    digest(&token),
-                    Grant {
-                        conversation_id: conversation_id.to_owned(),
-                        person_id,
-                        station,
-                        expires_at,
-                    },
-                );
+                pending.queued_at = now();
                 drop(desk);
                 self.ready.notify_waiters();
             }
@@ -1364,7 +1539,7 @@ impl Assistant {
                         &mut after,
                     ),
                     EVENT_COMMANDS => conversation.commands = announced(event, &self.config()),
-                    _ => apply(conversation, event, max_entries),
+                    _ => apply_event(conversation, event, max_entries),
                 }
             }
             conversation.reporting = None;
@@ -1392,7 +1567,11 @@ impl Assistant {
         let key = digest(token);
         let grant = desk.tokens.get(&key)?;
         let over = grant.expires_at <= now;
-        let (conversation_id, person_id) = (grant.conversation_id.clone(), grant.person_id.clone());
+        let (conversation_id, person_id, station) = (
+            grant.conversation_id.clone(),
+            grant.person_id.clone(),
+            grant.station.clone(),
+        );
         let conversation = desk.store.owned(&conversation_id, &person_id)?;
         let deadline = self.config().gateway.answer_deadline.0.as_secs_f64();
         if over && !conversation.outlasts_its_token(&key, now, deadline) {
@@ -1401,6 +1580,7 @@ impl Assistant {
         Some(Granted {
             conversation_id,
             person_id,
+            station,
             bearer: conversation.bearer.clone(),
         })
     }
@@ -2057,6 +2237,7 @@ impl Assistant {
         let granted = Granted {
             conversation_id: conversation_id.to_owned(),
             person_id: person_id.to_owned(),
+            station: String::new(),
             bearer: token.to_owned(),
         };
         let outcome = self.propose(gateway, &granted, tool, &input).await;
@@ -2121,6 +2302,12 @@ impl Assistant {
         conversation
             .notes
             .push("[App: the person stopped your last answer.]".to_owned());
+        if own_agent::interrupt(&mut desk, conversation_id, bounds) {
+            return Ok(true);
+        }
+        let Some(conversation) = desk.store.owned(conversation_id, person_id) else {
+            return Err(("not_found", "The conversation is gone.".to_owned()));
+        };
         let station = conversation.station.clone();
         if let Some(pending) = conversation.pending.take() {
             // A Station that already took the withdrawn message has its late `accepted`
@@ -2305,6 +2492,7 @@ fn commit_proposal(
 pub(crate) struct Granted {
     pub(crate) conversation_id: String,
     pub(crate) person_id: String,
+    pub(crate) station: String,
     /// The person's access token, with which the tools run.
     pub(crate) bearer: String,
 }
@@ -2356,6 +2544,9 @@ fn ready(
         "entries": shown,
         "earlier": conversation.entries.len() - shown.len(),
         "busy": conversation.busy,
+        "runner": conversation.runner,
+        "permission_mode": conversation.permission_mode,
+        "agent_options": conversation.agent_options,
         "usage": {
             "tokens": conversation.spent_tokens,
             "cost_micro_usd": conversation.spent_micro_usd,
@@ -2368,6 +2559,18 @@ fn ready(
 /// Run's own memory of it: at most `[assistant.gateway] recap_bytes`, and under half of
 /// `[assistant.limits] context_bytes`, the rest being her standing context.
 fn recap(conversation: &Conversation, config: &AssistantConfig) -> Option<String> {
+    recap_with_heading(
+        conversation,
+        config,
+        "Earlier in this conversation (a recap; the app restarted your run):",
+    )
+}
+
+pub(crate) fn recap_with_heading(
+    conversation: &Conversation,
+    config: &AssistantConfig,
+    heading: &str,
+) -> Option<String> {
     let mut lines = Vec::new();
     let mut size = 0;
     for entry in conversation.entries.iter().rev() {
@@ -2387,10 +2590,7 @@ fn recap(conversation: &Conversation, config: &AssistantConfig) -> Option<String
         return None;
     }
     lines.reverse();
-    let recap = format!(
-        "Earlier in this conversation (a recap; the app restarted your run):\n\n{}",
-        lines.join("\n\n")
-    );
+    let recap = format!("{heading}\n\n{}", lines.join("\n\n"));
     let half = config
         .limits
         .context_bytes
@@ -2439,8 +2639,12 @@ fn cut(text: &str, limit: usize) -> String {
     text[..end].to_owned()
 }
 
-/// Records one harness event in the conversation.
-fn apply(conversation: &mut Conversation, event: &AssistantEvent, max_entries: Bounds) {
+/// Records one harness event in the conversation (shared by Station pool reports and own-agent ACP updates).
+pub(crate) fn apply_event(
+    conversation: &mut Conversation,
+    event: &AssistantEvent,
+    max_entries: Bounds,
+) {
     let at = now();
     let text = event.text.clone().unwrap_or_default();
     let entry = |role, text: String| Entry {
@@ -2545,7 +2749,7 @@ fn committed(
 }
 
 /// Ends the answer the person stopped, and shows that it was stopped.
-fn stopped(conversation: &mut Conversation, bounds: Bounds) {
+pub(crate) fn stopped(conversation: &mut Conversation, bounds: Bounds) {
     conversation.pending = None;
     conversation.answered = false;
     conversation.push(
@@ -2560,7 +2764,7 @@ fn stopped(conversation: &mut Conversation, bounds: Bounds) {
     conversation.set_busy(false);
 }
 
-fn or_unknown(text: &str) -> &str {
+pub(crate) fn or_unknown(text: &str) -> &str {
     if text.trim().is_empty() {
         "no reason given"
     } else {
@@ -2605,6 +2809,10 @@ enum FromApp {
         token: String,
         #[serde(default)]
         conversation: Option<String>,
+        #[serde(default)]
+        runner: Option<store::Runner>,
+        #[serde(default)]
+        from: Option<String>,
     },
     Message {
         text: String,
@@ -2613,12 +2821,28 @@ enum FromApp {
         #[serde(default)]
         images: Vec<images::AppImage>,
     },
-    New {},
+    New {
+        #[serde(default)]
+        runner: Option<store::Runner>,
+        #[serde(default)]
+        from: Option<String>,
+    },
     Confirm {
         proposal: String,
     },
     Cancel {
         proposal: String,
+    },
+    Permission {
+        request: String,
+        allow: bool,
+    },
+    SetMode {
+        mode: store::PermissionMode,
+    },
+    SetConfigOption {
+        config_id: String,
+        value: String,
     },
     Submit {
         view: String,
@@ -2673,6 +2897,8 @@ async fn converse(socket: WebSocket, gateway: Gateway) {
     let Ok(FromApp::Hello {
         token,
         conversation,
+        runner,
+        from,
     }) = serde_json::from_str::<FromApp>(&hello)
     else {
         let _ = sender.send(close(1008, "say hello first")).await;
@@ -2693,8 +2919,24 @@ async fn converse(socket: WebSocket, gateway: Gateway) {
             .restore(&gateway, &person.id, &token, requested)
             .await;
     }
-    let (mut conversation_id, shown, mut events) =
-        assistant.open(&person.id, &token, conversation.as_deref());
+    let (mut conversation_id, shown, mut events) = match assistant
+        .open_with_options(
+            &gateway,
+            &person,
+            &token,
+            conversation.as_deref(),
+            runner,
+            from.as_deref(),
+        )
+        .await
+    {
+        Ok(opened) => opened,
+        Err((code, message)) => {
+            let _ = sender.send(frame(&problem(code, &message))).await;
+            let _ = sender.send(close(1008, code)).await;
+            return;
+        }
+    };
     if sender.send(frame(&shown)).await.is_err() {
         return;
     }
@@ -2749,12 +2991,68 @@ async fn converse(socket: WebSocket, gateway: Gateway) {
                                 break;
                             }
                         }
-                        Ok(FromApp::New {}) => {
-                            let (id, shown, subscription) = assistant.open(&person.id, &token, None);
-                            conversation_id = id;
-                            events = subscription;
-                            if sender.send(frame(&shown)).await.is_err() {
+                        Ok(FromApp::Permission { request, allow }) => {
+                            if let Err((code, message)) = own_agent::answer_permission(
+                                &assistant,
+                                &conversation_id,
+                                &person.id,
+                                &request,
+                                allow,
+                            ) && sender.send(frame(&problem(code, &message))).await.is_err()
+                            {
                                 break;
+                            }
+                        }
+                        Ok(FromApp::SetMode { mode }) => {
+                            if let Err((code, message)) = own_agent::set_mode(
+                                &assistant,
+                                &conversation_id,
+                                &person.id,
+                                mode,
+                            ) && sender.send(frame(&problem(code, &message))).await.is_err()
+                            {
+                                break;
+                            }
+                        }
+                        Ok(FromApp::SetConfigOption { config_id, value }) => {
+                            if let Err((code, message)) = own_agent::set_config_option(
+                                &assistant,
+                                &gateway,
+                                &conversation_id,
+                                &person.id,
+                                &config_id,
+                                &value,
+                            )
+                            .await
+                                && sender.send(frame(&problem(code, &message))).await.is_err()
+                            {
+                                break;
+                            }
+                        }
+                        Ok(FromApp::New { runner, from }) => {
+                            match assistant
+                                .open_with_options(
+                                    &gateway,
+                                    &person,
+                                    &token,
+                                    None,
+                                    runner,
+                                    from.as_deref(),
+                                )
+                                .await
+                            {
+                                Ok((id, shown, subscription)) => {
+                                    conversation_id = id;
+                                    events = subscription;
+                                    if sender.send(frame(&shown)).await.is_err() {
+                                        break;
+                                    }
+                                }
+                                Err((code, message)) => {
+                                    if sender.send(frame(&problem(code, &message))).await.is_err() {
+                                        break;
+                                    }
+                                }
                             }
                         }
                         Ok(FromApp::Hello { .. }) | Err(_) => {

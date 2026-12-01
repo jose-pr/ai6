@@ -27,6 +27,10 @@ pub(crate) const TOOL_CALL: &str = "tool_call";
 pub(crate) const TOOL_RESULT: &str = "tool_result";
 /// A proposal's new status: `data` is the proposal as the app shows it.
 pub(crate) const PROPOSAL_STATUS: &str = "proposal_status";
+/// An own-agent permission card's new status: `data` is the card as the app shows it.
+pub(crate) const PERMISSION_STATUS: &str = "permission_status";
+/// Conversation runner / permission mode / seed recap metadata, never shown as a chat entry.
+pub(crate) const META: &str = "meta";
 
 /// What a secret is replaced with.
 const REDACTED: &str = "[redacted]";
@@ -187,10 +191,35 @@ pub(crate) fn rebuild(
                 conversation.model.clone_from(&turn.model);
             }
         }
-        if row.kind == PROPOSAL_STATUS {
+        if row.kind == META {
+            if let Some(data) = &row.data {
+                if let Some(runner) = data
+                    .get("runner")
+                    .and_then(|value| serde_json::from_value(value.clone()).ok())
+                {
+                    conversation.runner = runner;
+                }
+                if let Some(mode) = data
+                    .get("permission_mode")
+                    .and_then(|value| serde_json::from_value(value.clone()).ok())
+                {
+                    conversation.permission_mode = mode;
+                }
+                if let Some(recap) = data.get("seed_recap").and_then(Value::as_str) {
+                    conversation.seed_recap = Some(recap.to_owned());
+                }
+            }
+            continue;
+        }
+        let status_role = match row.kind.as_str() {
+            PROPOSAL_STATUS => Some(Role::Proposal),
+            PERMISSION_STATUS => Some(Role::Permission),
+            _ => None,
+        };
+        if let Some(target_role) = status_role {
             let id = row.data.as_ref().and_then(|data| data.get("id"));
             if let Some(entry) = conversation.entries.iter_mut().rev().find(|entry| {
-                entry.role == Role::Proposal
+                entry.role == target_role
                     && entry.data.as_ref().and_then(|data| data.get("id")) == id
             }) {
                 entry.data.clone_from(&row.data);
@@ -232,7 +261,7 @@ pub(crate) fn rebuild(
         );
     }
     for entry in &mut conversation.entries {
-        if entry.role == Role::Proposal
+        if matches!(entry.role, Role::Proposal | Role::Permission)
             && let Some(data) = entry.data.as_mut()
             && data.get("status").and_then(Value::as_str) == Some("pending")
         {

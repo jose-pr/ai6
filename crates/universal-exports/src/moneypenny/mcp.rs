@@ -13,7 +13,7 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
 use super::{actions, knowledge, page_tools, routes, tools, views};
-use crate::{ApiError, Gateway, bearer};
+use crate::{ApiError, Gateway, bearer, resolve_signed_in};
 
 /// The protocol revisions this endpoint speaks; it answers with the client's when it is one
 /// of them, else the newest.
@@ -237,6 +237,17 @@ pub(crate) async fn endpoint(
     let granted = assistant
         .grant(bearer(&headers)?)
         .ok_or_else(ApiError::unauthorized)?;
+    let person = resolve_signed_in(&gateway, &granted.bearer)
+        .await
+        .map_err(|_| ApiError::unauthorized())?;
+    if let Some(link_id) = granted.station.strip_prefix("link:")
+        && !gateway
+            .agent_links
+            .as_ref()
+            .is_some_and(|links| links.tools(link_id))
+    {
+        return Err(ApiError::unauthorized());
+    }
     let Ok(request) = serde_json::from_slice::<Value>(&body) else {
         return Ok(failure(&Value::Null, -32700, "the body is not JSON"));
     };
@@ -288,6 +299,36 @@ pub(crate) async fn endpoint(
                 None | Some(Value::Null) => json!({}),
                 Some(arguments) => arguments.clone(),
             };
+            if granted.station.starts_with("link:") {
+                let ids = tools::identifiers(&input);
+                let target = if ids.is_empty() {
+                    name.to_owned()
+                } else {
+                    let pairs: Vec<String> = ids.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                    format!("{name} {}", pairs.join(" "))
+                };
+                if let Err(reason) = super::audit(
+                    &gateway,
+                    &person,
+                    "moneypenny.own_agent.mcp",
+                    String::new(),
+                    Some("config:assistant".to_owned()),
+                    &target,
+                )
+                .await
+                {
+                    return Ok(answer(
+                        &id,
+                        json!({
+                            "content": [{
+                                "type": "text",
+                                "text": format!("The MCP call was refused because it could not be audited: {reason}"),
+                            }],
+                            "isError": true,
+                        }),
+                    ));
+                }
+            }
             let write = actions::write_tools().iter().find(|tool| tool.name == name);
             assistant.log_tool(
                 &granted.conversation_id,

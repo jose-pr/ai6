@@ -13,7 +13,7 @@ use coqui_transport_web::{Channel as _, Dialer as _, Kind};
 use super::*;
 
 /// A gateway's settings with `[assistant.own_agent]` as `table` says, over the defaults.
-fn own_agent_config(table: Value) -> AssistantConfig {
+pub(super) fn own_agent_config(table: Value) -> AssistantConfig {
     let limits: ai6::AssistantOwnAgentLimits = ai6::read_definition(&table).unwrap();
     AssistantConfig::default()
         .with_own_agent_limits(limits)
@@ -34,40 +34,49 @@ struct Seen {
 }
 
 /// A relay: a key, and the thread that holds its link to the gateway.
-struct Relay {
-    identity: Identity,
+pub(super) struct Relay {
+    pub(super) identity: Identity,
     seen: Arc<Seen>,
     thread: Option<tokio::task::JoinHandle<()>>,
     /// How long it waits after connecting before it proves its key.
     delay: Duration,
     /// Echo each message received on `acp/1` back on `acp/1`.
     echo: bool,
+    /// Spawn `ai6-acp-fake-agent` with these env vars and bridge its stdio over `acp/1`.
+    pub(super) agent_env: Option<Vec<(String, String)>>,
 }
 
 impl Relay {
     /// A relay with a key of its own.
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::with(Identity::generate(Method::DEFAULT).unwrap())
     }
 
-    fn with(identity: Identity) -> Self {
+    pub(super) fn with(identity: Identity) -> Self {
         Self {
             identity,
             seen: Arc::default(),
             thread: None,
             delay: Duration::ZERO,
             echo: false,
+            agent_env: None,
         }
     }
 
-    fn peer_id(&self) -> String {
+    pub(super) fn with_fake_agent(identity: Identity, env: Vec<(String, String)>) -> Self {
+        let mut relay = Self::with(identity);
+        relay.agent_env = Some(env);
+        relay
+    }
+
+    pub(super) fn peer_id(&self) -> String {
         self.identity.peer_id().to_string()
     }
 
     /// Dials the gateway of `served`, proves the relay's key against `gateway` (the gateway's
     /// own peer id) and opens `acp/1` with `metadata`, when there is some. The link is held until
     /// [`leave`](Self::leave) or the gateway ends it.
-    fn dial(&mut self, served: &Served, gateway: &str, metadata: Option<Vec<u8>>) {
+    pub(super) fn dial(&mut self, served: &Served, gateway: &str, metadata: Option<Vec<u8>>) {
         self.dial_at(&served.base, gateway, metadata);
     }
 
@@ -78,25 +87,35 @@ impl Relay {
             (self.identity.clone(), gateway.to_owned(), self.seen.clone());
         let delay = self.delay;
         let echo = self.echo;
+        let agent_env = self.agent_env.clone();
         *seen.stream_ended.lock().unwrap() = None;
         seen.up.store(false, Ordering::SeqCst);
         seen.ended.store(false, Ordering::SeqCst);
         seen.leave.store(false, Ordering::SeqCst);
         self.thread = Some(tokio::task::spawn_blocking(move || {
-            hold(&url, &identity, &gateway, metadata.as_deref(), delay, echo, &seen);
+            hold(
+                &url,
+                &identity,
+                &gateway,
+                metadata.as_deref(),
+                delay,
+                echo,
+                agent_env.as_deref(),
+                &seen,
+            );
             seen.ended.store(true, Ordering::SeqCst);
         }));
     }
 
-    fn leave(&self) {
+    pub(super) fn leave(&self) {
         self.seen.leave.store(true, Ordering::SeqCst);
     }
 
-    fn up(&self) -> bool {
+    pub(super) fn up(&self) -> bool {
         self.seen.up.load(Ordering::SeqCst)
     }
 
-    fn ended(&self) -> bool {
+    pub(super) fn ended(&self) -> bool {
         self.seen.ended.load(Ordering::SeqCst)
     }
 
@@ -105,7 +124,7 @@ impl Relay {
         self.seen.stream_ended.lock().unwrap().clone()
     }
 
-    async fn finished(&mut self) {
+    pub(super) async fn finished(&mut self) {
         self.leave();
         if let Some(thread) = self.thread.take() {
             thread.await.unwrap();
@@ -113,7 +132,35 @@ impl Relay {
     }
 }
 
+pub(super) fn fake_agent_bin() -> std::path::PathBuf {
+    static BUILT: std::sync::Once = std::sync::Once::new();
+    BUILT.call_once(|| {
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        let status = std::process::Command::new(cargo)
+            .args([
+                "build",
+                "--offline",
+                "-p",
+                "ai6-agent-acp",
+                "--bin",
+                "ai6-acp-fake-agent",
+            ])
+            .status()
+            .expect("cargo build ai6-acp-fake-agent");
+        assert!(status.success(), "cargo build ai6-acp-fake-agent failed");
+    });
+    let name = format!("ai6-acp-fake-agent{}", std::env::consts::EXE_SUFFIX);
+    let exe = std::env::current_exe().unwrap();
+    exe.ancestors()
+        .skip(1)
+        .take(3)
+        .map(|dir| dir.join(&name))
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| panic!("{name} not found beside {exe:?}"))
+}
+
 /// The relay's side of one link, on a blocking thread.
+#[allow(clippy::too_many_arguments)]
 fn hold(
     url: &str,
     identity: &Identity,
@@ -121,8 +168,13 @@ fn hold(
     metadata: Option<&[u8]>,
     delay: Duration,
     echo: bool,
+    agent_env: Option<&[(String, String)]>,
     seen: &Seen,
 ) {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::process::{Command, Stdio};
+
+    let agent_bin = agent_env.map(|envs| (fake_agent_bin(), envs));
     let proof = Proof::builder(identity.clone())
         .responders(Trust::pinned([gateway.parse().unwrap()]))
         .build()
@@ -146,6 +198,26 @@ fn hold(
         return;
     };
     let sealed = Sealed::new(&channel, established.session);
+    let mut child = agent_bin.map(|(bin, envs)| {
+        let mut cmd = Command::new(bin);
+        cmd.envs(envs.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit());
+        cmd.spawn().expect("spawn ai6-acp-fake-agent")
+    });
+    let mut child_stdin = child.as_mut().and_then(|c| c.stdin.take());
+    let stdout_rx = child.as_mut().and_then(|c| c.stdout.take()).map(|stdout| {
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if !line.trim().is_empty() && tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        rx
+    });
     Mux::run(&sealed, Side::Dialed, limits, None, |mux| {
         seen.up.store(true, Ordering::SeqCst);
         let stream = metadata.map(|metadata| mux.open_with("acp/1", metadata).unwrap());
@@ -154,16 +226,31 @@ fn hold(
                 *seen.stream_ended.lock().unwrap() = Some(format!("{end:?}"));
                 // The link may go on with no stream; a test that wants it ended leaves.
                 std::thread::sleep(Duration::from_millis(20));
-            } else if echo && let Some(stream) = stream.as_ref() {
-                if let Ok(Some(msg)) = stream.receive(Some(Duration::from_millis(20))) {
-                    let req: Value = serde_json::from_slice(&msg).unwrap_or(Value::Null);
-                    let result = if req["method"] == "initialize" {
-                        json!({"protocolVersion": 1, "agentCapabilities": {"mcpCapabilities": {"http": true}}})
-                    } else {
-                        json!({"echo": req["method"]})
-                    };
-                    let reply = json!({"jsonrpc": "2.0", "id": req["id"], "result": result});
-                    let _ = stream.send(reply.to_string().as_bytes());
+            } else if let Some(stream) = stream.as_ref()
+                && (echo || child_stdin.is_some())
+            {
+                if let Some(rx) = &stdout_rx {
+                    while let Ok(line) = rx.try_recv() {
+                        let _ = stream.send(line.as_bytes());
+                    }
+                }
+                if let Ok(Some(msg)) = stream.receive(Some(Duration::from_millis(10))) {
+                    if let Some(stdin) = child_stdin.as_mut() {
+                        let _ = stdin.write_all(&msg);
+                        if !msg.ends_with(b"\n") {
+                            let _ = stdin.write_all(b"\n");
+                        }
+                        let _ = stdin.flush();
+                    } else if echo {
+                        let req: Value = serde_json::from_slice(&msg).unwrap_or(Value::Null);
+                        let result = if req["method"] == "initialize" {
+                            json!({"protocolVersion": 1, "agentCapabilities": {"mcpCapabilities": {"http": true}}})
+                        } else {
+                            json!({"echo": req["method"]})
+                        };
+                        let reply = json!({"jsonrpc": "2.0", "id": req["id"], "result": result});
+                        let _ = stream.send(reply.to_string().as_bytes());
+                    }
                 }
             } else {
                 std::thread::sleep(Duration::from_millis(20));
@@ -176,6 +263,11 @@ fn hold(
                 .get_or_insert(format!("{end:?}"));
         }
     });
+    drop(child_stdin);
+    if let Some(mut c) = child {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
     sealed.close();
     channel.close();
 }
@@ -212,7 +304,7 @@ pub(super) async fn new_code(served: &Served, bearer: &str) -> (String, String) 
     )
 }
 
-fn hello(code: &str, label: &str) -> Option<Vec<u8>> {
+pub(super) fn hello(code: &str, label: &str) -> Option<Vec<u8>> {
     Some(
         json!({"code": code, "label": label})
             .to_string()
@@ -648,7 +740,11 @@ pub(super) fn route(served: &Served, path: &str) -> String {
 }
 
 /// A person's link record by its peer, once bound.
-async fn bound_link(served: &Served, relay: &Relay, person: &str) -> ai6::AgentLinkRecord {
+pub(super) async fn bound_link(
+    served: &Served,
+    relay: &Relay,
+    person: &str,
+) -> ai6::AgentLinkRecord {
     until("the link to bind", || {
         links_of(served, person)
             .iter()

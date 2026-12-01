@@ -274,6 +274,13 @@ const ROUTES: &[(&str, &str, Cover)] = &[
             "her own conversation records: she is inside the conversation, and the person reads and downloads them in the app",
         ),
     ),
+    (
+        "GET",
+        "/v1/user/assistant/conversations/{id}/transcript",
+        Cover::Exempt(
+            "her own conversation records: she is inside the conversation, and the person reads and downloads them in the app",
+        ),
+    ),
     ("GET", "/v1/user/assistant/pools", Cover::Tool("pools")),
     (
         "POST",

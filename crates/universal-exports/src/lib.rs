@@ -2698,6 +2698,10 @@ impl Gateway {
                 "/v1/user/assistant/conversations/{id}/context",
                 get(transcripts::conversation_context),
             )
+            .route(
+                "/v1/user/assistant/conversations/{id}/transcript",
+                get(transcripts::conversation_transcript),
+            )
             .route("/v1/user/mcp/{name}/tools", post(mcp_tools::tools))
             .route("/v1/user/overlays", get(mcp_tools::overlays))
             .route(

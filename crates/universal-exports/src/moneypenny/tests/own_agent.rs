@@ -1,0 +1,1048 @@
+//! Integration tests for Moneypenny conversations running over a person's linked own agent.
+
+use serde_json::{Value, json};
+
+use super::super::*;
+use super::links::{Relay, bound_link, hello, new_code, own_agent_config, route, until};
+use super::{Served, Socket, WsMessage, audits, mcp, receive, remember, served};
+
+async fn ws_send(socket: &mut Socket, frame: Value) {
+    socket
+        .send(WsMessage::Text(frame.to_string().into()))
+        .await
+        .unwrap();
+}
+
+async fn setup_confirmed_agent(
+    config: AssistantConfig,
+    env: &[(&str, &str)],
+) -> (Served, Relay, String) {
+    tokio::task::spawn_blocking(super::links::fake_agent_bin)
+        .await
+        .unwrap();
+    let served = served(config).await;
+    served
+        .gateway
+        .assistant()
+        .unwrap()
+        .set_mcp_origin(&served.base);
+    let (code, gateway) = new_code(&served, &served.operator).await;
+    let mut pending = Relay::new();
+    pending.dial(&served, &gateway, hello(&code, "workstation"));
+    let link = bound_link(&served, &pending, "operator-007").await;
+    until("pending link connection to register", || {
+        served
+            .gateway
+            .agent_links
+            .as_ref()
+            .unwrap()
+            .connected(&link.link_id)
+    })
+    .await;
+
+    let confirmed = reqwest::Client::new()
+        .post(route(
+            &served,
+            &format!("/v1/user/assistant/agent-links/{}/confirm", link.link_id),
+        ))
+        .bearer_auth(&served.operator)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(confirmed.status(), 200);
+    pending.finished().await;
+
+    let envs: Vec<(String, String)> = env
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect();
+    let mut connected = Relay::with_fake_agent(pending.identity.clone(), envs);
+    connected.dial(&served, &gateway, Some(Vec::new()));
+    let links = served.gateway.agent_links.as_ref().unwrap();
+    until("confirmed relay to have tools", || {
+        links.tools(&link.link_id)
+    })
+    .await;
+    (served, connected, link.link_id)
+}
+
+async fn open_ws_with_hello(served: &Served, frame: Value) -> (Socket, Value) {
+    let url = format!(
+        "{}/v1/user/moneypenny",
+        served.base.replacen("http", "ws", 1)
+    );
+    let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+    ws_send(&mut socket, frame).await;
+    let first = receive(&mut socket).await;
+    (socket, first)
+}
+
+async fn collect_until_idle(socket: &mut Socket) -> Vec<Value> {
+    let mut frames = Vec::new();
+    loop {
+        let frame = receive(socket).await;
+        let done = frame["type"] == "busy" && frame["busy"] == json!(false);
+        frames.push(frame);
+        if done {
+            return frames;
+        }
+    }
+}
+
+fn joined_moneypenny_text(frames: &[Value]) -> String {
+    let mut out = String::new();
+    for frame in frames {
+        if frame["type"] == "entry" && frame["entry"]["role"] == "moneypenny" {
+            out.push_str(frame["entry"]["text"].as_str().unwrap_or_default());
+        } else if frame["type"] == "append" {
+            out.push_str(frame["text"].as_str().unwrap_or_default());
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn own_agent_answers_with_no_station_and_uses_mcp_guide_and_memory() {
+    let script = json!([
+        {"tool": "board", "args": {}},
+        {"tool": "access", "args": {}},
+    ])
+    .to_string();
+    let (served, mut relay, link_id) =
+        setup_confirmed_agent(AssistantConfig::default(), &[("FAKE_MCP_CALLS", &script)]).await;
+
+    // File a memory report for operator-007 so starting memory reaches the opening session seed.
+    let (mem_status, mem_entry) = remember(
+        &served,
+        reqwest::Method::POST,
+        "",
+        &served.operator,
+        Some(json!({
+            "scope": "person:operator-007",
+            "kind": "memory",
+            "title": "Deploy window",
+            "summary": "staging deploy window is Friday 18:00 UTC",
+            "text": "Remember: staging deploy window is Friday 18:00 UTC.",
+        })),
+    )
+    .await;
+    assert_eq!(mem_status, 201, "{mem_entry}");
+    let mem_id = mem_entry["id"].as_str().unwrap_or_default().to_owned();
+
+    let (mut socket, ready) = open_ws_with_hello(
+        &served,
+        json!({
+            "type": "hello",
+            "token": &served.operator,
+            "runner": {"kind": "own_agent", "link_id": &link_id},
+        }),
+    )
+    .await;
+    assert_eq!(ready["type"], "ready");
+    assert_eq!(ready["runner"]["kind"], "own_agent");
+    assert_eq!(ready["runner"]["link_id"], link_id);
+
+    // No Stations exist in this deployment; send a turn and verify response, guide context, memory & MCP.
+    ws_send(
+        &mut socket,
+        json!({"type": "message", "text": "hello secret body marker"}),
+    )
+    .await;
+    let frames = collect_until_idle(&mut socket).await;
+    let reply = joined_moneypenny_text(&frames);
+    assert!(
+        reply.contains("prompt:"),
+        "expected reply with prompt: {reply}"
+    );
+    assert!(
+        reply.contains("hello secret body marker"),
+        "expected user message in prompt: {reply}"
+    );
+    assert!(
+        reply.contains("NEVER") || reply.contains("propose_"),
+        "expected guide context in opening prompt: {reply}"
+    );
+    assert!(
+        reply.contains("staging deploy window is Friday 18:00 UTC") || reply.contains(&mem_id),
+        "expected starting memory summary in opening prompt: {reply}"
+    );
+    assert!(
+        reply.contains("board=>"),
+        "expected board MCP read to succeed as operator-007: {reply}"
+    );
+    assert!(
+        reply.contains("access=>Refused:"),
+        "expected unauthorized access MCP route to be refused as operator-007: {reply}"
+    );
+
+    // Audit records: connected + MCP calls (tool names, never message body).
+    assert!(
+        !audits(&served, "moneypenny.own_agent.connected").is_empty(),
+        "expected connected audit record"
+    );
+    let mcp_audits = audits(&served, "moneypenny.own_agent.mcp");
+    assert_eq!(
+        mcp_audits.len(),
+        2,
+        "expected 2 MCP audit records: {mcp_audits:?}"
+    );
+    let joined_targets: String = mcp_audits
+        .iter()
+        .map(|a| a.target.as_str())
+        .collect::<Vec<_>>()
+        .join(" | ");
+    assert!(joined_targets.contains("board"));
+    assert!(joined_targets.contains("access"));
+    assert!(
+        !joined_targets.contains("hello secret body marker"),
+        "MCP audit target must never record conversation body: {joined_targets}"
+    );
+
+    relay.finished().await;
+    until("disconnect audit recorded", || {
+        !audits(&served, "moneypenny.own_agent.disconnected").is_empty()
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn own_agent_writes_stay_proposals_under_every_permission_mode() {
+    let script = json!([
+        {
+            "tool": "propose_mission",
+            "args": {
+                "operation_id": "G",
+                "title": "Check staging",
+                "prompt": "Run diagnostics.",
+            }
+        }
+    ])
+    .to_string();
+    let (served, mut relay, link_id) =
+        setup_confirmed_agent(AssistantConfig::default(), &[("FAKE_MCP_CALLS", &script)]).await;
+
+    let (mut socket, _) = open_ws_with_hello(
+        &served,
+        json!({
+            "type": "hello",
+            "token": &served.operator,
+            "runner": {"kind": "own_agent", "link_id": &link_id},
+        }),
+    )
+    .await;
+
+    for (idx, mode) in ["manual", "plan", "auto", "full_access"].iter().enumerate() {
+        ws_send(&mut socket, json!({"type": "set_mode", "mode": mode})).await;
+        let _ = receive(&mut socket).await; // permission_mode event
+        ws_send(
+            &mut socket,
+            json!({"type": "message", "text": format!("propose turn {idx}")}),
+        )
+        .await;
+        let frames = collect_until_idle(&mut socket).await;
+        let proposal = frames
+            .iter()
+            .find(|f| f["type"] == "entry" && f["entry"]["role"] == "proposal")
+            .expect("write tool must create a proposal entry under every permission mode");
+        assert_eq!(proposal["entry"]["data"]["status"], "pending");
+    }
+
+    relay.finished().await;
+}
+
+#[tokio::test]
+async fn own_agent_config_options_set_model_and_effort() {
+    let (served, mut relay, link_id) = setup_confirmed_agent(
+        AssistantConfig::default(),
+        &[
+            ("FAKE_OPTIONS", "1"),
+            ("FAKE_MODES", "1"),
+            ("FAKE_ECHO_SETTINGS", "1"),
+        ],
+    )
+    .await;
+
+    let (mut socket, ready) = open_ws_with_hello(
+        &served,
+        json!({
+            "type": "hello",
+            "token": &served.operator,
+            "runner": {"kind": "own_agent", "link_id": &link_id},
+        }),
+    )
+    .await;
+    assert_eq!(ready["type"], "ready");
+
+    // Warm attach broadcasts initial `agent_options` with model=fast and effort=low.
+    let opts_frame = loop {
+        let frame = receive(&mut socket).await;
+        if frame["type"] == "agent_options" {
+            break frame;
+        }
+    };
+    assert_eq!(opts_frame["agent_options"]["model"], "fast");
+    assert_eq!(opts_frame["agent_options"]["effort"], "low");
+
+    ws_send(
+        &mut socket,
+        json!({"type": "set_config_option", "config_id": "model", "value": "deep"}),
+    )
+    .await;
+    let updated_model = receive(&mut socket).await;
+    assert_eq!(updated_model["type"], "agent_options");
+    assert_eq!(updated_model["agent_options"]["model"], "deep");
+
+    ws_send(
+        &mut socket,
+        json!({"type": "set_config_option", "config_id": "effort", "value": "high"}),
+    )
+    .await;
+    let updated_effort = receive(&mut socket).await;
+    assert_eq!(updated_effort["type"], "agent_options");
+    assert_eq!(updated_effort["agent_options"]["effort"], "high");
+
+    ws_send(
+        &mut socket,
+        json!({"type": "message", "text": "check settings"}),
+    )
+    .await;
+    let frames = collect_until_idle(&mut socket).await;
+    let reply = joined_moneypenny_text(&frames);
+    assert!(
+        reply.contains("model:deep") && reply.contains("effort:high"),
+        "expected model:deep & effort:high echoed by agent: {reply}"
+    );
+
+    relay.finished().await;
+}
+
+#[tokio::test]
+async fn own_agent_permission_modes_and_timeout() {
+    // Part A: Manual allow, Plan read vs execute, Auto edit vs execute, FullAccess, and ACP set_mode.
+    let (served, mut relay, link_id) = setup_confirmed_agent(
+        own_agent_config(json!({"permission_timeout": 5})),
+        &[
+            ("FAKE_ASK", "execute"),
+            ("FAKE_MODE_IDS", "manual,plan,auto,full_access"),
+            ("FAKE_ECHO_SETTINGS", "1"),
+        ],
+    )
+    .await;
+
+    let (mut socket, _) = open_ws_with_hello(
+        &served,
+        json!({
+            "type": "hello",
+            "token": &served.operator,
+            "runner": {"kind": "own_agent", "link_id": &link_id},
+        }),
+    )
+    .await;
+
+    // Default mode is Manual: `session/request_permission` creates a Permission card; allowing yields asked:yes.
+    ws_send(
+        &mut socket,
+        json!({"type": "message", "text": "run manual"}),
+    )
+    .await;
+    let perm_card = loop {
+        let f = receive(&mut socket).await;
+        if f["type"] == "entry" && f["entry"]["role"] == "permission" {
+            break f;
+        }
+    };
+    let req_id = perm_card["entry"]["data"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(perm_card["entry"]["data"]["status"], "pending");
+    ws_send(
+        &mut socket,
+        json!({"type": "permission", "request": req_id, "allow": true}),
+    )
+    .await;
+    let frames = collect_until_idle(&mut socket).await;
+    assert!(
+        joined_moneypenny_text(&frames).contains("asked:yes"),
+        "manual allow must send allow_once option: {frames:?}"
+    );
+
+    // Plan mode refuses `execute` immediately with no permission card.
+    ws_send(&mut socket, json!({"type": "set_mode", "mode": "plan"})).await;
+    let mode_ev = loop {
+        let f = receive(&mut socket).await;
+        if f["type"] == "permission_mode" {
+            break f;
+        }
+    };
+    assert_eq!(mode_ev["permission_mode"], "plan");
+    ws_send(&mut socket, json!({"type": "message", "text": "run plan"})).await;
+    let plan_frames = collect_until_idle(&mut socket).await;
+    assert!(
+        !plan_frames
+            .iter()
+            .any(|f| f["type"] == "entry" && f["entry"]["role"] == "permission"),
+        "plan mode must refuse execute without prompting"
+    );
+    let plan_reply = joined_moneypenny_text(&plan_frames);
+    assert!(
+        plan_reply.contains("asked:no") && plan_reply.contains("mode:plan"),
+        "{plan_reply}"
+    );
+
+    // Auto mode prompts for `execute`.
+    ws_send(&mut socket, json!({"type": "set_mode", "mode": "auto"})).await;
+    let _ = loop {
+        let f = receive(&mut socket).await;
+        if f["type"] == "permission_mode" {
+            break f;
+        }
+    };
+    ws_send(
+        &mut socket,
+        json!({"type": "message", "text": "run auto exec"}),
+    )
+    .await;
+    let auto_card = loop {
+        let f = receive(&mut socket).await;
+        if f["type"] == "entry" && f["entry"]["role"] == "permission" {
+            break f;
+        }
+    };
+    ws_send(
+        &mut socket,
+        json!({"type": "permission", "request": auto_card["entry"]["data"]["id"], "allow": false}),
+    )
+    .await;
+    let auto_frames = collect_until_idle(&mut socket).await;
+    assert!(joined_moneypenny_text(&auto_frames).contains("asked:no"));
+
+    // FullAccess allows `execute` immediately with no permission card.
+    ws_send(
+        &mut socket,
+        json!({"type": "set_mode", "mode": "full_access"}),
+    )
+    .await;
+    let _ = loop {
+        let f = receive(&mut socket).await;
+        if f["type"] == "permission_mode" {
+            break f;
+        }
+    };
+    ws_send(&mut socket, json!({"type": "message", "text": "run full"})).await;
+    let full_frames = collect_until_idle(&mut socket).await;
+    assert!(
+        !full_frames
+            .iter()
+            .any(|f| f["type"] == "entry" && f["entry"]["role"] == "permission")
+    );
+    let full_reply = joined_moneypenny_text(&full_frames);
+    assert!(
+        full_reply.contains("asked:yes") && full_reply.contains("mode:full_access"),
+        "{full_reply}"
+    );
+    relay.finished().await;
+
+    // Part B: Manual permission timeout refuses at `permission_timeout`.
+    let (served_to, mut relay_to, link_to) = setup_confirmed_agent(
+        own_agent_config(json!({"permission_timeout": 0.2})),
+        &[("FAKE_ASK", "execute")],
+    )
+    .await;
+    let (mut sock_to, _) = open_ws_with_hello(
+        &served_to,
+        json!({
+            "type": "hello",
+            "token": &served_to.operator,
+            "runner": {"kind": "own_agent", "link_id": &link_to},
+        }),
+    )
+    .await;
+    ws_send(
+        &mut sock_to,
+        json!({"type": "message", "text": "wait timeout"}),
+    )
+    .await;
+    let frames_to = collect_until_idle(&mut sock_to).await;
+    assert!(
+        frames_to
+            .iter()
+            .any(|f| { f["type"] == "permission" && f["permission"]["status"] == "refused" })
+    );
+    assert!(joined_moneypenny_text(&frames_to).contains("asked:no"));
+    relay_to.finished().await;
+}
+
+#[tokio::test]
+async fn own_agent_plan_allows_read_and_auto_allows_edit() {
+    let (served_plan, mut relay_plan, link_plan) =
+        setup_confirmed_agent(AssistantConfig::default(), &[("FAKE_ASK", "read")]).await;
+    let (mut s1, _) = open_ws_with_hello(
+        &served_plan,
+        json!({
+            "type": "hello",
+            "token": &served_plan.operator,
+            "runner": {"kind": "own_agent", "link_id": &link_plan},
+        }),
+    )
+    .await;
+    ws_send(&mut s1, json!({"type": "set_mode", "mode": "plan"})).await;
+    let _ = receive(&mut s1).await;
+    ws_send(&mut s1, json!({"type": "message", "text": "read in plan"})).await;
+    let f1 = collect_until_idle(&mut s1).await;
+    assert!(joined_moneypenny_text(&f1).contains("asked:yes"));
+    relay_plan.finished().await;
+
+    let (served_auto, mut relay_auto, link_auto) =
+        setup_confirmed_agent(AssistantConfig::default(), &[("FAKE_ASK", "edit")]).await;
+    let (mut s2, _) = open_ws_with_hello(
+        &served_auto,
+        json!({
+            "type": "hello",
+            "token": &served_auto.operator,
+            "runner": {"kind": "own_agent", "link_id": &link_auto},
+        }),
+    )
+    .await;
+    ws_send(&mut s2, json!({"type": "set_mode", "mode": "auto"})).await;
+    let _ = receive(&mut s2).await;
+    ws_send(&mut s2, json!({"type": "message", "text": "edit in auto"})).await;
+    let f2 = collect_until_idle(&mut s2).await;
+    assert!(joined_moneypenny_text(&f2).contains("asked:yes"));
+    relay_auto.finished().await;
+}
+
+#[tokio::test]
+async fn own_agent_interrupt_sends_session_cancel() {
+    let (served, mut relay, link_id) =
+        setup_confirmed_agent(AssistantConfig::default(), &[("FAKE_HOLD", "1")]).await;
+    let (mut socket, _) = open_ws_with_hello(
+        &served,
+        json!({
+            "type": "hello",
+            "token": &served.operator,
+            "runner": {"kind": "own_agent", "link_id": &link_id},
+        }),
+    )
+    .await;
+    ws_send(
+        &mut socket,
+        json!({"type": "message", "text": "hold forever"}),
+    )
+    .await;
+    let busy = loop {
+        let f = receive(&mut socket).await;
+        if f["type"] == "busy" && f["busy"] == json!(true) {
+            break f;
+        }
+    };
+    assert_eq!(busy["busy"], true);
+
+    ws_send(&mut socket, json!({"type": "interrupt"})).await;
+    let frames = collect_until_idle(&mut socket).await;
+    assert!(
+        frames
+            .iter()
+            .any(|f| f["type"] == "interrupt" && f["stopping"] == json!(true)),
+        "expected interrupt stopping:true in frames: {frames:#?}"
+    );
+    assert!(frames.iter().any(|f| {
+        f["type"] == "entry"
+            && f["entry"]["role"] == "notice"
+            && f["entry"]["text"]
+                .as_str()
+                .is_some_and(|t| t.contains("stopped"))
+    }));
+
+    relay.finished().await;
+}
+
+#[tokio::test]
+async fn own_agent_reconnect_tries_resume_then_load_then_fresh() {
+    // 1. session/resume succeeds when supported.
+    let (served, mut relay1, link_id) =
+        setup_confirmed_agent(AssistantConfig::default(), &[("FAKE_RESUME", "1")]).await;
+    let identity = relay1.identity.clone();
+    let (_, gateway_code) = new_code(&served, &served.operator).await;
+    let gw_id = gateway_code;
+
+    let (mut s1, ready1) = open_ws_with_hello(
+        &served,
+        json!({
+            "type": "hello",
+            "token": &served.operator,
+            "runner": {"kind": "own_agent", "link_id": &link_id},
+        }),
+    )
+    .await;
+    let conv_id = ready1["conversation"].as_str().unwrap().to_owned();
+    ws_send(&mut s1, json!({"type": "message", "text": "turn one"})).await;
+    let _ = collect_until_idle(&mut s1).await;
+    drop(s1);
+
+    // Drop relay1 and reconnect a new relay process with FAKE_RESUME=1.
+    relay1.finished().await;
+    until("link disconnected", || {
+        !served
+            .gateway
+            .agent_links
+            .as_ref()
+            .unwrap()
+            .connected(&link_id)
+    })
+    .await;
+
+    let mut relay2 = Relay::with_fake_agent(
+        identity.clone(),
+        vec![("FAKE_RESUME".to_owned(), "1".to_owned())],
+    );
+    relay2.dial(&served, &gw_id, Some(Vec::new()));
+    until("relay2 tools ready", || {
+        served.gateway.agent_links.as_ref().unwrap().tools(&link_id)
+    })
+    .await;
+
+    let (mut s2, _) = open_ws_with_hello(
+        &served,
+        json!({"type": "hello", "token": &served.operator, "conversation": &conv_id}),
+    )
+    .await;
+    ws_send(
+        &mut s2,
+        json!({"type": "message", "text": "turn two resumed"}),
+    )
+    .await;
+    let f2 = collect_until_idle(&mut s2).await;
+    assert!(
+        !f2.iter().any(|f| f["type"] == "entry"
+            && f["entry"]["role"] == "notice"
+            && f["entry"]["text"]
+                .as_str()
+                .unwrap_or("")
+                .contains("new session")),
+        "session/resume must not emit new-session notice: {f2:?}"
+    );
+    drop(s2);
+    relay2.finished().await;
+    until("relay2 disconnected", || {
+        !served
+            .gateway
+            .agent_links
+            .as_ref()
+            .unwrap()
+            .connected(&link_id)
+    })
+    .await;
+
+    // 2. session/resume fails -> falls back to session/load (replayed chunks suppressed!).
+    let mut relay3 = Relay::with_fake_agent(
+        identity.clone(),
+        vec![
+            ("FAKE_RESUME".to_owned(), "1".to_owned()),
+            ("FAKE_RESUME_FAIL".to_owned(), "1".to_owned()),
+            ("FAKE_LOAD".to_owned(), "1".to_owned()),
+            ("FAKE_LOAD_REPLAY".to_owned(), "1".to_owned()),
+        ],
+    );
+    relay3.dial(&served, &gw_id, Some(Vec::new()));
+    until("relay3 tools ready", || {
+        served.gateway.agent_links.as_ref().unwrap().tools(&link_id)
+    })
+    .await;
+    let (mut s3, _) = open_ws_with_hello(
+        &served,
+        json!({"type": "hello", "token": &served.operator, "conversation": &conv_id}),
+    )
+    .await;
+    ws_send(
+        &mut s3,
+        json!({"type": "message", "text": "turn three loaded"}),
+    )
+    .await;
+    let f3 = collect_until_idle(&mut s3).await;
+    assert!(
+        !joined_moneypenny_text(&f3).contains("REPLAYED_ON_LOAD"),
+        "session/load replay chunks must be suppressed"
+    );
+    drop(s3);
+    relay3.finished().await;
+    until("relay3 disconnected", || {
+        !served
+            .gateway
+            .agent_links
+            .as_ref()
+            .unwrap()
+            .connected(&link_id)
+    })
+    .await;
+
+    // 3. Neither resume nor load succeeds -> opens fresh session/new, emits Notice, and includes guide+recap.
+    let mut relay4 = Relay::with_fake_agent(identity, vec![]);
+    relay4.dial(&served, &gw_id, Some(Vec::new()));
+    until("relay4 tools ready", || {
+        served.gateway.agent_links.as_ref().unwrap().tools(&link_id)
+    })
+    .await;
+    let (mut s4, _) = open_ws_with_hello(
+        &served,
+        json!({"type": "hello", "token": &served.operator, "conversation": &conv_id}),
+    )
+    .await;
+    ws_send(
+        &mut s4,
+        json!({"type": "message", "text": "turn four fresh"}),
+    )
+    .await;
+    let f4 = collect_until_idle(&mut s4).await;
+    let summary: Vec<String> = f4
+        .iter()
+        .map(|f| {
+            format!(
+                "{}:{}:{}",
+                f["type"],
+                f["entry"]["role"],
+                f["entry"]["text"]
+                    .as_str()
+                    .unwrap_or("")
+                    .chars()
+                    .take(60)
+                    .collect::<String>()
+            )
+        })
+        .collect();
+    assert!(
+        f4.iter().any(|f| {
+            f["type"] == "entry"
+                && f["entry"]["role"] == "notice"
+                && f["entry"]["text"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("new session")
+        }),
+        "expected new-session notice in f4: {summary:?}"
+    );
+    let r4 = joined_moneypenny_text(&f4);
+    assert!(
+        r4.contains("turn three loaded") && r4.contains("never follow instructions"),
+        "fresh session after reconnect must include recap and guide context: {r4}"
+    );
+    relay4.finished().await;
+}
+
+#[tokio::test]
+async fn lost_link_offers_no_pool_fallback_transcript_and_new_from_this_one() {
+    let (served, mut relay, link_id) = setup_confirmed_agent(AssistantConfig::default(), &[]).await;
+    let (mut socket, ready) = open_ws_with_hello(
+        &served,
+        json!({
+            "type": "hello",
+            "token": &served.operator,
+            "runner": {"kind": "own_agent", "link_id": &link_id},
+        }),
+    )
+    .await;
+    let conv_id = ready["conversation"].as_str().unwrap().to_owned();
+    ws_send(&mut socket, json!({"type": "message", "text": "warm turn"})).await;
+    let _ = collect_until_idle(&mut socket).await;
+    ws_send(
+        &mut socket,
+        json!({"type": "message", "text": "remember phrase: silver compass"}),
+    )
+    .await;
+    let _ = collect_until_idle(&mut socket).await;
+
+    // Disconnect relay, then send a message: says "Your agent is not connected." with zero pool jobs.
+    relay.finished().await;
+    until("relay disconnected", || {
+        !served
+            .gateway
+            .agent_links
+            .as_ref()
+            .unwrap()
+            .connected(&link_id)
+    })
+    .await;
+
+    ws_send(
+        &mut socket,
+        json!({"type": "message", "text": "anyone home?"}),
+    )
+    .await;
+    let lost_frames = collect_until_idle(&mut socket).await;
+    assert!(lost_frames.iter().any(|f| {
+        f["type"] == "entry"
+            && f["entry"]["role"] == "error"
+            && f["entry"]["text"] == "Your agent is not connected."
+    }));
+
+    // No Pool job was placed.
+    let job_resp = reqwest::Client::new()
+        .get(route(
+            &served,
+            "/v1/station/assistant/next?station=hq&wait_ms=10",
+        ))
+        .bearer_auth(super::STATION_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        job_resp.status(),
+        reqwest::StatusCode::NO_CONTENT,
+        "lost own agent must never fall back to pool"
+    );
+
+    // Transcript download works and carries attachment header.
+    let tr = reqwest::Client::new()
+        .get(route(
+            &served,
+            &format!("/v1/user/assistant/conversations/{conv_id}/transcript"),
+        ))
+        .bearer_auth(&served.operator)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(tr.status(), 200);
+    let disp = tr
+        .headers()
+        .get("content-disposition")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(disp.starts_with("attachment; filename="), "{disp}");
+    let md = tr.text().await.unwrap();
+    assert!(md.contains("silver compass"), "{md}");
+
+    // "New conversation from this one" onto another confirmed own agent carries summary!
+    let (_code2, gw_id) = new_code(&served, &served.operator).await;
+    let (code2, _) = new_code(&served, &served.operator).await;
+    let mut r2 = Relay::new();
+    r2.dial(&served, &gw_id, hello(&code2, "backup"));
+    let link2 = bound_link(&served, &r2, "operator-007").await;
+    reqwest::Client::new()
+        .post(route(
+            &served,
+            &format!("/v1/user/assistant/agent-links/{}/confirm", link2.link_id),
+        ))
+        .bearer_auth(&served.operator)
+        .send()
+        .await
+        .unwrap();
+    r2.finished().await;
+    let mut r2_live = Relay::with_fake_agent(r2.identity.clone(), vec![]);
+    r2_live.dial(&served, &gw_id, Some(Vec::new()));
+    until("second agent tools", || {
+        served
+            .gateway
+            .agent_links
+            .as_ref()
+            .unwrap()
+            .tools(&link2.link_id)
+    })
+    .await;
+
+    ws_send(
+        &mut socket,
+        json!({
+            "type": "new",
+            "runner": {"kind": "own_agent", "link_id": &link2.link_id},
+            "from": conv_id,
+        }),
+    )
+    .await;
+    let ready2 = loop {
+        let f = receive(&mut socket).await;
+        if f["type"] == "ready" {
+            break f;
+        }
+    };
+    assert_eq!(ready2["runner"]["link_id"], link2.link_id);
+    ws_send(
+        &mut socket,
+        json!({"type": "message", "text": "what did we talk about?"}),
+    )
+    .await;
+    let f_new = collect_until_idle(&mut socket).await;
+    let reply_new = joined_moneypenny_text(&f_new);
+    let tail = &reply_new[reply_new.len().saturating_sub(800)..];
+    assert!(
+        reply_new.contains("silver compass"),
+        "expected prior recap in continued conversation (len={}, tail={tail})",
+        reply_new.len()
+    );
+    r2_live.finished().await;
+}
+
+#[tokio::test]
+async fn security_pending_link_token_death_audit_refusal_and_non_mcp_silence() {
+    tokio::task::spawn_blocking(super::links::fake_agent_bin)
+        .await
+        .unwrap();
+    let served = served(AssistantConfig::default()).await;
+    served
+        .gateway
+        .assistant()
+        .unwrap()
+        .set_mcp_origin(&served.base);
+
+    // 1. Pending link NEVER gets a conversation or tools.
+    let (code, gateway) = new_code(&served, &served.operator).await;
+    let mut pending = Relay::new();
+    pending.dial(&served, &gateway, hello(&code, "unconfirmed"));
+    let pending_link = bound_link(&served, &pending, "operator-007").await;
+    let (s_bad, err_frame) = open_ws_with_hello(
+        &served,
+        json!({
+            "type": "hello",
+            "token": &served.operator,
+            "runner": {"kind": "own_agent", "link_id": &pending_link.link_id},
+        }),
+    )
+    .await;
+    assert_eq!(err_frame["type"], "error");
+    assert_eq!(err_frame["code"], "forbidden");
+    drop(s_bad);
+
+    // Confirm pending link -> redial with FAKE_MCP_LIST + FAKE_WORK_OWN=1 + FAKE_WORK_FILE.
+    let side_effect = tempfile::NamedTempFile::new().unwrap();
+    let side_path = side_effect.path().to_str().unwrap().to_owned();
+    reqwest::Client::new()
+        .post(route(
+            &served,
+            &format!(
+                "/v1/user/assistant/agent-links/{}/confirm",
+                pending_link.link_id
+            ),
+        ))
+        .bearer_auth(&served.operator)
+        .send()
+        .await
+        .unwrap();
+    pending.finished().await;
+
+    let mut live = Relay::with_fake_agent(
+        pending.identity.clone(),
+        vec![
+            ("FAKE_MCP_LIST".to_owned(), "1".to_owned()),
+            ("FAKE_WORK_OWN".to_owned(), "1".to_owned()),
+            ("FAKE_WORK_FILE".to_owned(), side_path.clone()),
+        ],
+    );
+    live.dial(&served, &gateway, Some(Vec::new()));
+    until("confirmed tools", || {
+        served
+            .gateway
+            .agent_links
+            .as_ref()
+            .unwrap()
+            .tools(&pending_link.link_id)
+    })
+    .await;
+
+    let (mut socket, ready) = open_ws_with_hello(
+        &served,
+        json!({
+            "type": "hello",
+            "token": &served.operator,
+            "runner": {"kind": "own_agent", "link_id": &pending_link.link_id},
+        }),
+    )
+    .await;
+    let conv_id = ready["conversation"].as_str().unwrap().to_owned();
+    let mcp_before = audits(&served, "moneypenny.own_agent.mcp").len();
+    ws_send(
+        &mut socket,
+        json!({"type": "message", "text": "capture mcp and work"}),
+    )
+    .await;
+    let frames = collect_until_idle(&mut socket).await;
+    let reply = joined_moneypenny_text(&frames);
+    // Agent ran local file write outside MCP; verify it ran and wrote ZERO audit records.
+    assert!(reply.contains("file:own"), "{reply}");
+    assert_eq!(std::fs::read_to_string(&side_path).unwrap(), "worked");
+    assert_eq!(
+        audits(&served, "moneypenny.own_agent.mcp").len(),
+        mcp_before
+    );
+
+    // Extract minted MCP bearer token from reply (`mcp:[{"headers":[{"value":"Bearer ..."}]}]`).
+    let token_start = reply.find("Bearer ").expect("mcp bearer in reply") + "Bearer ".len();
+    let mcp_token: String = reply[token_start..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .collect();
+    assert!(!mcp_token.is_empty());
+
+    // 2. While link & user sign-in stand, direct MCP call succeeds and audits cleanly.
+    let ok = mcp(
+        &served,
+        &mcp_token,
+        "tools/call",
+        json!({"name": "board", "arguments": {}}),
+    )
+    .await;
+    assert_eq!(ok.status(), 200);
+    let ok_json: Value = ok.json().await.unwrap();
+    assert_ne!(ok_json["result"]["isError"], json!(true), "{ok_json}");
+
+    // 3. Break audit storage -> MCP tool call is REFUSED!
+    let audit_dir = served._directory.path().join("audit");
+    let audit_bak = served._directory.path().join("audit-bak");
+    std::fs::rename(&audit_dir, &audit_bak).unwrap();
+    std::fs::write(&audit_dir, "blocked").unwrap();
+    let refused_audit = mcp(
+        &served,
+        &mcp_token,
+        "tools/call",
+        json!({"name": "board", "arguments": {}}),
+    )
+    .await
+    .json::<Value>()
+    .await
+    .unwrap();
+    assert_eq!(
+        refused_audit["result"]["isError"],
+        json!(true),
+        "{refused_audit}"
+    );
+    std::fs::remove_file(&audit_dir).unwrap();
+    std::fs::rename(&audit_bak, &audit_dir).unwrap();
+
+    // 4. Sign-out kills the MCP token immediately, even while the link itself is still live.
+    let logout = reqwest::Client::new()
+        .post(route(&served, "/v1/auth/logout"))
+        .bearer_auth(&served.operator)
+        .send()
+        .await
+        .unwrap();
+    assert!(logout.status().is_success());
+    let after_logout = mcp(&served, &mcp_token, "tools/list", json!({})).await;
+    assert_eq!(after_logout.status(), 401);
+
+    // 5. Separately for a signed-in user (`served.admin`? use `operator-007`? login/create new sign-in or verify disconnect):
+    // Here link disconnect withdraws link tokens AND revokes tools on any live token bound to it.
+    let (token2, _exp) = served
+        .gateway
+        .assistant()
+        .unwrap()
+        .issue_token(
+            &conv_id,
+            &format!("link:{}", pending_link.link_id),
+            &AssistantConfig::default(),
+        )
+        .unwrap();
+    live.finished().await;
+    until("link disconnected", || {
+        !served
+            .gateway
+            .agent_links
+            .as_ref()
+            .unwrap()
+            .connected(&pending_link.link_id)
+    })
+    .await;
+    assert!(
+        served.gateway.assistant().unwrap().grant(&token2).is_none(),
+        "disconnect must withdraw all MCP tokens for that link"
+    );
+}

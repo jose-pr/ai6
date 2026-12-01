@@ -781,12 +781,18 @@ read when a socket opens from the config the gateway already holds.
   needed), `{link_id, person_id, label, peer_id, created_at, pending, confirmed_at, last_seen, revoked_at,
   connected}`; another's, or all, needs `account.manage` on `config:accounts` (`403`) and is audited
   `moneypenny.own_agent.listed`. `POST .../{id}/confirm`: the link is the person's own (`404`), a holder of the
-  action, not revoked (`409`); audited `.confirmed` first. `DELETE .../{id}`: the person's own or an account
-  manager's (`404` to the rest); the record is revoked, the live connection closed and
-  `Assistant::withdraw_link_tokens` drops every tool token whose `Grant.station` is `link:{id}`, and only then
-  `moneypenny.own_agent.revoked` is audited; the answer says `audited: false` when that failed and the revoke
-  stands. A pending link connects and is given no tools: the conversation that attaches later grants tokens to a link
-  with `!pending()` only.
+  action, not revoked (`409`); audited `.confirmed` first, and closes any live pending connection so the relay
+  reconnects with `tools: true`. `DELETE .../{id}`: the person's own or an account manager's (`404` to the rest);
+  the record is revoked, the live connection closed and `Assistant::withdraw_link_tokens` drops every tool token whose
+  `Grant.station` is `link:{id}`, and only then `moneypenny.own_agent.revoked` is audited; the answer says
+  `audited: false` when that failed and the revoke stands. A pending link connects and is given no tools:
+  `Links::attach` returns `None`, and the conversation only attaches to a link with `!pending()`.
+- `moneypenny/own_agent.rs`: when the app's `hello` picks `"runner": {"kind": "own_agent", "link_id"}` (requires
+  `assistant.own_agent` and `!pending()`), ACP runs over `Links::attach` (which returns `None` for pending or closed
+  links) with Moneypenny's guide context and HTTP MCP (`Grant.station = "link:{id}"`, requiring active sign-in,
+  `tools: true`, and a written `moneypenny.own_agent.mcp` audit per call), exposes `configOptions` / `modes`,
+  forwards `interrupt` as `session/cancel`, recovers reconnects via `session/resume` -> `session/load` -> `session/new`,
+  and stops with no pool fallback when disconnected. Optional `"from"` seeds a new conversation from an earlier recap.
 - `GET /v1/assistant/agent-link`: a WebSocket of binary messages carrying a cabuya link. No bearer: the
   proof is the credential (`auth::prove`, Noise; `Trust::asked` admitting any proven key). Before anything
   else is read it is `503` without Moneypenny or the key, `429` with `Retry-After` for an address held off
@@ -1183,6 +1189,7 @@ client-supplied `X-Forwarded-Proto`, and set the header to `https`.
 | `GET /v1/user/assistant/conversations[?person=ID\|?everyone=true]` | User bearer. `{"conversations":[{conversation,person,first_at,last_at,entries,bytes}]}` from her conversation log, newest first: the person's own, or another's or everyone's with `audit.read` and `run.context` on `config:assistant` (`403`), audited `assistant.log.list`. |
 | `GET /v1/user/assistant/conversations/{id}/log` | User bearer. `{"conversation","person","entries"}`, each an `ai6::AssistantLogEntry` (with its `turn`). Another person's needs both actions above, audited `assistant.log.read` (resource `config:assistant`, target `<person> <id>`) before it is read; without them `404`, as for one not logged. |
 | `GET /v1/user/assistant/conversations/{id}/context` | User bearer. `{"conversation","person","contexts"}`, each as the Run context route gives it; another person's as for `/log`, audited `assistant.context.read`. |
+| `GET /v1/user/assistant/conversations/{id}/transcript` | User bearer; same access and `assistant.log.read` audit rules as `/log`; answers `text/markdown; charset=utf-8` (`Content-Disposition: attachment; filename="moneypenny-<id>.md"`). |
 | `GET /v1/user/operations/{operation_id}/runs/{run_id}/context` | User bearer and `run.context` on the Operation (`403`). `{run,owner,station,handler,format,source,filed_at,cut_from?,bytes,content}`; audited `run.context.read` (resource `mission:<uid>`, target the Run); `404` for a Run of another Operation or with no context. |
 | `GET /v1/user/operations/{operation_id}/missions/{mission_id}/ledger[?view=full]` | User bearer and `run.context` on the Operation (`403`). `{mission,operation,updated_at,cut,lines,summary?,first_line?,mid_turn?,content}`: by default the ledger's current context (the latest compaction summary in `summary`, the lines after it in `content`), with `view=full` every line and `bytes`; audited `run.ledger.read` (resource `mission:<uid>`); `404` for a Mission of another Operation or with no ledger; an unknown `view` is `400`. |
 | `GET /v1/station/assistant/next?station=<id>&wait_ms=<n>` | Station bearer; `200` with the Station's next `ai6::AssistantJob` or `204` after `wait_ms` (default 1,000, at most `[assistant.gateway] max_wait`), held the same with Moneypenny off. |

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Moneypenny conversations can run over a person's confirmed own-agent link (`runner: {"kind": "own_agent", "link_id"}`), speaking ACP with her MCP tools, model and effort options, manual/plan/auto/full-access permission modes, cancellation, resume/load reconnect recovery, mandatory `moneypenny.own_agent.mcp` tool auditing, and `GET /v1/user/assistant/conversations/{id}/transcript` Markdown downloads.
+
 ### Changed
 
 - What a Station sends Universal Exports is declared once, in `ai6_diptel::station`, and the Station and the gateway use the same type: the plain-data keys of the check-in (`CheckIn`, with `PublishedSource`), a Run's registration answer (`RunRegistered`), lifecycle reports (`LifecycleReport`) and control reports (`ControlReport`); a Run's registration (`RunRegistration`, with the Mission's `LaunchManifest`) is `ai6::wire`'s. Each derives guatiao's value and schema, and the JSON is what older peers already read. The gateway's board, Mission and Station shapes moved to `ai6::wire` and carry their schema; `LaunchManifest.mode` is an `ExecutionMode` and its `station_id` is always present.

@@ -245,6 +245,111 @@ fn cable_read(lines: &[String], text: &str) -> Option<String> {
         .and_then(|cable| cable["cable_id"].as_str().map(str::to_owned))
 }
 
+fn use_moneypenny_mcp(servers: &Value, script: &str) -> String {
+    let Ok(steps) = serde_json::from_str::<Vec<Value>>(script) else {
+        return "moneypenny:unreadable script".to_owned();
+    };
+    let Some(mut mcp) = Mcp::of(servers, "moneypenny") else {
+        return "moneypenny:no moneypenny server".to_owned();
+    };
+    let tools = match mcp.connect() {
+        Ok(tools) => tools,
+        Err(error) => return format!("moneypenny:{error}"),
+    };
+    let mut lines = vec![format!("tools:{}", tools.join(","))];
+    for step in steps {
+        let tool = step["tool"].as_str().unwrap_or_default();
+        let args = step.get("args").cloned().unwrap_or_else(|| json!({}));
+        let answer = mcp.call(tool, &args);
+        lines.push(format!("{tool}=>{answer}"));
+    }
+    lines.join("\n")
+}
+
+/// The active model, effort and mode across calls in this process.
+struct SettingsState {
+    model: String,
+    effort: String,
+    style: String,
+    mode: String,
+}
+
+fn settings_state() -> &'static Mutex<SettingsState> {
+    static STATE: std::sync::OnceLock<Mutex<SettingsState>> = std::sync::OnceLock::new();
+    STATE.get_or_init(|| {
+        let initial_mode = var("FAKE_MODE_IDS")
+            .and_then(|ids| ids.split(',').next().map(str::trim).map(str::to_owned))
+            .filter(|id| !id.is_empty())
+            .unwrap_or_else(|| "ask".to_owned());
+        Mutex::new(SettingsState {
+            model: "fast".to_owned(),
+            effort: "low".to_owned(),
+            style: "terse".to_owned(),
+            mode: initial_mode,
+        })
+    })
+}
+
+fn options_payload() -> Value {
+    let state = settings_state().lock().unwrap();
+    let mut answer = json!({
+        "configOptions": [
+            {
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "type": "select",
+                "currentValue": state.model,
+                "options": [
+                    {"value": "fast", "name": "Fast"},
+                    {"value": "deep", "name": "Deep", "description": "Thinks longer"},
+                ],
+            },
+            {
+                "id": "effort",
+                "name": "Effort",
+                "category": "thought_level",
+                "type": "select",
+                "currentValue": state.effort,
+                "options": [
+                    {"value": "low", "name": "Low"},
+                    {"value": "high", "name": "High"},
+                ],
+            },
+            {
+                "id": "style",
+                "name": "Style",
+                "type": "select",
+                "currentValue": state.style,
+                "options": [{"value": "terse", "name": "Terse"}, {"value": "plain", "name": "Plain"}],
+            },
+        ],
+    });
+    if let Some(ids) = var("FAKE_MODE_IDS") {
+        let available: Vec<Value> = ids
+            .split(',')
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(|id| json!({"id": id, "name": id}))
+            .collect();
+        answer["modes"] = json!({
+            "currentModeId": state.mode,
+            "availableModes": available,
+        });
+    } else if var("FAKE_MODES").is_some() {
+        answer["modes"] = json!({
+            "currentModeId": state.mode,
+            "availableModes": [
+                {"id": "ask", "name": "Ask"},
+                {"id": "plan", "name": "Plan", "description": "Plans first"},
+            ],
+        });
+    } else {
+        answer["unknown"] = json!({"modes": "the fake agent has no modes"});
+    }
+    answer
+}
+
 fn update(cx: &ConnectionTo<Client>, update: Value) {
     if let Ok(message) = UntypedMessage::new(
         "session/update",
@@ -361,8 +466,11 @@ fn handle(
                 .unwrap_or(0);
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(delay));
+                let protocol = var("FAKE_PROTOCOL_VERSION")
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .unwrap_or(1);
                 let mut answer = json!({
-                    "protocolVersion": 1,
+                    "protocolVersion": protocol,
                     "agentCapabilities": {
                         "mcpCapabilities": {"http": var("FAKE_NO_HTTP").is_none()},
                         "sessionCapabilities": {
@@ -374,72 +482,91 @@ fn handle(
                         },
                     },
                 });
+                if var("FAKE_LOAD").is_some() {
+                    answer["agentCapabilities"]["loadSession"] = json!(true);
+                }
                 if let Some(name) = var("FAKE_AGENT_NAME") {
                     answer["agentInfo"] = json!({"name": name, "version": "1.0.0"});
                 }
                 let _ = responder.respond(answer);
             });
         }
-        "session/new" | "session/resume" => {
+        "session/new" | "session/resume" | "session/load" => {
+            if message.method() == "session/resume" && var("FAKE_RESUME_FAIL").is_some() {
+                let _ = responder.respond_with_error(
+                    agent_client_protocol::Error::invalid_params().data("fake resume failed"),
+                );
+                return;
+            }
+            if message.method() == "session/load"
+                && (var("FAKE_LOAD").is_none() || var("FAKE_LOAD_FAIL").is_some())
+            {
+                let _ = responder.respond_with_error(
+                    agent_client_protocol::Error::invalid_params().data("fake load failed"),
+                );
+                return;
+            }
             *cwd.lock().unwrap() = params["cwd"].as_str().unwrap_or_default().to_owned();
             *servers.lock().unwrap() = params["mcpServers"].clone();
+            if message.method() == "session/load" && var("FAKE_LOAD_REPLAY").is_some() {
+                update(
+                    &cx,
+                    json!({
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": {"type": "text", "text": "REPLAYED_ON_LOAD"},
+                    }),
+                );
+            }
             let opened = if message.method() == "session/new" {
                 SESSIONS.fetch_add(1, Ordering::SeqCst) + 1
             } else {
                 SESSIONS.load(Ordering::SeqCst).max(1)
             };
-            let _ = responder.respond(json!({"sessionId": format!("fake-{opened}")}));
+            let mut answer = if message.method() == "session/load" {
+                json!({})
+            } else {
+                json!({"sessionId": format!("fake-{opened}")})
+            };
+            if var("FAKE_OPTIONS").is_some()
+                || var("FAKE_MODES").is_some()
+                || var("FAKE_MODE_IDS").is_some()
+            {
+                let opts = options_payload();
+                if var("FAKE_OPTIONS").is_some() {
+                    answer["configOptions"] = opts["configOptions"].clone();
+                }
+                if opts.get("modes").is_some() {
+                    answer["modes"] = opts["modes"].clone();
+                }
+            }
+            let _ = responder.respond(answer);
             advertise(&cx);
         }
         "session/close" => {
             let _ = responder.respond(json!({}));
         }
-        "_coqui_acp/session_options" if var("FAKE_OPTIONS").is_some() => {
-            let mut answer = json!({
-                "configOptions": [
-                    {
-                        "id": "model",
-                        "name": "Model",
-                        "category": "model",
-                        "type": "select",
-                        "currentValue": "fast",
-                        "options": [
-                            {"value": "fast", "name": "Fast"},
-                            {"value": "deep", "name": "Deep", "description": "Thinks longer"},
-                        ],
-                    },
-                    {
-                        "id": "effort",
-                        "name": "Effort",
-                        "category": "thought_level",
-                        "type": "select",
-                        "currentValue": "low",
-                        "options": [
-                            {"value": "low", "name": "Low"},
-                            {"value": "high", "name": "High"},
-                        ],
-                    },
-                    {
-                        "id": "style",
-                        "name": "Style",
-                        "type": "select",
-                        "currentValue": "terse",
-                        "options": [{"value": "terse", "name": "Terse"}, {"value": "plain", "name": "Plain"}],
-                    },
-                ],
-            });
-            if var("FAKE_MODES").is_some() {
-                answer["modes"] = json!({
-                    "currentModeId": "ask",
-                    "availableModes": [
-                        {"id": "ask", "name": "Ask"},
-                        {"id": "plan", "name": "Plan", "description": "Plans first"},
-                    ],
-                });
-            } else {
-                answer["unknown"] = json!({"modes": "the fake agent has no modes"});
+        "session/set_mode" => {
+            let mode = params["modeId"].as_str().unwrap_or_default().to_owned();
+            settings_state().lock().unwrap().mode = mode;
+            let _ = responder.respond(json!({}));
+        }
+        "session/set_config_option" => {
+            let id = params["configId"].as_str().unwrap_or_default();
+            let value = params["value"].as_str().unwrap_or_default().to_owned();
+            {
+                let mut state = settings_state().lock().unwrap();
+                match id {
+                    "model" => state.model = value,
+                    "effort" => state.effort = value,
+                    "style" => state.style = value,
+                    _ => {}
+                }
             }
-            let _ = responder.respond(answer);
+            let opts = options_payload();
+            let _ = responder.respond(json!({"configOptions": opts["configOptions"]}));
+        }
+        "_coqui_acp/session_options" if var("FAKE_OPTIONS").is_some() => {
+            let _ = responder.respond(options_payload());
         }
         "session/list" if var("FAKE_SESSIONS").is_some() => {
             let mut answer = json!({
@@ -509,6 +636,13 @@ fn handle(
                     return;
                 }
                 let mut reply = format!("cwd:{cwd} prompt:{prompt}");
+                if var("FAKE_ECHO_SETTINGS").is_some() {
+                    let state = settings_state().lock().unwrap();
+                    reply.push_str(&format!(
+                        " model:{} effort:{} mode:{}",
+                        state.model, state.effort, state.mode
+                    ));
+                }
                 if let Some(name) = var("FAKE_ECHO_ENV") {
                     reply.push_str(&format!(
                         " env:{}",
@@ -517,6 +651,10 @@ fn handle(
                 }
                 if var("FAKE_MCP_LIST").is_some() {
                     reply.push_str(&format!(" mcp:{}", servers));
+                }
+                if let Some(script) = var("FAKE_MCP_CALLS") {
+                    reply.push('\n');
+                    reply.push_str(&use_moneypenny_mcp(&servers, &script));
                 }
                 if let Some(script) = var("FAKE_CABLES") {
                     reply.push('\n');
@@ -565,7 +703,11 @@ fn handle(
                                "cost": {"amount": amount, "currency": "USD"}}),
                     );
                 }
-                let stop = var("FAKE_STOP").unwrap_or_else(|| "end_turn".to_owned());
+                let stop = if held.lock().unwrap().1 {
+                    "cancelled".to_owned()
+                } else {
+                    var("FAKE_STOP").unwrap_or_else(|| "end_turn".to_owned())
+                };
                 let _ = responder.respond(json!({"stopReason": stop}));
             });
         }

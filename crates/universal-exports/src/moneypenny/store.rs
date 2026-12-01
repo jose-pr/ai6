@@ -41,8 +41,78 @@ pub(crate) enum Role {
     /// A page Moneypenny published; `data` is its summary (`id`, `kind`, `title`, `bytes`,
     /// `expires_at`, `feeds`). The person opens it in a browser tab.
     Page,
+    /// An own-agent tool permission request; `data` holds its id, title, kind, input and status.
+    Permission,
     /// What happened to the conversation itself, such as an answer the person stopped.
     Notice,
+}
+
+/// Where a conversation runs: the Station pool or one of the person's linked agents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum Runner {
+    #[default]
+    Pool,
+    OwnAgent {
+        link_id: String,
+    },
+}
+
+/// How tool permission requests from an own agent are answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PermissionMode {
+    #[default]
+    Manual,
+    Plan,
+    Auto,
+    FullAccess,
+}
+
+impl PermissionMode {
+    /// The wire/ACP identifier for this mode.
+    pub(crate) fn id(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Plan => "plan",
+            Self::Auto => "auto",
+            Self::FullAccess => "full_access",
+        }
+    }
+}
+
+/// One choice inside an own agent's `configOptions` select entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct AgentOptionChoice {
+    pub(crate) value: String,
+    pub(crate) name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) description: Option<String>,
+}
+
+/// One select option exposed by an own agent (`configOptions`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct AgentConfigOption {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) category: Option<String>,
+    #[serde(rename = "currentValue")]
+    pub(crate) current_value: String,
+    pub(crate) options: Vec<AgentOptionChoice>,
+}
+
+/// What model, effort, config options and modes a connected own agent announced.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub(crate) struct AgentOptions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) config_options: Vec<AgentConfigOption>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) mode_ids: Vec<String>,
 }
 
 /// One item of a conversation as the app shows it.
@@ -132,6 +202,16 @@ pub(crate) struct Conversation {
     pub(crate) spent_micro_usd: u64,
     /// The commands the harness last announced.
     pub(crate) commands: Vec<ai6::AssistantCommand>,
+    /// Where the conversation runs (`Pool` or `OwnAgent`).
+    pub(crate) runner: Runner,
+    /// Permission handling mode for `OwnAgent` runs.
+    pub(crate) permission_mode: PermissionMode,
+    /// Model, effort and config options announced by the own agent.
+    pub(crate) agent_options: AgentOptions,
+    /// Transcript summary carried forward from a predecessor conversation ("New conversation from this one").
+    pub(crate) seed_recap: Option<String>,
+    /// True until the opening prompt of the current own-agent ACP session includes guide/recap/memory context.
+    pub(crate) session_needs_seed: bool,
 }
 
 /// A read tool she called: its name and the identifier arguments it was given, never free
@@ -219,6 +299,11 @@ impl Conversation {
             spent_tokens: 0,
             spent_micro_usd: 0,
             commands: Vec::new(),
+            runner: Runner::Pool,
+            permission_mode: PermissionMode::Manual,
+            agent_options: AgentOptions::default(),
+            seed_recap: None,
+            session_needs_seed: true,
         }
     }
 
@@ -245,7 +330,14 @@ impl Conversation {
     fn turn(&mut self) -> AssistantTurn {
         let (station, tokens, cost) = match &mut self.reporting {
             Some((station, tokens, cost)) => (Some(station.clone()), tokens.take(), cost.take()),
-            None => (self.station.clone(), None, None),
+            None => (
+                match &self.runner {
+                    Runner::Pool => self.station.clone(),
+                    Runner::OwnAgent { link_id } => Some(format!("link:{link_id}")),
+                },
+                None,
+                None,
+            ),
         };
         let mut turn = AssistantTurn::default();
         turn.station = station;
@@ -399,22 +491,51 @@ impl Conversation {
         true
     }
 
-    /// Shows a proposal's new status in its entry and tells the app.
-    pub(crate) fn show_proposal(&mut self, proposal: &Proposal) {
-        let shown = proposal.shown();
-        let id = Value::String(proposal.id.clone());
-        if let Some(entry) = self.entries.iter_mut().rev().find(|entry| {
-            entry.role == Role::Proposal
-                && entry.data.as_ref().and_then(|data| data.get("id")) == Some(&id)
-        }) {
+    fn update_card(
+        &mut self,
+        role: Role,
+        log_kind: &str,
+        event_type: &str,
+        event_field: &str,
+        shown: Value,
+    ) {
+        let id = shown.get("id").cloned();
+        if let Some(id) = id
+            && let Some(entry) = self.entries.iter_mut().rev().find(|entry| {
+                entry.role == role
+                    && entry.data.as_ref().and_then(|data| data.get("id")) == Some(&id)
+            })
+        {
             let before = entry_bytes(entry);
             entry.data = Some(shown.clone());
             self.bytes = (self.bytes + entry_bytes(entry)).saturating_sub(before);
         }
-        self.record(super::log::PROPOSAL_STATUS, "", Some(&shown), false);
+        self.record(log_kind, "", Some(&shown), false);
         let _ = self
             .events
-            .send(serde_json::json!({"type": "proposal", "proposal": shown}));
+            .send(serde_json::json!({"type": event_type, event_field: shown}));
+    }
+
+    /// Shows a proposal's new status in its entry and tells the app.
+    pub(crate) fn show_proposal(&mut self, proposal: &Proposal) {
+        self.update_card(
+            Role::Proposal,
+            super::log::PROPOSAL_STATUS,
+            "proposal",
+            "proposal",
+            proposal.shown(),
+        );
+    }
+
+    /// Shows an own-agent permission card's updated status in its entry and tells the app.
+    pub(crate) fn show_permission(&mut self, card: Value) {
+        self.update_card(
+            Role::Permission,
+            super::log::PERMISSION_STATUS,
+            "permission",
+            "permission",
+            card,
+        );
     }
 
     /// Records whether a message is being answered and tells the app.
@@ -431,7 +552,11 @@ impl Conversation {
     /// Whether the tool token with this digest still serves past its time: it is the one the
     /// conversation holds, and its answer runs with the Station heard from within `deadline`
     /// seconds. A turn may outlast its token, and `answer_deadline` bounds only its silence.
+    /// Own-agent link tokens never outlast their link or expiration.
     pub(crate) fn outlasts_its_token(&self, token_digest: &str, now: f64, deadline: f64) -> bool {
+        if matches!(self.runner, Runner::OwnAgent { .. }) {
+            return false;
+        }
         self.busy
             && !self.stopping
             && now - self.heard_at <= deadline

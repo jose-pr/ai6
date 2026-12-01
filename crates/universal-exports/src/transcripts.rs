@@ -21,7 +21,9 @@ use ai6::{AuditRecord, Person, RunContext};
 use ai6_diptel::OperationId;
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::HeaderMap;
+use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -319,4 +321,112 @@ pub(crate) async fn conversation_context(
         "person": owner,
         "contexts": contexts.iter().map(context_json).collect::<Vec<_>>(),
     })))
+}
+
+/// `GET /v1/user/assistant/conversations/{id}/transcript`: downloads a conversation's
+/// transcript as Markdown (`Content-Disposition: attachment`).
+pub(crate) async fn conversation_transcript(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    let in_memory = gateway
+        .assistant()
+        .and_then(|assistant| assistant.snapshot_entries(&id, &person.id));
+    let entries = if let Some(entries) = in_memory {
+        entries
+    } else {
+        let _owner = may_read(&gateway, &person, &id, "assistant.transcript.read").await?;
+        let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+        let wanted = id.clone();
+        let rows = tokio::task::spawn_blocking(move || registry.assistant_log(&wanted))
+            .await
+            .map_err(|_| ApiError::internal())?
+            .map_err(|_| ApiError::internal())?;
+        let rebuilt = crate::moneypenny::log::rebuild(
+            &rows,
+            "",
+            crate::moneypenny::store::Bounds {
+                entries: usize::MAX,
+                bytes: usize::MAX,
+            },
+            1,
+        )
+        .ok_or_else(ApiError::not_found)?;
+        rebuilt.entries.into_iter().collect()
+    };
+
+    let markdown = format_transcript_markdown(&id, &entries);
+    let safe_id: String = id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let disposition = format!("attachment; filename=\"transcript-{safe_id}.md\"");
+    let disposition_header =
+        HeaderValue::from_str(&disposition).map_err(|_| ApiError::internal())?;
+    Ok((
+        StatusCode::OK,
+        [
+            (
+                CONTENT_TYPE,
+                HeaderValue::from_static("text/markdown; charset=utf-8"),
+            ),
+            (CONTENT_DISPOSITION, disposition_header),
+            (CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
+        markdown,
+    )
+        .into_response())
+}
+
+fn format_transcript_markdown(id: &str, entries: &[crate::moneypenny::store::Entry]) -> String {
+    use crate::moneypenny::store::Role;
+
+    let mut out = format!("# Conversation {id}\n\n");
+    for entry in entries {
+        let heading = match entry.role {
+            Role::Person => "Person",
+            Role::Moneypenny => "Moneypenny",
+            Role::Tools => "Tools",
+            Role::Error => "Error",
+            Role::Proposal => "Proposal",
+            Role::Permission => "Permission",
+            Role::View => "View",
+            Role::Navigation => "Navigation",
+            Role::Page => "Page",
+            Role::Notice => "Notice",
+        };
+        out.push_str(&format!("## {heading}\n\n"));
+        if !entry.text.trim().is_empty() {
+            out.push_str(&entry.text);
+            out.push_str("\n\n");
+        }
+        if let Some(data) = &entry.data {
+            let body = serde_json::to_string_pretty(data).unwrap_or_default();
+            let fence = safe_fence(&body);
+            out.push_str(&format!("{fence}json\n{body}\n{fence}\n\n"));
+        }
+    }
+    out
+}
+
+fn safe_fence(text: &str) -> String {
+    let mut longest = 0usize;
+    let mut run = 0usize;
+    for ch in text.chars() {
+        if ch == '`' {
+            run += 1;
+            longest = longest.max(run);
+        } else {
+            run = 0;
+        }
+    }
+    "`".repeat((longest + 1).max(3))
 }
