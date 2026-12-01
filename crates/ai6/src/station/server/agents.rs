@@ -612,7 +612,7 @@ pub(super) fn count_mission(state: &DaemonState, mission_id: &str, attempt: u32)
     let Some((mission, launched)) = launched(state, mission_id) else {
         return;
     };
-    if super::vetting::is_review_mission(&mission) {
+    if mission.trial.is_some() || super::vetting::is_review_mission(&mission) {
         return;
     }
     let (Some(outcome), Some(agent)) = (mission_outcome(mission.state), &mission.agent_id) else {
@@ -637,7 +637,7 @@ pub(super) fn count_lost(state: &DaemonState, mission_id: &str, attempt: u32) {
     let Some(agent) = &mission.agent_id else {
         return;
     };
-    if super::vetting::is_review_mission(&mission) {
+    if mission.trial.is_some() || super::vetting::is_review_mission(&mission) {
         return;
     }
     count(

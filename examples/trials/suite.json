@@ -1,0 +1,20 @@
+{
+  "id": "text-files",
+  "role": "case-officer",
+  "commit": "f48d5e59d553c8d6cf2990febfd0ca0a3a3d581a",
+  "budget": { "turns": 2, "tokens": 16000, "estimate_micro_usd": 10000 },
+  "cases": [
+    {
+      "id": "count",
+      "title": "Count the fruit",
+      "body": "Read items.txt. Write count.txt containing the number of nonempty lines followed by a newline. Leave items.txt unchanged.",
+      "grader": { "file": "count.txt", "equals": "4\n" }
+    },
+    {
+      "id": "sort",
+      "title": "Sort the distinct fruit",
+      "body": "Read items.txt. Write sorted.txt containing the distinct fruit in alphabetic order, one per line with a final newline. Leave items.txt unchanged.",
+      "grader": { "file": "sorted.txt", "equals": "apple\nlime\npear\n" }
+    }
+  ]
+}

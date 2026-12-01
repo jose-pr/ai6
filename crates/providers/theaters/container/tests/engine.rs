@@ -33,6 +33,7 @@ fn a_container_theater_is_made_fitted_out_used_and_gone_afterwards() {
     let name = format!("{template}-m1");
     let made = maker
         .create(&TheaterRequest {
+            trial_workspace: None,
             name: name.clone(),
             template: template.clone(),
             mission: "m1".to_owned(),

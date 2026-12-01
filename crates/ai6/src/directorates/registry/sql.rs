@@ -49,6 +49,7 @@ mod sealed;
 mod stations;
 mod steps;
 mod transcripts;
+mod trials;
 
 use std::fmt;
 use std::io;
@@ -892,6 +893,29 @@ mod tests {
             let reopened = SqlRegistry::open(location).unwrap();
             assert_eq!(reopened.agent_link("l1").unwrap(), Some(link));
             assert_eq!(step_records(&upgraded), step_records(&reopened));
+        });
+    }
+
+    #[test]
+    fn a_registry_from_before_trials_gains_the_suite_table() {
+        use crate::directorates::registry::trials::{TrialStore, example_suite};
+
+        on_each_database(|location| {
+            let old = SqlRegistry::open(location).unwrap();
+            old.check_in("worker", Default::default()).unwrap();
+            alter(&old, "DROP TABLE ai6_trial_suites");
+            alter(
+                &old,
+                "DELETE FROM ai6_schema_steps WHERE name = '019.trial_suites'",
+            );
+
+            let upgraded = SqlRegistry::open(location).unwrap();
+            assert!(step_names(&upgraded).contains(&"019.trial_suites".to_owned()));
+            assert_eq!(upgraded.stations(Duration::from_secs(60)).unwrap().len(), 1);
+            let suite = example_suite();
+            upgraded.put_trial_suite("G", &suite).unwrap();
+            let reopened = SqlRegistry::open(location).unwrap();
+            assert_eq!(reopened.trial_suite("G", &suite.id).unwrap(), Some(suite));
         });
     }
 

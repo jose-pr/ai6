@@ -143,6 +143,12 @@ pub struct Mission {
     pub run_ids: Vec<RunId>,
     /// Isolated Operation worktree and final disposition, when one was created.
     pub safe_house: Option<SafeHouseReport>,
+    /// The immutable suite or replay instructions for an isolated trial.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trial: Option<crate::directorates::registry::trials::Trial>,
+    /// What the trial's grader found before its safe house was discarded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trial_passed: Option<bool>,
     /// Cover policy result, when the Operation's commits were audited.
     pub cover: Option<CoverReport>,
     /// Monotonically increasing state revision.
@@ -347,6 +353,18 @@ impl MissionStore {
         agent_id: Option<String>,
         role_id: Option<String>,
     ) -> Result<Mission, MissionError> {
+        self.create_marked(mission_id, operation_id, prompt, agent_id, role_id, None)
+    }
+
+    pub(crate) fn create_marked(
+        &mut self,
+        mission_id: MissionId,
+        operation_id: Option<String>,
+        prompt: String,
+        agent_id: Option<String>,
+        role_id: Option<String>,
+        trial: Option<crate::directorates::registry::trials::Trial>,
+    ) -> Result<Mission, MissionError> {
         if prompt.trim().is_empty() {
             return Err(MissionError::EmptyPrompt);
         }
@@ -365,6 +383,8 @@ impl MissionStore {
             state: MissionState::Queued,
             run_ids: Vec::new(),
             safe_house: None,
+            trial,
+            trial_passed: None,
             cover: None,
             revision: 1,
             parked_until: None,
@@ -1117,6 +1137,20 @@ impl MissionStore {
         let updated = mission.clone();
         self.commit(next)?;
         Ok(updated)
+    }
+
+    /// Records what the trial's grader found before its workspace was discarded.
+    #[cfg(feature = "daemon")]
+    pub(crate) fn grade_trial(
+        &mut self,
+        mission_id: &str,
+        passed: bool,
+    ) -> Result<(), MissionError> {
+        let mut next = self.missions.clone();
+        let mission = next.get_mut(mission_id).ok_or(MissionError::NotFound)?;
+        mission.trial_passed = Some(passed);
+        mission.revision += 1;
+        self.commit(next)
     }
 
     /// Records the result of auditing commits against the Operation's cover policy.

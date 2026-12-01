@@ -160,6 +160,37 @@ struct World {
     memory: DrainState,
 }
 
+#[test]
+fn trial_mission_cannot_write_even_with_a_pending_tracker_entry() {
+    let world = World::new("none");
+    let mut brief = crate::directorates::registry::suite::brief("trial");
+    brief.operation = Some("G".to_owned());
+    crate::directorates::registry::trials::mark_example(&mut brief);
+    world.registry.submit_brief(&brief).unwrap();
+    let mission = brief.key();
+    world.link(&mission, "gh", "o/r#1");
+    let mut entry = OutboxEntry::new(
+        "G",
+        &mission,
+        "gh",
+        "o/r#1",
+        OutboxKind::Comment,
+        "person:tester",
+        1.0,
+    );
+    entry.body = "a trial write".to_owned();
+    world.registry.queue_outbox(&entry).unwrap();
+    world.drain();
+    assert!(world.github.calls.lock().unwrap().posted.is_empty());
+    let stored = world.registry.outbox_entries(Some(&mission)).unwrap();
+    assert!(
+        stored
+            .iter()
+            .any(|entry| entry.state == OutboxState::Refused
+                && entry.error.as_deref() == Some("trial Missions cannot write to trackers"))
+    );
+}
+
 impl World {
     fn new(children: &'static str) -> Self {
         let roster_dir = tempfile::tempdir().unwrap();

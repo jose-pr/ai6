@@ -305,4 +305,17 @@ pub(super) const STEPS: &[Step] = &[
                    person TEXT NOT NULL, expires DOUBLE PRECISION NOT NULL, \
                    revision BIGINT NOT NULL)",
     },
+    Step {
+        name: "019.trial_suites",
+        table: "ai6_trial_suites",
+        column: "operation",
+        retires: false,
+        into: "",
+        #[cfg(feature = "sqlite")]
+        sqlite: "CREATE TABLE ai6_trial_suites (operation TEXT NOT NULL, id TEXT NOT NULL, \
+                 record TEXT NOT NULL, PRIMARY KEY (operation, id))",
+        #[cfg(feature = "postgres")]
+        postgres: "CREATE TABLE ai6_trial_suites (operation TEXT NOT NULL, id TEXT NOT NULL, \
+                   record TEXT NOT NULL, PRIMARY KEY (operation, id))",
+    },
 ];

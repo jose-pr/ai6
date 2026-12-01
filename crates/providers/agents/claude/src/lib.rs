@@ -443,6 +443,13 @@ impl AgentHandler for ClaudeHandler {
             request.effort.as_deref(),
         );
         add_budget(&mut argv, request.max_cost_micro_usd);
+        if let Some(turns) = request
+            .environment
+            .get("AI6_TRIAL_MAX_TURNS")
+            .and_then(|turns| turns.parse::<std::num::NonZeroU32>().ok())
+        {
+            argv.extend(["--max-turns".to_owned(), turns.to_string()]);
+        }
         let mode = Mode {
             project_settings: request.project_settings,
             project_mcp: request.project_mcp,

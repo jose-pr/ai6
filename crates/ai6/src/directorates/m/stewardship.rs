@@ -11,13 +11,13 @@
 //! no roles is used only when named, so it is never proposed. A proposal can only name Agents
 //! the Operation's roster already posts, so what the roster keeps out of an Operation stays out.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::directorates::m::placement::AgentFacts;
 use crate::directorates::m::roster::RouteRef;
-use crate::directorates::m::scorecard::{Scorecard, Standing};
+use crate::directorates::m::scorecard::{Scorecard, Standing, TrialResult};
 use crate::directorates::registry::holds::RosterHold;
 
 /// The green ink kind of a proposal to hold an Agent or route.
@@ -101,6 +101,106 @@ impl Proposal {
             Step::Prefer { .. } => PREFER_KIND,
         }
     }
+}
+
+/// Compares the same graded cases in one suite, for a role both candidates can fill.
+pub fn trial_preferences(
+    card: &Scorecard,
+    agents: &[AgentFacts],
+    held: &[RosterHold],
+    policy: &StewardshipPolicy,
+) -> Vec<Proposal> {
+    if !policy.propose {
+        return Vec::new();
+    }
+    type Cases<'a> = BTreeMap<&'a str, &'a TrialResult>;
+    type Candidates<'a> = BTreeMap<(&'a str, String), Cases<'a>>;
+    let mut suites: BTreeMap<(&str, &str), Candidates<'_>> = BTreeMap::new();
+    for result in &card.trials {
+        let (Some(suite), Some(agent), Some(_)) = (
+            result.trial.suite.as_deref(),
+            result.agent.as_deref(),
+            result.passed,
+        ) else {
+            continue;
+        };
+        let role = &result.trial.role;
+        let route = &result.trial.route;
+        if !agents.iter().any(|facts| {
+            facts.id == agent && facts.roles.contains(role) && facts.routes.contains(route)
+        }) || held
+            .iter()
+            .any(|hold| hold.agent == agent && hold.covers(route))
+            || route
+                .model
+                .as_ref()
+                .is_some_and(|model| policy.never_prefer.contains(model))
+        {
+            continue;
+        }
+        let cases = suites
+            .entry((suite, role))
+            .or_default()
+            .entry((agent, route_name(route)))
+            .or_default();
+        cases.entry(&result.trial.case).or_insert(result);
+    }
+    let mut proposals = Vec::new();
+    for ((suite, role), candidates) in suites {
+        let candidates: Vec<_> = candidates.into_iter().collect();
+        for (index, (left, left_cases)) in candidates.iter().enumerate() {
+            for (right, right_cases) in &candidates[index + 1..] {
+                if left_cases.len() < card.small_sample.max(1) as usize
+                    || !left_cases.keys().eq(right_cases.keys())
+                {
+                    continue;
+                }
+                let totals = |cases: &Cases<'_>| {
+                    cases.values().fold((0, 0u64), |(passes, cost), run| {
+                        (
+                            passes + usize::from(run.passed == Some(true)),
+                            cost.saturating_add(run.usage.cost_micro_usd),
+                        )
+                    })
+                };
+                let a = totals(left_cases);
+                let b = totals(right_cases);
+                let ((winner, route), (other, other_route), won, lost) = if a.0 > b.0 {
+                    (left, right, a, b)
+                } else if b.0 > a.0 {
+                    (right, left, b, a)
+                } else {
+                    continue;
+                };
+                let count = left_cases.len();
+                if policy
+                    .reorder_gap
+                    .is_some_and(|gap| (won.0 - lost.0) as f64 / (count as f64) < gap)
+                {
+                    continue;
+                }
+                let (verb, a_cost, b_cost) = (
+                    if winner == other {
+                        "Prefer this route"
+                    } else {
+                        "Prefer this Agent"
+                    },
+                    won.1 as f64 / 1_000_000.0,
+                    lost.1 as f64 / 1_000_000.0,
+                );
+                proposals.push(Proposal {
+                    step: Step::Prefer { agent: (*winner).to_owned(), over: (*other).to_owned() },
+                    target: format!("{winner}>{other}@{}#{suite}/{role}/{route}", card.operation),
+                    reason: format!(
+                        "{verb} for {role}. In suite {suite}, {winner} ({route}) passed {}/{count} at ${a_cost:.6} reported cost and {other} ({other_route}) passed {}/{count} at ${b_cost:.6}.",
+                        won.0, lost.0,
+                    ),
+                    judged: count as u64,
+                });
+            }
+        }
+    }
+    proposals
 }
 
 /// The name a route goes by in a request's target.
@@ -397,6 +497,7 @@ mod tests {
             agents,
             models: Vec::new(),
             unattributed: 0,
+            trials: Vec::new(),
         }
     }
 
@@ -418,6 +519,51 @@ mod tests {
             reorder_gap: Some(0.3),
             ..StewardshipPolicy::default()
         }
+    }
+
+    #[test]
+    fn trial_preferences_compare_one_suite_and_name_its_role_and_reported_cost() {
+        let mut card = scorecard_of(Vec::new());
+        card.small_sample = 2;
+        let mut agents = Vec::new();
+        for (agent, model, passes, cost) in [("007", "one", 2, 2500), ("008", "two", 1, 5000)] {
+            let mut facts = facts(agent, &["case-officer"], 0, model);
+            let route = RouteRef::new("claude", Some(model.to_owned()), None);
+            facts.routes.push(route.clone());
+            agents.push(facts);
+            for (index, case) in ["count", "sort"].into_iter().enumerate() {
+                let mut trial = crate::directorates::registry::trials::example_trial();
+                trial.case = case.to_owned();
+                trial.route = route.clone();
+                card.trials.push(TrialResult {
+                    mission_id: format!("{agent}-{case}"),
+                    run_id: format!("{agent}-{case}-run"),
+                    trial,
+                    agent: Some(agent.to_owned()),
+                    passed: Some(index < passes),
+                    usage: crate::directorates::medical::usage::UsageTotals {
+                        cost_micro_usd: cost,
+                        ..Default::default()
+                    },
+                    wall_seconds: Some(1.0),
+                });
+            }
+        }
+        let suggestions = trial_preferences(&card, &agents, &[], &policy());
+        assert_eq!(suggestions.len(), 1);
+        let reason = &suggestions[0].reason;
+        for evidence in [
+            "case-officer",
+            "text-files",
+            "2/2",
+            "1/2",
+            "$0.005000",
+            "$0.010000",
+        ] {
+            assert!(reason.contains(evidence), "{reason}");
+        }
+        card.trials[3].trial.suite = Some("another-suite".to_owned());
+        assert!(trial_preferences(&card, &agents, &[], &policy()).is_empty());
     }
 
     #[test]

@@ -16,7 +16,9 @@ use crate::directorates::m::approvals::ActionScope;
 use crate::directorates::m::placement::AgentFacts;
 use crate::directorates::m::roster::{Operation, RouteRef};
 use crate::directorates::m::scorecard::from_registry;
-use crate::directorates::m::stewardship::{Proposal, Step, propose, roles_left_empty};
+use crate::directorates::m::stewardship::{
+    Proposal, Step, propose, roles_left_empty, trial_preferences,
+};
 use crate::directorates::registry::approvals::{
     ApprovalRequest, ApprovalStatus, Decision, EXPIRY_SIGNER,
 };
@@ -98,7 +100,10 @@ fn consider(state: &DaemonState, operation: &Operation) {
     };
     let facts: Vec<AgentFacts> = posted.iter().map(AgentFacts::from).collect();
     let held = state.intake.holds(&operation.id).unwrap_or_default();
-    for proposal in propose(&card, &facts, &held, policy) {
+    for proposal in propose(&card, &facts, &held, policy)
+        .into_iter()
+        .chain(trial_preferences(&card, &facts, &held, policy))
+    {
         if policy.auto_hold
             && let Step::Hold { agent, route } = &proposal.step
         {

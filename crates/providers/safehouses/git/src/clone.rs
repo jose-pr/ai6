@@ -449,6 +449,9 @@ impl Worktree {
         };
         let mut args = hardened(&run, &git_dir);
         args.extend(["clone".to_owned(), "--quiet".to_owned()]);
+        if spec.trial == Some(true) {
+            args.extend(["--no-local".to_owned(), "--no-checkout".to_owned()]);
+        }
         if clone.git_dir.is_some() {
             args.push(format!("--separate-git-dir={}", git_dir.to_string_lossy()));
         }
@@ -502,6 +505,26 @@ impl Worktree {
             run,
         };
         let repo = house.repo();
+        if spec.trial == Some(true) {
+            let staged = (|| {
+                let base = repo.resolve(&spec.base)?;
+                repo.run_within(&["checkout", "--quiet", "--detach", &base], &limits)?;
+                repo.run(&["remote", "remove", "origin"], &[])?;
+                Ok(base)
+            })();
+            return match staged {
+                Ok(base) => Ok(Self {
+                    base,
+                    branch: None,
+                    target: None,
+                    ..house
+                }),
+                Err(error) => {
+                    let _ = house.remove_clone();
+                    Err(error)
+                }
+            };
+        }
         let tracking = format!("refs/remotes/origin/{}", spec.base);
         if repo.resolve(&tracking).is_ok() {
             let checkout = [
@@ -853,6 +876,7 @@ mod tests {
             state_root: String::new(),
             reopen: None,
             checkpoint: None,
+            trial: None,
             clone: Some(SafeHouseClone {
                 path: target.to_string_lossy().into_owned(),
                 create_source: create,

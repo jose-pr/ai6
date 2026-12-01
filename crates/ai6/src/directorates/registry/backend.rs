@@ -51,6 +51,7 @@ pub use super::store::{
     AccessTokenStore, AgentRoleStore, AuditStore, BriefStore, CableStore, StationStore,
 };
 pub use super::timeline::TimelineStore;
+pub use super::trials::TrialStore;
 pub use super::usage::UsageStore;
 pub use super::vetting::VettingStore;
 
@@ -109,6 +110,7 @@ pub trait RegistryBackend:
     + SleeperStore
     + SourceStore
     + TimelineStore
+    + TrialStore
     + UsageStore
     + VettingStore
     + ChargeStore
@@ -203,6 +205,7 @@ impl<T> RegistryBackend for T where
         + SleeperStore
         + SourceStore
         + TimelineStore
+        + TrialStore
         + UsageStore
         + VettingStore
         + ChargeStore

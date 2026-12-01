@@ -238,6 +238,20 @@ impl TheaterProvider for ContainerTheaters {
             format!("{CREATED_LABEL}={created_at}"),
         ];
         args.extend(self.settings.run_args.iter().cloned());
+        if let Some(workspace) = &request.trial_workspace {
+            if !std::path::Path::new(workspace).is_absolute()
+                || workspace.contains([',', '\n', '\r'])
+            {
+                return Err(refuse(
+                    Status::GUATIAO_ERR_BAD_VALUE,
+                    "invalid trial workspace",
+                ));
+            }
+            args.extend([
+                "--mount".to_owned(),
+                format!("type=bind,source={workspace},target=/ai6-trial"),
+            ]);
+        }
         args.push(self.settings.image.clone());
         args.extend(self.settings.command());
         let output = self.engine(args)?;
@@ -409,6 +423,7 @@ run_args = ["--network", "none"]
 
     fn create(provider: &ContainerTheaters, name: &str, mission: &str) -> MadeTheater {
         let request = TheaterRequest {
+            trial_workspace: None,
             name: name.to_owned(),
             template: "scratch".to_owned(),
             mission: mission.to_owned(),
@@ -457,6 +472,7 @@ run_args = ["--network", "none"]
         provider.destroy("scratch-m1").unwrap();
         assert!(engine.containers.lock().unwrap().is_empty());
         let bad = TheaterRequest {
+            trial_workspace: None,
             name: "-rm".to_owned(),
             template: "scratch".to_owned(),
             mission: "m".to_owned(),

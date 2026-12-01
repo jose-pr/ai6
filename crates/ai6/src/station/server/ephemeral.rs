@@ -26,6 +26,14 @@ use super::DaemonState;
 /// one made for it, made and fitted out now when there is none. `None` when the Operation
 /// is not bound to a template. Blocks on the Theater provider and the new Theater's transport.
 pub(super) fn prepare(state: &DaemonState, mission: &Mission) -> Result<Option<String>, String> {
+    prepare_with_workspace(state, mission, None)
+}
+
+pub(super) fn prepare_with_workspace(
+    state: &DaemonState,
+    mission: &Mission,
+    trial_workspace: Option<String>,
+) -> Result<Option<String>, String> {
     let Some(operation) = mission
         .operation_id
         .as_deref()
@@ -36,7 +44,7 @@ pub(super) fn prepare(state: &DaemonState, mission: &Mission) -> Result<Option<S
     let Some(template_id) = operation.theater.as_deref() else {
         return Ok(None);
     };
-    let Some((template, maker)) = state
+    let Some((mut template, maker)) = state
         .transports
         .templates()
         .into_iter()
@@ -53,7 +61,18 @@ pub(super) fn prepare(state: &DaemonState, mission: &Mission) -> Result<Option<S
         .into_iter()
         .find(|(_, made)| made.template == template.id && made.mission == mission_id)
     {
-        return Ok(Some(id));
+        if trial_workspace.is_none() {
+            return Ok(Some(id));
+        }
+        destroy(state, &maker, &id, "starting with a fresh trial workspace");
+    }
+    if trial_workspace.is_some()
+        && !matches!(&template.access, TheaterAccess::Ephemeral(access) if access.provider == "ephemeral-container")
+    {
+        return Err("trials require an ephemeral-container Theater".to_owned());
+    }
+    if trial_workspace.is_some() {
+        template.workdir = Some(super::trials::CONTAINER_WORKSPACE.to_owned());
     }
     let made = maker
         .create(&TheaterRequest {
@@ -64,6 +83,7 @@ pub(super) fn prepare(state: &DaemonState, mission: &Mission) -> Result<Option<S
             ),
             template: template.id.clone(),
             mission: mission_id,
+            trial_workspace,
         })
         .map_err(|error| {
             format!(

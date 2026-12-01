@@ -51,5 +51,6 @@ pub mod store;
 pub(crate) mod suite;
 pub mod timeline;
 pub mod tracker;
+pub mod trials;
 pub mod usage;
 pub mod vetting;

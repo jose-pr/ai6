@@ -36,7 +36,9 @@ static PROBING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// (reviews, panels) and Missions with no Operation, whose outcome is nobody's to answer for,
 /// do not.
 fn owes_verification(mission: &Mission) -> bool {
-    mission.operation_id.is_some() && !vetting::is_review_mission(mission)
+    mission.operation_id.is_some()
+        && mission.trial.is_none()
+        && !vetting::is_review_mission(mission)
 }
 
 /// `event`, or for a `completed` whose Mission owes verification, the event that leaves it

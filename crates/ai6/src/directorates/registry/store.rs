@@ -155,6 +155,7 @@ impl Brief {
     }
 
     pub(super) fn validate(&self) -> io::Result<()> {
+        super::trials::Trial::of(self)?;
         if self.title.trim().is_empty() {
             return Err(invalid_data("a brief needs a title"));
         }

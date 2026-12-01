@@ -1542,6 +1542,13 @@ fn queue_one(
     entry: &FinishedSourceBrief,
     now: f64,
 ) -> Result<(), String> {
+    if entry
+        .brief
+        .data
+        .contains_key(crate::directorates::registry::trials::TRIAL)
+    {
+        return Ok(());
+    }
     let instance = entry
         .brief
         .source
@@ -2725,6 +2732,29 @@ mod tests {
         while let Some(brief) = registry.claim_new(None).unwrap() {
             registry.finish(&brief, &outcome, ok, None, None).unwrap();
         }
+    }
+
+    #[test]
+    fn trial_mission_cannot_queue_a_source_report_even_with_source_provenance() {
+        let plugs = plugins();
+        let (_dir, roster) = roster_with("overt", "{ fake = { ids = [\"case\"] } }");
+        let state = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(state.path());
+        let desk = SourceDesk::new("station-a", SourceLimits::default());
+        desk.run(&plugs, &roster, &registry);
+        let mut brief = registry.list_new().unwrap().pop().unwrap();
+        assert!(reportable(&brief, "fake"));
+        crate::directorates::registry::trials::mark_example(&mut brief);
+        brief.provenance.as_mut().unwrap().digest =
+            crate::directorates::registry::bona_fides::record_digest(&brief);
+        assert!(!reportable(&brief, "fake"));
+        let finished = FinishedSourceBrief {
+            brief,
+            outcome: serde_json::json!({"state": "done"}),
+            ok: true,
+        };
+        queue_one(&registry, &roster, &SourceLimits::default(), &finished, 1.0).unwrap();
+        assert!(registry.outbox_entries(None).unwrap().is_empty());
     }
 
     #[test]

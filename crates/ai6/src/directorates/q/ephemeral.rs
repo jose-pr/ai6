@@ -28,6 +28,8 @@ pub struct TheaterRequest {
     pub template: String,
     /// The Mission it is made for.
     pub mission: String,
+    /// A trial's sole writable workspace on the Station, mounted at `/ai6-trial`.
+    pub trial_workspace: Option<String>,
 }
 
 /// A Theater a provider made. Crosses as a value.

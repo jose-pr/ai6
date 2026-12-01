@@ -32,8 +32,84 @@ fn spec(source: &Path, state: &Path) -> SafeHouseSpec {
         state_root: state.to_string_lossy().into_owned(),
         reopen: None,
         checkpoint: None,
+        trial: None,
         clone: None,
     }
+}
+
+#[test]
+fn trial_clone_replays_the_recorded_commit_in_a_throwaway_working_directory() {
+    let repo = tempfile::tempdir().unwrap();
+    git(repo.path(), &["init", "--initial-branch=main"]);
+    fs::write(repo.path().join("input"), "first").unwrap();
+    git(repo.path(), &["add", "input"]);
+    git(
+        repo.path(),
+        &[
+            "-c",
+            "user.name=Tester",
+            "-c",
+            "user.email=tester@example.test",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-m",
+            "first",
+        ],
+    );
+    let head = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(repo.path())
+        .output()
+        .unwrap();
+    let first = String::from_utf8(head.stdout).unwrap().trim().to_owned();
+    fs::write(repo.path().join("input"), "latest").unwrap();
+    git(
+        repo.path(),
+        &[
+            "-c",
+            "user.name=Tester",
+            "-c",
+            "user.email=tester@example.test",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-am",
+            "latest",
+        ],
+    );
+    let state = tempfile::tempdir().unwrap();
+    let work = state.path().join("run");
+    let local_git = state.path().join("git");
+    let spec = SafeHouseSpec {
+        base: first.clone(),
+        trial: Some(true),
+        clone: Some(SafeHouseClone {
+            path: work.to_string_lossy().into_owned(),
+            git_dir: Some(local_git.to_string_lossy().into_owned()),
+            create_source: false,
+            depth: None,
+            timeout_secs: None,
+            max_bytes: None,
+        }),
+        ..spec(repo.path(), state.path())
+    };
+    let trial = Git::default().open(&spec.to_value().unwrap()).unwrap();
+    let info = SafeHouseInfo::from_value(&trial.info().unwrap()).unwrap();
+    assert_eq!(info.base.as_deref(), Some(first.as_str()));
+    assert_eq!(fs::read_to_string(work.join("input")).unwrap(), "first");
+    assert!(!work.join(".git").exists());
+    assert!(
+        !fs::read_to_string(local_git.join("config"))
+            .unwrap()
+            .contains("remote")
+    );
+    trial.discard().unwrap();
+    assert!(!work.exists());
+    assert_eq!(
+        fs::read_to_string(repo.path().join("input")).unwrap(),
+        "latest"
+    );
 }
 
 #[test]
@@ -43,6 +119,7 @@ fn a_clone_is_saved_to_its_shared_branch_through_the_kind() {
     let target = root.path().join("conversation").join("personal");
     let spec = SafeHouseSpec {
         base: "main".to_owned(),
+        trial: None,
         clone: Some(SafeHouseClone {
             path: target.to_string_lossy().into_owned(),
             create_source: true,
@@ -258,6 +335,7 @@ fn cloned_remote(
     let target = root.join("clone");
     let spec = SafeHouseSpec {
         base: "main".to_owned(),
+        trial: None,
         clone: Some(SafeHouseClone {
             path: target.to_string_lossy().into_owned(),
             create_source: false,

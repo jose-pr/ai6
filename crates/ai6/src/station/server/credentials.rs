@@ -745,6 +745,7 @@ fn issue_for(
     environment: &mut BTreeMap<String, String>,
 ) -> Result<Vec<String>, String> {
     let desk = &state.station.credentials;
+    let trial = loadout_of.is_some_and(|(mission, _)| mission.trial.is_some());
     let mission_id = holder.id;
     let trackers = TrackerCredentials::of(state, |name| std::env::var(name).ok());
     trackers.strip(environment);
@@ -753,7 +754,9 @@ fn issue_for(
         super::accounts::claim_implicit(state, pool, holder)?;
     }
     let Some(catalog) = &desk.catalog else {
-        loadout_ready(state, &agent.id)?;
+        if !trial {
+            loadout_ready(state, &agent.id)?;
+        }
         remember_masks(state, mission_id, None, environment);
         return Ok(Vec::new());
     };
@@ -767,7 +770,7 @@ fn issue_for(
     let reserved = super::accounts::credential_variables(state, catalog, holder.operation, agent);
     let mut leases = Leases::default();
     let mut withheld = Vec::new();
-    if let Some((mission, exposure)) = loadout_of {
+    if let Some((mission, exposure)) = loadout_of.filter(|_| !trial) {
         withheld = issue_loadout(
             state,
             (catalog, &broker),
@@ -786,7 +789,7 @@ fn issue_for(
             holder,
             &agent.id,
             on,
-            reserved.as_ref(),
+            (reserved.as_ref(), trial),
             environment,
             &mut leases,
         )?;
@@ -966,7 +969,7 @@ pub(super) fn issue_for_listing(
         holder,
         &agent.id,
         &on,
-        None,
+        (None, false),
         environment,
         &mut leases,
     )?;
@@ -982,7 +985,7 @@ fn issue_route_secrets(
     holder: Holder<'_>,
     agent: &str,
     on: &OnRoute,
-    reserved: Option<&BTreeSet<String>>,
+    (reserved, trial): (Option<&BTreeSet<String>>, bool),
     environment: &mut BTreeMap<String, String>,
     leases: &mut Leases,
 ) -> Result<(), String> {
@@ -993,6 +996,9 @@ fn issue_route_secrets(
         .secrets
         .iter()
         .map(|name| catalog.secret(name))
+        .filter(|definition| {
+            !trial || (!definition.green_ink() && super::trials::model_variable(&on.route.handler, definition.env()))
+        })
         .filter(|definition| !trackers.reserves(definition.env()))
         .filter(|definition| {
             // A holder with no Operation (a look at the models, a charge of M) is the Station's own.

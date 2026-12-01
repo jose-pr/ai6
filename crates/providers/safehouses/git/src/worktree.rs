@@ -1160,6 +1160,7 @@ mod tests {
                 state_root: self.0.to_string_lossy().into_owned(),
                 reopen: None,
                 checkpoint: None,
+                trial: None,
                 clone: None,
             }
         }

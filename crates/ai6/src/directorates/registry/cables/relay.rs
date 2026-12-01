@@ -2011,6 +2011,12 @@ impl CableRelay {
         principal: &CablePrincipal,
         request: CableSendRequest,
     ) -> Result<Cable, CableRelayError> {
+        if let Some(mission) = principal.mission_id.as_deref()
+            && super::super::trials::marked(self.registry.as_ref(), mission)
+                .map_err(|_| CableRelayError::RegistryUnavailable)?
+        {
+            return Err(CableRelayError::Unavailable);
+        }
         let ttl = self.ttl_of(&request);
         if !ttl.is_finite() || ttl <= 0.0 || !self.tuning().max_ttl.allows_secs(ttl) {
             return Err(CableRelayError::InvalidRequest);
@@ -2873,6 +2879,42 @@ mod tests {
 
     fn request(target: CableTarget, key: &str) -> CableSendRequest {
         CableSendRequest::new(target, "Review this change".into(), key.into())
+    }
+
+    #[test]
+    fn trial_mission_cannot_send_a_cable() {
+        let root = tempfile::tempdir().unwrap();
+        let registry = Arc::new(FileRegistry::open(root.path()));
+        let sender = principal("007", "G");
+        let peer = target(CableScope::Agent, Some("008"));
+        let station = target(CableScope::Station, Some("station-a"));
+        let policy = CablePolicy::try_new(
+            vec![
+                grant("007", CableAction::Send, station.clone()),
+                grant("008", CableAction::Receive, station),
+            ],
+            BTreeMap::new(),
+        )
+        .unwrap();
+        let relay = relay(
+            registry.clone(),
+            policy,
+            vec![endpoint("008", "G", Some("run-008"))],
+        );
+        assert!(
+            relay
+                .send(&sender, request(peer.clone(), "ordinary"))
+                .is_ok()
+        );
+        let mut brief = crate::directorates::registry::suite::brief("trial");
+        brief.mission_id = Some("mission-a".to_owned());
+        crate::directorates::registry::trials::mark_example(&mut brief);
+        crate::directorates::registry::store::BriefStore::submit_brief(registry.as_ref(), &brief)
+            .unwrap();
+        assert_eq!(
+            relay.send(&sender, request(peer, "trial")).unwrap_err(),
+            CableRelayError::Unavailable
+        );
     }
 
     #[test]

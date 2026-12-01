@@ -70,6 +70,7 @@ mod stewardship;
 mod stream_tests;
 #[cfg(feature = "cables-mcp")]
 mod theater_mcp;
+mod trials;
 mod usage_reads;
 mod verdicts;
 mod verification;
@@ -4288,6 +4289,8 @@ fn create_intake_mission(
     mission_id: &MissionId,
     (operation_id, agent_id, role_id): (String, String, Option<String>),
 ) -> Result<(), String> {
+    let trial = crate::directorates::registry::trials::Trial::of(brief)
+        .map_err(|error| error.to_string())?;
     // A run this Station gave up as lost may come back to it as the next one.
     let (ended_here, again) = state
         .missions
@@ -4303,7 +4306,10 @@ fn create_intake_mission(
             )
         });
     let retry = ended_here && recovery::retries_lost_run(state, mission_id.as_str());
-    let naming = review::naming_of(state, brief);
+    let naming = trial
+        .is_none()
+        .then(|| review::naming_of(state, brief))
+        .flatten();
     let mut missions = state
         .missions
         .lock()
@@ -4334,6 +4340,7 @@ fn create_intake_mission(
         if existing.operation_id.as_deref() == Some(operation_id.as_str())
             && existing.agent_id.as_deref() == Some(agent_id.as_str())
             && existing.role_id == role_id
+            && existing.trial == trial
             && existing.prompt == brief.prompt()
         {
             return Ok(());
@@ -4341,12 +4348,13 @@ fn create_intake_mission(
         return Err(format!("Mission ID {mission_id} is already in use"));
     }
     missions
-        .create(
+        .create_marked(
             mission_id.clone(),
             Some(operation_id),
             brief.prompt(),
             Some(agent_id),
             role_id,
+            trial,
         )
         .map_err(|error| format!("could not create Mission from brief: {error:?}"))?;
     missions
@@ -4480,8 +4488,15 @@ fn terminal_outcome(state: &DaemonState, mission_id: &str, mission: &Mission) ->
         "run_ids": mission.run_ids,
         "agent": mission.agent_id,
         "branch": mission.safe_house.as_ref().map(|safe_house| safe_house.branch.clone()),
+        "starting_commit": mission.safe_house.as_ref().and_then(|house| house.base.as_deref()),
         "denials": mission.denials,
     });
+    if let Some(trial) = &mission.trial {
+        outcome["trial"] = serde_json::json!({
+            "passed": mission.trial_passed,
+            "baseline": trial.commit.as_deref().unwrap_or("starting commit unavailable"),
+        });
+    }
     match (&mission.failure, &mission.reported_failure) {
         (Some(reason), _) => {
             outcome["reason"] = serde_json::json!(credentials::mask(state, mission_id, reason));
@@ -5458,6 +5473,7 @@ fn open_safe_house(
         // Only a new safe house starts from a checkpoint.
         checkpoint: checkpoint.filter(|_| reopen.is_none() && isolate),
         reopen,
+        trial: None,
         clone: None,
     };
     SafeHouse::open(provider.as_ref(), &spec)
@@ -5614,6 +5630,15 @@ async fn start_mission(
     if mission.state != MissionState::Queued {
         return Err(conflict("Mission is not queued"));
     }
+    let trial = mission.trial.as_ref();
+    if trial.is_some()
+        && (run_hold(&state, &mission_id).is_some()
+            || recovery::predecessor(&state, &mission.mission_id).is_some())
+    {
+        return Err(unstartable(
+            "a trial that already ran must be queued as a new trial",
+        ));
+    }
     check_decision_pause(&state, &mission)?;
     let agent_id = mission
         .agent_id
@@ -5656,14 +5681,36 @@ async fn start_mission(
     if review {
         vetting::check_reviewer(&state, &agent).map_err(configuration_error)?;
     }
-    let made = if review {
-        None
+    let _reservation = reserve_mission_start(&state, &mission, &agent)?;
+    let (mut trial_area, made) = if let Some(trial) = trial {
+        if !crate::directorates::section_00::agent::clearance_runs_commands(&agent.clearance) {
+            return Err(unstartable("the trial route needs field clearance"));
+        }
+        vetting::check_reviewer(&state, &agent).map_err(configuration_error)?;
+        let (worker, worker_mission, trial) = (state.clone(), mission.clone(), trial.clone());
+        tokio::task::spawn_blocking(move || {
+            let area = trials::area(&worker, &worker_mission, &trial)?;
+            let made = ephemeral::prepare_with_workspace(
+                &worker,
+                &worker_mission,
+                Some(area.path.clone()),
+            )?
+            .ok_or("a trial needs an ephemeral-container Theater bound to its Operation")?;
+            Ok::<_, String>((Some(area), Some(made)))
+        })
+        .await
+        .map_err(|error| runtime_error(format!("trial workspace worker failed: {error}")))?
+        .map_err(unstartable)?
+    } else if review {
+        (None, None)
     } else {
         let (worker, worker_mission) = (state.clone(), mission.clone());
-        tokio::task::spawn_blocking(move || ephemeral::prepare(&worker, &worker_mission))
-            .await
-            .map_err(|error| runtime_error(format!("Theater maker worker failed: {error}")))?
-            .map_err(configuration_error)?
+        let made =
+            tokio::task::spawn_blocking(move || ephemeral::prepare(&worker, &worker_mission))
+                .await
+                .map_err(|error| runtime_error(format!("Theater maker worker failed: {error}")))?
+                .map_err(configuration_error)?;
+        (None, made)
     };
     let plan = if review {
         launch_plan_in(&state, None, Some(LOCAL_THEATER))
@@ -5671,6 +5718,11 @@ async fn start_mission(
         launch_plan_in(&state, mission.operation_id.as_deref(), made.as_deref())
     }
     .map_err(configuration_error)?;
+    if trial.is_some() && (plan.own_host || plan.mode != ExecutionMode::Field) {
+        return Err(unstartable(
+            "the trial harness must run inside its container Theater",
+        ));
+    }
     if !agent.is_routed()
         && let Some(reason) = plan.refuses(agent.handler.as_deref())
     {
@@ -5686,7 +5738,7 @@ async fn start_mission(
     let overlay_commands = !review
         && !review::in_plan_stage(&state, &mission)
         && crate::directorates::section_00::agent::clearance_runs_commands(&agent.clearance);
-    let issued = if review {
+    let issued = if review || trial.is_some() {
         None
     } else {
         if let Err(reason) = credentials::loadout_ready(&state, &agent.id) {
@@ -5762,6 +5814,9 @@ async fn start_mission(
         };
         let place = routes::Place {
             refuses: &|route| {
+                if trial.is_some_and(|trial| route.reference() != trial.route) {
+                    return Some("the trial is pinned to another route".to_owned());
+                }
                 plan.refuses(Some(&route.handler)).or_else(|| {
                     (!hosted_by_runner && !available.contains(&route.handler)).then(|| {
                         format!(
@@ -5793,13 +5848,15 @@ async fn start_mission(
             }
         }
     } else {
+        if trial.is_some() {
+            return Err(unstartable("the trial needs a configured Agent route"));
+        }
         None
     };
     let agent = match &on_route {
         Some(on) => agent.on_route(&on.route),
         None => agent,
     };
-    let _reservation = reserve_mission_start(&state, &mission, &agent)?;
     let mut trying = on_route
         .as_ref()
         .map(|on| routes::Trying::new(&state, &mission_id, on));
@@ -5810,7 +5867,7 @@ async fn start_mission(
     let handler_settings = agent.handler_settings.clone();
     let model = agent.model.clone();
     let effort = agent.effort.clone();
-    let plan_stage = !review && review::in_plan_stage(&state, &mission);
+    let plan_stage = trial.is_none() && !review && review::in_plan_stage(&state, &mission);
     if plan_stage {
         let asked = state
             .plugins
@@ -5841,7 +5898,9 @@ async fn start_mission(
     };
     // What its Agent's loadout hands the harness: refused here, with the reason, when the handler
     // cannot apply a part the loadout does not accept as unenforced.
-    let run_loadout = if review || plan_stage {
+    let run_loadout = if trial.is_some() {
+        trials::sandbox()
+    } else if review || plan_stage {
         crate::directorates::section_00::loadout::RunLoadout::default()
     } else {
         match loadout_run::issue(
@@ -5915,7 +5974,10 @@ async fn start_mission(
     let area_state = state.station.state_dir();
     let area = tokio::task::spawn_blocking(move || {
         let state_dir = area_state.map_err(|error| AreaError::from(error.to_string()))?;
-        if remote_hands {
+        if let Some(mut area) = trial_area.take() {
+            area.path = trials::CONTAINER_WORKSPACE.to_owned();
+            Ok(area)
+        } else if remote_hands {
             remote_hands_area(requested_directory.as_deref(), &area_mission, &state_dir)
                 .map_err(AreaError::from)
         } else if remote_field {
@@ -5942,12 +6004,16 @@ async fn start_mission(
     })
     .await
     .map_err(|error| runtime_error(format!("working-area worker failed: {error}")))??;
-    let cover_audit = station_cover_audit(
-        &state.roster,
-        mission.operation_id.as_deref(),
-        area.safe_house.as_ref(),
-    )
-    .map_err(configuration_error)?;
+    let cover_audit = if trial.is_some() {
+        None
+    } else {
+        station_cover_audit(
+            &state.roster,
+            mission.operation_id.as_deref(),
+            area.safe_house.as_ref(),
+        )
+        .map_err(configuration_error)?
+    };
     let mut initial_context = standing_context(&agent.context, role.as_ref());
     if plan_stage {
         initial_context.push(review::PLAN_CONTEXT.to_owned());
@@ -5999,17 +6065,34 @@ async fn start_mission(
         mission.operation_id.as_deref(),
         &agent.env,
     );
-    let mut environment = if review {
+    let mut environment = if trial.is_some() {
+        trials::environment(configured)
+    } else if review {
         vetting::review_environment(&configured)
     } else {
         configured
     };
     // A route's values are how it reaches its model, which a review keeps too.
     if let Some(on) = &on_route {
-        environment.extend(on.route.env.values().clone());
+        environment.extend(
+            on.route
+                .env
+                .values()
+                .iter()
+                .filter(|(name, _)| {
+                    trial.is_none() || trials::route_environment(&handler_provider, name)
+                })
+                .map(|(name, value)| (name.clone(), value.clone())),
+        );
     }
-    if !review {
+    if !review && trial.is_none() {
         environment.extend(requested_environment(request.environment));
+    }
+    if let Some(trial) = trial {
+        environment.insert(
+            "AI6_TRIAL_MAX_TURNS".to_owned(),
+            trial.budget.turns.to_string(),
+        );
     }
     credentials::withhold_tracker_environment(&state, &mut environment);
     // Before what is the Station's to set, which an overlay's environment does not override.
@@ -6093,7 +6176,7 @@ async fn start_mission(
     let mut cables_mcp = if let Some(operation_id) = mission
         .operation_id
         .as_deref()
-        .filter(|_| !review && cables_reason.is_none())
+        .filter(|_| !review && trial.is_none() && cables_reason.is_none())
     {
         let theater = state
             .roster
@@ -6278,7 +6361,7 @@ async fn start_mission(
         });
     }
     // A review's directory is new and empty: there are no project settings to decide on.
-    let (project_settings, project_mcp) = if review || plan_stage {
+    let (project_settings, project_mcp) = if review || plan_stage || trial.is_some() {
         (false, false)
     } else {
         let project = harness::project_settings(
@@ -6944,6 +7027,11 @@ async fn resume_mission(
         .get(&mission_id)
         .cloned()
         .ok_or_else(|| mission_error(MissionError::NotFound))?;
+    if mission.trial.is_some() {
+        return Err(conflict(
+            "a trial is run once; queue another trial to repeat it",
+        ));
+    }
     if !matches!(
         mission.state,
         MissionState::Blocked | MissionState::Stalled | MissionState::Parked
@@ -7917,6 +8005,15 @@ async fn send_message(
     axum::extract::Path(mission_id): axum::extract::Path<String>,
     Json(request): Json<SendMessage>,
 ) -> Result<StatusCode, ApiErrorResponse> {
+    if state
+        .missions
+        .lock()
+        .map_err(|_| internal_error())?
+        .get(&mission_id)
+        .is_some_and(|mission| mission.trial.is_some())
+    {
+        return Err(conflict("an active trial cannot take additional prompts"));
+    }
     let (run, watchdog, gate) = state
         .runs
         .lock()
@@ -8175,6 +8272,12 @@ fn spawn_event_pump_with_monitor(
         let mut output_revision = monitor.output_revision();
         let mut usage_tracker = UsageTracker::default();
         let mut budget_notices = BTreeSet::new();
+        let trial = state
+            .missions
+            .lock()
+            .ok()
+            .and_then(|missions| missions.get(&mission_id)?.trial.clone());
+        let mut trial_meter = trials::Meter::default();
         let (exposure, gate, reach) = state
             .runs
             .lock()
@@ -8225,14 +8328,17 @@ fn spawn_event_pump_with_monitor(
             }
             match result {
                 Ok((Some(event), run_id)) => {
-                    if !window_retried
+                    if trial.is_none()
+                        && !window_retried
                         && fills_the_window(&event)
                         && shorten_for_window(&state, &mission_id, &run, &mut usage_tracker, &notes)
                     {
                         window_retried = true;
                         continue;
                     }
-                    let event = if fills_the_window(&event) && !can_compact(&state, &mission_id) {
+                    let event = if fills_the_window(&event)
+                        && (trial.is_some() || !can_compact(&state, &mission_id))
+                    {
                         failed_for_the_window(event)
                     } else {
                         event
@@ -8259,6 +8365,9 @@ fn spawn_event_pump_with_monitor(
                         crate::directorates::medical::usage::buckets_of(&event),
                     );
                     medical::sync_exposure(&state, &mission_id, &exposure, &mut announced);
+                    let trial_stopped = trial
+                        .as_ref()
+                        .is_some_and(|trial| trial_meter.observe(trial.budget, &event));
                     if let Some(reported) = crate::directorates::medical::usage::spend_of(&event)
                         && let Some(recorded) =
                             medical::record_usage(&state, &mission_id, &mut usage_tracker, reported)
@@ -8275,7 +8384,16 @@ fn spawn_event_pump_with_monitor(
                         )
                     {
                         queue_event(&state, &mission_id, event);
-                        medical::stop_for_budget(&state, &mission_id, &run);
+                        if trial.is_some() {
+                            finish_trial_budget(&state, &mission_id, &run);
+                        } else {
+                            medical::stop_for_budget(&state, &mission_id, &run);
+                        }
+                        break;
+                    }
+                    if trial_stopped {
+                        queue_event(&state, &mission_id, event);
+                        finish_trial_budget(&state, &mission_id, &run);
                         break;
                     }
                     // The writes above take time, in which a resume can replace this Run; what
@@ -8283,11 +8401,11 @@ fn spawn_event_pump_with_monitor(
                     if !is_current_run(&state, &mission_id, &run) {
                         break;
                     }
-                    if fills_the_window(&event) {
+                    if trial.is_none() && fills_the_window(&event) {
                         handle_full_window(&state, &mission_id, &run, event);
                         break;
                     }
-                    if event.kind == LIMIT_EVENT {
+                    if trial.is_none() && event.kind == LIMIT_EVENT {
                         handle_limit(&state, &mission_id, &run, event);
                         break;
                     }
@@ -8324,19 +8442,34 @@ fn spawn_event_pump_with_monitor(
                         verdicts::file_final_report(&state, &mission_id, event.text.as_deref());
                         vetting::review_completed(&state, &mission_id, event.text.as_deref());
                         review::reviewer_answered(&state, &mission_id, event.text.as_deref());
-                        if review::holds_plan(&state, &mission_id, &run, event.text.as_deref())
-                            || review::holds_output(
+                        if trial.is_none()
+                            && (review::holds_plan(
                                 &state,
                                 &mission_id,
                                 &run,
                                 event.text.as_deref(),
-                            )
+                            ) || review::holds_output(
+                                &state,
+                                &mission_id,
+                                &run,
+                                event.text.as_deref(),
+                            ))
                         {
                             break;
                         }
                     }
-                    if matches!(event.kind.as_str(), "completed" | "failed") {
-                        let finished = finish_operation(&state, &mission_id, &run);
+                    if matches!(event.kind.as_str(), "completed" | "failed")
+                        || (trial.is_some() && event.kind == LIMIT_EVENT)
+                    {
+                        let mut event = event;
+                        if event.kind == LIMIT_EVENT {
+                            event.kind = "failed".to_owned();
+                        }
+                        let grader = trial
+                            .as_ref()
+                            .filter(|_| event.kind == "completed")
+                            .map(|trial| &trial.grader);
+                        let finished = finish_operation(&state, &mission_id, &run, grader);
                         let event = with_login_note(&state, &mission_id, event);
                         publish_finished_event(&state, &mission_id, event, finished);
                         break;
@@ -8370,7 +8503,7 @@ fn spawn_event_pump_with_monitor(
                         tools: Vec::new(),
                         report: None,
                     };
-                    let finished = finish_operation(&state, &mission_id, &run);
+                    let finished = finish_operation(&state, &mission_id, &run, None);
                     let event = with_login_note(&state, &mission_id, event);
                     publish_finished_event(&state, &mission_id, event, finished);
                     break;
@@ -9600,6 +9733,7 @@ fn finish_operation(
     state: &DaemonState,
     mission_id: &str,
     run: &Arc<Mutex<guatiao::library::Object<dyn AgentSession>>>,
+    grader: Option<&crate::directorates::registry::trials::TrialGrader>,
 ) -> Option<FinishOutcome> {
     let operation = state.runs.lock().ok().and_then(|mut runs| {
         if runs
@@ -9636,6 +9770,21 @@ fn finish_operation(
     }
 
     if let Some(safe_house) = operation.safe_house.filter(SafeHouse::is_isolated) {
+        if let Some(grader) = grader {
+            let passed = trials::grade(safe_house.path(), grader);
+            if let Err(error) = state
+                .missions
+                .lock()
+                .map_err(|_| "Mission book lock was poisoned".to_owned())
+                .and_then(|mut missions| {
+                    missions
+                        .grade_trial(mission_id, passed)
+                        .map_err(|error| format!("{error:?}"))
+                })
+            {
+                failure = Some(format!("trial grade could not be persisted: {error}"));
+            }
+        }
         match safe_house.finish() {
             Ok(report) => {
                 if let Ok(mut missions) = state.missions.lock() {
@@ -9661,6 +9810,30 @@ fn finish_operation(
         #[cfg(feature = "publisher")]
         telemetry: operation.telemetry,
     })
+}
+
+fn finish_trial_budget(
+    state: &DaemonState,
+    mission_id: &str,
+    run: &Arc<Mutex<guatiao::library::Object<dyn AgentSession>>>,
+) {
+    if let Ok(harness) = run.lock() {
+        let _ = harness.interrupt();
+    }
+    let finished = finish_operation(state, mission_id, run, None);
+    publish_finished_event(
+        state,
+        mission_id,
+        AgentEvent {
+            kind: "failed".to_owned(),
+            text: Some("trial budget reached, or the handler did not report usage".to_owned()),
+            data: None,
+            limit: None,
+            tools: Vec::new(),
+            report: None,
+        },
+        finished,
+    );
 }
 
 /// Checks the commits in `safe_house` against the Operation's cover policy and keeps the report on
@@ -9717,7 +9890,15 @@ fn publish_finished_event(
     };
     let cover_blown = finished.cover_blown;
     let event = apply_finish_outcome(event, &finished);
-    let event = verdicts::hold_unapproved(state, mission_id, event);
+    let event = if state.missions.lock().ok().is_some_and(|missions| {
+        missions
+            .get(mission_id)
+            .is_some_and(|mission| mission.trial.is_some())
+    }) {
+        event
+    } else {
+        verdicts::hold_unapproved(state, mission_id, event)
+    };
     // What the Mission's state follows; the queued event stays what the harness said.
     let settled = verification::verify_done(state, mission_id, event.clone());
     #[cfg(feature = "publisher")]
@@ -14128,16 +14309,29 @@ theater = \"other-box\"
         DaemonState,
         Arc<Mutex<guatiao::library::Object<dyn AgentSession>>>,
     ) {
+        mock_run_state(mission_id, gate, None, VecDeque::new())
+    }
+
+    fn mock_run_state(
+        mission_id: &str,
+        gate: RunGate,
+        trial: Option<crate::directorates::registry::trials::Trial>,
+        events: VecDeque<AgentEvent>,
+    ) -> (
+        DaemonState,
+        Arc<Mutex<guatiao::library::Object<dyn AgentSession>>>,
+    ) {
         let mission_id = MissionId::try_new(mission_id).unwrap();
         let run_id = RunId::try_new("provider-id-quiet").unwrap();
         let mut missions = MissionStore::default();
         missions
-            .create(
+            .create_marked(
                 mission_id.clone(),
                 None,
                 "keep working".to_owned(),
                 Some("007".to_owned()),
                 None,
+                trial,
             )
             .unwrap();
         missions
@@ -14149,7 +14343,7 @@ theater = \"other-box\"
         let run = Arc::new(Mutex::new(
             MockRun {
                 run_id: run_id.clone(),
-                events: Mutex::new(VecDeque::new()),
+                events: Mutex::new(events),
             }
             .into_object(),
         ));
@@ -14215,6 +14409,46 @@ theater = \"other-box\"
         );
 
         (state, run)
+    }
+
+    #[tokio::test]
+    async fn trial_budget_stops_and_closes_a_working_stand_in_run() {
+        let mission = "trial-budget";
+        let trial = crate::directorates::registry::trials::example_trial();
+        let mut spend = Spend::new("spend");
+        spend.input = trial.budget.tokens.get() + 1;
+        let mut report = UsageReport::new();
+        report.spend = Some(spend);
+        let mut event = AgentEvent::new("model-usage", None);
+        event.report = Some(report);
+        let (state, run) = mock_run_state(
+            mission,
+            RunGate::default(),
+            Some(trial),
+            VecDeque::from([event]),
+        );
+        spawn_event_pump(state.clone(), mission.to_owned(), run);
+        let finished = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if mission_state(&state, mission).state == MissionState::Failed {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        state.stopping.store(true, Ordering::Release);
+        assert!(
+            finished.is_ok(),
+            "the trial budget did not stop the stand-in Run"
+        );
+        assert!(!state.runs.lock().unwrap().contains_key(mission));
+        assert!(
+            mission_state(&state, mission)
+                .reported_failure
+                .unwrap()
+                .contains("trial budget")
+        );
     }
 
     #[test]
@@ -14725,6 +14959,7 @@ theater = \"other-box\"
             state_root: ".".to_owned(),
             reopen: None,
             checkpoint: None,
+            trial: None,
             clone: None,
         };
         let house = SafeHouse::open(&MockPlainProvider, &spec).unwrap();
@@ -14762,7 +14997,7 @@ theater = \"other-box\"
             },
         );
 
-        let outcome = finish_operation(&state, mission_id.as_str(), &run).unwrap();
+        let outcome = finish_operation(&state, mission_id.as_str(), &run, None).unwrap();
 
         assert!(outcome.failure.is_none() && !outcome.cover_blown);
         let report = state
@@ -16356,6 +16591,40 @@ handler = \"mock-recorder\"
             let kept = kept_of(&sources, &["MY_GH", "GH_TOKEN", "OTHER"]);
             assert_eq!(kept, ["OTHER"], "{settings:?}");
         }
+    }
+
+    #[test]
+    fn trial_mission_cannot_lease_a_real_loadout_secret() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = test_state(
+            root.path(),
+            "",
+            "[agent.007]\nhandler = \"mock-recorder\"\n",
+        );
+        state.station = state.station.clone().with_loadouts(credential_loadouts());
+        let mut mission = mission_state(&state, "mission-1");
+        let agent = state.roster.agent(Some("G"), "007").unwrap();
+        let run_environment = |mission: &Mission| {
+            let mut environment = BTreeMap::new();
+            credentials::issue(
+                &state,
+                mission,
+                &agent,
+                None,
+                &medical::open_gate(&state, mission),
+                accounts::Site {
+                    resuming: false,
+                    on_station: true,
+                },
+                &mut environment,
+            )
+            .unwrap();
+            environment
+        };
+        assert!(run_environment(&mission).contains_key("FORGE_TOKEN"));
+        mission.trial = Some(crate::directorates::registry::trials::example_trial());
+        assert!(!run_environment(&mission).contains_key("FORGE_TOKEN"));
+        assert!(state.station.credentials.issued_for("mission-1").is_empty());
     }
 
     #[cfg(feature = "cables-mcp")]

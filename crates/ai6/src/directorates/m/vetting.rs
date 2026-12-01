@@ -536,6 +536,8 @@ pub struct KnownWork {
     pub url: Option<String>,
     /// The Operation and name of the Sleeper that queued it ([`sleeper_of`]).
     pub sleeper: Option<(String, String)>,
+    /// Whether this brief is already an isolated trial.
+    pub trial: bool,
 }
 
 impl KnownWork {
@@ -546,6 +548,9 @@ impl KnownWork {
             title: work_title(brief),
             url: brief.url.clone(),
             sleeper: sleeper_of(brief),
+            trial: brief
+                .data
+                .contains_key(crate::directorates::registry::trials::TRIAL),
         }
     }
 }
@@ -985,11 +990,17 @@ fn malformed(brief: &Brief, policy: &VettingPolicy) -> Vec<Finding> {
 /// The first of `work` that `brief` repeats, by URL or title. A Sleeper's windows share its title
 /// and are never duplicates of each other.
 fn duplicate(brief: &Brief, work: &[KnownWork]) -> Option<Finding> {
+    if brief
+        .data
+        .contains_key(crate::directorates::registry::trials::TRIAL)
+    {
+        return None;
+    }
     let url = brief.url.as_deref().map(normalize_url).unwrap_or_default();
     let title = normalize_text(&work_title(brief));
     let sleeper = sleeper_of(brief);
     for known in work {
-        if sleeper.is_some() && known.sleeper == sleeper {
+        if known.trial || (sleeper.is_some() && known.sleeper == sleeper) {
             continue;
         }
         if !url.is_empty() && known.url.as_deref().map(normalize_url).as_deref() == Some(&url) {
@@ -1762,6 +1773,7 @@ mod tests {
             title: "Something else".to_owned(),
             url: Some("https://github.com/org/repo/issues/7/#issuecomment-1".to_owned()),
             sleeper: None,
+            trial: false,
         });
         let vetting = vet(&issue("Crash on save", "body"), &policy, &context);
         assert_eq!(vetting.kinds(), BTreeSet::from([FindingKind::Duplicate]));
@@ -1953,6 +1965,7 @@ mod tests {
             title: "Fix saving".to_owned(),
             url: None,
             sleeper: None,
+            trial: false,
         }];
         let limits = VettingLimits::default();
         let review = review_brief(

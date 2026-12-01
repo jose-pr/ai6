@@ -891,6 +891,16 @@ fn send(
     entry: &OutboxEntry,
     now: f64,
 ) -> Result<OutboxResult, SendFailure> {
+    match crate::directorates::registry::trials::marked(registry, &entry.mission_id) {
+        Ok(false) => {}
+        Ok(true) => return Err(plain("trial Missions cannot write to trackers")),
+        Err(error) => {
+            return Err(SendFailure {
+                message: error.to_string(),
+                final_error: false,
+            });
+        }
+    }
     let setup = setup_of(
         roster,
         &SourceLimits::default(),

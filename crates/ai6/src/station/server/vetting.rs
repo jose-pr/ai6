@@ -201,6 +201,24 @@ impl<'a> Round<'a> {
         if operation.vetting.review.applies(is_untrusted(brief))
             && review_configured(state, operation)
         {
+            if brief
+                .data
+                .contains_key(crate::directorates::registry::trials::TRIAL)
+            {
+                return match reviewed(state, brief) {
+                    Some(true) => Admission::Place,
+                    None => Admission::Wait,
+                    Some(false) => self.hold(
+                        operation,
+                        brief,
+                        mission_id,
+                        &review_hold(
+                            &state.station.limits().vetting,
+                            "a person must review this trial brief",
+                        ),
+                    ),
+                };
+            }
             return self.review(operation, brief, mission_id);
         }
         Admission::Place

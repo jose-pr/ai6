@@ -33,6 +33,15 @@ impl std::error::Error for SafeHouseError {}
 pub struct SafeHouse {
     run: Arc<Object<dyn SafeHouseRun>>,
     info: SafeHouseInfo,
+    trial: Option<Arc<DiscardTrial>>,
+}
+
+struct DiscardTrial(Arc<Object<dyn SafeHouseRun>>);
+
+impl Drop for DiscardTrial {
+    fn drop(&mut self) {
+        let _ = self.0.discard();
+    }
 }
 
 impl std::fmt::Debug for SafeHouse {
@@ -50,11 +59,14 @@ impl SafeHouse {
         provider: &dyn SafeHouseProvider,
         spec: &SafeHouseSpec,
     ) -> Result<Self, SafeHouseError> {
+        let trial = spec.trial == Some(true);
         let spec = spec.to_value().map_err(fail)?;
         let run = provider.open(&spec).map_err(fail)?;
         let info = SafeHouseInfo::from_value(&run.info().map_err(fail)?).map_err(fail)?;
+        let run = Arc::new(run);
         Ok(Self {
-            run: Arc::new(run),
+            trial: trial.then(|| Arc::new(DiscardTrial(run.clone()))),
+            run,
             info,
         })
     }
@@ -99,6 +111,13 @@ impl SafeHouse {
 
     /// Removes an untouched isolated safe house and keeps one that holds work.
     pub fn finish(&self) -> Result<SafeHouseReport, SafeHouseError> {
+        if self.trial.is_some() {
+            self.discard()?;
+            return Ok(SafeHouseReport {
+                kept: false,
+                ..self.active_report()
+            });
+        }
         let report = self.run.finish().map_err(fail)?;
         SafeHouseReport::from_value(&report).map_err(fail)
     }
@@ -106,6 +125,9 @@ impl SafeHouse {
     /// Saves the work so far where another Station can fetch it, leaving the working
     /// directory as it is.
     pub fn checkpoint(&self, spec: &CheckpointSpec) -> Result<SafeHouseCheckpoint, SafeHouseError> {
+        if self.trial.is_some() {
+            return Err(fail("trial safe houses cannot push"));
+        }
         let spec = spec.to_value().map_err(fail)?;
         let saved = self.run.checkpoint(&spec).map_err(fail)?;
         SafeHouseCheckpoint::from_value(&saved).map_err(fail)
@@ -290,8 +312,33 @@ mod tests {
             state_root: "/state".to_owned(),
             reopen: None,
             checkpoint: None,
+            trial: None,
             clone: None,
         }
+    }
+
+    #[test]
+    fn trial_safe_house_refuses_checkpoint_push_before_calling_the_provider() {
+        let marked = SafeHouseSpec {
+            trial: Some(true),
+            ..spec(true)
+        };
+        let house = SafeHouse::open(&Stub { history: true }, &marked).unwrap();
+        let checkpoint = CheckpointSpec {
+            remote: "origin".to_owned(),
+            message: "checkpoint".to_owned(),
+            author_name: None,
+            author_email: None,
+            branch: None,
+            fallback: None,
+            files: None,
+            exclude: None,
+            max_bytes: None,
+        };
+        assert_eq!(
+            house.checkpoint(&checkpoint).unwrap_err().to_string(),
+            "trial safe houses cannot push"
+        );
     }
 
     #[test]

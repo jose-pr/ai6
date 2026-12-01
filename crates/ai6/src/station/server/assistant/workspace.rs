@@ -391,6 +391,7 @@ pub(super) fn open_clone(
         state_root: parent.to_string_lossy().into_owned(),
         reopen: None,
         checkpoint: None,
+        trial: None,
         clone: Some(SafeHouseClone {
             path: path.to_string_lossy().into_owned(),
             create_source: create,

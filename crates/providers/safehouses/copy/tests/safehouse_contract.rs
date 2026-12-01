@@ -19,6 +19,7 @@ fn spec(source: &Path, state: &Path) -> SafeHouseSpec {
         state_root: state.to_string_lossy().into_owned(),
         reopen: None,
         checkpoint: None,
+        trial: None,
         clone: None,
     }
 }
@@ -159,6 +160,7 @@ fn a_clone_is_refused() {
     let source = root.path().join("notes");
     fs::create_dir_all(&source).unwrap();
     let cloned = SafeHouseSpec {
+        trial: None,
         clone: Some(ai6_api::safehouse::SafeHouseClone {
             path: root.path().join("clone").to_string_lossy().into_owned(),
             create_source: false,

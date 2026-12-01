@@ -727,6 +727,11 @@ impl Desk {
 
     fn check_steps(&self, checked: Checked) -> Result<Vec<StepAnswer>, String> {
         let state = &self.state;
+        if crate::directorates::registry::trials::marked(state.intake.as_ref(), &checked.mission)
+            .map_err(|error| error.to_string())?
+        {
+            return Err("trial Missions cannot take outward steps".to_owned());
+        }
         let now = state.clock.now() as f64;
         let operation = state
             .roster

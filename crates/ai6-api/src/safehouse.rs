@@ -46,6 +46,8 @@ pub struct SafeHouseSpec {
     /// directory beneath `state_root`. `branch`, `isolate`, `reopen` and `checkpoint` are then
     /// ignored; a provider that cannot clone refuses it.
     pub clone: Option<SafeHouseClone>,
+    /// A throwaway trial clone, whose base may be a commit and which may never publish.
+    pub trial: Option<bool>,
 }
 
 /// Where a cloned safe house goes. Crosses as a value, inside a [`SafeHouseSpec`].
@@ -317,6 +319,7 @@ mod tests {
                 changes: vec!["abc1234 add work".to_owned()],
             }),
             checkpoint: None,
+            trial: None,
             clone: None,
         }
     }
@@ -341,7 +344,8 @@ mod tests {
                 "reopen",
                 "source",
                 "state_root",
-                "title"
+                "title",
+                "trial"
             ]
         );
     }

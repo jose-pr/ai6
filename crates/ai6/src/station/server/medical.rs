@@ -278,7 +278,10 @@ fn launch_exposure(state: &DaemonState, mission: &Mission) -> Vec<String> {
 /// exposure the proposing Run carried into the proposal.
 pub(super) fn brief_exposure(brief: &Brief, limits: &RunLimits) -> Vec<String> {
     let mut sources = Vec::new();
-    if brief.source.starts_with(SOURCE_BRIEF_PREFIX) {
+    if brief.source.starts_with(SOURCE_BRIEF_PREFIX)
+        || crate::directorates::registry::trials::Trial::of(brief)
+            .is_ok_and(|trial| trial.is_some_and(|trial| trial.suite.is_none()))
+    {
         sources.push(BRIEF_SOURCE.to_owned());
     }
     if let Some(inherited) = brief
@@ -441,6 +444,9 @@ pub(super) fn report_incident(state: &DaemonState, mission_id: &str, kind: Incid
     else {
         return;
     };
+    if mission.trial.is_some() {
+        return;
+    }
     let Some(agent) = mission.agent_id.clone() else {
         return;
     };

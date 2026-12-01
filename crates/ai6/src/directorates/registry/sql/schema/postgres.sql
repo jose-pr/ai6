@@ -716,6 +716,13 @@ CREATE TABLE IF NOT EXISTS ai6_agent_link_codes (
     revision BIGINT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS ai6_trial_suites (
+    operation TEXT NOT NULL,
+    id TEXT NOT NULL,
+    record TEXT NOT NULL,
+    PRIMARY KEY (operation, id)
+);
+
 CREATE TABLE IF NOT EXISTS ai6_principals (
     id TEXT PRIMARY KEY,
     record TEXT NOT NULL,

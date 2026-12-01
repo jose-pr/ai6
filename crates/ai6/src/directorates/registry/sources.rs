@@ -178,6 +178,9 @@ pub(super) fn source_provenance(
 /// the data's Operation is the brief's. A brief dropped into the queue with a `source:` name
 /// has none, so nothing is posted on its behalf.
 pub fn reportable(brief: &Brief, provider: &str) -> bool {
+    if brief.data.contains_key(super::trials::TRIAL) {
+        return false;
+    }
     let source = brief.data.get("source");
     let field = |key: &str| {
         source

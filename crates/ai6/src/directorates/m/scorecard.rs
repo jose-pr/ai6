@@ -23,6 +23,8 @@ use crate::directorates::medical::usage::UsageTotals;
 use crate::directorates::registry::runs::{
     OutcomeVerdict, RunRecord, RunResult, RunStatus, RunStore,
 };
+use crate::directorates::registry::store::BriefStore;
+use crate::directorates::registry::trials::Trial;
 use crate::directorates::registry::usage::UsageStore;
 
 /// Days of runs a scorecard covers, unless the Operation sets another.
@@ -391,6 +393,28 @@ pub struct Scorecard {
     pub models: Vec<ModelCard>,
     /// Runs in the window whose record names no Agent.
     pub unattributed: u64,
+    /// Trial Runs and their grades. They never enter the standings above.
+    pub trials: Vec<TrialResult>,
+}
+
+/// One trial Run, with the suite or replay and the cost charged on its actual route.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TrialResult {
+    /// Trial Mission ID.
+    pub mission_id: String,
+    /// Its Run ID.
+    pub run_id: String,
+    /// The recorded trial instructions.
+    pub trial: Trial,
+    /// Agent that ran the trial, if attributed.
+    pub agent: Option<String>,
+    /// Grader result, absent if the trial did not finish its work.
+    pub passed: Option<bool>,
+    /// Provider usage recorded on the Run.
+    pub usage: UsageTotals,
+    /// Elapsed seconds between opening and closing the Run.
+    pub wall_seconds: Option<f64>,
 }
 
 type RouteKey = (String, Option<String>, Option<String>);
@@ -408,21 +432,54 @@ pub fn from_registry<R>(
     now: f64,
 ) -> std::io::Result<Scorecard>
 where
-    R: RunStore + UsageStore + ?Sized,
+    R: RunStore + UsageStore + BriefStore + ?Sized,
 {
-    let runs = registry.runs()?;
-    let missions: std::collections::BTreeSet<&str> = runs
-        .iter()
-        .filter(|run| run.operation.as_deref() == Some(operation))
-        .map(|run| run.mission_id.as_str())
-        .collect();
+    let mut runs = registry.runs()?;
+    let from = (policy.window_days > 0).then_some(now - policy.window_days as f64 * DAY_SECS);
+    runs.retain(|run| {
+        run.operation.as_deref() == Some(operation)
+            && from.is_none_or(|from| run.closed_at.or(run.opened_at).is_some_and(|at| at >= from))
+    });
+    let missions: std::collections::BTreeSet<String> =
+        runs.iter().map(|run| run.mission_id.clone()).collect();
     let mut usage = BTreeMap::new();
+    let mut marked = BTreeMap::new();
     for mission in missions {
-        if let Some(ledger) = registry.mission_usage(Some(operation), mission)? {
+        if let Some(ledger) = registry.mission_usage(Some(operation), &mission)? {
             usage.extend(ledger.runs);
         }
+        if let Some(filed) = registry.filed_brief(&mission)?
+            && let Some(trial) = Trial::of(&filed.brief)?
+        {
+            let passed = filed
+                .outcome
+                .as_ref()
+                .and_then(|outcome| outcome["trial"]["passed"].as_bool());
+            marked.insert(mission, (trial, passed));
+        }
     }
-    Ok(Scorecard::build(operation, &runs, &usage, policy, now))
+    let mut trials = Vec::new();
+    runs.retain(|run| {
+        let Some((trial, passed)) = marked.get(&run.mission_id) else {
+            return true;
+        };
+        trials.push(TrialResult {
+            mission_id: run.mission_id.clone(),
+            run_id: run.id.clone(),
+            trial: trial.clone(),
+            agent: run.launch.as_ref().and_then(|launch| launch.agent.clone()),
+            passed: *passed,
+            usage: usage.get(&run.id).copied().unwrap_or_default(),
+            wall_seconds: run
+                .opened_at
+                .zip(run.closed_at)
+                .map(|(start, end)| (end - start).max(0.0)),
+        });
+        false
+    });
+    let mut card = Scorecard::build(operation, &runs, &usage, policy, now);
+    card.trials = trials;
+    Ok(card)
 }
 
 impl Scorecard {
@@ -518,6 +575,7 @@ impl Scorecard {
                 })
                 .collect(),
             unattributed,
+            trials: Vec::new(),
         }
     }
 }
@@ -526,6 +584,52 @@ impl Scorecard {
 mod tests {
     use super::*;
     use crate::directorates::registry::runs::RunLaunch;
+
+    #[test]
+    fn trial_runs_and_their_grades_are_separate_from_real_work() {
+        use crate::directorates::registry::runs::NewRun;
+        use crate::directorates::registry::store::FileRegistry;
+        let root = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(root.path());
+        let mut brief = crate::directorates::registry::suite::brief("trial");
+        brief.operation = Some("G".to_owned());
+        crate::directorates::registry::trials::mark_example(&mut brief);
+        registry.submit_brief(&brief).unwrap();
+        let claimed = registry.claim_new(Some(&brief.key())).unwrap().unwrap();
+        registry
+            .finish(
+                &claimed,
+                &serde_json::json!({"trial": {"passed": true}}),
+                true,
+                None,
+                None,
+            )
+            .unwrap();
+        for (run, mission) in [
+            ("real-run", "real-mission"),
+            ("trial-run", brief.key().as_str()),
+        ] {
+            let mut launch = RunLaunch::new("mock", "pipe", "/work");
+            launch.agent = Some("007".to_owned());
+            registry
+                .open_run(
+                    NewRun::new(run, mission, "station")
+                        .with_operation("G")
+                        .with_launch(launch),
+                    crate::DEFAULT_LEASE,
+                )
+                .unwrap();
+        }
+        let policy = ScorecardPolicy {
+            window_days: 0,
+            ..ScorecardPolicy::default()
+        };
+        let card = from_registry(&registry, "G", &policy, 1.0).unwrap();
+        assert_eq!(card.agents[0].standing.count(Judgment::Running), 1);
+        assert_eq!(card.trials.len(), 1);
+        assert_eq!(card.trials[0].run_id, "trial-run");
+        assert_eq!(card.trials[0].passed, Some(true));
+    }
 
     fn attempt(id: &str, agent: &str, model: &str, state: &str, reason: Option<&str>) -> RunRecord {
         RunRecord {
