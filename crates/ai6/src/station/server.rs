@@ -52,6 +52,8 @@ mod pairing;
 #[cfg(test)]
 mod placement_tests;
 mod promotion;
+#[cfg(test)]
+mod purged_tests;
 mod recovery;
 mod reload;
 #[cfg(feature = "cables-mcp")]
@@ -2779,6 +2781,7 @@ fn fence_out(state: &DaemonState, mission_id: &str) {
 fn check_in_round(state: &DaemonState) {
     renew_run_leases(state);
     health::surrender_stuck(state);
+    drop_purged(state);
     // The Registry is asked who holds Headquarters only when a check is due, so a check-in's
     // statements do not grow with it.
     if health::canary_due(state, unix_now()) && holds_headquarters_now(state) {
@@ -4829,6 +4832,70 @@ fn forget_start_failures(state: &DaemonState, gone: impl Fn(&str) -> bool) {
         reasons.retain(|(daemon, mission), _| *daemon != daemon_key(state) || !gone(mission));
     }
     state.failed_routes.retain(|mission| !gone(mission));
+}
+
+/// How many finished Missions of the book one check-in asks the Registry about, so a book of
+/// thousands does not make the check-in's statements grow with it; each round takes the next
+/// ones, and a round covers a book this size whole.
+const PURGE_CHECKS: usize = 64;
+
+/// Where the next round of [`drop_purged`] starts in the book.
+static PURGE_CURSOR: AtomicUsize = AtomicUsize::new(0);
+
+/// Drops the finished Missions of this Station's book whose brief is gone from the Registry,
+/// as when a person deleted the Mission: nothing is left to settle or show, and the Mission
+/// would otherwise stay on this Station's board and check-in until it restarted. A Registry
+/// that cannot be read drops nothing; a Mission that came from no brief is never dropped.
+fn drop_purged(state: &DaemonState) {
+    let finished: Vec<(String, Option<String>)> = state
+        .missions
+        .lock()
+        .map(|missions| {
+            missions
+                .list()
+                .into_iter()
+                .filter(|mission| {
+                    is_terminal_state(mission.state) && mission.brief_digest.is_some()
+                })
+                .map(|mission| {
+                    (
+                        mission.mission_id.as_str().to_owned(),
+                        mission.operation_id.clone(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if finished.is_empty() {
+        return;
+    }
+    let start = PURGE_CURSOR.load(Ordering::Relaxed) % finished.len();
+    let round = finished.len().min(PURGE_CHECKS);
+    PURGE_CURSOR.store((start + round) % finished.len(), Ordering::Relaxed);
+    for (id, operation) in finished.iter().cycle().skip(start).take(round) {
+        if !matches!(state.intake.filed_brief(id), Ok(None)) {
+            continue;
+        }
+        let dropped = state
+            .missions
+            .lock()
+            .is_ok_and(|mut missions| missions.forget_settled(id).unwrap_or(false));
+        if !dropped {
+            continue;
+        }
+        forget_start_failures(state, |gone| gone == id);
+        eprintln!("ai6: Mission {id:?} is dropped: its brief was deleted from the Registry");
+        if let Some(operation) = operation {
+            let event =
+                TimelineEvent::new("mission", "dropped", operation, state.clock.now() as f64)
+                    .station(state.station_id.clone())
+                    .mission(id)
+                    .detail("reason", "its brief was deleted from the Registry");
+            if let Err(error) = state.intake.record_event(&event) {
+                eprintln!("ai6: timeline event of Mission {id:?} was not written: {error}");
+            }
+        }
+    }
 }
 
 /// Why a queued Mission's brief no longer calls for it on this Station, from the Registry:

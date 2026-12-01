@@ -768,6 +768,29 @@ impl MissionStore {
         Ok(true)
     }
 
+    /// Takes a finished Mission (done, failed, blown or abandoned) out of the book with
+    /// everything the book keeps for it: its brief was deleted from the Registry, so nothing is
+    /// left for this Station to settle or show. `false` for a Mission in any other state, or none.
+    pub fn forget_settled(&mut self, mission_id: &str) -> Result<bool, MissionError> {
+        if self.missions.get(mission_id).is_none_or(|mission| {
+            !matches!(
+                mission.state,
+                MissionState::Done
+                    | MissionState::Failed
+                    | MissionState::Blown
+                    | MissionState::Abandoned
+            )
+        }) {
+            return Ok(false);
+        }
+        let mut next = self.missions.clone();
+        next.remove(mission_id);
+        let mut operations = self.operations.clone();
+        operations.remove(mission_id);
+        self.commit_with(next, operations)?;
+        Ok(true)
+    }
+
     /// Quarantines an active Mission: its work stops and only an operator moves it on.
     ///
     /// Quarantining again is harmless. Finished Missions are left alone.
