@@ -1504,7 +1504,7 @@ async fn handle_permission(
     let (tx, rx) = oneshot::channel::<Option<bool>>();
     let bounds = cfg.bounds();
     let timeout = cfg.own_agent.permission_timeout.0;
-    let input = shown_input(&raw_input, card_bytes);
+    let input = shown_input(&assistant, &conversation_id, &raw_input, card_bytes);
     let mut card = json!({
         "id": request_id,
         "title": title,
@@ -1586,12 +1586,20 @@ fn note_permanent_allowance(assistant: &Assistant, conversation_id: &str, title:
 /// What a card names as a tool's kind: a word, never a paragraph.
 const KIND_BYTES: usize = 32;
 
-/// A tool's input for the card: its JSON as text, cut to `limit` bytes.
-fn shown_input(input: &Value, limit: usize) -> Value {
+/// A tool's input for the card: its JSON as text, with the person's tokens taken out as the log
+/// does, and cut to `limit` bytes.
+fn shown_input(assistant: &Assistant, conversation_id: &str, input: &Value, limit: usize) -> Value {
     if input.is_null() {
         return Value::Null;
     }
-    let text = input.to_string();
+    let secrets = assistant
+        .desk()
+        .store
+        .conversations
+        .get(conversation_id)
+        .map(|conv| conv.secrets())
+        .unwrap_or_default();
+    let text = super::log::redact(&input.to_string(), &secrets);
     let shown = cut(&text, limit);
     Value::String(if shown.len() < text.len() {
         format!("{shown}...")

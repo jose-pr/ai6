@@ -1,5 +1,6 @@
 //! Integration tests for Moneypenny conversations running over a person's linked own agent.
 
+use ai6::AssistantLogStore as _;
 use serde_json::{Value, json};
 
 use super::super::*;
@@ -1579,5 +1580,78 @@ async fn what_an_agent_names_is_cut_and_its_commands_are_checked_and_its_input_i
     let names: Vec<&str> = commands.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["ok", "fine"]);
     assert!(commands.iter().all(|c| c.description.len() <= 64));
+    relay.finished().await;
+}
+
+#[tokio::test]
+async fn a_tool_s_input_on_a_card_has_the_tokens_taken_out_as_the_log_does() {
+    let (served, mut relay, link_id) = setup_confirmed_agent(
+        AssistantConfig::default(),
+        &[("FAKE_ASK", "execute"), ("FAKE_ASK_TOKEN", "1")],
+    )
+    .await;
+    let (mut socket, ready) = open_ws_with_hello(&served, own_agent_hello(&served, &link_id)).await;
+    let conversation = ready["conversation"].as_str().unwrap().to_owned();
+    let token = agent_token(&served, &mut socket, &conversation).await;
+    ws_send(&mut socket, json!({"type": "message", "text": "go"})).await;
+    let card = super::receive_until(&mut socket, |frame| {
+        frame["type"] == "entry" && frame["entry"]["role"] == "permission"
+    })
+    .await
+    .pop()
+    .unwrap();
+    let input = card["entry"]["data"]["input"].as_str().unwrap();
+    assert!(!input.contains(&token), "{input}");
+    assert!(input.contains("[redacted]"), "{input}");
+    ws_send(
+        &mut socket,
+        json!({"type": "permission", "request": card["entry"]["data"]["id"], "allow": false}),
+    )
+    .await;
+    collect_until_idle(&mut socket).await;
+    relay.finished().await;
+}
+
+#[tokio::test]
+async fn the_log_keeps_a_permission_card_s_title_and_kind_and_never_the_tool_s_input() {
+    let (served, mut relay, link_id) = setup_confirmed_agent(
+        AssistantConfig::default(),
+        &[
+            ("FAKE_ASK", "execute"),
+            ("FAKE_ASK_INPUT", r#"{"secret_arg": "SECRET-INPUT-VALUE"}"#),
+        ],
+    )
+    .await;
+    let (mut socket, ready) = open_ws_with_hello(&served, own_agent_hello(&served, &link_id)).await;
+    let conversation = ready["conversation"].as_str().unwrap().to_owned();
+    ws_send(&mut socket, json!({"type": "message", "text": "go"})).await;
+    let card = super::receive_until(&mut socket, |frame| {
+        frame["type"] == "entry" && frame["entry"]["role"] == "permission"
+    })
+    .await
+    .pop()
+    .unwrap();
+    // The person sees what the tool is given, shortened.
+    assert!(
+        card["entry"]["data"]["input"]
+            .as_str()
+            .is_some_and(|input| input.contains("SECRET-INPUT-VALUE")),
+        "{card}"
+    );
+    ws_send(
+        &mut socket,
+        json!({"type": "permission", "request": card["entry"]["data"]["id"], "allow": true}),
+    )
+    .await;
+    collect_until_idle(&mut socket).await;
+    served.assistant.flush_log().await;
+    let rows = served.registry.assistant_log(&conversation).unwrap();
+    let kept = serde_json::to_string(&rows).unwrap();
+    assert!(!kept.contains("SECRET-INPUT-VALUE"), "{kept}");
+    assert!(
+        rows.iter()
+            .any(|row| row.kind.starts_with("permission") && kept.contains("Use a tool")),
+        "{kept}"
+    );
     relay.finished().await;
 }

@@ -369,13 +369,24 @@ impl Conversation {
             return;
         }
         let turn = harness.then(|| self.turn());
-        let secrets: Vec<String> = [
-            Some(self.bearer.clone()),
-            self.token.as_ref().map(|token| token.0.clone()),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
+        let secrets = self.secrets();
+        // What an agent's tool was given stays on the card the person sees; the log keeps its
+        // title and kind.
+        let without_input;
+        let data = match data {
+            Some(card)
+                if matches!(kind, "permission" | super::log::PERMISSION_STATUS)
+                    && card.get("input").is_some() =>
+            {
+                let mut card = card.clone();
+                if let Some(fields) = card.as_object_mut() {
+                    fields.remove("input");
+                }
+                without_input = card;
+                Some(&without_input)
+            }
+            other => other,
+        };
         let mut entry = ai6::AssistantLogEntry::new(
             self.id.as_str(),
             self.person_id.as_str(),
@@ -392,6 +403,17 @@ impl Conversation {
         if let Some(log) = &self.log {
             log.send(entry);
         }
+    }
+
+    /// The person's access token and the tool token, which no entry may carry.
+    pub(crate) fn secrets(&self) -> Vec<String> {
+        [
+            Some(self.bearer.clone()),
+            self.token.as_ref().map(|token| token.0.clone()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 
     /// Whether another row may be logged now: an own agent's conversation writes at most

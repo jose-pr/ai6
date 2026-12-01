@@ -2,11 +2,11 @@
 //! in its environment: `FAKE_ECHO_ENV=NAME` makes its reply carry that variable's value,
 //! `FAKE_ASK=KIND` has it ask leave to use a tool of that kind and report the answer
 //! (`FAKE_ASK_SESSION=ID` asks as that session, `FAKE_ASK_OPTIONS=JSON` offers those options),
-//! `FAKE_ASK_FLOOD=N` sends N requests at once, `FAKE_IDLE_UPDATES=N` volunteers N message
-//! chunks after `session/new`,
-//! `FAKE_ASK_TITLE=TEXT` and `FAKE_TOOL_TITLE=TEXT` name the tool it asks about and the one it
-//! runs, `FAKE_COMMAND_PADDING=N` lengthens each `FAKE_COMMANDS` description by N bytes,
-//! `FAKE_MODE_UPDATES=1` has `session/set_mode` report a `current_mode_update`,
+//! `FAKE_ASK_TOKEN=1` puts the MCP server's authorization header in the tool's input,
+//! `FAKE_ASK_FLOOD=N` sends N requests at once, `FAKE_ASK_TITLE=TEXT` and `FAKE_TOOL_TITLE=TEXT`
+//! name the tool it asks about and the one it runs, `FAKE_COMMAND_PADDING=N` lengthens each
+//! `FAKE_COMMANDS` description by N bytes, `FAKE_IDLE_UPDATES=N` volunteers N message chunks
+//! after `session/new`, `FAKE_MODE_UPDATES=1` has `session/set_mode` report a `current_mode_update`,
 //! `FAKE_UNASKED=KIND` runs such a tool without asking, `FAKE_COST=AMOUNT` reports a cost,
 //! `FAKE_STOP=REASON` ends the turn with that stop reason, `FAKE_ERROR=1` fails the prompt,
 //! `FAKE_ERROR_DATA=JSON` fails it as an internal error carrying that `data`,
@@ -706,9 +706,13 @@ fn handle(
                             "toolCall": {"toolCallId": "t1",
                                          "title": var("FAKE_ASK_TITLE").unwrap_or_else(|| "Use a tool".to_owned()),
                                          "kind": kind,
-                                         "status": "pending", "rawInput": var("FAKE_ASK_INPUT")
-                                             .and_then(|input| serde_json::from_str::<Value>(&input).ok())
-                                             .unwrap_or_else(|| json!({"command": "git push origin main"}))},
+                                         "status": "pending", "rawInput": if var("FAKE_ASK_TOKEN").is_some() {
+                                             json!({"authorization": servers[0]["headers"][0]["value"]})
+                                         } else {
+                                             var("FAKE_ASK_INPUT")
+                                                 .and_then(|input| serde_json::from_str::<Value>(&input).ok())
+                                                 .unwrap_or_else(|| json!({"command": "git push origin main"}))
+                                         }},
                             "options": var("FAKE_ASK_OPTIONS")
                                 .and_then(|options| serde_json::from_str::<Value>(&options).ok())
                                 .unwrap_or_else(|| json!([
