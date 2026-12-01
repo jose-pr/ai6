@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::path::Path as FsPath;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use ai6::directorates::registry::backend::*;
@@ -96,6 +96,9 @@ struct Conn {
     /// Its stream was opened on a confirmed link and may be given tools. The conversation that attaches later reads this and
     /// gives a pending link's connection no tool and no MCP token.
     tools: AtomicBool,
+    /// The lines of the `acp/1` stream while a conversation is attached; with none, what the
+    /// agent says is read and dropped.
+    wire: Mutex<Option<Wire>>,
     /// The link it serves, once it is known and counted among the live ones.
     link: Mutex<Option<AgentLinkRecord>>,
     /// The place it holds while its key has no link.
@@ -111,6 +114,7 @@ impl Conn {
             bound: AtomicBool::new(false),
             refused: AtomicBool::new(false),
             tools: AtomicBool::new(false),
+            wire: Mutex::new(None),
             link: Mutex::new(None),
             place: Mutex::new(None),
         }
@@ -386,7 +390,7 @@ impl Links {
     }
 
     /// Ends the connection of link `link_id`; true when one was up.
-    fn close_link(&self, link_id: &str) -> bool {
+    pub(crate) fn close_link(&self, link_id: &str) -> bool {
         match self.live().get(link_id) {
             Some(conn) => {
                 conn.close();
@@ -396,7 +400,7 @@ impl Links {
         }
     }
 
-    fn connected(&self, link_id: &str) -> bool {
+    pub(crate) fn connected(&self, link_id: &str) -> bool {
         self.live().get(link_id).is_some_and(|conn| !conn.closed())
     }
 
@@ -751,15 +755,107 @@ fn handle(
     hold(stream, conn);
 }
 
-/// Keeps `stream` until it ends or the connection is closed.
+/// How long the stream is read before the lines to send are looked at again.
+const STREAM_POLL: Duration = Duration::from_millis(25);
+
+/// Both ends of the lines a conversation and a relay's stream pass between them.
+struct Wire {
+    to_agent: mpsc::Receiver<Vec<u8>>,
+    from_agent: mpsc::Sender<Vec<u8>>,
+}
+
+/// The conversation's end of a link's `acp/1` stream: one JSON-RPC message a call, as the agent
+/// wrote it. It ends when the connection does.
+pub(crate) struct Attachment {
+    to_agent: mpsc::Sender<Vec<u8>>,
+    from_agent: mpsc::Receiver<Vec<u8>>,
+    conn: Arc<Conn>,
+}
+
+impl Attachment {
+    /// Sends one message to the agent; false when the connection is gone.
+    #[allow(
+        dead_code,
+        reason = "no conversation attaches until it runs on the link"
+    )]
+    pub(crate) fn send(&self, line: Vec<u8>) -> bool {
+        !self.conn.closed() && self.to_agent.send(line).is_ok()
+    }
+
+    /// The agent's next message, `None` when none came within `wait` or the connection ended.
+    #[allow(
+        dead_code,
+        reason = "no conversation attaches until it runs on the link"
+    )]
+    pub(crate) fn receive(&self, wait: Duration) -> Option<Vec<u8>> {
+        self.from_agent.recv_timeout(wait).ok()
+    }
+
+    /// Whether the connection has ended.
+    #[allow(
+        dead_code,
+        reason = "no conversation attaches until it runs on the link"
+    )]
+    pub(crate) fn ended(&self) -> bool {
+        self.conn.closed()
+    }
+}
+
+impl Links {
+    /// Attaches to the live connection of `link_id`, only when its stream was opened on a
+    /// confirmed link: a pending link's stream stays unread. A second attachment replaces the
+    /// first.
+    #[allow(
+        dead_code,
+        reason = "no conversation attaches until it runs on the link"
+    )]
+    pub(crate) fn attach(&self, link_id: &str) -> Option<Attachment> {
+        let conn = self.live().get(link_id).cloned()?;
+        if conn.closed() || !conn.tools.load(Ordering::SeqCst) {
+            return None;
+        }
+        let (to_agent, outgoing) = mpsc::channel();
+        let (incoming, from_agent) = mpsc::channel();
+        *conn.wire.lock().unwrap_or_else(PoisonError::into_inner) = Some(Wire {
+            to_agent: outgoing,
+            from_agent: incoming,
+        });
+        Some(Attachment {
+            to_agent,
+            from_agent,
+            conn,
+        })
+    }
+}
+
+/// Keeps `stream` until it ends or the connection is closed, passing lines to and from an
+/// attached conversation.
 fn hold(stream: &dyn LinkStream, conn: &Conn) {
     loop {
         if conn.closed() {
             return;
         }
-        match stream.receive(Some(Duration::from_millis(250))) {
-            // What the agent says is read by the conversation that attaches here later.
-            Ok(Some(_)) | Err(Failure::Timeout) => {}
+        // The lock is held only to move lines, never while the stream is read.
+        let outgoing = {
+            let attached = conn.wire.lock().unwrap_or_else(PoisonError::into_inner);
+            attached
+                .as_ref()
+                .map(|wire| wire.to_agent.try_iter().collect::<Vec<_>>())
+                .unwrap_or_default()
+        };
+        for line in outgoing {
+            if stream.send(&line).is_err() {
+                return;
+            }
+        }
+        match stream.receive(Some(STREAM_POLL)) {
+            Ok(Some(line)) => {
+                let attached = conn.wire.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(wire) = attached.as_ref() {
+                    let _ = wire.from_agent.send(line);
+                }
+            }
+            Err(Failure::Timeout) => {}
             Ok(None) | Err(_) => return,
         }
     }

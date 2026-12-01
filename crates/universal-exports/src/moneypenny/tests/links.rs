@@ -164,7 +164,7 @@ fn hold(
 }
 
 /// Waits up to ten seconds for `condition`.
-async fn until(what: &str, mut condition: impl FnMut() -> bool) {
+pub(super) async fn until(what: &str, mut condition: impl FnMut() -> bool) {
     for _ in 0..500 {
         if condition() {
             return;
@@ -185,7 +185,7 @@ async fn ask(served: &Served, bearer: &str) -> reqwest::Response {
 }
 
 /// A code of `bearer`'s, and the gateway's peer id.
-async fn new_code(served: &Served, bearer: &str) -> (String, String) {
+pub(super) async fn new_code(served: &Served, bearer: &str) -> (String, String) {
     let answered = ask(served, bearer).await;
     assert_eq!(answered.status(), 200);
     let body: Value = answered.json().await.unwrap();
@@ -203,7 +203,7 @@ fn hello(code: &str, label: &str) -> Option<Vec<u8>> {
     )
 }
 
-fn links_of(served: &Served, person: &str) -> Vec<ai6::AgentLinkRecord> {
+pub(super) fn links_of(served: &Served, person: &str) -> Vec<ai6::AgentLinkRecord> {
     served.registry.agent_links(Some(person)).unwrap()
 }
 
@@ -626,7 +626,7 @@ async fn past_links_per_person_the_code_is_refused_naming_the_setting() {
 }
 
 /// `url` of a route of the gateway at `served`.
-fn route(served: &Served, path: &str) -> String {
+pub(super) fn route(served: &Served, path: &str) -> String {
     format!("{}{path}", served.base)
 }
 

@@ -6861,6 +6861,7 @@ mod mission_loop;
 mod opening;
 mod privacy;
 mod proposals;
+mod relay;
 mod sharing;
 mod sources;
 mod transcripts;
