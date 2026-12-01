@@ -1,5 +1,9 @@
 //! Guatiao provider discovery and construction for the daemon.
 
+mod sources;
+#[cfg(test)]
+mod sources_tests;
+
 use core::fmt;
 use std::collections::BTreeMap;
 use std::env::consts::DLL_EXTENSION;
@@ -85,6 +89,10 @@ pub struct PluginScanSummary {
     /// Old verified copies this scan left, with why: another process holds them, or they could
     /// not be removed. The next scan tries again.
     pub verified_held: Vec<String>,
+    /// What a source file said about itself the first time it served (`isolation`, `home`), as
+    /// `FILE: subject: words`: for example that the environment reaches an interpreter.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// One AI6 provider library a scan found.
@@ -115,6 +123,7 @@ pub struct PluginPolicy {
     pins: PinSet,
     verified_dir: Option<PathBuf>,
     keep_verified: KeepVerified,
+    source_settings: BTreeMap<String, guatiao::Map>,
 }
 
 impl Default for PluginPolicy {
@@ -125,6 +134,7 @@ impl Default for PluginPolicy {
             pins: PinSet::new(),
             verified_dir: None,
             keep_verified: KeepVerified::default(),
+            source_settings: BTreeMap::new(),
         }
     }
 }
@@ -140,6 +150,7 @@ impl PluginPolicy {
             pins: pins.unwrap_or_default(),
             verified_dir: Some(verified_dir.into()),
             keep_verified: KeepVerified::default(),
+            source_settings: BTreeMap::new(),
         }
     }
 
@@ -195,6 +206,15 @@ impl PluginPolicy {
     #[must_use]
     pub fn with_keep_verified(mut self, keep: KeepVerified) -> Self {
         self.keep_verified = keep;
+        self
+    }
+
+    /// Configures the source files of type `serves` (`python`, `js`, ...) with `settings`, as
+    /// their own documentation names the keys (`isolation`, `paths`, `home`, `limits`). The
+    /// scan sets `manifests` and `kinds` itself, over any given here.
+    #[must_use]
+    pub fn source_settings(mut self, serves: impl Into<String>, settings: guatiao::Map) -> Self {
+        self.source_settings.insert(serves.into(), settings);
         self
     }
 
@@ -277,6 +297,8 @@ pub struct Plugins {
     defaults: BTreeMap<String, Value>,
     /// A shared lock on each verified copy the registry mapped, kept as long as the mapping.
     _held_copies: ManuallyDrop<Vec<File>>,
+    /// The kind descriptions written for the sources of scripts, kept as long as they may read them.
+    _kinds: Option<tempfile::TempDir>,
     /// Transports a test stands in for a provider with, by the provider ID a Theater names.
     #[cfg(test)]
     stand_ins: std::sync::Mutex<BTreeMap<String, StandIn>>,
@@ -320,6 +342,9 @@ impl Plugins {
             .filter(|_| policy.profile == PluginProfile::Strict);
         let scanning = verified.map(enter_verified);
         let mut holds = Vec::new();
+        let mut script_holds = Vec::new();
+        let mut source_files = Vec::new();
+        let mut scripts = Vec::new();
         if policy.profile == PluginProfile::Off {
             summary
                 .weakened
@@ -327,6 +352,16 @@ impl Plugins {
             for path in paths {
                 search.push(path.clone());
             }
+            for candidate in candidates(paths, &mut summary) {
+                if let Some(serves) = sources::source_of(&candidate) {
+                    source_files.push(sources::AcceptedSource {
+                        shown: candidate.display().to_string(),
+                        path: candidate,
+                        serves,
+                    });
+                }
+            }
+            scripts.extend(sources::unchecked(paths, &mut summary));
         } else {
             let mut chosen = Vec::new();
             for candidate in candidates(paths, &mut summary) {
@@ -354,19 +389,38 @@ impl Plugins {
                     ));
                     continue;
                 }
+                if let Some(serves) = sources::source_of(&load) {
+                    source_files.push(sources::AcceptedSource {
+                        path: load.clone(),
+                        shown: candidate.display().to_string(),
+                        serves,
+                    });
+                    found_at.insert(load, candidate);
+                    continue;
+                }
                 found_at.insert(load.clone(), candidate);
                 search.push(load);
             }
+            scripts = sources::check_scripts(
+                paths,
+                policy,
+                true,
+                &mut summary,
+                &mut found_at,
+                &mut script_holds,
+            );
         }
         let report = scan_path_with(&mut registry, &search, Order::Ascending, declares_ai6_kind);
         let shown = |path: &PathBuf| found_at.get(path).unwrap_or(path).display().to_string();
         summary
             .loaded
             .extend(report.loaded.iter().map(|(path, _)| shown(path)));
+        // A source file is added below, not mapped as a library: it is no skip.
         summary.skipped.extend(
             report
                 .skipped
                 .iter()
+                .filter(|(_, reason)| !matches!(reason, guatiao::library::Skipped::Source { .. }))
                 .map(|(path, reason)| format!("{}: {reason:?}", shown(path))),
         );
         summary.failed.extend(
@@ -381,9 +435,29 @@ impl Plugins {
                 .iter()
                 .map(|(path, reason)| format!("{}: {reason}", shown(path))),
         );
-        let mut held_copies = Vec::new();
+        let kinds = if scripts.is_empty() {
+            None
+        } else {
+            sources::describe_kinds(&mut summary)
+        };
+        if let Some((_, file)) = &kinds {
+            sources::serve(
+                &mut registry,
+                &source_files,
+                &scripts,
+                &policy.source_settings,
+                file,
+                &mut summary,
+            );
+        }
+        let mut held_copies = script_holds;
         if let (Some(directory), Some(scanning)) = (verified, scanning) {
             // Before the scan's own lock goes, so no clearing elsewhere can come between.
+            for source in &source_files {
+                if let Some(at) = holds.iter().position(|held| held.copy == source.path) {
+                    held_copies.push(holds.swap_remove(at).file);
+                }
+            }
             held_copies.extend(
                 report
                     .loaded
@@ -409,6 +483,7 @@ impl Plugins {
             summary,
             defaults: BTreeMap::new(),
             _held_copies: ManuallyDrop::new(held_copies),
+            _kinds: kinds.map(|(dir, _)| dir),
             #[cfg(test)]
             stand_ins: std::sync::Mutex::default(),
         }
@@ -442,6 +517,7 @@ impl Plugins {
             summary: PluginScanSummary::default(),
             defaults: BTreeMap::new(),
             _held_copies: ManuallyDrop::new(Vec::new()),
+            _kinds: None,
             #[cfg(test)]
             stand_ins: std::sync::Mutex::default(),
         }
@@ -1059,26 +1135,35 @@ fn register_host_providers(registry: &mut Registry) {
 
 /// The filter a scan applies to what a library declares: one of AI6's own kinds.
 fn declares_ai6_kind(declared: &Declared) -> Result<(), String> {
-    if declared.kinds().any(|kind| {
-        kind.starts_with(KIND_PREFIX)
-            || matches!(
-                kind,
-                "ai6_agent_handler"
-                    | "ai6_terminal"
-                    | "ai6_safehouse"
-                    | "host_exec"
-                    | "host_files"
-                    | "host_terminal"
-                    | "ai6_theater_provider"
-                    | "ai6_source"
-                    | "ai6_tracker"
-                    | "ai6_secret"
-            )
-    }) {
+    if declared.kinds().any(is_ai6_kind) {
         Ok(())
     } else {
         Err("it declares no supported AI6 provider kind".to_string())
     }
+}
+
+/// Whether `kind` is one the Station serves.
+fn is_ai6_kind(kind: &str) -> bool {
+    kind.starts_with(KIND_PREFIX)
+        || matches!(
+            kind,
+            "ai6_agent_handler"
+                | "ai6_terminal"
+                | "ai6_safehouse"
+                | "host_exec"
+                | "host_files"
+                | "host_terminal"
+                | "ai6_theater_provider"
+                | "ai6_source"
+                | "ai6_tracker"
+                | "ai6_secret"
+        )
+}
+
+/// Whether the library at `path` is a source file (it declares `source=`), which the scan adds
+/// as a source and does not map as a library.
+fn declares_source(declared: &Declared) -> bool {
+    declared.values("source").next().is_some()
 }
 
 /// The library files on `paths`, as Guatiao's scan finds them: a directory's files with the
@@ -1138,6 +1223,8 @@ fn check_candidate(
     let shown = candidate.display().to_string();
     let not_ai6 = match probe(candidate) {
         Err(_) => Some("not a library this build can examine".to_owned()),
+        // A source file runs code the Station maps, so it is checked as a library is.
+        Ok(probed) if declares_source(&probed.declared) => None,
         Ok(probed) if !probed.entry => Some("no Guatiao entry symbol".to_owned()),
         Ok(probed) => declares_ai6_kind(&probed.declared).err(),
     };
@@ -1254,6 +1341,9 @@ fn declared_in(bytes: &[u8]) -> Result<Declared, String> {
         .sync_all()
         .map_err(|error| error.to_string())?;
     let probed = probe(copy.path()).map_err(|error| error.to_string())?;
+    if declares_source(&probed.declared) {
+        return Ok(probed.declared);
+    }
     if !probed.entry {
         return Err("no Guatiao entry symbol".to_owned());
     }
@@ -1485,7 +1575,6 @@ fn clear_verified(
     let used: Vec<&std::ffi::OsStr> = used.keys().filter_map(|copy| copy.file_name()).collect();
     let mut unused: Vec<(std::time::SystemTime, PathBuf)> = listing
         .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .filter(|entry| is_verified_copy(&entry.path()) && !used.contains(&&*entry.file_name()))
         .map(|entry| {
             let written = entry.metadata().and_then(|metadata| metadata.modified());
@@ -1505,8 +1594,13 @@ fn clear_verified(
 
 /// Whether `path` is named as [`copy_verified`] names a copy.
 fn is_verified_copy(path: &Path) -> bool {
+    let expected = if path.is_dir() {
+        sources::SCRIPT_COPY
+    } else {
+        DLL_EXTENSION
+    };
     path.extension()
-        .is_some_and(|extension| extension == DLL_EXTENSION)
+        .is_some_and(|extension| extension == expected)
         && path
             .file_name()
             .is_some_and(|name| name.to_string_lossy().starts_with("sha256-"))
@@ -1514,6 +1608,16 @@ fn is_verified_copy(path: &Path) -> bool {
 
 /// Removes a copy unless a process holds it ([`hold_copy`]).
 fn remove_copy(copy: &Path) -> std::io::Result<()> {
+    if copy.is_dir() {
+        let held = File::open(copy.join(".held"))?;
+        held.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => std::io::Error::other("another process holds it"),
+            TryLockError::Error(error) => error,
+        })?;
+        drop(held);
+        sources::make_writable(copy)?;
+        return std::fs::remove_dir_all(copy);
+    }
     let file = File::open(copy)?;
     file.try_lock().map_err(|error| match error {
         TryLockError::WouldBlock => std::io::Error::other("another process holds it"),
@@ -1531,12 +1635,27 @@ fn verify_ed25519(key: &PublisherKey, message: &[u8], signature: &[u8]) -> bool 
 
 /// The file name a pin-set entry or a signature uses for the AI6 provider library at `path`.
 fn provider_library_name(path: &Path) -> std::io::Result<String> {
-    let probed = probe(path)?;
-    if !probed.entry || declares_ai6_kind(&probed.declared).is_err() {
-        return Err(std::io::Error::new(
+    let not_one = || {
+        std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
-            "not an AI6 provider library",
-        ));
+            "not an AI6 provider library, source file or script manifest",
+        )
+    };
+    let is_manifest = path
+        .file_name()
+        .is_some_and(|name| sources::is_manifest_name(&name.to_string_lossy()));
+    if is_manifest {
+        let script = sources::read_manifest(path).map_err(|_| not_one())?;
+        if !script.kinds.iter().any(|kind| is_ai6_kind(kind)) {
+            return Err(not_one());
+        }
+    } else {
+        let probed = probe(path)?;
+        if !declares_source(&probed.declared)
+            && (!probed.entry || declares_ai6_kind(&probed.declared).is_err())
+        {
+            return Err(not_one());
+        }
     }
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -1551,7 +1670,10 @@ fn provider_library_name(path: &Path) -> std::io::Result<String> {
 /// Returns an error when the file cannot be read or is not an AI6 provider library.
 pub fn pin_entry(path: &Path) -> std::io::Result<LibraryPin> {
     let file = provider_library_name(path)?;
-    Ok(LibraryPin::digest(file, library_pin(&std::fs::read(path)?)))
+    Ok(LibraryPin::digest(
+        file,
+        library_pin(&sources::pinned_bytes(path)?),
+    ))
 }
 
 /// The pin-set entry that accepts whatever `publisher` signed for the name of the AI6 provider
@@ -1575,6 +1697,7 @@ pub fn check_libraries(paths: &[PathBuf], pins: &PinSet) -> PluginScanSummary {
         pins: pins.clone(),
         verified_dir: None,
         keep_verified: KeepVerified::default(),
+        source_settings: BTreeMap::new(),
     };
     let mut summary = PluginScanSummary {
         profile: policy.profile.as_str().to_owned(),
@@ -1584,6 +1707,14 @@ pub fn check_libraries(paths: &[PathBuf], pins: &PinSet) -> PluginScanSummary {
     for candidate in candidates(paths, &mut summary) {
         check_candidate(&candidate, &policy, false, &mut summary, &mut Vec::new());
     }
+    sources::check_scripts(
+        paths,
+        &policy,
+        false,
+        &mut summary,
+        &mut BTreeMap::new(),
+        &mut Vec::new(),
+    );
     summary
 }
 
@@ -1654,7 +1785,7 @@ impl PublisherSigner {
     /// signature cannot be written.
     pub fn sign(&self, path: &Path) -> std::io::Result<PathBuf> {
         let file = provider_library_name(path)?;
-        let sha256: [u8; 32] = sha2::Sha256::digest(std::fs::read(path)?).into();
+        let sha256: [u8; 32] = sha2::Sha256::digest(sources::pinned_bytes(path)?).into();
         let signature = self.0.sign(&publisher_message(&file, &sha256));
         let written = path.with_file_name(format!("{file}.sig"));
         coqui_peer::file::replace(
