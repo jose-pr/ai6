@@ -64,6 +64,7 @@ nav:
           - ai6: https://jose-pr.github.io/ai6/rust/ai6/index.html
           - universal-exports: https://jose-pr.github.io/ai6/rust/universal_exports/index.html
           - ai6-diptel: https://jose-pr.github.io/ai6/rust/ai6_diptel/index.html
+          - ai6-api: https://jose-pr.github.io/ai6/rust/ai6_api/index.html
           - ai6-agent-acp: https://jose-pr.github.io/ai6/rust/ai6_agent_acp/index.html
           - ai6-agent-antigravity: https://jose-pr.github.io/ai6/rust/ai6_agent_antigravity/index.html
           - ai6-agent-claude: https://jose-pr.github.io/ai6/rust/ai6_agent_claude/index.html
