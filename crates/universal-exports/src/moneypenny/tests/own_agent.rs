@@ -1388,3 +1388,67 @@ async fn a_link_token_files_publishes_and_deletes_only_as_proposals_the_person_c
     assert_eq!(pages_of(&served).len(), 1);
     relay.finished().await;
 }
+
+/// The status the MCP endpoint answers `token` with.
+async fn status_of(served: &Served, token: &str) -> u16 {
+    mcp(served, token, "tools/list", json!({}))
+        .await
+        .status()
+        .as_u16()
+}
+
+#[tokio::test]
+async fn after_a_link_drops_and_comes_back_the_old_tool_token_is_refused() {
+    let (served, mut relay, link_id) = setup_confirmed_agent(AssistantConfig::default(), &[]).await;
+    let (mut socket, ready) = open_ws_with_hello(&served, own_agent_hello(&served, &link_id)).await;
+    let conversation = ready["conversation"].as_str().unwrap().to_owned();
+    ws_send(&mut socket, json!({"type": "message", "text": "first"})).await;
+    collect_until_idle(&mut socket).await;
+    let assistant = served.gateway.assistant().unwrap();
+    let held = |assistant: &Assistant| {
+        assistant.desk().store.conversations[&conversation]
+            .token
+            .clone()
+            .map(|(token, _, _)| token)
+    };
+    let old = held(&assistant).expect("the conversation holds its agent's token");
+    assert_eq!(status_of(&served, &old).await, 200);
+
+    // The link drops: the token goes with it, and nothing keeps a copy to hand out again.
+    relay.finished().await;
+    until("relay disconnected", || {
+        !served
+            .gateway
+            .agent_links
+            .as_ref()
+            .unwrap()
+            .connected(&link_id)
+    })
+    .await;
+    assert_eq!(status_of(&served, &old).await, 401);
+    assert!(held(&assistant).is_none());
+
+    // It comes back and the person speaks again: the agent gets a token of its own, and the old
+    // one stays dead.
+    let (_, gateway) = new_code(&served, &served.operator).await;
+    let mut again = Relay::with_fake_agent(relay.identity.clone(), Vec::new());
+    again.dial(&served, &gateway, Some(Vec::new()));
+    until("the link to have tools again", || {
+        served.gateway.agent_links.as_ref().unwrap().tools(&link_id)
+    })
+    .await;
+    ws_send(&mut socket, json!({"type": "message", "text": "second"})).await;
+    collect_until_idle(&mut socket).await;
+    let new = held(&assistant).expect("a token for the new connection");
+    assert_ne!(new, old);
+    // It lasts `[assistant.own_agent] token_ttl` (15 minutes) from the person's last message.
+    let expires = assistant.desk().store.conversations[&conversation]
+        .token
+        .as_ref()
+        .map(|(_, _, expires)| *expires - now())
+        .unwrap();
+    assert!((890.0..=901.0).contains(&expires), "{expires}");
+    assert_eq!(status_of(&served, &old).await, 401);
+    assert_eq!(status_of(&served, &new).await, 200);
+    again.finished().await;
+}

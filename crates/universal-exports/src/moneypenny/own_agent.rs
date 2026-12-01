@@ -904,6 +904,7 @@ async fn drive_session(
             }
             Command::Cancel => {}
             Command::Prompt { text, session_seed } => {
+                assistant.renew_link_token(conversation_id);
                 let bearer = assistant
                     .desk()
                     .store

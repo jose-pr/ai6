@@ -1177,7 +1177,31 @@ impl Assistant {
         Ok(())
     }
 
-    /// Mints or reuses an MCP token bound to `conversation_id` and `station`.
+    /// Lets the link token of `conversation_id` run another `[assistant.own_agent] token_ttl`
+    /// from now: the person has sent a message.
+    pub(crate) fn renew_link_token(&self, conversation_id: &str) {
+        let ttl = self.config().own_agent.token_ttl.0.as_secs_f64();
+        let mut desk = self.desk();
+        let Some((token, expires_at)) = desk
+            .store
+            .conversations
+            .get_mut(conversation_id)
+            .and_then(|conversation| conversation.token.as_mut())
+            .filter(|(_, station, _)| station.starts_with("link:"))
+            .map(|(token, _, expires_at)| {
+                *expires_at = now() + ttl;
+                (token.clone(), *expires_at)
+            })
+        else {
+            return;
+        };
+        if let Some(grant) = desk.tokens.get_mut(&digest(&token)) {
+            grant.expires_at = expires_at;
+        }
+    }
+
+    /// Mints an MCP token bound to `conversation_id` and `station`: always a new one, so what an
+    /// agent held before, through a connection that has since ended, opens nothing.
     pub(crate) fn issue_token(
         &self,
         conversation_id: &str,
@@ -1185,6 +1209,7 @@ impl Assistant {
         config: &AssistantConfig,
     ) -> Option<(String, f64)> {
         let mut desk = self.desk();
+        desk.store.conversations.get_mut(conversation_id)?.token = None;
         Self::issue_token_in_desk(&mut desk, config, conversation_id, station)
     }
 
@@ -1203,11 +1228,18 @@ impl Assistant {
                 *held_by == station
                     && *expires_at > now + config.gateway.token_reuse_margin.0.as_secs_f64()
             });
+        // A person's own agent holds its token for `[assistant.own_agent] token_ttl`, and each
+        // of the person's messages renews it.
+        let ttl = if station.starts_with("link:") {
+            config.own_agent.token_ttl.0
+        } else {
+            config.gateway.token_ttl.0
+        };
         let (token, expires_at) = match reuse {
             Some((token, _, expires_at)) => (token, expires_at),
             None => (
                 format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()),
-                now + config.gateway.token_ttl.0.as_secs_f64(),
+                now + ttl.as_secs_f64(),
             ),
         };
         conversation.token = Some((token.clone(), station.to_owned(), expires_at));
@@ -1220,7 +1252,13 @@ impl Assistant {
                     .conversations
                     .get(&grant.conversation_id)
                     .is_some_and(|held| held.outlasts_its_token(key, now, deadline));
-            current && (grant.conversation_id != conversation_id || grant.station == station)
+            // The one link token a conversation holds is the newest.
+            let kept_station = if station.starts_with("link:") {
+                grant.station != station
+            } else {
+                grant.station == station
+            };
+            current && (grant.conversation_id != conversation_id || kept_station)
         });
         desk.tokens.insert(
             digest(&token),

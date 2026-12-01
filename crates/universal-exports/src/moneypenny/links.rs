@@ -519,6 +519,16 @@ impl Assistant {
         let mut desk = self.desk();
         let before = desk.tokens.len();
         desk.tokens.retain(|_, grant| grant.station != station);
+        // The conversation's own copy of it goes too, or the next worker would take it back.
+        for conversation in desk.store.conversations.values_mut() {
+            if conversation
+                .token
+                .as_ref()
+                .is_some_and(|(_, held_by, _)| *held_by == station)
+            {
+                conversation.token = None;
+            }
+        }
         before - desk.tokens.len()
     }
 }
