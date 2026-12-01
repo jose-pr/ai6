@@ -763,6 +763,23 @@ impl PageStore {
         Ok(Some(changed))
     }
 
+    /// Records that `viewer` no longer lets page `id` read their data through its feeds.
+    ///
+    /// # Errors
+    ///
+    /// The record could not be written; nothing changed.
+    pub(crate) fn withdraw_feeds(&self, id: &str, viewer: &str) -> io::Result<Option<Page>> {
+        let mut state = self.state();
+        let Some(page) = state.pages.get(id) else {
+            return Ok(None);
+        };
+        let mut changed = page.clone();
+        changed.feed_readers.retain(|reader| reader != viewer);
+        self.save(&changed)?;
+        state.pages.insert(changed.id.clone(), changed.clone());
+        Ok(Some(changed))
+    }
+
     /// `person`'s pages, newest first.
     pub(crate) fn of(&self, person: &str) -> Vec<Page> {
         let mut pages: Vec<Page> = self
@@ -1372,6 +1389,7 @@ pub(crate) fn pages_router() -> Router<Gateway> {
         .route("/p/{id}/{token}/f/{*path}", get(file).options(preflight))
         .route("/p/{id}/{token}/data/{name}", get(feed).options(preflight))
         .route("/p/{id}/{token}/confirm", post(confirm))
+        .route("/p/{id}/{token}/withdraw", post(withdraw))
         .route(
             "/p/{id}/{token}/f/data/{name}",
             get(feed).options(preflight),
@@ -1715,7 +1733,13 @@ async fn frame(
         crate::principals::label_of(&gateway, &page.person_id).await
     };
     // Feeds read as whoever opens the page: another person than its own is asked once.
-    let confirm = needs_confirmation(&page, &viewer, &limits).then_some(token.as_str());
+    let confirm = if needs_confirmation(&page, &viewer, &limits) {
+        Some((token.as_str(), true))
+    } else if reads_as_viewer(&page, &viewer, &limits) {
+        Some((token.as_str(), false))
+    } else {
+        None
+    };
     let mut response = frame_html(
         &page,
         &Viewing::Person(&viewer.id),
@@ -1769,7 +1793,7 @@ fn frame_html(
     owner: &str,
     src: &str,
     (limits, network): (&AssistantPageLimits, PageNetwork),
-    confirm: Option<&str>,
+    confirm: Option<(&str, bool)>,
 ) -> String {
     let expiry = match page.expires_at {
         Some(end) => format!("Expires {}.", escape(&utc_text(end))),
@@ -1819,18 +1843,26 @@ fn frame_html(
     };
     // The question comes whatever `frame` says, and cannot be hidden: until it is answered the
     // page's feeds stay off.
-    let ask = confirm.map(|token| {
-        let names = page
+    let ask = confirm.map(|(token, asking)| {
+        let reads = page
             .feeds
             .iter()
-            .map(|feed| escape(&feed.name))
+            .map(|feed| format!("{} {}", escape(&feed.tool), escape(&feed.input.to_string())))
             .collect::<Vec<_>>()
-            .join(", ");
-        format!(
-            "<form class=\"ask\" method=\"post\" action=\"{token}/confirm\"><span>This page \
-reads your data: {names}. Its feeds stay off until you allow them.</span>\
+            .join("; ");
+        if asking {
+            format!(
+                "<form class=\"ask\" method=\"post\" action=\"{token}/confirm\"><span>This page \
+reads your data: {reads}. Its feeds stay off until you allow them.</span>\
 <button type=\"submit\">Allow</button></form>"
-        )
+            )
+        } else {
+            format!(
+                "<form class=\"ask\" method=\"post\" action=\"{token}/withdraw\"><span>This page \
+reads your data: {reads}.</span>\
+<button type=\"submit\">Stop reading my data</button></form>"
+            )
+        }
     });
     let bar = if bar {
         format!(
@@ -2168,6 +2200,60 @@ fn needs_confirmation(page: &Page, viewer: &Person, limits: &AssistantPageLimits
         && !page.feed_readers.contains(&viewer.id)
 }
 
+/// Whether `page`'s feeds read as `viewer`, who is not its person and has allowed them.
+fn reads_as_viewer(page: &Page, viewer: &Person, limits: &AssistantPageLimits) -> bool {
+    limits.feeds
+        && !page.feeds.is_empty()
+        && viewer.id != page.person_id
+        && page.feed_readers.contains(&viewer.id)
+}
+
+/// `POST /p/{id}/{token}/withdraw`: the viewer stops the page's feeds reading their data, until
+/// they allow them again. Audited, under the view token the frame named for this viewer.
+async fn withdraw(
+    State(gateway): State<Gateway>,
+    UrlPath((id, token)): UrlPath<(String, String)>,
+    connection: Option<Extension<ConnectInfo<SocketAddr>>>,
+    certificates: Option<Extension<ClientCertificates>>,
+    headers: HeaderMap,
+) -> Response {
+    if headers
+        .get("sec-fetch-site")
+        .is_some_and(|site| site == "cross-site")
+    {
+        return gone();
+    }
+    let (store, page, viewer, _limits, network) =
+        match viewed(&gateway, &id, &token, &headers, (connection, certificates)).await {
+            Ok(viewed) => viewed,
+            Err(refused) => return *refused,
+        };
+    if page.feed_readers.contains(&viewer.id) {
+        if super::audit(
+            &gateway,
+            &viewer,
+            "moneypenny.page.feeds_withdrawn",
+            String::new(),
+            Some(RESOURCE.to_owned()),
+            &page.id,
+        )
+        .await
+        .is_err()
+        {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+        if store.withdraw_feeds(&page.id, &viewer.id).is_err() {
+            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+        }
+    }
+    see_other(&format!(
+        "{}/p/{}/?network={}",
+        pages_base(&gateway),
+        percent(&page.id),
+        network.as_str()
+    ))
+}
+
 /// `POST /p/{id}/{token}/confirm`: the viewer lets the page's feeds read their data. Audited
 /// before it is recorded, and only under the view token the frame named for this viewer, which
 /// another site cannot know. It answers with the frame again.
@@ -2193,9 +2279,9 @@ async fn confirm(
         let names = page
             .feeds
             .iter()
-            .map(|feed| feed.name.as_str())
+            .map(|feed| format!("{} {}", feed.tool, feed.input))
             .collect::<Vec<_>>()
-            .join(" ");
+            .join("; ");
         if super::audit(
             &gateway,
             &viewer,
@@ -2273,10 +2359,48 @@ async fn public_file(
     served
 }
 
-/// Refuses a feed that `person`, whose page it is, may not run with its input: a page reads as
-/// each viewer, so one who could not read it themselves must not be able to have a page do it
-/// for another. Runs each feed as `person` would see it, and refuses on anything but an answer
-/// or a plain `404`.
+/// The Operation `feed` names in its input and the action that reads the tool's answer there. A
+/// read tool that lists what its caller may see answers `200` with an empty list to a person who
+/// holds nothing, so a feed must name where it reads.
+fn feed_scope(feed: &Feed) -> Result<(&'static str, String), String> {
+    let text = |key: &str| {
+        feed.input
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+    };
+    let operation = |action: &'static str| text("operation_id").map(|id| (action, id.to_owned()));
+    let found = match feed.tool.as_str() {
+        "audit" | "timeline" => operation("audit.read"),
+        "access" => operation("access.read"),
+        "agent_roles"
+        | "attention"
+        | "class_authorizations"
+        | "green_ink"
+        | "held_briefs"
+        | "issue_proposals"
+        | "mission"
+        | "mission_proposals"
+        | "missions"
+        | "reports" => operation("mission.read"),
+        "charges" => text("scope")
+            .and_then(|scope| scope.strip_prefix("operation:"))
+            .map(|id| ("mission.read", id.to_owned())),
+        _ => None,
+    };
+    found.ok_or_else(|| {
+        format!(
+            "feed {}: {} must name the operation_id it reads, because a page reads as each viewer \
+             and a list of what the person may see proves nothing about what the viewer may",
+            feed.name, feed.tool
+        )
+    })
+}
+
+/// Refuses a feed that `person`, whose page it is, may not read: each names a scope, the person
+/// holds the tool's read action there, and the read as the person answers. A page reads as each
+/// viewer, so one who could not read it themselves must not be able to have a page do it for
+/// another.
 ///
 /// # Errors
 ///
@@ -2286,27 +2410,42 @@ pub(crate) async fn author_runs_feeds(
     person: &str,
     feeds: &[Feed],
 ) -> Result<(), String> {
+    let Ok(author) = crate::person_by_id(gateway, person.to_owned()).await else {
+        return Err("the person could not be found, so the feeds could not be checked".to_owned());
+    };
     let stand_in = gateway.stand_in(person);
     for feed in feeds {
-        match tools::read(gateway, stand_in.token(), &feed.tool, &feed.input).await {
-            Ok(_) => {}
-            Err(failed) => match failed.status {
-                Some(StatusCode::NOT_FOUND) => {}
-                Some(StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED) => {
-                    return Err(format!(
+        let (action, id) = feed_scope(feed)?;
+        let allowed = match ai6_diptel::OperationId::new(id.clone()) {
+            Ok(operation) => {
+                crate::authorize_operation_action(gateway, author.clone(), &operation, action)
+                    .await
+                    .is_ok()
+            }
+            Err(_) => false,
+        };
+        if !allowed {
+            return Err(format!(
+                "feed {}: the person does not hold {action} on {id}, so a page may not read {} \
+                 there for anyone",
+                feed.name, feed.tool
+            ));
+        }
+        if let Err(failed) = tools::read(gateway, stand_in.token(), &feed.tool, &feed.input).await {
+            return Err(match failed.status {
+                Some(StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED | StatusCode::NOT_FOUND) => {
+                    format!(
                         "feed {}: the person may not read {} with that input, so a page may \
                          not read it for anyone",
                         feed.name, feed.tool
-                    ));
+                    )
                 }
-                _ => {
-                    return Err(format!(
-                        "feed {}: {} could not be read as the person, so the feed could not be \
-                         checked",
-                        feed.name, feed.tool
-                    ));
-                }
-            },
+                _ => format!(
+                    "feed {}: {} could not be read as the person, so the feed could not be \
+                     checked",
+                    feed.name, feed.tool
+                ),
+            });
         }
     }
     Ok(())
@@ -2349,6 +2488,7 @@ pub(crate) fn check_feeds(feeds: &[Feed], limits: &AssistantPageLimits) -> Resul
         };
         tools::check(&tool.schema(), &feed.input, "input")
             .map_err(|problem| format!("feed {}: {problem}", feed.name))?;
+        feed_scope(feed)?;
     }
     Ok(())
 }

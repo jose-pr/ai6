@@ -5164,7 +5164,7 @@ async fn pages_each_inline_format_and_kind_is_published_and_served() {
         &served,
         token,
         json!({"kind": "dashboard", "title": "Stations", "content": "<p>x</p>", "format": "html",
-               "feeds": [{"name": "stations", "tool": "board", "input": {}}]}),
+               "feeds": [{"name": "stations", "tool": "missions", "input": {"operation_id": "G"}}]}),
     )
     .await;
     let id = published_id(&dashboard);
@@ -6188,7 +6188,14 @@ async fn pages_feeds_read_live_as_the_viewer_and_the_gateway_enforces_every_boun
     }
     assert!(page_dirs(&served).is_empty());
     // A good dashboard reads live: the same page shows the Station board as it is now.
-    let (url, _) = dashboard(&served, &served.operator, "board", json!({}), None).await;
+    let (url, _) = dashboard(
+        &served,
+        &served.operator,
+        "missions",
+        json!({"operation_id": "G"}),
+        None,
+    )
+    .await;
     let data = plain()
         .get(format!("{url}data/data"))
         .header("sec-fetch-dest", "empty")
@@ -6280,7 +6287,14 @@ async fn pages_a_feed_runs_with_the_viewers_permissions_and_a_revoked_grant_appl
 #[tokio::test]
 async fn pages_with_the_network_off_or_feeds_off_the_feed_route_answers_403() {
     let served = served(AssistantConfig::default()).await;
-    let (url, _) = dashboard(&served, &served.operator, "board", json!({}), Some("none")).await;
+    let (url, _) = dashboard(
+        &served,
+        &served.operator,
+        "missions",
+        json!({"operation_id": "G"}),
+        Some("none"),
+    )
+    .await;
     assert_eq!(
         plain()
             .get(format!("{url}data/data"))

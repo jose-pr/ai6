@@ -148,7 +148,9 @@ fn escaped(text: &str) -> String {
 }
 
 async fn status(url: &str, headers: &[(&str, &str)]) -> StatusCode {
-    let mut request = reqwest::Client::new().get(url);
+    let mut request = reqwest::Client::new()
+        .get(url)
+        .header("sec-fetch-dest", "document");
     for (name, value) in headers {
         request = request.header(*name, *value);
     }
@@ -241,7 +243,10 @@ async fn on_the_gateway_s_own_tls_a_client_certificate_opens_a_page_and_never_v1
     });
     let base = format!("https://localhost:{port}");
     let client = |identity: Option<reqwest::Identity>| {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert("sec-fetch-dest", "document".parse().unwrap());
         let builder = reqwest::Client::builder()
+            .default_headers(headers)
             .danger_accept_invalid_certs(true)
             .resolve("localhost", ([127, 0, 0, 1], port).into());
         match identity {

@@ -622,7 +622,13 @@ fn feeds_are_read_tools_with_valid_input_distinct_names_and_a_cap() {
         tool: tool.to_owned(),
         input,
     };
-    assert!(check_feeds(&[feed("board", "board", json!({}))], &defaults).is_ok());
+    assert!(
+        check_feeds(
+            &[feed("board", "missions", json!({"operation_id": "G"}))],
+            &defaults
+        )
+        .is_ok()
+    );
     assert!(
         check_feeds(
             &[feed(
@@ -645,9 +651,13 @@ fn feeds_are_read_tools_with_valid_input_distinct_names_and_a_cap() {
         feed("a", "field_guide", json!({})),
         feed("a", "nonsense", json!({})),
         feed("a", "mission", json!({"operation_id": "G"})),
-        feed("", "board", json!({})),
-        feed("a b", "board", json!({})),
-        feed("../a", "board", json!({})),
+        feed("a", "board", json!({})),
+        feed("a", "missions", json!({})),
+        feed("a", "audit", json!({})),
+        feed("a", "reports", json!({})),
+        feed("", "missions", json!({"operation_id": "G"})),
+        feed("a b", "missions", json!({"operation_id": "G"})),
+        feed("../a", "missions", json!({"operation_id": "G"})),
     ] {
         assert!(
             check_feeds(std::slice::from_ref(&refused), &defaults).is_err(),
@@ -656,7 +666,10 @@ fn feeds_are_read_tools_with_valid_input_distinct_names_and_a_cap() {
     }
     assert!(
         check_feeds(
-            &[feed("a", "board", json!({})), feed("a", "board", json!({}))],
+            &[
+                feed("a", "missions", json!({"operation_id": "G"})),
+                feed("a", "missions", json!({"operation_id": "G"}))
+            ],
             &defaults
         )
         .is_err(),
@@ -665,14 +678,17 @@ fn feeds_are_read_tools_with_valid_input_distinct_names_and_a_cap() {
     let two = limits(json!({"max_feeds": 1}));
     assert!(
         check_feeds(
-            &[feed("a", "board", json!({})), feed("b", "board", json!({}))],
+            &[
+                feed("a", "missions", json!({"operation_id": "G"})),
+                feed("b", "missions", json!({"operation_id": "G"}))
+            ],
             &two
         )
         .is_err()
     );
     assert!(
         check_feeds(
-            &[feed("a", "board", json!({}))],
+            &[feed("a", "missions", json!({"operation_id": "G"}))],
             &limits(json!({"feeds": false}))
         )
         .is_err()

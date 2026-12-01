@@ -103,7 +103,7 @@ async fn pages_browser_a_signed_in_browser_opens_a_page_by_itself_and_another_ge
             &served,
             &job.mcp_token,
             json!({"kind": "dashboard", "title": "probe", "path": "scratch/probe",
-                   "feeds": [{"name": "board", "tool": "board", "input": {}}]}),
+                   "feeds": [{"name": "board", "tool": "missions", "input": {"operation_id": "G"}}]}),
         )
         .await,
     );

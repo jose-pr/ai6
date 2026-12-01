@@ -29,7 +29,7 @@ async fn dashboard(served: &Served) -> String {
             served,
             &job.mcp_token,
             json!({"kind": "dashboard", "title": "Board", "content": "<p>x</p>", "format": "html",
-                   "feeds": [{"name": "board", "tool": "board", "input": {}}]}),
+                   "feeds": [{"name": "board", "tool": "missions", "input": {"operation_id": "G"}}]}),
         )
         .await,
     )

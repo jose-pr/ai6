@@ -78,7 +78,7 @@ async fn missions_dashboard(served: &Served) -> String {
             served,
             &job.mcp_token,
             json!({"kind": "dashboard", "title": "Board", "content": "<p>x</p>", "format": "html",
-                   "feeds": [{"name": "missions", "tool": "missions", "input": {}}]}),
+                   "feeds": [{"name": "missions", "tool": "missions", "input": {"operation_id": "G"}}]}),
         )
         .await,
     )
@@ -345,7 +345,7 @@ async fn review_a_shared_feed_reads_as_the_viewer_and_the_default_page_may_send_
     let admin = open_frame(&admin_url).await;
     let bar = admin.reload().await.text().await.unwrap();
     assert!(
-        bar.contains("This page reads your data: audit"),
+        bar.contains("This page reads your data: audit {"),
         "the frame asks first: {bar}"
     );
     let early = plain()
@@ -377,7 +377,8 @@ async fn review_a_shared_feed_reads_as_the_viewer_and_the_default_page_may_send_
         StatusCode::OK
     );
     let bar = admin.reload().await.text().await.unwrap();
-    assert!(!bar.contains("reads your data"), "{bar}");
+    assert!(!bar.contains("stay off until you allow"), "{bar}");
+    assert!(bar.contains("Stop reading my data"), "{bar}");
 
     // A replace may name other feeds, so everyone but its person is asked again. The page is
     // shared, so its person confirms the replacement first.
@@ -540,5 +541,84 @@ async fn review_what_she_offers_after_reading_an_exposed_runs_writing_carries_it
         bar(&marked)
             .await
             .contains("after reading what an exposed Run wrote")
+    );
+}
+
+#[tokio::test]
+async fn review_a_feed_names_a_scope_its_author_holds_not_only_a_read_that_answers() {
+    let served = served(AssistantConfig::default()).await;
+    // The member holds no rule: a list that filters by its caller answers `200` and empty.
+    let (_app, job) = accepted(&served, &served.member, "A dashboard.").await;
+    let page = |feed: Value| {
+        json!({"kind": "dashboard", "title": "Board", "format": "html",
+               "content": "<p>x</p>", "feeds": [feed]})
+    };
+    for feed in [
+        json!({"name": "a", "tool": "missions", "input": {}}),
+        json!({"name": "a", "tool": "audit", "input": {}}),
+        json!({"name": "a", "tool": "board", "input": {}}),
+        json!({"name": "a", "tool": "reports", "input": {}}),
+        // A scope the member does not hold.
+        json!({"name": "a", "tool": "missions", "input": {"operation_id": "G"}}),
+        json!({"name": "a", "tool": "audit", "input": {"operation_id": "G"}}),
+    ] {
+        let refused = publish(&served, &job.mcp_token, page(feed.clone())).await;
+        assert_eq!(refused["isError"], true, "{feed}: {refused}");
+    }
+    assert!(page_dirs(&served).is_empty());
+
+    // The viewer reads Operation G only: a list with no scope answers them `200`, so only the
+    // named scope proves what the page may read for others.
+    let (_app, narrow) = accepted(&served, &served.viewer, "A dashboard.").await;
+    for feed in [
+        json!({"name": "a", "tool": "missions", "input": {}}),
+        json!({"name": "a", "tool": "board", "input": {}}),
+        json!({"name": "a", "tool": "audit", "input": {"operation_id": "G"}}),
+    ] {
+        let refused = publish(&served, &narrow.mcp_token, page(feed.clone())).await;
+        assert_eq!(refused["isError"], true, "{feed}: {refused}");
+    }
+    let named = json!({"name": "a", "tool": "missions", "input": {"operation_id": "G"}});
+    let allowed = publish(&served, &narrow.mcp_token, page(named)).await;
+    assert_eq!(allowed["isError"], false, "{allowed}");
+
+    // The operator, who holds G, publishes; the page's prompt names the tool and its input, not
+    // the author's name for the feed, and the viewer may withdraw what they allowed.
+    let (_app, job) = accepted(&served, &served.operator, "A dashboard.").await;
+    let id = published_id(
+        &publish(
+            &served,
+            &job.mcp_token,
+            page(json!({"name": "harmless", "tool": "missions", "input": {"operation_id": "G"}})),
+        )
+        .await,
+    );
+    assert_eq!(
+        set_shares(&served, &served.operator, &id, &["person:admin-007"])
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let admin = open_frame(&frame_url(&served, &served.admin, &id, None).await).await;
+    let bar = admin.reload().await.text().await.unwrap();
+    assert!(bar.contains("reads your data: missions {"), "{bar}");
+    assert!(bar.contains("operation_id"), "{bar}");
+    assert_eq!(allow_feeds(&admin).await.status(), StatusCode::SEE_OTHER);
+    let bar = admin.reload().await.text().await.unwrap();
+    assert!(bar.contains("Stop reading my data"), "{bar}");
+    let stop = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+        .post(format!("{}withdraw", admin.view))
+        .header("cookie", format!("{PAGE_COOKIE}={}", admin.cookie))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stop.status(), StatusCode::SEE_OTHER);
+    assert_eq!(audits(&served, "moneypenny.page.feeds_withdrawn").len(), 1);
+    assert_eq!(
+        status_of(format!("{}data/harmless", admin.view)).await,
+        StatusCode::FORBIDDEN
     );
 }
