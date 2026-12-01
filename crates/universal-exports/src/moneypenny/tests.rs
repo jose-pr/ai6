@@ -433,7 +433,15 @@ impl ai6::Authorizer for Revocable {
         &self,
         request: ai6::AuthorizationRequest,
     ) -> Result<ai6::AuthorizationDecision, ProviderError> {
-        if self.denied.lock().unwrap().contains(&request.action) {
+        // An action is denied to everyone, or to one person as `action@person`.
+        let one = format!("{}@{}", request.action, request.person.id);
+        if self
+            .denied
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|denied| *denied == request.action || *denied == one)
+        {
             return Ok(ai6::AuthorizationDecision::default());
         }
         self.inner.authorize(request)

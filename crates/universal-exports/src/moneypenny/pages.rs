@@ -2334,6 +2334,19 @@ async fn feed(
         store.note(&key, &format!("{name} is not a feed of the page"));
         return gone();
     };
+    // The page reads as its viewer, on what its author was allowed to have it read: an author
+    // who has lost that since publishing leaves every viewer without the feed.
+    let author = crate::person_by_id(&gateway, page.person_id.clone()).await;
+    if match &author {
+        Ok(author) => author_holds(&gateway, author, feed).await.is_err(),
+        Err(_) => true,
+    } {
+        store.note(&key, "a feed whose author may no longer read what it reads");
+        return reply(
+            StatusCode::FORBIDDEN,
+            json!({"error": "this page's author may no longer read this"}),
+        );
+    }
     if !store.note_read(&key, limits.feed_reads_per_minute.or_max()) {
         return reply(
             StatusCode::TOO_MANY_REQUESTS,
@@ -2565,6 +2578,32 @@ fn feed_scope(feed: &Feed) -> Result<(&'static str, String), String> {
     })
 }
 
+/// Whether `author` holds the read action of `feed` on the Operation it names.
+///
+/// # Errors
+///
+/// The feed and why, in words for her.
+async fn author_holds(gateway: &Gateway, author: &Person, feed: &Feed) -> Result<(), String> {
+    let (action, id) = feed_scope(feed)?;
+    let allowed = match ai6_diptel::OperationId::new(id.clone()) {
+        Ok(operation) => {
+            crate::authorize_operation_action(gateway, author.clone(), &operation, action)
+                .await
+                .is_ok()
+        }
+        Err(_) => false,
+    };
+    if allowed {
+        Ok(())
+    } else {
+        Err(format!(
+            "feed {}: the person does not hold {action} on {id}, so a page may not read {} there \
+             for anyone",
+            feed.name, feed.tool
+        ))
+    }
+}
+
 /// Refuses a feed that `person`, whose page it is, may not read: each names a scope, the person
 /// holds the tool's read action there, and the read as the person answers. A page reads as each
 /// viewer, so one who could not read it themselves must not be able to have a page do it for
@@ -2583,22 +2622,7 @@ pub(crate) async fn author_runs_feeds(
     };
     let stand_in = gateway.stand_in(person);
     for feed in feeds {
-        let (action, id) = feed_scope(feed)?;
-        let allowed = match ai6_diptel::OperationId::new(id.clone()) {
-            Ok(operation) => {
-                crate::authorize_operation_action(gateway, author.clone(), &operation, action)
-                    .await
-                    .is_ok()
-            }
-            Err(_) => false,
-        };
-        if !allowed {
-            return Err(format!(
-                "feed {}: the person does not hold {action} on {id}, so a page may not read {} \
-                 there for anyone",
-                feed.name, feed.tool
-            ));
-        }
+        author_holds(gateway, &author, feed).await?;
         if let Err(failed) = tools::read(gateway, stand_in.token(), &feed.tool, &feed.input).await {
             return Err(match failed.status {
                 Some(StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED | StatusCode::NOT_FOUND) => {

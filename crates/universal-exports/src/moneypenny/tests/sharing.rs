@@ -616,6 +616,34 @@ async fn review_what_she_offers_after_reading_an_exposed_runs_writing_carries_it
 }
 
 #[tokio::test]
+async fn review_a_feed_is_refused_to_every_viewer_once_its_author_loses_the_read() {
+    let served = served(AssistantConfig::default()).await;
+    let id = missions_dashboard(&served).await;
+    assert_eq!(
+        set_shares(&served, &served.operator, &id, &["person:admin-007"])
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let admin = open_frame(&frame_url(&served, &served.admin, &id, None).await).await;
+    assert_eq!(allow_feeds(&admin).await.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        status_of(format!("{}data/missions", admin.view)).await,
+        StatusCode::OK
+    );
+    // The author no longer holds the read the feed was published on; the viewer still does.
+    served
+        .denied
+        .lock()
+        .unwrap()
+        .push("mission.read@operator-007".to_owned());
+    assert_eq!(
+        status_of(format!("{}data/missions", admin.view)).await,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
 async fn review_a_feed_names_a_scope_its_author_holds_not_only_a_read_that_answers() {
     let served = served(AssistantConfig::default()).await;
     // The member holds no rule: a list that filters by its caller answers `200` and empty.

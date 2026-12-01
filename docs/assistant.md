@@ -1231,7 +1231,8 @@ holds nothing, and so says nothing about what the viewer may read. A publish or 
 refused when a feed names no scope, when the person does not hold the tool's read action there
 (`audit.read` for `audit` and `timeline`, `access.read` for `access`, `mission.read` for the rest), or when the
 read as the person is refused or finds nothing, since the page would otherwise read it for
-whoever opens it. A feed reads as the person who opens the page, so someone other than its
+whoever opens it. The author is checked again at every feed read: one who has lost the read
+answers `403` to every viewer. A feed reads as the person who opens the page, so someone other than its
 person (it is shared with them) is asked once per page: the frame shows "This page reads your
 data: TOOL INPUT, ..." (each feed's tool and input, not the name its author gave it) with an
 **Allow** button, the feeds answer `403` until they press it, and the answer is audited
