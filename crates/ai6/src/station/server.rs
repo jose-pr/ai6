@@ -2920,12 +2920,8 @@ fn published_source_facts(state: &DaemonState, served: &BTreeSet<&str>) -> crate
                 .filter_map(|setup| {
                     let facts = source_facts(&build, &setup.provider, &setup.settings);
                     // A provider this Station cannot build says nothing: the gateway falls back.
-                    (facts != crate::SourceFacts::default()).then(|| {
-                        (
-                            setup.name,
-                            crate::PublishedSource::of(&setup.provider, &facts),
-                        )
-                    })
+                    (facts != crate::SourceFacts::default())
+                        .then(|| (setup.name, crate::published_source(&setup.provider, &facts)))
                 })
                 .collect();
             (operation.id.clone(), instances)
@@ -2985,15 +2981,12 @@ fn publish_station_check_in(state: &DaemonState) {
         .collect::<Vec<_>>();
     let agent_roles = state.roster.roles().cloned().collect::<Vec<_>>();
     let mut info = BTreeMap::new();
-    info.insert("host".to_owned(), serde_json::json!(host));
-    info.insert(
-        "platform".to_owned(),
-        serde_json::json!(std::env::consts::OS),
-    );
-    info.insert(
-        "process_id".to_owned(),
-        serde_json::json!(std::process::id()),
-    );
+    let mut check_in = ai6_diptel::station::CheckIn {
+        host: Some(host.clone()),
+        platform: Some(std::env::consts::OS.to_owned()),
+        process_id: Some(std::process::id()),
+        ..Default::default()
+    };
     let catalog_bytes = state.station.limits().scheduler.role_catalog_bytes;
     match serde_json::to_vec(&agent_roles) {
         Ok(encoded) if catalog_bytes.allows(encoded.len()) => {
@@ -3011,20 +3004,27 @@ fn publish_station_check_in(state: &DaemonState) {
         "waiting_missions".to_owned(),
         serde_json::json!(waiting_missions(state).unwrap_or_default()),
     );
-    info.insert(
-        "runnable_operations".to_owned(),
-        serde_json::json!(runnable),
-    );
+    check_in.runnable_operations = runnable.clone();
     // Every roster Operation's ancestors, nearest first, so Universal Exports can authorize
     // down the tree of Operations without a roster of its own.
-    let lineage: BTreeMap<&str, Vec<&str>> = state
+    let lineage: BTreeMap<String, Vec<String>> = state
         .roster
         .operations()
-        .map(|operation| (operation.id.as_str(), state.roster.lineage(&operation.id)))
+        .map(|operation| {
+            (
+                operation.id.clone(),
+                state
+                    .roster
+                    .lineage(&operation.id)
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+            )
+        })
         .collect();
     match serde_json::to_vec(&lineage) {
         Ok(encoded) if catalog_bytes.allows(encoded.len()) => {
-            info.insert("operation_lineage".to_owned(), serde_json::json!(lineage));
+            check_in.operation_lineage = Some(lineage);
         }
         Ok(_) => eprintln!(
             "ai6: warning: the Operation tree exceeds the {catalog_bytes}-byte check-in budget \
@@ -3034,12 +3034,11 @@ fn publish_station_check_in(state: &DaemonState) {
         Err(error) => eprintln!("ai6: could not encode the Operation tree: {error}"),
     }
     // The names Operations are called by, for the people reading the board.
-    let names: BTreeMap<&str, &str> = state
+    check_in.operation_names = state
         .roster
         .operations()
-        .filter_map(|operation| Some((operation.id.as_str(), operation.name.as_deref()?)))
+        .filter_map(|operation| Some((operation.id.clone(), operation.name.clone()?)))
         .collect();
-    info.insert("operation_names".to_owned(), serde_json::json!(names));
     // What each Source provider says of an instance, for the gateway, which loads none. Only the
     // Operations this Station serves; never a credential.
     let served: BTreeSet<&str> = operations
@@ -3050,10 +3049,7 @@ fn publish_station_check_in(state: &DaemonState) {
     let sources = published_source_facts(state, &served);
     match serde_json::to_vec(&sources) {
         Ok(encoded) if catalog_bytes.allows(encoded.len()) => {
-            info.insert(
-                crate::SOURCE_FACTS_KEY.to_owned(),
-                serde_json::json!(sources),
-            );
+            check_in.source_facts = Some(sources);
         }
         Ok(_) => eprintln!(
             "ai6: warning: the Source facts exceed the {catalog_bytes}-byte check-in budget \
@@ -3109,65 +3105,44 @@ fn publish_station_check_in(state: &DaemonState) {
         theater.runs = running.get(&theater.id).copied().unwrap_or_default();
     }
     StationInfo {
-        roles: roles.iter().map(|role| (*role).to_owned()).collect(),
-        capacity: if state.station.roles.contains(&StationRole::Execution) {
-            state.mission_capacity()
-        } else {
-            0
-        },
-        running: active_runs,
-        labels,
-        operations,
-        handlers: Some(available_handlers(state)),
         theaters,
         resources: Some(crate::station::resources::sample()),
         resource_limits: state.resource_limits(),
         declined: BTreeMap::new(),
     }
     .write_to(&mut info);
+    check_in.roles = roles.iter().map(|role| (*role).to_owned()).collect();
+    check_in.capacity = if state.station.roles.contains(&StationRole::Execution) {
+        state.mission_capacity()
+    } else {
+        0
+    };
+    check_in.running = active_runs;
+    check_in.labels = labels;
+    check_in.operations = operations;
+    check_in.handlers = Some(available_handlers(state));
     if state.cables.cross_operation() == CrossOperation::StationGrants {
-        info.insert(
-            "cables_weakened".to_owned(),
-            serde_json::json!(["cross_operation = \"station_grants\""]),
-        );
+        check_in.cables_weakened = vec!["cross_operation = \"station_grants\"".to_owned()];
     }
-    if !state.station.tls_weakened.is_empty() {
-        info.insert(
-            "tls_weakened".to_owned(),
-            serde_json::json!(state.station.tls_weakened),
-        );
-    }
+    check_in.tls_weakened = state.station.tls_weakened.clone();
     if let Some(vault) = state.station.credentials.accounts.logins.vault() {
-        let weakened = vault.weakenings(unix_now());
-        if !weakened.is_empty() {
-            info.insert("secrets_weakened".to_owned(), serde_json::json!(weakened));
-        }
+        check_in.secrets_weakened = vault.weakenings(unix_now());
     }
-    if !state.station.bootstrap_weakened.is_empty() {
-        info.insert(
-            "bootstrap_weakened".to_owned(),
-            serde_json::json!(state.station.bootstrap_weakened),
-        );
+    check_in.bootstrap_weakened = state.station.bootstrap_weakened.clone();
+    check_in.peers_weakened = state.station.limits().peers.weakenings();
+    check_in.issues_weakened = crate::station::issues::weakenings(&state.roster);
+    check_in.agents_weakened = agents::handler_weakenings(&state.plugins, &state.roster);
+    check_in.plugins_weakened = state.plugins.scan_summary().weakened.clone();
+    #[cfg(feature = "publisher")]
+    {
+        check_in.assistant_weakened = assistant::weakenings(&state.roster);
     }
-    let peers_weakened = state.station.limits().peers.weakenings();
-    if !peers_weakened.is_empty() {
-        info.insert(
-            "peers_weakened".to_owned(),
-            serde_json::json!(peers_weakened),
-        );
-    }
+    check_in.write_to(&mut info);
     let settings_status = state.config.settings_status();
     if !settings_status.is_empty() {
         info.insert(
             "settings_status".to_owned(),
             serde_json::json!(settings_status),
-        );
-    }
-    let issues_weakened = crate::station::issues::weakenings(&state.roster);
-    if !issues_weakened.is_empty() {
-        info.insert(
-            "issues_weakened".to_owned(),
-            serde_json::json!(issues_weakened),
         );
     }
     let intake_non_default = crate::station::sources::intake_non_defaults(&state.roster);
@@ -3176,30 +3151,6 @@ fn publish_station_check_in(state: &DaemonState) {
             "intake_non_default".to_owned(),
             serde_json::json!(intake_non_default),
         );
-    }
-    let agents_weakened = agents::handler_weakenings(&state.plugins, &state.roster);
-    if !agents_weakened.is_empty() {
-        info.insert(
-            "agents_weakened".to_owned(),
-            serde_json::json!(agents_weakened),
-        );
-    }
-    let plugins_weakened = &state.plugins.scan_summary().weakened;
-    if !plugins_weakened.is_empty() {
-        info.insert(
-            "plugins_weakened".to_owned(),
-            serde_json::json!(plugins_weakened),
-        );
-    }
-    #[cfg(feature = "publisher")]
-    {
-        let assistant_weakened = assistant::weakenings(&state.roster);
-        if !assistant_weakened.is_empty() {
-            info.insert(
-                "assistant_weakened".to_owned(),
-                serde_json::json!(assistant_weakened),
-            );
-        }
     }
     let queue = queue_entries(state);
     if !queue.is_empty() {
@@ -6443,7 +6394,7 @@ async fn start_mission(
             model: model.clone(),
             effort: effort.clone(),
             environment_keys: environment.keys().cloned().collect(),
-            station_id: Some(state.station_id.clone()),
+            station_id: state.station_id.clone(),
             theater_id: Some(theater_id.clone()),
             mode: plan.mode,
             provenance: mission.provenance.clone(),
@@ -7442,7 +7393,7 @@ async fn resume_mission(
                 model: model.clone(),
                 effort: effort.clone(),
                 environment_keys: environment.keys().cloned().collect(),
-                station_id: Some(state.station_id.clone()),
+                station_id: state.station_id.clone(),
                 theater_id: run_theater(&state, Some(operation_id)).ok(),
                 mode: resume_mode,
                 provenance: mission.provenance.clone(),

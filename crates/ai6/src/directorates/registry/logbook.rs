@@ -22,6 +22,8 @@ pub const HEAD_OF_STATION_CHANNEL: &str = "heads-of-station";
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[derive(guatiao::Schema)]
+#[map(rename_all = "kebab-case")]
 pub enum StationFindingKind {
     /// Free space under the Station's state directory.
     Disk,
@@ -77,6 +79,8 @@ impl fmt::Display for StationFindingKind {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[derive(guatiao::Schema)]
+#[map(rename_all = "lowercase")]
 pub enum Severity {
     /// Worth knowing; nothing to do.
     Info,
@@ -124,6 +128,7 @@ impl fmt::Display for Severity {
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(guatiao::Schema)]
 pub struct StationFinding {
     /// What it is about.
     pub kind: StationFindingKind,
@@ -148,6 +153,7 @@ impl StationFinding {
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(guatiao::Schema)]
 pub struct StationReport {
     /// The Station it reports on.
     pub station: String,

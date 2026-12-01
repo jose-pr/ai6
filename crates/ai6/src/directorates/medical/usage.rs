@@ -40,16 +40,22 @@ pub fn buckets_of(event: &coqui_acp_provider::AgentEvent) -> &[coqui_acp_api::Bu
 /// Accumulated usage: the sum of everything a Run, Mission or day consumed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+#[derive(guatiao::Schema)]
 pub struct UsageTotals {
     /// Prompt tokens that were not served from the cache.
+    #[map(default)]
     pub input: u64,
     /// Tokens the model generated.
+    #[map(default)]
     pub output: u64,
     /// Prompt tokens read from the provider's cache.
+    #[map(default)]
     pub cache_read: u64,
     /// Prompt tokens written to the provider's cache.
+    #[map(default)]
     pub cache_write: u64,
     /// Cost in millionths of a dollar.
+    #[map(default)]
     pub cost_micro_usd: u64,
 }
 
@@ -455,12 +461,14 @@ pub fn utc_day(unix_seconds: i64) -> String {
 /// A Mission's usage as recorded in the Registry.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+#[derive(guatiao::Schema)]
 pub struct MissionUsage {
     /// Everything the Mission's Runs consumed.
     pub total: UsageTotals,
     /// Each Run's share, keyed by AI6 Run ID.
     pub runs: BTreeMap<String, UsageTotals>,
     /// Cost per UTC day (`YYYY-MM-DD`) in micro-dollars, for the last few days.
+    #[map(default)]
     pub daily_cost_micro_usd: BTreeMap<String, u64>,
 }
 

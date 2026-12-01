@@ -24,6 +24,7 @@ use crate::directorates::q::{AccountPool, PoolStrategy, pool_pick};
 /// One account of one pool.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(guatiao::Schema)]
 pub struct AccountRef {
     /// The pool ID.
     pub pool: String,

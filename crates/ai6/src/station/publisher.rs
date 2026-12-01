@@ -22,6 +22,8 @@ use crate::directorates::m::identity::RunId;
 use crate::directorates::q::sealing::{STATION_PROOF_HEADER, StationCredential};
 use crate::directorates::q::terminal::TerminalInputTarget;
 use crate::station::limits::PublisherLimits;
+use crate::wire::{LaunchManifest, RunRegistration};
+use ai6_diptel::station::{ControlReport, LifecycleReport, RunRegistered};
 use ai6_diptel::{
     ControlAction, ControlId, FrameReceiver, IncomingFrame, MAX_CONTROL_MESSAGE_BYTES,
     MissionControl, MissionId as GatewayMissionId, OperationId, RunId as GatewayRunId,
@@ -884,13 +886,6 @@ fn decode_control_frame(schema: &[u8], frame: &[u8]) -> Option<MissionControl> {
     }
 }
 
-#[derive(Serialize)]
-struct ControlReport<'a> {
-    station: &'a str,
-    #[serde(flatten)]
-    outcome: &'a ControlOutcome,
-}
-
 fn report_control(link: &ControlLink, control_id: &ControlId, outcome: &ControlOutcome) {
     let Ok(mut url) = link.origin.join("v1/station/controls/") else {
         return;
@@ -908,10 +903,12 @@ fn report_control(link: &ControlLink, control_id: &ControlId, outcome: &ControlO
             .get(limits.request_timeout.0 + limits.control_wait.0)
             .post(url.as_str())
             .header("Authorization", &format!("Bearer {}", link.token))
-            .send_json(ControlReport {
-                station: &link.station,
-                outcome,
-            });
+            .send_json(ControlReport::new(
+                link.station.as_str(),
+                outcome.outcome,
+                outcome.state.map(str::to_owned),
+                outcome.reason.clone(),
+            ));
         // Universal Exports refuses a report for a control it finished or forgot; retrying
         // cannot help.
         match sent {
@@ -940,25 +937,8 @@ struct RunTelemetryState {
     mission: Option<MissionPublication>,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub(crate) struct MissionPublication {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) name: Option<String>,
-    pub(crate) prompt: String,
-    pub(crate) agent_id: Option<String>,
-    pub(crate) role_id: Option<String>,
-    pub(crate) handler_provider: String,
-    pub(crate) terminal_provider: String,
-    pub(crate) working_directory: String,
-    pub(crate) model: Option<String>,
-    pub(crate) effort: Option<String>,
-    pub(crate) environment_keys: Vec<String>,
-    pub(crate) station_id: Option<String>,
-    pub(crate) theater_id: Option<String>,
-    pub(crate) mode: crate::directorates::m::placement::ExecutionMode,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) provenance: Option<crate::directorates::registry::bona_fides::Provenance>,
-}
+/// The brief a Station publishes with a Run's registration: the shape the gateway reads.
+pub(crate) type MissionPublication = LaunchManifest;
 
 impl RunTelemetry {
     pub(crate) fn bind(&self, run_id: RunId) {
@@ -1558,12 +1538,12 @@ impl Worker {
             &self.config,
             run_id,
             sequence,
-            Lifecycle {
-                operation_id: &operation_id,
-                mission_id: &mission_id,
+            LifecycleReport::new(
+                operation_id.as_str(),
+                mission_id.as_str(),
                 state,
-                reason,
-            },
+                reason.map(str::to_owned),
+            ),
         );
         self.settle(run_id, sequence, sent)
     }
@@ -1692,31 +1672,6 @@ impl Worker {
     }
 }
 
-#[derive(Serialize)]
-struct Registration<'a> {
-    operation_id: &'a str,
-    mission_id: &'a str,
-    run_id: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    mission: Option<&'a MissionPublication>,
-}
-
-#[derive(Deserialize)]
-struct RegistrationResponse {
-    next_sequence: u64,
-    /// The most terminal output the gateway takes in one event of this Run.
-    terminal_bytes: Option<u64>,
-}
-
-#[derive(Serialize)]
-struct Lifecycle<'a> {
-    operation_id: &'a str,
-    mission_id: &'a str,
-    state: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reason: Option<&'a str>,
-}
-
 /// What a status the gateway answers means for a registration or an event: its limits and
 /// credentials can change, and a server's error passes, so only a malformed or unprocessable
 /// request is taken as final.
@@ -1742,11 +1697,11 @@ fn register(
     let mut response = agent
         .post(url.as_str())
         .header("Authorization", &format!("Bearer {}", config.token))
-        .send_json(Registration {
-            operation_id,
-            mission_id,
-            run_id: run_id.as_str(),
-            mission,
+        .send_json(RunRegistration {
+            operation_id: operation_id.to_owned(),
+            mission_id: mission_id.to_owned(),
+            run_id: run_id.as_str().to_owned(),
+            mission: mission.cloned(),
         })
         .map_err(|error| {
             failure_of(
@@ -1758,7 +1713,7 @@ fn register(
     if response.status() != 201 {
         return Err(Failure::Away("gateway rejected Run registration"));
     }
-    let registration: RegistrationResponse = response
+    let registration: RunRegistered = response
         .body_mut()
         .read_json()
         .map_err(|_| Failure::Away("gateway returned an invalid registration response"))?;
@@ -1810,7 +1765,7 @@ fn publish_lifecycle(
     config: &Config,
     run_id: &RunId,
     sequence: u64,
-    lifecycle: Lifecycle<'_>,
+    lifecycle: LifecycleReport,
 ) -> Result<(), Publish> {
     let url = run_endpoint(&config.origin, run_id, "lifecycle", sequence)?;
     published(
@@ -2260,7 +2215,7 @@ mod tests {
             model: None,
             effort: None,
             environment_keys: Vec::new(),
-            station_id: Some("hq".to_owned()),
+            station_id: "hq".to_owned(),
             theater_id: Some("local".to_owned()),
             mode: crate::directorates::m::placement::ExecutionMode::Field,
             provenance: None,
@@ -2439,7 +2394,7 @@ mod tests {
             model: Some("sonnet".to_owned()),
             effort: Some("high".to_owned()),
             environment_keys: vec!["API_TOKEN".to_owned()],
-            station_id: Some("hq".to_owned()),
+            station_id: "hq".to_owned(),
             theater_id: Some("local".to_owned()),
             mode: crate::directorates::m::placement::ExecutionMode::Field,
             provenance: None,

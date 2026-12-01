@@ -19,44 +19,23 @@ pub(crate) struct OperationTree {
 
 impl OperationTree {
     /// The tree the most recent check-in carrying `operation_lineage` published; empty when
-    /// none does. Entries that are not a list of IDs are left out.
+    /// none does. A check-in whose lineage does not read carries none.
     pub(crate) fn from_check_ins(records: &[ai6::StationRecord]) -> Self {
-        let Some((published, names)) = records
+        let Some((lineage, names)) = records
             .iter()
             .filter_map(|record| {
-                record
-                    .info()
-                    .get("operation_lineage")
-                    .and_then(serde_json::Value::as_object)
-                    .map(|lineage| (record.seen(), lineage, record.info().get("operation_names")))
+                let check_in = ai6_diptel::station::CheckIn::read(record.info());
+                Some((
+                    record.seen(),
+                    check_in.operation_lineage?,
+                    check_in.operation_names,
+                ))
             })
             .max_by(|left, right| left.0.total_cmp(&right.0))
             .map(|(_, lineage, names)| (lineage, names))
         else {
             return Self::default();
         };
-        let lineage = published
-            .iter()
-            .filter_map(|(operation, ancestors)| {
-                let ancestors = ancestors
-                    .as_array()?
-                    .iter()
-                    .map(|ancestor| ancestor.as_str().map(str::to_owned))
-                    .collect::<Option<Vec<_>>>()?;
-                Some((operation.clone(), ancestors))
-            })
-            .collect();
-        let names = names
-            .and_then(serde_json::Value::as_object)
-            .map(|names| {
-                names
-                    .iter()
-                    .filter_map(|(operation, name)| {
-                        Some((operation.clone(), name.as_str()?.to_owned()))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
         Self { lineage, names }
     }
 

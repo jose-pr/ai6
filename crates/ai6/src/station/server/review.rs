@@ -1354,7 +1354,7 @@ pub(super) fn published(
         model: manifest.model.clone(),
         effort: manifest.effort.clone(),
         environment_keys: Vec::new(),
-        station_id: Some(state.station_id.clone()),
+        station_id: state.station_id.clone(),
         theater_id: manifest.theater_id.clone(),
         mode: manifest.mode,
         provenance: mission.provenance.clone(),

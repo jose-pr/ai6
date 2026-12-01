@@ -225,6 +225,7 @@ impl AgentRoute {
 #[non_exhaustive]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(guatiao::Schema)]
 pub struct RouteRef {
     /// The AgentHandler provider.
     pub handler: String,

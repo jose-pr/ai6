@@ -473,55 +473,26 @@ pub fn source_pages<'a>(
         .collect()
 }
 
-/// The check-in key under which a Station publishes [`PublishedSources`].
-pub const SOURCE_FACTS_KEY: &str = "source_facts";
+pub use ai6_diptel::station::{PublishedSource, PublishedSources, SOURCE_FACTS_KEY};
 
-/// What a Station publishes at check-in of one Source instance, so a gateway that loads no
-/// Source provider can name its page and intake labels. It carries no credential: no variable
-/// name and no value.
-#[non_exhaustive]
-#[derive(
-    Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema,
-)]
-pub struct PublishedSource {
-    /// The Source provider's ID: `github`, `gitlab`, `jira`.
-    pub provider: String,
-    /// The `https` page of the repository or project, or a Jira site's root.
-    #[serde(default)]
-    pub web: Option<String>,
-    /// The project's key at the tracker, when it has one.
-    #[serde(default)]
-    pub project: Option<String>,
-    /// The labels an item needs to be taken in.
-    #[serde(default)]
-    #[map(default)]
-    pub intake_labels: Vec<String>,
+/// What a provider's facts say that a gateway may be told.
+pub fn published_source(provider: &str, facts: &SourceFacts) -> PublishedSource {
+    PublishedSource::new(provider)
+        .web(facts.web.clone())
+        .project(facts.project.clone())
+        .intake_labels(facts.intake_labels.clone())
 }
 
-impl PublishedSource {
-    /// What a provider's facts say that a gateway may be told.
-    pub fn of(provider: &str, facts: &SourceFacts) -> Self {
-        Self {
-            provider: provider.to_owned(),
-            web: facts.web.clone(),
-            project: facts.project.clone(),
-            intake_labels: facts.intake_labels.clone(),
-        }
-    }
-
-    /// These as the facts a gateway reads; hosts and credential variables are left empty.
-    pub fn facts(&self) -> SourceFacts {
-        SourceFacts {
-            web: self.web.clone(),
-            project: self.project.clone(),
-            intake_labels: self.intake_labels.clone(),
-            ..SourceFacts::default()
-        }
+/// A published instance as the facts a gateway reads; hosts and credential variables are left
+/// empty.
+pub fn published_facts(source: &PublishedSource) -> SourceFacts {
+    SourceFacts {
+        web: source.web.clone(),
+        project: source.project.clone(),
+        intake_labels: source.intake_labels.clone(),
+        ..SourceFacts::default()
     }
 }
-
-/// An Operation's published Source instances by Operation ID, then instance name.
-pub type PublishedSources = BTreeMap<String, BTreeMap<String, PublishedSource>>;
 
 /// Reads what a check-in published; a key that is missing or does not read claims nothing.
 pub fn published_sources(info: &BTreeMap<String, serde_json::Value>) -> PublishedSources {

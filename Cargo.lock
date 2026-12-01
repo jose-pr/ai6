@@ -346,6 +346,8 @@ name = "ai6-diptel"
 version = "0.1.0"
 dependencies = [
  "guatiao",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

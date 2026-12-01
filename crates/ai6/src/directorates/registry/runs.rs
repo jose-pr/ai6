@@ -184,6 +184,7 @@ pub enum RunHistory {
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(guatiao::Schema)]
 pub struct PromptRecord {
     /// The first characters of the prompt, as many as `[registry.limits.runs]
     /// prompt_excerpt_chars` allows.
@@ -213,6 +214,7 @@ impl PromptRecord {
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(guatiao::Schema)]
 pub struct RunStart {
     /// When the harness was started, as Unix seconds.
     pub at: f64,
@@ -351,6 +353,8 @@ pub struct RunRecord {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[derive(guatiao::Schema)]
+#[map(rename_all = "kebab-case")]
 pub enum ProbeResult {
     /// It is there.
     Found,
@@ -378,6 +382,7 @@ impl ProbeResult {
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(guatiao::Schema)]
 pub struct Evidence {
     /// What was probed.
     pub deliverable: Deliverable,
@@ -411,6 +416,8 @@ impl Evidence {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[derive(guatiao::Schema)]
+#[map(rename_all = "kebab-case")]
 pub enum OutcomeVerdict {
     /// The work is what the Agent said it was.
     Confirmed,
@@ -461,6 +468,7 @@ impl OutcomeVerdict {
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(guatiao::Schema)]
 pub struct MissionVerdict {
     /// What they found.
     pub verdict: OutcomeVerdict,

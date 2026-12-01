@@ -23,15 +23,10 @@ pub fn published_source_facts(registry: Arc<dyn RegistryBackend>) -> SourceFacts
 /// Whether the check-in lists `operation` as one its Station has a checkout of or may place
 /// Missions of.
 fn serves(record: &StationRecord, operation: &str) -> bool {
-    ["operations", "runnable_operations"]
+    let check_in = ai6_diptel::station::CheckIn::read(record.info());
+    [&check_in.operations, &check_in.runnable_operations]
         .into_iter()
-        .any(|key| {
-            record
-                .info()
-                .get(key)
-                .and_then(serde_json::Value::as_array)
-                .is_some_and(|listed| listed.iter().any(|id| id.as_str() == Some(operation)))
-        })
+        .any(|listed| listed.iter().any(|id| id == operation))
 }
 
 /// What the newest check-in of a Station serving `operation` says of its `instance`.
@@ -42,7 +37,7 @@ fn newest(records: &[StationRecord], operation: &str, instance: &str) -> Option<
         .filter_map(|record| {
             let mut sources = published_sources(record.info());
             let published = sources.remove(operation)?.remove(instance)?;
-            Some((record.seen(), published.facts()))
+            Some((record.seen(), ai6::published_facts(&published)))
         })
         .max_by(|left, right| left.0.total_cmp(&right.0))
         .map(|(_, facts)| facts)

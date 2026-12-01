@@ -3,6 +3,8 @@
 #![warn(missing_debug_implementations)]
 #![warn(missing_docs)]
 
+pub mod station;
+
 use core::fmt;
 use guatiao::schema::{FieldBuilder, KindBuilder, SchemaBuilder};
 use guatiao::value::convert::{FromValue, ToValue, TryAsRef};

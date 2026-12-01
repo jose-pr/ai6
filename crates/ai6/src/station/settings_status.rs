@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 /// How an operator should see a settings report.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(guatiao::Schema)]
+#[map(rename_all = "snake_case")]
 pub enum SettingsClass {
     Configured,
     RiskStatus,
@@ -12,7 +14,7 @@ pub enum SettingsClass {
 }
 
 /// A classified settings report. Legacy check-in lists continue to carry their original strings.
-#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize, guatiao::Schema)]
 pub struct SettingsNotice {
     /// The reason this notice is shown.
     pub class: SettingsClass,

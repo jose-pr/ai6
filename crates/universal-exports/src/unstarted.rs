@@ -13,41 +13,12 @@ use std::time::Duration;
 
 use ai6::directorates::registry::backend::*;
 use ai6::{Authorizer as _, Person};
-use serde::Serialize;
 
 use crate::compartments::CompartmentAccess;
 use crate::tree::{OperationTree, operation_request};
-use crate::{ApiError, BoardMission, BoardQueueEntry, Gateway};
+pub use ai6::wire::BoardPending;
 
-/// Where a Mission with no Run stands, as the Registry last said.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct BoardPending {
-    /// `queued` (waiting for a Station to start it) or `failed` (it failed before a harness
-    /// started).
-    pub state: String,
-    /// `unplaced` (no Station has taken its brief), `waiting` (held back, with the reason),
-    /// `retrying` (a start failed and will be tried again), `recovering` (waiting to be resumed
-    /// after a restart), `queued`, or `failed`.
-    pub kind: String,
-    /// Why it waits, why its last start failed, or why it failed.
-    pub reason: Option<String>,
-    /// Start tries that failed in a row.
-    pub failures: u32,
-    /// When the next try is due, as Unix seconds, while it waits out a backoff.
-    pub retry_at: Option<f64>,
-    /// The Agent assigned, when there is one.
-    pub agent: Option<String>,
-    /// The Station that holds it; absent for a brief no Station has taken.
-    pub station: Option<String>,
-    /// What to show beside its handle: the brief's name.
-    pub name: Option<String>,
-    /// When the Registry last said so, as Unix seconds.
-    pub at: Option<f64>,
-    /// Whether it failed placement: no Agent could take its brief, so it never became a Mission.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub placement: bool,
-}
+use crate::{ApiError, BoardMission, BoardQueueEntry, Gateway};
 
 /// What a check-in lists of a Mission that failed before it started.
 #[derive(Debug, Clone, serde::Deserialize)]

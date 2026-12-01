@@ -372,7 +372,9 @@ impl ConfigDefinitions {
 
 /// The configuration a Station runs, as it reports it at check-in (key `config`).
 #[non_exhaustive]
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, guatiao::Schema,
+)]
 pub struct ConfigStatus {
     /// The [`ConfigRevision`] it runs, in decimal: a digest can pass the 2^53 a JSON number
     /// holds exactly.
@@ -380,10 +382,12 @@ pub struct ConfigStatus {
     pub revision: Option<String>,
     /// Why it refused the newest configuration, while it keeps running the last good one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[map(default)]
     pub refused: Vec<String>,
     /// Families changed since it started that only a restart applies, such as `theater`, or
     /// files a Station still reads beside its provider, such as `cables.toml`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[map(default)]
     pub needs_restart: Vec<String>,
 }
 

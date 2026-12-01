@@ -22,7 +22,7 @@ acp = ["dep:agent-client-protocol", "dep:coqui-acp", "dep:futures"]
 # The harness gate's client of a Station's Cable endpoint (`ai6::directorates::section_00::gate`).
 gate = ["dep:ureq", "dep:url"]
 # Adds bounded background event publication to the Universal Exports gateway.
-publisher = ["daemon", "tls-roots", "dep:ai6-diptel", "dep:base64", "dep:url"]
+publisher = ["daemon", "tls-roots", "dep:base64", "dep:url"]
 # `ai6::tls`: HTTPS trust for a ureq client, the public roots and a deployment's own authorities.
 tls-roots = ["dep:ureq", "dep:webpki-root-certs"]
 cables-mcp = ["daemon", "dep:rmcp", "dep:schemars"]
@@ -145,7 +145,7 @@ serde-saphyr.workspace = true
 tokio = { workspace = true, optional = true }
 ureq = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
-ai6-diptel = { path = "../ai6-diptel", optional = true }
+ai6-diptel = { path = "../ai6-diptel" }
 uuid.workspace = true
 zeroize.workspace = true
 

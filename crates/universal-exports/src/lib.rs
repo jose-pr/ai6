@@ -161,13 +161,16 @@ pub type SourceFactsFn = Arc<
 >;
 pub use source_facts::published_source_facts;
 
+pub use ai6::wire::{
+    BoardMission, BoardOperation, BoardPending, BoardQueueEntry, BoardRun, BoardStation,
+    BoardTheater, LaunchManifest, MissionRun, StationBoard,
+};
 pub use roster::{EffectiveOperation, RosterChange, RosterRecord, RosterRecords};
 pub use second_factor::{TOTP as TOTP_PROVIDER, totp_builder, totp_provider};
 pub use sign_in::{LiveSignIn, SignInLoader, nothing_offered};
 pub use station_auth::{DEFAULT_REPLAY_ENTRIES, SharedStationToken};
 pub use timeline::{TimelineItem, TimelinePage};
 pub use tls::tls_server_config;
-pub use unstarted::BoardPending;
 
 /// Bytes a frame's length field can grow by past an empty frame's.
 const LENGTH_GROWTH: usize = 10;
@@ -2984,31 +2987,17 @@ fn board_station(
     gone_dark_after: Duration,
 ) -> BoardStation {
     let info = record.info();
-    let string_list = |key: &str| {
-        info.get(key)
-            .and_then(serde_json::Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(serde_json::Value::as_str)
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
-    };
-    let usize_value = |key: &str| {
-        info.get(key)
-            .and_then(serde_json::Value::as_u64)
-            .and_then(|value| usize::try_from(value).ok())
-            .unwrap_or_default()
-    };
+    let check_in = ai6_diptel::station::CheckIn::read(info);
     BoardStation {
         station_id: record.station().to_owned(),
         healthy: now - record.seen() <= gone_dark_after.as_secs_f64(),
         headquarters: headquarters
             .is_some_and(|lease| lease.station() == record.station() && lease.expires() > now),
         seen: record.seen(),
-        roles: string_list("roles"),
-        handlers: string_list("handlers"),
-        running: usize_value("running"),
-        capacity: usize_value("capacity"),
+        roles: check_in.roles,
+        handlers: check_in.handlers.unwrap_or_default(),
+        running: check_in.running,
+        capacity: check_in.capacity,
         operations: operations.to_vec(),
         theaters: station_theaters(info),
         resources: info
@@ -3017,23 +3006,16 @@ fn board_station(
         config: info
             .get("config")
             .and_then(|value| serde_json::from_value(value.clone()).ok()),
-        issues_weakened: info
-            .get("issues_weakened")
-            .and_then(serde_json::Value::as_array)
-            .map(|lines| {
-                lines
+        issues_weakened: check_in
+            .issues_weakened
+            .into_iter()
+            .filter(|line| {
+                operations
                     .iter()
-                    .filter_map(serde_json::Value::as_str)
-                    .filter(|line| {
-                        operations
-                            .iter()
-                            .any(|operation| line.starts_with(&format!("Operation {operation:?} ")))
-                    })
-                    .map(str::to_owned)
-                    .collect()
+                    .any(|operation| line.starts_with(&format!("Operation {operation:?} ")))
             })
-            .unwrap_or_default(),
-        peers_weakened: string_list("peers_weakened"),
+            .collect(),
+        peers_weakened: check_in.peers_weakened,
         settings_status: info
             .get("settings_status")
             .and_then(|value| {
@@ -3051,13 +3033,13 @@ fn board_station(
                     .is_none_or(|operation| operations.contains(operation))
             })
             .collect(),
-        bootstrap_weakened: string_list("bootstrap_weakened"),
-        tls_weakened: string_list("tls_weakened"),
-        agents_weakened: string_list("agents_weakened"),
-        plugins_weakened: string_list("plugins_weakened"),
-        assistant_weakened: string_list("assistant_weakened"),
-        cables_weakened: string_list("cables_weakened"),
-        secrets_weakened: string_list("secrets_weakened"),
+        bootstrap_weakened: check_in.bootstrap_weakened,
+        tls_weakened: check_in.tls_weakened,
+        agents_weakened: check_in.agents_weakened,
+        plugins_weakened: check_in.plugins_weakened,
+        assistant_weakened: check_in.assistant_weakened,
+        cables_weakened: check_in.cables_weakened,
+        secrets_weakened: check_in.secrets_weakened,
         head_of_station: info
             .get("head_of_station")
             .and_then(|value| serde_json::from_value(value.clone()).ok()),
@@ -6373,14 +6355,6 @@ fn utc_timestamp() -> Result<String, ApiError> {
 }
 
 #[derive(Deserialize)]
-struct RegisterRunRequest {
-    operation_id: String,
-    mission_id: String,
-    run_id: String,
-    mission: Option<LaunchManifest>,
-}
-
-#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateUserMissionRequest {
     title: String,
@@ -6487,185 +6461,46 @@ struct UserAuditQuery {
     limit: Option<usize>,
 }
 
-#[derive(Deserialize)]
-struct LifecycleRequest {
-    operation_id: String,
-    mission_id: String,
-    state: String,
-    #[serde(default)]
-    reason: Option<String>,
-}
-
-/// One Run entry returned by the public board API.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct BoardRun {
-    /// Project that owns the Mission.
-    pub operation_id: String,
-    /// AI6 Mission ID.
-    pub mission_id: String,
-    /// Provider-issued resumable Run ID.
-    pub run_id: String,
-    /// Latest Mission state, absent until the first lifecycle event.
-    pub state: Option<String>,
-    /// Why AI6 holds the Run in that state, when it says: `green-ink` while a step
-    /// waits for a person's approval, `budget` after a spending limit.
-    pub reason: Option<String>,
-    /// Sequence of the latest lifecycle event, or zero before one arrives.
-    pub sequence: u64,
-    /// When the latest lifecycle event arrived, as Unix seconds; the most recently updated
-    /// Run of a Mission carries the Mission's current state.
-    pub updated_at: Option<f64>,
-    /// The untrusted input the Run has read (`brief:source`, `cable:SENDER`,
-    /// `tool:NAME`, `review`), from its Registry record; empty when it has read none.
-    pub exposure: Vec<String>,
-    /// The Station that holds, or last held, the Run, from its Registry record; absent
-    /// without a Registry or before the Station records the Run.
-    pub station_id: Option<String>,
-    /// The Agent the Mission's published brief names; absent before the brief arrives or
-    /// when it names none. Every Run of a Mission carries the same one.
-    pub agent: Option<String>,
-}
-
-/// One registered Mission with the Runs known to Universal Exports.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct BoardMission {
-    /// Project that owns the Mission.
-    pub operation_id: String,
-    /// AI6 Mission ID: the Mission's UID when it came from the Registry.
-    pub mission_id: String,
-    /// What the Mission is called now; its ID when the Registry names it no other way.
-    pub handle: String,
-    /// Runs registered for this Mission.
-    pub runs: Vec<BoardRun>,
-    /// Exact Mission brief and sanitized launch manifest published by AI6, when known.
-    pub brief: Option<LaunchManifest>,
-    /// Tokens and cost the Mission's Runs consumed, from the shared Registry ledger;
-    /// absent until a provider reports usage.
-    pub usage: Option<MissionUsage>,
-    /// Every run at the Mission, first first, from the shared Run records; empty
-    /// when no Run was recorded.
-    pub history: Vec<MissionRun>,
-    /// Tokens the Mission's conversation holds, an estimate: what the Runs that resumed one
-    /// provider session took in (input, output, cache writes). The Station starts a fresh
-    /// session with a summary once it reaches its compaction setting.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub conversation_tokens: Option<u64>,
-    /// Where a Mission with no Run stands: queued, waiting, retrying a start or failed
-    /// before one; absent once it has a Run.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pending: Option<unstarted::BoardPending>,
-    /// Where the Mission stands in the Registry, which a delete may name (`if_revision`) to be
-    /// refused when the Mission has moved on; given by the Mission's own route, not by lists.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub revision: Option<u64>,
-}
-
-/// One run at a Mission: which Station ran it on which Theater, and how it stands.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct MissionRun {
-    /// Which try at the Mission this is, starting at 1.
-    pub number: u32,
-    /// AI6's Run ID: the run's UID.
-    pub run_id: String,
-    /// The run's handle, `<mission handle>.<run>`, as the Mission was called when it
-    /// opened.
-    pub handle: Option<String>,
-    /// The provider's Run ID, once issued.
-    pub provider_id: Option<String>,
-    /// The AI6 Run ID of the run this one replaced.
-    pub predecessor: Option<String>,
-    /// The Station that holds, or last held, the Run.
-    pub station: String,
-    /// The Theater the harness ran in.
-    pub theater: Option<String>,
-    /// `active`, `parked`, `ended` or `lost`.
-    pub status: String,
-    /// Why the run was lost; set only when `status` is `lost`.
-    pub lost: Option<String>,
-    /// The branch its work was last checkpointed to, when it was.
-    pub checkpoint_branch: Option<String>,
-    /// The handler, model and pool it ran on, once it was launched.
-    pub route: Option<ai6::RouteRef>,
-    /// The account it drew from, when it drew from a pool.
-    pub account: Option<ai6::AccountRef>,
-    /// How its Mission stood at the Run's last write (`done`, `failed`, ...), when recorded.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub state: Option<String>,
-    /// How many changes its safe house reported at the end: `0` for a Run that made none, absent
-    /// when none was reported.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub changes: Option<u32>,
-    /// What a person found when they checked how it ended.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub verdict: Option<ai6::MissionVerdict>,
-    /// What the Mission was to deliver, as `kind` or `kind:target`, once the run ended done
-    /// and went to be verified.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub deliverables: Vec<String>,
-    /// What the Station's probes found of those, oldest first.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub evidence: Vec<ai6::Evidence>,
-    /// When a probe was asked for, as Unix seconds, until the Station has run it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub probe_requested: Option<f64>,
-    /// What an Operation's charge at `desk` clearance advises for the verifying run, which a
-    /// person confirms by deciding it the same way.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub recommendation: Option<ai6::MissionVerdict>,
-    /// Every start of the run, oldest first: the handler, Station, history and prompt each
-    /// was given. The prompt's excerpt is data.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub starts: Vec<ai6::RunStart>,
-    /// The last message its Agent ended a turn with, as data. Only one Mission's detail has it:
-    /// each can be as long as `[registry.limits.runs] final_report_bytes`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub final_report: Option<String>,
-}
-
-impl MissionRun {
-    fn from_record(record: &ai6::RunRecord) -> Self {
-        Self {
-            route: record.launch.as_ref().map(|launch| {
-                ai6::RouteRef::new(
-                    launch.handler.clone(),
-                    launch.model.clone(),
-                    launch.pool.clone(),
-                )
-            }),
-            account: record.account.clone(),
-            state: record.result.as_ref().map(|result| result.state.clone()),
-            changes: record.result.as_ref().and_then(|result| result.changes),
-            verdict: record.verdict.clone(),
-            deliverables: record
-                .deliverables
-                .iter()
-                .map(ToString::to_string)
-                .collect(),
-            evidence: record.evidence.clone(),
-            probe_requested: record.probe_requested,
-            recommendation: record.recommendation.clone(),
-            starts: record.starts.clone(),
-            final_report: None,
-            number: record.number,
-            run_id: record.id.clone(),
-            handle: record.handle.clone(),
-            provider_id: record.provider_id.clone(),
-            predecessor: record.predecessor.clone(),
-            station: record.station.clone(),
-            theater: record.theater.clone(),
-            status: serde_json::to_value(record.status)
-                .ok()
-                .and_then(|status| status.as_str().map(str::to_owned))
-                .unwrap_or_default(),
-            lost: record.lost.clone(),
-            checkpoint_branch: record
-                .checkpoint
-                .as_ref()
-                .map(|checkpoint| checkpoint.branch.clone()),
-        }
+/// The run a Run record says.
+fn mission_run(record: &ai6::RunRecord) -> MissionRun {
+    MissionRun {
+        route: record.launch.as_ref().map(|launch| {
+            ai6::RouteRef::new(
+                launch.handler.clone(),
+                launch.model.clone(),
+                launch.pool.clone(),
+            )
+        }),
+        account: record.account.clone(),
+        state: record.result.as_ref().map(|result| result.state.clone()),
+        changes: record.result.as_ref().and_then(|result| result.changes),
+        verdict: record.verdict.clone(),
+        deliverables: record
+            .deliverables
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
+        evidence: record.evidence.clone(),
+        probe_requested: record.probe_requested,
+        recommendation: record.recommendation.clone(),
+        starts: record.starts.clone(),
+        final_report: None,
+        number: record.number,
+        run_id: record.id.clone(),
+        handle: record.handle.clone(),
+        provider_id: record.provider_id.clone(),
+        predecessor: record.predecessor.clone(),
+        station: record.station.clone(),
+        theater: record.theater.clone(),
+        status: serde_json::to_value(record.status)
+            .ok()
+            .and_then(|status| status.as_str().map(str::to_owned))
+            .unwrap_or_default(),
+        lost: record.lost.clone(),
+        checkpoint_branch: record
+            .checkpoint
+            .as_ref()
+            .map(|checkpoint| checkpoint.branch.clone()),
     }
 }
 
@@ -6676,250 +6511,12 @@ fn runs_by_mission(records: Vec<ai6::RunRecord>) -> BTreeMap<String, Vec<Mission
         attempts
             .entry(record.mission_id.clone())
             .or_default()
-            .push(MissionRun::from_record(record));
+            .push(mission_run(record));
     }
     for list in attempts.values_mut() {
         list.sort_by_key(|attempt| attempt.number);
     }
     attempts
-}
-
-/// AI6 Station overview derived from the shared check-in Registry.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct StationBoard {
-    /// Registered daemon Stations visible through an authorized Operation.
-    pub stations: Vec<BoardStation>,
-    /// Current elected Headquarters Station, when visible and its lease is live.
-    pub headquarters_station: Option<String>,
-    /// What keeps the gateway itself from being whole while it serves: a stored record it left
-    /// out, a part of its settings file it refused. Empty when it is whole, and for a person who
-    /// reads no Station.
-    #[serde(default)]
-    pub gateway_degraded: Vec<ai6::Degradation>,
-    /// The gateway's effective settings and credential reach reported to Station readers.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub gateway_settings_status: Vec<ai6::station::settings_status::SettingsNotice>,
-    /// The Operations the person may read, from the Stations and the tree of Operations they
-    /// publish, each with its nearest readable ancestor.
-    pub operations: Vec<BoardOperation>,
-}
-
-/// One Operation on the board and where it sits in the tree as the person sees it.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct BoardOperation {
-    /// Operation codename.
-    pub operation_id: String,
-    /// What the Operation is called (its project name); omitted when it has none.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    /// The nearest Operation above it the person may read; `None` (omitted) for a root or
-    /// when every ancestor is hidden from them, which are never named.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub parent: Option<String>,
-}
-
-/// One daemon Station and the Operations it hosts for this user.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct BoardStation {
-    /// Daemon Station identity.
-    pub station_id: String,
-    /// The Agent handlers it has loaded, as it reported at check-in.
-    pub handlers: Vec<String>,
-    /// Whether the latest check-in is within the 45-second health window.
-    pub healthy: bool,
-    /// Whether this Station currently holds the elected Headquarters lease.
-    pub headquarters: bool,
-    /// Unix timestamp of the last Station check-in.
-    pub seen: f64,
-    /// Station roles reported at check-in.
-    pub roles: Vec<String>,
-    /// Active runs reported at check-in.
-    pub running: usize,
-    /// Mission execution capacity reported at check-in.
-    pub capacity: usize,
-    /// Operations visible to this user that the Station can host.
-    pub operations: Vec<String>,
-    /// Theaters the Station reaches; its own host is always the `local` Theater.
-    pub theaters: Vec<BoardTheater>,
-    /// The host's CPUs, load and memory as the Station last sampled them, with the sample
-    /// time; absent from a Station that does not report them.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub resources: Option<ai6::Resources>,
-    /// The configuration the Station runs: its roster revision, what it refused and which
-    /// changed files wait for a restart; absent from a Station that does not report it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub config: Option<ai6::ConfigStatus>,
-    /// The latest report its Head of Station filed: a summary and typed findings; absent
-    /// until one is filed.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub head_of_station: Option<ai6::StationReport>,
-    /// Each Operation's issue settings looser than the default, one line each.
-    pub issues_weakened: Vec<String>,
-    /// Peer-pairing settings looser than the strict defaults, one line each; empty when whole or
-    /// when the caller may not read the Station.
-    #[serde(default)]
-    pub peers_weakened: Vec<String>,
-    /// Classified settings reported by a Station that supports them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub settings_status: Vec<ai6::station::settings_status::SettingsNotice>,
-    /// Original named check-in lists, for clients that read the unclassified reports.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub bootstrap_weakened: Vec<String>,
-    /// Original Station TLS policy report.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tls_weakened: Vec<String>,
-    /// Original handler settings report.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub agents_weakened: Vec<String>,
-    /// Original plugin scan report.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub plugins_weakened: Vec<String>,
-    /// Original Moneypenny settings report.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub assistant_weakened: Vec<String>,
-    /// Original Cable relay settings report.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub cables_weakened: Vec<String>,
-    /// Original sealing trust report.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub secrets_weakened: Vec<String>,
-    /// What keeps the Station from being whole while it runs: a refused library, a Source it
-    /// cannot poll or write to, Runs making no progress. Empty when it is whole; only a person
-    /// who reads the Station sees it.
-    #[serde(default)]
-    pub degraded: Vec<ai6::Degradation>,
-    /// The Missions waiting in the Station's own queue, to start or to be resumed, of the
-    /// Operations this user may read.
-    pub queue: Vec<BoardQueueEntry>,
-}
-
-/// One entry of a Station's own queue.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BoardQueueEntry {
-    /// The Mission, as the entry is named to `drop` and `reload` it.
-    pub mission_id: String,
-    /// The Operation it belongs to.
-    pub operation_id: String,
-    /// The Agent assigned, when there is one.
-    #[serde(default)]
-    pub agent: Option<String>,
-    /// `queued` (waiting to start) or `recovering` (waiting to be resumed after a restart).
-    pub state: String,
-    /// Start tries that failed in a row.
-    #[serde(default)]
-    pub failures: u32,
-    /// Seconds until the next try, while it waits out a backoff.
-    #[serde(default)]
-    pub retry_in_secs: Option<f64>,
-    /// Why it waits, when the Station knows.
-    #[serde(default)]
-    pub waiting: Option<String>,
-}
-
-/// One Theater a Station reaches, as the Station published it at check-in.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct BoardTheater {
-    /// Theater identifier.
-    pub id: String,
-    /// How the Station reaches it: `local`, `ssh` or `transport`.
-    pub access: String,
-    /// SSH host, for an `ssh` Theater.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub host: Option<String>,
-    /// The transport provider, for a `transport` Theater.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub provider: Option<String>,
-    /// Theater labels.
-    pub labels: BTreeMap<String, String>,
-    /// What the Station's transport can do on the Theater: `terminal`, `run`, `files`,
-    /// `forward`, and the host's `os` and `arch` when known. Absent from a Station that
-    /// does not report it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub capabilities: Option<ai6::Capabilities>,
-    /// Where the harness may run: `auto`, `local` or `remote-hands`.
-    pub agents: String,
-    /// How the Theater reaches the provider's API: `direct`, `proxy`, `station` or `none`.
-    pub egress: String,
-    /// Harnesses installed on the Theater, as declared.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub harnesses: Vec<String>,
-    /// The directory a remote-hands Mission works in when its Operation names no path.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub workdir: Option<String>,
-    /// Why the Station cannot reach the Theater now, when it cannot.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub unavailable: Option<String>,
-    /// Settings looser than their defaults, and credentials found on the Theater outside
-    /// AI6's leases.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub weakened: Vec<String>,
-    /// Classified reports for the Theater, including ambient credentials detected by its probe.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub settings_status: Vec<ai6::station::settings_status::SettingsNotice>,
-    /// What the Theater must have before Runs run there.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub requires: Option<ai6::Requirements>,
-    /// What the Station's last probe found there: versions, free space, unmet requirements.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub report: Option<ai6::ProbeReport>,
-    /// The Mission an ephemeral Theater was made for.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub made_for: Option<String>,
-    /// Its CPUs, load and memory as last sampled, with the sample time; absent until a
-    /// sample succeeds.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub resources: Option<ai6::Resources>,
-    /// Runs the Station is running there; omitted when none.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub runs: usize,
-}
-
-fn is_zero(count: &usize) -> bool {
-    *count == 0
-}
-
-/// Mission instructions and non-secret launch metadata published by AI6.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub struct LaunchManifest {
-    /// What to show beside the Mission ID: a person's title, or an issue's title as data.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    /// Exact task instructions provided to the configured Agent.
-    pub prompt: String,
-    /// Configured AI6 Agent identity, if assigned.
-    pub agent_id: Option<String>,
-    /// Configured Agent role assigned to the Mission, if specified.
-    pub role_id: Option<String>,
-    /// Guatiao AgentHandler provider identifier.
-    pub handler_provider: String,
-    /// Guatiao terminal provider identifier.
-    pub terminal_provider: String,
-    /// Absolute working directory used for the operation.
-    pub working_directory: String,
-    /// Model selected by the Agent configuration, if specified.
-    pub model: Option<String>,
-    /// Reasoning effort selected by the Agent configuration, if specified.
-    pub effort: Option<String>,
-    /// Environment variable names only; values are never published.
-    pub environment_keys: Vec<String>,
-    /// The Station that supervises the Run.
-    pub station_id: String,
-    /// The Theater the harness runs in, when the Station knows it.
-    pub theater_id: Option<String>,
-    /// Whether the harness runs on the Theater (`field`) or on the Station, acting on the
-    /// Theater through its transport (`remote-hands`).
-    pub mode: String,
-    /// Where the Mission's brief came from (`origin` `operator`, `source`, `sleeper`,
-    /// `proposal` or `registry_drop`, with who asked), as the Station recorded it; absent for
-    /// a Mission started directly on a Station.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provenance: Option<Provenance>,
 }
 
 #[derive(Deserialize)]
@@ -6948,8 +6545,8 @@ struct AfterQuery {
 async fn register_run(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
-    Json(request): Json<RegisterRunRequest>,
-) -> Result<(StatusCode, Json<RegisterRunResponse>), ApiError> {
+    Json(request): Json<ai6::wire::RunRegistration>,
+) -> Result<(StatusCode, Json<ai6_diptel::station::RunRegistered>), ApiError> {
     let token = bearer(&headers)?;
     let run_id = RunId::new(request.run_id).map_err(|_| ApiError::bad_request())?;
     let operation_id =
@@ -6972,25 +6569,18 @@ async fn register_run(
     let terminal_bytes = gateway.terminal_bytes(&run_id);
     Ok((
         StatusCode::CREATED,
-        Json(RegisterRunResponse {
+        Json(ai6_diptel::station::RunRegistered::new(
             next_sequence,
-            terminal_bytes,
-        }),
+            u64::try_from(terminal_bytes).ok(),
+        )),
     ))
-}
-
-#[derive(Serialize)]
-struct RegisterRunResponse {
-    next_sequence: u64,
-    /// The most terminal output one event of this Run may carry.
-    terminal_bytes: usize,
 }
 
 async fn publish_lifecycle(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((run, sequence)): Path<(String, u64)>,
-    Json(request): Json<LifecycleRequest>,
+    Json(request): Json<ai6_diptel::station::LifecycleReport>,
 ) -> Result<StatusCode, ApiError> {
     let state = RunState::parse(&request.state).ok_or_else(ApiError::bad_request)?;
     if request
@@ -10169,7 +9759,7 @@ mod tests {
                     environment_keys: vec!["API_TOKEN".to_owned()],
                     station_id: "worker".to_owned(),
                     theater_id: Some("local".to_owned()),
-                    mode: "remote-hands".to_owned(),
+                    mode: ai6::ExecutionMode::RemoteHands,
                     provenance: Some(Provenance::new(
                         Origin::RegistryDrop,
                         &serde_json::from_value::<Brief>(

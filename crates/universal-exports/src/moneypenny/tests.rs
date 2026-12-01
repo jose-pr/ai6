@@ -542,7 +542,7 @@ async fn served_setup(setup: Setup) -> Served {
                 environment_keys: Vec::new(),
                 station_id: "worker".to_owned(),
                 theater_id: None,
-                mode: "field".to_owned(),
+                mode: ai6::ExecutionMode::Field,
                 provenance: None,
             },
         )

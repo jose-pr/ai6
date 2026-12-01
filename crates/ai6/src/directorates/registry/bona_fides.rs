@@ -21,6 +21,8 @@ use super::store::{Brief, MissionProposal, hex_digest};
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+#[map(rename_all = "snake_case")]
 pub enum Origin {
     /// A person, through the Universal Exports gateway.
     Operator,
@@ -62,6 +64,8 @@ impl core::fmt::Display for Origin {
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+#[map(deny_unknown_fields)]
 pub struct Provenance {
     /// What kind of entry point accepted the brief.
     pub origin: Origin,

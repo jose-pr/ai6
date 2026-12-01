@@ -11,4 +11,6 @@ readme = "README.md"
 exclude = [".*", "*.local.*"]
 
 [dependencies]
-guatiao = { workspace = true }
+guatiao = { workspace = true, features = ["derive"] }
+serde = { workspace = true, features = ["alloc"] }
+serde_json.workspace = true
