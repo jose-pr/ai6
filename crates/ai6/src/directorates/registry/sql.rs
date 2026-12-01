@@ -646,6 +646,27 @@ mod tests {
     }
 
     #[test]
+    fn a_database_from_before_tombstones_gains_the_table_when_opened() {
+        use crate::directorates::registry::purge::PurgeStore;
+        on_each_database(|location| {
+            let station = SqlRegistry::open(location).unwrap();
+            station.check_in("station-a", Default::default()).unwrap();
+            station
+                .db
+                .write(Clock::Registry, |tx, _| {
+                    tx.execute("DROP TABLE ai6_mission_tombstones", &[])
+                })
+                .unwrap();
+            assert!(!table_answers(&station, "ai6_mission_tombstones"));
+
+            let again = SqlRegistry::open(location).unwrap();
+            assert!(table_answers(&again, "ai6_mission_tombstones"));
+            assert!(!again.mission_deleted("no-such-mission").unwrap());
+            assert_eq!(again.stations(Duration::from_secs(60)).unwrap().len(), 1);
+        });
+    }
+
+    #[test]
     fn stations_opening_together_each_find_the_schema_whole() {
         on_each_database(|location| {
             let open_together = || {
