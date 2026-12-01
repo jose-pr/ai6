@@ -855,10 +855,29 @@ messages and the same approval from Outer Office:
   take the manifest and print or write exactly that. Under `strict` an accepted library is copied
   into the verified directory as `sha256-HEX.script/` and served from the copy; old copies are
   cleared as library copies are.
-- **What is refused** under any profile that checks: a `paths` entry that is absolute or leaves
-  the manifest's directory, and a symbolic link under the paths, since such a library cannot be
-  told from another by its bytes. A library whose `paths` is `["."]` includes everything in its
-  directory, so give each library a directory of its own.
+- **What is refused** under every profile that checks (`strict` and `report`; only `off` checks
+  nothing), since such a library cannot be told from another by its bytes: a `paths` entry that
+  is absolute, leaves the manifest's directory, or has a symbolic link on its way; a symbolic
+  link, a `__pycache__` directory or a name that is not UTF-8 anywhere under the paths; a
+  `module` that is not a plain name (no `/`, `\`, `:` or `..`) or is not a file under `paths`
+  that the pin covers (Python, Lua, Rhai and WebAssembly libraries need one); a JavaScript entry
+  (`main`, or `main` in `package.json`) that is not a file of the bundle. An empty `paths` is the
+  manifest's directory, as guatiao reads it. A library whose `paths` is `["."]` includes
+  everything in its directory, so give each library a directory of its own.
+- **Limits.** A library is walked by metadata first and refused before any file is read when it
+  has more than 10,000 files (guatiao's limit), 512 MiB, directories nested deeper than 8, or a
+  manifest over 1 MiB; its files are then hashed as a stream. `PluginPolicy::bundle_limits`
+  raises them, and each limit raised is reported as a weakening. The pin check sees the SHA-256
+  only, so a library pinned by another digest never matches.
+- **A remote manifest's `child`** runs a local program, which the bundle's digest does not cover.
+  Under `strict` it is refused unless it is an absolute path to a program the pin set accepts as
+  a library (its file name, its digest or publisher); under `report` it loads and is reported as
+  a weakening. The program is checked at the scan and run later from where it is, so a pin on it
+  is a check of what the scan saw, not a copy; keep it where only the Station's account writes.
+- **The verified copy** is read-only; on Windows its directory is also restricted to the
+  Station's account (`icacls`) and the files carry the read-only attribute. A copy that holds any
+  entry outside the bundle is rebuilt, never reused. (The Windows side has not been built
+  or run: there is no Windows build host.)
 - **A manifest with no source file** of its type on the paths is reported in `failed`; a source
   file with no manifest to serve is not run.
 
@@ -868,6 +887,20 @@ language builds its kinds from: in Python `kinds.kinds_of(document)`, in JavaScr
 `kindsOf(document)`. A source's own settings (`isolation`, `paths`, `home`, `limits`) come from
 `PluginPolicy::source_settings`; a source tells what it was given that weakens its isolation in
 `notes` of the scan summary.
+
+**Scripts run with the Station's own powers.** A Python, JavaScript, Lua, Rhai or WebAssembly
+provider is no more confined than a native one: it runs in the Station's process as the Station's
+account, so the pin is the whole defence and a pinned script is trusted like a pinned library.
+Every script library of one type shares one interpreter (one per source file), so one can see
+and change what another imported. Python starts `isolated` unless the source settings say
+otherwise (only the standard library and `paths`, no environment, no user site); under
+`shipped` or `inherit` the installation's `site-packages` is read, and any `.pth` file there
+runs code at start, so those are weaker settings that an operator chooses. Python's bytecode
+cannot be redirected from here (the source ignores `PYTHON*` variables); the verified copy is
+read-only, so none is written beside the code, and a library holding `__pycache__` is refused.
+Lua's `io`, `os`, `dofile`, `loadfile` and `require` are available to a Lua provider and cannot
+be turned off from AI6. `dirs` and `manifests` in a source's settings are dropped and reported:
+only the scan names the libraries a source serves.
 
 A *remote* manifest names a peer; the pin covers the manifest (where it connects and how), not the
 code that runs there. Guatiao's `watch_dir` loads whatever appears in a directory with no hook for
