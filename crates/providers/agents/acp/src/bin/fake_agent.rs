@@ -1,6 +1,6 @@
 //! A scripted ACP agent on standard input and output, for the handler's tests. The script is
 //! in its environment: `FAKE_ECHO_ENV=NAME` makes its reply carry that variable's value,
-//! `FAKE_ASK=KIND` has it ask leave to use a tool of that kind and report the answer,
+//! `FAKE_ASK=KIND` has it ask leave to use a tool of that kind and report the answer (`FAKE_ASK_SESSION=ID` asks as that session),
 //! `FAKE_UNASKED=KIND` runs such a tool without asking, `FAKE_COST=AMOUNT` reports a cost,
 //! `FAKE_STOP=REASON` ends the turn with that stop reason, `FAKE_ERROR=1` fails the prompt,
 //! `FAKE_ERROR_DATA=JSON` fails it as an internal error carrying that `data`,
@@ -672,7 +672,7 @@ fn handle(
                     let asked = UntypedMessage::new(
                         "session/request_permission",
                         json!({
-                            "sessionId": session_id(),
+                            "sessionId": var("FAKE_ASK_SESSION").unwrap_or_else(session_id),
                             "toolCall": {"toolCallId": "t1", "title": "Use a tool", "kind": kind,
                                          "status": "pending", "rawInput": var("FAKE_ASK_INPUT")
                                              .and_then(|input| serde_json::from_str::<Value>(&input).ok())

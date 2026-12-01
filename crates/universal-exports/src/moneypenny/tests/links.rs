@@ -1339,7 +1339,7 @@ async fn confirming_a_live_pending_link_closes_it_so_it_reconnects_and_attaches(
     let link = bound_link(&served, &relay, "operator-007").await;
     until("the pending link to be up", || relay.up()).await;
     assert!(
-        links.attach(&link.link_id).is_none(),
+        links.attach(&link.link_id).is_err(),
         "a pending link cannot be attached"
     );
 
@@ -1385,7 +1385,7 @@ async fn confirming_a_live_pending_link_closes_it_so_it_reconnects_and_attaches(
     confirmed.finished().await;
     until("the link to disconnect", || !links.connected(&link.link_id)).await;
     assert!(
-        links.attach(&link.link_id).is_none(),
+        links.attach(&link.link_id).is_err(),
         "a closed link cannot be attached"
     );
 }

@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
-use super::links::AttachedLines;
+use super::links::{AttachedLines, Unattached};
 use super::store::{
     AgentConfigOption, AgentOptionChoice, AgentOptions, Bounds, Entry, PermissionMode, Role, Runner,
 };
@@ -29,6 +29,7 @@ use super::{
 use crate::{Gateway, Person, resolve_signed_in};
 
 const LOST_LINK_NOTICE: &str = "Your agent is not connected.";
+const BUSY_LINK_NOTICE: &str = "Your agent is busy in another conversation.";
 
 /// Commands delivered to a live own-agent ACP session worker.
 pub(crate) enum Command {
@@ -197,8 +198,8 @@ pub(crate) async fn send_prompt(
                 };
                 tx
             }
-            Err(()) => {
-                record_lost_link_after_turn(assistant, conversation_id);
+            Err(notice) => {
+                record_notice_after_turn(assistant, conversation_id, notice);
                 return Ok(());
             }
         },
@@ -331,28 +332,32 @@ pub(crate) async fn set_config_option(
             .map(|handle| handle.tx.clone())
     };
 
-    if handle_tx.is_none()
-        && let Ok(Some((link_id, mcp_url, mcp_token, attached, worker_id, rx))) =
-            prepare_worker(gateway, assistant, conversation_id).await
-    {
-        handle_tx = assistant
-            .desk()
-            .own_agents
-            .get(conversation_id)
-            .map(|h| h.tx.clone());
-        let gw = gateway.clone();
-        let ast = Arc::clone(assistant);
-        let conv = conversation_id.to_owned();
-        tokio::spawn(async move {
-            run_worker(
-                gw, ast, conv, worker_id, link_id, mcp_url, mcp_token, attached, rx,
-            )
-            .await;
-        });
+    let mut refused = LOST_LINK_NOTICE;
+    if handle_tx.is_none() {
+        match prepare_worker(gateway, assistant, conversation_id).await {
+            Ok(Some((link_id, mcp_url, mcp_token, attached, worker_id, rx))) => {
+                handle_tx = assistant
+                    .desk()
+                    .own_agents
+                    .get(conversation_id)
+                    .map(|h| h.tx.clone());
+                let gw = gateway.clone();
+                let ast = Arc::clone(assistant);
+                let conv = conversation_id.to_owned();
+                tokio::spawn(async move {
+                    run_worker(
+                        gw, ast, conv, worker_id, link_id, mcp_url, mcp_token, attached, rx,
+                    )
+                    .await;
+                });
+            }
+            Ok(None) => {}
+            Err(notice) => refused = notice,
+        }
     }
 
     let Some(tx) = handle_tx else {
-        return Err(("unavailable", LOST_LINK_NOTICE.to_owned()));
+        return Err(("unavailable", refused.to_owned()));
     };
     let (ack_tx, ack_rx) = oneshot::channel();
     if tx
@@ -438,6 +443,10 @@ fn record_lost_link(
 }
 
 fn record_lost_link_after_turn(assistant: &Assistant, conversation_id: &str) {
+    record_notice_after_turn(assistant, conversation_id, LOST_LINK_NOTICE);
+}
+
+fn record_notice_after_turn(assistant: &Assistant, conversation_id: &str, notice: &str) {
     let bounds = assistant.config().bounds();
     let mut desk = assistant.desk();
     let Some(conversation) = desk.store.conversations.get_mut(conversation_id) else {
@@ -447,7 +456,7 @@ fn record_lost_link_after_turn(assistant: &Assistant, conversation_id: &str) {
         conversation.push(
             Entry {
                 role: Role::Error,
-                text: LOST_LINK_NOTICE.to_owned(),
+                text: notice.to_owned(),
                 at: now(),
                 data: None,
             },
@@ -503,14 +512,14 @@ async fn prepare_worker(
     gateway: &Gateway,
     assistant: &Assistant,
     conversation_id: &str,
-) -> Result<Option<PreparedWorker>, ()> {
+) -> Result<Option<PreparedWorker>, &'static str> {
     let (link_id, person_id, bearer) = {
         let desk = assistant.desk();
         let Some(conv) = desk.store.conversations.get(conversation_id) else {
-            return Err(());
+            return Err(LOST_LINK_NOTICE);
         };
         let Runner::OwnAgent { link_id } = &conv.runner else {
-            return Err(());
+            return Err(LOST_LINK_NOTICE);
         };
         if let Some(existing) = desk.own_agents.get(conversation_id)
             && !existing.tx.is_closed()
@@ -520,10 +529,10 @@ async fn prepare_worker(
         (link_id.clone(), conv.person_id.clone(), conv.bearer.clone())
     };
     if resolve_signed_in(gateway, &bearer).await.is_err() {
-        return Err(());
+        return Err(LOST_LINK_NOTICE);
     }
     if !link_ready(gateway, &link_id, &person_id).await {
-        return Err(());
+        return Err(LOST_LINK_NOTICE);
     }
     let worker_id = Uuid::new_v4().to_string();
     let (tx, rx) = mpsc::unbounded_channel();
@@ -543,7 +552,7 @@ async fn prepare_worker(
             },
         );
     }
-    let cleanup = |assistant: &Assistant, worker_id: &str| {
+    let cleanup = |assistant: &Assistant, worker_id: &str, notice: &'static str| {
         let mut desk = assistant.desk();
         if desk
             .own_agents
@@ -553,21 +562,21 @@ async fn prepare_worker(
             desk.own_agents.remove(conversation_id);
         }
         drop(desk);
-        record_lost_link_after_turn(assistant, conversation_id);
+        record_notice_after_turn(assistant, conversation_id, notice);
+        notice
     };
     let Some(links) = gateway.agent_links.as_ref() else {
-        cleanup(assistant, &worker_id);
-        return Err(());
+        return Err(cleanup(assistant, &worker_id, LOST_LINK_NOTICE));
     };
-    let Some(attached) = links.attach(&link_id).map(super::links::Attachment::into_lines) else {
-        cleanup(assistant, &worker_id);
-        return Err(());
+    let attached = match links.attach(&link_id) {
+        Ok(attached) => attached.into_lines(),
+        Err(Unattached::Busy) => return Err(cleanup(assistant, &worker_id, BUSY_LINK_NOTICE)),
+        Err(Unattached::Gone) => return Err(cleanup(assistant, &worker_id, LOST_LINK_NOTICE)),
     };
     let cfg = assistant.config();
     let station = format!("link:{link_id}");
     let Some((mcp_token, _)) = assistant.issue_token(conversation_id, &station, &cfg) else {
-        cleanup(assistant, &worker_id);
-        return Err(());
+        return Err(cleanup(assistant, &worker_id, LOST_LINK_NOTICE));
     };
     let mcp_url = format!("{}/v1/moneypenny/mcp", assistant.mcp_origin(gateway));
     Ok(Some((link_id, mcp_url, mcp_token, attached, worker_id, rx)))
@@ -628,6 +637,13 @@ async fn run_worker(
     mut rx: mpsc::UnboundedReceiver<Command>,
 ) {
     let suppress_replay = Arc::new(AtomicBool::new(false));
+    // The session this worker opened and whether one of its turns is running: the agent speaks
+    // only for the first, and asks only during the second.
+    let session: Arc<std::sync::Mutex<Option<String>>> = Arc::default();
+    let turn = Arc::new(AtomicBool::new(false));
+    let session_req = Arc::clone(&session);
+    let turn_req = Arc::clone(&turn);
+    let session_notif = Arc::clone(&session);
     let seen_tools: Arc<std::sync::Mutex<HashSet<String>>> = Arc::default();
 
     let ast_req = Arc::clone(&assistant);
@@ -649,6 +665,12 @@ async fn run_worker(
         .on_receive_request(
             async move |message: UntypedMessage, responder: Responder<Value>, _cx| {
                 if message.method() == "session/request_permission" {
+                    if !turn_req.load(Ordering::Acquire)
+                        || !from_session(&session_req, message.params())
+                    {
+                        let _ = responder.respond(json!({"outcome": {"outcome": "cancelled"}}));
+                        return Ok(());
+                    }
                     let ast = Arc::clone(&ast_req);
                     let conv = conv_req.clone();
                     let params = message.params().clone();
@@ -666,7 +688,9 @@ async fn run_worker(
         )
         .on_receive_notification(
             async move |message: UntypedMessage, _cx| {
-                if message.method() == "session/update" {
+                if message.method() == "session/update"
+                    && from_session(&session_notif, message.params())
+                {
                     let update = &message.params()["update"];
                     handle_session_update(
                         &ast_notif,
@@ -692,6 +716,8 @@ async fn run_worker(
                     &mcp_token,
                     &suppress_replay,
                     &seen_tools,
+                    &session,
+                    &turn,
                     cx,
                     &mut rx,
                 )
@@ -748,6 +774,8 @@ async fn drive_session(
     mcp_token: &str,
     suppress_replay: &AtomicBool,
     seen_tools: &std::sync::Mutex<HashSet<String>>,
+    session: &std::sync::Mutex<Option<String>>,
+    turn: &AtomicBool,
     cx: ConnectionTo<agent_client_protocol::Agent>,
     rx: &mut mpsc::UnboundedReceiver<Command>,
 ) -> Result<(), agent_client_protocol::Error> {
@@ -805,6 +833,9 @@ async fn drive_session(
     )
     .await?;
 
+    *session
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session_id.clone());
     let opts = parse_agent_options(&session_res);
     {
         let mut desk = assistant.desk();
@@ -926,6 +957,7 @@ async fn drive_session(
                         "prompt": [{"type": "text", "text": body}],
                     }),
                 )?;
+                turn.store(true, Ordering::Release);
                 let mut prompt_fut = std::pin::pin!(cx.send_request(prompt_msg).block_task());
                 let prompt_result: Result<Value, agent_client_protocol::Error> = loop {
                     tokio::select! {
@@ -962,6 +994,7 @@ async fn drive_session(
                 };
                 // Let queued notifications arriving just ahead of the prompt answer finish processing.
                 tokio::task::yield_now().await;
+                turn.store(false, Ordering::Release);
                 let bounds = assistant.config().bounds();
                 match prompt_result {
                     Ok(answer) => {
@@ -1013,6 +1046,18 @@ async fn drive_session(
         }
     }
     Ok(())
+}
+
+/// Whether `params` name the session this worker opened (any while it is still opening one).
+fn from_session(session: &std::sync::Mutex<Option<String>>, params: &Value) -> bool {
+    let Some(named) = params["sessionId"].as_str() else {
+        return false;
+    };
+    session
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_deref()
+        .is_none_or(|ours| ours == named)
 }
 
 async fn open_or_reconnect_session(

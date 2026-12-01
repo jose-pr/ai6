@@ -1046,3 +1046,77 @@ async fn security_pending_link_token_death_audit_refusal_and_non_mcp_silence() {
         "disconnect must withdraw all MCP tokens for that link"
     );
 }
+
+fn own_agent_hello(served: &Served, link_id: &str) -> Value {
+    json!({
+        "type": "hello",
+        "token": &served.operator,
+        "runner": {"kind": "own_agent", "link_id": link_id},
+    })
+}
+
+#[tokio::test]
+async fn a_second_conversation_on_a_link_is_refused_and_the_first_keeps_the_stream() {
+    let (served, mut relay, link_id) =
+        setup_confirmed_agent(AssistantConfig::default(), &[("FAKE_ASK", "execute")]).await;
+    let (mut a, _) = open_ws_with_hello(&served, own_agent_hello(&served, &link_id)).await;
+    // The first conversation holds the stream once its session is open.
+    super::receive_until(&mut a, |frame| frame["type"] == "agent_options").await;
+
+    let (mut b, _) = open_ws_with_hello(&served, own_agent_hello(&served, &link_id)).await;
+    ws_send(&mut b, json!({"type": "message", "text": "from b"})).await;
+    let refused = collect_until_idle(&mut b).await;
+    assert!(
+        refused.iter().any(|frame| {
+            frame["type"] == "entry"
+                && frame["entry"]["role"] == "error"
+                && frame["entry"]["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("busy in another conversation"))
+        }),
+        "{refused:?}"
+    );
+
+    // A's permission request still reaches A, under A's mode (manual: it asks).
+    ws_send(&mut a, json!({"type": "message", "text": "run manual"})).await;
+    let card = super::receive_until(&mut a, |frame| {
+        frame["type"] == "entry" && frame["entry"]["role"] == "permission"
+    })
+    .await
+    .pop()
+    .unwrap();
+    ws_send(
+        &mut a,
+        json!({"type": "permission", "request": card["entry"]["data"]["id"], "allow": true}),
+    )
+    .await;
+    let frames = collect_until_idle(&mut a).await;
+    assert!(
+        joined_moneypenny_text(&frames).contains("asked:yes"),
+        "{frames:?}"
+    );
+    relay.finished().await;
+}
+
+#[tokio::test]
+async fn a_request_for_another_session_is_refused_without_a_card() {
+    let (served, mut relay, link_id) = setup_confirmed_agent(
+        AssistantConfig::default(),
+        &[("FAKE_ASK", "execute"), ("FAKE_ASK_SESSION", "intruder")],
+    )
+    .await;
+    let (mut socket, _) = open_ws_with_hello(&served, own_agent_hello(&served, &link_id)).await;
+    ws_send(&mut socket, json!({"type": "message", "text": "run"})).await;
+    let frames = collect_until_idle(&mut socket).await;
+    assert!(
+        !frames
+            .iter()
+            .any(|f| f["type"] == "entry" && f["entry"]["role"] == "permission"),
+        "{frames:?}"
+    );
+    assert!(
+        joined_moneypenny_text(&frames).contains("asked:cancelled"),
+        "{frames:?}"
+    );
+    relay.finished().await;
+}

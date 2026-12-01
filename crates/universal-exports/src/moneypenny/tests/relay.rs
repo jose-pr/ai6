@@ -124,7 +124,7 @@ async fn the_real_relay_binds_is_confirmed_speaks_acp_and_dials_again_with_its_k
     .await;
     let links = served.gateway.agent_links.clone().unwrap();
     assert!(
-        links.attach(&link.link_id).is_none(),
+        links.attach(&link.link_id).is_err(),
         "a pending link's stream is not attached"
     );
 
@@ -143,7 +143,7 @@ async fn the_real_relay_binds_is_confirmed_speaks_acp_and_dials_again_with_its_k
     assert!(links.close_link(&link.link_id));
     let mut attached = None;
     until("the relay to dial again and be attached", || {
-        attached = links.attach(&link.link_id);
+        attached = links.attach(&link.link_id).ok();
         attached.is_some()
     })
     .await;
@@ -175,7 +175,7 @@ async fn the_real_relay_binds_is_confirmed_speaks_acp_and_dials_again_with_its_k
     assert!(links.close_link(&link.link_id));
     until("the first attachment to end", || first.ended()).await;
     until("the relay to dial again and be attached", || {
-        attached = links.attach(&link.link_id);
+        attached = links.attach(&link.link_id).ok();
         attached.is_some()
     })
     .await;

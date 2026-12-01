@@ -429,30 +429,48 @@ impl Links {
             .is_some_and(|conn| !conn.closed() && conn.tools.load(Ordering::SeqCst))
     }
 
-    /// Attaches to the live `acp/1` stream of `link_id`: returns `None` for a pending,
-    /// disconnected, or closed connection. Each message sent or received is one JSON-RPC line.
-    pub(crate) fn attach(&self, link_id: &str) -> Option<Attachment> {
+    /// Attaches to the live `acp/1` stream of `link_id`: refuses a pending, disconnected or
+    /// closed connection. Each message sent or received is one JSON-RPC line.
+    ///
+    /// A link carries one conversation at a time: while an attachment is live, a second one is
+    /// refused as [`Unattached::Busy`] and the first keeps the stream.
+    pub(crate) fn attach(&self, link_id: &str) -> Result<Attachment, Unattached> {
         let conn = {
             let live = self.live();
-            let conn = live.get(link_id)?.clone();
+            let conn = live.get(link_id).ok_or(Unattached::Gone)?.clone();
             if conn.closed() || !conn.tools.load(Ordering::SeqCst) {
-                return None;
+                return Err(Unattached::Gone);
             }
             conn
         };
         let (outgoing_tx, outgoing_rx) = futures::channel::mpsc::unbounded::<String>();
         let (incoming_tx, incoming_rx) =
             futures::channel::mpsc::unbounded::<std::io::Result<String>>();
-        *conn.attached.lock().unwrap_or_else(PoisonError::into_inner) = Some(StreamAttachment {
-            outgoing: outgoing_rx,
-            incoming: incoming_tx,
-        });
-        Some(Attachment {
+        {
+            let mut slot = conn.attached.lock().unwrap_or_else(PoisonError::into_inner);
+            if slot.as_ref().is_some_and(|held| !held.incoming.is_closed()) {
+                return Err(Unattached::Busy);
+            }
+            *slot = Some(StreamAttachment {
+                outgoing: outgoing_rx,
+                incoming: incoming_tx,
+            });
+        }
+        Ok(Attachment {
             outgoing: outgoing_tx,
             incoming: incoming_rx,
             conn,
         })
     }
+}
+
+/// Why [`Links::attach`] gave no stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unattached {
+    /// The link has no live connection that may be given tools.
+    Gone,
+    /// Another conversation holds the stream.
+    Busy,
 }
 
 /// The conversation's end of a link's `acp/1` stream: one JSON-RPC message a line, as the agent
