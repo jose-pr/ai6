@@ -1370,7 +1370,8 @@ async fn confirming_a_live_pending_link_closes_it_so_it_reconnects_and_attaches(
     .await;
     let lines = links
         .attach(&link.link_id)
-        .expect("confirmed link attaches");
+        .expect("confirmed link attaches")
+        .into_lines();
     let answer: serde_json::Value = agent_client_protocol::Client
         .builder()
         .connect_with(lines, async |cx| {

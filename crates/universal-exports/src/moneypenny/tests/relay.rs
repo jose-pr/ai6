@@ -156,14 +156,16 @@ async fn the_real_relay_binds_is_confirmed_speaks_acp_and_dials_again_with_its_k
         2,
         "session/new",
         json!({"cwd": "/work", "mcpServers": []}),
-    ).await;
+    )
+    .await;
     assert_eq!(session["result"]["sessionId"], "fake-1", "{session}");
     let (answer, text) = speak(
         &mut first,
         3,
         "session/prompt",
         json!({"sessionId": "fake-1", "prompt": [{"type": "text", "text": "hello"}]}),
-    ).await;
+    )
+    .await;
     assert_eq!(answer["result"]["stopReason"], "end_turn", "{answer}");
     assert!(text.contains("prompt:hello"), "{text}");
 
@@ -183,7 +185,8 @@ async fn the_real_relay_binds_is_confirmed_speaks_acp_and_dials_again_with_its_k
         4,
         "session/prompt",
         json!({"sessionId": "fake-1", "prompt": [{"type": "text", "text": "again"}]}),
-    ).await;
+    )
+    .await;
     assert_eq!(answer["result"]["stopReason"], "end_turn", "{answer}");
     assert!(text.contains("prompt:again"), "{text}");
     assert!(audits(&served, "moneypenny.own_agent.connected").len() > connected);

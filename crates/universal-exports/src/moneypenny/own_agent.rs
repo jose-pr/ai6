@@ -559,7 +559,7 @@ async fn prepare_worker(
         cleanup(assistant, &worker_id);
         return Err(());
     };
-    let Some(attached) = links.attach(&link_id) else {
+    let Some(attached) = links.attach(&link_id).map(super::links::Attachment::into_lines) else {
         cleanup(assistant, &worker_id);
         return Err(());
     };
