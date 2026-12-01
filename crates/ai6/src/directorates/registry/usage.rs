@@ -39,20 +39,6 @@ pub(super) fn without_run(usage: &mut MissionUsage, run: &str) -> bool {
 }
 
 impl FileRegistry {
-    /// Removes the usage ledger of `mission`, under the lock the caller holds. Returns whether
-    /// there was one.
-    pub(super) fn purge_usage_locked(
-        &self,
-        operation: Option<&str>,
-        mission: &str,
-    ) -> io::Result<bool> {
-        let mut gone = super::store::remove_existing(&self.usage_path(operation, mission))?;
-        if operation.is_some() {
-            gone |= super::store::remove_existing(&self.usage_path(None, mission))?;
-        }
-        Ok(gone)
-    }
-
     /// Takes `run` out of its Mission's usage ledger, under the lock the caller holds. Returns
     /// whether the ledger had a share for it.
     pub(super) fn purge_run_usage_locked(

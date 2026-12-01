@@ -34,6 +34,8 @@ backend_tests!(
     a_live_run_is_refused,
     a_deleted_mission_s_handle_is_never_given_again,
     an_unknown_mission_or_run_is_not_found,
+    deleting_keeps_what_the_mission_spent,
+    a_deleted_mission_is_not_entered_again_by_what_entered_it,
 );
 
 const NOW: f64 = 1_800_000_000.0;
@@ -334,14 +336,12 @@ fn a_settled_mission_goes_with_everything_kept_by_it(store: &dyn Store) {
     assert_eq!(removed.handle.as_deref(), Some(gone.handle.as_str()));
     let expected = [
         (kinds::BRIEFS, 1),
-        (kinds::HANDLES, 1),
-        (kinds::PROPOSALS, 1),
+        (kinds::TOMBSTONES, 1),
         (kinds::RUNS, 2),
         (kinds::FINAL_REPORTS, 2),
         (kinds::CONTEXTS, 2),
         (kinds::LEDGERS, 1),
         (kinds::LEDGER_LINES, 2),
-        (kinds::USAGE, 1),
         (kinds::APPROVALS, 1),
         (kinds::REVIEWS, 1),
         (kinds::ISSUE_LINKS, 1),
@@ -354,17 +354,15 @@ fn a_settled_mission_goes_with_everything_kept_by_it(store: &dyn Store) {
         .map(|(kind, _)| (*kind, removed.count(kind)))
         .collect();
     assert_eq!(counted, expected, "{removed:?}");
-    assert_eq!(removed.total(), 19);
+    assert_eq!(removed.total(), 17);
 
-    assert_eq!(everything_of(&*registry, &gone), Vec::<&str>::new());
     assert_eq!(
-        registry
-            .promote_mission_proposal("G", &mission_proposal_id("one"), "gateway")
-            .unwrap_err()
-            .kind(),
-        std::io::ErrorKind::NotFound,
-        "the proposal that made it is gone"
+        everything_of(&*registry, &gone),
+        ["handle", "usage"],
+        "its handles stay as the tombstone of what entered it, and its spend stays counted"
     );
+    assert!(registry.mission_deleted(&gone.uid).unwrap());
+    assert!(!registry.mission_deleted(&other.uid).unwrap());
     assert_eq!(
         everything_of(&*registry, &other).len(),
         KINDS,
@@ -380,21 +378,6 @@ fn a_settled_mission_goes_with_everything_kept_by_it(store: &dyn Store) {
         registry.delete_mission(&gone.uid, None),
         Err(PurgeError::NotFound)
     ));
-}
-
-/// The ID of the proposal `kept` made for `tag`.
-fn mission_proposal_id(tag: &str) -> String {
-    MissionProposal::try_new(
-        "G",
-        MissionId::try_new("parent").unwrap(),
-        "coordinator",
-        RunId::try_new("provider").unwrap(),
-        tag,
-        brief(tag),
-        &ProposalLimits::default(),
-    )
-    .unwrap()
-    .id
 }
 
 fn a_queued_or_working_mission_is_refused(store: &dyn Store) {
@@ -526,4 +509,106 @@ fn an_unknown_mission_or_run_is_not_found(store: &dyn Store) {
         registry.delete_mission("../escape", None),
         Err(PurgeError::Io(_))
     ));
+}
+
+fn deleting_keeps_what_the_mission_spent(store: &dyn Store) {
+    let registry = store.handle();
+    let mission = kept(&*registry, "spent", true);
+    let day = 1_790_000_000;
+    let before = registry.operation_cost_on_day(Some("G"), day).unwrap();
+    assert_eq!(before, 10, "two Runs spent 5 each");
+    registry.delete_mission(&mission.uid, None).unwrap();
+    assert_eq!(
+        registry.operation_cost_on_day(Some("G"), day).unwrap(),
+        before,
+        "deleting a Mission does not make room under the Operation's budget"
+    );
+    // A Run's cost stays on its day too, though its share leaves the Mission's totals.
+    let other = kept(&*registry, "spent-too", true);
+    let total = registry.operation_cost_on_day(Some("G"), day).unwrap();
+    registry.delete_run(&other.runs[0], None).unwrap();
+    assert_eq!(
+        registry.operation_cost_on_day(Some("G"), day).unwrap(),
+        total
+    );
+}
+
+fn a_deleted_mission_is_not_entered_again_by_what_entered_it(store: &dyn Store) {
+    use crate::directorates::registry::sources::{Ingest, SourceItem};
+    let registry = store.handle();
+    let item = SourceItem {
+        id: "o/r#1".to_owned(),
+        title: "Fix".to_owned(),
+        body: "It broke.".to_owned(),
+        url: None,
+        labels: Vec::new(),
+        author: None,
+        updated: "2026-11-02T00:00:00Z".to_owned(),
+        code: None,
+        code_tag: None,
+        event: None,
+    };
+    assert_eq!(
+        registry
+            .ingest_source_item("G", "github", &item, "hq")
+            .unwrap(),
+        Ingest::Queued
+    );
+    let uid = registry
+        .entered_mission_id(&crate::directorates::registry::sources::source_entry(
+            "G", "github", &item,
+        ))
+        .unwrap()
+        .expect("the item has a Mission");
+    registry
+        .claim_with_lease(Some(&uid), "station-a", DEFAULT_LEASE, BTreeMap::new())
+        .unwrap()
+        .unwrap();
+    let claimed = registry.read_claimed(&uid).unwrap().unwrap();
+    registry
+        .finish(
+            &claimed,
+            &json!({"state": "failed"}),
+            false,
+            None,
+            Some("station-a"),
+        )
+        .unwrap();
+    registry.delete_mission(&uid, None).unwrap();
+    assert!(registry.filed_brief(&uid).unwrap().is_none());
+
+    // Polling the same item again creates no Mission.
+    assert_eq!(
+        registry
+            .ingest_source_item("G", "github", &item, "hq")
+            .unwrap(),
+        Ingest::Finished
+    );
+    assert!(registry.filed_brief(&uid).unwrap().is_none());
+    assert!(registry.list_new().unwrap().is_empty());
+
+    // Nor do a Sleeper window or a review, which enter through the same entry.
+    let sleeper = MissionEntry::sleeper("G", "nightly", "20261201T0300Z");
+    let first = registry.enter_brief(&brief("window"), &sleeper).unwrap();
+    let key = first.key();
+    registry
+        .claim_with_lease(Some(&key), "station-a", DEFAULT_LEASE, BTreeMap::new())
+        .unwrap()
+        .unwrap();
+    let claimed = registry.read_claimed(&key).unwrap().unwrap();
+    registry
+        .finish(
+            &claimed,
+            &json!({"state": "done"}),
+            true,
+            None,
+            Some("station-a"),
+        )
+        .unwrap();
+    registry.delete_mission(&key, None).unwrap();
+    let again = registry
+        .enter_brief(&brief("window"), &sleeper)
+        .unwrap_err();
+    assert_eq!(again.kind(), std::io::ErrorKind::AlreadyExists, "{again}");
+    assert!(registry.filed_brief(&key).unwrap().is_none());
 }

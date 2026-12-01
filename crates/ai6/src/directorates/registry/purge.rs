@@ -6,8 +6,12 @@
 //! been lost. A caller that read the record names its [revision](PurgeStore::mission_revision)
 //! and is refused when the record has moved on since.
 //!
-//! The Operation's Mission counter stays as it is, so a handle is never given again. The audit
-//! log and the timeline are never touched: they are the record that the Mission existed.
+//! The Operation's Mission counter stays as it is, so a handle is never given again. So do the
+//! handles and the entries that named the Mission (a tracker item, a Sleeper window, a review):
+//! a tombstone says the Mission was deleted, so intake finds them handled and never files them
+//! again as a new Mission. A Mission's usage ledger stays too, so what it spent still counts
+//! toward the Operation's budgets. The audit log and the timeline are never touched: they are
+//! the record that the Mission existed.
 //!
 //! The SQL Registry removes everything in one transaction. The file Registry holds its lock
 //! for the whole delete and removes what depends on the brief first and the brief last, so a
@@ -28,10 +32,8 @@ pub mod kinds {
     pub const BRIEFS: &str = "briefs";
     /// The lease of a claimed brief.
     pub const LEASES: &str = "leases";
-    /// The handles the Mission was ever given, and the entries that named it.
-    pub const HANDLES: &str = "handles";
-    /// Mission proposals that became the Mission.
-    pub const PROPOSALS: &str = "mission_proposals";
+    /// The tombstone left in its place, which keeps its handles and entries from being used again.
+    pub const TOMBSTONES: &str = "tombstones";
     /// Issues linked to the Mission.
     pub const ISSUE_LINKS: &str = "issue_links";
     /// Questions Agents asked on the linked issues.
@@ -54,7 +56,7 @@ pub mod kinds {
     pub const LEDGERS: &str = "ledgers";
     /// The lines of that ledger.
     pub const LEDGER_LINES: &str = "ledger_lines";
-    /// Usage ledgers, or a Run's share of one.
+    /// A Run's share of its Mission's usage ledger (a Mission's own ledger stays).
     pub const USAGE: &str = "usage";
 }
 
@@ -188,6 +190,15 @@ pub trait PurgeStore: BriefStore + RunStore {
         expected_revision: Option<u64>,
     ) -> Result<Removed, PurgeError>;
 
+    /// Whether the Mission `mission_id` was deleted: its tombstone is there. `Ok(false)` only when
+    /// the Registry reads its records and has none; a record it cannot read is an error. A Registry
+    /// that answers empty for everything (a new or wrong one) says `false`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the Registry cannot be read.
+    fn mission_deleted(&self, mission_id: &str) -> io::Result<bool>;
+
     /// Where the Mission `mission_id` stands: a number that changes whenever its state, the
     /// count of its claims or its outcome does. `None` when the Registry has no such Mission.
     ///
@@ -290,6 +301,12 @@ fn check_revision(revision: u64, expected: Option<u64>) -> Result<(), PurgeError
 }
 
 impl PurgeStore for FileRegistry {
+    fn mission_deleted(&self, mission_id: &str) -> io::Result<bool> {
+        validate_registry_key(mission_id)?;
+        let _lock = self.lock()?;
+        self.tombstoned_locked(mission_id)
+    }
+
     fn delete_mission(
         &self,
         mission_id: &str,
@@ -320,10 +337,6 @@ impl PurgeStore for FileRegistry {
         let (ledger, lines) = self.purge_ledger_locked(mission_id)?;
         removed.add(kinds::LEDGERS, u64::from(ledger));
         removed.add(kinds::LEDGER_LINES, lines);
-        removed.add(
-            kinds::USAGE,
-            u64::from(self.purge_usage_locked(operation, mission_id)?),
-        );
         if let Some(operation) = operation {
             removed.add(
                 kinds::APPROVALS,
@@ -336,9 +349,8 @@ impl PurgeStore for FileRegistry {
         removed.add(kinds::ISSUE_QUESTIONS, issues.questions);
         removed.add(kinds::ISSUE_REPLIES, issues.replies);
         removed.add(kinds::ISSUE_PROPOSALS, issues.proposals);
-        let (handles, proposals) = self.purge_handles_locked(mission_id)?;
-        removed.add(kinds::HANDLES, handles);
-        removed.add(kinds::PROPOSALS, proposals);
+        self.tombstone_locked(mission_id, operation, filed.brief.handle.as_deref())?;
+        removed.add(kinds::TOMBSTONES, 1);
         // The brief goes last: while it stays, a delete that stopped half way can be repeated.
         let (briefs, leases) = self.purge_brief_locked(mission_id)?;
         removed.add(kinds::BRIEFS, briefs);

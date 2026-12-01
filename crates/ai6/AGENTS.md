@@ -2761,13 +2761,15 @@ skips the named Agents; the Station passes the quarantined ones.
 ```rust
 pub trait PurgeStore: BriefStore + RunStore {   // in RegistryBackend; one transaction in SQL, the Registry lock in files
     /// Deletes a Mission whose brief is done or failed and none of whose Runs is live, with its Runs, final reports,
-    /// harness contexts, Run ledger, usage, handles, the Mission proposal that made it, issue links, questions, replies
-    /// and issue proposals, reviews and green ink requests. The Operation's Mission counter, the audit log and the
-    /// timeline stay (a handle is never given again). `expected_revision` is what mission_revision answered.
+    /// harness contexts, Run ledger, issue links, questions, replies and issue proposals, reviews and green ink
+    /// requests. Stay: the Operation's Mission counter, the audit log, the timeline, its usage ledger (its spend still
+    /// counts), and its handles and entries, with a tombstone so source intake, Sleepers and reviews never file it again. `expected_revision` is what mission_revision answered.
     fn delete_mission(&self, mission_id: &str, expected_revision: Option<u64>) -> Result<Removed, PurgeError>
     /// Deletes an ended or lost Run, its final report, context and share of the usage ledger; the Mission, and its
     /// Run ledger, stay.
     fn delete_run(&self, run_id: &str, expected_revision: Option<u64>) -> Result<Removed, PurgeError>
+    /// Whether the Mission was deleted: its tombstone is there. A Registry that answers empty (new or wrong) says false.
+    fn mission_deleted(&self, mission_id: &str) -> io::Result<bool>
     fn mission_revision(&self, mission_id: &str) -> io::Result<Option<u64>>   // from the brief's state, claims and outcome
     fn run_revision(&self, run_id: &str) -> io::Result<Option<u64>>           // from the Run record
 }

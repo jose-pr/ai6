@@ -579,6 +579,9 @@ impl SourceStore for FileRegistry {
         brief.enter_as(self.allot_locked(&source_entry(operation, provider, item))?);
         brief.provenance = Some(source_provenance(provider, item, &brief, received_by));
         let name = format!("{}.json", brief.key());
+        if self.tombstoned_locked(&brief.key())? {
+            return Ok(Ingest::Finished);
+        }
         for (state, ingest) in [("done", Ingest::Finished), ("failed", Ingest::Failed)] {
             if self.root.join(state).join(&name).exists() {
                 return Ok(ingest);

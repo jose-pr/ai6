@@ -207,7 +207,7 @@ async fn a_settled_mission_is_deleted_audited_and_gone_from_the_board() {
     assert_eq!(deleted["handle"], mission.handle.as_str());
     assert_eq!(deleted["removed"]["briefs"], 1);
     assert_eq!(deleted["removed"]["runs"], 1);
-    assert_eq!(deleted["removed"]["handles"], 1);
+    assert_eq!(deleted["removed"]["tombstones"], 1);
 
     assert!(served.registry.filed_brief(&mission.uid).unwrap().is_none());
     assert!(served.registry.run(&mission.run).unwrap().is_none());

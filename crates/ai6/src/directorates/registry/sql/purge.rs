@@ -1,9 +1,11 @@
 //! Deleting a settled Mission or Run in SQL: every row kept by it, in one transaction.
 
+use std::io;
+
 use super::briefs::filed_row;
+use super::db::Tx;
 use super::runs::{records, run_in};
 use super::{SqlRegistry, to_json};
-use crate::directorates::registry::mission_ids::proposal_of;
 use crate::directorates::registry::purge::{
     PurgeError, PurgeStore, Removed, brief_revision, check_mission, check_run, kinds, run_revision,
 };
@@ -11,6 +13,11 @@ use crate::directorates::registry::store::validate_registry_key;
 use crate::directorates::registry::usage::{parse_ledger, without_run};
 
 impl PurgeStore for SqlRegistry {
+    fn mission_deleted(&self, mission_id: &str) -> io::Result<bool> {
+        validate_registry_key(mission_id)?;
+        self.read(|tx| tombstoned(tx, mission_id))
+    }
+
     fn delete_mission(
         &self,
         mission_id: &str,
@@ -18,7 +25,7 @@ impl PurgeStore for SqlRegistry {
     ) -> Result<Removed, PurgeError> {
         validate_registry_key(mission_id)?;
         let limits = self.current_limits();
-        self.write(|tx, _| {
+        self.write(|tx, clock| {
             let row = tx
                 .query_opt(
                     "SELECT brief, provenance, state, claims, outcome FROM ai6_briefs \
@@ -71,7 +78,6 @@ impl PurgeStore for SqlRegistry {
                     kinds::LEDGERS,
                     "DELETE FROM ai6_run_ledgers WHERE mission = $1",
                 ),
-                (kinds::USAGE, "DELETE FROM ai6_usage WHERE mission = $1"),
                 (
                     kinds::APPROVALS,
                     "DELETE FROM ai6_approvals WHERE mission = $1",
@@ -99,28 +105,6 @@ impl PurgeStore for SqlRegistry {
             ] {
                 removed.add(kind, tx.execute(sql, &[mission_id.into()])?);
             }
-            let entries = tx.query(
-                "SELECT entry FROM ai6_mission_ids WHERE mission_id = $1 AND entry IS NOT NULL",
-                &[mission_id.into()],
-            )?;
-            for entry in entries {
-                if let Some((operation, id)) = proposal_of(&entry.text(0)?) {
-                    removed.add(
-                        kinds::PROPOSALS,
-                        tx.execute(
-                            "DELETE FROM ai6_mission_proposals WHERE operation = $1 AND id = $2",
-                            &[operation.as_str().into(), id.as_str().into()],
-                        )?,
-                    );
-                }
-            }
-            removed.add(
-                kinds::HANDLES,
-                tx.execute(
-                    "DELETE FROM ai6_mission_ids WHERE mission_id = $1",
-                    &[mission_id.into()],
-                )?,
-            );
             removed.add(
                 kinds::LEASES,
                 tx.execute(
@@ -133,6 +117,18 @@ impl PurgeStore for SqlRegistry {
                 tx.execute(
                     "DELETE FROM ai6_briefs WHERE key = $1",
                     &[mission_id.into()],
+                )?,
+            );
+            removed.add(
+                kinds::TOMBSTONES,
+                tx.execute(
+                    "INSERT INTO ai6_mission_tombstones (mission_id, operation, handle, revision) \n                     VALUES ($1, $2, $3, $4) ON CONFLICT (mission_id) DO NOTHING",
+                    &[
+                        mission_id.into(),
+                        filed.brief.operation.as_deref().unwrap_or("").into(),
+                        filed.brief.handle.as_deref().unwrap_or("").into(),
+                        clock.into(),
+                    ],
                 )?,
             );
             Ok(removed)
@@ -191,4 +187,14 @@ impl PurgeStore for SqlRegistry {
             Ok(removed)
         })
     }
+}
+
+/// Whether the Mission `key` was deleted, inside the caller's transaction.
+pub(super) fn tombstoned(tx: &mut Tx<'_>, key: &str) -> io::Result<bool> {
+    Ok(tx
+        .query_opt(
+            "SELECT 1 FROM ai6_mission_tombstones WHERE mission_id = $1",
+            &[key.into()],
+        )?
+        .is_some())
 }

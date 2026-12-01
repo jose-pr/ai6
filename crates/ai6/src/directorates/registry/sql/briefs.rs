@@ -742,6 +742,12 @@ impl BriefStore for SqlRegistry {
                 &self.current_limits().briefs,
             )?);
             let key = entered.key();
+            if super::purge::tombstoned(tx, &key)? {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!("Mission {key} was deleted"),
+                ));
+            }
             if let Some(state) = brief_state(tx, &key)? {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
@@ -1235,6 +1241,9 @@ impl SourceStore for SqlRegistry {
             )?);
             brief.provenance = Some(source_provenance(provider, item, &brief, received_by));
             let key = brief.key();
+            if super::purge::tombstoned(tx, &key)? {
+                return Ok(Ingest::Finished);
+            }
             let Some(row) = tx.query_opt(
                 "SELECT state, brief FROM ai6_briefs WHERE key = $1",
                 &[key.as_str().into()],

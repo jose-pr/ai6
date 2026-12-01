@@ -1131,51 +1131,40 @@ impl FileRegistry {
         Ok((briefs, u64::from(leases)))
     }
 
-    /// Removes every handle and repeatable entry the book holds for the Mission `key`, and the
-    /// Mission proposal an entry names, under the lock the caller holds. The Operation's
-    /// counter stays as it is, so no handle is ever given again. Returns the handles and the
-    /// proposals removed.
-    pub(super) fn purge_handles_locked(&self, key: &str) -> io::Result<(u64, u64)> {
-        let (mut handles, mut proposals) = (0, 0);
-        for directory in ["issued", "entries"] {
-            let directory = self.root.join("mission-ids").join(directory);
-            let entries = match fs::read_dir(&directory) {
-                Ok(entries) => entries,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(error),
-            };
-            for entry in entries {
-                let path = entry?.path();
-                let Ok(Some(issued)) = Self::read_issued(&path) else {
-                    continue;
-                };
-                if issued.mission_id != key {
-                    continue;
-                }
-                if let Some((operation, id)) = issued
-                    .entry
-                    .as_deref()
-                    .and_then(mission_ids::proposal_of)
-                    .filter(|(operation, id)| {
-                        validate_registry_key(operation).is_ok()
-                            && validate_registry_key(id).is_ok()
-                    })
-                {
-                    for state in ["pending", "approved", "rejected"] {
-                        let file = self
-                            .root
-                            .join("proposals")
-                            .join(state)
-                            .join(&operation)
-                            .join(format!("{id}.json"));
-                        proposals += u64::from(remove_existing(&file)?);
-                    }
-                }
-                let gone = remove_existing(&path)?;
-                handles += u64::from(gone && directory.ends_with("issued"));
-            }
+    /// Records that the Mission `key` was deleted, under the lock the caller holds. Its handles
+    /// and entries stay in the book, so intake finds the item, window or review handled, and
+    /// the tombstone says no brief may be filed under its UID again.
+    pub(super) fn tombstone_locked(
+        &self,
+        key: &str,
+        operation: Option<&str>,
+        handle: Option<&str>,
+    ) -> io::Result<()> {
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "operation": operation,
+            "handle": handle,
+        }))
+        .map_err(io::Error::other)?;
+        self.write_atomic(&self.tombstone_path(key), &bytes)
+    }
+
+    fn tombstone_path(&self, key: &str) -> PathBuf {
+        self.root
+            .join("mission-ids")
+            .join("deleted")
+            .join(format!("{key}.json"))
+    }
+
+    /// Whether the Mission `key` was deleted: `false` only when the Registry says it has no
+    /// tombstone; a record it cannot read is an error.
+    pub(super) fn tombstoned_locked(&self, key: &str) -> io::Result<bool> {
+        match fs::read(self.tombstone_path(key)) {
+            Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
+                .map(|_| true)
+                .map_err(|error| invalid_data(format!("invalid Mission tombstone: {error}"))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
         }
-        Ok((handles, proposals))
     }
 }
 
@@ -2184,6 +2173,12 @@ impl BriefStore for FileRegistry {
         let _registry_lock = self.lock()?;
         entered.enter_as(self.allot_locked(entry)?);
         let key = entered.key();
+        if self.tombstoned_locked(&key)? {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("Mission {key} was deleted"),
+            ));
+        }
         for state in ["new", "held", "claimed", "done", "failed"] {
             if self.root.join(state).join(format!("{key}.json")).exists() {
                 return Err(io::Error::new(

@@ -195,30 +195,36 @@ that changes whenever its state, its count of claims or its outcome does; a dele
 (`if_revision`) is refused `409`, with the revision it is at now.
 
 What goes, in one step (one transaction in SQL, the Registry lock for files): the Mission's brief with its
-lease, outcome and provenance, every handle it was given and the entry that named it, the Mission proposal
-that became it, its Runs with their final reports and harness contexts, its Run ledger, usage, reviews,
-green ink requests, linked issues, the questions and replies on them and the issues its Agents proposed.
-Deleting a Run alone takes its final report, its harness context and its share of the Mission's usage; the
-Run ledger is the Mission's and stays. The route answers `{operation_id, mission_id, handle, removed}` with
-how many records of each kind went.
+lease, outcome and provenance, its Runs with their final reports and harness contexts, its Run ledger,
+reviews, green ink requests, linked issues, the questions and replies on them and the issues its Agents
+proposed. Deleting a Run alone takes its final report, its harness context and its share of the Mission's
+usage totals; the Run ledger is the Mission's and stays. The route answers
+`{operation_id, mission_id, handle, removed}` with how many records of each kind went.
 
-What stays: the Operation's Mission counter, so a handle is never given again; the audit log, which holds
-`mission.delete` (or `run.delete`) with the person and resource `mission:UID`, written **before** the Registry
-is touched, so a refused delete is audited too; and the Operation's timeline, which gets a `control`
-`delete.done` event naming the handle and what went. A Mission that came from a tracker item or a Sleeper's
-window is entered again by that item or window if it comes again, as a new Mission. Money already spent stays
-spent but leaves the Operation's daily total with the Mission's usage ledger, so deleting does not make room
-under a budget.
+What stays, so that deleting changes nothing it should not:
+
+- **What it spent.** The Mission's usage ledger stays (deleting a Run keeps its cost on its day, too), so the
+  Operation's spend for the day is the same before and after a delete, and a budget that was spent stays spent.
+- **That it was handled.** The Mission's handles and the entries that named it (a tracker item, a Sleeper's
+  window, a review, an approved proposal) stay in the book, with a tombstone that says the Mission was deleted.
+  Intake treats the item as handled: polling the same tracker item, or the same Sleeper window or review,
+  files no new Mission (the item reads as finished), and a handle is never given again. To run an item again on
+  purpose, queue a follow-up: `POST .../missions` with `issue: {tracker, item}` (`ai6ctl missions create --issue
+  TRACKER:ITEM`) gives it a new Mission, `G-gh-31-2`, linked to the item.
+- The Operation's Mission counter; the audit log, which holds `mission.delete` (or `run.delete`) with the person
+  and resource `mission:UID`, written **before** the Registry is touched, so a refused delete is audited too;
+  and the Operation's timeline, which gets a `control` `delete.done` event naming the handle and what went.
 
 Every Station drops a deleted Mission from its book, board and check-in at its next check-in, with no restart
-(`failed_starts` included); a Station that was away drops it when it comes back. The gateway forgets the
-Mission's live Runs at once.
+(`failed_starts` included). It does so only on a definite answer: the Registry has no brief for the Mission
+and holds its tombstone. A Registry that cannot be read, times out, or is new or the wrong one (it answers
+empty for everything) drops nothing. The gateway forgets the Mission's live Runs at once.
 
 `ai6ctl missions delete MISSION [--operation OP] [--if-revision N]` and `ai6ctl runs delete RUN` do the
 same. `ai6ctl missions delete --operation OP --state failed [--no-runs]` lists what it would delete (with
 `--no-runs`, only Missions with no Run record, those that failed before a harness started) and deletes
 nothing until it is run again with `--yes`. Outer Office has a Delete action on a done or failed Mission's
-page and on each ended Run, each with a confirmation that names what goes. Moneypenny proposes a delete
+page and on each ended Run, each with a confirmation that names what goes (the Mission's delete names the revision the page was shown, so a Mission someone else changed meanwhile is refused). Moneypenny proposes a delete
 (`propose_mission_delete`, one Mission or a list, and `propose_run_delete`); nothing happens before the person
 confirms it, and the confirmed request is the route above, as that person.
 

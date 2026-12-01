@@ -75,6 +75,15 @@ CREATE TABLE IF NOT EXISTS ai6_mission_ids (
     revision BIGINT NOT NULL
 );
 
+-- A deleted Mission. Its handles and entries stay in ai6_mission_ids so intake finds the item,
+-- window or review handled; this row says no brief may be filed under its UID again.
+CREATE TABLE IF NOT EXISTS ai6_mission_tombstones (
+    mission_id TEXT PRIMARY KEY,
+    operation TEXT NOT NULL,
+    handle TEXT NOT NULL,
+    revision INTEGER NOT NULL
+);
+
 -- state is pending, approved or rejected.
 CREATE TABLE IF NOT EXISTS ai6_mission_proposals (
     operation TEXT NOT NULL,
