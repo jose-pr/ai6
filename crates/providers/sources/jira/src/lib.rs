@@ -89,10 +89,13 @@ pub struct Settings {
     #[map(default = Auth::Basic)]
     auth: Auth,
     /// The environment variable holding the account email (Basic authentication only).
-    #[schema(title = "Email variable")]
+    #[schema(title = "Email variable", format = "credential-variable")]
     email_env: Option<String>,
     /// The environment variable holding the API token.
-    #[schema(title = "Token variable")]
+    #[schema(
+        title = "Token variable",
+        format = "credential-variable:JIRA_API_TOKEN,JIRA_TOKEN"
+    )]
     #[map(default = "JIRA_API_TOKEN".to_owned())]
     token_env: String,
     /// Seconds one request may take. 0 is refused.

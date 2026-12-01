@@ -11420,7 +11420,8 @@ queue = 1
     #[derive(crate::guatiao::ToValue, crate::guatiao::FromValue, crate::guatiao::Schema)]
     #[map(crate = crate::guatiao, deny_unknown_fields)]
     struct MockForgeSettings {
-        #[map(default = "FORGE_TOKEN".to_owned())]
+        #[schema(format = "credential-variable:GH_TOKEN,JIRA_TOKEN,GITHUB_TOKEN")]
+        #[map(default = "MOCK_FORGE_TOKEN".to_owned())]
         token_env: String,
         #[map(default)]
         repo: String,
@@ -16316,6 +16317,45 @@ theater = \"other-box\"
                 .issued_for(mission.mission_id.as_str())
                 .contains(&"tracker".to_owned())
         );
+    }
+
+    /// What a Run's environment keeps of `names` for a Station whose Operation H has `sources`.
+    fn kept_of(sources: &str, names: &[&str]) -> Vec<String> {
+        let root = tempfile::tempdir().unwrap();
+        let state = test_state(
+            root.path(),
+            &format!(
+                "[operation.H]
+path = \".\"
+{sources}"
+            ),
+            "[agent.007]
+handler = \"mock-recorder\"
+",
+        );
+        let mut environment: BTreeMap<String, String> = names
+            .iter()
+            .map(|name| ((*name).to_owned(), "planted".to_owned()))
+            .collect();
+        credentials::withhold_tracker_environment(&state, &mut environment);
+        environment.into_keys().collect()
+    }
+
+    #[test]
+    fn a_station_with_a_tracker_provider_and_no_instance_still_withholds_its_credentials() {
+        let kept = kept_of("", &["GH_TOKEN", "GITHUB_TOKEN", "JIRA_TOKEN", "OTHER"]);
+        assert_eq!(kept, ["OTHER"]);
+    }
+
+    #[test]
+    fn an_instances_own_variables_are_withheld_even_when_the_instance_cannot_be_built() {
+        for settings in ["", ", bogus = 1"] {
+            let sources = format!(
+                "sources = {{ gh = {{ provider = \"github\", token_env = \"MY_GH\"{settings} }} }}"
+            );
+            let kept = kept_of(&sources, &["MY_GH", "GH_TOKEN", "OTHER"]);
+            assert_eq!(kept, ["OTHER"], "{settings:?}");
+        }
     }
 
     #[cfg(feature = "cables-mcp")]

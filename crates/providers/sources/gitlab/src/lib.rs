@@ -55,7 +55,10 @@ pub struct Settings {
     #[schema(title = "Assignee")]
     assignee: Option<String>,
     /// The environment variable holding the token; the token itself is never configured.
-    #[schema(title = "Token variable")]
+    #[schema(
+        title = "Token variable",
+        format = "credential-variable:GITLAB_TOKEN,GITLAB_ACCESS_TOKEN"
+    )]
     #[map(default = "GITLAB_TOKEN".to_owned())]
     token_env: String,
     /// The REST API root; `https`, or `http` on a loopback address.

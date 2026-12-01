@@ -660,6 +660,47 @@ impl Plugins {
             .and_then(|schema| serde_json::to_value(guatiao_serde::Serializable::from(schema)).ok())
     }
 
+    /// The environment variables a Source provider reads credentials from, as its configuration
+    /// schema declares them (a field whose format is `credential-variable`, with the CLI aliases
+    /// after a colon): each field's default, its aliases, and, given an instance's `settings`,
+    /// the variable that instance names. It needs no instance to be built, so an instance whose
+    /// settings fail still contributes.
+    pub fn credential_variables(
+        &self,
+        provider: &str,
+        settings: Option<&crate::station::sources::SourceSettings>,
+    ) -> Vec<String> {
+        let mut names = Vec::new();
+        let schema = self.config_schema(provider);
+        let properties = schema
+            .as_ref()
+            .and_then(|schema| schema.get("properties"))
+            .and_then(serde_json::Value::as_object);
+        for (key, field) in properties.into_iter().flatten() {
+            let Some(declared) = field
+                .get("format")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|format| format.strip_prefix("credential-variable"))
+            else {
+                continue;
+            };
+            names.extend(
+                declared
+                    .strip_prefix(':')
+                    .into_iter()
+                    .flat_map(|aliases| aliases.split(','))
+                    .filter(|alias| !alias.is_empty())
+                    .map(str::to_owned),
+            );
+            let named = settings
+                .and_then(|settings| settings.get(key))
+                .or_else(|| field.get("default"))
+                .and_then(serde_json::Value::as_str);
+            names.extend(named.map(str::to_owned));
+        }
+        names
+    }
+
     /// Returns the Source providers and their reported availability.
     pub fn sources(&self) -> Vec<ProviderInfo> {
         providers(&self.registry, <dyn Source>::NAME)

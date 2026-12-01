@@ -538,6 +538,10 @@ struct TrackerCredentials {
 impl TrackerCredentials {
     fn of(state: &DaemonState, read: impl Fn(&str) -> Option<String>) -> Self {
         let mut names = BTreeSet::new();
+        // What every loaded Source provider declares, with or without an instance of it.
+        for provider in state.plugins.sources() {
+            names.extend(state.plugins.credential_variables(&provider.id, None));
+        }
         let build = |provider: &str, settings: &SourceSettings| {
             build_source(&state.plugins, provider, settings)
         };
@@ -546,6 +550,11 @@ impl TrackerCredentials {
                 .into_iter()
                 .flatten()
             {
+                names.extend(
+                    state
+                        .plugins
+                        .credential_variables(&setup.provider, Some(&setup.settings)),
+                );
                 names.extend(
                     source_facts(&build, &setup.provider, &setup.settings).credential_variables,
                 );
