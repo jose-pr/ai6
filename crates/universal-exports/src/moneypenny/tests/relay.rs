@@ -49,20 +49,22 @@ impl Drop for Running {
 
 /// Sends one request over the attachment and returns the agent's answer and the text of any
 /// message chunk that came before it.
-fn speak(
-    attached: &crate::moneypenny::links::Attachment,
+async fn speak(
+    attached: &mut crate::moneypenny::links::Attachment,
     id: u64,
     method: &str,
     params: Value,
 ) -> (Value, String) {
     let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-    assert!(attached.send(request.to_string().into_bytes()));
+    assert!(attached.send(request.to_string()));
     let mut text = String::new();
     loop {
-        let line = attached
-            .receive(WAIT)
+        let line = tokio::time::timeout(WAIT, attached.receive())
+            .await
+            .ok()
+            .flatten()
             .unwrap_or_else(|| panic!("no answer to {method}"));
-        let message: Value = serde_json::from_slice(&line).unwrap();
+        let message: Value = serde_json::from_str(&line).unwrap();
         if message["id"] == id {
             return (message, text);
         }
@@ -145,23 +147,23 @@ async fn the_real_relay_binds_is_confirmed_speaks_acp_and_dials_again_with_its_k
         attached.is_some()
     })
     .await;
-    let first = attached.take().unwrap();
+    let mut first = attached.take().unwrap();
 
-    let (initialized, _) = speak(&first, 1, "initialize", json!({"protocolVersion": 1}));
+    let (initialized, _) = speak(&mut first, 1, "initialize", json!({"protocolVersion": 1})).await;
     assert_eq!(initialized["result"]["protocolVersion"], 1, "{initialized}");
     let (session, _) = speak(
-        &first,
+        &mut first,
         2,
         "session/new",
         json!({"cwd": "/work", "mcpServers": []}),
-    );
+    ).await;
     assert_eq!(session["result"]["sessionId"], "fake-1", "{session}");
     let (answer, text) = speak(
-        &first,
+        &mut first,
         3,
         "session/prompt",
         json!({"sessionId": "fake-1", "prompt": [{"type": "text", "text": "hello"}]}),
-    );
+    ).await;
     assert_eq!(answer["result"]["stopReason"], "end_turn", "{answer}");
     assert!(text.contains("prompt:hello"), "{text}");
 
@@ -175,13 +177,13 @@ async fn the_real_relay_binds_is_confirmed_speaks_acp_and_dials_again_with_its_k
         attached.is_some()
     })
     .await;
-    let second = attached.take().unwrap();
+    let mut second = attached.take().unwrap();
     let (answer, text) = speak(
-        &second,
+        &mut second,
         4,
         "session/prompt",
         json!({"sessionId": "fake-1", "prompt": [{"type": "text", "text": "again"}]}),
-    );
+    ).await;
     assert_eq!(answer["result"]["stopReason"], "end_turn", "{answer}");
     assert!(text.contains("prompt:again"), "{text}");
     assert!(audits(&served, "moneypenny.own_agent.connected").len() > connected);

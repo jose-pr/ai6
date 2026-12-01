@@ -37,6 +37,7 @@ use cabuya::link::{self, Host, Options, Services};
 use cabuya::mux::{CloseReason, Heartbeat, LinkState, LinkStream, Side};
 use cabuya::peers::{NoEvents, PeerRecord, PeerStore};
 use coqui_transport_web::{Channel as _, Failure};
+use futures::SinkExt as _;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -74,12 +75,30 @@ const RECHECK: Duration = Duration::from_secs(1);
 const REFUSAL_GRACE: Duration = Duration::from_millis(500);
 /// How often a running link looks at its own state.
 const WATCH: Duration = Duration::from_millis(50);
+/// How often an attached `acp/1` stream polls for outgoing/incoming JSON-RPC messages.
+const STREAM_POLL: Duration = Duration::from_millis(25);
+/// How long an outbound message waits on a full stream queue before giving up.
+const STREAM_SEND_LIMIT: Duration = Duration::from_secs(30);
 /// A link is not touched in the Registry more often than this, in seconds.
 const TOUCH_WITHIN: f64 = 60.0;
 
 // ---------------------------------------------------------------------------------------
 // What the gateway keeps of links
 // ---------------------------------------------------------------------------------------
+
+/// The ACP line transport returned by [`Links::attach`]: one JSON-RPC message per send/receive.
+pub(crate) type AttachedLines = agent_client_protocol::Lines<
+    futures::sink::SinkMapErr<
+        futures::channel::mpsc::UnboundedSender<String>,
+        fn(futures::channel::mpsc::SendError) -> std::io::Error,
+    >,
+    futures::channel::mpsc::UnboundedReceiver<std::io::Result<String>>,
+>;
+
+struct StreamAttachment {
+    outgoing: futures::channel::mpsc::UnboundedReceiver<String>,
+    incoming: futures::channel::mpsc::UnboundedSender<std::io::Result<String>>,
+}
 
 /// One connection of a relay, as far as the gateway has learned who it is.
 struct Conn {
@@ -96,13 +115,12 @@ struct Conn {
     /// Its stream was opened on a confirmed link and may be given tools. The conversation that attaches later reads this and
     /// gives a pending link's connection no tool and no MCP token.
     tools: AtomicBool,
-    /// The lines of the `acp/1` stream while a conversation is attached; with none, what the
-    /// agent says is read and dropped.
-    wire: Mutex<Option<Wire>>,
     /// The link it serves, once it is known and counted among the live ones.
     link: Mutex<Option<AgentLinkRecord>>,
     /// The place it holds while its key has no link.
     place: Mutex<Option<UnlinkedPlace>>,
+    /// The attached conversation's ACP line channel on `acp/1`.
+    attached: Mutex<Option<StreamAttachment>>,
 }
 
 impl Conn {
@@ -114,9 +132,9 @@ impl Conn {
             bound: AtomicBool::new(false),
             refused: AtomicBool::new(false),
             tools: AtomicBool::new(false),
-            wire: Mutex::new(None),
             link: Mutex::new(None),
             place: Mutex::new(None),
+            attached: Mutex::new(None),
         }
     }
 
@@ -405,10 +423,74 @@ impl Links {
     }
 
     /// Whether the live connection of `link_id` opened its stream on a confirmed link.
-    fn tools(&self, link_id: &str) -> bool {
+    pub(crate) fn tools(&self, link_id: &str) -> bool {
         self.live()
             .get(link_id)
             .is_some_and(|conn| !conn.closed() && conn.tools.load(Ordering::SeqCst))
+    }
+
+    /// Attaches to the live `acp/1` stream of `link_id`: returns `None` for a pending,
+    /// disconnected, or closed connection. Each message sent or received is one JSON-RPC line.
+    pub(crate) fn attach(&self, link_id: &str) -> Option<Attachment> {
+        let conn = {
+            let live = self.live();
+            let conn = live.get(link_id)?.clone();
+            if conn.closed() || !conn.tools.load(Ordering::SeqCst) {
+                return None;
+            }
+            conn
+        };
+        let (outgoing_tx, outgoing_rx) = futures::channel::mpsc::unbounded::<String>();
+        let (incoming_tx, incoming_rx) =
+            futures::channel::mpsc::unbounded::<std::io::Result<String>>();
+        *conn.attached.lock().unwrap_or_else(PoisonError::into_inner) = Some(StreamAttachment {
+            outgoing: outgoing_rx,
+            incoming: incoming_tx,
+        });
+        Some(Attachment {
+            outgoing: outgoing_tx,
+            incoming: incoming_rx,
+            conn,
+        })
+    }
+}
+
+/// The conversation's end of a link's `acp/1` stream: one JSON-RPC message a line, as the agent
+/// wrote it. It ends when the connection does.
+pub(crate) struct Attachment {
+    outgoing: futures::channel::mpsc::UnboundedSender<String>,
+    incoming: futures::channel::mpsc::UnboundedReceiver<std::io::Result<String>>,
+    #[cfg_attr(not(test), allow(dead_code, reason = "read by the tests"))]
+    conn: Arc<Conn>,
+}
+
+impl Attachment {
+    /// The ACP line transport over the stream.
+    pub(crate) fn into_lines(self) -> AttachedLines {
+        let outgoing = self.outgoing.sink_map_err(
+            (|error| std::io::Error::other(error))
+                as fn(futures::channel::mpsc::SendError) -> std::io::Error,
+        );
+        agent_client_protocol::Lines::new(outgoing, self.incoming)
+    }
+
+    /// Sends one message to the agent; false when the connection is gone.
+    #[cfg(test)]
+    pub(crate) fn send(&self, line: String) -> bool {
+        !self.conn.closed() && self.outgoing.unbounded_send(line).is_ok()
+    }
+
+    /// The agent's next message, `None` when the stream ends.
+    #[cfg(test)]
+    pub(crate) async fn receive(&mut self) -> Option<String> {
+        use futures::StreamExt as _;
+        self.incoming.next().await?.ok()
+    }
+
+    /// Whether the connection has ended.
+    #[cfg(test)]
+    pub(crate) fn ended(&self) -> bool {
+        self.conn.closed()
     }
 }
 
@@ -559,11 +641,16 @@ impl Context {
         !link.revoked() && !link.lapsed(now(), self.registry.limits().agent_links.pending_ttl)
     }
 
-    /// Whether the link and its person still stand: the record not revoked or lapsed and the
-    /// person still holding the action.
-    fn standing(&self, link_id: &str) -> bool {
+    /// Whether the link and its person still stand: the record not revoked or lapsed, the
+    /// person still holding the action, and (when the connection opened without `CLAIM_TOOLS`)
+    /// not yet confirmed so a confirmed link reconnects with `CLAIM_TOOLS`.
+    fn still_standing(&self, link_id: &str, had_tools: bool) -> bool {
         match self.registry.agent_link(link_id) {
-            Ok(Some(link)) => self.stands(&link) && self.authority.allows(&link.person_id),
+            Ok(Some(link)) => {
+                self.stands(&link)
+                    && self.authority.allows(&link.person_id)
+                    && (had_tools || !link.may_use_tools())
+            }
             _ => false,
         }
     }
@@ -755,110 +842,84 @@ fn handle(
     hold(stream, conn);
 }
 
-/// How long the stream is read before the lines to send are looked at again.
-const STREAM_POLL: Duration = Duration::from_millis(25);
-
-/// Both ends of the lines a conversation and a relay's stream pass between them.
-struct Wire {
-    to_agent: mpsc::Receiver<Vec<u8>>,
-    from_agent: mpsc::Sender<Vec<u8>>,
-}
-
-/// The conversation's end of a link's `acp/1` stream: one JSON-RPC message a call, as the agent
-/// wrote it. It ends when the connection does.
-pub(crate) struct Attachment {
-    to_agent: mpsc::Sender<Vec<u8>>,
-    from_agent: mpsc::Receiver<Vec<u8>>,
-    conn: Arc<Conn>,
-}
-
-impl Attachment {
-    /// Sends one message to the agent; false when the connection is gone.
-    #[allow(
-        dead_code,
-        reason = "no conversation attaches until it runs on the link"
-    )]
-    pub(crate) fn send(&self, line: Vec<u8>) -> bool {
-        !self.conn.closed() && self.to_agent.send(line).is_ok()
-    }
-
-    /// The agent's next message, `None` when none came within `wait` or the connection ended.
-    #[allow(
-        dead_code,
-        reason = "no conversation attaches until it runs on the link"
-    )]
-    pub(crate) fn receive(&self, wait: Duration) -> Option<Vec<u8>> {
-        self.from_agent.recv_timeout(wait).ok()
-    }
-
-    /// Whether the connection has ended.
-    #[allow(
-        dead_code,
-        reason = "no conversation attaches until it runs on the link"
-    )]
-    pub(crate) fn ended(&self) -> bool {
-        self.conn.closed()
-    }
-}
-
-impl Links {
-    /// Attaches to the live connection of `link_id`, only when its stream was opened on a
-    /// confirmed link: a pending link's stream stays unread. A second attachment replaces the
-    /// first.
-    #[allow(
-        dead_code,
-        reason = "no conversation attaches until it runs on the link"
-    )]
-    pub(crate) fn attach(&self, link_id: &str) -> Option<Attachment> {
-        let conn = self.live().get(link_id).cloned()?;
-        if conn.closed() || !conn.tools.load(Ordering::SeqCst) {
-            return None;
+fn deliver_stream(stream: &dyn LinkStream, bytes: &[u8], conn: &Conn) -> bool {
+    let deadline = Instant::now() + STREAM_SEND_LIMIT;
+    loop {
+        if conn.closed() {
+            return false;
         }
-        let (to_agent, outgoing) = mpsc::channel();
-        let (incoming, from_agent) = mpsc::channel();
-        *conn.wire.lock().unwrap_or_else(PoisonError::into_inner) = Some(Wire {
-            to_agent: outgoing,
-            from_agent: incoming,
-        });
-        Some(Attachment {
-            to_agent,
-            from_agent,
-            conn,
-        })
+        match stream.send(bytes) {
+            Ok(()) => return true,
+            Err(Failure::NoProgress) if Instant::now() < deadline => {
+                std::thread::sleep(STREAM_POLL);
+            }
+            Err(_) => return false,
+        }
     }
 }
 
-/// Keeps `stream` until it ends or the connection is closed, passing lines to and from an
+/// Keeps `stream` until it ends or the connection is closed, forwarding JSON-RPC messages for an
 /// attached conversation.
 fn hold(stream: &dyn LinkStream, conn: &Conn) {
     loop {
         if conn.closed() {
-            return;
+            break;
         }
-        // The lock is held only to move lines, never while the stream is read.
-        let outgoing = {
-            let attached = conn.wire.lock().unwrap_or_else(PoisonError::into_inner);
-            attached
-                .as_ref()
-                .map(|wire| wire.to_agent.try_iter().collect::<Vec<_>>())
-                .unwrap_or_default()
+        let pending = {
+            let mut guard = conn.attached.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut pending = Vec::new();
+            let mut detached = false;
+            if let Some(attached) = guard.as_mut() {
+                loop {
+                    match attached.outgoing.try_recv() {
+                        Ok(line) => pending.push(line),
+                        Err(err) if err.is_closed() => {
+                            detached = true;
+                            break;
+                        }
+                        Err(_) => break,
+                    }
+                }
+                if detached {
+                    *guard = None;
+                }
+            }
+            pending
         };
-        for line in outgoing {
-            if stream.send(&line).is_err() {
-                return;
+        for line in pending {
+            if line.contains(['\n', '\r']) || !deliver_stream(stream, line.as_bytes(), conn) {
+                conn.close();
+                break;
             }
         }
+        if conn.closed() {
+            break;
+        }
         match stream.receive(Some(STREAM_POLL)) {
-            Ok(Some(line)) => {
-                let attached = conn.wire.lock().unwrap_or_else(PoisonError::into_inner);
-                if let Some(wire) = attached.as_ref() {
-                    let _ = wire.from_agent.send(line);
+            Ok(Some(bytes)) => {
+                let text = String::from_utf8_lossy(&bytes);
+                let line = text.trim();
+                if !line.is_empty() {
+                    let mut guard = conn.attached.lock().unwrap_or_else(PoisonError::into_inner);
+                    if let Some(attached) = guard.as_ref()
+                        && attached
+                            .incoming
+                            .unbounded_send(Ok(line.to_owned()))
+                            .is_err()
+                    {
+                        *guard = None;
+                    }
                 }
             }
             Err(Failure::Timeout) => {}
-            Ok(None) | Err(_) => return,
+            Ok(None) | Err(_) => break,
         }
     }
+    conn.tools.store(false, Ordering::SeqCst);
+    conn.attached
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
 }
 
 /// A key that has a link: asked about its person, counted among the live connections, audited.
@@ -1055,9 +1116,9 @@ fn watch(
         let refused = refused_since.is_some_and(|at| at.elapsed() >= REFUSAL_GRACE);
         let lapsed = linked
             && checked.elapsed() >= RECHECK
-            && conn
-                .link()
-                .is_some_and(|link| !context.standing(&link.link_id));
+            && conn.link().is_some_and(|link| {
+                !context.still_standing(&link.link_id, conn.tools.load(Ordering::SeqCst))
+            });
         if linked && checked.elapsed() >= RECHECK {
             checked = Instant::now();
         }
@@ -1374,6 +1435,8 @@ pub(crate) async fn confirm(
         .map_err(|_| ApiError::internal())?
         .map_err(|_| ApiError::internal())?
         .ok_or_else(ApiError::not_found)?;
+    // Close any live pending connection so its relay redials and opens its stream with `CLAIM_TOOLS`.
+    served.links.close_link(&id);
     Ok((
         [(CACHE_CONTROL, "no-store")],
         Json(link_json(

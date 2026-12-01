@@ -6669,6 +6669,7 @@ checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
 name = "universal-exports"
 version = "0.1.0"
 dependencies = [
+ "agent-client-protocol",
  "ai6",
  "ai6-diptel",
  "axum",
@@ -6684,6 +6685,7 @@ dependencies = [
  "coqui-access-totp",
  "coqui-peer",
  "coqui-transport-web",
+ "futures",
  "futures-util",
  "governor",
  "guatiao",

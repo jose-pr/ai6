@@ -40,6 +40,8 @@ struct Relay {
     thread: Option<tokio::task::JoinHandle<()>>,
     /// How long it waits after connecting before it proves its key.
     delay: Duration,
+    /// Echo each message received on `acp/1` back on `acp/1`.
+    echo: bool,
 }
 
 impl Relay {
@@ -54,6 +56,7 @@ impl Relay {
             seen: Arc::default(),
             thread: None,
             delay: Duration::ZERO,
+            echo: false,
         }
     }
 
@@ -74,12 +77,13 @@ impl Relay {
         let (identity, gateway, seen) =
             (self.identity.clone(), gateway.to_owned(), self.seen.clone());
         let delay = self.delay;
+        let echo = self.echo;
         *seen.stream_ended.lock().unwrap() = None;
         seen.up.store(false, Ordering::SeqCst);
         seen.ended.store(false, Ordering::SeqCst);
         seen.leave.store(false, Ordering::SeqCst);
         self.thread = Some(tokio::task::spawn_blocking(move || {
-            hold(&url, &identity, &gateway, metadata.as_deref(), delay, &seen);
+            hold(&url, &identity, &gateway, metadata.as_deref(), delay, echo, &seen);
             seen.ended.store(true, Ordering::SeqCst);
         }));
     }
@@ -116,6 +120,7 @@ fn hold(
     gateway: &str,
     metadata: Option<&[u8]>,
     delay: Duration,
+    echo: bool,
     seen: &Seen,
 ) {
     let proof = Proof::builder(identity.clone())
@@ -149,8 +154,20 @@ fn hold(
                 *seen.stream_ended.lock().unwrap() = Some(format!("{end:?}"));
                 // The link may go on with no stream; a test that wants it ended leaves.
                 std::thread::sleep(Duration::from_millis(20));
+            } else if echo && let Some(stream) = stream.as_ref() {
+                if let Ok(Some(msg)) = stream.receive(Some(Duration::from_millis(20))) {
+                    let req: Value = serde_json::from_slice(&msg).unwrap_or(Value::Null);
+                    let result = if req["method"] == "initialize" {
+                        json!({"protocolVersion": 1, "agentCapabilities": {"mcpCapabilities": {"http": true}}})
+                    } else {
+                        json!({"echo": req["method"]})
+                    };
+                    let reply = json!({"jsonrpc": "2.0", "id": req["id"], "result": result});
+                    let _ = stream.send(reply.to_string().as_bytes());
+                }
+            } else {
+                std::thread::sleep(Duration::from_millis(20));
             }
-            std::thread::sleep(Duration::from_millis(20));
         }
         if let Some(end) = stream.as_ref().and_then(|stream| stream.end()) {
             seen.stream_ended
@@ -1214,4 +1231,64 @@ async fn a_pending_links_connection_is_given_no_tools_or_mcp_token() {
     assert!(given, "the confirmed link was never given tools");
     relay.finished().await;
     next.finished().await;
+}
+
+#[tokio::test]
+async fn confirming_a_live_pending_link_closes_it_so_it_reconnects_and_attaches() {
+    let served = served(AssistantConfig::default()).await;
+    let links = served.gateway.agent_links.clone().unwrap();
+    let (code, gateway) = new_code(&served, &served.operator).await;
+    let mut relay = Relay::new();
+    relay.dial(&served, &gateway, hello(&code, "laptop"));
+    let link = bound_link(&served, &relay, "operator-007").await;
+    until("the pending link to be up", || relay.up()).await;
+    assert!(
+        links.attach(&link.link_id).is_none(),
+        "a pending link cannot be attached"
+    );
+
+    // Confirming while connected closes the pending connection so the relay redials.
+    let confirm = reqwest::Client::new()
+        .post(route(
+            &served,
+            &format!("/v1/user/assistant/agent-links/{}/confirm", link.link_id),
+        ))
+        .bearer_auth(&served.operator)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(confirm.status(), 200);
+    until("the live pending connection to close on confirm", || {
+        relay.ended()
+    })
+    .await;
+    relay.finished().await;
+
+    // The relay redials and now attaches and carries JSON-RPC messages on `acp/1`.
+    let mut confirmed = Relay::with(relay.identity.clone());
+    confirmed.echo = true;
+    confirmed.dial(&served, &gateway, Some(Vec::new()));
+    until("the redialed link to have tools", || {
+        links.tools(&link.link_id)
+    })
+    .await;
+    let lines = links
+        .attach(&link.link_id)
+        .expect("confirmed link attaches");
+    let answer: serde_json::Value = agent_client_protocol::Client
+        .builder()
+        .connect_with(lines, async |cx| {
+            let msg = agent_client_protocol::UntypedMessage::new("ping", json!({}))?;
+            cx.send_request(msg).block_task().await
+        })
+        .await
+        .unwrap();
+    assert_eq!(answer["echo"], "ping");
+
+    confirmed.finished().await;
+    until("the link to disconnect", || !links.connected(&link.link_id)).await;
+    assert!(
+        links.attach(&link.link_id).is_none(),
+        "a closed link cannot be attached"
+    );
 }
