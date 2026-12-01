@@ -831,6 +831,48 @@ openssl pkey -in publisher.pem -pubout -outform DER | tail -c 32 | od -An -tx1 |
 The last line prints the key's 64 hex digits for `publisher = "ed25519:..."`. `ai6 plugins sign`
 and `pin --publisher` read such a key too.
 
+### Providers written in other languages
+
+A provider need not be a Rust library. Guatiao loads providers written in Python, JavaScript, Lua,
+Rhai and WebAssembly through a **source file**: a native library that declares `source=<type>`
+(`guatiao_source_py`, `guatiao_source_js`, ...). A provider is then a **script library**: a
+manifest `NAME.guatiao` (TOML) with `type` naming the source (`python`, `js`, `lua`, `rhai`,
+`wasm` or `remote`), the `kinds` its providers serve and the `paths` where its code is, and the
+files under those paths. A Station reads both from the same configured plugin paths as native
+libraries: a directory's source files, and the manifests in it and in its immediate
+subdirectories; a manifest named as a path is read too.
+
+Every way a provider arrives passes the same checks, under the same profiles, with the same
+messages and the same approval from Outer Office:
+
+- **A source file** is code the Station maps, so it is pinned by the digest of its bytes (or
+  signed) by its own file name, copied under `strict`, and refused when unpinned, exactly as a
+  provider library is.
+- **A script library** is pinned, and signed, by its manifest's file name. Its digest is
+  SHA-256 over one byte string: for each file in name order (the manifest, then every file under
+  its `paths`, with `__pycache__` and the signature `NAME.guatiao.sig` left out), the length of its name, the name, the length of its
+  content and the content, each length 8 bytes big endian. `ai6 plugins pin` and `ai6 plugins sign`
+  take the manifest and print or write exactly that. Under `strict` an accepted library is copied
+  into the verified directory as `sha256-HEX.script/` and served from the copy; old copies are
+  cleared as library copies are.
+- **What is refused** under any profile that checks: a `paths` entry that is absolute or leaves
+  the manifest's directory, and a symbolic link under the paths, since such a library cannot be
+  told from another by its bytes. A library whose `paths` is `["."]` includes everything in its
+  directory, so give each library a directory of its own.
+- **A manifest with no source file** of its type on the paths is reported in `failed`; a source
+  file with no manifest to serve is not run.
+
+The sources are handed the kind descriptions of every AI6 kind (`crates/ai6/kinds.json`, kept
+current by a test and written by the Station for the scan), which a provider written in another
+language builds its kinds from: in Python `kinds.kinds_of(document)`, in JavaScript
+`kindsOf(document)`. A source's own settings (`isolation`, `paths`, `home`, `limits`) come from
+`PluginPolicy::source_settings`; a source tells what it was given that weakens its isolation in
+`notes` of the scan summary.
+
+A *remote* manifest names a peer; the pin covers the manifest (where it connects and how), not the
+code that runs there. Guatiao's `watch_dir` loads whatever appears in a directory with no hook for
+a check, so a Station does not use it: libraries are read at a scan.
+
 ### Profiles
 
 The **profile** (`--plugin-profile`, else `ai6.cfg`'s `[station.plugins] profile`; each host's own,
