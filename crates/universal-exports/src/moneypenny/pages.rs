@@ -1386,14 +1386,11 @@ pub(crate) fn pages_base(gateway: &Gateway) -> String {
 pub(crate) fn pages_router() -> Router<Gateway> {
     Router::new()
         .route("/p/{id}/", get(frame))
-        .route("/p/{id}/{token}/f/{*path}", get(file).options(preflight))
-        .route("/p/{id}/{token}/data/{name}", get(feed).options(preflight))
+        .route("/p/{id}/{token}/f/{*path}", get(file))
+        .route("/p/{id}/{token}/data/{name}", get(feed))
         .route("/p/{id}/{token}/confirm", post(confirm))
         .route("/p/{id}/{token}/withdraw", post(withdraw))
-        .route(
-            "/p/{id}/{token}/f/data/{name}",
-            get(feed).options(preflight),
-        )
+        .route("/p/{id}/{token}/f/data/{name}", get(feed))
         .route("/s/{token}/", get(public_frame))
         .route("/s/{token}/f/{*path}", get(public_file))
 }
@@ -1967,33 +1964,23 @@ async fn file(
             Err(refused) => return *refused,
         };
     let csp = page_csp(&base, network.tighter(limits.network), limits.scripts);
-    let shim = limits.scripts.then_some(token.as_str());
-    let Some(mut served) = serve_file(&store, &page, &path, query.source.is_some(), &csp, shim)
-    else {
+    let Some(mut served) = serve_file(&store, &page, &path, query.source.is_some(), &csp) else {
         store.note(
             &viewing(&page.id, &viewer.id),
             &format!("{path} is not a file of the page"),
         );
         return gone();
     };
-    credentialed(&headers, served.headers_mut(), &token);
+    credentialed(&headers, served.headers_mut());
     served
 }
 
-/// The header a page's script names its view token in. The gateway's own script, which it puts
-/// in each of the page's HTML files, adds it to the page's `fetch` calls for its own addresses.
-const VIEW_HEADER: &str = "x-page-view";
-
 /// Lets the page's own script read the answer to a request it made with its credentials: the
 /// page is an opaque origin, which sends `Origin: null`, and `*` admits no credentialed request.
-/// Only a request that also names the view token of the address it asks, in [`VIEW_HEADER`],
-/// is answered so: a request that came with the cookie alone, from another site or another
-/// page, reads nothing.
-fn credentialed(asked: &HeaderMap, answer: &mut HeaderMap, token: &str) {
-    let named = asked
-        .get(VIEW_HEADER)
-        .is_some_and(|named| named.as_bytes() == token.as_bytes());
-    if named && asked.get(ORIGIN).is_some_and(|origin| origin == "null") {
+/// The address names its view token, which another site cannot read from the frame, so only the
+/// page's own script reaches it with a request the gateway answers this way.
+fn credentialed(asked: &HeaderMap, answer: &mut HeaderMap) {
+    if asked.get(ORIGIN).is_some_and(|origin| origin == "null") {
         answer.insert(
             HeaderName::from_static("access-control-allow-origin"),
             HeaderValue::from_static("null"),
@@ -2009,63 +1996,6 @@ fn credentialed(asked: &HeaderMap, answer: &mut HeaderMap, token: &str) {
     }
 }
 
-/// `OPTIONS` of a page's files and feeds: the preflight of a request that names its view token
-/// in [`VIEW_HEADER`]. It carries no credential and answers nothing of the page.
-async fn preflight(headers: HeaderMap) -> Response {
-    let mut response = StatusCode::NO_CONTENT.into_response();
-    let answer = response.headers_mut();
-    answer.insert(
-        HeaderName::from_static("vary"),
-        HeaderValue::from_static("origin"),
-    );
-    if headers.get(ORIGIN).is_some_and(|origin| origin == "null") {
-        for (name, value) in [
-            ("access-control-allow-origin", "null"),
-            ("access-control-allow-credentials", "true"),
-            ("access-control-allow-methods", "GET"),
-            ("access-control-allow-headers", VIEW_HEADER),
-            ("access-control-max-age", "60"),
-        ] {
-            answer.insert(
-                HeaderName::from_static(name),
-                HeaderValue::from_static(value),
-            );
-        }
-    }
-    response
-}
-
-/// The script put at the head of a page's HTML: it adds [`VIEW_HEADER`], naming the view token
-/// in the page's address, to each `fetch` of that same address space, so a page's own
-/// `fetch(url, {credentials: "include"})` reads its files and feeds as before. XHR is not
-/// covered.
-pub(crate) const VIEW_SHIM: &str = "<script>(()=>{const m=location.pathname.match(/\\/p\\/[^\\/]+\\/([^\\/]+)\\//);\
-if(!m)return;const t=m[1],f=window.fetch;window.fetch=function(i,o){try{\
-const u=new URL(i instanceof Request?i.url:i,location.href);\
-if(u.host===location.host&&u.protocol===location.protocol&&u.pathname.indexOf('/'+t+'/')>0){\
-o=Object.assign({},o);const h=new Headers(o.headers||(i instanceof Request?i.headers:undefined));\
-h.set('x-page-view',t);o.headers=h}}catch(e){}return f.call(this,i,o)}})();</script>";
-
-/// `html` with [`VIEW_SHIM`] put where a script runs first and the document stays in standards
-/// mode: after its `<head>`, else after its `<html>` or doctype, else before everything.
-fn with_view_shim(html: Vec<u8>) -> Vec<u8> {
-    let text = String::from_utf8_lossy(&html);
-    let lower = text.to_ascii_lowercase();
-    let after = |tag: &str| {
-        let at = lower.find(tag)?;
-        Some(at + lower[at..].find('>')? + 1)
-    };
-    let at = after("<head")
-        .or_else(|| after("<html"))
-        .or_else(|| after("<!doctype"))
-        .unwrap_or(0);
-    let mut out = Vec::with_capacity(html.len() + VIEW_SHIM.len());
-    out.extend_from_slice(&html[..at]);
-    out.extend_from_slice(VIEW_SHIM.as_bytes());
-    out.extend_from_slice(&html[at..]);
-    out
-}
-
 /// One listed file of `page`, by its format, under `csp`; `None` when there is no such file.
 fn serve_file(
     store: &PageStore,
@@ -2073,7 +2003,6 @@ fn serve_file(
     path: &str,
     source: bool,
     csp: &str,
-    shim: Option<&str>,
 ) -> Option<Response> {
     let bytes = store.read_file(page, path)?;
     let mut headers = page_headers(csp);
@@ -2081,11 +2010,7 @@ fn serve_file(
     let body: Vec<u8> = match classify(path) {
         Serve::Html => {
             headers.insert(CONTENT_TYPE, content_type("text/html; charset=utf-8"));
-            if shim.is_some() {
-                with_view_shim(bytes)
-            } else {
-                bytes
-            }
+            bytes
         }
         Serve::Markdown if source => {
             headers.insert(CONTENT_TYPE, content_type("text/plain; charset=utf-8"));
@@ -2094,12 +2019,7 @@ fn serve_file(
         Serve::Markdown => {
             let text = String::from_utf8(bytes).ok()?;
             headers.insert(CONTENT_TYPE, content_type("text/html; charset=utf-8"));
-            let rendered = markdown_page(&page.title, &text).into_bytes();
-            if shim.is_some() {
-                with_view_shim(rendered)
-            } else {
-                rendered
-            }
+            markdown_page(&page.title, &text).into_bytes()
         }
         Serve::Text(kind) | Serve::Asset(kind) => {
             headers.insert(CONTENT_TYPE, content_type(kind));
@@ -2141,7 +2061,7 @@ async fn feed(
     let key = viewing(&page.id, &viewer.id);
     let base = pages_base(&gateway);
     let mut answer_headers = page_headers(&page_csp(&base, network, limits.scripts));
-    credentialed(&headers, &mut answer_headers, &token);
+    credentialed(&headers, &mut answer_headers);
     let reply = |status: StatusCode, body: Value| {
         (status, answer_headers.clone(), Json(body)).into_response()
     };
@@ -2353,7 +2273,7 @@ async fn public_file(
         return see_other(&format!("{base}/s/{token}/"));
     }
     let csp = page_csp(&base, limits.network, limits.scripts);
-    let Some(served) = serve_file(&store, &page, &path, query.source.is_some(), &csp, None) else {
+    let Some(served) = serve_file(&store, &page, &path, query.source.is_some(), &csp) else {
         return gone();
     };
     served

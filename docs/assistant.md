@@ -1153,12 +1153,11 @@ opening (`{pages base}/p/{id}/{token}/f/…`): a keyed mark of the page, the vie
 when it ends (`open_ttl`, an hour), never in an address bar. It opens nothing by itself, and
 another site, which cannot read the frame, does not know it. A page's script fetches its feeds,
 and any of its own files, with `fetch(url, {credentials: "include"})`: without its credentials
-a fetch from an opaque origin sends no cookie. The cookie alone is not enough to read the answer:
-the gateway answers a credentialed request from an opaque origin (`Origin: null`) with
-`Access-Control-Allow-Credentials` only when the request names the view token of the address it
-asks in an `x-page-view` header, which the script the gateway puts at the head of each of the
-page's HTML files adds to the page's own `fetch` calls (an `XMLHttpRequest` is not covered). Any
-other request reads `*`, with no credentials. `?network=none` (or `own`) on the address opens it
+a fetch from an opaque origin sends no cookie. The gateway answers a credentialed request from an
+opaque origin (`Origin: null`) with `Access-Control-Allow-Credentials`; the address that names the
+view token is what keeps another site out, since only the frame shows it. No header or script
+binds a request to the token: the token is in the page's own address, so a binding would add
+nothing a script in the page could not do. `?network=none` (or `own`) on the address opens it
 with a tighter network.
 
 The key of the view tokens and page cookies is `.key` in `ai6.cfg`'s `[unex.pages] dir` (by

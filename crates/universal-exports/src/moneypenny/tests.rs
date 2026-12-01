@@ -5212,11 +5212,7 @@ async fn pages_a_bundle_comes_from_the_stations_upload_in_either_order() {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK, "{name}");
-        // A page's HTML carries the gateway's one script, which names the view token.
-        let served = response.bytes().await.unwrap();
-        let served =
-            String::from_utf8_lossy(&served).replace(crate::moneypenny::pages::VIEW_SHIM, "");
-        assert_eq!(served.as_bytes(), bytes, "{name}");
+        assert_eq!(response.bytes().await.unwrap().as_ref(), bytes, "{name}");
     }
     // The call waits for files that arrive after it.
     let waiting = {
