@@ -2895,6 +2895,43 @@ fn persisted_station_id(dir: &Path, fresh: impl FnOnce() -> String) -> String {
     id
 }
 
+/// What the Source providers this Station loaded say of each instance of the Operations in
+/// `served`: the page, the project and the intake labels, which a gateway cannot ask for.
+fn published_source_facts(state: &DaemonState, served: &BTreeSet<&str>) -> crate::PublishedSources {
+    use crate::station::limits::SourceLimits;
+    use crate::station::sources::{build_source, source_facts, source_setups};
+    let build = |provider: &str, settings: &crate::station::sources::SourceSettings| {
+        build_source(&state.plugins, provider, settings)
+    };
+    state
+        .roster
+        .operations()
+        .filter(|operation| served.contains(operation.id.as_str()))
+        .map(|operation| {
+            let instances = source_setups(operation, &SourceLimits::default())
+                .into_iter()
+                .filter_map(Result::ok)
+                .filter_map(|setup| {
+                    let facts = source_facts(&build, &setup.provider, &setup.settings);
+                    // A provider this Station cannot build says nothing: the gateway falls back.
+                    (facts != crate::SourceFacts::default()).then(|| {
+                        (
+                            setup.name,
+                            crate::PublishedSource::of(&setup.provider, &facts),
+                        )
+                    })
+                })
+                .collect();
+            (operation.id.clone(), instances)
+        })
+        .filter(
+            |(_, instances): &(String, BTreeMap<String, crate::PublishedSource>)| {
+                !instances.is_empty()
+            },
+        )
+        .collect()
+}
+
 fn publish_station_check_in(state: &DaemonState) {
     let host = std::env::var("HOSTNAME")
         .or_else(|_| std::env::var("COMPUTERNAME"))
@@ -2997,6 +3034,27 @@ fn publish_station_check_in(state: &DaemonState) {
         .filter_map(|operation| Some((operation.id.as_str(), operation.name.as_deref()?)))
         .collect();
     info.insert("operation_names".to_owned(), serde_json::json!(names));
+    // What each Source provider says of an instance, for the gateway, which loads none. Only the
+    // Operations this Station serves; never a credential.
+    let served: BTreeSet<&str> = operations
+        .iter()
+        .chain(runnable.iter())
+        .map(String::as_str)
+        .collect();
+    let sources = published_source_facts(state, &served);
+    match serde_json::to_vec(&sources) {
+        Ok(encoded) if catalog_bytes.allows(encoded.len()) => {
+            info.insert(
+                crate::SOURCE_FACTS_KEY.to_owned(),
+                serde_json::json!(sources),
+            );
+        }
+        Ok(_) => eprintln!(
+            "ai6: warning: the Source facts exceed the {catalog_bytes}-byte check-in budget \
+             ([scheduler] role_catalog_bytes); Universal Exports will name no Source page"
+        ),
+        Err(error) => eprintln!("ai6: could not encode the Source facts: {error}"),
+    }
     info.insert(
         "retirements".to_owned(),
         serde_json::json!(agents::retirements(&state.roster, state.clock.now())),
@@ -11639,6 +11697,7 @@ queue = 1
     struct MockForge {
         token_env: String,
         labels: Vec<String>,
+        web: Option<String>,
     }
 
     #[derive(crate::guatiao::ToValue, crate::guatiao::FromValue, crate::guatiao::Schema)]
@@ -11664,6 +11723,7 @@ queue = 1
             Ok(Self {
                 token_env: settings.token_env,
                 labels: settings.labels,
+                web: (!settings.site.is_empty()).then_some(settings.site),
             })
         }
     }
@@ -11684,6 +11744,7 @@ queue = 1
                     "JIRA_TOKEN".to_owned(),
                 ],
                 intake_labels: self.labels.clone(),
+                web: self.web.clone(),
                 hosts: vec!["github.com".to_owned()],
                 ..crate::SourceFacts::default()
             })
@@ -13688,6 +13749,57 @@ theater = \"other-box\"
             .clone();
         assert_eq!(info["operations"], serde_json::json!(["G"]));
         assert_eq!(info["runnable_operations"], serde_json::json!(["G", "R"]));
+    }
+
+    const PUBLISHED_SOURCES: &str = "sources = { gh = { provider = \"github\", repo = \"o/r\", \
+         site = \"https://github.example/o/r\", labels = [\"ai6:go\"], \
+         token_env = \"AI6_TEST_SOURCE_FACTS_NAME\" } }\n";
+
+    #[test]
+    fn the_check_in_publishes_each_source_instances_page_and_intake_labels() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(
+            dir.path(),
+            PUBLISHED_SOURCES,
+            "[agent.007]
+handler = \"mock-agent\"
+",
+        );
+        publish_station_check_in(&state);
+        let info = state.intake.stations(DEFAULT_LEASE).unwrap()[0]
+            .info()
+            .clone();
+        let published = crate::published_sources(&info);
+        let instance = &published["G"]["gh"];
+        assert_eq!(instance.provider, "github");
+        assert_eq!(instance.web.as_deref(), Some("https://github.example/o/r"));
+        assert_eq!(instance.intake_labels, ["ai6:go"]);
+    }
+
+    #[test]
+    fn the_published_source_facts_carry_no_credential_name_or_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(
+            dir.path(),
+            PUBLISHED_SOURCES,
+            "[agent.007]
+handler = \"mock-agent\"
+",
+        );
+        publish_station_check_in(&state);
+        let info = state.intake.stations(DEFAULT_LEASE).unwrap()[0]
+            .info()
+            .clone();
+        let text = info[crate::SOURCE_FACTS_KEY].to_string();
+        assert!(text.contains("github.example"), "the facts were published");
+        for secret in [
+            "AI6_TEST_SOURCE_FACTS_NAME",
+            "GH_TOKEN",
+            "JIRA_TOKEN",
+            "github.com",
+        ] {
+            assert!(!text.contains(secret), "{secret} leaked into {text}");
+        }
     }
 
     fn require<T>(result: Result<T, ApiErrorResponse>, message: &str) -> T {

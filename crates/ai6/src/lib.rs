@@ -77,7 +77,10 @@ pub use directorates::m::harness::{
 pub use directorates::m::identity::{
     AccessTokenRecord, InvalidIdentity, MissionId, RunId, SignInFactor,
 };
-pub use directorates::m::issues::{SourcePage, source_pages};
+pub use directorates::m::issues::{
+    PublishedSource, PublishedSources, SOURCE_FACTS_KEY, SourcePage, published_sources,
+    source_pages,
+};
 pub use directorates::m::placement::{
     AgentFacts, DEFAULT_MAX_CPU_PERCENT, DEFAULT_MIN_FREE_MEMORY_MB, Degradation, ExecutionMode,
     OperationPolicy, Placement, PlacementChoice, PlacementRejection, PlacementRequest,
