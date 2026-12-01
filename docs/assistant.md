@@ -1268,9 +1268,17 @@ and relays its Agent Client Protocol lines over that link, unread. The gateway s
 records who each key belongs to. **No conversation runs on a link yet**, and no page asks for a code: the
 code is asked of the gateway's own route, below.
 
+Run this on the machine that holds the agent, with `ORIGIN` the gateway's public origin, `CODE` and
+`GATEWAY_ID` the two values the code route answers, and the agent's own command after `--`:
+
 ```sh
 echo CODE | ai6 theater dial --url wss://ORIGIN/v1/assistant/agent-link --peer GATEWAY_ID \
     --code - --label "my laptop" -- AGENT_COMMAND ARGS...
+```
+
+Or from a file the code was saved in, for a start that must not use a shell pipe:
+
+```sh
 ai6 theater dial --url wss://ORIGIN/v1/assistant/agent-link --peer GATEWAY_ID \
     --code-file code.txt --label "my laptop" -- AGENT_COMMAND ARGS...
 ```
@@ -1311,7 +1319,9 @@ person never confirms lapses after `[registry.limits.agent_links] pending_ttl` (
 against `links_per_person`, its key is a key without a link again, and the next bind removes it. Only the
 code itself is kept out of her reach. The list shows `tools`, true only for a live connection whose stream
 was opened on a confirmed link; the conversation that runs on a link reads that, and gives a pending
-link's connection no tool and no MCP token.
+link's connection no tool and no MCP token. A connection that opened its stream before the person
+confirmed keeps that: the relay is given the stream when it next connects, which it does by its key alone
+after any lost link.
 
 What each side keeps. The Registry holds a code only as a SHA-256 digest, for `code_ttl` and one use, and a
 person has one at a time: asking again replaces it. It is spent in the same write that stores the link, so
