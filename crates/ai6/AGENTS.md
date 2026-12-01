@@ -2792,6 +2792,10 @@ pub trait PurgeStore: BriefStore + RunStore {   // in RegistryBackend; one trans
     fn mission_deleted(&self, mission_id: &str) -> io::Result<bool>
     fn mission_revision(&self, mission_id: &str) -> io::Result<Option<u64>>   // from the brief's state, claims and outcome
     fn run_revision(&self, run_id: &str) -> io::Result<Option<u64>>           // from the Run record
+    /// The done and failed Missions of an Operation that settled before `cutoff` (Unix seconds), oldest first, at most
+    /// `most`, and whether more were due. Settled = the end of its last Run, else its brief's RFC 3339 `created`;
+    /// neither, or a live Run, leaves it out.
+    fn settled_before(&self, operation: &str, cutoff: f64, most: Limit) -> io::Result<(Vec<Due>, bool)>
 }
 // A revision is 53 bits of a hash, so it travels in JSON exactly.
 #[non_exhaustive] pub struct Removed { pub operation: Option<String>, pub handle: Option<String>,
@@ -2801,6 +2805,14 @@ impl Removed { pub fn count(&self, kind: &str) -> u64; pub fn total(&self) -> u6
 pub fn brief_revision(state: &str, claims: u32, outcome: Option<&Value>) -> u64
 pub fn run_revision(record: &RunRecord) -> io::Result<u64>
 ```
+
+Retention (`ai6::directorates::m::retention`): `RetentionDefinition` is the typed `[operation.ID.retention]`
+record (`settled_missions`: text such as `30d`, `12h`, `90m`, `45s`, unset by default; `max_per_pass`: a `Limit`,
+default `DEFAULT_MAX_PER_PASS` = 100) and `resolve()` gives `RetentionPolicy { settled_missions: Option<Duration>,
+max_per_pass: Limit }` (`Operation.retention`, `OperationPolicy.retention`, so the check-in carries it;
+`cutoff(now)`). The Headquarters Station's pass (`station::server::retention::tend`) purges what `settled_before`
+lists, after one `retention.purge` audit record (actor and resource `station:ID`, target `OP=N,...`), and files a
+`control` `retention.done` timeline event per Operation.
 
 A Station drops a finished Mission (done, failed, blown, abandoned) from its book at its next check-in
 when the Registry no longer has its brief, whichever Station or gateway deleted it; a Mission that came

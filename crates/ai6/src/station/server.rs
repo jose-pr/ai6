@@ -59,6 +59,7 @@ mod reload;
 #[cfg(feature = "cables-mcp")]
 mod reports;
 mod resources;
+mod retention;
 mod review;
 mod routes;
 mod settings_report;
@@ -2166,6 +2167,11 @@ async fn scheduler_loop(base: DaemonState) {
             let _ = tokio::task::spawn_blocking(move || promotion::round(&promoting)).await;
             let stewarding = state.clone();
             let _ = tokio::task::spawn_blocking(move || stewardship::round(&stewarding)).await;
+            let purging = state.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                retention::tend(&purging, is_headquarters);
+            })
+            .await;
             let renewing = state.clone();
             let _ = tokio::task::spawn_blocking(move || logins::round(&renewing)).await;
         }
