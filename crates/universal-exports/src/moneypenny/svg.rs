@@ -315,6 +315,14 @@ fn refused_attribute(name: &str) -> String {
 /// Every `url(...)` in an attribute names an `id` of this drawing: `url(#id)`.
 fn references(node: Node<'_, '_>, ids: &HashSet<String>) -> Result<(), String> {
     for attribute in node.attributes() {
+        // CSS reads a backslash escape such as `\75 rl(` as `url(`, which the textual check
+        // below would not see.
+        if attribute.value().contains('\\') {
+            return Err(format!(
+                "{} holds a backslash, which an SVG attribute never needs and CSS reads as an escape",
+                attribute.name()
+            ));
+        }
         let mut rest = attribute.value();
         while let Some(at) = rest.to_ascii_lowercase().find("url(") {
             let after = &rest[at + 4..];
@@ -459,6 +467,10 @@ mod tests {
             ("<set attributeName=\"x\"/>", "<set>"),
             ("<rect fill=\"url( https://example.com/x )\"/>", "url(#id)"),
             ("<rect fill=\"url(#nowhere)\"/>", "url(#id)"),
+            (
+                "<rect fill=\"\\75 rl(https://collector.example/x)\"/>",
+                "backslash",
+            ),
             ("<g>loose text</g>", "text belongs"),
             ("<svg viewBox=\"0 0 1 1\"/>", "<svg>"),
             ("<?php echo 1 ?>", "processing instructions"),
