@@ -1186,7 +1186,9 @@ A **public link** is your choice (the card's menu, `PUT /v1/user/pages/{id}/publ
 it, with no sign-in, until you turn it off or the page goes. Turning it on again keeps the same
 link, and a page she replaces keeps it, audited again. Replacing a page that is shared or has a
 public link is not hers to do alone: her `publish_page` with `replace` holds the new version as a
-draft and proposes it, the card says what it replaces and what sees the page now, and the shares
+draft and proposes it, the card says what it replaces and what sees the page now and links a **preview**
+of the draft (`{pages base}/p/{id}/draft/`, framed with no network, for you alone: nobody it is shared with and no
+public link opens it), and the shares
 and the public link keep showing the old version until you confirm (a newer draft of the same
 page ends the older one; nothing is audited as published until then). It serves **no feeds**, since a public
 viewer has no permissions to read with, and its bar says it is public and does not name you.

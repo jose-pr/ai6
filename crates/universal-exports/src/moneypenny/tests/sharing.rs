@@ -3,6 +3,7 @@
 
 use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
 
+use super::viewing::get_with;
 use super::*;
 
 /// A roster in SQLite holding Operations G and H, so a share can name what the sharer may and
@@ -456,6 +457,35 @@ async fn review_her_replace_changes_a_public_and_shared_page_without_the_person(
         .collect();
     assert_eq!(proposals.len(), 2, "{frames:?}");
     assert_eq!(proposals[0]["status"], "pending");
+    // The card carries a preview of the draft, which only the person opens.
+    let tail = format!("/p/{id}/draft/");
+    let preview = proposals[1].to_string();
+    let at = preview.find(&tail).expect("the card links the preview");
+    let start = preview[..at].rfind("https://").unwrap();
+    let preview = preview[start..at + tail.len()].replacen(
+        "https://localhost/pages",
+        &format!("{}/pages", served.base),
+        1,
+    );
+    let mine = page_cookie(&served, &served.operator).await;
+    let theirs = page_cookie(&served, &served.member).await;
+    let frame = get_with(&preview, Some(&mine), &[("sec-fetch-dest", "document")]).await;
+    assert_eq!(frame.status(), StatusCode::OK);
+    assert!(frame.text().await.unwrap().contains("Preview: New report"));
+    let file = get_with(
+        &format!("{preview}f/index.html"),
+        Some(&mine),
+        &[("sec-fetch-dest", "iframe")],
+    )
+    .await;
+    assert_eq!(file.status(), StatusCode::OK);
+    assert!(file.text().await.unwrap().contains("New report"));
+    for cookie in [Some(theirs.as_str()), None] {
+        for address in [preview.clone(), format!("{preview}f/index.html")] {
+            let answer = get_with(&address, cookie, &[("sec-fetch-dest", "document")]).await;
+            assert_eq!(answer.status(), StatusCode::NOT_FOUND, "{address}");
+        }
+    }
     assert_eq!(audits(&served, "moneypenny.page.published").len(), 1);
     assert_eq!(shown(seen(link.clone()).await), (true, false));
     assert_eq!(

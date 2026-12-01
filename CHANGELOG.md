@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A page hand-off is tied to the browser that asked for it (a short-lived `ai6_pages_hand` cookie, on the API's own origin), so an address sent to another person no longer signs their browser in as the sender; and a request for a page's frame that another site makes with `<img>`, `<script>` or `fetch` no longer writes an "opened" audit record or mints a view token.
 
 
+
+- The Confirm card for Moneypenny's replacement of a shared or public page links a preview of the draft (`/p/{id}/draft/`, with no network), which only the page's person can open.
 - A request for a private page's frame that names no `Sec-Fetch-Dest` no longer opens it, writes an "opened" audit record or mints a view token: it gets a plain page with a link. A frame (`iframe`) opens it only from the pages' own origin (`Sec-Fetch-Site: same-origin`), not from another site.
 - A page hand-off minted with no browser (a request with no `Origin`) no longer signs a browser in as its maker over a person already signed in to pages: a browser holding another person's page cookie is asked "You are signed in to pages as X; this link is for Y. Continue as Y?" and the hand-off is used only by the button (a same-origin form post, no script). A browser with no page cookie takes it as before.
 

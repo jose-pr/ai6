@@ -931,6 +931,23 @@ impl PageStore {
         }
     }
 
+    /// The replacement of page `id` waiting for its person, for the preview only they open.
+    pub(crate) fn draft(&self, id: &str) -> Option<Page> {
+        self.state().drafts.get(id).map(|draft| draft.page.clone())
+    }
+
+    /// One listed file of the replacement of page `id` waiting for its person.
+    pub(crate) fn read_draft_file(&self, id: &str, path: &str) -> Option<Vec<u8>> {
+        let state = self.state();
+        let draft = state.drafts.get(id)?;
+        if !draft.page.files.iter().any(|file| file.path == path) {
+            return None;
+        }
+        let at = inside(&draft.temp.join("files"), path)?;
+        drop(state);
+        std::fs::read(at).ok()
+    }
+
     /// The replacement of page `id` waiting for its person when it is the one `digest` names,
     /// made over what the page is shared with now.
     pub(crate) fn take_draft(&self, id: &str, digest: &str) -> Option<Prepared> {
@@ -1305,6 +1322,72 @@ pub(crate) fn frame_csp(base: &str) -> String {
     )
 }
 
+/// `GET /p/{id}/draft/`: the replacement of a shared or public page that waits for its person's
+/// Confirm, framed for that person alone and with no network, so they see what they confirm.
+/// Nobody else, the page's viewers and public link included, can open it.
+async fn draft_frame(
+    State(gateway): State<Gateway>,
+    UrlPath(id): UrlPath<String>,
+    connection: Option<Extension<ConnectInfo<SocketAddr>>>,
+    certificates: Option<Extension<ClientCertificates>>,
+    headers: HeaderMap,
+) -> Response {
+    if !matches!(loads(&headers), Loads::Page) {
+        return gone();
+    }
+    let (store, page, viewer, limits) =
+        match asked(&gateway, &id, &headers, (connection, certificates)).await {
+            Ok(asked) => asked,
+            Err(refused) => return *refused,
+        };
+    let Some(mut draft) = store
+        .draft(&page.id)
+        .filter(|_| viewer.id == page.person_id)
+    else {
+        return gone();
+    };
+    draft.title = format!("Preview: {}", draft.title);
+    let mut response = frame_html(
+        &draft,
+        &Viewing::Person(&viewer.id),
+        "",
+        "f/",
+        (&limits, PageNetwork::None),
+        None,
+    )
+    .into_response();
+    *response.headers_mut() = frame_headers(&pages_base(&gateway));
+    response
+}
+
+/// `GET /p/{id}/draft/f/{path}`: a file of the preview, for the page's person alone, with no
+/// network.
+async fn draft_file(
+    State(gateway): State<Gateway>,
+    UrlPath((id, path)): UrlPath<(String, String)>,
+    Query(query): Query<FileQuery>,
+    connection: Option<Extension<ConnectInfo<SocketAddr>>>,
+    certificates: Option<Extension<ClientCertificates>>,
+    headers: HeaderMap,
+) -> Response {
+    let (store, page, viewer, limits) =
+        match asked(&gateway, &id, &headers, (connection, certificates)).await {
+            Ok(asked) => asked,
+            Err(refused) => return *refused,
+        };
+    if viewer.id != page.person_id {
+        return gone();
+    }
+    let Some(draft) = store.draft(&page.id) else {
+        return gone();
+    };
+    let csp = page_csp(&pages_base(&gateway), PageNetwork::None, limits.scripts);
+    store
+        .read_draft_file(&page.id, &path)
+        .and_then(|bytes| serve_bytes(&draft, &path, bytes, query.source.is_some(), &csp))
+        .unwrap_or_else(gone)
+}
+
 /// The headers every page response carries, the CSP in `csp`.
 fn page_headers(csp: &str) -> HeaderMap {
     let mut headers = HeaderMap::new();
@@ -1394,6 +1477,8 @@ pub(crate) fn pages_base(gateway: &Gateway) -> String {
 pub(crate) fn pages_router() -> Router<Gateway> {
     Router::new()
         .route("/p/{id}/", get(frame).post(continue_as))
+        .route("/p/{id}/draft/", get(draft_frame))
+        .route("/p/{id}/draft/f/{*path}", get(draft_file))
         .route("/p/{id}/{token}/f/{*path}", get(file))
         .route("/p/{id}/{token}/data/{name}", get(feed))
         .route("/p/{id}/{token}/confirm", post(confirm))
@@ -2143,6 +2228,17 @@ fn serve_file(
     csp: &str,
 ) -> Option<Response> {
     let bytes = store.read_file(page, path)?;
+    serve_bytes(page, path, bytes, source, csp)
+}
+
+/// `bytes`, the file `path` of `page`, by its format, under `csp`.
+fn serve_bytes(
+    page: &Page,
+    path: &str,
+    bytes: Vec<u8>,
+    source: bool,
+    csp: &str,
+) -> Option<Response> {
     let mut headers = page_headers(csp);
     let content_type = |value: &'static str| HeaderValue::from_static(value);
     let body: Vec<u8> = match classify(path) {

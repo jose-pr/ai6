@@ -265,7 +265,12 @@ impl Assistant {
             .as_ref()
             .filter(|page| page.public.is_some() || !page.shares.is_empty())
         {
-            return self.propose_replacement(granted, &store, shown_to_others, prepared);
+            let preview = format!(
+                "{}/p/{}/draft/",
+                pages::pages_base(gateway),
+                pages::percent(&prepared.page.id)
+            );
+            return self.propose_replacement(granted, &store, shown_to_others, prepared, &preview);
         }
         let target = format!(
             "{} {} {} bytes, conversation {}",
@@ -345,6 +350,7 @@ impl Assistant {
         store: &PageStore,
         previous: &Page,
         prepared: Prepared,
+        preview: &str,
     ) -> Outcome {
         let id = prepared.page.id.clone();
         let digest = prepared.digest();
@@ -355,7 +361,8 @@ impl Assistant {
         };
         let summary = format!(
             "Replace page {id} ({:?}, now seen through {seen_by}) with {:?}, {} file(s) and {} \
-             feed(s); until you confirm, the old page stays as it is",
+             feed(s); until you confirm, the old page stays as it is. Preview, which only you \
+             can open: {preview}",
             previous.title,
             prepared.page.title,
             prepared.page.files.len(),
