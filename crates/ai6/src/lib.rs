@@ -95,6 +95,7 @@ pub use directorates::m::promotion::{
 pub use directorates::m::records::{
     RecordForm, RecordFormError, RecordKey, from_json as read_definition,
 };
+pub use directorates::m::retention::{DEFAULT_MAX_PER_PASS, RetentionDefinition, RetentionPolicy};
 pub use directorates::m::review::{
     AppliedPolicy, Ballot, BriefAuthority, BriefNaming, DEFAULT_REVIEWER_TIMEOUT_SECS,
     Decision as ReviewDecision, IgnoredNaming, NO_REVIEW, OnNoAgreement, PanelCandidate,

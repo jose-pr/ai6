@@ -21,6 +21,7 @@ use std::time::Duration;
 use globset::Glob;
 use serde::{Deserialize, Serialize};
 
+use crate::directorates::m::retention::RetentionPolicy;
 use crate::directorates::m::roster::{Agent, AgentRoute, Roster, RosterError, RouteRef};
 use crate::directorates::m::scorecard::ScorecardPolicy;
 use crate::directorates::m::theaters::{
@@ -56,6 +57,9 @@ pub struct OperationPolicy {
     /// What its scorecard covers.
     #[serde(default)]
     pub scorecard: ScorecardPolicy,
+    /// How long its settled Missions are kept.
+    #[serde(default)]
+    pub retention: RetentionPolicy,
 }
 
 /// How placement orders the places that pass (Operation key `placement`).
@@ -178,6 +182,7 @@ impl OperationPolicy {
             agents: Vec::new(),
             placement: PlacementStrategy::Spread,
             scorecard: ScorecardPolicy::default(),
+            retention: RetentionPolicy::default(),
         }
     }
 
@@ -198,6 +203,7 @@ impl OperationPolicy {
             agents,
             placement: operation.placement,
             scorecard: operation.scorecard,
+            retention: operation.retention,
         })
     }
 }

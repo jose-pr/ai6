@@ -179,6 +179,7 @@ fn full_example(record: ConfigRecord) -> Value {
                 "auto_hold": false,
                 "never_prefer": ["claude-fable-5-1"]
             });
+            operation["retention"] = json!({"settled_missions": "30d", "max_per_pass": 7});
             operation["review"] = json!({"plan": "none", "output": "two-models"});
             operation
         }

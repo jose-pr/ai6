@@ -24,7 +24,8 @@ use std::io;
 use serde::{Deserialize, Serialize};
 
 use super::runs::{RunRecord, RunStore};
-use super::store::{BriefStore, FileRegistry, validate_registry_key};
+use super::store::{BriefSearch, BriefStore, FileRegistry, validate_registry_key};
+use crate::bounds::Limit;
 
 /// The kinds of record a delete counts in [`Removed`].
 pub mod kinds {
@@ -222,6 +223,88 @@ pub trait PurgeStore: BriefStore + RunStore {
             .map(|record| run_revision(&record))
             .transpose()
     }
+
+    /// The done and failed Missions of `operation` that settled before the Unix time `cutoff`,
+    /// oldest first, at most `most` of them (`more` says whether others were due too).
+    ///
+    /// A Mission settled when its last Run closed, or when its brief was created when it never
+    /// had a Run. One whose brief names neither is never due. A Mission with a Run still live is
+    /// passed over: a delete would refuse it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the Registry cannot be read.
+    fn settled_before(
+        &self,
+        operation: &str,
+        cutoff: f64,
+        most: Limit,
+    ) -> io::Result<(Vec<Due>, bool)> {
+        let mut settled = Vec::new();
+        for state in ["done", "failed"] {
+            let search = BriefSearch {
+                operation: Some(operation.to_owned()),
+                state: Some(state.to_owned()),
+                ..BriefSearch::default()
+            };
+            settled.extend(self.search_briefs(&search, usize::MAX)?);
+        }
+        if settled.is_empty() {
+            return Ok((Vec::new(), false));
+        }
+        let mut closed: BTreeMap<String, Option<f64>> = BTreeMap::new();
+        for run in self.runs()? {
+            let entry = closed.entry(run.mission_id).or_insert(Some(0.0));
+            // One Run that has not closed keeps the Mission, as does one with no time.
+            *entry = match (*entry, run.status.is_closed(), run.closed_at) {
+                (Some(latest), true, Some(at)) => Some(latest.max(at)),
+                _ => None,
+            };
+        }
+        let mut due: Vec<Due> = settled
+            .into_iter()
+            .filter_map(|filed| {
+                let mission_id = filed.brief.key();
+                let settled_at = match closed.get(&mission_id) {
+                    Some(Some(at)) => *at,
+                    Some(None) => return None,
+                    None => created_at(&filed.brief.created)?,
+                };
+                (settled_at < cutoff).then(|| Due {
+                    handle: filed.brief.shown_handle(),
+                    mission_id,
+                    settled_at,
+                })
+            })
+            .collect();
+        due.sort_by(|left, right| {
+            left.settled_at
+                .total_cmp(&right.settled_at)
+                .then_with(|| left.mission_id.cmp(&right.mission_id))
+        });
+        let more = !most.allows(due.len());
+        due.truncate(most.or_max());
+        Ok((due, more))
+    }
+}
+
+/// A settled Mission that has been kept as long as its Operation keeps them.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Due {
+    /// The Mission's UID.
+    pub mission_id: String,
+    /// The handle it shows.
+    pub handle: String,
+    /// When it settled, as Unix seconds.
+    pub settled_at: f64,
+}
+
+/// A brief's creation time as Unix seconds, when it is a valid RFC 3339 time.
+fn created_at(created: &str) -> Option<f64> {
+    time::OffsetDateTime::parse(created, &time::format_description::well_known::Rfc3339)
+        .ok()
+        .map(|at| at.unix_timestamp() as f64)
 }
 
 /// The 53 bits of a hash a JSON number carries exactly.

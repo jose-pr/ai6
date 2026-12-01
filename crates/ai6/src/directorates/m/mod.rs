@@ -26,6 +26,7 @@ pub mod records;
 pub mod recovery;
 pub mod report_document;
 pub mod reports;
+pub mod retention;
 pub mod review;
 pub mod roster;
 pub mod scorecard;

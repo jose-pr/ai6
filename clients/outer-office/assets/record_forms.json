@@ -1580,6 +1580,47 @@
             "auto_hold": false
           }
         },
+        "retention": {
+          "type": "object",
+          "properties": {
+            "settled_missions": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "title": "Keep settled Missions for",
+              "description": "How long a done or failed Mission is kept after it settled, such as `30d`, `12h`, `90m` or `45s`. Leave it empty to keep every Mission: nothing is purged unless this is set."
+            },
+            "max_per_pass": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Most Missions one pass removes",
+              "description": "Missions one pass removes from this Operation, oldest first; `none` removes every one that is due.",
+              "default": 100
+            }
+          },
+          "additionalProperties": false,
+          "title": "Retention",
+          "description": "How long its done and failed Missions are kept before they are purged.",
+          "x-section": "limits",
+          "x-advanced": true,
+          "default": {
+            "max_per_pass": 100
+          }
+        },
         "sources": {
           "type": "object",
           "additionalProperties": {
@@ -2033,6 +2074,9 @@
               }
             }
           }
+        },
+        "retention": {
+          "form": {}
         },
         "sources": {
           "form": {}

@@ -36,6 +36,8 @@ backend_tests!(
     an_unknown_mission_or_run_is_not_found,
     deleting_keeps_what_the_mission_spent,
     a_deleted_mission_is_not_entered_again_by_what_entered_it,
+    settled_missions_are_listed_oldest_first_when_kept_long_enough,
+    a_mission_with_no_run_settled_when_its_brief_was_made,
 );
 
 const NOW: f64 = 1_800_000_000.0;
@@ -611,4 +613,152 @@ fn a_deleted_mission_is_not_entered_again_by_what_entered_it(store: &dyn Store) 
         .unwrap_err();
     assert_eq!(again.kind(), std::io::ErrorKind::AlreadyExists, "{again}");
     assert!(registry.filed_brief(&key).unwrap().is_none());
+}
+
+/// Enters a Mission for Operation `operation`, claims it, gives it one Run that ended (or is
+/// still live) at `at`, and settles its brief as `state` (`None` leaves it working).
+fn settled_at(
+    registry: &dyn TestRegistry,
+    (operation, tag): (&str, &str),
+    at: f64,
+    state: Option<&str>,
+    live: bool,
+) -> String {
+    let mut filed = brief(tag);
+    filed.operation = Some(operation.to_owned());
+    let uid = registry
+        .enter_brief(&filed, &MissionEntry::person(Some(operation)))
+        .unwrap()
+        .key();
+    registry
+        .claim_with_lease(Some(&uid), "station-a", DEFAULT_LEASE, BTreeMap::new())
+        .unwrap()
+        .unwrap();
+    let run = format!("{tag}-run");
+    let opened = registry
+        .open_run_at(
+            NewRun::new(run.as_str(), &uid, "station-a")
+                .with_operation(operation)
+                .with_number(1, None),
+            TTL,
+            at,
+        )
+        .unwrap();
+    if !live {
+        registry
+            .write_fenced(
+                &run,
+                "station-a",
+                opened.fence,
+                at,
+                None,
+                RunUpdate::default().status(RunStatus::Ended),
+            )
+            .unwrap();
+    }
+    if let Some(state) = state {
+        let claimed = registry.read_claimed(&uid).unwrap().unwrap();
+        registry
+            .finish(
+                &claimed,
+                &json!({"state": state}),
+                state == "done",
+                None,
+                Some("station-a"),
+            )
+            .unwrap();
+    }
+    uid
+}
+
+fn settled_missions_are_listed_oldest_first_when_kept_long_enough(store: &dyn Store) {
+    use crate::bounds::Limit;
+    let registry = store.handle();
+    let old = settled_at(&*registry, ("G", "old"), NOW - 5_000.0, Some("done"), false);
+    let older = settled_at(
+        &*registry,
+        ("G", "older"),
+        NOW - 9_000.0,
+        Some("failed"),
+        false,
+    );
+    let recent = settled_at(
+        &*registry,
+        ("G", "recent"),
+        NOW - 100.0,
+        Some("done"),
+        false,
+    );
+    let working = settled_at(&*registry, ("G", "working"), NOW - 9_000.0, None, false);
+    let live = settled_at(&*registry, ("G", "live"), NOW - 9_000.0, Some("done"), true);
+    let elsewhere = settled_at(
+        &*registry,
+        ("H", "elsewhere"),
+        NOW - 9_000.0,
+        Some("done"),
+        false,
+    );
+    let cutoff = NOW - 1_000.0;
+
+    let (due, more) = registry
+        .settled_before("G", cutoff, Limit::UNBOUNDED)
+        .unwrap();
+    let ids: Vec<&str> = due.iter().map(|due| due.mission_id.as_str()).collect();
+    assert_eq!(ids, [older.as_str(), old.as_str()], "oldest first");
+    assert!(!more);
+    assert_eq!(due[0].settled_at, NOW - 9_000.0);
+    for kept in [&recent, &working, &live, &elsewhere] {
+        assert!(!ids.contains(&kept.as_str()), "{kept} is not due");
+    }
+
+    let (due, more) = registry.settled_before("G", cutoff, Limit::at(1)).unwrap();
+    assert_eq!(
+        due.iter()
+            .map(|due| due.mission_id.as_str())
+            .collect::<Vec<_>>(),
+        [older.as_str()]
+    );
+    assert!(more, "another was due");
+    assert!(
+        registry
+            .settled_before("G", NOW - 20_000.0, Limit::UNBOUNDED)
+            .unwrap()
+            .0
+            .is_empty()
+    );
+}
+
+fn a_mission_with_no_run_settled_when_its_brief_was_made(store: &dyn Store) {
+    use crate::bounds::Limit;
+    let registry = store.handle();
+    let made = |tag: &str, created: &str| {
+        let mut filed = brief(tag);
+        filed.created = created.to_owned();
+        let uid = registry
+            .enter_brief(&filed, &MissionEntry::person(Some("G")))
+            .unwrap()
+            .key();
+        registry
+            .claim_with_lease(Some(&uid), "station-a", DEFAULT_LEASE, BTreeMap::new())
+            .unwrap()
+            .unwrap();
+        let claimed = registry.read_claimed(&uid).unwrap().unwrap();
+        registry
+            .finish(
+                &claimed,
+                &json!({"state": "failed"}),
+                false,
+                None,
+                Some("station-a"),
+            )
+            .unwrap();
+        uid
+    };
+    let old = made("old", "2020-01-01T00:00:00Z");
+    let new = made("new", "2099-01-01T00:00:00Z");
+    let undated = made("undated", "");
+    let garbled = made("garbled", "last tuesday");
+    let (due, _) = registry.settled_before("G", NOW, Limit::UNBOUNDED).unwrap();
+    let ids: Vec<&str> = due.iter().map(|due| due.mission_id.as_str()).collect();
+    assert_eq!(ids, [old.as_str()], "{new} {undated} {garbled}");
 }

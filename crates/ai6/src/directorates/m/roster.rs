@@ -29,6 +29,7 @@ use crate::directorates::m::promotion::{PromotionDefinition, PromotionPolicy};
 use crate::directorates::m::records;
 use crate::directorates::m::recovery::DEFAULT_LOST_AFTER_SECS;
 use crate::directorates::m::reports::ReportSettings;
+use crate::directorates::m::retention::{RetentionDefinition, RetentionPolicy};
 use crate::directorates::m::review::{ReviewChoice, ReviewPolicy, policies_from_records};
 use crate::directorates::m::scorecard::{ScorecardDefinition, ScorecardPolicy};
 use crate::directorates::m::source_instance::SourceInstance;
@@ -762,6 +763,8 @@ pub struct Operation {
     pub scorecard: ScorecardPolicy,
     /// What M may do from the scorecard.
     pub stewardship: StewardshipPolicy,
+    /// How long its settled Missions are kept before a Station purges them; none unless configured.
+    pub retention: RetentionPolicy,
     /// Each key its definition was resolved with, dotted, and the Operation that wrote it.
     origins: BTreeMap<String, String>,
     /// The definition it was resolved from, its ancestors' keys layered in.
@@ -2443,6 +2446,11 @@ pub(crate) struct OperationDefinition {
     #[map(default)]
     #[form(form)]
     scorecard: ScorecardDefinition,
+    /// How long its done and failed Missions are kept before they are purged.
+    #[schema(title = "Retention", section = "limits", advanced)]
+    #[map(default)]
+    #[form(form)]
+    retention: RetentionDefinition,
 
     /// Trackers and CI this Operation takes briefs from; each source's settings are its own.
     #[schema(title = "Work sources", section = "sources", advanced)]
@@ -2509,6 +2517,7 @@ impl Default for OperationDefinition {
             harness: HarnessPolicy::default(),
             promotion: PromotionDefinition::default(),
             scorecard: ScorecardDefinition::default(),
+            retention: RetentionDefinition::default(),
             sources: BTreeMap::new(),
             intake: SourceIntake::default(),
             intake_role: None,
@@ -2656,6 +2665,10 @@ impl OperationDefinition {
             .map_err(|message| error(format!("Operation {id:?}: {message}")))?;
         crate::directorates::q::check_overlay_list(&self.overlays, None)
             .map_err(|message| error(format!("Operation {id:?}: {message}")))?;
+        let retention = self
+            .retention
+            .resolve()
+            .map_err(|message| error(format!("Operation {id:?}: {message}")))?;
         let workspace = self.workspace.resolve(&id)?;
         Ok(Operation {
             id,
@@ -2700,6 +2713,7 @@ impl OperationDefinition {
             promotion,
             scorecard: self.scorecard.resolve(),
             stewardship,
+            retention,
             origins: BTreeMap::new(),
             definition: Definition::default(),
         })
