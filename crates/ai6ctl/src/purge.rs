@@ -150,3 +150,62 @@ pub(crate) async fn delete_matching(
     }
     Ok(())
 }
+
+/// Lists the Missions the Operation's retention makes due and, with `yes`, deletes them as
+/// the Station's own pass would: at most the Operation's per-pass maximum, oldest first.
+pub(crate) async fn purge_due(
+    client: &Client,
+    server: &Url,
+    token: &str,
+    operation: &str,
+    yes: bool,
+) -> Result<(), String> {
+    let url = path(
+        server,
+        &["v1", "user", "operations", operation, "missions", "purge"],
+        &[],
+    )?;
+    let body = serde_json::json!({"dry_run": !yes});
+    let answer = exchange(client, token, Method::POST, url, None, Some(body)).await?;
+    let due: &[Value] = answer["due"].as_array().map_or(&[], Vec::as_slice);
+    let mut failed = 0;
+    for mission in due {
+        let id = text(&mission["mission_id"]);
+        let outcome = answer["attempts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|attempt| text(&attempt["mission"]) == id);
+        match outcome {
+            Some(attempt) if attempt["deleted"].is_object() => {
+                println!(
+                    "deleted {}: {}",
+                    text(&mission["handle"]),
+                    removed(&attempt["deleted"])
+                );
+            }
+            Some(attempt) => {
+                failed += 1;
+                eprintln!("{}: {}", text(&mission["handle"]), text(&attempt["error"]));
+            }
+            None => println!("would delete\t{}\t{id}", text(&mission["handle"])),
+        }
+    }
+    if answer["more"] == true {
+        println!("more are due than one pass takes; run it again after these are deleted");
+    }
+    if !yes {
+        println!(
+            "{} Missions are due after {}s; nothing was deleted. Pass --yes to delete them",
+            due.len(),
+            answer["kept_for_secs"]
+        );
+    }
+    if failed > 0 {
+        return Err(format!(
+            "{failed} of {} Missions were not deleted",
+            due.len()
+        ));
+    }
+    Ok(())
+}

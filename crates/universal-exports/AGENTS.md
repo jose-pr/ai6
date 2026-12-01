@@ -1,3 +1,4 @@
+| `POST /v1/user/operations/{operation_id}/missions/purge` | Requires `mission.delete`; body `{"dry_run": bool}` (default `true`). Reads the Operation's retention from the Headquarters check-in (`409` when it sets none) and answers `{operation_id, dry_run, kept_for_secs, due: [{mission_id, handle, settled_at}], more, attempts?}` : the Missions due, oldest first, at most the per-pass maximum. With `dry_run: false` it audits `retention.purge` once and then deletes each as the single route does, answering `attempts` as the batch route does. |
 # `universal-exports` — API header
 
 Header-file-style reference for the `universal-exports` crate: every public

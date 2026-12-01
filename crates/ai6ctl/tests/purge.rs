@@ -13,11 +13,35 @@ use serde_json::json;
 
 type Seen = Arc<Mutex<Vec<(String, String)>>>;
 
-async fn stand_in(State(seen): State<Seen>, method: Method, uri: Uri) -> impl IntoResponse {
+async fn stand_in(
+    State(seen): State<Seen>,
+    method: Method,
+    uri: Uri,
+    body: String,
+) -> impl IntoResponse {
     seen.lock()
         .unwrap()
-        .push((method.to_string(), uri.to_string()));
+        .push((method.to_string(), format!("{uri}{body}")));
     match (method.as_str(), uri.path()) {
+        ("POST", "/v1/user/operations/G/missions/purge") => {
+            let dry_run = serde_json::from_str::<serde_json::Value>(&body).unwrap()["dry_run"] == true;
+            let due = json!([
+                {"mission_id": "u-1", "handle": "G-1", "settled_at": 1.0},
+                {"mission_id": "u-2", "handle": "G-2", "settled_at": 2.0},
+            ]);
+            if dry_run {
+                axum::Json(json!({"operation_id": "G", "dry_run": true, "kept_for_secs": 3600,
+                    "due": due, "more": true}))
+                .into_response()
+            } else {
+                axum::Json(json!({"operation_id": "G", "dry_run": false, "kept_for_secs": 3600,
+                    "due": due, "more": false, "attempts": [
+                        {"mission": "u-1", "status": 200, "deleted": {"handle": "G-1", "removed": {"briefs": 1}}},
+                        {"mission": "u-2", "status": 409, "error": "the Mission is working"},
+                    ]}))
+                .into_response()
+            }
+        }
         ("GET", "/v1/missions/search") => axum::Json(json!({
             "missions": [
                 {"mission_id": "u-1", "handle": "G-1", "operation_id": "G", "state": "failed",
@@ -198,4 +222,62 @@ async fn a_run_is_deleted_by_its_id() {
         "{out}"
     );
     assert_eq!(deletes(&seen), ["/v1/user/runs/r-1"]);
+}
+
+fn posts(seen: &Seen) -> Vec<String> {
+    seen.lock()
+        .unwrap()
+        .iter()
+        .filter(|(method, _)| method == "POST")
+        .map(|(_, uri)| uri.clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_purge_lists_what_is_due_and_asks_for_no_delete_without_yes() {
+    let (server, seen) = serve().await;
+    for flags in [
+        &["--operation", "G"][..],
+        &["--operation", "G", "--dry-run"][..],
+    ] {
+        let mut args = vec!["missions", "purge"];
+        args.extend_from_slice(flags);
+        let (ok, out, err) = ai6ctl(&server, &args).await;
+        assert!(ok, "{err}");
+        assert!(out.contains("would delete\tG-1"), "{out}");
+        assert!(out.contains("would delete\tG-2"), "{out}");
+        assert!(out.contains("more are due than one pass takes"), "{out}");
+        assert!(
+            out.contains("nothing was deleted") && out.contains("--yes"),
+            "{out}"
+        );
+    }
+    assert_eq!(deletes(&seen), Vec::<String>::new());
+    for sent in posts(&seen) {
+        assert!(sent.ends_with(r#"{"dry_run":true}"#), "{sent}");
+    }
+}
+
+#[tokio::test]
+async fn a_purge_with_yes_deletes_and_fails_when_one_is_refused() {
+    let (server, seen) = serve().await;
+    let (ok, out, err) = ai6ctl(&server, &["missions", "purge", "--operation", "G", "--yes"]).await;
+    assert!(!ok, "one Mission was refused");
+    assert!(out.contains("deleted G-1: briefs=1"), "{out}");
+    assert!(err.contains("G-2: the Mission is working"), "{err}");
+    assert!(err.contains("1 of 2 Missions were not deleted"), "{err}");
+    assert!(posts(&seen)[0].ends_with(r#"{"dry_run":false}"#));
+    let (ok, _, err) = ai6ctl(
+        &server,
+        &[
+            "missions",
+            "purge",
+            "--operation",
+            "G",
+            "--yes",
+            "--dry-run",
+        ],
+    )
+    .await;
+    assert!(!ok && err.contains("cannot be used"), "{err}");
 }

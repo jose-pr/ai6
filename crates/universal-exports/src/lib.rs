@@ -2335,6 +2335,10 @@ impl Gateway {
                 "/v1/user/operations/{operation_id}/missions/delete",
                 post(purge::delete_missions),
             )
+            .route(
+                "/v1/user/operations/{operation_id}/missions/purge",
+                post(purge::purge_missions),
+            )
             .route("/v1/user/runs/{run_id}", axum::routing::delete(purge::delete_run))
             .route(
                 "/v1/operations/{operation_id}/missions/{mission_id}",

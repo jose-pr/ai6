@@ -448,3 +448,108 @@ async fn a_batch_deletes_each_mission_and_reports_each_refusal() {
         "each is audited"
     );
 }
+
+/// Tells the gateway, as the Headquarters Station's check-in does, that G keeps its settled
+/// Missions for `kept` and lets one pass take `most`.
+fn keeps(served: &Served, kept: Duration, most: ai6::Limit) {
+    let policy = ai6::RetentionPolicy::keeping(kept, most);
+    served
+        .registry
+        .check_in(
+            "hq",
+            BTreeMap::from([(
+                "operation_policies".to_owned(),
+                json!({"G": {"operation": "G", "retention": policy}}),
+            )]),
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_purge_by_hand_lists_what_is_due_and_deletes_only_when_told() {
+    let served = served_with(ROLES).await;
+    let path = "/v1/user/operations/G/missions/purge";
+    let old = settled(&served, "old", "G", true).await;
+    let older = settled(&served, "older", "G", false).await;
+
+    let none = call(
+        &served,
+        &served.operator,
+        reqwest::Method::POST,
+        path,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(
+        none.status(),
+        409,
+        "an Operation with no retention has nothing due"
+    );
+
+    keeps(&served, Duration::from_millis(1), ai6::Limit::at(1));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let working = served
+        .registry
+        .enter_brief(&brief("queued", "G"), &MissionEntry::person(Some("G")))
+        .unwrap()
+        .key();
+
+    let refused = call(
+        &served,
+        &served.viewer,
+        reqwest::Method::POST,
+        path,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(
+        refused.status(),
+        403,
+        "mission.delete is needed even to list"
+    );
+
+    // Nothing is deleted unless the request says so.
+    let listed: Value = call(
+        &served,
+        &served.operator,
+        reqwest::Method::POST,
+        path,
+        Some(json!({})),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(listed["dry_run"], true);
+    assert_eq!(
+        listed["due"].as_array().unwrap().len(),
+        1,
+        "the maximum holds: {listed}"
+    );
+    assert_eq!(listed["more"], true);
+    assert!(served.registry.filed_brief(&old.uid).unwrap().is_some());
+    assert!(served.registry.filed_brief(&older.uid).unwrap().is_some());
+    assert!(audits(&served, "retention.purge").is_empty());
+
+    let run: Value = call(
+        &served,
+        &served.operator,
+        reqwest::Method::POST,
+        path,
+        Some(json!({"dry_run": false})),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(run["attempts"].as_array().unwrap().len(), 1, "{run}");
+    assert_eq!(run["attempts"][0]["status"], 200);
+    let gone = [&old.uid, &older.uid]
+        .into_iter()
+        .filter(|uid| served.registry.filed_brief(uid).unwrap().is_none())
+        .count();
+    assert_eq!(gone, 1, "the one the maximum allowed");
+    assert!(served.registry.filed_brief(&working).unwrap().is_some());
+    assert_eq!(audits(&served, "retention.purge").len(), 1);
+    assert_eq!(audits(&served, "mission.delete").len(), 1);
+}

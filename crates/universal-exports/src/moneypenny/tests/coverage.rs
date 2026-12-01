@@ -624,6 +624,13 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         Cover::Propose("propose_mission_delete"),
     ),
     (
+        "POST",
+        "/v1/user/operations/{operation_id}/missions/purge",
+        Cover::Exempt(
+            "the by-hand run of the Operation's own retention, which the Station runs by itself; a person asking her to delete Missions gets propose_mission_delete, whose card lists each one",
+        ),
+    ),
+    (
         "DELETE",
         "/v1/user/runs/{run_id}",
         Cover::Propose("propose_run_delete"),

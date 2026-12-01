@@ -10,7 +10,9 @@
 
 use std::collections::BTreeMap;
 
-use ai6::directorates::registry::purge::{PurgeError, Removed};
+use ai6::RetentionPolicy;
+use ai6::directorates::registry::backend::RegistryBackend;
+use ai6::directorates::registry::purge::{Due, PurgeError, Removed};
 use ai6::{AuditRecord, TimelineEvent};
 use ai6_diptel::OperationId;
 use axum::Json;
@@ -311,4 +313,139 @@ fn counts(removed: &Removed) -> String {
         .map(|(kind, count)| format!("{kind}={count}"))
         .collect::<Vec<_>>()
         .join(",")
+}
+
+/// What a retention purge by hand asks for.
+#[derive(Debug, Deserialize)]
+pub(crate) struct PurgeRequest {
+    /// Only list what is due. The default: nothing is deleted unless the request says
+    /// `"dry_run": false`.
+    #[serde(default = "listing")]
+    dry_run: bool,
+}
+
+fn listing() -> bool {
+    true
+}
+
+/// What a retention purge answers.
+#[derive(Debug, Serialize)]
+pub(crate) struct Purged {
+    operation_id: String,
+    dry_run: bool,
+    /// How long the Operation keeps a settled Mission, in seconds.
+    kept_for_secs: u64,
+    /// The Missions due, oldest first, at most the Operation's per-pass maximum.
+    due: Vec<Due>,
+    /// Whether more were due than the maximum lets one pass take.
+    more: bool,
+    /// What each delete answered; empty for a dry run.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    attempts: Vec<Attempt>,
+}
+
+/// The retention the Headquarters Station's check-in says `operation` has; none until it has
+/// checked in.
+fn retention_of(
+    registry: &dyn RegistryBackend,
+    operation: &str,
+) -> std::io::Result<RetentionPolicy> {
+    let Some(headquarters) = registry.headquarters()? else {
+        return Ok(RetentionPolicy::default());
+    };
+    Ok(registry
+        .stations(std::time::Duration::MAX)?
+        .into_iter()
+        .find(|station| station.station() == headquarters.station())
+        .and_then(|station| {
+            station
+                .info()
+                .get("operation_policies")?
+                .get(operation)?
+                .get("retention")
+                .and_then(|policy| serde_json::from_value(policy.clone()).ok())
+        })
+        .unwrap_or_default())
+}
+
+/// `POST /v1/user/operations/{operation_id}/missions/purge` with `{"dry_run": false}`: lists the
+/// Missions the Operation's retention makes due, and with `dry_run` false deletes them as the
+/// Station's own pass would (at most the per-pass maximum), each audited on its own after one
+/// record for the pass. Needs `mission.delete`; `409` when the Operation sets no retention.
+pub(crate) async fn purge_missions(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path(operation_id): Path<String>,
+    Json(request): Json<PurgeRequest>,
+) -> Result<Json<Purged>, Refused> {
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    let operation = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
+    authorize_operation_action(&gateway, person.clone(), &operation, "mission.delete").await?;
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let now = unix_timestamp()?;
+
+    let (store, scope) = (registry.clone(), operation.to_string());
+    let (kept, due, more) = tokio::task::spawn_blocking(move || {
+        let policy = retention_of(store.as_ref(), &scope)?;
+        let Some(kept) = policy.settled_missions else {
+            return Ok(None);
+        };
+        let (due, more) = store.settled_before(&scope, now - kept.as_secs_f64(), policy.max_per_pass)?;
+        Ok::<_, std::io::Error>(Some((kept, due, more)))
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|_| ApiError::internal())?
+    .ok_or_else(|| {
+        refused(
+            StatusCode::CONFLICT,
+            "the Operation sets no retention, so nothing is due: set settled_missions in [operation.ID.retention]",
+        )
+    })?;
+
+    let mut answer = Purged {
+        operation_id: operation.to_string(),
+        dry_run: request.dry_run,
+        kept_for_secs: kept.as_secs(),
+        due,
+        more,
+        attempts: Vec::new(),
+    };
+    if request.dry_run || answer.due.is_empty() {
+        return Ok(Json(answer));
+    }
+
+    let audit = asked(
+        &person,
+        "retention.purge",
+        operation.as_str(),
+        (
+            format!("operation:{operation}"),
+            format!("{}={}", operation, answer.due.len()),
+        ),
+        now,
+    );
+    let store = registry.clone();
+    tokio::task::spawn_blocking(move || store.record_audit(&audit))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|_| ApiError::internal())?;
+    for due in &answer.due {
+        let attempt = match delete_one(&gateway, &person, &operation, &due.mission_id, None).await {
+            Ok(deleted) => Attempt {
+                mission: due.mission_id.clone(),
+                deleted: Some(deleted),
+                error: None,
+                status: 200,
+            },
+            Err(refusal) => Attempt {
+                mission: due.mission_id.clone(),
+                deleted: None,
+                error: refusal.body["error"].as_str().map(str::to_owned),
+                status: refusal.status.as_u16(),
+            },
+        };
+        answer.attempts.push(attempt);
+    }
+    Ok(Json(answer))
 }

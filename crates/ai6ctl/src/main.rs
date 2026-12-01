@@ -1151,6 +1151,21 @@ enum MissionsCommand {
         #[arg(long, conflicts_with = "mission_id")]
         yes: bool,
     },
+    /// List the done and failed Missions an Operation's retention makes due (its `[retention]
+    /// settled_missions`), at most its per-pass maximum, oldest first; the Station deletes them
+    /// by itself at its next pass. With --yes delete them now (needs mission.delete; each delete
+    /// is audited).
+    Purge {
+        /// The Operation.
+        #[arg(long)]
+        operation: String,
+        /// Only list what is due; the default, and the only thing without --yes.
+        #[arg(long, conflicts_with = "yes")]
+        dry_run: bool,
+        /// Delete what is due.
+        #[arg(long)]
+        yes: bool,
+    },
     /// Say what you found when you checked a Mission's outcome (needs mission.verify): a disputed
     /// or failed one counts against its Agent, and a held one is settled by it. A later verdict
     /// replaces it.
@@ -2523,6 +2538,13 @@ async fn run() -> Result<(), String> {
                     .await?;
                 }
             }
+        }
+        Command::Missions {
+            command: Some(MissionsCommand::Purge { operation, yes, .. }),
+            ..
+        } => {
+            let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
+            purge::purge_due(&client, &server, &token, &operation, yes).await?;
         }
         Command::Runs {
             command:

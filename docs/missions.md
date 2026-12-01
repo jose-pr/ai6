@@ -228,6 +228,32 @@ page and on each ended Run, each with a confirmation that names what goes (the M
 (`propose_mission_delete`, one Mission or a list, and `propose_run_delete`); nothing happens before the person
 confirms it, and the confirmed request is the route above, as that person.
 
+### Retention
+
+An Operation can have its done and failed Missions deleted by itself once they are old. It is off until
+`settled_missions` is set, so nothing is purged unless asked:
+
+```toml
+[operation.G.retention]
+settled_missions = "30d"   # 45s, 90m, 12h or 30d; unset keeps every Mission
+max_per_pass = 100         # most Missions one pass removes from the Operation, oldest first; "none" lifts it
+```
+
+A Mission is old once its last Run ended that long ago, or once its brief was made when it never had a
+Run; a brief with neither time is never purged, and neither is a Mission that is queued, working or has
+a live Run. The Headquarters Station (the elected one, so two Stations never purge at once) runs a pass at
+each check-in: it writes one audit record, action `retention.purge` on `station:ID`, whose target names
+each Operation and how many Missions it loses (`G=3,H=1`), and then deletes the Missions through the same
+delete as above, so spend is kept and a tombstone left. Each Operation's timeline gets a `control`
+`retention.done` event with the pass, the Missions removed, those skipped and what went. A pass that finds
+nothing writes nothing. `max_per_pass` keeps a first pass over a long history from holding the Registry;
+the rest goes on the next passes.
+
+`ai6ctl missions purge --operation OP` (or `POST .../missions/purge` with `{}`) lists what a pass would
+remove now, from the retention the Station last checked in with, and `--dry-run` says so; nothing is
+deleted. Running the pass by hand needs `mission.delete` and `--yes` (`{"dry_run": false}`): one audit
+record for the run, then each delete audited as above. An Operation with no retention answers `409`.
+
 ## Searching Missions
 
 `GET /v1/missions/search` finds Missions in the Registry, whether or not anything was published for
