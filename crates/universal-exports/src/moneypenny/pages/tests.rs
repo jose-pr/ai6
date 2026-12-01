@@ -631,6 +631,13 @@ fn feeds_are_read_tools_with_valid_input_distinct_names_and_a_cap() {
     );
     assert!(
         check_feeds(
+            &[feed("who", "access", json!({"operation_id": "G"}))],
+            &defaults
+        )
+        .is_ok()
+    );
+    assert!(
+        check_feeds(
             &[feed(
                 "m",
                 "mission",
@@ -655,6 +662,17 @@ fn feeds_are_read_tools_with_valid_input_distinct_names_and_a_cap() {
         feed("a", "missions", json!({})),
         feed("a", "audit", json!({})),
         feed("a", "reports", json!({})),
+        feed(
+            "a",
+            "access",
+            json!({"operation_id": "G", "subject": "person:x", "action": "mission.read",
+                   "resource": "operation:H"}),
+        ),
+        feed(
+            "a",
+            "access",
+            json!({"operation_id": "G", "resource": "operation:H"}),
+        ),
         feed("", "missions", json!({"operation_id": "G"})),
         feed("a b", "missions", json!({"operation_id": "G"})),
         feed("../a", "missions", json!({"operation_id": "G"})),

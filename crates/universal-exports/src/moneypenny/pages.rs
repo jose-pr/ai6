@@ -2553,6 +2553,15 @@ fn feed_scope(feed: &Feed) -> Result<(&'static str, String), String> {
     let operation = |action: &'static str| text("operation_id").map(|id| (action, id.to_owned()));
     let found = match feed.tool.as_str() {
         "audit" | "timeline" => operation("audit.read"),
+        // With `subject`, `action` and `resource` the tool checks someone else's access to
+        // another resource, which `operation_id` does not name.
+        "access"
+            if ["subject", "action", "resource"]
+                .iter()
+                .any(|key| feed.input.get(key).is_some()) =>
+        {
+            None
+        }
         "access" => operation("access.read"),
         "agent_roles"
         | "attention"

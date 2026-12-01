@@ -1229,7 +1229,7 @@ must name the `operation_id` it reads (the tools that read an Operation; `board`
 the rest that name none are refused as feeds), because a list that filters by its caller answers an empty `200` to a person who
 holds nothing, and so says nothing about what the viewer may read. A publish or a replace is
 refused when a feed names no scope, when the person does not hold the tool's read action there
-(`audit.read` for `audit` and `timeline`, `access.read` for `access`, `mission.read` for the rest), or when the
+(`audit.read` for `audit` and `timeline`, `access.read` for `access`, `mission.read` for the rest; an `access` feed may not carry `subject`, `action` or `resource`, which read another scope than `operation_id`), or when the
 read as the person is refused or finds nothing, since the page would otherwise read it for
 whoever opens it. The author is checked again at every feed read: one who has lost the read
 answers `403` to every viewer. A feed reads as the person who opens the page, so someone other than its
