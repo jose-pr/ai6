@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 
 
-- The Confirm card for Moneypenny's replacement of a shared or public page links a preview of the draft (`/p/{id}/draft/`, with no network), which only the page's person can open.
+- The Confirm card for Moneypenny's replacement of a shared or public page links a preview of the draft (`/p/{id}/draft/`, with no network), which only the page's person can open, and whose files sit under a view token as a published page's do.
 - A request for a private page's frame that names no `Sec-Fetch-Dest` no longer opens it, writes an "opened" audit record or mints a view token: it gets a plain page with a link. A frame (`iframe`) opens it only from the pages' own origin (`Sec-Fetch-Site: same-origin`), not from another site.
 - A page hand-off minted with no browser (a request with no `Origin`) no longer signs a browser in as its maker over a person already signed in to pages: a browser holding another person's page cookie is asked "You are signed in to pages as X; this link is for Y. Continue as Y?" and the hand-off is used only by the button (a same-origin form post, no script). A browser with no page cookie takes it as before.
 

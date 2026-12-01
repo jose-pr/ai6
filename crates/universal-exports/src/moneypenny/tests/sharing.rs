@@ -471,17 +471,48 @@ async fn review_her_replace_changes_a_public_and_shared_page_without_the_person(
     let theirs = page_cookie(&served, &served.member).await;
     let frame = get_with(&preview, Some(&mine), &[("sec-fetch-dest", "document")]).await;
     assert_eq!(frame.status(), StatusCode::OK);
-    assert!(frame.text().await.unwrap().contains("Preview: New report"));
+    let html = frame.text().await.unwrap();
+    assert!(html.contains("Preview: New report"));
+    // Its files sit under a view token the frame names, as a published page's do.
+    let token = html
+        .split("<iframe src=\"")
+        .nth(1)
+        .and_then(|rest| rest.split("/f/").next())
+        .unwrap()
+        .to_owned();
     let file = get_with(
-        &format!("{preview}f/index.html"),
+        &format!("{preview}{token}/f/index.html"),
         Some(&mine),
         &[("sec-fetch-dest", "iframe")],
     )
     .await;
     assert_eq!(file.status(), StatusCode::OK);
     assert!(file.text().await.unwrap().contains("New report"));
+    // The cookie alone reads nothing of it, from anywhere, and neither does a token that is
+    // another page's or another viewer's.
+    for address in [
+        format!("{preview}f/index.html"),
+        format!("{preview}nope/f/index.html"),
+        format!("{preview}{token}x/f/index.html"),
+    ] {
+        let answer = get_with(&address, Some(&mine), &[("sec-fetch-dest", "image")]).await;
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND, "{address}");
+    }
+    let live = page_url(&served, &served.operator, &id, None).await;
+    let live_token = live.trim_end_matches('/').rsplit('/').next().unwrap();
+    let answer = get_with(
+        &format!("{preview}{live_token}/f/index.html"),
+        Some(&mine),
+        &[("sec-fetch-dest", "image")],
+    )
+    .await;
+    assert_eq!(
+        answer.status(),
+        StatusCode::NOT_FOUND,
+        "the live page's token"
+    );
     for cookie in [Some(theirs.as_str()), None] {
-        for address in [preview.clone(), format!("{preview}f/index.html")] {
+        for address in [preview.clone(), format!("{preview}{token}/f/index.html")] {
             let answer = get_with(&address, cookie, &[("sec-fetch-dest", "document")]).await;
             assert_eq!(answer.status(), StatusCode::NOT_FOUND, "{address}");
         }

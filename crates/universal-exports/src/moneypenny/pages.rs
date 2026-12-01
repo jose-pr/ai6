@@ -1347,11 +1347,16 @@ async fn draft_frame(
         return gone();
     };
     draft.title = format!("Preview: {}", draft.title);
+    // Its files sit under a view token of their own, as a published page's do, so a request that
+    // only carries the cookie reads nothing of it.
+    let expires = now() + limits.open_ttl.0.as_secs_f64();
+    let token = store.view_token(&draft_key(&page.id), &viewer.id, PageNetwork::None, expires);
+    let src = format!("{token}/f/");
     let mut response = frame_html(
         &draft,
         &Viewing::Person(&viewer.id),
         "",
-        "f/",
+        &src,
         (&limits, PageNetwork::None),
         None,
     )
@@ -1360,11 +1365,16 @@ async fn draft_frame(
     response
 }
 
-/// `GET /p/{id}/draft/f/{path}`: a file of the preview, for the page's person alone, with no
-/// network.
+/// What a preview's view token is made for: a page's own tokens never open its draft.
+fn draft_key(id: &str) -> String {
+    format!("{id}#draft")
+}
+
+/// `GET /p/{id}/draft/{token}/f/{path}`: a file of the preview, for the page's person alone, with
+/// no network, under the view token its frame named.
 async fn draft_file(
     State(gateway): State<Gateway>,
-    UrlPath((id, path)): UrlPath<(String, String)>,
+    UrlPath((id, token, path)): UrlPath<(String, String, String)>,
     Query(query): Query<FileQuery>,
     connection: Option<Extension<ConnectInfo<SocketAddr>>>,
     certificates: Option<Extension<ClientCertificates>>,
@@ -1375,7 +1385,11 @@ async fn draft_file(
             Ok(asked) => asked,
             Err(refused) => return *refused,
         };
-    if viewer.id != page.person_id {
+    if viewer.id != page.person_id
+        || store
+            .viewed(&token, &draft_key(&page.id), &viewer.id)
+            .is_err()
+    {
         return gone();
     }
     let Some(draft) = store.draft(&page.id) else {
@@ -1478,7 +1492,7 @@ pub(crate) fn pages_router() -> Router<Gateway> {
     Router::new()
         .route("/p/{id}/", get(frame).post(continue_as))
         .route("/p/{id}/draft/", get(draft_frame))
-        .route("/p/{id}/draft/f/{*path}", get(draft_file))
+        .route("/p/{id}/draft/{token}/f/{*path}", get(draft_file))
         .route("/p/{id}/{token}/f/{*path}", get(file))
         .route("/p/{id}/{token}/data/{name}", get(feed))
         .route("/p/{id}/{token}/confirm", post(confirm))
