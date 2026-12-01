@@ -5,9 +5,9 @@ provider for AI6, so it can be used without reading its source. It ships inside 
 and is self-contained. Development documentation lives with the source at
 <https://github.com/jose-pr/ai6>.
 
-No Cargo features. MSRV: Rust 1.89. Depends on `ai6` (no default features) only. The crate
+No Cargo features. MSRV: Rust 1.89. Depends on `ai6-api` and `guatiao` only; `ai6` is not built. The crate
 root exports `Copier` and `CopyConfig`; `Copier` implements
-`ai6::directorates::q::safehouse::SafeHouseProvider`; the library is both an `rlib` and the
+`ai6_api::safehouse::SafeHouseProvider`; the library is both an `rlib` and the
 Guatiao `cdylib` a Station loads. Provider ID: `copy`. No unsafe code, no external command.
 
 `CopyConfig` (`ToValue`, `FromValue`, `Schema`, `Default`; `Copier::new(CopyConfig)`), set by a

@@ -14,7 +14,8 @@ exclude = [".*", "*.local.*"]
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-ai6 = { path = "../../../ai6", default-features = false }
+ai6-api = { path = "../../../ai6-api" }
+guatiao = { workspace = true, features = ["provider"] }
 
 [dev-dependencies]
 tempfile.workspace = true

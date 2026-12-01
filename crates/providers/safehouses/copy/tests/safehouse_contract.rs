@@ -1,11 +1,11 @@
 use std::fs;
 use std::path::Path;
 
-use ai6::directorates::q::safehouse::{
+use ai6_api::safehouse::{
     ChangeLog, SafeHouseInfo, SafeHouseProvider, SafeHouseReport, SafeHouseSpec,
 };
-use ai6::guatiao::{FromValue, ToValue};
 use ai6_safehouse_copy::{Copier, CopyConfig};
+use guatiao::{FromValue, ToValue};
 
 fn spec(source: &Path, state: &Path) -> SafeHouseSpec {
     SafeHouseSpec {
@@ -23,7 +23,7 @@ fn spec(source: &Path, state: &Path) -> SafeHouseSpec {
     }
 }
 
-fn describe(run: &ai6::guatiao::library::Object<dyn ai6::SafeHouseRun>) -> SafeHouseInfo {
+fn describe(run: &guatiao::library::Object<dyn ai6_api::safehouse::SafeHouseRun>) -> SafeHouseInfo {
     SafeHouseInfo::from_value(&run.info().unwrap()).unwrap()
 }
 
@@ -159,7 +159,7 @@ fn a_clone_is_refused() {
     let source = root.path().join("notes");
     fs::create_dir_all(&source).unwrap();
     let cloned = SafeHouseSpec {
-        clone: Some(ai6::directorates::q::safehouse::SafeHouseClone {
+        clone: Some(ai6_api::safehouse::SafeHouseClone {
             path: root.path().join("clone").to_string_lossy().into_owned(),
             create_source: false,
             git_dir: None,
@@ -173,10 +173,7 @@ fn a_clone_is_refused() {
         .open(&cloned.to_value().unwrap())
         .err()
         .unwrap();
-    assert_eq!(
-        refused.status,
-        ai6::guatiao::Status::GUATIAO_ERR_UNSUPPORTED
-    );
+    assert_eq!(refused.status, guatiao::Status::GUATIAO_ERR_UNSUPPORTED);
     assert!(!root.path().join("clone").exists());
 }
 

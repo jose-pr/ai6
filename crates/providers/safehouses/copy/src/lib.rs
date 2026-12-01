@@ -8,21 +8,21 @@
 
 #![doc = include_str!("../README.md")]
 
-ai6::guatiao::providers!(Copier);
+guatiao::providers!(Copier);
 
 mod tree;
 
-use ai6::directorates::q::safehouse::{
+use ai6_api::safehouse::{
     ChangeLog, SafeHouseInfo, SafeHouseProvider, SafeHouseReport, SafeHouseRun, SafeHouseSpec,
 };
-use ai6::guatiao::library::{Object, ProviderError};
-use ai6::guatiao::{FromValue, Schema, Status, ToValue, Value};
+use guatiao::library::{Object, ProviderError};
+use guatiao::{FromValue, Schema, Status, ToValue, Value};
 
 use tree::Tree;
 
 /// `copy` provider configuration; every field has a default.
 #[derive(ToValue, FromValue, Schema, Debug, Clone, Copy, PartialEq, Eq)]
-#[map(crate = ::ai6::guatiao)]
+#[map(crate = ::guatiao)]
 pub struct CopyConfig {
     /// Give each Mission its own copy. Off, Missions work in the source itself.
     #[schema(title = "A copy for each Mission", section = "operation")]
@@ -44,12 +44,12 @@ impl Default for CopyConfig {
 }
 
 /// Makes a Mission's workspace as a plain copy of the source directory.
-#[derive(Debug, Clone, Copy, Default, ai6::guatiao::Provider)]
+#[derive(Debug, Clone, Copy, Default, guatiao::Provider)]
 #[provider(
     SafeHouseProvider,
     id = "copy",
     name = "copy",
-    crate = ::ai6::guatiao,
+    crate = ::guatiao,
     config = CopyConfig
 )]
 pub struct Copier {

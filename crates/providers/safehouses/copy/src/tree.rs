@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use ai6::directorates::q::safehouse::SafeHouseSpec;
+use ai6_api::safehouse::SafeHouseSpec;
 
 /// An open safe house: a copy of the source, or the source itself when not isolated.
 #[derive(Debug, Clone, PartialEq, Eq)]
