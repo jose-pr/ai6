@@ -1309,3 +1309,82 @@ async fn an_unknown_tool_is_refused_unaudited_and_calls_are_counted_before_they_
     assert_eq!(audited(), 2);
     relay.finished().await;
 }
+
+/// The ids of the pages the operator holds.
+fn pages_of(served: &Served) -> Vec<String> {
+    let pages = served.gateway.pages.as_ref().unwrap();
+    pages
+        .of("operator-007")
+        .iter()
+        .map(|page| page.id.clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_link_token_files_publishes_and_deletes_only_as_proposals_the_person_confirms() {
+    let (served, mut relay, link_id) = setup_confirmed_agent(AssistantConfig::default(), &[]).await;
+    let (mut socket, ready) = open_ws_with_hello(&served, own_agent_hello(&served, &link_id)).await;
+    let conversation = ready["conversation"].as_str().unwrap().to_owned();
+    let token = agent_token(&served, &mut socket, &conversation).await;
+
+    // Filing and forgetting: the person's own scope and the global one both wait.
+    let filed = call_tool(
+        &served,
+        &token,
+        "file_report",
+        json!({"scope": "person", "kind": "memory", "title": "A note", "text": "x"}),
+    )
+    .await;
+    let text = said(&filed);
+    assert!(text.contains("Proposed as"), "{text}");
+    assert!(!text.contains("Kept as"), "{text}");
+    // The global scope is never written through a link token, whatever the person may do.
+    let global = call_tool(
+        &served,
+        &token,
+        "file_report",
+        json!({"scope": "global", "kind": "memory", "title": "For all", "text": "x"}),
+    )
+    .await;
+    assert!(!said(&global).contains("Kept as"), "{global}");
+
+    // Publishing waits: no page until the person confirms.
+    let published = call_tool(
+        &served,
+        &token,
+        "publish_page",
+        json!({"kind": "file", "title": "Notes", "content": "x", "format": "text"}),
+    )
+    .await;
+    assert!(said(&published).contains("Proposed as page"), "{published}");
+    assert!(pages_of(&served).is_empty());
+    let frames = super::receive_until(&mut socket, |frame| {
+        frame["type"] == "entry" && frame["entry"]["role"] == "proposal"
+    })
+    .await;
+    let proposal = frames.last().unwrap()["entry"]["data"]["id"].clone();
+    ws_send(
+        &mut socket,
+        json!({"type": "confirm", "proposal": proposal}),
+    )
+    .await;
+    let settled = super::receive_until(&mut socket, |frame| {
+        frame["type"] == "proposal"
+            && frame["proposal"]["id"] == proposal
+            && frame["proposal"]["status"] != "confirming"
+    })
+    .await;
+    assert_eq!(
+        settled.last().unwrap()["proposal"]["status"],
+        "done",
+        "{settled:?}"
+    );
+    assert_eq!(pages_of(&served).len(), 1);
+
+    // Deleting waits too.
+    let id = pages_of(&served).remove(0);
+    let deleted = call_tool(&served, &token, "unpublish_page", json!({"id": id})).await;
+    assert!(said(&deleted).contains("Proposed deleting"), "{deleted}");
+    assert_eq!(pages_of(&served).len(), 1);
+    relay.finished().await;
+}

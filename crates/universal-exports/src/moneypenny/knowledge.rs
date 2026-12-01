@@ -223,7 +223,9 @@ impl Assistant {
             .owned(&granted.conversation_id, &granted.person_id)
             .map(|conversation| conversation.memory_marks.clone())
             .unwrap_or_default();
-        let her = Her::new(granted.conversation_id.clone(), marks);
+        // What a person's own agent files or forgets waits for the person, whatever the scope.
+        let her = Her::new(granted.conversation_id.clone(), marks)
+            .proposing(granted.station.starts_with("link:"));
         let reader = match reader_for(gateway, person.clone(), Some(her)).await {
             Ok(reader) => reader,
             Err(refused) => return refused_outcome(&refused),

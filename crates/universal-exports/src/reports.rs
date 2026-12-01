@@ -89,6 +89,9 @@ pub(crate) struct Her {
     marks: Vec<String>,
     /// The marked Reports this call showed her.
     seen: Mutex<Vec<String>>,
+    /// Whether everything she writes waits for a person, even in the scope of the person's own:
+    /// a person's own agent is not hers.
+    propose_all: bool,
 }
 
 impl Her {
@@ -98,7 +101,14 @@ impl Her {
             conversation,
             marks,
             seen: Mutex::default(),
+            propose_all: false,
         }
+    }
+
+    /// Her, with every write filed as a proposal when `all`.
+    pub(crate) fn proposing(mut self, all: bool) -> Self {
+        self.propose_all = all;
+        self
     }
 }
 
@@ -334,6 +344,7 @@ impl KnowledgeCaller for PersonReader {
         // What she keeps for one person alone is hers to keep; what others will read waits.
         match (holds, &self.her, scope) {
             (false, _, _) => KnowledgeRight::Refused,
+            (true, Some(her), _) if her.propose_all => KnowledgeRight::Propose,
             (true, Some(_), ReportScope::Operation(_) | ReportScope::Global) => {
                 KnowledgeRight::Propose
             }

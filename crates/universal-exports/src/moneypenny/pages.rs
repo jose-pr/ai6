@@ -948,17 +948,19 @@ impl PageStore {
         std::fs::read(at).ok()
     }
 
-    /// The replacement of page `id` waiting for its person when it is the one `digest` names,
-    /// made over what the page is shared with now.
+    /// The replacement of page `id` (or the new page of that id) waiting for its person when it
+    /// is the one `digest` names, made over what the page is shared with now.
     pub(crate) fn take_draft(&self, id: &str, digest: &str) -> Option<Prepared> {
         let mut state = self.state();
-        let current = state.pages.get(id)?.clone();
+        let current = state.pages.get(id).cloned();
         if state.drafts.get(id)?.digest() != digest {
             return None;
         }
         let mut draft = state.drafts.remove(id)?;
         drop(state);
-        if draft.rebase(&current).is_err() {
+        if let Some(current) = current
+            && draft.rebase(&current).is_err()
+        {
             self.discard(draft);
             return None;
         }

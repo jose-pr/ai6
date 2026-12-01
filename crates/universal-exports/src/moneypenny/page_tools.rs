@@ -260,17 +260,27 @@ impl Assistant {
             Err(reason) => return refused(reason),
         };
         // Changing what a public link or a share shows is the person's act: the replacement
-        // waits as a draft for their Confirm, and the page keeps showing what it showed.
-        if let Some(shown_to_others) = previous
-            .as_ref()
-            .filter(|page| page.public.is_some() || !page.shares.is_empty())
+        // waits as a draft for their Confirm, and the page keeps showing what it showed. A
+        // person's own agent, which runs on their machine and not on Moneypenny's side of the
+        // gateway, publishes nothing by itself: every page it makes waits the same way.
+        let from_link = granted.station.starts_with("link:");
+        if from_link
+            || previous
+                .as_ref()
+                .is_some_and(|page| page.public.is_some() || !page.shares.is_empty())
         {
             let preview = format!(
                 "{}/p/{}/draft/",
                 pages::pages_base(gateway),
                 pages::percent(&prepared.page.id)
             );
-            return self.propose_replacement(granted, &store, shown_to_others, prepared, &preview);
+            return self.propose_replacement(
+                granted,
+                &store,
+                previous.as_ref(),
+                prepared,
+                &preview,
+            );
         }
         let target = format!(
             "{} {} {} bytes, conversation {}",
@@ -342,69 +352,48 @@ impl Assistant {
         }
     }
 
-    /// Holds `prepared`, the replacement of `previous`, which others see, as a draft and shows
-    /// the person a proposal to confirm it. Nothing the others see changes until they do.
+    /// Holds `prepared`, a new page or the replacement of `previous`, as a draft and shows the
+    /// person a proposal to confirm it. Nothing anyone sees changes until they do.
     fn propose_replacement(
         &self,
         granted: &Granted,
         store: &PageStore,
-        previous: &Page,
+        previous: Option<&Page>,
         prepared: Prepared,
         preview: &str,
     ) -> Outcome {
         let id = prepared.page.id.clone();
         let digest = prepared.digest();
-        let seen_by = match (previous.public.is_some(), previous.shares.len()) {
-            (true, 0) => "its public link".to_owned(),
-            (true, shares) => format!("its public link and {shares} share(s)"),
-            (false, shares) => format!("{shares} share(s)"),
-        };
-        let summary = format!(
-            "Replace page {id} ({:?}, now seen through {seen_by}) with {:?}, {} file(s) and {} \
-             feed(s); until you confirm, the old page stays as it is. Preview, which only you \
-             can open: {preview}",
-            previous.title,
+        let made = format!(
+            "{:?}, {} file(s) and {} feed(s)",
             prepared.page.title,
             prepared.page.files.len(),
             prepared.page.feeds.len(),
         );
-        let proposal = actions::Proposal {
-            id: format!("proposal-{}", uuid::Uuid::new_v4().simple()),
-            tool: PUBLISH,
-            draft: actions::Draft {
-                call: tools::Call {
-                    method: axum::http::Method::POST,
-                    path: format!("/v1/user/pages/{}/replacement", tools::encode(&id)),
-                    body: Some(json!({"digest": digest})),
-                },
-                scope: actions::Scope::Resource(RESOURCE.to_owned()),
-                action: actions::ROUTE_DECIDES,
-                summary: summary.clone(),
-            },
-            status: "pending",
-            created_at: now(),
-            run: super::digest(&granted.bearer),
-            result: None,
-            receipt: None,
-            work: None,
-            cable: None,
-            evidence: actions::Evidence::default(),
-            guard: None,
+        let summary = match previous {
+            Some(previous) => {
+                let seen_by = match (previous.public.is_some(), previous.shares.len()) {
+                    (false, 0) => "only by you".to_owned(),
+                    (true, 0) => "through its public link".to_owned(),
+                    (true, shares) => format!("through its public link and {shares} share(s)"),
+                    (false, shares) => format!("through {shares} share(s)"),
+                };
+                format!(
+                    "Replace page {id} ({:?}, now seen {seen_by}) with {made}; until you \
+                     confirm, the old page stays as it is. Preview, which only you can open: \
+                     {preview}",
+                    previous.title,
+                )
+            }
+            None => format!("Publish page {id}: {made}. It is not published until you confirm."),
+        };
+        let call = tools::Call {
+            method: axum::http::Method::POST,
+            path: format!("/v1/user/pages/{}/replacement", tools::encode(&id)),
+            body: Some(json!({"digest": digest})),
         };
         store.hold_draft(prepared);
-        let recorded = {
-            let mut desk = self.desk();
-            desk.store
-                .owned(&granted.conversation_id, &granted.person_id)
-                .is_some_and(|conversation| {
-                    super::record_proposal(
-                        conversation,
-                        proposal,
-                        self.config().bounds(),
-                        &self.config().gateway,
-                    )
-                })
-        };
+        let recorded = self.record_page_proposal(granted, PUBLISH, call, &summary);
         if !recorded {
             if let Some(draft) = store.take_draft(&id, &digest) {
                 store.discard(draft);
@@ -416,11 +405,52 @@ impl Assistant {
         }
         Outcome {
             text: format!(
-                "Proposed as a replacement of {id}: {summary}. The page others see is \
-                 unchanged. The person confirms or cancels it in the app; you will be told which."
+                "Proposed as page {id}: {summary}. Nothing is published or changed yet. The \
+                 person confirms or cancels it in the app; you will be told which."
             ),
             is_error: false,
         }
+    }
+
+    /// Records a proposal of `tool` to call `call`, which the person confirms in the app;
+    /// false when the conversation is gone or too many proposals wait.
+    fn record_page_proposal(
+        &self,
+        granted: &Granted,
+        tool: &'static str,
+        call: tools::Call,
+        summary: &str,
+    ) -> bool {
+        let proposal = actions::Proposal {
+            id: format!("proposal-{}", uuid::Uuid::new_v4().simple()),
+            tool,
+            draft: actions::Draft {
+                call,
+                scope: actions::Scope::Resource(RESOURCE.to_owned()),
+                action: actions::ROUTE_DECIDES,
+                summary: summary.to_owned(),
+            },
+            status: "pending",
+            created_at: now(),
+            run: super::digest(&granted.bearer),
+            result: None,
+            receipt: None,
+            work: None,
+            cable: None,
+            evidence: actions::Evidence::default(),
+            guard: None,
+        };
+        let mut desk = self.desk();
+        desk.store
+            .owned(&granted.conversation_id, &granted.person_id)
+            .is_some_and(|conversation| {
+                super::record_proposal(
+                    conversation,
+                    proposal,
+                    self.config().bounds(),
+                    &self.config().gateway,
+                )
+            })
     }
 
     /// Runs `unpublish_page`.
@@ -443,6 +473,29 @@ impl Assistant {
         match store.get(id) {
             Some(page) if page.person_id == person.id => {}
             _ => return Outcome::error(format!("There is no page {id} of the person's.")),
+        }
+        // A person's own agent deletes nothing by itself: the person confirms it.
+        if granted.station.starts_with("link:") {
+            let call = tools::Call {
+                method: axum::http::Method::DELETE,
+                path: format!("/v1/user/pages/{}", tools::encode(id)),
+                body: None,
+            };
+            let summary = format!("Delete page {id}.");
+            return if self.record_page_proposal(granted, UNPUBLISH, call, &summary) {
+                Outcome {
+                    text: format!(
+                        "Proposed deleting {id}. Nothing is deleted yet; the person confirms or \
+                         cancels it in the app."
+                    ),
+                    is_error: false,
+                }
+            } else {
+                Outcome::error(
+                    "The deletion could not be proposed: the conversation is gone or too many \
+                     proposals wait for the person.",
+                )
+            };
         }
         if let Err(reason) = audit(
             gateway,
@@ -721,6 +774,10 @@ pub(crate) async fn replacement(
     let store = gateway.pages.clone().ok_or_else(ApiError::not_found)?;
     match store.get(&id) {
         Some(page) if page.person_id == person.id => {}
+        // A page its person's own agent proposed, not yet there.
+        None if store
+            .draft(&id)
+            .is_some_and(|draft| draft.person_id == person.id) => {}
         _ => return Err(ApiError::not_found()),
     }
     let draft = store
