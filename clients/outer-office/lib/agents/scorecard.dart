@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
 import '../shell/oo_link.dart';
+import 'agents_page.dart';
 
 /// What the scorecard calls a run's outcome, in the order a row lists them, with the words
 /// a person reads. The first five are the Agent's own and are judged; the rest are shown and
@@ -123,6 +124,43 @@ class ScorecardRow {
   final List<ScorecardRow> children;
 }
 
+/// One trial shown alongside its own grade and reported spend.
+@immutable
+class ScorecardTrial {
+  const ScorecardTrial(this.mission, this.agent, this.name, this.detail);
+
+  final String mission;
+  final String? agent;
+  final String name;
+  final String detail;
+
+  factory ScorecardTrial.fromJson(Map<String, dynamic> json) {
+    final trial = json['trial'] as Map<String, dynamic>;
+    final route = trial['route'] as Map<String, dynamic>;
+    final usage = json['usage'] as Map<String, dynamic>;
+    final seconds = json['wall_seconds'] as num?;
+    final grade = switch (json['passed']) {
+      true => 'Pass',
+      false => 'Fail',
+      _ => 'Ungraded',
+    };
+    final cost = (usage['cost_micro_usd'] as num? ?? 0) / 1e6;
+    return ScorecardTrial(
+      json['mission_id'] as String,
+      json['agent'] as String?,
+      '${trial['suite'] ?? 'Replay'} · ${trial['case']}',
+      [
+        grade,
+        '${trial['role']}',
+        '${route['model'] ?? route['handler']}',
+        '\$${cost.toStringAsFixed(6)} reported',
+        if (seconds != null) '${seconds.round()} s',
+        if (trial['commit'] == null) 'Original starting commit unavailable',
+      ].join(' · '),
+    );
+  }
+}
+
 /// An Operation's scorecard.
 @immutable
 class ScorecardSummary {
@@ -132,12 +170,14 @@ class ScorecardSummary {
     required this.agents,
     required this.models,
     this.unattributed = 0,
+    this.trials = const [],
   });
 
   final int windowDays;
   final int smallSample;
   final List<ScorecardRow> agents;
   final List<ScorecardRow> models;
+  final List<ScorecardTrial> trials;
 
   /// Runs whose record names no Agent.
   final int unattributed;
@@ -178,6 +218,10 @@ class ScorecardSummary {
               entry['standing'] as Map<String, dynamic>,
             ),
           ),
+      ],
+      trials: [
+        for (final row in json['trials'] as List<dynamic>? ?? const [])
+          ScorecardTrial.fromJson(row as Map<String, dynamic>),
       ],
     );
   }
@@ -287,6 +331,119 @@ class _ScorecardSectionState extends State<ScorecardSection> {
     }
   }
 
+  Future<void> _queue(String agent) async {
+    final operation = widget.operation;
+    try {
+      final suites = await widget.board.loadTrialSuites(operation);
+      final agents = await widget.board.loadAgents(operation);
+      if (!mounted || operation != widget.operation) return;
+      final routes = [
+        for (final row in agents)
+          if (row.agent == agent)
+            for (final route in row.routes)
+              if (route.handler != null && route.model != null) route,
+      ];
+      final choices = [
+        for (final suite in suites)
+          for (final item in suite['cases'] as List<dynamic>)
+            (
+              suite['id'] as String,
+              item['id'] as String,
+              item['title'] as String,
+              suite['budget'] as Map<String, dynamic>,
+            ),
+      ];
+      if (choices.isEmpty || routes.isEmpty) {
+        throw StateError(
+          'A registered suite and a named model route are required.',
+        );
+      }
+      var choice = choices.first;
+      AgentRouteSummary route = routes.first;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => StatefulBuilder(
+          builder: (context, update) => AlertDialog(
+            title: Text('Queue a trial for $agent'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                DropdownButton<(String, String, String, Map<String, dynamic>)>(
+                  isExpanded: true,
+                  value: choice,
+                  items: [
+                    for (final value in choices)
+                      DropdownMenuItem(
+                        value: value,
+                        child: Text('${value.$1} · ${value.$3}'),
+                      ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) update(() => choice = value);
+                  },
+                ),
+                DropdownButton<AgentRouteSummary>(
+                  isExpanded: true,
+                  value: route,
+                  items: [
+                    for (final value in routes)
+                      DropdownMenuItem(
+                        value: value,
+                        child: Text(
+                          [
+                            value.handler,
+                            value.model,
+                            if (value.pool != null) value.pool,
+                          ].join(' · '),
+                        ),
+                      ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) update(() => route = value);
+                  },
+                ),
+                Text(
+                  '${choice.$4['turns']} turns · ${choice.$4['tokens']} tokens · '
+                  '\$${((choice.$4['estimate_micro_usd'] as num) / 1e6).toStringAsFixed(6)} estimated',
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Queue trial'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (confirmed != true || !mounted || operation != widget.operation) {
+        return;
+      }
+      final handle = await widget.board.queueSuiteTrial(
+        operation,
+        agent,
+        route,
+        choice.$1,
+        choice.$2,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Queued $handle')));
+      await _load();
+    } on StateError catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_forbidden) return const SizedBox.shrink();
@@ -297,6 +454,11 @@ class _ScorecardSectionState extends State<ScorecardSection> {
       if (card != null)
         for (final row in card.agents)
           if (only == null || row.title == only) row,
+    ];
+    final trials = [
+      if (card != null)
+        for (final row in card.trials)
+          if (only == null || row.agent == only) row,
     ];
     return Card(
       child: ExpansionTile(
@@ -342,10 +504,31 @@ class _ScorecardSectionState extends State<ScorecardSection> {
                 'toward their model only.',
                 style: theme.textTheme.bodySmall,
               ),
+            if (trials.isNotEmpty ||
+                (only != null &&
+                    widget.board.canCreateMission(widget.operation))) ...[
+              const SizedBox(height: 12),
+              Text('Trials', style: theme.textTheme.titleSmall),
+              if (only != null &&
+                  widget.board.canCreateMission(widget.operation))
+                TextButton(
+                  onPressed: () => unawaited(_queue(only)),
+                  child: const Text('Queue a trial'),
+                ),
+              for (final row in trials)
+                ListTile(
+                  title: Text(row.name),
+                  subtitle: Text(row.detail),
+                  onTap: OoLinks.opener(
+                    context,
+                    OoLinkTo.mission(widget.operation, row.mission),
+                  ),
+                ),
+            ],
             Text(
               'A row with fewer than ${card.smallSample} judged runs is a '
               'small sample and ranks nothing. Grades compare within one '
-              'Operation\'s work; they say nothing of a model in general.',
+              'trial suite.',
               style: theme.textTheme.bodySmall,
             ),
           ],

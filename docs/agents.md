@@ -781,6 +781,38 @@ never_prefer = ["claude-fable-5-1"] # models M never proposes putting an Agent o
   does not post, so what the roster keeps out of an Operation, such as a free-tier or Antigravity
   model for a private one, stays out.
 
+#### Trials
+
+A trial runs a suite case or replays a finished Mission on a named Agent route. A person queues it
+with `mission.create` on its Operation. Replay also needs `mission.read` there. Registering an
+immutable suite needs `agent.configure`. List suites and budgets with `ai6ctl trials suites`, then
+queue a case through the Agent's scorecard in Outer Office or with `ai6ctl trials queue`. See the
+[example suite and request shapes](https://github.com/jose-pr/ai6/tree/main/examples/trials).
+
+Trials use the Operation's local Git checkout as their input. The Station opens a throwaway clone
+at the suite's commit or the original Mission's recorded starting commit. A legacy replay without
+a known commit says so in its queue response and on the scorecard, and uses the Operation's workspace
+base. Replayed text enters the same deterministic screening as an untrusted brief.
+
+Bind the Operation to an `ephemeral-container` Theater in field mode. Its image needs the
+configured harness and its sandbox dependencies, and it needs egress to the model service.
+The container receives the trial's workspace at `/ai6-trial` and the credentials needed to
+authenticate its selected model. Use a dedicated image without ambient logins, mounts, or MCP
+servers. AI6 withholds loadout secrets, project settings and MCP, and limits the handler's tools to
+the trial workspace with no network. The Station refuses tracker writes, Cables, safe-house
+checkpoints and Source reports. It discards the workspace after grading.
+
+The suite or replay states the turn limit, token limit and estimated cost before queueing.
+Actual usage counts against the route's account. The Station stops on the first reported budget
+crossing. Provider usage arrives after a request, so the last request can exceed the token
+limit before the Station learns its size. The grader compares one workspace file with the
+expected bytes and does not execute the Agent's output.
+
+Trial rows show the grade, model route, cost, elapsed time and Mission link apart from real work.
+M can propose a preference for a role when the same suite cases have grades on both routes and
+the sample reaches `small_sample`. Its reason gives the suite, grades and reported costs. Grades
+compare within the suite. The usual green ink review applies.
+
 ## Credentials
 
 Q issues each Run the credentials its Agent's loadout names, as leases, and nothing

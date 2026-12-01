@@ -97,6 +97,22 @@ const _scorecard = {
   'window_days': 30,
   'small_sample': 5,
   'unattributed': 1,
+  'trials': [
+    {
+      'mission_id': 'trial-1',
+      'agent': '007',
+      'trial': {
+        'suite': 'text-files',
+        'case': 'count',
+        'role': 'case-officer',
+        'route': {'handler': 'claude', 'model': 'sonnet'},
+        'commit': 'c1',
+      },
+      'passed': true,
+      'usage': {'cost_micro_usd': 2500},
+      'wall_seconds': 2,
+    },
+  ],
   'agents': [
     {
       'agent': '007',
@@ -315,6 +331,11 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('1 runs name no Agent'), findsOneWidget);
+      expect(find.text('text-files · count'), findsOneWidget);
+      expect(
+        find.text('Pass · case-officer · sonnet · \$0.002500 reported · 2 s'),
+        findsOneWidget,
+      );
 
       await tester.tap(find.widgetWithText(ActionChip, '3 done'));
       await tester.pumpAndSettle();

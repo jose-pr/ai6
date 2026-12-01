@@ -3547,6 +3547,48 @@ class MissionBoard extends ChangeNotifier
     return http.Response.fromStream(await _client.send(request));
   }
 
+  /// Registered suites and their budgets for the trial queue dialog.
+  Future<List<Map<String, dynamic>>> loadTrialSuites(String operationId) async {
+    if (demo) return const [];
+    final response = await _userRequest(
+      'GET',
+      '/v1/user/operations/${Uri.encodeComponent(operationId)}/trial-suites',
+    );
+    if (response.statusCode != 200) {
+      throw StateError('Could not read trial suites (${response.statusCode}).');
+    }
+    return (jsonDecode(response.body) as List<dynamic>)
+        .cast<Map<String, dynamic>>();
+  }
+
+  /// Queues a case once the operator has seen and confirmed its budget.
+  Future<String> queueSuiteTrial(
+    String operationId,
+    String agent,
+    AgentRouteSummary route,
+    String suite,
+    String caseId,
+  ) async {
+    final response = await _userRequest(
+      'POST',
+      '/v1/user/operations/${Uri.encodeComponent(operationId)}/trials',
+      body: {
+        'agent': agent,
+        'route': {
+          'handler': route.handler,
+          'model': route.model,
+          if (route.pool != null) 'pool': route.pool,
+        },
+        'work': {'kind': 'suite', 'suite': suite, 'case': caseId},
+      },
+    );
+    if (response.statusCode != 202) {
+      throw StateError('Could not queue the trial (${response.statusCode}).');
+    }
+    final result = jsonDecode(response.body) as Map<String, dynamic>;
+    return (result['handle'] ?? result['mission_id']) as String;
+  }
+
   /// The steps waiting for green ink in an Operation, oldest first.
   static List<GreenInkRequestSummary> _demoGreenInk(String operationId) => [
     GreenInkRequestSummary(
