@@ -607,7 +607,7 @@ pub(crate) async fn open(
     headers: HeaderMap,
     UrlPath(id): UrlPath<String>,
     request: Option<Json<OpenRequest>>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Response, ApiError> {
     let token = bearer(&headers)?;
     let person = resolve_signed_in(&gateway, token).await?;
     let store = gateway.pages.clone().ok_or_else(ApiError::not_found)?;
@@ -635,7 +635,7 @@ pub(crate) async fn open(
         url.push_str(&format!("?network={network}"));
     }
     if request.handoff == Some(false) {
-        return Ok(Json(json!({"url": url, "expires_at": expires})));
+        return Ok(Json(json!({"url": url, "expires_at": expires})).into_response());
     }
     // The login of the bearer that asked: the page cookie will name it, and end with it.
     let digest = crate::access_token_digest(token);
@@ -656,18 +656,36 @@ pub(crate) async fn open(
     .await
     .map_err(|_| ApiError::unavailable())?;
     let ends = (now() + limits.handoff_ttl.0.as_secs_f64()).min(expires);
+    // A browser asking (it sends `Origin`) is given a cookie the hand-off needs back, so the
+    // address works in that browser only, not in one a link was sent to.
+    let nonce = headers.contains_key(axum::http::header::ORIGIN).then(|| {
+        format!(
+            "{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        )
+    });
+    let cookie = nonce.as_deref().and_then(|nonce| {
+        crate::page_access::hand_cookie(&gateway, nonce, limits.handoff_ttl.0.as_secs_f64())
+    });
+    let binder = cookie.is_some().then(|| nonce.clone()).flatten();
     let handoff = store.hand_off(
         pages::Handoff {
             page: page.id.clone(),
             person: person.id.clone(),
             sign_in: login.sign_in().unwrap_or(login.token_id()).to_owned(),
+            binder: binder
+                .as_ref()
+                .map(|nonce| pages::sha256_hex(nonce.as_bytes())),
             expires: ends,
         },
         limits.handoffs.or_max(),
     );
     let joint = if network.is_some() { '&' } else { '?' };
     url.push_str(&format!("{joint}handoff={handoff}"));
-    Ok(Json(json!({"url": url, "expires_at": ends})))
+    let mut response = Json(json!({"url": url, "expires_at": ends})).into_response();
+    crate::page_access::append(response.headers_mut(), cookie);
+    Ok(response)
 }
 
 #[derive(Deserialize)]

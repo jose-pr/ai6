@@ -280,3 +280,98 @@ async fn its_token_is_never_logged_audited_or_answered_back() {
         }
     }
 }
+
+/// The address and hand-off cookie nonce a browser is given when it asks to open page `id`.
+async fn asked_from_a_browser(served: &Served, id: &str) -> (String, String) {
+    let asked = reqwest::Client::new()
+        .post(format!("{}/v1/user/pages/{id}/open", served.base))
+        .bearer_auth(&served.operator)
+        .header("origin", "https://localhost")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(asked.status(), StatusCode::OK);
+    let set = asked.headers()["set-cookie"].to_str().unwrap().to_owned();
+    assert!(set.starts_with("ai6_pages_hand="), "{set}");
+    assert!(
+        set.contains("SameSite=Lax") && set.contains("HttpOnly"),
+        "{set}"
+    );
+    let nonce = set
+        .split(';')
+        .next()
+        .and_then(|pair| pair.strip_prefix("ai6_pages_hand="))
+        .unwrap()
+        .to_owned();
+    let url = asked.json::<Value>().await.unwrap()["url"]
+        .as_str()
+        .unwrap()
+        .replacen(
+            "https://localhost/pages",
+            &format!("{}/pages", served.base),
+            1,
+        );
+    (url, nonce)
+}
+
+#[tokio::test]
+async fn review_a_hand_off_works_only_in_the_browser_that_asked_for_it() {
+    let served = served(AssistantConfig::default()).await;
+    let id = report(&served).await;
+    let (url, nonce) = asked_from_a_browser(&served, &id).await;
+    // A browser the address was sent to holds no such cookie: it is not signed in, and the
+    // token is spent for no one.
+    let elsewhere = navigate(&url).await;
+    assert_eq!(elsewhere.status(), StatusCode::NOT_FOUND);
+    assert!(elsewhere.headers().get("set-cookie").is_none());
+    let cookie = format!("ai6_pages_hand={nonce}");
+    let again = get_with(
+        &url,
+        None,
+        &[("sec-fetch-dest", "document"), ("cookie", &cookie)],
+    )
+    .await;
+    assert_eq!(again.status(), StatusCode::NOT_FOUND, "spent for good");
+
+    // The browser that asked is signed in.
+    let (url, nonce) = asked_from_a_browser(&served, &id).await;
+    let cookie = format!("ai6_pages_hand={nonce}");
+    let mine = get_with(
+        &url,
+        None,
+        &[("sec-fetch-dest", "document"), ("cookie", &cookie)],
+    )
+    .await;
+    assert_eq!(mine.status(), StatusCode::SEE_OTHER);
+    assert!(
+        mine.headers()["set-cookie"]
+            .to_str()
+            .unwrap()
+            .starts_with("ai6_pages=")
+    );
+}
+
+#[tokio::test]
+async fn review_another_sites_request_for_the_frame_writes_no_audit_and_mints_no_token() {
+    let served = served(AssistantConfig::default()).await;
+    let id = report(&served).await;
+    let frame = format!("{}/pages/p/{id}/", served.base);
+    let cookie = page_cookie(&served, &served.operator).await;
+    let before = audits(&served, "moneypenny.page.opened").len();
+    for dest in ["image", "script", "style", "empty", "object"] {
+        let answer = get_with(
+            &frame,
+            Some(&cookie),
+            &[("sec-fetch-dest", dest), ("sec-fetch-site", "cross-site")],
+        )
+        .await;
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND, "{dest}");
+    }
+    assert_eq!(audits(&served, "moneypenny.page.opened").len(), before);
+    for dest in ["document", "iframe"] {
+        let answer = get_with(&frame, Some(&cookie), &[("sec-fetch-dest", dest)]).await;
+        assert_eq!(answer.status(), StatusCode::OK, "{dest}");
+    }
+    assert_eq!(audits(&served, "moneypenny.page.opened").len(), before + 2);
+}

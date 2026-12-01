@@ -1130,6 +1130,14 @@ works from then on. A second use, one that has run out, one for another page or 
 has ended answers as a page that does not exist. Making one is audited
 (`moneypenny.page.handoff`), as is using one (`moneypenny.page.handoff_used`). They are held in
 memory, so a restart ends those not yet used, and a person holds at most `handoffs` (16) at once.
+When a browser asks (the web app's request carries `Origin`) on the API's own origin, the answer also
+sets a short-lived `ai6_pages_hand` cookie (`HttpOnly`, `SameSite=Lax`) and the hand-off only works
+in a browser that sends it back, so an address sent to someone else signs them in as no one. The
+desktop app has no browser to bind, and pages on an origin of their own cannot be given the
+cookie from the API: those hand-offs stay single-use and short, nothing more. A request for a
+page's frame from another site's `<img>`, `<script>` or `fetch` (`Sec-Fetch-Dest` other than
+`document` or `iframe`) is answered as a page that does not exist, so it writes no "opened" audit
+record and mints no view token.
 The web app on the API's own origin needs none, and opens the plain address (`{"handoff": false}`).
 
 None of these counts under `/v1`: the API keeps its bearer token, and a request carrying only a

@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A page hand-off is tied to the browser that asked for it (a short-lived `ai6_pages_hand` cookie, on the API's own origin), so an address sent to another person no longer signs their browser in as the sender; and a request for a page's frame that another site makes with `<img>`, `<script>` or `fetch` no longer writes an "opened" audit record or mints a view token.
+
+- Moneypenny's SVG check refuses a backslash in an attribute value, which CSS reads as an escape (`fill="\75 rl(https://…)"`) that the textual `url(` check did not see.
+
 - Outer Office's Ctrl+K palette no longer takes the shortcut from a focused terminal or text field.
 
 - A link Outer Office does not know shows a fixed banner, "Outer Office does not know this link", and no longer repeats the link's own words.

@@ -473,6 +473,10 @@ pub(crate) struct Handoff {
     pub(crate) person: String,
     /// The login the page cookie it sets will name, which must still stand when it is used.
     pub(crate) sign_in: String,
+    /// The SHA-256 of the nonce the asking browser holds in its hand-off cookie, which spending
+    /// the token needs back: a browser another person sent the address to has none. `None`
+    /// where the asker held no browser (the desktop app) or pages have an origin of their own.
+    pub(crate) binder: Option<String>,
     /// Unix seconds.
     pub(crate) expires: f64,
 }
@@ -1530,6 +1534,14 @@ fn top_level(headers: &HeaderMap) -> bool {
         == Some("document")
 }
 
+/// Whether a request for a frame is a browser loading a page: a navigation or a frame, or a
+/// client that sends no `Sec-Fetch-Dest`.
+fn loads_as_page(headers: &HeaderMap) -> bool {
+    headers
+        .get("sec-fetch-dest")
+        .is_none_or(|dest| dest == "document" || dest == "iframe")
+}
+
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct FrameQuery {
@@ -1575,6 +1587,16 @@ async fn handed_off(
         store.note(&page.id, "a hand-off spent, ended or for another page");
         return gone();
     };
+    if let Some(binder) = &handoff.binder {
+        let held = page_access::hand_nonce(headers).map(|nonce| sha256_hex(nonce.as_bytes()));
+        if held.as_deref() != Some(binder.as_str()) {
+            store.note(
+                &page.id,
+                "a hand-off used by a browser that did not ask for it",
+            );
+            return gone();
+        }
+    }
     let Some(viewer) = handoff_viewer(gateway, &store, &page, &handoff).await else {
         return gone();
     };
@@ -1660,6 +1682,11 @@ async fn frame(
     if let Some(token) = &query.handoff {
         let network = query.network.as_deref();
         return handed_off(&gateway, &id, token, network, &method, &headers).await;
+    }
+    // Another site's `<img>` or `<script>` for this address would otherwise write an "opened"
+    // audit record and mint a view token for the person whose cookie it carries.
+    if !loads_as_page(&headers) {
+        return gone();
     }
     let (store, page, viewer, limits) =
         match asked(&gateway, &id, &headers, (connection, certificates)).await {

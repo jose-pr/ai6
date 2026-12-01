@@ -171,6 +171,30 @@ fn page_cookie(headers: &HeaderMap) -> Option<&str> {
         .find_map(|cookie| named_cookie(cookie, PAGE_COOKIE))
 }
 
+/// The cookie a browser that asks for a hand-off is given, which the hand-off then needs back.
+pub(crate) const HAND_COOKIE: &str = "ai6_pages_hand";
+
+/// The `Set-Cookie` that holds `nonce` for `seconds`, scoped to the pages' base on the API's own
+/// origin, `SameSite=Lax`; `None` where pages have an origin of their own, where a request to
+/// the API cannot set a cookie for the pages.
+pub(crate) fn hand_cookie(gateway: &Gateway, nonce: &str, seconds: f64) -> Option<HeaderValue> {
+    let path = cookie_path(gateway)?;
+    let max_age = seconds.ceil().clamp(0.0, f64::from(u32::MAX)) as u64;
+    HeaderValue::from_str(&format!(
+        "{HAND_COOKIE}={nonce}; Path={path}; HttpOnly; Secure; SameSite=Lax; Max-Age={max_age}"
+    ))
+    .ok()
+}
+
+/// The hand-off cookie a request carries.
+pub(crate) fn hand_nonce(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get_all(COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find_map(|cookie| named_cookie(cookie, HAND_COOKIE))
+}
+
 /// The keyed digest that binds a page cookie to the sign-in it names.
 fn mark(gateway: &Gateway, sign_in: &str) -> Option<String> {
     let store = gateway.pages.as_ref()?;
