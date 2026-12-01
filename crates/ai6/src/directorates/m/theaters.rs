@@ -962,9 +962,9 @@ impl Theaters {
 
     /// Parses the text of a `theaters.toml`.
     pub fn parse(text: &str) -> Result<Self, TheaterError> {
-        let document: toml::Table =
-            toml::from_str(text).map_err(|e| TheaterError(e.to_string()))?;
-        Self::from_document(toml::Value::Table(document))
+        let document = crate::bootstrap::format::parse(Path::new(THEATERS_FILE), text)
+            .map_err(|e| TheaterError(e.to_string()))?;
+        Self::from_value(&document)
     }
 
     /// The Theaters of `theater` records, each the keys of a `[theater.<id>]` table, as a
@@ -973,14 +973,14 @@ impl Theaters {
         records: impl IntoIterator<Item = (String, serde_json::Value)>,
     ) -> Result<Self, TheaterError> {
         let theater: serde_json::Map<String, serde_json::Value> = records.into_iter().collect();
-        Self::from_document(serde_json::json!({ "theater": theater }))
+        let document = guatiao_serde::from_serde(serde_json::json!({ "theater": theater }))
+            .map_err(|e: serde_json::Error| TheaterError(e.to_string()))?;
+        Self::from_value(&document)
     }
 
-    fn from_document<'de, D>(document: D) -> Result<Self, TheaterError>
-    where
-        D: serde::Deserializer<'de>,
-        D::Error: std::fmt::Display,
-    {
+    /// The Theaters of a document read into guatiao's value, whatever format it came in: the one
+    /// reader of a Theater record.
+    fn from_value(document: &guatiao::Value) -> Result<Self, TheaterError> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Document {
@@ -1010,7 +1010,8 @@ impl Theaters {
             #[serde(default)]
             cables: CableReach,
         }
-        let document = Document::deserialize(document).map_err(|e| TheaterError(e.to_string()))?;
+        let document: Document =
+            guatiao_serde::adapt::from_value(document).map_err(|e| TheaterError(e.to_string()))?;
         let mut theaters = Self::default();
         for (id, definition) in document.theater {
             theaters.insert(Theater {
