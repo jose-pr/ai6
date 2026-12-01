@@ -1120,3 +1120,102 @@ async fn a_request_for_another_session_is_refused_without_a_card() {
     );
     relay.finished().await;
 }
+
+/// Opens a conversation on a fresh confirmed link whose agent asks leave for `kind` with
+/// `options`, sets `mode`, sends one message and returns every frame of the turn, answering the
+/// card (if one comes) with `allow`.
+async fn ask_with_options(kind: &str, options: Value, mode: &str, allow: bool) -> Vec<Value> {
+    let options = options.to_string();
+    let (served, mut relay, link_id) = setup_confirmed_agent(
+        AssistantConfig::default(),
+        &[("FAKE_ASK", kind), ("FAKE_ASK_OPTIONS", &options)],
+    )
+    .await;
+    let (mut socket, _) = open_ws_with_hello(&served, own_agent_hello(&served, &link_id)).await;
+    ws_send(&mut socket, json!({"type": "set_mode", "mode": mode})).await;
+    super::receive_until(&mut socket, |frame| frame["type"] == "permission_mode").await;
+    ws_send(&mut socket, json!({"type": "message", "text": "go"})).await;
+    let mut frames = Vec::new();
+    loop {
+        let frame = receive(&mut socket).await;
+        if frame["type"] == "entry" && frame["entry"]["role"] == "permission" {
+            ws_send(
+                &mut socket,
+                json!({"type": "permission", "request": frame["entry"]["data"]["id"], "allow": allow}),
+            )
+            .await;
+        }
+        let done = frame["type"] == "busy" && frame["busy"] == json!(false);
+        frames.push(frame);
+        if done {
+            break;
+        }
+    }
+    relay.finished().await;
+    frames
+}
+
+fn card_of(frames: &[Value]) -> Option<&Value> {
+    frames
+        .iter()
+        .find(|f| f["type"] == "entry" && f["entry"]["role"] == "permission")
+}
+
+#[tokio::test]
+async fn allow_once_sends_allow_once_and_allow_always_only_when_it_is_the_only_allowance() {
+    let always = json!({"optionId": "always", "name": "Always", "kind": "allow_always"});
+    let once = json!({"optionId": "yes", "name": "Once", "kind": "allow_once"});
+    let reject = json!({"optionId": "no", "name": "No", "kind": "reject_once"});
+    let odd = json!({"optionId": "odd", "name": "Odd", "kind": "something_else"});
+
+    // The allowances come always first: a click on Allow once still sends allow_once.
+    let frames = ask_with_options("execute", json!([always, once, reject]), "manual", true).await;
+    assert!(
+        joined_moneypenny_text(&frames).contains("asked:yes"),
+        "{frames:?}"
+    );
+    assert_eq!(
+        card_of(&frames).unwrap()["entry"]["data"]["allow_label"],
+        "Allow once"
+    );
+
+    // Only a permanent allowance: the card and a plan-mode automatic allowance say so.
+    let frames = ask_with_options("execute", json!([always, reject]), "manual", true).await;
+    let card = card_of(&frames).unwrap();
+    assert!(
+        card["entry"]["data"]["note"]
+            .as_str()
+            .is_some_and(|note| note.contains("permanently in your agent")),
+        "{card}"
+    );
+    assert!(
+        joined_moneypenny_text(&frames).contains("asked:always"),
+        "{frames:?}"
+    );
+    let frames = ask_with_options("read", json!([always, reject]), "plan", true).await;
+    assert!(
+        joined_moneypenny_text(&frames).contains("asked:always"),
+        "{frames:?}"
+    );
+    assert!(
+        frames.iter().any(|f| f["type"] == "entry"
+            && f["entry"]["role"] == "notice"
+            && f["entry"]["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("permanently in your agent"))),
+        "{frames:?}"
+    );
+
+    // No allowance at all, an option of another kind is not one: refused, with no card.
+    let frames = ask_with_options("execute", json!([odd, reject]), "manual", true).await;
+    assert!(card_of(&frames).is_none(), "{frames:?}");
+    assert!(
+        joined_moneypenny_text(&frames).contains("asked:no"),
+        "{frames:?}"
+    );
+    let frames = ask_with_options("read", json!([odd, reject]), "full_access", true).await;
+    assert!(
+        joined_moneypenny_text(&frames).contains("asked:no"),
+        "{frames:?}"
+    );
+}

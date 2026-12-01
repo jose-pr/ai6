@@ -1,6 +1,7 @@
 //! A scripted ACP agent on standard input and output, for the handler's tests. The script is
 //! in its environment: `FAKE_ECHO_ENV=NAME` makes its reply carry that variable's value,
-//! `FAKE_ASK=KIND` has it ask leave to use a tool of that kind and report the answer (`FAKE_ASK_SESSION=ID` asks as that session),
+//! `FAKE_ASK=KIND` has it ask leave to use a tool of that kind and report the answer
+//! (`FAKE_ASK_SESSION=ID` asks as that session, `FAKE_ASK_OPTIONS=JSON` offers those options),
 //! `FAKE_UNASKED=KIND` runs such a tool without asking, `FAKE_COST=AMOUNT` reports a cost,
 //! `FAKE_STOP=REASON` ends the turn with that stop reason, `FAKE_ERROR=1` fails the prompt,
 //! `FAKE_ERROR_DATA=JSON` fails it as an internal error carrying that `data`,
@@ -677,10 +678,12 @@ fn handle(
                                          "status": "pending", "rawInput": var("FAKE_ASK_INPUT")
                                              .and_then(|input| serde_json::from_str::<Value>(&input).ok())
                                              .unwrap_or_else(|| json!({"command": "git push origin main"}))},
-                            "options": [
-                                {"optionId": "yes", "name": "Allow", "kind": "allow_once"},
-                                {"optionId": "no", "name": "Reject", "kind": "reject_once"},
-                            ],
+                            "options": var("FAKE_ASK_OPTIONS")
+                                .and_then(|options| serde_json::from_str::<Value>(&options).ok())
+                                .unwrap_or_else(|| json!([
+                                    {"optionId": "yes", "name": "Allow", "kind": "allow_once"},
+                                    {"optionId": "no", "name": "Reject", "kind": "reject_once"},
+                                ])),
                         }),
                     )
                     .expect("a well-formed request");

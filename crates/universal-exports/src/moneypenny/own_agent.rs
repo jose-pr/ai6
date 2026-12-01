@@ -1354,11 +1354,12 @@ async fn handle_permission(
     let kind = tool_call["kind"].as_str().map(str::to_owned);
     let raw_input = tool_call.get("rawInput").cloned().unwrap_or(Value::Null);
     let options = params["options"].as_array().cloned().unwrap_or_default();
-    let allow_opt = pick_option(&options, &["allow_once", "allow_always"]).or_else(|| {
-        options
-            .first()
-            .and_then(|o| o["optionId"].as_str().map(str::to_owned))
-    });
+    // Allowing once is the only allowance a person's click or a mode gives; the permanent one is
+    // used only when the agent offers nothing else, and is then said so. An option of any other
+    // kind is never taken for an allowance.
+    let allow_once = pick_option(&options, &["allow_once"]);
+    let permanent = allow_once.is_none();
+    let allow_opt = allow_once.or_else(|| pick_option(&options, &["allow_always"]));
     let reject_opt = pick_option(&options, &["reject_once", "reject_always"]);
 
     let mode = assistant
@@ -1394,8 +1395,17 @@ async fn handle_permission(
         PermissionMode::Manual => Action::Ask,
     };
 
+    let action = match action {
+        Action::Allow | Action::Ask if allow_opt.is_none() => Action::Refuse,
+        other => other,
+    };
     match action {
-        Action::Allow => return select_outcome(allow_opt.as_deref()),
+        Action::Allow => {
+            if permanent {
+                note_permanent_allowance(&assistant, &conversation_id, &title);
+            }
+            return select_outcome(allow_opt.as_deref());
+        }
         Action::Refuse => return select_outcome(reject_opt.as_deref()),
         Action::Ask => {}
     }
@@ -1404,15 +1414,18 @@ async fn handle_permission(
     let (tx, rx) = oneshot::channel::<Option<bool>>();
     let bounds = assistant.config().bounds();
     let timeout = assistant.config().own_agent.permission_timeout.0;
-    let card = json!({
+    let mut card = json!({
         "id": request_id,
         "title": title,
         "kind": kind,
         "input": raw_input,
         "status": "pending",
-        "allow_label": "Allow once",
+        "allow_label": if permanent { "Allow permanently" } else { "Allow once" },
         "refuse_label": "Refuse",
     });
+    if permanent {
+        card["note"] = json!(PERMANENT_NOTE);
+    }
 
     {
         let mut desk = assistant.desk();
@@ -1457,6 +1470,26 @@ async fn handle_permission(
         conv.show_permission(updated);
     }
     outcome
+}
+
+const PERMANENT_NOTE: &str = "This allows it permanently in your agent.";
+
+/// Says in the conversation, and so in its log, that an automatic allowance was the permanent
+/// one, the only kind the agent offered.
+fn note_permanent_allowance(assistant: &Assistant, conversation_id: &str, title: &str) {
+    let bounds = assistant.config().bounds();
+    let mut desk = assistant.desk();
+    if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
+        conv.push(
+            Entry {
+                role: Role::Notice,
+                text: format!("Allowed {title}. {PERMANENT_NOTE}"),
+                at: now(),
+                data: None,
+            },
+            bounds,
+        );
+    }
 }
 
 fn pick_option(options: &[Value], wanted_kinds: &[&str]) -> Option<String> {
