@@ -4,6 +4,8 @@
 //! (`FAKE_ASK_SESSION=ID` asks as that session, `FAKE_ASK_OPTIONS=JSON` offers those options),
 //! `FAKE_ASK_FLOOD=N` sends N requests at once, `FAKE_IDLE_UPDATES=N` volunteers N message
 //! chunks after `session/new`,
+//! `FAKE_ASK_TITLE=TEXT` and `FAKE_TOOL_TITLE=TEXT` name the tool it asks about and the one it
+//! runs, `FAKE_COMMAND_PADDING=N` lengthens each `FAKE_COMMANDS` description by N bytes,
 //! `FAKE_MODE_UPDATES=1` has `session/set_mode` report a `current_mode_update`,
 //! `FAKE_UNASKED=KIND` runs such a tool without asking, `FAKE_COST=AMOUNT` reports a cost,
 //! `FAKE_STOP=REASON` ends the turn with that stop reason, `FAKE_ERROR=1` fails the prompt,
@@ -368,7 +370,14 @@ fn advertise(cx: &ConnectionTo<Client>) {
     if let Some(names) = var("FAKE_COMMANDS") {
         let commands: Vec<Value> = names
             .split(',')
-            .map(|name| json!({"name": name, "description": format!("the fake {name}")}))
+            .map(|name| {
+                let padding = "x".repeat(
+                    var("FAKE_COMMAND_PADDING")
+                        .and_then(|bytes| bytes.parse().ok())
+                        .unwrap_or(0),
+                );
+                json!({"name": name, "description": format!("the fake {name}{padding}")})
+            })
             .collect();
         update(
             cx,
@@ -684,7 +693,8 @@ fn handle(
                 if let Some(kind) = var("FAKE_UNASKED") {
                     update(
                         &cx,
-                        json!({"sessionUpdate": "tool_call", "toolCallId": "u1", "title": "Change a file",
+                        json!({"sessionUpdate": "tool_call", "toolCallId": "u1",
+                               "title": var("FAKE_TOOL_TITLE").unwrap_or_else(|| "Change a file".to_owned()),
                                "kind": kind, "status": "completed"}),
                     );
                 }
@@ -693,7 +703,9 @@ fn handle(
                         "session/request_permission",
                         json!({
                             "sessionId": var("FAKE_ASK_SESSION").unwrap_or_else(session_id),
-                            "toolCall": {"toolCallId": "t1", "title": "Use a tool", "kind": kind,
+                            "toolCall": {"toolCallId": "t1",
+                                         "title": var("FAKE_ASK_TITLE").unwrap_or_else(|| "Use a tool".to_owned()),
+                                         "kind": kind,
                                          "status": "pending", "rawInput": var("FAKE_ASK_INPUT")
                                              .and_then(|input| serde_json::from_str::<Value>(&input).ok())
                                              .unwrap_or_else(|| json!({"command": "git push origin main"}))},

@@ -1512,3 +1512,72 @@ async fn an_agent_that_fills_its_queue_faster_than_anyone_reads_is_cut_off() {
     until("the flooding agent to be cut off", || attached.ended()).await;
     relay.finished().await;
 }
+
+#[tokio::test]
+async fn what_an_agent_names_is_cut_and_its_commands_are_checked_and_its_input_is_cut() {
+    let mut gateway = ai6::AssistantGatewayLimits::default();
+    gateway.result_chars = ai6::Limit::at(64);
+    let config = own_agent_config(json!({"card_input_bytes": 100}))
+        .with_gateway_limits(gateway)
+        .unwrap();
+    let long = "T".repeat(500);
+    let tool = "U".repeat(500);
+    let big = json!({"command": "A".repeat(1000)}).to_string();
+    let (served, mut relay, link_id) = setup_confirmed_agent(
+        config,
+        &[
+            ("FAKE_ASK", "execute"),
+            ("FAKE_ASK_TITLE", &long),
+            ("FAKE_ASK_INPUT", &big),
+            ("FAKE_UNASKED", "read"),
+            ("FAKE_TOOL_TITLE", &tool),
+            ("FAKE_COMMANDS", "ok,bad name!,fine"),
+            ("FAKE_COMMAND_PADDING", "500"),
+        ],
+    )
+    .await;
+    let (mut socket, ready) = open_ws_with_hello(&served, own_agent_hello(&served, &link_id)).await;
+    let conversation = ready["conversation"].as_str().unwrap().to_owned();
+    super::receive_until(&mut socket, |frame| frame["type"] == "agent_options").await;
+    ws_send(&mut socket, json!({"type": "message", "text": "go"})).await;
+    let mut frames = Vec::new();
+    loop {
+        let frame = receive(&mut socket).await;
+        if frame["type"] == "entry" && frame["entry"]["role"] == "permission" {
+            ws_send(
+                &mut socket,
+                json!({"type": "permission", "request": frame["entry"]["data"]["id"], "allow": false}),
+            )
+            .await;
+        }
+        let done = frame["type"] == "busy" && frame["busy"] == json!(false);
+        frames.push(frame);
+        if done {
+            break;
+        }
+    }
+    let card = card_of(&frames).unwrap()["entry"]["data"].clone();
+    assert!(card["title"].as_str().unwrap().len() <= 100, "{card}");
+    let input = card["input"].as_str().unwrap();
+    assert!(input.len() <= 110, "{input}");
+    assert!(input.ends_with("..."), "{input}");
+    assert!(
+        !serde_json::to_string(&frames)
+            .unwrap()
+            .contains(&"U".repeat(150)),
+        "tool titles are cut"
+    );
+    let commands = served
+        .gateway
+        .assistant()
+        .unwrap()
+        .desk()
+        .store
+        .conversations[&conversation]
+        .commands
+        .clone();
+    let names: Vec<&str> = commands.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["ok", "fine"]);
+    assert!(commands.iter().all(|c| c.description.len() <= 64));
+    relay.finished().await;
+}

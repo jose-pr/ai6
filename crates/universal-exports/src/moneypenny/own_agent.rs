@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use agent_client_protocol::{
     Client, ConnectionTo, Responder, UntypedMessage, on_receive_notification, on_receive_request,
 };
-use ai6::{AssistantEvent, EVENT_COMPLETED, EVENT_FAILED, EVENT_TEXT, EVENT_TOOL};
+use ai6::{AssistantEvent, EVENT_COMMANDS, EVENT_COMPLETED, EVENT_FAILED, EVENT_TEXT, EVENT_TOOL};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
@@ -23,15 +23,17 @@ use super::store::{
     AgentConfigOption, AgentOptionChoice, AgentOptions, Bounds, Entry, PermissionMode, Role, Runner,
 };
 use super::{
-    Assistant, AssistantConfig, Desk, apply_event, assistant_settings, cut, guide, knowledge, now,
-    or_unknown, recap_with_heading, stopped,
+    Assistant, AssistantConfig, Desk, announced, apply_event, assistant_settings, cut, guide,
+    knowledge, now, or_unknown, recap_with_heading, stopped,
 };
 use crate::{Gateway, Person, resolve_signed_in};
 
 const LOST_LINK_NOTICE: &str = "Your agent is not connected.";
 const BUSY_LINK_NOTICE: &str = "Your agent is busy in another conversation.";
-/// Tool calls of one turn remembered by ID: what an agent says is bounded, whatever it sends.
+/// Tool calls of one turn remembered by ID, and commands taken from one announcement: what an
+/// agent says is bounded, whatever it sends.
 const SEEN_TOOLS_MOST: usize = 1024;
+const COMMANDS_MOST: usize = 256;
 
 /// Commands delivered to a live own-agent ACP session worker.
 pub(crate) enum Command {
@@ -1349,7 +1351,7 @@ fn handle_session_update(
                 if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
                     conv.heard_at = now();
                     let mut event = AssistantEvent::new(EVENT_TOOL, None);
-                    event.tools = vec![title.to_owned()];
+                    event.tools = vec![cut(title, cfg.own_agent.card_input_bytes.or_max())];
                     apply_event(conv, &event, bounds);
                 }
             }
@@ -1381,16 +1383,19 @@ fn handle_session_update(
         }
         "available_commands_update" => {
             if let Some(cmds) = update["availableCommands"].as_array() {
-                let commands: Vec<ai6::AssistantCommand> = cmds
+                let mut event = AssistantEvent::new(EVENT_COMMANDS, None);
+                event.commands = cmds
                     .iter()
+                    .take(COMMANDS_MOST)
                     .filter_map(|cmd| {
                         Some(ai6::AssistantCommand {
                             name: cmd["name"].as_str()?.to_owned(),
                             description: cmd["description"].as_str().unwrap_or_default().to_owned(),
-                            input_hint: None,
+                            input_hint: cmd["input"]["hint"].as_str().map(str::to_owned),
                         })
                     })
                     .collect();
+                let commands = announced(&event, &cfg);
                 let mut desk = assistant.desk();
                 if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
                     conv.commands = commands;
@@ -1419,11 +1424,13 @@ async fn handle_permission(
     params: Value,
 ) -> Value {
     let tool_call = &params["toolCall"];
-    let title = tool_call["title"]
-        .as_str()
-        .unwrap_or("Use a tool")
-        .to_owned();
-    let kind = tool_call["kind"].as_str().map(str::to_owned);
+    let cfg = assistant.config();
+    let card_bytes = cfg.own_agent.card_input_bytes.or_max();
+    let title = cut(
+        tool_call["title"].as_str().unwrap_or("Use a tool"),
+        card_bytes,
+    );
+    let kind = tool_call["kind"].as_str().map(|kind| cut(kind, KIND_BYTES));
     let raw_input = tool_call.get("rawInput").cloned().unwrap_or(Value::Null);
     let options = params["options"].as_array().cloned().unwrap_or_default();
     // Allowing once is the only allowance a person's click or a mode gives; the permanent one is
@@ -1483,7 +1490,6 @@ async fn handle_permission(
     }
 
     // Only so many requests wait for the person at once; the agent's next one is refused.
-    let cfg = assistant.config();
     let waiting = assistant
         .desk()
         .pending_permissions
@@ -1496,13 +1502,14 @@ async fn handle_permission(
 
     let request_id = format!("perm-{}", Uuid::new_v4().simple());
     let (tx, rx) = oneshot::channel::<Option<bool>>();
-    let bounds = assistant.config().bounds();
-    let timeout = assistant.config().own_agent.permission_timeout.0;
+    let bounds = cfg.bounds();
+    let timeout = cfg.own_agent.permission_timeout.0;
+    let input = shown_input(&raw_input, card_bytes);
     let mut card = json!({
         "id": request_id,
         "title": title,
         "kind": kind,
-        "input": raw_input,
+        "input": input,
         "status": "pending",
         "allow_label": if permanent { "Allow permanently" } else { "Allow once" },
         "refuse_label": "Refuse",
@@ -1574,6 +1581,23 @@ fn note_permanent_allowance(assistant: &Assistant, conversation_id: &str, title:
             bounds,
         );
     }
+}
+
+/// What a card names as a tool's kind: a word, never a paragraph.
+const KIND_BYTES: usize = 32;
+
+/// A tool's input for the card: its JSON as text, cut to `limit` bytes.
+fn shown_input(input: &Value, limit: usize) -> Value {
+    if input.is_null() {
+        return Value::Null;
+    }
+    let text = input.to_string();
+    let shown = cut(&text, limit);
+    Value::String(if shown.len() < text.len() {
+        format!("{shown}...")
+    } else {
+        shown
+    })
 }
 
 fn pick_option(options: &[Value], wanted_kinds: &[&str]) -> Option<String> {
