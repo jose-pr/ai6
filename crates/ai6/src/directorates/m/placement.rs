@@ -405,71 +405,111 @@ impl StationFacts {
     /// capacity, nothing running, no Theaters, handlers and resources unknown, and the
     /// default resource limits.
     pub fn from_record(record: &StationRecord, now: f64, window: Duration, load: usize) -> Self {
-        let info = record.info();
-        let strings = |key: &str| {
-            info.get(key)
-                .and_then(serde_json::Value::as_array)
-                .map(|values| {
-                    values
-                        .iter()
-                        .filter_map(serde_json::Value::as_str)
-                        .map(str::to_owned)
-                        .collect::<Vec<_>>()
-                })
-        };
+        let info = StationInfo::of_record(record.info());
         let silent = (now - record.seen()).max(0.0);
-        let labels = info
-            .get("labels")
-            .and_then(serde_json::Value::as_object)
-            .map(|labels| {
-                labels
-                    .iter()
-                    .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let theaters = info
-            .get("theaters")
-            .and_then(|value| serde_json::from_value::<Vec<TheaterSummary>>(value.clone()).ok())
-            .unwrap_or_default();
         Self {
             station: record.station().to_owned(),
             healthy: silent <= window.as_secs_f64(),
             silent_for: silent as u64,
-            roles: strings("roles").unwrap_or_default(),
-            capacity: info
-                .get("capacity")
-                .and_then(serde_json::Value::as_u64)
-                .and_then(|capacity| usize::try_from(capacity).ok())
-                .unwrap_or_default(),
+            roles: info.roles,
+            capacity: info.capacity,
             load,
-            running: info
-                .get("running")
-                .and_then(serde_json::Value::as_u64)
-                .and_then(|running| usize::try_from(running).ok())
-                .unwrap_or_default(),
-            labels,
-            checkouts: strings("operations").unwrap_or_default(),
-            handlers: strings("handlers"),
-            theaters,
-            resources: info
-                .get("resources")
-                .and_then(|value| serde_json::from_value(value.clone()).ok()),
-            limits: info
-                .get("resource_limits")
-                .and_then(|value| serde_json::from_value(value.clone()).ok())
-                .unwrap_or_default(),
+            running: info.running,
+            labels: info.labels,
+            checkouts: info.operations,
+            handlers: info.handlers,
+            theaters: info.theaters,
+            resources: info.resources,
+            limits: info.resource_limits,
             declined: info
-                .get("declined")
-                .and_then(serde_json::Value::as_object)
-                .map(|declined| {
-                    declined
-                        .iter()
-                        .filter(|(_, until)| until.as_f64().is_some_and(|until| until > now))
-                        .map(|(key, _)| key.clone())
-                        .collect()
-                })
-                .unwrap_or_default(),
+                .declined
+                .into_iter()
+                .filter(|(_, until)| *until > now)
+                .map(|(key, _)| key)
+                .collect(),
+        }
+    }
+}
+
+/// What a Station publishes at check-in that placement reads, one declaration for the publisher
+/// ([`StationInfo::write_to`]) and the reader ([`StationInfo::of_record`]).
+///
+/// A key that is missing or does not read claims nothing: no roles, no capacity, nothing
+/// running, no Theaters, handlers and resources unknown, and the default resource limits.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct StationInfo {
+    /// Station roles.
+    pub roles: Vec<String>,
+    /// Mission capacity.
+    pub capacity: usize,
+    /// Runs running.
+    pub running: usize,
+    /// Its labels.
+    pub labels: BTreeMap<String, String>,
+    /// Operations whose checkout it has.
+    pub operations: Vec<String>,
+    /// AgentHandler providers it can run; `None` when it did not report them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handlers: Option<Vec<String>>,
+    /// Theaters it reaches.
+    pub theaters: Vec<TheaterSummary>,
+    /// Its host's CPU and memory; `None` when not sampled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resources: Option<Resources>,
+    /// When it and its Theaters are too short of resources for new Missions.
+    pub resource_limits: ResourceLimits,
+    /// The briefs it gave back, by Registry key, and until when (Unix seconds).
+    #[serde(skip)]
+    pub declined: BTreeMap<String, f64>,
+}
+
+impl guatiao::ToValue for StationInfo {
+    fn to_value_in(&self, alloc: guatiao::Alloc) -> Result<guatiao::Value, guatiao::ValueError> {
+        guatiao_serde::adapt::to_value_in(self, alloc)
+    }
+}
+
+impl guatiao::FromValue for StationInfo {
+    const KINDS: guatiao::Kinds = guatiao::Kinds::MAP;
+
+    fn from_value(value: &guatiao::Value) -> Result<Self, guatiao::MapError> {
+        let map = <&guatiao::Map>::try_from(value)?;
+        fn key<T: guatiao::FromValue>(map: &guatiao::Map, key: &str) -> Option<T> {
+            T::from_value(map.get(key)?).ok()
+        }
+        fn nested<T: serde::de::DeserializeOwned>(map: &guatiao::Map, key: &str) -> Option<T> {
+            guatiao_serde::adapt::from_value(map.get(key)?).ok()
+        }
+        Ok(Self {
+            roles: key(map, "roles").unwrap_or_default(),
+            capacity: key(map, "capacity").unwrap_or_default(),
+            running: key(map, "running").unwrap_or_default(),
+            labels: key(map, "labels").unwrap_or_default(),
+            operations: key(map, "operations").unwrap_or_default(),
+            handlers: key(map, "handlers"),
+            theaters: nested(map, "theaters").unwrap_or_default(),
+            resources: nested(map, "resources"),
+            resource_limits: nested(map, "resource_limits").unwrap_or_default(),
+            declined: nested(map, "declined").unwrap_or_default(),
+        })
+    }
+}
+
+impl StationInfo {
+    /// What a Registry check-in says.
+    pub fn of_record(info: &BTreeMap<String, serde_json::Value>) -> Self {
+        let document = serde_json::Value::Object(info.clone().into_iter().collect());
+        guatiao_serde::from_serde(&document)
+            .ok()
+            .and_then(|value| <Self as guatiao::FromValue>::from_value(&value).ok())
+            .unwrap_or_default()
+    }
+
+    /// Writes its keys into a check-in under the names `of_record` reads.
+    pub fn write_to(&self, info: &mut BTreeMap<String, serde_json::Value>) {
+        if let Ok(serde_json::Value::Object(keys)) = serde_json::to_value(self) {
+            info.extend(keys);
         }
     }
 }
@@ -1182,6 +1222,31 @@ mod tests {
             limits: ResourceLimits::default(),
             declined: Vec::new(),
         }
+    }
+
+    #[test]
+    fn what_a_station_publishes_is_what_placement_reads_and_a_key_that_does_not_read_claims_nothing()
+     {
+        let info = StationInfo {
+            roles: vec!["execution".to_owned()],
+            capacity: 3,
+            running: 1,
+            labels: BTreeMap::from([("site".to_owned(), "a".to_owned())]),
+            operations: vec!["G".to_owned()],
+            handlers: Some(vec!["claude".to_owned()]),
+            resources: Some(Resources::default()),
+            ..StationInfo::default()
+        };
+        let mut published = BTreeMap::new();
+        info.write_to(&mut published);
+        assert_eq!(StationInfo::of_record(&published), info);
+        published.insert("capacity".to_owned(), serde_json::json!("many"));
+        published.insert("resources".to_owned(), serde_json::json!("not resources"));
+        published.insert("declined".to_owned(), serde_json::json!({"k": 5.0}));
+        let read = StationInfo::of_record(&published);
+        assert_eq!((read.capacity, read.resources), (0, None));
+        assert_eq!(read.roles, ["execution"], "the other keys still read");
+        assert_eq!(read.declined["k"], 5.0);
     }
 
     #[test]
