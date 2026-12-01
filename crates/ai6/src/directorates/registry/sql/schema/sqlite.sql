@@ -712,6 +712,13 @@ CREATE TABLE IF NOT EXISTS ai6_agent_links (
 CREATE INDEX IF NOT EXISTS ai6_agent_links_person ON ai6_agent_links (person);
 CREATE INDEX IF NOT EXISTS ai6_agent_links_peer ON ai6_agent_links (peer);
 
+CREATE TABLE IF NOT EXISTS ai6_agent_link_codes (
+    digest TEXT PRIMARY KEY NOT NULL,
+    person TEXT NOT NULL,
+    expires REAL NOT NULL,
+    revision INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS ai6_principals (
     id TEXT PRIMARY KEY,
     record TEXT NOT NULL,

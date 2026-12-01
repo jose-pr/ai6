@@ -5361,6 +5361,82 @@
               "title": "Connections not yet linked",
               "description": "Connections held at once that are not yet a person's link: proving, or presenting a code.",
               "default": 8
+            },
+            "unlinked_per_address": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Connections not yet linked, per address",
+              "description": "Connections from one address that are not yet a person's link and whose key is unknown: presenting a code. A linked key does not use one.",
+              "default": 2
+            },
+            "sockets_per_address": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Sockets proving a key, per address",
+              "description": "Sockets from one address that have not finished proving a key; waiting for the first message costs no thread.",
+              "default": 32
+            },
+            "proof_timeout": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A key is proved within",
+              "description": "Seconds a socket has to finish proving its key; kept under `hello_timeout`, which also covers the code.",
+              "default": 5.0
+            },
+            "connections_per_person": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Live links per person",
+              "description": "Live connections one person's links may hold in all; a link holds one, and a new one replaces its old.",
+              "default": 4
+            },
+            "refusal_window": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Refused codes are audited once per",
+              "description": "Seconds over which refused codes from one address are written to the audit log as one record with a count.",
+              "default": 60.0
             }
           },
           "additionalProperties": false,
@@ -5375,7 +5451,12 @@
             "hello_timeout": 30.0,
             "permission_timeout": 120.0,
             "idle_ping": 30.0,
-            "unlinked": 8
+            "unlinked": 8,
+            "unlinked_per_address": 2,
+            "sockets_per_address": 32,
+            "proof_timeout": 5.0,
+            "connections_per_person": 4,
+            "refusal_window": 60.0
           }
         }
       },
@@ -13603,8 +13684,30 @@
                     }
                   ],
                   "title": "Links kept",
-                  "description": "Links to a person's own agent kept, revoked ones included.",
+                  "description": "Links to a person's own agents that stand; a revoked one is no longer counted.",
                   "default": 100000
+                },
+                "revoked_keep": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "format": "seconds"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "none"
+                      ],
+                      "x-enum-labels": {
+                        "none": "No limit"
+                      }
+                    }
+                  ],
+                  "format": "seconds",
+                  "title": "Keep a revoked link for",
+                  "description": "Seconds a revoked link is kept for the person to see; past it the next bind removes it.",
+                  "default": 7776000.0
                 },
                 "text_bytes": {
                   "anyOf": [
@@ -13634,6 +13737,7 @@
               "default": {
                 "record_bytes": 4096,
                 "links": 100000,
+                "revoked_keep": 7776000.0,
                 "text_bytes": 512
               }
             },
@@ -16947,6 +17051,7 @@
             "agent_links": {
               "record_bytes": 4096,
               "links": 100000,
+              "revoked_keep": 7776000.0,
               "text_bytes": 512
             },
             "agent_roles": {

@@ -767,6 +767,31 @@ pub struct AssistantOwnAgentLimits {
     #[schema(title = "Connections not yet linked")]
     #[map(default = AssistantOwnAgentLimits::default().unlinked)]
     pub unlinked: Limit,
+    /// Connections from one address that are not yet a person's link and whose key is unknown:
+    /// presenting a code. A linked key does not use one.
+    #[schema(title = "Connections not yet linked, per address")]
+    #[map(default = AssistantOwnAgentLimits::default().unlinked_per_address)]
+    pub unlinked_per_address: Limit,
+    /// Sockets from one address that have not finished proving a key; waiting for the first
+    /// message costs no thread.
+    #[schema(title = "Sockets proving a key, per address")]
+    #[map(default = AssistantOwnAgentLimits::default().sockets_per_address)]
+    pub sockets_per_address: Limit,
+    /// Seconds a socket has to finish proving its key; kept under `hello_timeout`, which also
+    /// covers the code.
+    #[schema(title = "A key is proved within")]
+    #[map(default = AssistantOwnAgentLimits::default().proof_timeout)]
+    pub proof_timeout: Seconds,
+    /// Live connections one person's links may hold in all; a link holds one, and a new one
+    /// replaces its old.
+    #[schema(title = "Live links per person")]
+    #[map(default = AssistantOwnAgentLimits::default().connections_per_person)]
+    pub connections_per_person: Limit,
+    /// Seconds over which refused codes from one address are written to the audit log as one
+    /// record with a count.
+    #[schema(title = "Refused codes are audited once per")]
+    #[map(default = AssistantOwnAgentLimits::default().refusal_window)]
+    pub refusal_window: Seconds,
 }
 
 impl Default for AssistantOwnAgentLimits {
@@ -779,6 +804,11 @@ impl Default for AssistantOwnAgentLimits {
             permission_timeout: Seconds::new(120),
             idle_ping: Seconds::new(30),
             unlinked: Limit::at(8),
+            unlinked_per_address: Limit::at(2),
+            sockets_per_address: Limit::at(32),
+            proof_timeout: Seconds::new(5),
+            connections_per_person: Limit::at(4),
+            refusal_window: Seconds::new(60),
         }
     }
 }
@@ -796,6 +826,8 @@ impl AssistantOwnAgentLimits {
             ("hello_timeout", self.hello_timeout),
             ("permission_timeout", self.permission_timeout),
             ("idle_ping", self.idle_ping),
+            ("proof_timeout", self.proof_timeout),
+            ("refusal_window", self.refusal_window),
         ] {
             if seconds.0.is_zero() {
                 return Err(format!("assistant.own_agent.{key}: more than 0"));
@@ -807,6 +839,9 @@ impl AssistantOwnAgentLimits {
                 ("links_per_person", self.links_per_person),
                 ("frame_bytes", self.frame_bytes),
                 ("unlinked", self.unlinked),
+                ("unlinked_per_address", self.unlinked_per_address),
+                ("sockets_per_address", self.sockets_per_address),
+                ("connections_per_person", self.connections_per_person),
             ],
         )
     }
@@ -818,7 +853,7 @@ impl AssistantOwnAgentLimits {
     }
 }
 
-const OWN_AGENT_PACE: &[&str] = &["idle_ping"];
+const OWN_AGENT_PACE: &[&str] = &["idle_ping", "refusal_window"];
 
 /// The keys of each table that pace work rather than bound it: never a weakening.
 const DESK_PACE: &[&str] = &[
@@ -1103,6 +1138,11 @@ default_ttl = 3600",
             "permission_timeout",
             "idle_ping",
             "unlinked",
+            "unlinked_per_address",
+            "sockets_per_address",
+            "proof_timeout",
+            "connections_per_person",
+            "refusal_window",
         ] {
             let zero: AssistantOwnAgentLimits = from_toml(&format!("{key} = 0")).unwrap();
             let refused = zero.validate().unwrap_err();

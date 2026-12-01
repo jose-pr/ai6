@@ -291,4 +291,18 @@ pub(super) const STEPS: &[Step] = &[
                    person TEXT NOT NULL, peer TEXT NOT NULL, record TEXT NOT NULL, \
                    revision BIGINT NOT NULL)",
     },
+    Step {
+        name: "018.agent_link_codes",
+        table: "ai6_agent_link_codes",
+        column: "digest",
+        retires: false,
+        into: "",
+        #[cfg(feature = "sqlite")]
+        sqlite: "CREATE TABLE ai6_agent_link_codes (digest TEXT PRIMARY KEY NOT NULL, \
+                 person TEXT NOT NULL, expires REAL NOT NULL, revision INTEGER NOT NULL)",
+        #[cfg(feature = "postgres")]
+        postgres: "CREATE TABLE ai6_agent_link_codes (digest TEXT PRIMARY KEY NOT NULL, \
+                   person TEXT NOT NULL, expires DOUBLE PRECISION NOT NULL, \
+                   revision BIGINT NOT NULL)",
+    },
 ];

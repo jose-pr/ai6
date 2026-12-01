@@ -650,6 +650,12 @@ pub struct UnexSettings {
     /// nothing else names one. Default: the platform's state directory.
     #[schema(title = "Gateway state directory")]
     pub state_dir: Option<PathBuf>,
+    /// The key file the gateway proves itself with to the relays of people's own agents, made the
+    /// first time (Noise). Gateways that serve the agent link behind one address must share it,
+    /// or each relay must pin the gateway it dials. Default: `moneypenny/agent-link-identity` in
+    /// the gateway's state directory.
+    #[schema(title = "The gateway's key for agent links")]
+    pub agent_link_identity: Option<PathBuf>,
     /// `[unex.plugins]`.
     #[schema(title = "Provider libraries")]
     #[map(default)]
@@ -798,6 +804,22 @@ impl Located<Bootstrap> {
         match &self.value.unex.liaison.identity {
             Some(path) => Ok(path.clone()),
             None => Ok(self.unex_state_dir()?.join("liaison").join("identity")),
+        }
+    }
+
+    /// The key the gateway proves itself with to relays of people's own agents: `[unex]
+    /// agent_link_identity`, else `moneypenny/agent-link-identity` in the gateway's state directory.
+    ///
+    /// # Errors
+    ///
+    /// As [`unex_state_dir`](Self::unex_state_dir).
+    pub fn agent_link_identity(&self) -> Result<PathBuf, BootstrapError> {
+        match &self.value.unex.agent_link_identity {
+            Some(path) => Ok(path.clone()),
+            None => Ok(self
+                .unex_state_dir()?
+                .join("moneypenny")
+                .join("agent-link-identity")),
         }
     }
 
@@ -1438,6 +1460,10 @@ impl Bootstrap {
             .map(|secret| secret.relative_to(dir));
         unex.factor_key = unex.factor_key.take().map(|key| key.relative_to(dir));
         unex.state_dir = unex.state_dir.take().map(|state| beside(dir, &state));
+        unex.agent_link_identity = unex
+            .agent_link_identity
+            .take()
+            .map(|identity| beside(dir, &identity));
         unex.pages.dir = unex.pages.dir.take().map(|pages| beside(dir, &pages));
         unex.plugins.resolve(dir);
         for (what, secret) in [
@@ -2081,6 +2107,10 @@ mod tests {
             "the floor for that key, checked as it is read",
         ),
         (".unex.state_dir", "the gateway's state directory"),
+        (
+            ".unex.agent_link_identity",
+            "the key the gateway proves itself with to relays, read when it starts",
+        ),
         (
             ".unex.plugins",
             "the table for sign-in libraries loaded at start",

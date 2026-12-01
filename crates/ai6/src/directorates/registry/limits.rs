@@ -639,10 +639,14 @@ pub struct AgentLinkLimits {
     #[schema(title = "Largest link record", format = "bytes")]
     #[map(default = AgentLinkLimits::default().record_bytes)]
     pub record_bytes: Limit,
-    /// Links to a person's own agent kept, revoked ones included.
+    /// Links to a person's own agents that stand; a revoked one is no longer counted.
     #[schema(title = "Links kept")]
     #[map(default = AgentLinkLimits::default().links)]
     pub links: Limit,
+    /// Seconds a revoked link is kept for the person to see; past it the next bind removes it.
+    #[schema(title = "Keep a revoked link for")]
+    #[map(default = AgentLinkLimits::default().revoked_keep)]
+    pub revoked_keep: TimeLimit,
     /// Bytes of a link's label, person and peer ID.
     #[schema(title = "Longest link label", format = "bytes")]
     #[map(default = AgentLinkLimits::default().text_bytes)]
@@ -654,6 +658,7 @@ impl Default for AgentLinkLimits {
         Self {
             record_bytes: Limit::at(4 * KIB),
             links: Limit::at(100_000),
+            revoked_keep: TimeLimit::secs(90 * 24 * 3_600),
             text_bytes: Limit::at(512),
         }
     }

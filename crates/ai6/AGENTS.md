@@ -903,9 +903,11 @@ pub struct AssistantPageLimits { pub max_file_bytes, max_page_bytes, max_page_fi
 #[non_exhaustive] pub enum PageNetwork { Open, Own, None }   // serde lowercase; default Own; as_str(), tighter(other)
 impl AssistantSettings { pub fn pages(&self) -> &AssistantPageLimits;
                          pub fn with_pages(self, pages: AssistantPageLimits) -> Self; }
-pub struct AssistantOwnAgentLimits { pub code_ttl, hello_timeout, permission_timeout, idle_ping: Seconds,
-    pub links_per_person, frame_bytes, unlinked: Limit }   // [assistant.own_agent]: 300 s, 30 s, 120 s, 30 s; 4, 1 MiB, 8;
-    // validate() refuses a zero; weakenings() reports every raised bound but idle_ping (pace)
+pub struct AssistantOwnAgentLimits { pub code_ttl, hello_timeout, permission_timeout, idle_ping,
+    proof_timeout, refusal_window: Seconds, pub links_per_person, frame_bytes, unlinked, unlinked_per_address,
+    sockets_per_address, connections_per_person: Limit }   // [assistant.own_agent]: 300 s, 30 s, 120 s, 30 s, 5 s, 60 s;
+    // 4, 1 MiB, 8, 2, 32, 4; validate() refuses a zero; weakenings() reports every raised bound but idle_ping and
+    // refusal_window (pace)
 impl AssistantSettings { pub fn own_agent(&self) -> &AssistantOwnAgentLimits;
                          pub fn with_own_agent(self, own_agent: AssistantOwnAgentLimits) -> Self; }
 // AssistantLimits also images (4) and image_bytes (5 MiB): what one message carries.
@@ -1246,6 +1248,7 @@ impl Located<Bootstrap> {
     pub fn pages_dir(&self) -> Result<PathBuf, BootstrapError>;          // [unex.pages] dir, else pages/ in unex_state_dir()
     pub fn pages_listen(&self) -> SocketAddr;                            // [unex.pages] listen
     pub fn liaison_identity(&self) -> Result<PathBuf, BootstrapError>;   // [unex.liaison] identity, else liaison/identity in unex_state_dir()
+    pub fn agent_link_identity(&self) -> Result<PathBuf, BootstrapError>;   // [unex] agent_link_identity (gateways serving the agent link behind one address share one), else moneypenny/agent-link-identity in unex_state_dir()
     pub fn unex_weakenings(&self) -> Vec<String>;
 }
 pub struct SearchPath { pub explicit: Option<PathBuf>, pub variable: Option<(String, PathBuf)>, pub candidates: Vec<PathBuf> }
@@ -1339,7 +1342,7 @@ pub struct SignInPolicyProvider { provider: String /* default "coqui_signin_rule
 /// that stands, else the latest revoked), `revoke_agent_link(id, at)` (a revoked link keeps its
 /// first time and its record), `touch_agent_link(id, at, within)`. Files `agent-links/ID.json`;
 /// SQL table `ai6_agent_links` (step `017.agent_links`); limits at `[registry.limits.agent_links]`
-/// (`AgentLinkLimits`: record_bytes, links, text_bytes).
+/// (`AgentLinkLimits`: record_bytes, links (standing ones), text_bytes, revoked_keep 90 days); files `agent-link-codes/DIGEST.json`, table `ai6_agent_link_codes` (step `018.agent_link_codes`).
 /// Personal API keys. The Registry holds the record (`ApiKeyRecord`: id = the key provider's
 /// account ID, account, owner, owner_name, name, scopes `ACTION@SCOPE`, created_at, expires_at,
 /// last_used_at); the secret and its hash are the key provider's. `ApiKeyStore`: `put_api_key`,

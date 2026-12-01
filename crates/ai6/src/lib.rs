@@ -187,7 +187,9 @@ pub use directorates::registry::accounts::{
     LoginRequest, LoginRequestAction, LoginState, QuotaWindow, RenewalLease, UsageRequest,
     choose_account,
 };
-pub use directorates::registry::agent_links::{AgentLinkBind, AgentLinkRecord, AgentLinkStore};
+pub use directorates::registry::agent_links::{
+    AgentLinkBind, AgentLinkRecord, AgentLinkStore, CodeBind,
+};
 pub use directorates::registry::agent_records::{
     AgentOutcome, AgentOutcomeReport, AgentRecord, AgentTally, ModelTenure, NO_OPERATION,
     OperationRecord,

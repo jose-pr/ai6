@@ -747,6 +747,80 @@ mod tests {
     }
 
     #[test]
+    fn a_registry_from_before_agent_link_codes_gains_the_table() {
+        use crate::bounds::Limit;
+        use crate::directorates::registry::agent_links::{
+            AgentLinkRecord, AgentLinkStore, CodeBind,
+        };
+
+        on_each_database(|location| {
+            let old = SqlRegistry::open(location).unwrap();
+            old.check_in("worker", Default::default()).unwrap();
+            old.bind_agent_link(
+                &AgentLinkRecord::new("l1", "alice", "laptop", "sha256:aa", 10.0),
+                Limit::at(4),
+            )
+            .unwrap();
+            alter(&old, "DROP TABLE ai6_agent_link_codes");
+            alter(
+                &old,
+                "DELETE FROM ai6_schema_steps WHERE name = '018.agent_link_codes'",
+            );
+
+            let upgraded = SqlRegistry::open(location).unwrap();
+            assert!(step_names(&upgraded).contains(&"018.agent_link_codes".to_owned()));
+            assert_eq!(upgraded.agent_links(None).unwrap().len(), 1, "links kept");
+            upgraded
+                .put_agent_link_code("d1", "alice", 1_000.0, 10.0)
+                .unwrap();
+            let reopened = SqlRegistry::open(location).unwrap();
+            assert!(matches!(
+                reopened
+                    .bind_agent_link_by_code("d1", "l2", "x", "sha256:bb", 20.0, Limit::at(4))
+                    .unwrap(),
+                CodeBind::Bound(_)
+            ));
+            assert_eq!(step_records(&upgraded), step_records(&reopened));
+        });
+    }
+
+    #[test]
+    fn an_unreadable_agent_link_row_still_counts_as_standing_for_its_key_and_person() {
+        use crate::bounds::Limit;
+        use crate::directorates::registry::agent_links::{
+            AgentLinkBind, AgentLinkRecord, AgentLinkStore,
+        };
+
+        on_each_database(|location| {
+            let registry = SqlRegistry::open(location).unwrap();
+            alter(
+                &registry,
+                "INSERT INTO ai6_agent_links (link_id, person, peer, record, revision) \
+                 VALUES ('broken', 'alice', 'sha256:aa', 'not json', 1)",
+            );
+            let bind = |id: &str, person: &str, peer: &str, per_person: u64| {
+                registry
+                    .bind_agent_link(
+                        &AgentLinkRecord::new(id, person, "laptop", peer, 10.0),
+                        Limit::at(per_person),
+                    )
+                    .unwrap()
+            };
+            assert_eq!(
+                bind("l1", "bob", "sha256:aa", 4),
+                AgentLinkBind::PeerTaken,
+                "its key is taken"
+            );
+            assert_eq!(
+                bind("l2", "alice", "sha256:bb", 1),
+                AgentLinkBind::PersonFull,
+                "and it counts against its person"
+            );
+            assert_eq!(bind("l3", "bob", "sha256:cc", 1), AgentLinkBind::Bound);
+        });
+    }
+
+    #[test]
     fn a_registry_from_before_agent_links_gains_the_table() {
         use crate::bounds::Limit;
         use crate::directorates::registry::agent_links::{
