@@ -11,6 +11,11 @@ import 'package:outer_office/main.dart';
 const uid = '019a1b2c-3d4e-7f00-8123-456789abcdef';
 const runUid = '019a1b2c-3d4e-7f00-8123-000000000001';
 
+/// The revision the gateway names for the Mission; a test moves it on.
+class Revision {
+  int value = 7;
+}
+
 /// A gateway that knows one Mission of Operation G in [state], with one ended Run, and deletes
 /// either on request unless [refusal] is set; every request is kept in [requests].
 MissionBoard gateway(
@@ -18,8 +23,10 @@ MissionBoard gateway(
   String state = 'failed',
   List<String> actions = const ['mission.read', 'mission.delete', 'run.delete'],
   String? refusal,
+  Revision? revision,
 }) {
   var deleted = false;
+  final at = revision ?? Revision();
   return MissionBoard(
     apiOrigin: Uri.parse('https://oo.example'),
     pollInterval: null,
@@ -37,11 +44,29 @@ MissionBoard gateway(
             headers: {'content-type': 'application/json'},
           );
         }
+        final asked = request.url.queryParameters['if_revision'];
+        if (asked != null && asked != '${at.value}') {
+          return http.Response(
+            jsonEncode({
+              'error': 'the record has moved on to revision ${at.value}',
+              'revision': at.value,
+            }),
+            409,
+            headers: {'content-type': 'application/json'},
+          );
+        }
         if (path == '/v1/user/operations/G/missions/$uid') deleted = true;
         return http.Response(
           jsonEncode({
             'removed': {'briefs': 1},
           }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (path == '/v1/operations/G/missions/$uid') {
+        return http.Response(
+          jsonEncode({'history': const [], 'revision': at.value}),
           200,
           headers: {'content-type': 'application/json'},
         );
@@ -169,10 +194,36 @@ void main() {
     ]);
     expect(find.text('Delete Mission G-1?'), findsNothing);
     expect(
+      deletes(requests).single.url.queryParameters['if_revision'],
+      '7',
+      reason: 'the delete names the revision the person was shown',
+    );
+    expect(
       find.text('Mission G-1'),
       findsNothing,
       reason: 'the page of a deleted Mission is left',
     );
+  });
+
+  testWidgets('a Mission changed by someone else after the confirmation opened '
+      'is not deleted', (tester) async {
+    final requests = <http.Request>[];
+    final revision = Revision();
+    final board = gateway(requests, revision: revision);
+    addTearDown(board.dispose);
+    await openAt(tester, board, where);
+    await tester.tap(find.text('Delete').first);
+    await tester.pumpAndSettle();
+    revision.value = 8;
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('the record has moved on to revision 8'),
+      findsOneWidget,
+      reason: 'the gateway refused the stale revision in its own words',
+    );
+    expect(find.text('Delete Mission G-1?'), findsOneWidget);
+    expect(deletes(requests).single.url.queryParameters['if_revision'], '7');
   });
 
   testWidgets('a refusal shows in the gateway\'s own words and keeps the '

@@ -4786,18 +4786,42 @@ class MissionBoard extends ChangeNotifier
     );
   }
 
+  /// The Mission's `revision` from its own route: what a delete names to be refused when the
+  /// Mission has changed since the person saw it. `null` when the gateway names none.
+  Future<int?> missionRevision(String operationId, String missionId) async {
+    if (demo) return null;
+    final response = await _userRequest(
+      'GET',
+      '/v1/operations/${Uri.encodeComponent(operationId)}'
+          '/missions/${Uri.encodeComponent(missionId)}',
+    );
+    if (response.statusCode != 200) {
+      throw GatewayRefused(
+        response.statusCode,
+        'The gateway refused the Mission (HTTP ${response.statusCode}).',
+      );
+    }
+    final mission = jsonDecode(response.body) as Map<String, dynamic>;
+    return (mission['revision'] as num?)?.toInt();
+  }
+
   /// Deletes the settled Mission [missionId] of [operationId] with everything kept by it, and
   /// reads the board again. A refusal (a Mission that is not settled, a person without
   /// `mission.delete`) is a [GatewayRefused] in Universal Exports' own words.
+  ///
+  /// [ifRevision] is the Mission's `revision` as the person saw it; the gateway refuses the
+  /// delete when the Mission has moved on since.
   Future<void> deleteMission({
     required String operationId,
     required String missionId,
+    int? ifRevision,
   }) async {
     if (demo) throw StateError('Deleting a Mission is unavailable in preview.');
     final response = await _userRequest(
       'DELETE',
       '/v1/user/operations/${Uri.encodeComponent(operationId)}'
-          '/missions/${Uri.encodeComponent(missionId)}',
+          '/missions/${Uri.encodeComponent(missionId)}'
+          '${ifRevision == null ? '' : '?if_revision=$ifRevision'}',
     );
     _requireDeleted(response, 'delete the Mission');
     missionHandles = {

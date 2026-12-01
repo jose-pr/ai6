@@ -95,6 +95,19 @@ class _DeleteMissionDialogState extends State<DeleteMissionDialog> {
   String? _refused;
   bool _sending = false;
 
+  /// The Mission's revision as it stood when this confirmation opened: the delete names it, so
+  /// it is refused if someone changed the Mission meanwhile.
+  late final Future<int?> _revision = widget.board.missionRevision(
+    widget.operationId,
+    widget.missionId,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _revision.then((_) {}, onError: (_) {});
+  }
+
   Future<void> _send() async {
     setState(() {
       _sending = true;
@@ -104,6 +117,7 @@ class _DeleteMissionDialogState extends State<DeleteMissionDialog> {
       await widget.board.deleteMission(
         operationId: widget.operationId,
         missionId: widget.missionId,
+        ifRevision: await _revision,
       );
       if (mounted) Navigator.of(context).pop(true);
     } on GatewayRefused catch (refusal) {
