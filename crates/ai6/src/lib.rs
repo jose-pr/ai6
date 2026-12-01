@@ -187,6 +187,7 @@ pub use directorates::registry::accounts::{
     LoginRequest, LoginRequestAction, LoginState, QuotaWindow, RenewalLease, UsageRequest,
     choose_account,
 };
+pub use directorates::registry::agent_links::{AgentLinkBind, AgentLinkRecord, AgentLinkStore};
 pub use directorates::registry::agent_records::{
     AgentOutcome, AgentOutcomeReport, AgentRecord, AgentTally, ModelTenure, NO_OPERATION,
     OperationRecord,
@@ -224,11 +225,11 @@ pub use directorates::registry::controls::{ControlRecord, ControlStore};
 pub use directorates::registry::holds::{AUTOMATIC as AUTOMATIC_HOLD, HoldStore, RosterHold};
 pub use directorates::registry::ledgers::{LedgerContext, LedgerWrite, RunLedger, RunLedgerStore};
 pub use directorates::registry::limits::{
-    AccountLimits, AgentLimits, AgentRoleLimits, ApiKeyLimits, ApprovalLimits, AssistantLogLimits,
-    AuditLimits, BriefLimits, CableLimits, ClearanceLimits, ContextLimits, FileLimits, HeldLimits,
-    HoldLimits, LedgerLimits, LogbookLimits, PrincipalLimits, ProposalLimits, QuarantineLimits,
-    RegistryLimits, RunLimits, SleeperLimits, SourceLimits, StationLimits, TimelineLimits,
-    TokenLimits, UsageLimits,
+    AccountLimits, AgentLimits, AgentLinkLimits, AgentRoleLimits, ApiKeyLimits, ApprovalLimits,
+    AssistantLogLimits, AuditLimits, BriefLimits, CableLimits, ClearanceLimits, ContextLimits,
+    FileLimits, HeldLimits, HoldLimits, LedgerLimits, LogbookLimits, PrincipalLimits,
+    ProposalLimits, QuarantineLimits, RegistryLimits, RunLimits, SleeperLimits, SourceLimits,
+    StationLimits, TimelineLimits, TokenLimits, UsageLimits,
 };
 pub use directorates::registry::logbook::{
     Severity, StationFinding, StationFindingKind, StationReport,

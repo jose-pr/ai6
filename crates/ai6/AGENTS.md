@@ -1323,6 +1323,17 @@ impl StationRuntime { pub fn validate(&self) -> Result<(), String>;   // include
     pub fn duration(seconds: Option<f64>) -> Option<Duration>; }
 pub struct SignInProvider { provider: String, config: Option<ProviderConfig> }   // new(), config()
 pub struct SignInPolicyProvider { provider: String /* default "coqui_signin_rules" = RULES */, config: Option<ProviderConfig> }   // new(), rules(config), config()
+/// Links to a person's own agent. The Registry holds the relay's public key id and whose it is,
+/// never a code or a secret (`AgentLinkRecord`: link_id, person_id, label, peer_id `sha256:HEX`,
+/// created_at, last_seen, revoked_at; `revoked()`; `validate(&AgentLinkLimits)`). `AgentLinkStore`:
+/// `bind_agent_link(&record, per_person: Limit) -> AgentLinkBind` stores a new link unless the
+/// person already holds `per_person` that stand (`PersonFull`) or a link that stands already binds
+/// the key (`PeerTaken`), the check and the write one step; `agent_link(id)`,
+/// `agent_links(person?)` oldest first with revoked ones, `agent_link_for_peer(peer_id)` (the one
+/// that stands, else the latest revoked), `revoke_agent_link(id, at)` (a revoked link keeps its
+/// first time and its record), `touch_agent_link(id, at, within)`. Files `agent-links/ID.json`;
+/// SQL table `ai6_agent_links` (step `017.agent_links`); limits at `[registry.limits.agent_links]`
+/// (`AgentLinkLimits`: record_bytes, links, text_bytes).
 /// Personal API keys. The Registry holds the record (`ApiKeyRecord`: id = the key provider's
 /// account ID, account, owner, owner_name, name, scopes `ACTION@SCOPE`, created_at, expires_at,
 /// last_used_at); the secret and its hash are the key provider's. `ApiKeyStore`: `put_api_key`,

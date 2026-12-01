@@ -702,6 +702,16 @@ CREATE TABLE IF NOT EXISTS ai6_oo_preferences (
     revision INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS ai6_agent_links (
+    link_id TEXT PRIMARY KEY NOT NULL,
+    person TEXT NOT NULL,
+    peer TEXT NOT NULL,
+    record TEXT NOT NULL,
+    revision INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ai6_agent_links_person ON ai6_agent_links (person);
+CREATE INDEX IF NOT EXISTS ai6_agent_links_peer ON ai6_agent_links (peer);
+
 CREATE TABLE IF NOT EXISTS ai6_principals (
     id TEXT PRIMARY KEY,
     record TEXT NOT NULL,

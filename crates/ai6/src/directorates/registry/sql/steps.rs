@@ -276,4 +276,19 @@ pub(super) const STEPS: &[Step] = &[
         postgres: "CREATE TABLE ai6_oo_preferences (person TEXT PRIMARY KEY NOT NULL, \
                    record TEXT NOT NULL, revision BIGINT NOT NULL)",
     },
+    Step {
+        name: "017.agent_links",
+        table: "ai6_agent_links",
+        column: "link_id",
+        retires: false,
+        into: "",
+        #[cfg(feature = "sqlite")]
+        sqlite: "CREATE TABLE ai6_agent_links (link_id TEXT PRIMARY KEY NOT NULL, \
+                 person TEXT NOT NULL, peer TEXT NOT NULL, record TEXT NOT NULL, \
+                 revision INTEGER NOT NULL)",
+        #[cfg(feature = "postgres")]
+        postgres: "CREATE TABLE ai6_agent_links (link_id TEXT PRIMARY KEY NOT NULL, \
+                   person TEXT NOT NULL, peer TEXT NOT NULL, record TEXT NOT NULL, \
+                   revision BIGINT NOT NULL)",
+    },
 ];

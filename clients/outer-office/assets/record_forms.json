@@ -13447,6 +13447,81 @@
                 "agent_bytes": 256
               }
             },
+            "agent_links": {
+              "type": "object",
+              "properties": {
+                "record_bytes": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "none"
+                      ],
+                      "x-enum-labels": {
+                        "none": "No limit"
+                      }
+                    }
+                  ],
+                  "format": "bytes",
+                  "title": "Largest link record",
+                  "description": "Bytes of one link's record.",
+                  "default": 4096
+                },
+                "links": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "none"
+                      ],
+                      "x-enum-labels": {
+                        "none": "No limit"
+                      }
+                    }
+                  ],
+                  "title": "Links kept",
+                  "description": "Links to a person's own agent kept, revoked ones included.",
+                  "default": 100000
+                },
+                "text_bytes": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "none"
+                      ],
+                      "x-enum-labels": {
+                        "none": "No limit"
+                      }
+                    }
+                  ],
+                  "format": "bytes",
+                  "title": "Longest link label",
+                  "description": "Bytes of a link's label, person and peer ID.",
+                  "default": 512
+                }
+              },
+              "additionalProperties": false,
+              "title": "Links to people's own agents",
+              "description": "`[registry.limits.agent_links]`: links to people's own agents.",
+              "default": {
+                "record_bytes": 4096,
+                "links": 100000,
+                "text_bytes": 512
+              }
+            },
             "agent_roles": {
               "type": "object",
               "properties": {
@@ -16753,6 +16828,11 @@
               "model_history": 16,
               "key_bytes": 512,
               "agent_bytes": 256
+            },
+            "agent_links": {
+              "record_bytes": 4096,
+              "links": 100000,
+              "text_bytes": 512
             },
             "agent_roles": {
               "record_bytes": 32768,

@@ -8,6 +8,7 @@
 //! feature a SQL database (`sql::SqlRegistry`).
 
 pub mod accounts;
+pub mod agent_links;
 pub mod agent_records;
 pub mod api_keys;
 pub mod approvals;

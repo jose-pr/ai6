@@ -23,6 +23,7 @@
 //! hides its password for messages.
 
 mod accounts;
+mod agent_links;
 mod agents;
 mod api_keys;
 mod approvals;
@@ -743,6 +744,37 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn a_registry_from_before_agent_links_gains_the_table() {
+        use crate::bounds::Limit;
+        use crate::directorates::registry::agent_links::{
+            AgentLinkBind, AgentLinkRecord, AgentLinkStore,
+        };
+
+        on_each_database(|location| {
+            let old = SqlRegistry::open(location).unwrap();
+            old.check_in("worker", Default::default()).unwrap();
+            alter(&old, "DROP TABLE ai6_agent_links");
+            alter(
+                &old,
+                "DELETE FROM ai6_schema_steps WHERE name = '017.agent_links'",
+            );
+
+            let upgraded = SqlRegistry::open(location).unwrap();
+            assert!(step_names(&upgraded).contains(&"017.agent_links".to_owned()));
+            assert_eq!(upgraded.stations(Duration::from_secs(60)).unwrap().len(), 1);
+            assert!(upgraded.agent_links(None).unwrap().is_empty());
+            let link = AgentLinkRecord::new("l1", "alice", "laptop", "sha256:aa", 10.0);
+            assert_eq!(
+                upgraded.bind_agent_link(&link, Limit::at(4)).unwrap(),
+                AgentLinkBind::Bound
+            );
+            let reopened = SqlRegistry::open(location).unwrap();
+            assert_eq!(reopened.agent_link("l1").unwrap(), Some(link));
+            assert_eq!(step_records(&upgraded), step_records(&reopened));
+        });
     }
 
     #[test]

@@ -57,6 +57,10 @@ pub struct RegistryLimits {
     #[schema(title = "Agent records")]
     #[map(default)]
     pub agents: AgentLimits,
+    /// `[registry.limits.agent_links]`: links to people's own agents.
+    #[schema(title = "Links to people's own agents")]
+    #[map(default)]
+    pub agent_links: AgentLinkLimits,
     /// `[registry.limits.agent_roles]`: Agent roles of an Operation.
     #[schema(title = "Agent roles of an Operation")]
     #[map(default)]
@@ -621,6 +625,35 @@ impl Default for ClearanceLimits {
         Self {
             record_bytes: Limit::at(16 * KIB),
             grants: Limit::at(10_000),
+            text_bytes: Limit::at(512),
+        }
+    }
+}
+
+/// `[registry.limits.agent_links]`.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(deny_unknown_fields)]
+pub struct AgentLinkLimits {
+    /// Bytes of one link's record.
+    #[schema(title = "Largest link record", format = "bytes")]
+    #[map(default = AgentLinkLimits::default().record_bytes)]
+    pub record_bytes: Limit,
+    /// Links to a person's own agent kept, revoked ones included.
+    #[schema(title = "Links kept")]
+    #[map(default = AgentLinkLimits::default().links)]
+    pub links: Limit,
+    /// Bytes of a link's label, person and peer ID.
+    #[schema(title = "Longest link label", format = "bytes")]
+    #[map(default = AgentLinkLimits::default().text_bytes)]
+    pub text_bytes: Limit,
+}
+
+impl Default for AgentLinkLimits {
+    fn default() -> Self {
+        Self {
+            record_bytes: Limit::at(4 * KIB),
+            links: Limit::at(100_000),
             text_bytes: Limit::at(512),
         }
     }

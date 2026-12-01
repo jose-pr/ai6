@@ -22,6 +22,7 @@ use super::store::FileRegistry;
 pub use super::mission_ids::MissionEntry;
 
 pub use super::accounts::AccountStore;
+pub use super::agent_links::AgentLinkStore;
 pub use super::agent_records::AgentRecordStore;
 pub use super::api_keys::ApiKeyStore;
 pub use super::approvals::ApprovalStore;
@@ -77,6 +78,7 @@ impl Limited for FileRegistry {
 pub trait RegistryBackend:
     Limited
     + AccountStore
+    + AgentLinkStore
     + AgentRecordStore
     + ApiKeyStore
     + PrincipalStore
@@ -170,6 +172,7 @@ fn is_sql(location: &str) -> bool {
 impl<T> RegistryBackend for T where
     T: Limited
         + AccountStore
+        + AgentLinkStore
         + AgentRecordStore
         + BriefStore
         + StationStore
