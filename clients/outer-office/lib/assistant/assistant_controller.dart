@@ -182,12 +182,17 @@ class AgentOptions {
     this.effort,
     this.configOptions = const [],
     this.modeIds = const [],
+    this.currentMode,
   });
 
   final String? model;
   final String? effort;
   final List<AgentConfigOption> configOptions;
   final List<String> modeIds;
+
+  /// The mode the agent says it is in; a stricter choice of the person's is carried
+  /// by the most restrictive mode it offers when it has none of that name.
+  final String? currentMode;
 
   factory AgentOptions.fromJson(Object? raw) {
     if (raw is! Map) return const AgentOptions();
@@ -204,6 +209,7 @@ class AgentOptions {
         for (final id in json['mode_ids'] as List? ?? const [])
           if (id is String) id,
       ],
+      currentMode: json['current_mode'] as String?,
     );
   }
 }

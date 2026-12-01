@@ -86,6 +86,7 @@ void main() {
           },
         ],
         'mode_ids': ['manual', 'plan', 'auto', 'full_access'],
+        'current_mode': 'plan',
       },
     });
 
@@ -100,6 +101,7 @@ void main() {
       'auto',
       'full_access',
     ]);
+    expect(controller.agentOptions.currentMode, 'plan');
 
     channel.push({
       'type': 'entry',

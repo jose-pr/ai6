@@ -113,6 +113,10 @@ pub(crate) struct AgentOptions {
     pub(crate) config_options: Vec<AgentConfigOption>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) mode_ids: Vec<String>,
+    /// The mode the agent says it is in, which a stricter choice of the person's may not have
+    /// reached when it offers no mode of that name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) current_mode: Option<String>,
 }
 
 /// One item of a conversation as the app shows it.

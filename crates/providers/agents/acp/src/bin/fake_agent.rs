@@ -2,6 +2,7 @@
 //! in its environment: `FAKE_ECHO_ENV=NAME` makes its reply carry that variable's value,
 //! `FAKE_ASK=KIND` has it ask leave to use a tool of that kind and report the answer
 //! (`FAKE_ASK_SESSION=ID` asks as that session, `FAKE_ASK_OPTIONS=JSON` offers those options),
+//! `FAKE_MODE_UPDATES=1` has `session/set_mode` report a `current_mode_update`,
 //! `FAKE_UNASKED=KIND` runs such a tool without asking, `FAKE_COST=AMOUNT` reports a cost,
 //! `FAKE_STOP=REASON` ends the turn with that stop reason, `FAKE_ERROR=1` fails the prompt,
 //! `FAKE_ERROR_DATA=JSON` fails it as an internal error carrying that `data`,
@@ -548,8 +549,14 @@ fn handle(
         }
         "session/set_mode" => {
             let mode = params["modeId"].as_str().unwrap_or_default().to_owned();
-            settings_state().lock().unwrap().mode = mode;
+            settings_state().lock().unwrap().mode.clone_from(&mode);
             let _ = responder.respond(json!({}));
+            if var("FAKE_MODE_UPDATES").is_some() {
+                update(
+                    &cx,
+                    json!({"sessionUpdate": "current_mode_update", "currentModeId": mode}),
+                );
+            }
         }
         "session/set_config_option" => {
             let id = params["configId"].as_str().unwrap_or_default();

@@ -836,7 +836,14 @@ async fn drive_session(
     *session
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session_id.clone());
-    let opts = parse_agent_options(&session_res);
+    let mut opts = parse_agent_options(&session_res);
+    // The person's mode reaches the agent before the app is told what the agent offers, so the
+    // first announcement already names the mode it is in.
+    if let Some(id) = agent_mode_for(desired_mode, &opts.mode_ids)
+        && send_set_mode(&cx, &session_id, &id).await.is_ok()
+    {
+        opts.current_mode = Some(id);
+    }
     {
         let mut desk = assistant.desk();
         let bounds = assistant.config().bounds();
@@ -869,23 +876,12 @@ async fn drive_session(
         }
     }
 
-    if opts.mode_ids.iter().any(|id| id == desired_mode.id()) {
-        let _ = send_set_mode(&cx, &session_id, desired_mode).await;
-    }
-
     while let Some(cmd) = rx.recv().await {
         match cmd {
             Command::SetMode { mode } => {
-                let has_mode = assistant
-                    .desk()
-                    .store
-                    .conversations
-                    .get(conversation_id)
-                    .is_some_and(|conv| {
-                        conv.agent_options.mode_ids.iter().any(|id| id == mode.id())
-                    });
-                if has_mode {
-                    let _ = send_set_mode(&cx, &session_id, mode).await;
+                let offered = offered_modes(assistant, conversation_id);
+                if let Some(id) = agent_mode_for(mode, &offered) {
+                    set_agent_mode(assistant, conversation_id, &cx, &session_id, &id).await;
                 }
             }
             Command::SetConfigOption {
@@ -972,14 +968,9 @@ async fn drive_session(
                                 }
                             }
                             Some(Command::SetMode { mode }) => {
-                                let has_mode = assistant
-                                    .desk()
-                                    .store
-                                    .conversations
-                                    .get(conversation_id)
-                                    .is_some_and(|conv| conv.agent_options.mode_ids.iter().any(|id| id == mode.id()));
-                                if has_mode {
-                                    let _ = send_set_mode(&cx, &session_id, mode).await;
+                                let offered = offered_modes(assistant, conversation_id);
+                                if let Some(id) = agent_mode_for(mode, &offered) {
+                                    set_agent_mode(assistant, conversation_id, &cx, &session_id, &id).await;
                                 }
                             }
                             Some(Command::SetConfigOption { ack, .. }) => {
@@ -1117,14 +1108,68 @@ async fn open_or_reconnect_session(
     Ok((sid, res, true))
 }
 
+/// The mode ids the agent offered this conversation.
+fn offered_modes(assistant: &Assistant, conversation_id: &str) -> Vec<String> {
+    assistant
+        .desk()
+        .store
+        .conversations
+        .get(conversation_id)
+        .map(|conv| conv.agent_options.mode_ids.clone())
+        .unwrap_or_default()
+}
+
+/// The agent mode that carries `mode`: its own id when offered, else the most restrictive of
+/// the modes the agent offers that Moneypenny knows (plan, manual, auto, full access), so a
+/// stricter choice is never left as a laxer one.
+fn agent_mode_for(mode: PermissionMode, offered: &[String]) -> Option<String> {
+    if let Some(id) = offered.iter().find(|id| id.as_str() == mode.id()) {
+        return Some(id.clone());
+    }
+    const STRICTEST_FIRST: [PermissionMode; 4] = [
+        PermissionMode::Plan,
+        PermissionMode::Manual,
+        PermissionMode::Auto,
+        PermissionMode::FullAccess,
+    ];
+    STRICTEST_FIRST
+        .iter()
+        .find_map(|known| offered.iter().find(|id| id.as_str() == known.id()))
+        .cloned()
+}
+
+/// Sends `session/set_mode` and, when the agent took it, shows that mode as the agent's.
+async fn set_agent_mode(
+    assistant: &Assistant,
+    conversation_id: &str,
+    cx: &ConnectionTo<agent_client_protocol::Agent>,
+    session_id: &str,
+    mode_id: &str,
+) {
+    if send_set_mode(cx, session_id, mode_id).await.is_ok() {
+        note_current_mode(assistant, conversation_id, mode_id);
+    }
+}
+
+/// Keeps the mode the agent is in and tells the app, in the agent's options.
+fn note_current_mode(assistant: &Assistant, conversation_id: &str, mode_id: &str) {
+    let mut desk = assistant.desk();
+    if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
+        conv.agent_options.current_mode = Some(mode_id.to_owned());
+        let _ = conv
+            .events
+            .send(json!({"type": "agent_options", "agent_options": conv.agent_options}));
+    }
+}
+
 async fn send_set_mode(
     cx: &ConnectionTo<agent_client_protocol::Agent>,
     session_id: &str,
-    mode: PermissionMode,
+    mode_id: &str,
 ) -> Result<(), String> {
     let msg = UntypedMessage::new(
         "session/set_mode",
-        json!({"sessionId": session_id, "modeId": mode.id()}),
+        json!({"sessionId": session_id, "modeId": mode_id}),
     )
     .map_err(|e| e.to_string())?;
     let _: Value = cx
@@ -1170,6 +1215,11 @@ async fn send_set_config_option(
             refresh_model_effort(&mut updated);
         } else if updated.mode_ids.is_empty() {
             updated.mode_ids.clone_from(&conv.agent_options.mode_ids);
+        }
+        if updated.current_mode.is_none() {
+            updated
+                .current_mode
+                .clone_from(&conv.agent_options.current_mode);
         }
         conv.agent_options = updated;
         if conv.agent_options.model.is_some() {
@@ -1222,6 +1272,9 @@ fn parse_agent_options(payload: &Value) -> AgentOptions {
             });
         }
     }
+    out.current_mode = payload["modes"]["currentModeId"]
+        .as_str()
+        .map(str::to_owned);
     if let Some(modes) = payload["modes"]["availableModes"].as_array() {
         out.mode_ids = modes
             .iter()
@@ -1298,6 +1351,10 @@ fn handle_session_update(
                 if opts.mode_ids.is_empty() {
                     opts.mode_ids.clone_from(&conv.agent_options.mode_ids);
                 }
+                if opts.current_mode.is_none() {
+                    opts.current_mode
+                        .clone_from(&conv.agent_options.current_mode);
+                }
                 conv.agent_options = opts;
                 if conv.agent_options.model.is_some() {
                     conv.model.clone_from(&conv.agent_options.model);
@@ -1305,6 +1362,11 @@ fn handle_session_update(
                 let _ = conv
                     .events
                     .send(json!({"type": "agent_options", "agent_options": conv.agent_options}));
+            }
+        }
+        "current_mode_update" => {
+            if let Some(id) = update["currentModeId"].as_str() {
+                note_current_mode(assistant, conversation_id, id);
             }
         }
         "available_commands_update" => {

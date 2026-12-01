@@ -1219,3 +1219,36 @@ async fn allow_once_sends_allow_once_and_allow_always_only_when_it_is_the_only_a
         "{frames:?}"
     );
 }
+
+#[tokio::test]
+async fn a_stricter_mode_the_agent_has_no_name_for_reaches_it_as_its_most_restrictive_mode() {
+    // The agent has no `manual`: Auto then Manual leaves it in its most restrictive mode.
+    let (served, mut relay, link_id) = setup_confirmed_agent(
+        AssistantConfig::default(),
+        &[
+            ("FAKE_MODE_IDS", "auto,plan,full_access"),
+            ("FAKE_ECHO_SETTINGS", "1"),
+            ("FAKE_MODE_UPDATES", "1"),
+        ],
+    )
+    .await;
+    let (mut socket, _) = open_ws_with_hello(&served, own_agent_hello(&served, &link_id)).await;
+    let wants = |frame: &Value, mode: &str| {
+        frame["type"] == "agent_options" && frame["agent_options"]["current_mode"] == mode
+    };
+    ws_send(&mut socket, json!({"type": "set_mode", "mode": "auto"})).await;
+    super::receive_until(&mut socket, |frame| wants(frame, "auto")).await;
+    ws_send(&mut socket, json!({"type": "set_mode", "mode": "manual"})).await;
+    super::receive_until(&mut socket, |frame| wants(frame, "plan")).await;
+    ws_send(
+        &mut socket,
+        json!({"type": "message", "text": "which mode"}),
+    )
+    .await;
+    let frames = collect_until_idle(&mut socket).await;
+    assert!(
+        joined_moneypenny_text(&frames).contains("mode:plan"),
+        "{frames:?}"
+    );
+    relay.finished().await;
+}
