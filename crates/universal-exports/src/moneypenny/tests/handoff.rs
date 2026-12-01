@@ -417,6 +417,9 @@ async fn review_a_link_does_not_replace_the_person_a_browser_is_signed_in_as_wit
     assert!(asked.headers().get("set-cookie").is_none());
     let text = asked.text().await.unwrap();
     assert!(text.contains("You are signed in to pages as"), "{text}");
+    // Names are not unique: the people are told apart by their IDs.
+    assert!(text.contains("(person:admin-007)"), "{text}");
+    assert!(text.contains("(person:operator-007)"), "{text}");
     assert!(text.contains("<form method=\"post\""), "{text}");
     assert!(!text.contains("<script"), "{text}");
     assert!(audits(&served, "moneypenny.page.handoff_used").is_empty());

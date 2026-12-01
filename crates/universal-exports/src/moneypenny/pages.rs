@@ -1775,6 +1775,10 @@ async fn handed_off(
         let held_label = crate::principals::label_of(gateway, &held.id).await;
         let for_label = crate::principals::label_of(gateway, &viewer.id).await;
         store.restore_handoff(token, handoff);
+        let (held_label, for_label) = (
+            format!("{held_label} (person:{})", held.id),
+            format!("{for_label} (person:{})", viewer.id),
+        );
         store.note(
             &viewing(&page.id, &viewer.id),
             "a hand-off for another person than the browser's pages are signed in as",

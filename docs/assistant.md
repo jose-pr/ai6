@@ -1139,7 +1139,7 @@ cookie from the API: those hand-offs stay single-use and short, nothing more, so
 holds no cookie of their own can still be handed a link another person minted with no browser
 (a request with no `Origin`). A browser that already holds a page cookie of someone else is
 therefore not signed in as the link's person on a GET: it is shown "You are signed in to pages as
-X; this link is for Y. Continue as Y?" with a button (a form post of the pages' own address, with
+X (person:ID); this link is for Y (person:ID). Continue as Y?" (the ID beside each name, since names are not unique) with a button (a form post of the pages' own address, with
 no script, refused from another site) that signs it in as Y, and the hand-off is used only then.
 A browser with no page cookie, or the same person's, takes it as before. A request for a
 page's frame opens it only as a navigation (`Sec-Fetch-Dest: document`) or as a frame of the
