@@ -1771,15 +1771,26 @@ pub struct ai6::directorates::m::issues::IssuePublisher
 pub ai6::directorates::m::issues::IssuePublisher::formatting: alloc::string::String
 pub ai6::directorates::m::issues::IssuePublisher::role: alloc::string::String
 pub ai6::directorates::m::issues::IssuePublisher::tone: alloc::string::String
+#[non_exhaustive] pub struct ai6::directorates::m::issues::PublishedSource
+pub ai6::directorates::m::issues::PublishedSource::intake_labels: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::m::issues::PublishedSource::project: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::issues::PublishedSource::provider: alloc::string::String
+pub ai6::directorates::m::issues::PublishedSource::web: core::option::Option<alloc::string::String>
+impl ai6::directorates::m::issues::PublishedSource
+pub fn ai6::directorates::m::issues::PublishedSource::facts(&self) -> ai6_api::source::SourceFacts
+pub fn ai6::directorates::m::issues::PublishedSource::of(&str, &ai6_api::source::SourceFacts) -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::issues::SourcePage
 pub ai6::directorates::m::issues::SourcePage::project: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::issues::SourcePage::provider: alloc::string::String
 pub ai6::directorates::m::issues::SourcePage::web: alloc::string::String
 impl ai6::directorates::m::issues::SourcePage
 pub fn ai6::directorates::m::issues::SourcePage::of(&str, &ai6_api::source::SourceFacts) -> core::option::Option<Self>
+pub const ai6::directorates::m::issues::SOURCE_FACTS_KEY: &str
 pub fn ai6::directorates::m::issues::compose_status(ai6::directorates::m::cover::Disclosure, &str) -> alloc::string::String
 pub fn ai6::directorates::m::issues::is_ready_label(&[ai6_api::source::SourceFacts], &str) -> bool
+pub fn ai6::directorates::m::issues::published_sources(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> ai6::directorates::m::issues::PublishedSources
 pub fn ai6::directorates::m::issues::source_pages<'a>(impl core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a ai6_api::source::SourceFacts)>) -> alloc::vec::Vec<ai6::directorates::m::issues::SourcePage>
+pub type ai6::directorates::m::issues::PublishedSources = alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::m::issues::PublishedSource>>
 pub mod ai6::directorates::m::knowledge
 pub enum ai6::directorates::m::knowledge::KnowledgeForgotten
 pub ai6::directorates::m::knowledge::KnowledgeForgotten::Forgotten(ai6::directorates::registry::reports::Report)
@@ -2019,6 +2030,7 @@ pub ai6::directorates::m::placement::OperationPolicy::agents: alloc::vec::Vec<ai
 pub ai6::directorates::m::placement::OperationPolicy::checkout: bool
 pub ai6::directorates::m::placement::OperationPolicy::operation: alloc::string::String
 pub ai6::directorates::m::placement::OperationPolicy::placement: ai6::directorates::m::placement::PlacementStrategy
+pub ai6::directorates::m::placement::OperationPolicy::retention: ai6::directorates::m::retention::RetentionPolicy
 pub ai6::directorates::m::placement::OperationPolicy::scorecard: ai6::directorates::m::scorecard::ScorecardPolicy
 pub ai6::directorates::m::placement::OperationPolicy::station_labels: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub ai6::directorates::m::placement::OperationPolicy::stations: alloc::vec::Vec<alloc::string::String>
@@ -2253,6 +2265,21 @@ pub fn ai6::directorates::m::reports::remark(&dyn ai6::directorates::m::reports:
 pub fn ai6::directorates::m::reports::report_json(&ai6::directorates::registry::reports::Report, ai6::directorates::m::reports::ReportSight, core::option::Option<&ai6::directorates::registry::reports::ReportSource>) -> serde_json::value::Value
 pub fn ai6::directorates::m::reports::settings(&dyn ai6::directorates::m::config::ConfigProvider) -> core::result::Result<ai6::directorates::m::reports::ReportSettings, ai6::directorates::m::roster::RosterError>
 pub fn ai6::directorates::m::reports::sight(&dyn ai6::directorates::m::reports::ReportReader, &ai6::directorates::registry::reports::Report, &ai6::directorates::m::reports::ReportRules<'_>) -> ai6::directorates::m::reports::ReportSight
+pub mod ai6::directorates::m::retention
+pub struct ai6::directorates::m::retention::RetentionDefinition
+impl ai6::directorates::m::retention::RetentionDefinition
+pub fn ai6::directorates::m::retention::RetentionDefinition::resolve(&self) -> core::result::Result<ai6::directorates::m::retention::RetentionPolicy, alloc::string::String>
+impl core::default::Default for ai6::directorates::m::retention::RetentionDefinition
+pub fn ai6::directorates::m::retention::RetentionDefinition::default() -> Self
+#[non_exhaustive] pub struct ai6::directorates::m::retention::RetentionPolicy
+pub ai6::directorates::m::retention::RetentionPolicy::max_per_pass: ai6::bounds::Limit
+pub ai6::directorates::m::retention::RetentionPolicy::settled_missions: core::option::Option<core::time::Duration>
+impl ai6::directorates::m::retention::RetentionPolicy
+pub fn ai6::directorates::m::retention::RetentionPolicy::cutoff(&self, f64) -> core::option::Option<f64>
+pub fn ai6::directorates::m::retention::RetentionPolicy::keeping(core::time::Duration, ai6::bounds::Limit) -> Self
+impl core::default::Default for ai6::directorates::m::retention::RetentionPolicy
+pub fn ai6::directorates::m::retention::RetentionPolicy::default() -> Self
+pub const ai6::directorates::m::retention::DEFAULT_MAX_PER_PASS: u64
 pub mod ai6::directorates::m::review
 #[non_exhaustive] pub enum ai6::directorates::m::review::BriefAuthority
 pub ai6::directorates::m::review::BriefAuthority::Outside
@@ -2570,6 +2597,7 @@ pub ai6::directorates::m::roster::Operation::pools: core::option::Option<alloc::
 pub ai6::directorates::m::roster::Operation::private: bool
 pub ai6::directorates::m::roster::Operation::promotion: ai6::directorates::m::promotion::PromotionPolicy
 pub ai6::directorates::m::roster::Operation::quarantine: ai6::directorates::medical::quarantine::QuarantinePolicy
+pub ai6::directorates::m::roster::Operation::retention: ai6::directorates::m::retention::RetentionPolicy
 pub ai6::directorates::m::roster::Operation::review: ai6::directorates::m::review::ReviewChoice
 pub ai6::directorates::m::roster::Operation::roster: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::m::roster::Operation::scorecard: ai6::directorates::m::scorecard::ScorecardPolicy
@@ -6328,18 +6356,21 @@ pub fn ai6::directorates::registry::backend::PurgeStore::delete_run(&self, &str,
 pub fn ai6::directorates::registry::backend::PurgeStore::mission_deleted(&self, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::backend::PurgeStore::mission_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
 pub fn ai6::directorates::registry::backend::PurgeStore::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+pub fn ai6::directorates::registry::backend::PurgeStore::settled_before(&self, &str, f64, ai6::bounds::Limit) -> core::io::error::Result<(alloc::vec::Vec<ai6::directorates::registry::purge::Due>, bool)>
 impl ai6::directorates::registry::purge::PurgeStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::delete_mission(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::delete_run(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mission_deleted(&self, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mission_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::settled_before(&self, &str, f64, ai6::bounds::Limit) -> core::io::error::Result<(alloc::vec::Vec<ai6::directorates::registry::purge::Due>, bool)>
 impl ai6::directorates::registry::purge::PurgeStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::delete_mission(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
 pub fn ai6::directorates::registry::store::FileRegistry::delete_run(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
 pub fn ai6::directorates::registry::store::FileRegistry::mission_deleted(&self, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::mission_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
 pub fn ai6::directorates::registry::store::FileRegistry::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+pub fn ai6::directorates::registry::store::FileRegistry::settled_before(&self, &str, f64, ai6::bounds::Limit) -> core::io::error::Result<(alloc::vec::Vec<ai6::directorates::registry::purge::Due>, bool)>
 pub trait ai6::directorates::registry::backend::QuarantineStore
 pub fn ai6::directorates::registry::backend::QuarantineStore::is_quarantined(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::backend::QuarantineStore::quarantine_agent(&self, &ai6::directorates::registry::quarantine::Quarantine) -> core::io::error::Result<ai6::directorates::registry::quarantine::Quarantine>
@@ -8106,6 +8137,10 @@ impl core::error::Error for ai6::directorates::registry::purge::PurgeError
 pub fn ai6::directorates::registry::purge::PurgeError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
 impl core::fmt::Display for ai6::directorates::registry::purge::PurgeError
 pub fn ai6::directorates::registry::purge::PurgeError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct ai6::directorates::registry::purge::Due
+pub ai6::directorates::registry::purge::Due::handle: alloc::string::String
+pub ai6::directorates::registry::purge::Due::mission_id: alloc::string::String
+pub ai6::directorates::registry::purge::Due::settled_at: f64
 #[non_exhaustive] pub struct ai6::directorates::registry::purge::Removed
 pub ai6::directorates::registry::purge::Removed::counts: alloc::collections::btree::map::BTreeMap<alloc::string::String, u64>
 pub ai6::directorates::registry::purge::Removed::handle: core::option::Option<alloc::string::String>
@@ -8119,18 +8154,21 @@ pub fn ai6::directorates::registry::purge::PurgeStore::delete_run(&self, &str, c
 pub fn ai6::directorates::registry::purge::PurgeStore::mission_deleted(&self, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::purge::PurgeStore::mission_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
 pub fn ai6::directorates::registry::purge::PurgeStore::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+pub fn ai6::directorates::registry::purge::PurgeStore::settled_before(&self, &str, f64, ai6::bounds::Limit) -> core::io::error::Result<(alloc::vec::Vec<ai6::directorates::registry::purge::Due>, bool)>
 impl ai6::directorates::registry::purge::PurgeStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::delete_mission(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::delete_run(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mission_deleted(&self, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mission_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::settled_before(&self, &str, f64, ai6::bounds::Limit) -> core::io::error::Result<(alloc::vec::Vec<ai6::directorates::registry::purge::Due>, bool)>
 impl ai6::directorates::registry::purge::PurgeStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::delete_mission(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
 pub fn ai6::directorates::registry::store::FileRegistry::delete_run(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
 pub fn ai6::directorates::registry::store::FileRegistry::mission_deleted(&self, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::mission_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
 pub fn ai6::directorates::registry::store::FileRegistry::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+pub fn ai6::directorates::registry::store::FileRegistry::settled_before(&self, &str, f64, ai6::bounds::Limit) -> core::io::error::Result<(alloc::vec::Vec<ai6::directorates::registry::purge::Due>, bool)>
 pub fn ai6::directorates::registry::purge::brief_revision(&str, u32, core::option::Option<&serde_json::value::Value>) -> u64
 pub fn ai6::directorates::registry::purge::run_revision(&ai6::directorates::registry::runs::RunRecord) -> core::io::error::Result<u64>
 pub mod ai6::directorates::registry::quarantine
@@ -9168,6 +9206,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::delete_run(&self, &str, co
 pub fn ai6::directorates::registry::sql::SqlRegistry::mission_deleted(&self, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mission_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::settled_before(&self, &str, f64, ai6::bounds::Limit) -> core::io::error::Result<(alloc::vec::Vec<ai6::directorates::registry::purge::Due>, bool)>
 impl ai6::directorates::registry::quarantine::QuarantineStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::is_quarantined(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::quarantine_agent(&self, &ai6::directorates::registry::quarantine::Quarantine) -> core::io::error::Result<ai6::directorates::registry::quarantine::Quarantine>
@@ -9537,6 +9576,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::delete_run(&self, &str,
 pub fn ai6::directorates::registry::store::FileRegistry::mission_deleted(&self, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::mission_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
 pub fn ai6::directorates::registry::store::FileRegistry::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+pub fn ai6::directorates::registry::store::FileRegistry::settled_before(&self, &str, f64, ai6::bounds::Limit) -> core::io::error::Result<(alloc::vec::Vec<ai6::directorates::registry::purge::Due>, bool)>
 impl ai6::directorates::registry::quarantine::QuarantineStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::is_quarantined(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::quarantine_agent(&self, &ai6::directorates::registry::quarantine::Quarantine) -> core::io::error::Result<ai6::directorates::registry::quarantine::Quarantine>
@@ -14222,6 +14262,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::delete_run(&self, &str,
 pub fn ai6::directorates::registry::store::FileRegistry::mission_deleted(&self, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::mission_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
 pub fn ai6::directorates::registry::store::FileRegistry::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+pub fn ai6::directorates::registry::store::FileRegistry::settled_before(&self, &str, f64, ai6::bounds::Limit) -> core::io::error::Result<(alloc::vec::Vec<ai6::directorates::registry::purge::Due>, bool)>
 impl ai6::directorates::registry::quarantine::QuarantineStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::is_quarantined(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::quarantine_agent(&self, &ai6::directorates::registry::quarantine::Quarantine) -> core::io::error::Result<ai6::directorates::registry::quarantine::Quarantine>
@@ -14890,6 +14931,7 @@ pub ai6::Operation::pools: core::option::Option<alloc::vec::Vec<alloc::string::S
 pub ai6::Operation::private: bool
 pub ai6::Operation::promotion: ai6::directorates::m::promotion::PromotionPolicy
 pub ai6::Operation::quarantine: ai6::directorates::medical::quarantine::QuarantinePolicy
+pub ai6::Operation::retention: ai6::directorates::m::retention::RetentionPolicy
 pub ai6::Operation::review: ai6::directorates::m::review::ReviewChoice
 pub ai6::Operation::roster: alloc::vec::Vec<alloc::string::String>
 pub ai6::Operation::scorecard: ai6::directorates::m::scorecard::ScorecardPolicy
@@ -14922,6 +14964,7 @@ pub ai6::OperationPolicy::agents: alloc::vec::Vec<ai6::directorates::m::placemen
 pub ai6::OperationPolicy::checkout: bool
 pub ai6::OperationPolicy::operation: alloc::string::String
 pub ai6::OperationPolicy::placement: ai6::directorates::m::placement::PlacementStrategy
+pub ai6::OperationPolicy::retention: ai6::directorates::m::retention::RetentionPolicy
 pub ai6::OperationPolicy::scorecard: ai6::directorates::m::scorecard::ScorecardPolicy
 pub ai6::OperationPolicy::station_labels: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub ai6::OperationPolicy::stations: alloc::vec::Vec<alloc::string::String>
@@ -15226,6 +15269,14 @@ pub fn ai6::directorates::q::provision::ProvisionSpec::with_runner(self, impl co
 pub ai6::ProvisionStep::detail: alloc::string::String
 pub ai6::ProvisionStep::name: alloc::string::String
 pub ai6::ProvisionStep::status: ai6::directorates::q::provision::StepStatus
+#[non_exhaustive] pub struct ai6::PublishedSource
+pub ai6::PublishedSource::intake_labels: alloc::vec::Vec<alloc::string::String>
+pub ai6::PublishedSource::project: core::option::Option<alloc::string::String>
+pub ai6::PublishedSource::provider: alloc::string::String
+pub ai6::PublishedSource::web: core::option::Option<alloc::string::String>
+impl ai6::directorates::m::issues::PublishedSource
+pub fn ai6::directorates::m::issues::PublishedSource::facts(&self) -> ai6_api::source::SourceFacts
+pub fn ai6::directorates::m::issues::PublishedSource::of(&str, &ai6_api::source::SourceFacts) -> Self
 pub struct ai6::PublisherKey(_)
 impl ai6::directorates::registry::bona_fides::PublisherKey
 pub const fn ai6::directorates::registry::bona_fides::PublisherKey::as_bytes(&self) -> &[u8; 32]
@@ -15447,6 +15498,19 @@ impl ai6::directorates::m::placement::Resources
 pub fn ai6::directorates::m::placement::Resources::cpu_busy(&self) -> core::option::Option<f64>
 pub fn ai6::directorates::m::placement::Resources::memory_used(&self) -> core::option::Option<f64>
 impl core::cmp::Eq for ai6::directorates::m::placement::Resources
+pub struct ai6::RetentionDefinition
+impl ai6::directorates::m::retention::RetentionDefinition
+pub fn ai6::directorates::m::retention::RetentionDefinition::resolve(&self) -> core::result::Result<ai6::directorates::m::retention::RetentionPolicy, alloc::string::String>
+impl core::default::Default for ai6::directorates::m::retention::RetentionDefinition
+pub fn ai6::directorates::m::retention::RetentionDefinition::default() -> Self
+#[non_exhaustive] pub struct ai6::RetentionPolicy
+pub ai6::RetentionPolicy::max_per_pass: ai6::bounds::Limit
+pub ai6::RetentionPolicy::settled_missions: core::option::Option<core::time::Duration>
+impl ai6::directorates::m::retention::RetentionPolicy
+pub fn ai6::directorates::m::retention::RetentionPolicy::cutoff(&self, f64) -> core::option::Option<f64>
+pub fn ai6::directorates::m::retention::RetentionPolicy::keeping(core::time::Duration, ai6::bounds::Limit) -> Self
+impl core::default::Default for ai6::directorates::m::retention::RetentionPolicy
+pub fn ai6::directorates::m::retention::RetentionPolicy::default() -> Self
 #[non_exhaustive] pub struct ai6::ReviewChoice
 pub ai6::ReviewChoice::output: core::option::Option<alloc::string::String>
 pub ai6::ReviewChoice::plan: core::option::Option<alloc::string::String>
@@ -16326,6 +16390,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::delete_run(&self, &str, co
 pub fn ai6::directorates::registry::sql::SqlRegistry::mission_deleted(&self, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mission_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::settled_before(&self, &str, f64, ai6::bounds::Limit) -> core::io::error::Result<(alloc::vec::Vec<ai6::directorates::registry::purge::Due>, bool)>
 impl ai6::directorates::registry::quarantine::QuarantineStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::is_quarantined(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::quarantine_agent(&self, &ai6::directorates::registry::quarantine::Quarantine) -> core::io::error::Result<ai6::directorates::registry::quarantine::Quarantine>
@@ -17134,6 +17199,7 @@ pub const ai6::DEFAULT_MAX_CPU_PERCENT: u32
 pub const ai6::DEFAULT_MAX_OPERATION_DEPTH: usize
 pub const ai6::DEFAULT_MAX_OUTPUT: u64
 pub const ai6::DEFAULT_MAX_PER_HOUR: u32
+pub const ai6::DEFAULT_MAX_PER_PASS: u64
 pub const ai6::DEFAULT_MAX_PER_SOURCE_PER_HOUR: u32
 pub const ai6::DEFAULT_MIN_FREE_MEMORY_MB: u64
 pub const ai6::DEFAULT_PIPE: &str
@@ -17193,6 +17259,7 @@ pub const ai6::SCRIPT_ENVIRONMENT: [&str; 14]
 pub const ai6::SESSION_COMMAND_PREFIX: &str
 pub const ai6::SLEEPER_BRIEF_SOURCE: &str
 pub const ai6::SOURCE_BRIEF_PREFIX: &str
+pub const ai6::SOURCE_FACTS_KEY: &str
 pub const ai6::STATION_ACTIONS: &[&str]
 pub static ai6::CREDENTIAL_VARIABLES: std::sync::lazy_lock::LazyLock<alloc::vec::Vec<alloc::string::String>>
 pub trait ai6::AccessTokenStore
@@ -18211,6 +18278,7 @@ pub fn ai6::parse_pairing_duration(&str) -> core::result::Result<core::time::Dur
 pub fn ai6::place(&ai6::directorates::m::placement::OperationPolicy, &ai6::directorates::m::placement::PlacementRequest, &[ai6::directorates::m::placement::StationFacts]) -> ai6::directorates::m::placement::Placement
 pub fn ai6::probe_resources(&ai6::directorates::q::transport::TransportClient, &ai6::directorates::q::transport::Capabilities, &ai6::station::limits::ProvisionLimits) -> core::result::Result<ai6::directorates::m::placement::Resources, alloc::string::String>
 pub fn ai6::propose_from_scorecard(&ai6::directorates::m::scorecard::Scorecard, &[ai6::directorates::m::placement::AgentFacts], &[ai6::directorates::registry::holds::RosterHold], &ai6::directorates::m::stewardship::StewardshipPolicy) -> alloc::vec::Vec<ai6::directorates::m::stewardship::Proposal>
+pub fn ai6::published_sources(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> ai6::directorates::m::issues::PublishedSources
 pub fn ai6::read_definition<T: guatiao::value::convert::FromValue>(&serde_json::value::Value) -> core::result::Result<T, alloc::string::String>
 pub fn ai6::read_review(&str, &ai6::station::limits::VettingLimits) -> ai6::directorates::m::vetting::Vetting
 pub fn ai6::read_vote(&str, ai6::bounds::Limit, ai6::bounds::Limit, ai6::bounds::Limit) -> ai6::directorates::m::review::VoteAnswer
@@ -18251,4 +18319,5 @@ pub fn ai6::window_of(&ai6::directorates::registry::store::Brief) -> core::optio
 pub fn ai6::work_title(&ai6::directorates::registry::store::Brief) -> alloc::string::String
 pub type ai6::GrantReads = alloc::collections::btree::map::BTreeMap<(alloc::string::String, alloc::string::String), core::io::error::Result<ai6::directorates::registry::clearance::ClearanceGrant>>
 pub type ai6::ProviderConfig = guatiao_serde::adapt::Serde<serde_json::map::Map<alloc::string::String, serde_json::value::Value>, guatiao::value::types::map::Map>
+pub type ai6::PublishedSources = alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::m::issues::PublishedSource>>
 pub type ai6::SignatureCheck<'a> = (dyn core::ops::function::Fn(&ai6::directorates::registry::bona_fides::PublisherKey, &[u8], &[u8]) -> bool + 'a)
