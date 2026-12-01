@@ -1261,9 +1261,9 @@ and a proxy that strips the sandbox header.
 
 `ai6 theater dial` offers an agent that runs on a person's own machine. The machine dials out to a
 gateway's agent link, `/v1/assistant/agent-link`, so it needs no open port; the command starts the agent
-and relays its Agent Client Protocol lines over that link, unread. **The gateway does not serve that
-endpoint yet**, and no page shows a code or the gateway's peer ID, so the command has no gateway to
-reach outside tests, which dial an in-process listener.
+and relays its Agent Client Protocol lines over that link, unread. The gateway serves that endpoint and
+records who each key belongs to. **No conversation runs on a link yet**, and no page asks for a code: the
+code is asked of the gateway's own route, below.
 
 ```sh
 ai6 theater dial --url wss://ORIGIN/v1/assistant/agent-link --peer GATEWAY_ID     --code CODE --label "my laptop" -- AGENT_COMMAND ARGS...
@@ -1276,6 +1276,59 @@ agent is not handed to another remote; `--any-paired-peer` accepts the peers thi
 instead. After a lost link the command dials again with a growing wait (`--backoff-start-seconds`,
 `--max-backoff-seconds`) and keeps the agent running meanwhile. It ends with the agent's exit status, or 2
 when the remote proves another key or does not accept the agent.
+
+### Linking it
+
+A person who holds `assistant.own_agent` on `config:assistant` (every seeded role does; see
+[Access](access.md#the-access-policy)) asks for a code with their sign-in token, and gives it to the
+command once:
+
+| Route | Needs | Answers |
+| --- | --- | --- |
+| `POST /v1/user/assistant/agent-links` | a signed-in person holding `assistant.own_agent` | `{code, expires_at, gateway_peer_id}`: the one-time code, when it lapses (Unix seconds) and the gateway's key ID to give `--peer`; `409` naming `links_per_person` when the person already holds that many links, `503` when she is not served |
+| `GET /v1/user/assistant/agent-links` | the same | `{links: [{link_id, label, peer_id, created_at, last_seen, revoked_at, connected}]}`, the person's own, revoked ones included |
+| `DELETE /v1/user/assistant/agent-links/{id}` | the same, and the link is theirs (another person's is `404`) | `{revoked, link_id, tokens_withdrawn}`: the link is closed and the tool tokens given to its agent are withdrawn before this answers; the key then needs a new code |
+| `GET /v1/assistant/agent-link` | no bearer: a key proved in-band | the WebSocket the command dials, a [link](https://github.com/Boriken-Dev/cabuya) whose peers prove their keys inside it (Noise, or WebCrypto where a key was made so), so it holds through a proxy that ends TLS |
+
+What each side keeps. The gateway holds a code only as a SHA-256 digest, in memory, for
+`code_ttl` and one use, and a person has one at a time: asking again replaces it, and a restart
+forgets it. The Registry holds, for a link, the relay's public key ID, its label and the person it
+belongs to; no code, secret or key material. The relay keeps its private key. Nothing the gateway
+stores can bind another relay or sign in as the person.
+
+How a key is admitted:
+
+1. A key that proved itself and has a link of a person who still holds the action is admitted, and
+   may open the `acp/1` stream that carries the agent's JSON-RPC lines. Each connect asks the directory
+   and the policy again, and a running link is asked each second, so a person who loses the action,
+   or whose link is revoked, is closed within a second (a revoke closes it at once).
+2. Any other key may open one `acp/1` stream whose metadata is `{"code": CODE, "label": NAME}`. A good
+   code binds that key to the person who asked for it as a new link, once, and only if that person still
+   holds the action and has a place left (`links_per_person`). A code used twice, one past
+   `code_ttl`, one that was never issued and a stream with none are all refused with the same words
+   ("that code is not good"), and the connection is closed. A connection that has said nothing in
+   `hello_timeout` is closed, and past `unlinked` connections that are neither admitted nor refused yet, new
+   ones are turned away with `429`.
+3. A revoked key is no one's: it has the same one stream for a new code.
+
+Every step is audited on `config:assistant`, and never with a code: `moneypenny.own_agent.code_created`,
+`.linked`, `.refused` (with the reason), `.connected`, `.disconnected` and `.revoked`. An audit record that
+cannot be written stops the step: a link that was bound but could not be audited is revoked at once.
+
+| Setting | Default | `[assistant.own_agent]` |
+| --- | --- | --- |
+| A code lasts | 300 seconds, once | `code_ttl` |
+| Links a person holds at once (a revoked one frees its place) | 4 | `links_per_person` |
+| The longest message on a link | 1 MiB | `frame_bytes` |
+| A connection says hello within | 30 seconds | `hello_timeout` |
+| A permission request their agent forwards waits | 120 seconds, then it is refused | `permission_timeout` (read by the conversation that runs on the link) |
+| A quiet link is checked every | 30 seconds; three silent ones close it | `idle_ping` |
+| Connections that are not yet a person's link | 8 | `unlinked` |
+
+Raising `code_ttl`, `links_per_person`, `frame_bytes`, `hello_timeout`, `permission_timeout` or
+`unlinked` loosens the link, and the roster editor reports it as it does any other raised bound; `none`
+removes a count. A key that is trusted is a key kept somewhere: whoever holds the
+relay's private key is that person's agent, so keep it as private as the agent's own login.
 
 ## In the app
 
@@ -1509,6 +1562,7 @@ person's or everyone's for someone who holds both actions.
 | Conversations kept | 20 a person, 2,000 in all, 7 days | `[assistant.gateway]` `conversations_per_person`, `conversations`, `conversation_age` |
 | Tool token lifetime | 1 hour, and past it for a turn already running while its Station is heard from | `[assistant.gateway] token_ttl` |
 | Time for a Station to take a message | 60 seconds | `[assistant.gateway] answer_timeout` |
+| Links to a person's own agent | 4 a person; a code lasts 5 minutes and one use | `[assistant.own_agent]` ([Your own agent](#your-own-agent)) |
 | Tool calls per conversation | 120 a minute | `[assistant.gateway] tool_calls_per_minute` |
 | Conversations of one person with a running harness or an answer pending | 2 (the least recently used idle harness is closed to make room) | `[assistant.gateway] live_per_person` |
 | How long an answer may go without word from its Station | 10 minutes, then it is given up | `[assistant.gateway] answer_deadline` |

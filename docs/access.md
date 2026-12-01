@@ -180,7 +180,7 @@ The `access` record of the configuration provider binds people to roles at a sco
 `config:accounts` (the accounts) or `config:<family>` (a [configuration family](configuration.md#families) such as `config:charge`); the
 first rule that matches decides, and no match denies. The actions Universal Exports checks
 are `access.manage`, `access.read`, `account.manage`, `agent.configure`, `agent.read`, `approval.class`, `approval.decide`,
-`assistant.memory.admin`, `audit.read`,
+`assistant.memory.admin`, `assistant.own_agent`, `audit.read`,
 `cable.read`, `cable.send`, `charge.converse`, `issue.comment`, `issue.create`, `issue.link`, `issue.update`,
 `memory.write`, `mission.control`, `mission.create`, `mission.delete`, `mission.read`,
 `mission.control`, `mission.create`, `mission.read`, `mission.review`, `mission.verify`,
@@ -211,7 +211,9 @@ them](assistant.md#your-memory-in-the-app) with no action at all, and nobody els
 `plugin.manage` on `config:plugin` approves a provider library a Station found and did not load
 (it decides what code that Station runs, so [it is held by the chief](stations.md#approving-a-library-from-outer-office)
 until a role is given it); `assistant.memory.admin` on `config:assistant` lets an administrator read anyone's, each read
-audited `memory.read`, and change none. `memory.write` on `operation:<id>` changes that
+audited `memory.read`, and change none. `assistant.own_agent` on `config:assistant` lets a person
+[link their own agent](assistant.md#your-own-agent), and every seeded role holds it; each connect of a relay asks again, so a person
+who loses it is refused on the next one, and a deployment that removes it from every role turns the feature off. `memory.write` on `operation:<id>` changes that
 Operation's [memory](reports.md#knowledge) and decides its Agents' proposals, and on `config:memory` the
 global one; reading an Operation's memory takes `mission.read` there.
 
@@ -667,11 +669,14 @@ seconds, and is spent by the time the log is read.
 
 ### Behind a reverse proxy
 
-Three paths under `/v1/` are WebSockets, so the proxy must pass the upgrade: `/v1/socket/{run_id}`
+Four paths under `/v1/` are WebSockets, so the proxy must pass the upgrade: `/v1/socket/{run_id}`
 (a Run's terminal, subprotocol `ai6.guatiao`), `/v1/socket/attach` (a person attached to a charge's
-or a Mission's Run) and `/v1/user/moneypenny` (her chat). None sends a ping, so the proxy's idle
+or a Mission's Run), `/v1/user/moneypenny` (her chat) and `/v1/assistant/agent-link` (the link a
+person's [own agent](assistant.md#your-own-agent) dials). The first three send no ping, so the proxy's idle
 timeout closes a quiet one; give them a long one, as one location for `/v1/socket/` and one for
-`/v1/user/moneypenny`. For
+`/v1/user/moneypenny`. The agent link carries its own heartbeat (`[assistant.own_agent] idle_ping`,
+30 seconds), so its proxy timeout need only be longer than that. It is proved in-band by a key, not
+by a bearer or a cookie, so it holds through a proxy that ends TLS. For
 every request under `/v1/` the proxy must:
 
 - set `X-Forwarded-Proto: https`, replacing what the client sent, and pass `Origin` unchanged:
@@ -715,8 +720,9 @@ server {
 
     add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'" always;
 
-    # The WebSockets: a Run's terminal, attaching to a Run, and Moneypenny's chat.
-    location ~ ^/v1/(socket/|user/moneypenny$) {
+    # The WebSockets: a Run's terminal, attaching to a Run, Moneypenny's chat and a person's
+    # own agent's link.
+    location ~ ^/v1/(socket/|user/moneypenny$|assistant/agent-link$) {
         proxy_pass http://127.0.0.1:7082;
         proxy_http_version 1.1;
         proxy_buffering off;
@@ -821,11 +827,15 @@ The policy has four built-in role names and two places to write more.
 | --- | --- | --- |
 | `chief` | every action, including any added later; not stored and not editable | only through the chief list (`chief = [...]` in the `access` record, `[unex.access] chief` in `ai6.cfg`) |
 | `controller` | everything an `operator` does, plus `roster.manage`, `config.manage`, `agent.configure`, `station.configure`, `station.enroll`, `pool.manage`, `approval.class`, `mission.review`, `mission.verify`, `mission.delete`, `run.delete`, `access.manage`, `account.manage`, `audit.read`, `access.read` and `run.context` | seeded; ordinary data you may edit or delete |
-| `operator` | the read actions (`mission.read`, `run.read`, `agent.read`, `roster.read`, `config.read`, `station.read`, `pool.read`, `cable.read`) and `mission.create`, `mission.control`, `run.input`, `cable.send`, `approval.decide`, `issue.link`, `issue.comment`, `issue.update`, `issue.create` | seeded |
-| `auditor` | the read actions, `audit.read`, `access.read`, `run.context` and `mission.verify` | seeded |
+| `operator` | the read actions (`mission.read`, `run.read`, `agent.read`, `roster.read`, `config.read`, `station.read`, `pool.read`, `cable.read`) and `mission.create`, `mission.control`, `run.input`, `cable.send`, `approval.decide`, `issue.link`, `issue.comment`, `issue.update`, `issue.create` and `assistant.own_agent` | seeded |
+| `auditor` | the read actions, `audit.read`, `access.read`, `run.context` and `mission.verify`, and `assistant.own_agent` | seeded |
 
 The seeded controller role includes `station.enroll` on new installations. In an existing access
 policy, grant `station.enroll` to the roles and Station scopes responsible for enrollment.
+
+The seeded roles hold `assistant.own_agent` on new installations too, which lets a person [link their own
+agent](assistant.md#your-own-agent). An existing access policy is never rewritten, so a deployment that
+wants it grants it to the roles that should have it, at `config:assistant`.
 
 The first start of Universal Exports with user access and no `access` record writes the last
 three (audited `access.seeded`); a record that exists, even without roles, is never seeded
