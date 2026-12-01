@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
+use std::time::{Duration, Instant};
 
 use ai6::{AccountRef, AssistantJob, AssistantSharedBase, AssistantTurn};
 use serde::{Deserialize, Serialize};
@@ -193,6 +194,9 @@ pub(crate) struct Conversation {
     pub(crate) cut_off: Option<String>,
     /// Where each entry is kept for good; `None` without a Registry.
     pub(crate) log: Option<super::log::Sink>,
+    /// Rows an own agent's conversation may log a minute, and the minute so far.
+    pub(crate) log_cap: ai6::Limit,
+    log_window: Option<(Instant, usize)>,
     /// The roster Agent that is Moneypenny.
     pub(crate) agent: Option<String>,
     /// The pool account and model the harness last reported running on.
@@ -296,6 +300,8 @@ impl Conversation {
             shared_bases: VecDeque::new(),
             cut_off: None,
             log: None,
+            log_cap: ai6::Limit::UNBOUNDED,
+            log_window: None,
             agent: None,
             account: None,
             model: None,
@@ -359,7 +365,7 @@ impl Conversation {
     /// harness or her tools). The person's access token and the tool token are taken out of it
     /// first, wherever they appear.
     pub(crate) fn record(&mut self, kind: &str, text: &str, data: Option<&Value>, harness: bool) {
-        if self.log.is_none() {
+        if self.log.is_none() || !self.log_row_allowed() {
             return;
         }
         let turn = harness.then(|| self.turn());
@@ -386,6 +392,21 @@ impl Conversation {
         if let Some(log) = &self.log {
             log.send(entry);
         }
+    }
+
+    /// Whether another row may be logged now: an own agent's conversation writes at most
+    /// `[assistant.own_agent] log_rows_per_minute` of them a minute, however much it says.
+    fn log_row_allowed(&mut self) -> bool {
+        if !matches!(self.runner, Runner::OwnAgent { .. }) {
+            return true;
+        }
+        let (since, rows) = self.log_window.get_or_insert_with(|| (Instant::now(), 0));
+        if since.elapsed() >= Duration::from_secs(60) {
+            *since = Instant::now();
+            *rows = 0;
+        }
+        *rows += 1;
+        self.log_cap.allows(*rows)
     }
 
     /// Remembers that read tool `tool` was called with these identifier arguments, until the

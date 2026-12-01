@@ -77,6 +77,9 @@ const REFUSAL_GRACE: Duration = Duration::from_millis(500);
 const WATCH: Duration = Duration::from_millis(50);
 /// How often an attached `acp/1` stream polls for outgoing/incoming JSON-RPC messages.
 const STREAM_POLL: Duration = Duration::from_millis(25);
+/// Messages each way an attachment queues; an agent that fills its queue is cut off, a
+/// conversation that fills its own waits.
+const STREAM_QUEUE: usize = 256;
 /// How long an outbound message waits on a full stream queue before giving up.
 const STREAM_SEND_LIMIT: Duration = Duration::from_secs(30);
 /// A link is not touched in the Registry more often than this, in seconds.
@@ -89,15 +92,15 @@ const TOUCH_WITHIN: f64 = 60.0;
 /// The ACP line transport returned by [`Links::attach`]: one JSON-RPC message per send/receive.
 pub(crate) type AttachedLines = agent_client_protocol::Lines<
     futures::sink::SinkMapErr<
-        futures::channel::mpsc::UnboundedSender<String>,
+        futures::channel::mpsc::Sender<String>,
         fn(futures::channel::mpsc::SendError) -> std::io::Error,
     >,
-    futures::channel::mpsc::UnboundedReceiver<std::io::Result<String>>,
+    futures::channel::mpsc::Receiver<std::io::Result<String>>,
 >;
 
 struct StreamAttachment {
-    outgoing: futures::channel::mpsc::UnboundedReceiver<String>,
-    incoming: futures::channel::mpsc::UnboundedSender<std::io::Result<String>>,
+    outgoing: futures::channel::mpsc::Receiver<String>,
+    incoming: futures::channel::mpsc::Sender<std::io::Result<String>>,
 }
 
 /// One connection of a relay, as far as the gateway has learned who it is.
@@ -443,9 +446,9 @@ impl Links {
             }
             conn
         };
-        let (outgoing_tx, outgoing_rx) = futures::channel::mpsc::unbounded::<String>();
+        let (outgoing_tx, outgoing_rx) = futures::channel::mpsc::channel::<String>(STREAM_QUEUE);
         let (incoming_tx, incoming_rx) =
-            futures::channel::mpsc::unbounded::<std::io::Result<String>>();
+            futures::channel::mpsc::channel::<std::io::Result<String>>(STREAM_QUEUE);
         {
             let mut slot = conn.attached.lock().unwrap_or_else(PoisonError::into_inner);
             if slot.as_ref().is_some_and(|held| !held.incoming.is_closed()) {
@@ -476,8 +479,8 @@ pub(crate) enum Unattached {
 /// The conversation's end of a link's `acp/1` stream: one JSON-RPC message a line, as the agent
 /// wrote it. It ends when the connection does.
 pub(crate) struct Attachment {
-    outgoing: futures::channel::mpsc::UnboundedSender<String>,
-    incoming: futures::channel::mpsc::UnboundedReceiver<std::io::Result<String>>,
+    outgoing: futures::channel::mpsc::Sender<String>,
+    incoming: futures::channel::mpsc::Receiver<std::io::Result<String>>,
     #[cfg_attr(not(test), allow(dead_code, reason = "read by the tests"))]
     conn: Arc<Conn>,
 }
@@ -494,8 +497,8 @@ impl Attachment {
 
     /// Sends one message to the agent; false when the connection is gone.
     #[cfg(test)]
-    pub(crate) fn send(&self, line: String) -> bool {
-        !self.conn.closed() && self.outgoing.unbounded_send(line).is_ok()
+    pub(crate) fn send(&mut self, line: String) -> bool {
+        !self.conn.closed() && self.outgoing.try_send(line).is_ok()
     }
 
     /// The agent's next message, `None` when the stream ends.
@@ -928,14 +931,25 @@ fn hold(stream: &dyn LinkStream, conn: &Conn) {
                 let text = String::from_utf8_lossy(&bytes);
                 let line = text.trim();
                 if !line.is_empty() {
-                    let mut guard = conn.attached.lock().unwrap_or_else(PoisonError::into_inner);
-                    if let Some(attached) = guard.as_ref()
-                        && attached
-                            .incoming
-                            .unbounded_send(Ok(line.to_owned()))
-                            .is_err()
+                    let mut flooded = false;
                     {
-                        *guard = None;
+                        let mut guard =
+                            conn.attached.lock().unwrap_or_else(PoisonError::into_inner);
+                        if let Some(attached) = guard.as_mut()
+                            && let Err(error) = attached.incoming.try_send(Ok(line.to_owned()))
+                        {
+                            // A full queue is an agent talking faster than anyone listens; a
+                            // closed one is a conversation that has gone.
+                            if error.is_full() {
+                                flooded = true;
+                            } else {
+                                *guard = None;
+                            }
+                        }
+                    }
+                    if flooded {
+                        conn.close();
+                        break;
                     }
                 }
             }

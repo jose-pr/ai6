@@ -324,6 +324,42 @@ mod tests {
         assert_eq!(redacted.matches(REDACTED).count(), 3);
     }
 
+    #[test]
+    fn an_own_agent_conversation_logs_at_most_its_rows_a_minute() {
+        use crate::moneypenny::store::Runner;
+        let logged = |runner: Runner| {
+            let (sender, receiver) = mpsc::channel();
+            let mut conversation = Conversation::new(
+                "c-1".to_owned(),
+                "eve".to_owned(),
+                "bearer".to_owned(),
+                1.0,
+                8,
+            );
+            conversation.runner = runner;
+            conversation.log = Some(Sink {
+                sender,
+                queued: Arc::new(AtomicUsize::new(0)),
+            });
+            conversation.log_cap = ai6::Limit::at(3);
+            for index in 0..10 {
+                conversation.record("notice", &format!("row {index}"), None, false);
+            }
+            receiver.try_iter().count()
+        };
+        assert_eq!(
+            logged(Runner::OwnAgent {
+                link_id: "link".to_owned()
+            }),
+            3
+        );
+        assert_eq!(
+            logged(Runner::Pool),
+            10,
+            "only an agent's rows are held to it"
+        );
+    }
+
     fn row(kind: &str, text: &str, at: f64) -> AssistantLogEntry {
         AssistantLogEntry::new("c-1", "eve", kind, text, at)
     }

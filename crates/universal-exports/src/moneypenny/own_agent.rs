@@ -30,6 +30,8 @@ use crate::{Gateway, Person, resolve_signed_in};
 
 const LOST_LINK_NOTICE: &str = "Your agent is not connected.";
 const BUSY_LINK_NOTICE: &str = "Your agent is busy in another conversation.";
+/// Tool calls of one turn remembered by ID: what an agent says is bounded, whatever it sends.
+const SEEN_TOOLS_MOST: usize = 1024;
 
 /// Commands delivered to a live own-agent ACP session worker.
 pub(crate) enum Command {
@@ -644,6 +646,7 @@ async fn run_worker(
     let session_req = Arc::clone(&session);
     let turn_req = Arc::clone(&turn);
     let session_notif = Arc::clone(&session);
+    let turn_notif = Arc::clone(&turn);
     let seen_tools: Arc<std::sync::Mutex<HashSet<String>>> = Arc::default();
 
     let ast_req = Arc::clone(&assistant);
@@ -697,6 +700,7 @@ async fn run_worker(
                         &conv_notif,
                         update,
                         replay_notif.load(Ordering::Acquire),
+                        turn_notif.load(Ordering::Acquire),
                         &tools_notif,
                     );
                 }
@@ -1306,10 +1310,14 @@ fn handle_session_update(
     conversation_id: &str,
     update: &Value,
     suppress: bool,
+    in_turn: bool,
     seen_tools: &std::sync::Mutex<HashSet<String>>,
 ) {
     let kind = update["sessionUpdate"].as_str().unwrap_or_default();
-    let bounds = assistant.config().bounds();
+    let cfg = assistant.config();
+    let bounds = cfg.bounds();
+    // What an agent says of its turn counts only while a turn of the person's runs.
+    let suppress = suppress || !in_turn;
     match kind {
         "agent_message_chunk" if !suppress => {
             if update["content"]["type"].as_str() == Some("text")
@@ -1333,7 +1341,8 @@ fn handle_session_update(
                 let mut seen = seen_tools
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                call_id.is_empty() || seen.insert(call_id.to_owned())
+                call_id.is_empty()
+                    || (seen.len() < SEEN_TOOLS_MOST && seen.insert(call_id.to_owned()))
             };
             if fresh {
                 let mut desk = assistant.desk();
@@ -1471,6 +1480,18 @@ async fn handle_permission(
         }
         Action::Refuse => return select_outcome(reject_opt.as_deref()),
         Action::Ask => {}
+    }
+
+    // Only so many requests wait for the person at once; the agent's next one is refused.
+    let cfg = assistant.config();
+    let waiting = assistant
+        .desk()
+        .pending_permissions
+        .keys()
+        .filter(|(conversation, _)| *conversation == conversation_id)
+        .count();
+    if !cfg.own_agent.pending_permissions.allows(waiting + 1) {
+        return select_outcome(reject_opt.as_deref());
     }
 
     let request_id = format!("perm-{}", Uuid::new_v4().simple());

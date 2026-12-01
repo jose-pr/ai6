@@ -1452,3 +1452,63 @@ async fn after_a_link_drops_and_comes_back_the_old_tool_token_is_refused() {
     assert_eq!(status_of(&served, &new).await, 200);
     again.finished().await;
 }
+
+#[tokio::test]
+async fn a_flood_of_permission_requests_leaves_at_most_the_cap_of_cards_and_refuses_the_rest() {
+    let (served, mut relay, link_id) = setup_confirmed_agent(
+        own_agent_config(json!({"permission_timeout": 0.5})),
+        &[("FAKE_ASK", "execute"), ("FAKE_ASK_FLOOD", "8")],
+    )
+    .await;
+    let (mut socket, _) = open_ws_with_hello(&served, own_agent_hello(&served, &link_id)).await;
+    ws_send(&mut socket, json!({"type": "message", "text": "flood"})).await;
+    let frames = collect_until_idle(&mut socket).await;
+    let cards = frames
+        .iter()
+        .filter(|f| f["type"] == "entry" && f["entry"]["role"] == "permission")
+        .count();
+    assert_eq!(cards, 2, "the default cap is two: {frames:?}");
+    // Every request was answered, the ones past the cap refused at once, the rest at the timeout.
+    let reply = joined_moneypenny_text(&frames);
+    let answers: Vec<&str> = reply.split("asked:").nth(1).unwrap().split(',').collect();
+    assert_eq!(answers.len(), 8, "{reply}");
+    assert!(answers.iter().all(|answer| *answer == "no"), "{reply}");
+    relay.finished().await;
+}
+
+#[tokio::test]
+async fn what_an_agent_says_outside_a_turn_writes_nothing() {
+    let (served, mut relay, link_id) =
+        setup_confirmed_agent(AssistantConfig::default(), &[("FAKE_IDLE_UPDATES", "5")]).await;
+    let (mut socket, _) = open_ws_with_hello(&served, own_agent_hello(&served, &link_id)).await;
+    super::receive_until(&mut socket, |frame| frame["type"] == "agent_options").await;
+    // The agent has volunteered its chunks by now; none became an entry.
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    ws_send(&mut socket, json!({"type": "message", "text": "go"})).await;
+    let frames = collect_until_idle(&mut socket).await;
+    assert!(
+        !serde_json::to_string(&frames)
+            .unwrap()
+            .contains("IDLE-SPAM"),
+        "{frames:?}"
+    );
+    relay.finished().await;
+}
+
+#[tokio::test]
+async fn an_agent_that_fills_its_queue_faster_than_anyone_reads_is_cut_off() {
+    let (served, mut relay, link_id) =
+        setup_confirmed_agent(AssistantConfig::default(), &[("FAKE_IDLE_UPDATES", "2000")]).await;
+    let links = served.gateway.agent_links.as_ref().unwrap();
+    let mut attached = links.attach(&link_id).expect("the confirmed link attaches");
+    for line in [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "session/new",
+               "params": {"cwd": "/work", "mcpServers": []}}),
+    ] {
+        assert!(attached.send(line.to_string()));
+    }
+    // Nobody reads what comes back: past the queue's size the connection is closed.
+    until("the flooding agent to be cut off", || attached.ended()).await;
+    relay.finished().await;
+}

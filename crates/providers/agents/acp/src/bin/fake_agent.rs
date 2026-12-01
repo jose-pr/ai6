@@ -2,6 +2,8 @@
 //! in its environment: `FAKE_ECHO_ENV=NAME` makes its reply carry that variable's value,
 //! `FAKE_ASK=KIND` has it ask leave to use a tool of that kind and report the answer
 //! (`FAKE_ASK_SESSION=ID` asks as that session, `FAKE_ASK_OPTIONS=JSON` offers those options),
+//! `FAKE_ASK_FLOOD=N` sends N requests at once, `FAKE_IDLE_UPDATES=N` volunteers N message
+//! chunks after `session/new`,
 //! `FAKE_MODE_UPDATES=1` has `session/set_mode` report a `current_mode_update`,
 //! `FAKE_UNASKED=KIND` runs such a tool without asking, `FAKE_COST=AMOUNT` reports a cost,
 //! `FAKE_STOP=REASON` ends the turn with that stop reason, `FAKE_ERROR=1` fails the prompt,
@@ -373,6 +375,16 @@ fn advertise(cx: &ConnectionTo<Client>) {
             json!({"sessionUpdate": "available_commands_update", "availableCommands": commands}),
         );
     }
+    // `FAKE_IDLE_UPDATES=N`: N message chunks the agent volunteers outside any turn.
+    if let Some(count) = var("FAKE_IDLE_UPDATES").and_then(|count| count.parse::<usize>().ok()) {
+        for index in 0..count {
+            update(
+                cx,
+                json!({"sessionUpdate": "agent_message_chunk",
+                       "content": {"type": "text", "text": format!("IDLE-SPAM-{index}")}}),
+            );
+        }
+    }
 }
 
 /// A request to the client, and its answer.
@@ -694,12 +706,23 @@ fn handle(
                         }),
                     )
                     .expect("a well-formed request");
-                    let answer = futures::executor::block_on(cx.send_request(asked).block_task());
-                    let chosen = answer
-                        .ok()
-                        .and_then(|value| value["outcome"]["optionId"].as_str().map(str::to_owned))
-                        .unwrap_or_else(|| "cancelled".to_owned());
-                    reply.push_str(&format!(" asked:{chosen}"));
+                    // `FAKE_ASK_FLOOD=N` sends N requests before waiting for any answer.
+                    let count = var("FAKE_ASK_FLOOD")
+                        .and_then(|count| count.parse::<usize>().ok())
+                        .unwrap_or(1);
+                    let sent: Vec<_> = (0..count).map(|_| cx.send_request(asked.clone())).collect();
+                    let chosen: Vec<String> = sent
+                        .into_iter()
+                        .map(|request| {
+                            futures::executor::block_on(request.block_task())
+                                .ok()
+                                .and_then(|value: Value| {
+                                    value["outcome"]["optionId"].as_str().map(str::to_owned)
+                                })
+                                .unwrap_or_else(|| "cancelled".to_owned())
+                        })
+                        .collect();
+                    reply.push_str(&format!(" asked:{}", chosen.join(",")));
                 }
                 update(
                     &cx,

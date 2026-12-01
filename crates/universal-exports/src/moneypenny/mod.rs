@@ -677,6 +677,7 @@ impl Assistant {
                 .saturating_add(turn.cost_micro_usd.unwrap_or(0));
         }
         conversation.log = self.log.get().cloned();
+        conversation.log_cap = self.config().own_agent.log_rows_per_minute;
         conversation.agent = Some(self.config().agent_id.clone());
         let mut desk = self.desk();
         if desk.store.conversations.contains_key(requested) {
@@ -836,6 +837,7 @@ impl Assistant {
             usize::try_from(limits.event_buffer).unwrap_or(usize::MAX),
         );
         conversation.log = self.log.get().cloned();
+        conversation.log_cap = cfg.own_agent.log_rows_per_minute;
         conversation.agent = Some(cfg.agent_id.clone());
         conversation.runner = chosen_runner;
         conversation.seed_recap = seed_recap;
