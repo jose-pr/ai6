@@ -40,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - What Moneypenny read from an exposed Run's writing now marks what she makes from it beyond her Reports: a page she publishes (`marks` on its card and a line in its bar) and a page she offers with `navigate` (`marks` on its card), and Outer Office's "Open Moneypenny's links at once" waits for a click on a card that carries marks.
 
+- The views Moneypenny builds with `show` carry the conversation's exposure marks (`marks` on the entry), like her pages and links, and the view card says it was built after she read what an exposed Run wrote.
+
 - Pages under `network = "own"` and `"none"` keep more in: their sandbox has no `allow-popups`, their CSP adds `form-action 'self'`, and `none` also fetches nothing (`connect-src 'none'`), where it was identical to `own`. The docs now say what a CSP cannot block (WebRTC, a page navigating its own frame).
 
 - Moneypenny's `publish_page` with `replace` no longer changes a page that is shared or has a public link on her own: the replacement is held as a draft and proposed (`POST /v1/user/pages/{id}/replacement` when confirmed), and the shares and the public link keep showing the old version until the person confirms it.

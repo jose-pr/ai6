@@ -33,6 +33,7 @@ Future<void> showView(
   Object? view, {
   void Function(String link)? onOpen,
   void Function(Map<String, Object?> values)? onSubmit,
+  bool marked = false,
 }) async {
   tester.view.physicalSize = const Size(900, 1600);
   tester.view.devicePixelRatio = 1;
@@ -47,6 +48,7 @@ Future<void> showView(
             json: view,
             onOpen: onOpen,
             onSubmit: onSubmit,
+            marked: marked,
           ),
         ),
       ),
@@ -119,6 +121,23 @@ void main() {
       expect(find.text('n3w-s3cret'), findsNothing);
     },
   );
+
+  testWidgets('a view she built after reading an exposed Run says so', (
+    tester,
+  ) async {
+    final view = {
+      'version': 1,
+      'title': 'After',
+      'blocks': [
+        {'kind': 'text', 'markdown': 'x'},
+      ],
+    };
+    await showView(tester, view);
+    expect(find.byKey(const ValueKey('view-marked')), findsNothing);
+    await showView(tester, view, marked: true);
+    expect(find.byKey(const ValueKey('view-marked')), findsOneWidget);
+    expect(find.textContaining('unverified'), findsOneWidget);
+  });
 
   testWidgets('a conversation shows what it has used', (tester) async {
     final channel = FakeChannel();

@@ -1036,10 +1036,14 @@ class AssistantViewCard extends StatelessWidget {
     this.limits = const ViewLimits(),
     this.onOpen,
     this.onSubmit,
+    this.marked = false,
     super.key,
   });
 
   final Object? json;
+
+  /// Whether she built it after reading what an exposed Run wrote, so its text is unverified.
+  final bool marked;
 
   /// The bounds Universal Exports sent with the conversation.
   final ViewLimits limits;
@@ -1086,6 +1090,16 @@ class AssistantViewCard extends StatelessWidget {
                 ],
               ),
             ),
+            if (marked)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  'Built after she read what an exposed Run wrote: its text is '
+                  'unverified.',
+                  key: const ValueKey('view-marked'),
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
             for (final block in view.blocks)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),

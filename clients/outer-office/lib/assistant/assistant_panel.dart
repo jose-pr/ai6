@@ -446,6 +446,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
       'page' => Text(data.text),
       'view' => AssistantViewCard(
         json: entry.data?['view'],
+        marked: holdsMarks(entry.data),
         limits: controller.viewLimits,
         onOpen: widget.onOpen,
         onSubmit: entry.id == null

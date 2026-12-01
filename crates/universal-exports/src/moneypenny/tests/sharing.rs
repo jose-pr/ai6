@@ -539,6 +539,15 @@ async fn review_what_she_offers_after_reading_an_exposed_runs_writing_carries_it
     let found = call_tool(&served, token, "reports", json!({"words": "needle"})).await;
     assert_eq!(found["isError"], false, "{found}");
     assert_eq!(offer("After").await["isError"], false);
+    let shown = call_tool(
+        &served,
+        token,
+        "show",
+        json!({"view": {"version": 1, "title": "After",
+                       "blocks": [{"kind": "text", "markdown": "x"}]}}),
+    )
+    .await;
+    assert_eq!(shown["isError"], false, "{shown}");
     let marked = published_id(&page("After").await);
 
     let frames = finish(&served, &mut app, &job).await;
@@ -552,6 +561,7 @@ async fn review_what_she_offers_after_reading_an_exposed_runs_writing_carries_it
     };
     let want = json!([format!("report:{poisoned}")]);
     assert_eq!(entry_data("navigation", 0)["marks"], want);
+    assert_eq!(entry_data("view", 0)["marks"], want);
     assert_eq!(entry_data("page", 0)["marks"], want);
     // The page's own frame says so, to its person and whoever it is shared with.
     let bar = |id: &str| {

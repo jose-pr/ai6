@@ -1933,7 +1933,11 @@ impl Assistant {
         else {
             return tools::Outcome::error("The conversation is gone.");
         };
-        let data = json!({"id": id, "view": view});
+        let mut data = json!({"id": id, "view": view});
+        // What she had read from an exposed Run's writing marks the view she builds from it.
+        if !conversation.memory_marks.is_empty() {
+            data["marks"] = json!(conversation.memory_marks);
+        }
         conversation.push(
             Entry {
                 role: Role::View,

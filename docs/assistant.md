@@ -496,7 +496,8 @@ title and the diff as it is written. Her conversation is never exposed, but once
 carries its mark: the Reports she files, the pages she publishes (the card, and the bar over the
 page, say she made it after reading what an exposed Run wrote) and the pages she offers with
 `navigate` (the card says so, and the app never opens it for you, whatever "Open Moneypenny's links
-at once" says: it waits for your Open). A change is refused when the Report has moved on from the revision she read (another
+at once" says: it waits for your Open), and the views she builds with `show` (the card says so).
+A change is refused when the Report has moved on from the revision she read (another
 conversation's change, or your own edit), so nothing written meanwhile is lost: she reads it again and
 makes the change from what it holds now.
 
