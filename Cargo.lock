@@ -362,6 +362,7 @@ name = "ai6-safehouse-git"
 version = "0.1.0"
 dependencies = [
  "ai6",
+ "rustix",
  "sha2 0.11.1",
  "tempfile",
 ]

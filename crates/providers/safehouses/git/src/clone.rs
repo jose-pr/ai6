@@ -728,8 +728,7 @@ impl Worktree {
     }
 }
 
-/// Removes a directory of a clone. Git writes its object files read-only, which Windows will not
-/// delete, so their attributes are cleared first.
+/// Removes a directory of a clone, retrying after clearing permissions that can block deletion.
 fn remove_tree(path: &Path) -> Result<(), Failure> {
     if !path.exists() {
         return Ok(());
@@ -741,6 +740,43 @@ fn remove_tree(path: &Path) -> Result<(), Failure> {
     fs::remove_dir_all(path).map_err(|error| fail(path, error))
 }
 
+#[cfg(unix)]
+fn make_writable(path: &Path) {
+    let _ = make_directory_writable(rustix::fs::CWD, path);
+}
+
+#[cfg(unix)]
+fn make_directory_writable(
+    parent: impl rustix::fd::AsFd,
+    name: impl rustix::path::Arg,
+) -> rustix::io::Result<()> {
+    use rustix::fs::{Dir, Mode, OFlags, fchmod, fstat, openat};
+
+    // Unix only needs writable directories to unlink their entries. Open each child relative
+    // to its parent handle so a renamed directory cannot redirect traversal through a link.
+    let directory = openat(
+        parent,
+        name,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    let mode = Mode::from_raw_mode(fstat(&directory)?.st_mode);
+    if !mode.contains(Mode::WUSR) {
+        let _ = fchmod(&directory, mode | Mode::WUSR);
+    }
+
+    let mut entries = Dir::new(directory)?;
+    while let Some(entry) = entries.next().transpose()? {
+        let name = entry.file_name();
+        if name != c"." && name != c".." {
+            let _ = make_directory_writable(entries.fd()?, name);
+        }
+    }
+    Ok(())
+}
+
+/// Windows needs Git's read-only object file attributes cleared before it can delete them.
+#[cfg(not(unix))]
 fn make_writable(path: &Path) {
     let Ok(metadata) = fs::symlink_metadata(path) else {
         return;
@@ -966,6 +1002,45 @@ mod tests {
         next.discard().unwrap();
         assert!(!next.path.exists());
         house.discard().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clone_cleanup_keeps_file_modes_and_does_not_follow_symlinks() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let root = tempfile::tempdir().unwrap();
+        let tree = root.path().join("clone");
+        let nested = tree.join("nested");
+        let outside_dir = root.path().join("outside");
+        fs::create_dir_all(&nested).unwrap();
+        fs::create_dir(&outside_dir).unwrap();
+
+        let inside_file = nested.join("inside.txt");
+        let outside_file = outside_dir.join("outside.txt");
+        for file in [&inside_file, &outside_file] {
+            fs::write(file, "fixture").unwrap();
+            fs::set_permissions(file, fs::Permissions::from_mode(0o444)).unwrap();
+        }
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        symlink(&outside_file, nested.join("file-link")).unwrap();
+        symlink(&outside_dir, nested.join("dir-link")).unwrap();
+        fs::set_permissions(&nested, fs::Permissions::from_mode(0o555)).unwrap();
+        fs::set_permissions(&outside_dir, fs::Permissions::from_mode(0o555)).unwrap();
+
+        // Exercise the retry preparation even when the test user can remove a read-only tree.
+        make_writable(&tree);
+        let inside_mode = mode(&inside_file);
+        let nested_mode = mode(&nested);
+        let outside_dir_mode = mode(&outside_dir);
+        remove_tree(&tree).unwrap();
+        assert!(!tree.exists());
+        assert_eq!(mode(&outside_file), 0o444, "outside file mode changed");
+        // Restore write permission for the temporary directory's own cleanup.
+        fs::set_permissions(&outside_dir, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(outside_dir_mode, 0o555, "outside directory mode changed");
+        assert_eq!(nested_mode, 0o755, "clone directory needs owner write only");
+        assert_eq!(inside_mode, 0o444, "clone file mode changed");
     }
 
     #[cfg(unix)]

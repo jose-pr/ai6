@@ -5,8 +5,8 @@ provider for AI6, so it can be used without reading its source. It ships inside 
 and is self-contained. Development documentation lives with the source at
 <https://github.com/jose-pr/ai6>.
 
-No Cargo features. MSRV: Rust 1.89. Depends on `ai6` (no default features) and `sha2`. The crate
-root exports `Git` and `GitConfig`; `Git` implements
+No Cargo features. MSRV: Rust 1.89. Depends on `ai6` (no default features), `sha2`, and `rustix`
+on Unix. The crate root exports `Git` and `GitConfig`. `Git` implements
 `ai6::directorates::q::safehouse::SafeHouseProvider`; the library is both an `rlib` and the
 Guatiao `cdylib` a Station loads. Provider ID: `git`. No unsafe code. Needs the `git`
 command on the `PATH` of the Station that loads it; every call has a deadline (`git_timeout_ms`, 120 seconds)
