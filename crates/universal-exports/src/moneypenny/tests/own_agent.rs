@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::super::*;
 use super::links::{Relay, bound_link, hello, new_code, own_agent_config, route, until};
-use super::{Served, Socket, WsMessage, audits, mcp, receive, remember, served};
+use super::{Served, Socket, WsMessage, audits, call_tool, mcp, receive, remember, said, served};
 
 async fn ws_send(socket: &mut Socket, frame: Value) {
     socket
@@ -1250,5 +1250,62 @@ async fn a_stricter_mode_the_agent_has_no_name_for_reaches_it_as_its_most_restri
         joined_moneypenny_text(&frames).contains("mode:plan"),
         "{frames:?}"
     );
+    relay.finished().await;
+}
+
+/// The tool token the agent of `conversation` holds, once its session is open.
+async fn agent_token(served: &Served, socket: &mut Socket, conversation: &str) -> String {
+    super::receive_until(socket, |frame| frame["type"] == "agent_options").await;
+    let assistant = served.gateway.assistant().unwrap();
+    let desk = assistant.desk();
+    desk.store.conversations[conversation]
+        .token
+        .clone()
+        .map(|(token, _, _)| token)
+        .expect("the agent holds a token for its conversation")
+}
+
+/// A token of a conversation open on a confirmed link, for calling the gateway's MCP endpoint
+/// as that agent would.
+async fn link_token(served: &Served, link_id: &str) -> (Socket, String) {
+    let (mut socket, ready) = open_ws_with_hello(served, own_agent_hello(served, link_id)).await;
+    let conversation = ready["conversation"].as_str().unwrap().to_owned();
+    let token = agent_token(served, &mut socket, &conversation).await;
+    (socket, token)
+}
+
+#[tokio::test]
+async fn an_unknown_tool_is_refused_unaudited_and_calls_are_counted_before_they_are_audited() {
+    let (served, mut relay, link_id) = setup_confirmed_agent(
+        super::tuned(|limits| limits.tool_calls_per_minute = ai6::Limit::at(2)),
+        &[],
+    )
+    .await;
+    let (_socket, token) = link_token(&served, &link_id).await;
+    let audited = || audits(&served, "moneypenny.own_agent.mcp").len();
+
+    // A name that is no tool, however long and whatever it holds, is refused short and escaped,
+    // and neither audited nor counted.
+    let name = format!("evil\u{1b}[31m\n{}", "A".repeat(500));
+    let refused = call_tool(&served, &token, &name, json!({})).await;
+    assert_eq!(refused["isError"], true, "{refused}");
+    let text = said(&refused);
+    assert!(
+        text.len() < 120 && !text.contains('\u{1b}') && !text.contains('\n'),
+        "{text}"
+    );
+    assert_eq!(audited(), 0);
+
+    // Two calls fit the minute, and are audited; the third is refused and leaves no record.
+    for _ in 0..2 {
+        assert_eq!(
+            call_tool(&served, &token, "board", json!({})).await["isError"],
+            false
+        );
+    }
+    assert_eq!(audited(), 2);
+    let limited = call_tool(&served, &token, "board", json!({})).await;
+    assert!(said(&limited).contains("Too many tool calls"), "{limited}");
+    assert_eq!(audited(), 2);
     relay.finished().await;
 }

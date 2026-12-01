@@ -299,6 +299,36 @@ pub(crate) async fn endpoint(
                 None | Some(Value::Null) => json!({}),
                 Some(arguments) => arguments.clone(),
             };
+            // A name no listing carries is refused first, shown short and escaped: it may be an
+            // agent's text, and it reaches neither the audit log nor a counter.
+            if !listed(&assistant.config().views)["tools"]
+                .as_array()
+                .is_some_and(|tools| tools.iter().any(|tool| tool["name"] == name))
+            {
+                return Ok(answer(
+                    &id,
+                    json!({
+                        "content": [{
+                            "type": "text",
+                            "text": format!("There is no tool named {}.", shown_name(name)),
+                        }],
+                        "isError": true,
+                    }),
+                ));
+            }
+            // Then the call is counted, so a flood is refused before it is audited or logged.
+            if !assistant.count_call(&granted.conversation_id) {
+                return Ok(answer(
+                    &id,
+                    json!({
+                        "content": [{
+                            "type": "text",
+                            "text": "Too many tool calls this minute; wait, then try again.",
+                        }],
+                        "isError": true,
+                    }),
+                ));
+            }
             if granted.station.starts_with("link:") {
                 let ids = tools::identifiers(&input);
                 let target = if ids.is_empty() {
@@ -337,12 +367,7 @@ pub(crate) async fn endpoint(
                 &json!({"arguments": &input}),
             );
             let started = std::time::Instant::now();
-            let outcome = if !assistant.count_call(&granted.conversation_id) {
-                tools::Outcome {
-                    text: "Too many tool calls this minute; wait, then try again.".to_owned(),
-                    is_error: true,
-                }
-            } else if name == "show" {
+            let outcome = if name == "show" {
                 assistant.show(&granted, &input)
             } else if name == "navigate" {
                 assistant.navigate(&granted, &input)
@@ -389,6 +414,13 @@ pub(crate) async fn endpoint(
         }
         _ => failure(&id, -32601, "this server has no such method"),
     })
+}
+
+/// `name` as a short quoted line: at most 40 characters, control characters escaped.
+fn shown_name(name: &str) -> String {
+    let short: String = name.chars().take(40).collect();
+    let more = if short.len() < name.len() { "..." } else { "" };
+    format!("\"{}{more}\"", short.escape_debug())
 }
 
 #[cfg(test)]
