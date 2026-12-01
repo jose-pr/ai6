@@ -1388,6 +1388,10 @@ another's.
 | Refused codes of an address are audited as one record per | 60 seconds | `refusal_window` |
 | A permission request their agent forwards waits | 120 seconds, then it is refused | `permission_timeout` (read by the conversation that runs on the link) |
 | A quiet link is checked every | 30 seconds; three silent ones close it | `idle_ping` |
+| Permission requests of one conversation waiting for the person | 2; the next is refused | `pending_permissions` |
+| Log rows one conversation on a link writes in a minute | 120; the rest of the minute is shown, not logged | `log_rows_per_minute` |
+| Seconds the tool token of an agent on a link is accepted; each message of the person renews it | 900 | `token_ttl` |
+| Bytes of a tool's title and input a permission request shows | 2048, cut after | `card_input_bytes` |
 
 Revoked links are kept for the person to see for `[registry.limits.agent_links] revoked_keep` (90 days), and a link never confirmed lapses after `pending_ttl` (a day), and
 removed by the next bind after that; only links that stand count against `links`. A row of the Registry

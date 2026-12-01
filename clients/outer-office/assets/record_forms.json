@@ -5416,6 +5416,75 @@
               "description": "Connections held at once that are not yet a person's link: proving, or presenting a code.",
               "default": 8
             },
+            "pending_permissions": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Permission requests waiting",
+              "description": "Permission requests of one conversation's agent that wait for the person at once; the next is refused.",
+              "default": 2
+            },
+            "log_rows_per_minute": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Log rows a minute",
+              "description": "Log rows one own-agent conversation writes in a minute; what comes after is shown and not logged until the minute is over.",
+              "default": 120
+            },
+            "token_ttl": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "An agent's tool token lasts",
+              "description": "Seconds the tool token an own agent holds is accepted; each of the person's messages renews it, and a link that drops loses it.",
+              "default": 900.0
+            },
+            "card_input_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Longest title and input on a permission request",
+              "description": "Bytes of a tool's title and of its input a permission request shows the person; longer text is cut.",
+              "default": 2048
+            },
             "unlinked_per_address": {
               "anyOf": [
                 {
@@ -5526,6 +5595,10 @@
             "permission_timeout": 120.0,
             "idle_ping": 30.0,
             "unlinked": 8,
+            "pending_permissions": 2,
+            "log_rows_per_minute": 120,
+            "token_ttl": 900.0,
+            "card_input_bytes": 2048,
             "unlinked_per_address": 2,
             "sockets_per_address": 32,
             "sockets": 256,

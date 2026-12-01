@@ -767,6 +767,29 @@ pub struct AssistantOwnAgentLimits {
     #[schema(title = "Connections not yet linked")]
     #[map(default = AssistantOwnAgentLimits::default().unlinked)]
     pub unlinked: Limit,
+    /// Permission requests of one conversation's agent that wait for the person at once; the
+    /// next is refused.
+    #[schema(title = "Permission requests waiting")]
+    #[map(default = AssistantOwnAgentLimits::default().pending_permissions)]
+    pub pending_permissions: Limit,
+    /// Log rows one own-agent conversation writes in a minute; what comes after is shown and
+    /// not logged until the minute is over.
+    #[schema(title = "Log rows a minute")]
+    #[map(default = AssistantOwnAgentLimits::default().log_rows_per_minute)]
+    pub log_rows_per_minute: Limit,
+    /// Seconds the tool token an own agent holds is accepted; each of the person's messages
+    /// renews it, and a link that drops loses it.
+    #[schema(title = "An agent's tool token lasts")]
+    #[map(default = AssistantOwnAgentLimits::default().token_ttl)]
+    pub token_ttl: Seconds,
+    /// Bytes of a tool's title and of its input a permission request shows the person; longer
+    /// text is cut.
+    #[schema(
+        title = "Longest title and input on a permission request",
+        format = "bytes"
+    )]
+    #[map(default = AssistantOwnAgentLimits::default().card_input_bytes)]
+    pub card_input_bytes: Limit,
     /// Connections from one address that are not yet a person's link and whose key is unknown:
     /// presenting a code. A linked key does not use one.
     #[schema(title = "Connections not yet linked, per address")]
@@ -809,6 +832,10 @@ impl Default for AssistantOwnAgentLimits {
             permission_timeout: Seconds::new(120),
             idle_ping: Seconds::new(30),
             unlinked: Limit::at(8),
+            pending_permissions: Limit::at(2),
+            log_rows_per_minute: Limit::at(120),
+            token_ttl: Seconds::new(900),
+            card_input_bytes: Limit::at(2048),
             unlinked_per_address: Limit::at(2),
             sockets_per_address: Limit::at(32),
             sockets: Limit::at(256),
@@ -834,6 +861,7 @@ impl AssistantOwnAgentLimits {
             ("idle_ping", self.idle_ping),
             ("proof_timeout", self.proof_timeout),
             ("refusal_window", self.refusal_window),
+            ("token_ttl", self.token_ttl),
         ] {
             if seconds.0.is_zero() {
                 return Err(format!("assistant.own_agent.{key}: more than 0"));
@@ -845,6 +873,8 @@ impl AssistantOwnAgentLimits {
                 ("links_per_person", self.links_per_person),
                 ("frame_bytes", self.frame_bytes),
                 ("unlinked", self.unlinked),
+                ("pending_permissions", self.pending_permissions),
+                ("log_rows_per_minute", self.log_rows_per_minute),
                 ("unlinked_per_address", self.unlinked_per_address),
                 ("sockets_per_address", self.sockets_per_address),
                 ("sockets", self.sockets),
@@ -1119,6 +1149,10 @@ default_ttl = 3600",
         assert_eq!(strict.permission_timeout, Seconds::new(120));
         assert_eq!(strict.idle_ping, Seconds::new(30));
         assert_eq!(strict.unlinked.get(), Some(8));
+        assert_eq!(strict.pending_permissions.get(), Some(2));
+        assert_eq!(strict.log_rows_per_minute.get(), Some(120));
+        assert_eq!(strict.token_ttl, Seconds::new(900));
+        assert_eq!(strict.card_input_bytes.get(), Some(2048));
         assert_eq!(strict.validate(), Ok(()));
         assert!(strict.weakenings().is_empty());
         let raised: AssistantOwnAgentLimits = from_toml(
