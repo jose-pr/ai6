@@ -147,6 +147,7 @@ void main() {
     () {
       String label(Object? changes) => MissionRunSummary.fromJson({
         'number': 1,
+        'run_id': 'run-1',
         'station': 'hq',
         'status': 'ended',
         'changes': changes,
@@ -186,6 +187,7 @@ void main() {
       'Run record', () {
     Map<String, Object?> wire(Object? verdict) => {
       'number': 1,
+      'run_id': 'run-1',
       'station': 'hq',
       'status': 'ended',
       'state': 'done',

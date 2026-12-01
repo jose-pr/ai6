@@ -115,6 +115,7 @@ void main() {
             'pending': {
               'state': 'done',
               'kind': 'filed',
+              'failures': 0,
               'name': 'Repair the build',
             },
           }),

@@ -52,7 +52,13 @@ String stationBoardResponse() => jsonEncode({
         'sampled_at': 1000,
       },
       'theaters': [
-        {'id': 'local', 'access': 'local', 'labels': {}},
+        {
+          'id': 'local',
+          'access': 'local',
+          'agents': 'auto',
+          'egress': 'direct',
+          'labels': {},
+        },
         {
           'id': 'build-box',
           'access': 'ssh',
@@ -79,6 +85,8 @@ String stationBoardResponse() => jsonEncode({
         {
           'id': 'lab',
           'access': 'local',
+          'agents': 'auto',
+          'egress': 'direct',
           'labels': {},
           'requires': {
             'harnesses': ['claude>=2.1'],
@@ -102,6 +110,7 @@ String stationBoardResponse() => jsonEncode({
         {
           'id': 'scratch',
           'access': 'ephemeral',
+          'egress': 'direct',
           'provider': 'ephemeral-container',
           'labels': {},
           'agents': 'remote-hands',
@@ -109,6 +118,7 @@ String stationBoardResponse() => jsonEncode({
         {
           'id': 'scratch-mission-007',
           'access': 'transport',
+          'egress': 'direct',
           'provider': 'container',
           'labels': {},
           'agents': 'remote-hands',

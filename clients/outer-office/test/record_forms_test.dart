@@ -1559,6 +1559,8 @@ void main() {
                 'id': 'lab',
                 'access': 'ssh',
                 'weakened': ['trust_on_first_use = true'],
+                'agents': 'auto',
+                'egress': 'direct',
               },
             ],
           },

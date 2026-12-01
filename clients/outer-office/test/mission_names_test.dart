@@ -64,6 +64,7 @@ void main() {
     MissionRunSummary attempt(Map<String, dynamic>? route) =>
         MissionRunSummary.fromJson({
           'number': 1,
+          'run_id': 'run-1',
           'station': 'hq',
           'status': 'active',
           'route': route,

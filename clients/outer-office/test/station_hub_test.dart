@@ -519,6 +519,8 @@ void main() {
               {
                 'id': 'box',
                 'access': 'ssh',
+                'agents': 'auto',
+                'egress': 'direct',
                 'weakened': ['existing wire format'],
                 'settings_status': [
                   {

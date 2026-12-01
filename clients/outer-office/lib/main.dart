@@ -50,6 +50,9 @@ import 'quartermaster/overlays_page.dart';
 import 'quartermaster/quartermaster_api.dart';
 import 'sleepers/sleeper_summary.dart';
 import 'sleepers/sleepers_page.dart';
+import 'wire/board.g.dart';
+import 'wire/mission.g.dart';
+import 'wire/station.g.dart';
 import 'reviews/mission_reviews.dart';
 import 'charges/attachment.dart';
 import 'charges/board_talk.dart';
@@ -5535,7 +5538,8 @@ class StationBoardSummary {
 
   factory StationBoardSummary.fromJson(Map<String, dynamic> json) =>
       StationBoardSummary(
-        headquartersStation: json['headquarters_station'] as String?,
+        headquartersStation: WireStationBoard.fromJson(json)
+            .headquartersStation,
         gatewaySettingsStatus: SettingsNotice.read(
           json['gateway_settings_status'],
         ),
@@ -5601,16 +5605,23 @@ class StationSummary {
   /// The latest report its Chief of Station filed; `null` until one is filed.
   final StationLogReport? headOfStation;
 
-  factory StationSummary.fromJson(Map<String, dynamic> json) => StationSummary(
-    stationId: json['station_id'] as String,
-    healthy: json['healthy'] as bool,
-    headquarters: json['headquarters'] as bool,
-    seen: (json['seen'] as num).toDouble(),
-    roles: (json['roles'] as List<dynamic>).cast<String>(),
-    running: json['running'] as int,
-    capacity: json['capacity'] as int,
-    operations: (json['operations'] as List<dynamic>).cast<String>(),
-    handlers: ((json['handlers'] as List<dynamic>?) ?? const []).cast<String>(),
+  factory StationSummary.fromJson(Map<String, dynamic> json) =>
+      StationSummary._read(json, WireStationBoardStations.fromJson(json));
+
+  /// The Station `wire` says; the parts the app holds as classes of its own are read from `json`.
+  factory StationSummary._read(
+    Map<String, dynamic> json,
+    WireStationBoardStations wire,
+  ) => StationSummary(
+    stationId: wire.stationId,
+    healthy: wire.healthy,
+    headquarters: wire.headquarters,
+    seen: wire.seen,
+    roles: wire.roles,
+    running: wire.running,
+    capacity: wire.capacity,
+    operations: wire.operations,
+    handlers: wire.handlers,
     theaters: ((json['theaters'] as List<dynamic>?) ?? const [])
         .map(
           (theater) => TheaterSummary.fromJson(theater as Map<String, dynamic>),
@@ -5627,10 +5638,8 @@ class StationSummary {
         : StationLogReport.fromJson(
             json['head_of_station'] as Map<String, dynamic>,
           ),
-    issuesWeakened: ((json['issues_weakened'] as List<dynamic>?) ?? const [])
-        .cast<String>(),
-    peersWeakened: ((json['peers_weakened'] as List<dynamic>?) ?? const [])
-        .cast<String>(),
+    issuesWeakened: wire.issuesWeakened,
+    peersWeakened: wire.peersWeakened,
     settingsStatus: SettingsNotice.read(json['settings_status']),
     degraded: ((json['degraded'] as List<dynamic>?) ?? const [])
         .map(
@@ -6709,20 +6718,21 @@ class RunSummary {
         agent: agent,
       );
 
-  factory RunSummary.fromJson(Map<String, dynamic> json) => RunSummary(
-    operationId: json['operation_id'] as String,
-    missionId: json['mission_id'] as String,
-    runId: json['run_id'] as String,
-    state: json['state'] as String?,
-    reason: json['reason'] as String?,
-    sequence: json['sequence'] as int,
-    updatedAt: (json['updated_at'] as num?)?.toDouble(),
-    exposure: [
-      for (final source in (json['exposure'] as List<dynamic>? ?? const []))
-        source as String,
-    ],
-    stationId: json['station_id'] as String?,
-    agent: json['agent'] as String?,
+  factory RunSummary.fromJson(Map<String, dynamic> json) =>
+      RunSummary.fromWire(WireBoardRun.fromJson(json));
+
+  /// A Run as the gateway's generated model says it.
+  factory RunSummary.fromWire(WireBoardRun wire) => RunSummary(
+    operationId: wire.operationId,
+    missionId: wire.missionId,
+    runId: wire.runId,
+    state: wire.state,
+    reason: wire.reason,
+    sequence: wire.sequence,
+    updatedAt: wire.updatedAt,
+    exposure: wire.exposure,
+    stationId: wire.stationId,
+    agent: wire.agent,
   );
 }
 
@@ -7002,17 +7012,22 @@ class PendingMission {
   /// When the Registry last said so, as Unix seconds.
   final double? at;
 
-  factory PendingMission.fromJson(Map<String, dynamic> json) => PendingMission(
-    state: json['state'] as String,
-    kind: json['kind'] as String,
-    reason: json['reason'] as String?,
-    failures: (json['failures'] as num?)?.toInt() ?? 0,
-    retryAt: (json['retry_at'] as num?)?.toDouble(),
-    agent: json['agent'] as String?,
-    station: json['station'] as String?,
-    name: json['name'] as String?,
-    at: (json['at'] as num?)?.toDouble(),
-  );
+  factory PendingMission.fromJson(Map<String, dynamic> json) =>
+      PendingMission.fromWire(WireBoardMissionPending.fromJson(json));
+
+  /// Where a Mission with no Run stands, as the gateway's generated model says it.
+  factory PendingMission.fromWire(WireBoardMissionPending wire) =>
+      PendingMission(
+        state: wire.state,
+        kind: wire.kind,
+        reason: wire.reason,
+        failures: wire.failures,
+        retryAt: wire.retryAt,
+        agent: wire.agent,
+        station: wire.station,
+        name: wire.name,
+        at: wire.at,
+      );
 
   /// What it is doing, in words, at [now] (Unix seconds): `Retrying: 3 starts failed, next try
   /// in 160 s`.
@@ -7116,39 +7131,43 @@ class MissionRunSummary {
   }
 
   factory MissionRunSummary.fromJson(Map<String, dynamic> json) =>
-      MissionRunSummary(
-        number: json['number'] as int,
-        runId: json['run_id'] as String?,
-        handle: json['handle'] as String?,
-        station: json['station'] as String,
-        status: json['status'] as String,
-        theater: json['theater'] as String?,
-        lost: json['lost'] as String?,
-        checkpointBranch: json['checkpoint_branch'] as String?,
-        route: _routeOf(json['route'] as Map<String, dynamic>?),
-        verdict: switch (json['verdict']) {
-          final Map<String, dynamic> verdict => RunVerdictSummary.fromJson(
-            verdict,
-          ),
-          _ => null,
-        },
-        finalReport: json['final_report'] as String?,
-        state: json['state'] as String?,
-        changes: json['changes'] as int?,
-        deliverables: [
-          for (final item in json['deliverables'] as List<dynamic>? ?? const [])
-            item as String,
-        ],
-        evidence: [
-          for (final item in json['evidence'] as List<dynamic>? ?? const [])
-            ProbeEvidenceSummary.fromJson(item as Map<String, dynamic>),
-        ],
-        probeRequested: (json['probe_requested'] as num?)?.toDouble(),
-        starts: [
-          for (final item in json['starts'] as List<dynamic>? ?? const [])
-            RunStartSummary.fromJson(item as Map<String, dynamic>),
-        ],
-      );
+      MissionRunSummary._read(json, WireBoardMissionHistory.fromJson(json));
+
+  /// The run `wire` says; the parts the app holds as classes of its own are read from `json`.
+  factory MissionRunSummary._read(
+    Map<String, dynamic> json,
+    WireBoardMissionHistory wire,
+  ) => MissionRunSummary(
+    number: wire.number,
+    runId: wire.runId,
+    handle: wire.handle,
+    station: wire.station,
+    status: wire.status,
+    theater: wire.theater,
+    lost: wire.lost,
+    checkpointBranch: wire.checkpointBranch,
+    route: _routeOf(json['route'] as Map<String, dynamic>?),
+    verdict: switch (json['verdict']) {
+      final Map<String, dynamic> verdict => RunVerdictSummary.fromJson(verdict),
+      _ => null,
+    },
+    finalReport: wire.finalReport,
+    state: wire.state,
+    changes: wire.changes,
+    deliverables: [
+      for (final item in json['deliverables'] as List<dynamic>? ?? const [])
+        item as String,
+    ],
+    evidence: [
+      for (final item in json['evidence'] as List<dynamic>? ?? const [])
+        ProbeEvidenceSummary.fromJson(item as Map<String, dynamic>),
+    ],
+    probeRequested: (json['probe_requested'] as num?)?.toDouble(),
+    starts: [
+      for (final item in json['starts'] as List<dynamic>? ?? const [])
+        RunStartSummary.fromJson(item as Map<String, dynamic>),
+    ],
+  );
 
   /// What the run produced, in words: never "succeeded", and "no result recorded" is not
   /// "no changes made".
