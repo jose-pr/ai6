@@ -850,7 +850,7 @@ messages and the same approval from Outer Office:
   provider library is.
 - **A script library** is pinned, and signed, by its manifest's file name. Its digest is
   SHA-256 over one byte string: for each file in name order (the manifest, then every file under
-  its `paths`, with `__pycache__` and the signature `NAME.guatiao.sig` left out), the length of its name, the name, the length of its
+  its `paths`, with the signature `NAME.guatiao.sig` left out), the length of its name, the name, the length of its
   content and the content, each length 8 bytes big endian. `ai6 plugins pin` and `ai6 plugins sign`
   take the manifest and print or write exactly that. Under `strict` an accepted library is copied
   into the verified directory as `sha256-HEX.script/` and served from the copy; old copies are
@@ -858,26 +858,30 @@ messages and the same approval from Outer Office:
 - **What is refused** under every profile that checks (`strict` and `report`; only `off` checks
   nothing), since such a library cannot be told from another by its bytes: a `paths` entry that
   is absolute, leaves the manifest's directory, or has a symbolic link on its way; a symbolic
-  link, a `__pycache__` directory or a name that is not UTF-8 anywhere under the paths; a
+  link, a `__pycache__` directory (in any case), a `.pyc` or `.pyo` file, or a name that is not UTF-8 anywhere under the paths; a
   `module` that is not a plain name (no `/`, `\`, `:` or `..`) or is not a file under `paths`
-  that the pin covers (Python, Lua, Rhai and WebAssembly libraries need one); a JavaScript entry
+  that the pin covers (a dotted Python module only as `a/b.py`, with `a/__init__.py` in the bundle
+  too; Python, Lua, Rhai and WebAssembly libraries need one); a JavaScript entry
   (`main`, or `main` in `package.json`) that is not a file of the bundle. An empty `paths` is the
   manifest's directory, as guatiao reads it. A library whose `paths` is `["."]` includes
   everything in its directory, so give each library a directory of its own.
 - **Limits.** A library is walked by metadata first and refused before any file is read when it
-  has more than 10,000 files (guatiao's limit), 512 MiB, directories nested deeper than 8, or a
-  manifest over 1 MiB; its files are then hashed as a stream. `PluginPolicy::bundle_limits`
+  has more than 10,000 files and directories together (guatiao's limit counts files), 512 MiB,
+  directories nested deeper than 8, more than 64 `paths` entries (each once, and none under
+  another), or a manifest over 1 MiB; its files are then hashed and copied as streams, each read to
+  the length the walk saw and refused if it grew. `PluginPolicy::bundle_limits`
   raises them, and each limit raised is reported as a weakening. The pin check sees the SHA-256
   only, so a library pinned by another digest never matches.
-- **A remote manifest's `child`** runs a local program, which the bundle's digest does not cover.
-  Under `strict` it is refused unless it is an absolute path to a program the pin set accepts as
-  a library (its file name, its digest or publisher); under `report` it loads and is reported as
-  a weakening. The program is checked at the scan and run later from where it is, so a pin on it
-  is a check of what the scan saw, not a copy; keep it where only the Station's account writes.
-- **The verified copy** is read-only; on Windows its directory is also restricted to the
-  Station's account (`icacls`) and the files carry the read-only attribute. A copy that holds any
-  entry outside the bundle is rebuilt, never reused. (The Windows side has not been built
-  or run: there is no Windows build host.)
+- **A manifest that names `child`** (a `remote` library's server program) is refused under every
+  profile that checks, and nothing is read for it: a program the bundle's digest does not cover is
+  code the pin cannot vouch for. Guatiao itself refuses `child` in a peer manifest, so only a
+  source setting an operator wrote could reach it. Start a peer server yourself and name it by
+  address.
+- **The verified copy** is read-only, and on Windows its directory is restricted to the account the
+  process runs as, named by its token's SID (`whoami /user`), with inheritance cut and every other
+  entry removed (`icacls` from `System32`); native library copies go in the same directory. A copy
+  that holds any entry outside the bundle is rebuilt, never reused. The Windows side has not been
+  built or run: there is no Windows build host.
 - **A manifest with no source file** of its type on the paths is reported in `failed`; a source
   file with no manifest to serve is not run.
 

@@ -36,7 +36,9 @@ fn library(dir: &Path, name: &str, manifest: &str, files: &[(&str, &str)]) -> Pa
     let manifest_path = root.join(format!("{name}.guatiao"));
     std::fs::write(&manifest_path, manifest).unwrap();
     for (file, content) in files {
-        std::fs::write(root.join(file), content).unwrap();
+        let target = root.join(file);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(target, content).unwrap();
     }
     manifest_path
 }
@@ -745,7 +747,7 @@ fn a_library_over_the_file_or_manifest_limit_is_refused_and_a_raised_limit_is_re
     };
     let summary = scan(scratch.path(), &PluginPolicy::default().bundle_limits(few));
     assert!(
-        refused_as_unpinnable(&summary, "limit of 2 files"),
+        refused_as_unpinnable(&summary, "limit of 2 "),
         "{summary:?}"
     );
     let tiny = BundleLimits {
@@ -787,69 +789,146 @@ fn a_library_over_the_file_or_manifest_limit_is_refused_and_a_raised_limit_is_re
 }
 
 #[test]
-fn a_remote_childs_program_must_itself_be_pinned_under_strict() {
+fn a_remote_manifest_that_names_a_child_is_refused_and_nothing_is_read() {
     let scratch = tempfile::tempdir().unwrap();
     let verified = tempfile::tempdir().unwrap();
+    // A program that never ends if read, and one a pin set could name: neither is opened.
     let program = scratch.path().join("server-program");
     std::fs::write(&program, b"not really a program").unwrap();
-    let manifest_with = |child: &str| {
-        library(
+    let shown = program.display().to_string().replace('\\', "\\\\");
+    for child in [format!("\"{shown}\""), "\"/dev/zero\"".to_owned()] {
+        let manifest = library(
             scratch.path(),
             "peer",
             &format!(
                 "type = \"remote\"\nname = \"peer\"\nkinds = [\"ai6_secret\"]\nchild = [{child}]\n"
             ),
             &[],
-        )
-    };
-    let shown = program.display().to_string().replace('\\', "\\\\");
-    // The manifest is pinned, its program is not.
-    let manifest = manifest_with(&format!("\"{shown}\""));
-    let manifest_pin = pin_entry(&manifest).unwrap();
-    let pins = PinSet::new().with_library(manifest_pin.clone());
-    let summary = scan(scratch.path(), &strict(pins, verified.path()));
-    assert!(
-        summary
-            .refused
-            .iter()
-            .any(|line| line.contains("is not pinned as a library")),
-        "{summary:?}"
-    );
-    assert!(summary.checked.is_empty(), "{summary:?}");
-    // A relative program is refused whatever else holds.
-    let relative = manifest_with("\"server-program\"");
-    let pins = PinSet::new().with_library(pin_entry(&relative).unwrap());
-    let summary = scan(scratch.path(), &strict(pins, verified.path()));
-    assert!(
-        summary
-            .refused
-            .iter()
-            .any(|line| line.contains("not an absolute path")),
-        "{summary:?}"
-    );
-    // Pinned as a library, an absolute program is accepted.
-    let manifest = manifest_with(&format!("\"{shown}\""));
-    let pins = PinSet::new()
-        .with_library(pin_entry(&manifest).unwrap())
-        .with_library(LibraryPin::digest(
+        );
+        assert!(
+            pin_entry(&manifest)
+                .unwrap_err()
+                .to_string()
+                .contains("names `child`")
+        );
+        // Even with the program pinned as a library, and under every profile that checks.
+        let pins = PinSet::new().with_library(LibraryPin::digest(
             "server-program",
             library_pin(b"not really a program"),
         ));
-    let summary = scan(scratch.path(), &strict(pins, verified.path()));
-    assert!(summary.refused.is_empty(), "{summary:?}");
-    assert!(
-        summary.checked[0].verdict.starts_with("accepted"),
-        "{summary:?}"
+        for policy in [
+            strict(pins.clone(), verified.path()),
+            PluginPolicy::default(),
+        ] {
+            let summary = scan(scratch.path(), &policy);
+            assert!(
+                summary
+                    .refused
+                    .iter()
+                    .any(|line| line.contains("names `child`")),
+                "{summary:?}"
+            );
+            assert!(summary.checked.is_empty(), "{summary:?}");
+            // The refusal does not carry the digest of anything it did not need to read.
+            assert!(
+                summary.refused.iter().all(|line| !line.contains("sha256:")),
+                "{summary:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn directories_count_toward_the_limit_and_paths_are_deduplicated_and_capped() {
+    let scratch = tempfile::tempdir().unwrap();
+    let manifest = library(
+        scratch.path(),
+        "dirs",
+        "type = \"js\"\nname = \"dirs\"\nkinds = [\"ai6_secret\"]\npaths = [\".\", \".\", \"d0\", \"./d0\"]\n",
+        &[("d0/f.js", "1")],
     );
-    // Under report it is a reported weakening.
-    let summary = scan(scratch.path(), &PluginPolicy::default());
-    assert!(
-        summary
-            .weakened
-            .iter()
-            .any(|line| line.contains("runs the local program") && line.contains("no pin covers")),
-        "{summary:?}"
+    for n in 1..12 {
+        std::fs::create_dir_all(manifest.with_file_name(format!("d{n}"))).unwrap();
+    }
+    // The root and 12 directories, the manifest and one file: a limit of 15 holds, 14 not.
+    let at = |files: u32| BundleLimits {
+        files,
+        ..BundleLimits::default()
+    };
+    let script = |limits: BundleLimits| read_manifest(&manifest, &limits).unwrap();
+    assert!(bundle_files(&script(at(15))).is_ok());
+    let why = bundle_files(&script(at(14))).unwrap_err();
+    assert!(why.contains("files and directories"), "{why}");
+    // Too many entries is refused before a directory is opened.
+    let few = BundleLimits {
+        paths: 3,
+        ..BundleLimits::default()
+    };
+    let why = bundle_files(&script(few)).unwrap_err();
+    assert!(why.contains("over the limit of 3"), "{why}");
+}
+
+#[test]
+fn a_file_that_grew_after_the_walk_is_refused_when_hashed_and_when_copied() {
+    let scratch = tempfile::tempdir().unwrap();
+    let manifest = js_library(scratch.path());
+    let script = read_manifest(&manifest, &BundleLimits::default()).unwrap();
+    let mut files = bundle_files(&script).unwrap();
+    // The walk saw the code 3 bytes long; it is longer now.
+    files.get_mut("echo.js").unwrap().len = 3;
+    let why = bundle_sha256(&files).unwrap_err().to_string();
+    assert!(why.contains("changed length"), "{why}");
+    let verified = tempfile::tempdir().unwrap();
+    let error = sources::copy_bundle(verified.path(), &digest_of(&manifest), &files, &script)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("changed length"), "{error}");
+}
+
+#[test]
+fn a_python_module_is_only_a_slash_path_with_every_parent_a_package() {
+    let scratch = tempfile::tempdir().unwrap();
+    let python = |name: &str, module: &str, files: &[(&str, &str)]| {
+        library(
+            scratch.path(),
+            name,
+            &format!("type = \"python\"\nmodule = \"{module}\"\nkinds = [\"ai6_source\"]\n"),
+            files,
+        )
+    };
+    // `pkg.mod.py` is no module of the bundle: Python looks for `pkg/mod.py`.
+    let dotted = python("dotted", "pkg.mod", &[("pkg.mod.py", "")]);
+    let why = pin_entry(&dotted).unwrap_err().to_string();
+    assert!(why.contains("not a file under its `paths`"), "{why}");
+    // `pkg/mod.py` without `pkg/__init__.py` leaves `pkg` to whatever else is on `sys.path`.
+    let bare = python("bare", "pkg.mod", &[("pkg/mod.py", "")]);
+    let why = pin_entry(&bare).unwrap_err().to_string();
+    assert!(why.contains("parent package"), "{why}");
+    let whole = python(
+        "whole",
+        "pkg.mod",
+        &[("pkg/mod.py", ""), ("pkg/__init__.py", "")],
     );
+    assert!(pin_entry(&whole).is_ok());
+}
+
+#[test]
+fn bytecode_in_any_case_or_form_is_refused() {
+    let scratch = tempfile::tempdir().unwrap();
+    for (name, file) in [
+        ("upper", "sub/__PyCache__/x.txt"),
+        ("pyc", "m.PYC"),
+        ("pyo", "sub/m.pyo"),
+    ] {
+        let manifest = library(
+            scratch.path(),
+            name,
+            &format!("type = \"js\"\nname = \"{name}\"\nkinds = [\"ai6_secret\"]\n"),
+            &[(file, "")],
+        );
+        let why = pin_entry(&manifest).unwrap_err().to_string();
+        assert!(why.contains("bytecode"), "{name}: {why}");
+    }
 }
 
 #[test]

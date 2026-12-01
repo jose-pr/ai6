@@ -33,6 +33,16 @@ const HELD: &str = ".held";
 /// library, since what it holds is code no pin covers.
 const GENERATED: &str = "__pycache__";
 
+/// One file of a bundle: where it is and the length the walk saw, which it is read to and no further.
+#[derive(Debug, Clone)]
+pub(super) struct Member {
+    pub path: PathBuf,
+    pub len: u64,
+}
+
+/// The files of a bundle by their name relative to the manifest's directory.
+pub(super) type Files = BTreeMap<String, Member>;
+
 /// What a script library may hold before it is read: a library over any of these is refused
 /// without reading its files. The defaults are strict; raising one is reported as a weakening.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,10 +51,12 @@ pub struct BundleLimits {
     pub manifest_bytes: u64,
     /// The most bytes the files of one library may have in all.
     pub total_bytes: u64,
-    /// The most files one library may have (guatiao's own limit).
+    /// The most files and directories one library may have (guatiao's limit counts files).
     pub files: u32,
     /// The deepest directory under the manifest's, counting the manifest's as 0 (guatiao's own).
     pub depth: u32,
+    /// The most `paths` entries one manifest may name.
+    pub paths: u32,
 }
 
 impl Default for BundleLimits {
@@ -54,6 +66,7 @@ impl Default for BundleLimits {
             total_bytes: 512 << 20,
             files: 10_000,
             depth: 8,
+            paths: 64,
         }
     }
 }
@@ -78,6 +91,7 @@ impl BundleLimits {
         raised("total_bytes", self.total_bytes, default.total_bytes);
         raised("files", self.files.into(), default.files.into());
         raised("depth", self.depth.into(), default.depth.into());
+        raised("paths", self.paths.into(), default.paths.into());
         lines
     }
 }
@@ -141,7 +155,20 @@ pub(super) fn read_manifest(path: &Path, limits: &BundleLimits) -> Result<Script
             limits.manifest_bytes
         ));
     }
-    let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+    // Read to the limit and one byte more, whatever the file turns out to be.
+    let mut text = String::new();
+    File::open(path)
+        .and_then(|file| {
+            file.take(limits.manifest_bytes + 1)
+                .read_to_string(&mut text)
+        })
+        .map_err(|error| error.to_string())?;
+    if text.len() as u64 > limits.manifest_bytes {
+        return Err(format!(
+            "the manifest is over the limit of {} bytes",
+            limits.manifest_bytes
+        ));
+    }
     let body = match text.split_once('\n') {
         Some((first, rest)) if first.trim() == "#!toml" => rest,
         Some((first, _)) if first.starts_with("#!") => {
@@ -252,19 +279,46 @@ fn normal_entry(entry: &str) -> Result<String, String> {
 /// A `paths` entry that leaves the manifest's directory or has a symbolic link on its way, a
 /// symbolic link or a `__pycache__` or a name that is not UTF-8 in the tree, a limit passed, or a
 /// `module`, `main` or `child` that would run code the pin does not cover.
-pub(super) fn bundle_files(script: &Script) -> Result<BTreeMap<String, PathBuf>, String> {
+pub(super) fn bundle_files(script: &Script) -> Result<Files, String> {
     let root = script.manifest.parent().unwrap_or(Path::new("."));
+    let limits = script.limits;
+    if script.paths.len() > limits.paths as usize {
+        return Err(format!(
+            "its `paths` names {} entries, over the limit of {}",
+            script.paths.len(),
+            limits.paths
+        ));
+    }
+    // Each entry once, and none under another: a tree is walked, and counted, once.
+    let mut entries = std::collections::BTreeSet::new();
+    for entry in &script.paths {
+        entries.insert(normal_entry(entry)?);
+    }
+    let all: Vec<String> = entries.iter().cloned().collect();
+    entries.retain(|entry| {
+        !all.iter().any(|other| {
+            other != entry && (other.is_empty() || entry.starts_with(&format!("{other}/")))
+        })
+    });
     let mut walk = Walk {
         root,
-        limits: script.limits,
+        limits,
         signature: format!("{}.sig", script.file),
         files: BTreeMap::new(),
         total: 0,
+        counted: 0,
     };
-    walk.files
-        .insert(script.file.clone(), script.manifest.clone());
-    for entry in &script.paths {
-        let relative = normal_entry(entry)?;
+    let manifest_len = std::fs::symlink_metadata(&script.manifest)
+        .map_err(|error| format!("{}: {error}", script.manifest.display()))?
+        .len();
+    walk.files.insert(
+        script.file.clone(),
+        Member {
+            path: script.manifest.clone(),
+            len: manifest_len,
+        },
+    );
+    for relative in &entries {
         let mut at = root.to_path_buf();
         for part in relative.split('/').filter(|part| !part.is_empty()) {
             at.push(part);
@@ -285,11 +339,24 @@ struct Walk<'a> {
     root: &'a Path,
     limits: BundleLimits,
     signature: String,
-    files: BTreeMap<String, PathBuf>,
+    files: Files,
     total: u64,
+    /// Files and directories seen, which the file limit counts together.
+    counted: u64,
 }
 
 impl Walk<'_> {
+    fn count(&mut self) -> Result<(), String> {
+        self.counted += 1;
+        if self.counted > u64::from(self.limits.files) {
+            return Err(format!(
+                "more than the limit of {} files and directories",
+                self.limits.files
+            ));
+        }
+        Ok(())
+    }
+
     fn visit(&mut self, at: &Path, depth: u32) -> Result<(), String> {
         let meta =
             std::fs::symlink_metadata(at).map_err(|error| format!("{}: {error}", at.display()))?;
@@ -297,6 +364,7 @@ impl Walk<'_> {
             return Err(format!("{} is a symbolic link", at.display()));
         }
         if meta.is_dir() {
+            self.count()?;
             if depth > self.limits.depth {
                 return Err(format!(
                     "{} is deeper than the limit of {} directories",
@@ -317,10 +385,18 @@ impl Walk<'_> {
                     .ok_or_else(|| format!("{} has a name that is not UTF-8", path.display()))?
                     .to_owned();
                 names.push((name, path));
+                // A directory of millions of names is refused as it is listed.
+                if names.len() as u64 > u64::from(self.limits.files) {
+                    return Err(format!(
+                        "{} holds more than the limit of {} entries",
+                        at.display(),
+                        self.limits.files
+                    ));
+                }
             }
             names.sort();
             for (name, path) in names {
-                if name == GENERATED {
+                if name.eq_ignore_ascii_case(GENERATED) {
                     return Err(format!(
                         "{} holds bytecode no pin covers: remove it",
                         path.display()
@@ -332,10 +408,13 @@ impl Walk<'_> {
                 self.visit(&path, depth + 1)?;
             }
         } else if meta.is_file() {
-            if self.files.len() >= self.limits.files as usize {
+            self.count()?;
+            if at.extension().is_some_and(|extension| {
+                extension.eq_ignore_ascii_case("pyc") || extension.eq_ignore_ascii_case("pyo")
+            }) {
                 return Err(format!(
-                    "more than the limit of {} files",
-                    self.limits.files
+                    "{} is bytecode no pin covers: remove it",
+                    at.display()
                 ));
             }
             self.total = self.total.saturating_add(meta.len());
@@ -357,7 +436,13 @@ impl Walk<'_> {
                         .ok_or_else(|| format!("{} has a name that is not UTF-8", at.display()))?,
                 );
             }
-            self.files.insert(parts.join("/"), at.to_path_buf());
+            self.files.insert(
+                parts.join("/"),
+                Member {
+                    path: at.to_path_buf(),
+                    len: meta.len(),
+                },
+            );
         }
         Ok(())
     }
@@ -376,7 +461,13 @@ fn module_files(serves: &str) -> Option<(&'static str, &'static str)> {
 
 /// Refuses a manifest whose `module`, `main` or `child` names code outside the bundle: what is
 /// pinned is the files in `files`, and nothing else may be run for the library.
-fn validate(script: &Script, files: &BTreeMap<String, PathBuf>) -> Result<(), String> {
+fn validate(script: &Script, files: &Files) -> Result<(), String> {
+    if script.child.is_some() {
+        return Err(
+            "its manifest names `child`, which would run a local program that no pin covers"
+                .to_owned(),
+        );
+    }
     let entries = script
         .paths
         .iter()
@@ -400,9 +491,11 @@ fn validate(script: &Script, files: &BTreeMap<String, PathBuf>) -> Result<(), St
             .as_deref()
             .ok_or("its manifest names no `module`")?;
         plain_name(module).map_err(|why| format!("its `module` {why}"))?;
-        let mut stems = vec![module.to_owned()];
-        if module.contains('.') {
-            stems.push(module.replace('.', "/"));
+        // Python and Lua turn a dotted name into directories, so only that form is a module
+        // of the bundle; Python also needs every parent package to be one.
+        let mut stems = vec![module.replace('.', "/")];
+        if !matches!(script.serves.as_str(), "python" | "lua") && module.contains('.') {
+            stems.push(module.to_owned());
         }
         let found = stems.iter().any(|stem| {
             let mut wanted = under(&format!("{stem}.{extension}"));
@@ -411,6 +504,25 @@ fn validate(script: &Script, files: &BTreeMap<String, PathBuf>) -> Result<(), St
             }
             wanted.iter().any(|name| files.contains_key(name))
         });
+        if script.serves == "python" && found {
+            let parts: Vec<&str> = module.split('.').collect();
+            let parents_are_packages = entries.iter().any(|entry| {
+                (1..parts.len()).all(|n| {
+                    let parent = parts[..n].join("/");
+                    let init = if entry.is_empty() {
+                        format!("{parent}/__init__.py")
+                    } else {
+                        format!("{entry}/{parent}/__init__.py")
+                    };
+                    files.contains_key(&init)
+                })
+            });
+            if !parents_are_packages {
+                return Err(format!(
+                    "a parent package of its `module` `{module}` is not an `__init__.py` under its `paths` that the pin covers"
+                ));
+            }
+        }
         if !found {
             return Err(format!(
                 "its `module` `{module}` is not a file under its `paths` that the pin covers"
@@ -422,7 +534,7 @@ fn validate(script: &Script, files: &BTreeMap<String, PathBuf>) -> Result<(), St
     if script.serves == "js" {
         let mut mains: Vec<String> = script.main.iter().cloned().collect();
         if let Some(package) = files.get("package.json")
-            && let Ok(text) = std::fs::read_to_string(package)
+            && let Ok(text) = std::fs::read_to_string(&package.path)
             && let Ok(json) = serde_json::from_str::<serde_json::Value>(&text)
             && let Some(main) = json.get("main").and_then(serde_json::Value::as_str)
         {
@@ -447,15 +559,16 @@ fn validate(script: &Script, files: &BTreeMap<String, PathBuf>) -> Result<(), St
 /// # Errors
 ///
 /// A file that cannot be read, or that changed length while it was.
-pub(super) fn bundle_sha256(files: &BTreeMap<String, PathBuf>) -> std::io::Result<[u8; 32]> {
+pub(super) fn bundle_sha256(files: &Files) -> std::io::Result<[u8; 32]> {
     let mut hash = sha2::Sha256::new();
     let mut buffer = vec![0u8; 64 * 1024];
-    for (name, path) in files {
-        let mut file = File::open(path)?;
-        let length = file.metadata()?.len();
+    for (name, member) in files {
+        // Read to the length the walk saw and one byte more, so a file that grew is noticed
+        // without reading what it grew by.
+        let mut file = File::open(&member.path)?.take(member.len + 1);
         hash.update((name.len() as u64).to_be_bytes());
         hash.update(name.as_bytes());
-        hash.update(length.to_be_bytes());
+        hash.update(member.len.to_be_bytes());
         let mut seen = 0u64;
         loop {
             let read = file.read(&mut buffer)?;
@@ -463,15 +576,15 @@ pub(super) fn bundle_sha256(files: &BTreeMap<String, PathBuf>) -> std::io::Resul
                 break;
             }
             seen += read as u64;
-            if seen > length {
+            if seen > member.len {
                 break;
             }
             hash.update(&buffer[..read]);
         }
-        if seen != length {
+        if seen != member.len {
             return Err(std::io::Error::other(format!(
-                "{} changed while it was read",
-                path.display()
+                "{} changed length while it was read",
+                member.path.display()
             )));
         }
     }
@@ -567,40 +680,6 @@ pub(super) fn source_of(path: &Path) -> Option<String> {
     probed.declared.values("source").next().map(str::to_owned)
 }
 
-/// What the pin set says about the program a `remote` manifest's `child` runs: `Ok` when it is an
-/// absolute path to a file the pin set accepts as a library, else why not.
-fn child_pinned(child: &[String], policy: &PluginPolicy) -> Result<(), String> {
-    let program = child.first().ok_or("its `child` names no program")?;
-    let path = Path::new(program);
-    if !path.is_absolute() {
-        return Err(format!(
-            "its `child` program `{program}` is not an absolute path"
-        ));
-    }
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or("its `child` program has no UTF-8 file name")?;
-    let sha: [u8; 32] = sha2::Sha256::digest(
-        std::fs::read(path).map_err(|error| format!("its `child` program: {error}"))?,
-    )
-    .into();
-    let signature = std::fs::read(path.with_file_name(format!("{name}.sig"))).ok();
-    match policy
-        .pins
-        .check_digested(name, &[], &sha, signature.as_deref(), &verify_ed25519)
-    {
-        PinCheck::Accepted(_) => Ok(()),
-        PinCheck::Unpinned => Err(format!(
-            "its `child` program `{program}` is not pinned as a library ({})",
-            PeerId::from_bytes(sha)
-        )),
-        PinCheck::Refused(why) => Err(format!(
-            "its `child` program `{program}` is not accepted by its pin ({why})"
-        )),
-    }
-}
-
 /// Checks each manifest on `paths` against `policy`, as a provider library is checked, and
 /// returns the ones to serve. Under `strict` an accepted library is copied into the verified
 /// directory (when `copy`) and served from the copy; `found_at` records copy to original for the
@@ -632,6 +711,14 @@ pub(super) fn check_scripts(
             ));
             continue;
         }
+        // A `child` runs a local program no pin covers. Nothing is read for it: not the program,
+        // not the library.
+        if script.child.is_some() {
+            summary.refused.push(format!(
+                "{shown}: its manifest names `child`, which would run a local program that no pin covers: refused under every profile that checks"
+            ));
+            continue;
+        }
         let gathered = bundle_files(&script).and_then(|files| {
             bundle_sha256(&files)
                 .map(|sha| (files, sha))
@@ -646,28 +733,6 @@ pub(super) fn check_scripts(
                 continue;
             }
         };
-        if let Some(child) = &script.child {
-            let verdict = if policy.profile == PluginProfile::Strict {
-                child_pinned(child, policy)
-            } else {
-                Ok(())
-            };
-            match verdict {
-                Err(why) => {
-                    summary.refused.push(format!("{shown}: {why}"));
-                    continue;
-                }
-                Ok(()) if policy.profile != PluginProfile::Strict => {
-                    summary.weakened.push(format!(
-                        "script library {} runs the local program `{}` (`child`), which no pin covers, because the plugin profile is {}",
-                        script.file,
-                        child.first().map_or("", String::as_str),
-                        policy.profile.as_str()
-                    ));
-                }
-                Ok(()) => {}
-            }
-        }
         let digest = PeerId::from_bytes(sha256);
         let signature = std::fs::read(manifest.with_file_name(format!("{}.sig", script.file))).ok();
         // Only the SHA-256 is known to the pin check: the files are not held in one buffer, so
@@ -806,9 +871,6 @@ fn found_script(
         declared.push(format!("main={main}"));
     }
     declared.push(format!("paths={}", script.paths.join(",")));
-    if let Some(child) = &script.child {
-        declared.push(format!("child={}", child.join(" ")));
-    }
     summary.found.push(FoundLibrary {
         file: script.file.clone(),
         digest,
@@ -853,7 +915,7 @@ fn entries(dir: &Path, prefix: &str, out: &mut BTreeSet<String>) -> std::io::Res
 
 /// Whether `copy` holds the bundle's files and nothing else: no entry outside it, so a copy
 /// someone added to is never reused.
-fn exactly(copy: &Path, files: &BTreeMap<String, PathBuf>) -> bool {
+fn exactly(copy: &Path, files: &Files) -> bool {
     let mut allowed: BTreeSet<String> = BTreeSet::from([HELD.to_owned()]);
     for name in files.keys() {
         let mut at = String::new();
@@ -872,10 +934,10 @@ fn exactly(copy: &Path, files: &BTreeMap<String, PathBuf>) -> bool {
 /// Writes the bundle into `directory` as `sha256-HEX.script/`, unless a copy of that name already
 /// holds exactly the bundle, and returns it with a shared lock held on it. The copy is read-only,
 /// and on Windows reachable by its owner alone.
-fn copy_bundle(
+pub(super) fn copy_bundle(
     directory: &Path,
     digest: &PeerId,
-    files: &BTreeMap<String, PathBuf>,
+    files: &Files,
     script: &Script,
 ) -> std::io::Result<(PathBuf, Option<File>)> {
     std::fs::create_dir_all(directory)?;
@@ -911,7 +973,13 @@ fn copy_bundle(
             std::fs::create_dir_all(parent)?;
         }
         let mut copy = File::create(&to)?;
-        std::io::copy(&mut File::open(from)?, &mut copy)?;
+        let copied = std::io::copy(&mut File::open(&from.path)?.take(from.len + 1), &mut copy)?;
+        if copied != from.len {
+            return Err(std::io::Error::other(format!(
+                "{} changed length while it was copied",
+                from.path.display()
+            )));
+        }
         copy.sync_all()?;
     }
     File::create(partial.join(HELD))?;
@@ -932,27 +1000,93 @@ fn copy_bundle(
     Ok((target.clone(), hold_copy(&target.join(HELD))))
 }
 
-/// Leaves `directory` (and what is made in it) reachable by the current account alone: its
-/// inherited access is removed and only the account is granted.
+/// Leaves `directory` (and what is made in it) reachable by the account the process runs as,
+/// named by the SID of its token (`whoami /user`), and by no other: inheritance is cut, the
+/// account is granted full control, and any other entry that remains is removed. Fails when an
+/// entry for anyone else is still there.
 #[cfg(windows)]
-fn restrict_to_owner(directory: &Path) -> std::io::Result<()> {
-    let user = std::env::var("USERNAME").map_err(|_| std::io::Error::other("no USERNAME"))?;
-    let account = match std::env::var("USERDOMAIN") {
-        Ok(domain) if !domain.is_empty() => format!("{domain}\\{user}"),
-        _ => user,
+pub(super) fn restrict_to_owner(directory: &Path) -> std::io::Result<()> {
+    use std::process::Command;
+    let system = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .ok_or_else(|| std::io::Error::other("no SystemRoot"))?
+        .join("System32");
+    let run = |program: &str, args: &[&std::ffi::OsStr]| -> std::io::Result<String> {
+        let output = Command::new(system.join(program)).args(args).output()?;
+        if output.status.success() {
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        } else {
+            Err(std::io::Error::other(format!("{program} failed")))
+        }
     };
-    let status = std::process::Command::new("icacls")
-        .arg(directory)
-        .args(["/inheritance:r", "/grant:r"])
-        .arg(format!("{account}:(OI)(CI)F"))
-        .status()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(std::io::Error::other(
-            "the verified directory could not be restricted to its owner",
-        ))
+    use std::ffi::OsStr;
+    let who = run(
+        "whoami.exe",
+        &[
+            OsStr::new("/user"),
+            OsStr::new("/fo"),
+            OsStr::new("csv"),
+            OsStr::new("/nh"),
+        ],
+    )?;
+    let mut fields = who
+        .trim()
+        .split("\",\"")
+        .map(|field| field.trim_matches('"'));
+    let (account, sid) = match (fields.next(), fields.next()) {
+        (Some(account), Some(sid)) if sid.starts_with("S-1-") => {
+            (account.to_owned(), sid.to_owned())
+        }
+        _ => {
+            return Err(std::io::Error::other(
+                "the process token's SID was not read",
+            ));
+        }
+    };
+    let icacls = |args: Vec<std::ffi::OsString>| -> std::io::Result<String> {
+        let refs: Vec<&OsStr> = args.iter().map(|arg| arg.as_os_str()).collect();
+        run("icacls.exe", &refs)
+    };
+    let dir = directory.as_os_str().to_owned();
+    icacls(vec![dir.clone(), "/inheritance:r".into()])?;
+    icacls(vec![
+        dir.clone(),
+        "/grant:r".into(),
+        format!("*{sid}:(OI)(CI)F").into(),
+    ])?;
+    // Whatever else is still named is removed, then the listing must name the account alone.
+    for _ in 0..2 {
+        let listing = icacls(vec![dir.clone()])?;
+        let others: Vec<String> = acl_names(&listing, directory)
+            .into_iter()
+            .filter(|name| !name.eq_ignore_ascii_case(&account))
+            .collect();
+        if others.is_empty() {
+            return Ok(());
+        }
+        for name in others {
+            icacls(vec![dir.clone(), "/remove:g".into(), name.into()])?;
+        }
     }
+    Err(std::io::Error::other(
+        "the verified directory still grants access to an account besides its owner",
+    ))
+}
+
+/// The account names an `icacls` listing of `directory` shows access entries for.
+#[cfg(windows)]
+fn acl_names(listing: &str, directory: &Path) -> Vec<String> {
+    let shown = directory.display().to_string();
+    let mut names = Vec::new();
+    for line in listing.lines() {
+        let entry = line.strip_prefix(&shown).unwrap_or(line).trim();
+        if let Some((name, rights)) = entry.split_once(":(") {
+            if !rights.is_empty() && !name.is_empty() {
+                names.push(name.trim().to_owned());
+            }
+        }
+    }
+    names
 }
 
 #[cfg(unix)]

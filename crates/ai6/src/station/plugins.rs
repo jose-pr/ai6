@@ -1508,6 +1508,8 @@ fn copy_verified(directory: &Path, digest: &PeerId, bytes: &[u8]) -> std::io::Re
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700))?;
     }
+    #[cfg(windows)]
+    sources::restrict_to_owner(directory)?;
     let path = directory.join(format!("sha256-{}.{DLL_EXTENSION}", digest.hex()));
     if std::fs::read(&path).is_ok_and(|held| library_pin(&held) == *digest) {
         return Ok(path);
