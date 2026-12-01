@@ -7,7 +7,10 @@ use super::tests::test_state;
 use super::*;
 use crate::directorates::registry::suite::{Store, backend_tests};
 
-backend_tests!(a_deleted_mission_leaves_the_station_that_held_it);
+backend_tests!(
+    a_deleted_mission_leaves_the_station_that_held_it,
+    a_registry_that_answers_empty_drops_nothing,
+);
 
 const AGENTS: &str = "[agent.007]\nhandler = \"mock-agent\"\n";
 
@@ -148,4 +151,49 @@ fn a_deleted_mission_leaves_the_station_that_held_it(store: &dyn Store) {
         .unwrap();
     check_in_round(&holder);
     assert!(on_the_board(&holder).contains(&"no-brief".to_owned()));
+}
+
+/// A Station pointed at a new or wrong Registry, which has no brief for anything and no
+/// tombstone either, keeps its finished Missions.
+fn a_registry_that_answers_empty_drops_nothing(store: &dyn Store) {
+    let root = tempfile::tempdir().unwrap();
+    let mut holder = station(&root.path().join("a"), "station-a", store.handle());
+    let kept = failed_start(&holder, "kept");
+    holder.intake = crate::directorates::registry::suite::FileStore::new().handle();
+    check_in_round(&holder);
+    check_in_round(&holder);
+    assert_eq!(on_the_board(&holder), [kept]);
+}
+
+/// A Registry that cannot read the Mission's tombstone drops nothing, even though it has no
+/// brief for it.
+#[test]
+fn a_registry_read_error_drops_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    let registry = Arc::new(crate::directorates::registry::store::FileRegistry::open(
+        root.path().join("registry"),
+    ));
+    let holder = station(&root.path().join("a"), "station-a", registry.clone());
+    let gone = failed_start(&holder, "gone");
+    holder.intake.delete_mission(&gone, None).unwrap();
+    let tombstone = root
+        .path()
+        .join("registry")
+        .join("mission-ids")
+        .join("deleted")
+        .join(format!("{gone}.json"));
+    std::fs::write(&tombstone, b"{ not json").unwrap();
+    check_in_round(&holder);
+    assert_eq!(
+        on_the_board(&holder),
+        std::slice::from_ref(&gone),
+        "an unreadable answer drops nothing"
+    );
+
+    std::fs::write(&tombstone, b"{}").unwrap();
+    check_in_round(&holder);
+    assert!(
+        on_the_board(&holder).is_empty(),
+        "a definite answer drops it"
+    );
 }

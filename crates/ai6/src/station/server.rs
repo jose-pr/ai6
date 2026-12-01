@@ -4842,7 +4842,7 @@ const PURGE_CHECKS: usize = 64;
 /// Where the next round of [`drop_purged`] starts in the book.
 static PURGE_CURSOR: AtomicUsize = AtomicUsize::new(0);
 
-/// Drops the finished Missions of this Station's book whose brief is gone from the Registry,
+/// Drops the finished Missions of this Station's book that the Registry says were deleted,
 /// as when a person deleted the Mission: nothing is left to settle or show, and the Mission
 /// would otherwise stay on this Station's board and check-in until it restarted. A Registry
 /// that cannot be read drops nothing; a Mission that came from no brief is never dropped.
@@ -4873,7 +4873,12 @@ fn drop_purged(state: &DaemonState) {
     let round = finished.len().min(PURGE_CHECKS);
     PURGE_CURSOR.store((start + round) % finished.len(), Ordering::Relaxed);
     for (id, operation) in finished.iter().cycle().skip(start).take(round) {
-        if !matches!(state.intake.filed_brief(id), Ok(None)) {
+        // Only a definite answer drops a Mission: the Registry reads its records, has no brief
+        // for this one and holds the tombstone a delete leaves. An error, a timeout, or a Registry
+        // that is new or the wrong one (it answers empty for everything) drops nothing.
+        if !matches!(state.intake.filed_brief(id), Ok(None))
+            || !matches!(state.intake.mission_deleted(id), Ok(true))
+        {
             continue;
         }
         let dropped = state
