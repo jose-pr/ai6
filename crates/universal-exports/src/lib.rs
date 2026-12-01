@@ -2571,6 +2571,10 @@ impl Gateway {
                 "/v1/user/assistant/agent-links/{id}",
                 axum::routing::delete(moneypenny::links::revoke),
             )
+            .route(
+                "/v1/user/assistant/agent-links/{id}/confirm",
+                post(moneypenny::links::confirm),
+            )
             .route("/v1/assistant/agent-link", get(moneypenny::links::socket))
             .route(
                 "/v1/user/moneypenny/images/{sha256}",

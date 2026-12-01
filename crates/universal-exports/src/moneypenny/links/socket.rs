@@ -10,7 +10,7 @@ use axum::extract::ws::{Message, WebSocket};
 use coqui_transport_web::{Channel, Failure};
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
-use tokio::sync::{mpsc as async_mpsc, watch};
+use tokio::sync::{Notify, mpsc as async_mpsc, watch};
 
 /// Messages read ahead of the link code; past it the socket is not read until it catches up.
 const READ_AHEAD: usize = 64;
@@ -42,17 +42,30 @@ pub(super) struct SocketChannel {
     end: Arc<AtomicU8>,
     max_receive: AtomicUsize,
     max_send: AtomicUsize,
+    /// Bytes read from the socket and not yet taken by the link code.
+    queued: Arc<AtomicUsize>,
+    /// Told each time a message is queued, and when the socket ends.
+    arrived: Arc<Notify>,
 }
 
 impl SocketChannel {
-    /// Takes over `socket` and starts its two tasks. Must run inside the runtime.
-    pub(super) fn new(socket: WebSocket) -> Self {
+    /// Takes over `socket` and starts its two tasks. At most `read_ahead_bytes` of what the peer
+    /// sent wait unread, and at most `READ_AHEAD` messages; past either the socket is not read
+    /// until the link code catches up. Must run inside the runtime.
+    pub(super) fn new(socket: WebSocket, read_ahead_bytes: usize) -> Self {
         let (sink, stream) = socket.split();
         let (in_tx, in_rx) = mpsc::sync_channel(READ_AHEAD);
         let (out_tx, out_rx) = async_mpsc::channel(WRITE_BEHIND);
         let (stop, watching) = watch::channel(false);
         let end = Arc::new(AtomicU8::new(OPEN));
-        tokio::spawn(read(stream, in_tx, watching.clone(), end.clone()));
+        let (queued, arrived) = (Arc::new(AtomicUsize::new(0)), Arc::new(Notify::new()));
+        let reading = Reading {
+            inbox: in_tx,
+            queued: queued.clone(),
+            arrived: arrived.clone(),
+            read_ahead_bytes,
+        };
+        tokio::spawn(read(stream, reading, watching.clone(), end.clone()));
         tokio::spawn(write(sink, out_rx, stop.clone(), end.clone()));
         Self {
             inbox: Mutex::new(in_rx),
@@ -61,7 +74,22 @@ impl SocketChannel {
             end,
             max_receive: AtomicUsize::new(usize::MAX),
             max_send: AtomicUsize::new(usize::MAX),
+            queued,
+            arrived,
         }
+    }
+
+    /// Waits up to `within` for the peer to send something, or for the socket to end; true when
+    /// there is something to read. Costs no thread while it waits.
+    pub(super) async fn first_message(&self, within: Duration) -> bool {
+        tokio::time::timeout(within, self.arrived.notified())
+            .await
+            .is_ok()
+            && !self.finished_empty()
+    }
+
+    fn finished_empty(&self) -> bool {
+        self.finished() && self.queued.load(Ordering::SeqCst) == 0
     }
 
     fn finished(&self) -> bool {
@@ -122,6 +150,8 @@ impl Channel for SocketChannel {
         };
         match received {
             Ok(message) => {
+                // Counted by the reading task before it was queued, so it is there to take away.
+                self.queued.fetch_sub(message.len(), Ordering::SeqCst);
                 if message.len() > self.max_receive.load(Ordering::SeqCst) {
                     drop(inbox);
                     self.close();
@@ -169,13 +199,27 @@ impl Channel for SocketChannel {
     }
 }
 
+/// Where the reading task puts what the peer sent, and how much it may leave unread.
+struct Reading {
+    inbox: SyncSender<Vec<u8>>,
+    queued: Arc<AtomicUsize>,
+    arrived: Arc<Notify>,
+    read_ahead_bytes: usize,
+}
+
 /// Reads the socket into the inbox until it ends or the channel is stopped.
 async fn read(
     mut stream: SplitStream<WebSocket>,
-    inbox: SyncSender<Vec<u8>>,
+    reading: Reading,
     mut stop: watch::Receiver<bool>,
     end: Arc<AtomicU8>,
 ) {
+    let Reading {
+        inbox,
+        queued,
+        arrived,
+        read_ahead_bytes,
+    } = reading;
     let outcome = loop {
         let next = tokio::select! {
             _ = stop.changed() => break ENDED,
@@ -184,17 +228,37 @@ async fn read(
         match next {
             Some(Ok(Message::Binary(bytes))) => {
                 let mut message = bytes.to_vec();
+                let length = message.len();
+                // What waits unread is bounded in bytes as well as in messages.
+                while queued.load(Ordering::SeqCst) >= read_ahead_bytes {
+                    if *stop.borrow() {
+                        finish(&end, ENDED);
+                        arrived.notify_one();
+                        return;
+                    }
+                    tokio::time::sleep(READ_RETRY).await;
+                }
+                queued.fetch_add(length, Ordering::SeqCst);
                 loop {
                     match inbox.try_send(message) {
-                        Ok(()) => break,
+                        Ok(()) => {
+                            arrived.notify_one();
+                            break;
+                        }
                         Err(TrySendError::Full(back)) => {
                             message = back;
                             if *stop.borrow() {
-                                return finish(&end, ENDED);
+                                finish(&end, ENDED);
+                                arrived.notify_one();
+                                return;
                             }
                             tokio::time::sleep(READ_RETRY).await;
                         }
-                        Err(TrySendError::Disconnected(_)) => return finish(&end, ENDED),
+                        Err(TrySendError::Disconnected(_)) => {
+                            finish(&end, ENDED);
+                            arrived.notify_one();
+                            return;
+                        }
                     }
                 }
             }
@@ -205,6 +269,7 @@ async fn read(
         }
     };
     finish(&end, outcome);
+    arrived.notify_one();
 }
 
 /// Writes queued messages to the socket until it ends, then closes it.

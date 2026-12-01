@@ -594,7 +594,7 @@ editor on that Station's records), `field_guide` (the `docs/` pages, compiled in
 `mission_proposals`, `missions`, `oo_preferences`, `placement_preview`, `pools`, `profile`, `quarantines`,
 `reports` (`/v1/user/reports/unassessed`), `roster`, `source_item` and `source_items` (the `source-item` and `source-items` routes: an
 Operation's tracker items read live), `station_settings`, `timeline`, and, in `moneypenny/tools/more.rs`, `account_pins`,
-`accounts`, `agents`, `document`, `issue_proposal`, `keys`, `libraries`, `mission_control_status`, `mission_products`,
+`accounts`, `agent_links` (the person's own agent links), `agents`, `document`, `issue_proposal`, `keys`, `libraries`, `mission_control_status`, `mission_products`,
 `mission_ledger`, `mission_reports`, `mission_reviews`, `mission_search`, `models`, `overlays`, `principals`, `providers`, `record_form`,
 `report_clearances`, `report_source`, `report_versions`, `resources`, `roster_effective`, `run`, `run_context`, `sign_in_policy`;
 all read only. `moneypenny/tests/coverage.rs` lists every route with its tool, proposal or reasoned exclusion and
@@ -766,38 +766,46 @@ are an Audit route's (not both).
 ### Links to a person's own agent (`moneypenny/links.rs`)
 
 `Gateway::with_agent_links(identity_path) -> Result<Gateway, GatewayError>` serves the links: the
-gateway's own key (made the first time, Noise) and the routes below; without it they answer `503`, and
-they need Moneypenny served for a code and a connect (a list and a revoke work without). the
-`universal-exports` command keeps the key at `{unex state dir}/moneypenny/agent-link-identity`.
+gateway's own key (made the first time, Noise; the `universal-exports` command keeps it at `[unex]
+agent_link_identity`, else `{unex state dir}/moneypenny/agent-link-identity`, and gateways on one Registry
+share one file or are pinned by each relay) and the routes below; without it they answer `503`, and a code
+and a connect need Moneypenny served. `AssistantConfig::with_own_agent_limits` carries `[assistant.own_agent]`,
+read when a socket opens from the config the gateway already holds.
 
 - `POST /v1/user/assistant/agent-links` (sign-in bearer, `assistant.own_agent` on `config:assistant`):
   `{code, expires_at, gateway_peer_id}`, `Cache-Control: no-store`. The code (24 random bytes, base64url) is
-  kept only as its SHA-256 in memory, once, for `[assistant.own_agent] code_ttl`; a person has one at a time
-  (asking again replaces it). `409` naming `links_per_person` when the person already holds that many links
-  that stand. Audited `moneypenny.own_agent.code_created` before the code exists.
-- `GET /v1/user/assistant/agent-links`: the person's links, `{link_id, label, peer_id, created_at,
-  last_seen, revoked_at, connected}`. `DELETE /v1/user/assistant/agent-links/{id}`: audited
-  `moneypenny.own_agent.revoked`, then the record is revoked, the live connections are closed and
-  `Assistant::withdraw_link_tokens` drops every tool token whose `Grant.station` is `link:{id}`; answers
-  `{revoked, link_id, tokens_withdrawn}`. Another person's link is `404`.
+  kept in the Registry (`put_agent_link_code`) only as its SHA-256, once, for `code_ttl`; a person has one at a
+  time. `409` naming `links_per_person`. Audited `moneypenny.own_agent.code_created` before the code exists.
+- `GET /v1/user/assistant/agent-links[?person_id=ID|all=true]`: a signed-in person's own links (no action
+  needed), `{link_id, person_id, label, peer_id, created_at, pending, confirmed_at, last_seen, revoked_at,
+  connected}`; another's, or all, needs `account.manage` on `config:accounts` (`403`) and is audited
+  `moneypenny.own_agent.listed`. `POST .../{id}/confirm`: the link is the person's own (`404`), a holder of the
+  action, not revoked (`409`); audited `.confirmed` first. `DELETE .../{id}`: the person's own or an account
+  manager's (`404` to the rest); the record is revoked, the live connection closed and
+  `Assistant::withdraw_link_tokens` drops every tool token whose `Grant.station` is `link:{id}`, and only then
+  `moneypenny.own_agent.revoked` is audited; the answer says `audited: false` when that failed and the revoke
+  stands. A pending link connects and is given no tools: the conversation of Phase 3 grants tokens to a link
+  with `!pending()` only.
 - `GET /v1/assistant/agent-link`: a WebSocket of binary messages carrying a cabuya link. No bearer: the
-  proof is the credential (`auth::prove`, Noise or WebCrypto, `Trust::asked` admitting any proven key). `503`
-  without Moneypenny or the key, `429` with `Retry-After` past `[assistant.own_agent] unlinked`
-  connections not yet a person's link. A key with an unrevoked link of a person who holds the action is
-  recognised at once (`moneypenny.own_agent.connected`); any other key may open one `acp/1` stream whose
-  metadata is `{"code","label"?}`, which binds it (`moneypenny.own_agent.linked`) or is closed `Refused`
-  with "that code is not good" (every reason alike: unknown, used, expired), `refused` audited with the
-  reason; a refused code, or no hello within `hello_timeout`, closes the connection. A connection is
-  rechecked each second (the link not revoked, the person still holding the action) and a failed check
-  closes it; `moneypenny.own_agent.disconnected` on the way out. The `acp/1` stream is held and its
-  lines are not read yet: the conversation that runs on it is `link` Phase 3.
+  proof is the credential (`auth::prove`, Noise; `Trust::asked` admitting any proven key). Before anything
+  else is read it is `503` without Moneypenny or the key, `429` with `Retry-After` for an address held off
+  (refused too often, by the gateway's resume guard) or past `sockets_per_address` sockets. A socket costs a
+  task until its first message arrives (`SocketChannel::first_message`), then a thread of its own (not the
+  blocking pool) that proves within `proof_timeout` and serves the link. A key with an unrevoked link is
+  recognised at once and holds no place; its person is asked again, `connections_per_person` bounds the
+  person's live connections and a link has one, a newer connection replacing the older (`connected`
+  audited). Any other key takes a place (`unlinked`, `unlinked_per_address`) and may open one `acp/1`
+  stream with `{"code","label"?}`, which `bind_agent_link_by_code` spends and binds (`.linked`; pending). A
+  refused code, or a stream with none (refused at admission), closes the connection and is counted against
+  the address, audited once per `refusal_window` with a count (`.refused`). `hello_timeout` is counted from
+  the socket opening. A connection is rechecked each second (the link not revoked, the person holding the
+  action), so a revoke on another gateway reaches it within about a second; `.disconnected` on the way out.
+  The `acp/1` stream is held and its lines are not read yet: the conversation is `link` Phase 3.
 - `SocketChannel` (`links/socket.rs`) is the accepted axum WebSocket as a `coqui_transport_web::Channel`
-  (bounded read-ahead and write-behind, send waits 250 ms for room before `NoProgress`); the cabuya link
-  runs on a blocking thread.
-- Settings: `[assistant.own_agent]` of the roster, read per connection. `frame_bytes` is the link's
-  `max_message` (`none` is cabuya's own 16 MiB); `idle_ping` is the mux heartbeat interval with three
-  misses.
-- `Registry`: `AgentLinkStore` (`bind_agent_link` is atomic over the person's count and the key).
+  (read-ahead bounded in messages and in bytes, send waits 250 ms for room before `NoProgress`).
+- Moneypenny: `agent_links` reads the list, `propose_agent_link_revoke` and `propose_agent_link_accept`
+  propose the other two routes; only the code route is excluded from her (a credential).
+- `Registry`: `AgentLinkStore` (`bind_agent_link_by_code` spends the code and binds in one write).
 
 ### Pages she publishes
 
@@ -1164,8 +1172,9 @@ client-supplied `X-Forwarded-Proto`, and set the header to `https`.
 | `GET /v1/user/moneypenny/images/{sha256}` | User bearer; an image the person sent her, in its own type with `nosniff`, `no-store` and a sandbox CSP; `404` for anyone else's, an administrator included. |
 | `GET /v1/user/moneypenny/commands[?conversation=ID]` | User bearer; what the composer offers after `/`: `{"commands":[{name, description, argument_hint, source}]}`, `source` `skill` (the person's catalog skills, less `user-invocable: false` ones, and none when every route of her Agent is Codex) or `harness` (what a Station last reported in an `EVENT_COMMANDS` event of that conversation; a skill of the same name wins). `404` for a conversation that is not the person's. A message opening with `/name` of one of those skills reaches her harness as an instruction to run `ai6:name`; the conversation shows what was typed. |
 | `POST /v1/user/assistant/agent-links` | User bearer holding `assistant.own_agent` on `config:assistant`; `{code, expires_at, gateway_peer_id}` (the one-time code, Unix seconds, the gateway's key ID), `no-store`; `409` naming `links_per_person`; `403` without the action, `503` without Moneypenny or the link key. See Links to a person's own agent. |
-| `GET /v1/user/assistant/agent-links` | The same access; `{links: [{link_id, label, peer_id, created_at, last_seen, revoked_at, connected}]}`, the person's own. |
-| `DELETE /v1/user/assistant/agent-links/{id}` | The same access; revokes one of the person's links, closes it and withdraws its tool tokens before answering `{revoked, link_id, tokens_withdrawn}`; another person's is `404`. |
+| `GET /v1/user/assistant/agent-links[?person_id=ID|all=true]` | A signed-in person (no action needed): `{links: [{link_id, person_id, label, peer_id, created_at, pending, confirmed_at, last_seen, revoked_at, connected}]}`, their own; another's or all need `account.manage` on `config:accounts` and are audited. |
+| `POST /v1/user/assistant/agent-links/{id}/confirm` | User bearer holding `assistant.own_agent`; the person's own pending link becomes confirmed (`404` another's, `409` revoked). |
+| `DELETE /v1/user/assistant/agent-links/{id}` | The person's own link, or any with `account.manage`; revokes it, closes it and withdraws its tool tokens before answering `{revoked, link_id, tokens_withdrawn, audited}`, then audits. |
 | `GET /v1/assistant/agent-link` | WebSocket of binary messages, no bearer: a cabuya link whose peers prove their keys in-band; a key with a link of a person holding the action is admitted, any other may open one `acp/1` stream with `{"code","label"?}`. `429` past `[assistant.own_agent] unlinked`, `503` without Moneypenny or the link key. |
 | `GET /v1/station/assistant/images/{sha256}?station=&conversation=` | Station token; an image the person of a conversation the Station runs sent; `403` for a conversation another Station runs, `404` for an image not kept for that person. |
 | `POST /v1/moneypenny/mcp` | Moneypenny's tools (see Moneypenny, the assistant); bearer: a job's MCP token only. |

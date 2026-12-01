@@ -140,9 +140,7 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     (
         "GET",
         "/v1/user/assistant/agent-links",
-        Cover::Exempt(
-            "the links are listed and revoked on the link page; the agent that may be running her is not one she reasons about or reads the access of",
-        ),
+        Cover::Tool("agent_links"),
     ),
     (
         "POST",
@@ -154,9 +152,12 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     (
         "DELETE",
         "/v1/user/assistant/agent-links/{id}",
-        Cover::Exempt(
-            "revoking cuts off the agent that may be running her, so the person does it on the link page, not by a proposal that agent could make or hold back",
-        ),
+        Cover::Propose("propose_agent_link_revoke"),
+    ),
+    (
+        "POST",
+        "/v1/user/assistant/agent-links/{id}/confirm",
+        Cover::Propose("propose_agent_link_accept"),
     ),
     ("GET", "/v1/user/access", Cover::Tool("access")),
     ("GET", "/v1/user/access/check", Cover::Tool("access")),
@@ -1363,6 +1364,22 @@ fn drafts() -> Vec<DraftCase> {
             "/v1/user/operations/G/green-ink/r1/approve",
             on("G"),
             "approval.decide",
+        ),
+        (
+            "propose_agent_link_revoke",
+            json!({"link_id": "l1"}),
+            "DELETE",
+            "/v1/user/assistant/agent-links/l1",
+            at("config:assistant"),
+            ROUTE_DECIDES,
+        ),
+        (
+            "propose_agent_link_accept",
+            json!({"link_id": "l1"}),
+            "POST",
+            "/v1/user/assistant/agent-links/l1/confirm",
+            at("config:assistant"),
+            "assistant.own_agent",
         ),
         (
             "propose_key_revoke",

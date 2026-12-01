@@ -199,6 +199,16 @@ pub(super) static MORE: &[Tool] = &[
         post: None,
     },
     Tool {
+        name: "agent_links",
+        description: "The links from the person's own agents to AI6: each one's label, the peer ID \
+                      of its relay's key, whether it is pending (the person has not confirmed it, \
+                      and it is given no tools), connected or revoked. Only the person's own; the \
+                      one-time code that makes a link is never shown to her.",
+        schema: || object(&[], &[]),
+        plan: |_, _| read("/v1/user/assistant/agent-links".to_owned()),
+        post: None,
+    },
+    Tool {
         name: "libraries",
         description: "The libraries a Station has loaded or waits to approve. Needs station.read.",
         schema: || object(&[("station_id", text("The Station."))], &["station_id"]),

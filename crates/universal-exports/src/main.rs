@@ -391,10 +391,8 @@ async fn run(cli: Cli) -> Result<(), String> {
         gateway.set_assistant(record.assistant, None);
         let identity = settings
             .located
-            .unex_state_dir()
-            .map_err(|error| format!("the own-agent link key's directory: {error}"))?
-            .join("moneypenny")
-            .join("agent-link-identity");
+            .agent_link_identity()
+            .map_err(|error| format!("the own-agent link key's directory: {error}"))?;
         gateway = gateway.with_agent_links(&identity).map_err(|error| {
             format!("the own-agent link key at {}: {error}", identity.display())
         })?;
@@ -534,6 +532,7 @@ fn assistant_config(snapshot: &ai6::ConfigSnapshot) -> Result<AssistantConfig, S
         .with_view_limits(view_limits(assistant_record.views())?)
         .with_limits(assistant_record.limits().clone())
         .and_then(|assistant| assistant.with_gateway_limits(assistant_record.gateway().clone()))
+        .and_then(|assistant| assistant.with_own_agent_limits(assistant_record.own_agent().clone()))
         .map_err(|error| format!("assistant: {error}"))?
         .with_cable_limits(body_bytes, default_ttl);
     if let Some(bytes) = record.route_text_bytes {

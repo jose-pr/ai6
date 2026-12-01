@@ -84,6 +84,7 @@ pub struct AssistantConfig {
     agent_id: String,
     limits: AssistantLimits,
     gateway: AssistantGatewayLimits,
+    own_agent: ai6::AssistantOwnAgentLimits,
     cable_body_bytes: Limit,
     cable_default_ttl: Seconds,
     route_text_bytes: usize,
@@ -97,6 +98,7 @@ impl Default for AssistantConfig {
             agent_id: "moneypenny".to_owned(),
             limits: AssistantLimits::default(),
             gateway: AssistantGatewayLimits::default(),
+            own_agent: ai6::AssistantOwnAgentLimits::default(),
             cable_body_bytes,
             cable_default_ttl,
             route_text_bytes: routes::DEFAULT_TEXT_BYTES,
@@ -173,6 +175,25 @@ impl AssistantConfig {
             .validate()
             .map_err(|_| GatewayError::InvalidConfiguration)?;
         self.gateway = limits;
+        Ok(self)
+    }
+
+    /// Links people's own agents by `limits` (`[assistant.own_agent]`): codes, links, connections and
+    /// what an address may hold open. Read when a socket is accepted, so a changed record reaches
+    /// the next connection.
+    ///
+    /// # Errors
+    ///
+    /// [`GatewayError::InvalidConfiguration`] for limits [`ai6::AssistantOwnAgentLimits::validate`]
+    /// refuses.
+    pub fn with_own_agent_limits(
+        mut self,
+        limits: ai6::AssistantOwnAgentLimits,
+    ) -> Result<Self, GatewayError> {
+        limits
+            .validate()
+            .map_err(|_| GatewayError::InvalidConfiguration)?;
+        self.own_agent = limits;
         Ok(self)
     }
 

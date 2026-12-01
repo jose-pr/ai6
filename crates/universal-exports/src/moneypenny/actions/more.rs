@@ -491,6 +491,44 @@ pub(super) static MORE: &[WriteTool] = &[
         },
     },
     WriteTool {
+        name: "propose_agent_link_revoke",
+        description: "Propose revoking one of the person's links to their own agents, by the \
+                      link_id agent_links lists. Nothing changes until the person confirms it in \
+                      the app; then the link closes and the tool tokens given to its agent are \
+                      withdrawn at once. The route lets a person revoke their own links and an \
+                      account manager anyone's.",
+        schema: || object(&[("link_id", text("The link."))], &["link_id"]),
+        plan: |input, _| {
+            let link = id(input, "link_id")?;
+            Ok(Draft {
+                summary: format!("Revoke the link {link} to the person's own agent"),
+                call: delete(format!("/v1/user/assistant/agent-links/{}", encode(link))),
+                scope: Scope::Resource("config:assistant".to_owned()),
+                action: ROUTE_DECIDES,
+            })
+        },
+    },
+    WriteTool {
+        name: "propose_agent_link_accept",
+        description: "Propose confirming a pending link to the person's own agent, by the \
+                      link_id agent_links lists, once the person has checked in the app that \
+                      the peer ID is their relay's. A pending link connects and is given no \
+                      tools; nothing changes until the person confirms the proposal.",
+        schema: || object(&[("link_id", text("The link."))], &["link_id"]),
+        plan: |input, _| {
+            let link = id(input, "link_id")?;
+            Ok(Draft {
+                summary: format!("Confirm the pending link {link} to the person's own agent"),
+                call: post(
+                    format!("/v1/user/assistant/agent-links/{}/confirm", encode(link)),
+                    None,
+                ),
+                scope: Scope::Resource("config:assistant".to_owned()),
+                action: "assistant.own_agent",
+            })
+        },
+    },
+    WriteTool {
         name: "propose_library_approval",
         description: "Propose approving a library a Station found, by the file and digest \
                       libraries shows and the trust to give it (body: {file, digest, trust}). \

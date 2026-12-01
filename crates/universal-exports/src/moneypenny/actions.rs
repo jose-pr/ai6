@@ -1598,6 +1598,8 @@ mod tests {
                 Some("app:/green_ink?operation_id=G&request_id=r1"),
             ),
             ("propose_key_revoke", json!({"id": "k1"}), None),
+            ("propose_agent_link_revoke", json!({"link_id": "l1"}), None),
+            ("propose_agent_link_accept", json!({"link_id": "l1"}), None),
             (
                 "propose_oo_preferences",
                 json!({"body": {"appearance": {"theme": "dusk"}}}),
