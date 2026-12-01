@@ -493,8 +493,8 @@ fn read_regular(path: &Path, expected: u64) -> Result<Vec<u8>, String> {
 }
 
 /// The paths a settings file's hook and MCP server commands name: every word of a `command`
-/// value and every `args` entry, in JSON and TOML settings, and the `command:` lines of a
-/// skill's or subagent's front matter.
+/// value and every `args` entry, in JSON, TOML and YAML settings, and in the YAML front matter of
+/// a skill or subagent. A file that does not read as its format names none.
 fn commands_in(path: &str, text: &str) -> BTreeSet<String> {
     let mut words = BTreeSet::new();
     let mut add = |value: &str| {
@@ -505,62 +505,50 @@ fn commands_in(path: &str, text: &str) -> BTreeSet<String> {
             }
         }
     };
-    if path.ends_with(".json") {
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(text) {
-            json_commands(&value, &mut add);
-        }
-    } else if path.ends_with(".toml") {
-        if let Ok(value) = toml::from_str::<toml::Value>(text) {
-            toml_commands(&value, &mut add);
-        }
+    let document = if [".json", ".toml", ".yaml", ".yml"]
+        .iter()
+        .any(|extension| path.ends_with(extension))
+    {
+        crate::bootstrap::format::parse(Path::new(path), text).ok()
     } else {
-        for line in text.lines() {
-            let line = line.trim_start().trim_start_matches("- ");
-            if let Some(command) = line.strip_prefix("command:") {
-                add(command);
-            }
-        }
+        front_matter(text).and_then(|yaml| {
+            crate::bootstrap::format::parse(Path::new("front-matter.yaml"), yaml).ok()
+        })
+    };
+    if let Some(document) = document {
+        commands_of(&document, &mut add);
     }
     words
 }
 
-fn json_commands(value: &serde_json::Value, add: &mut impl FnMut(&str)) {
-    match value {
-        serde_json::Value::Object(map) => {
-            for (key, value) in map {
-                match (key.as_str(), value) {
-                    ("command", serde_json::Value::String(command)) => add(command),
-                    ("args", serde_json::Value::Array(args)) => {
-                        args.iter()
-                            .filter_map(serde_json::Value::as_str)
-                            .for_each(&mut *add);
-                    }
-                    _ => json_commands(value, add),
-                }
-            }
-        }
-        serde_json::Value::Array(items) => items.iter().for_each(|item| json_commands(item, add)),
-        _ => {}
-    }
+/// The YAML between the `---` lines that open a Markdown file.
+fn front_matter(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix("---")?.strip_prefix(['\r', '\n'])?;
+    let end = rest.find("\n---")?;
+    Some(&rest[..end])
 }
 
-fn toml_commands(value: &toml::Value, add: &mut impl FnMut(&str)) {
-    match value {
-        toml::Value::Table(table) => {
-            for (key, value) in table {
-                match (key.as_str(), value) {
-                    ("command", toml::Value::String(command)) => add(command),
-                    ("args", toml::Value::Array(args)) => {
-                        args.iter()
-                            .filter_map(toml::Value::as_str)
-                            .for_each(&mut *add);
-                    }
-                    _ => toml_commands(value, add),
+fn commands_of(value: &guatiao::Value, add: &mut impl FnMut(&str)) {
+    if let Ok(map) = <&guatiao::Map>::try_from(value) {
+        for entry in map.iter() {
+            match (entry.key(), entry.value()) {
+                ("command", command) if <&str>::try_from(command).is_ok() => {
+                    add(<&str>::try_from(command).unwrap_or_default());
                 }
+                ("args", args) if <&[guatiao::Value]>::try_from(args).is_ok() => {
+                    for arg in <&[guatiao::Value]>::try_from(args).unwrap_or_default() {
+                        if let Ok(arg) = <&str>::try_from(arg) {
+                            add(arg);
+                        }
+                    }
+                }
+                (_, value) => commands_of(value, add),
             }
         }
-        toml::Value::Array(items) => items.iter().for_each(|item| toml_commands(item, add)),
-        _ => {}
+    } else if let Ok(items) = <&[guatiao::Value]>::try_from(value) {
+        for item in items {
+            commands_of(item, add);
+        }
     }
 }
 
@@ -798,6 +786,50 @@ mod tests {
             "a SHA-1 pin still pins"
         );
         assert!(sha1.weakenings()[0].contains("SHA-1"));
+    }
+
+    #[test]
+    fn yaml_settings_and_front_matter_name_their_commands_as_json_and_toml_do() {
+        let named =
+            |path: &str, text: &str| commands_in(path, text).into_iter().collect::<Vec<_>>();
+        let want = ["./tools/server.js", "node"];
+        assert_eq!(
+            named(
+                "mcp.yaml",
+                "servers:
+  tools:
+    command: node
+    args: ['./tools/server.js']
+"
+            ),
+            want
+        );
+        assert_eq!(
+            named(
+                "mcp.toml",
+                "[servers.tools]
+command = \"node\"
+args = [\"./tools/server.js\"]
+"
+            ),
+            want
+        );
+        assert_eq!(
+            named(
+                "skill.md",
+                "---
+name: x
+hooks:
+  - { command: node, args: [./tools/server.js] }
+---
+body
+command: ./not/config.sh
+"
+            ),
+            want,
+            "the body is not configuration"
+        );
+        assert!(named("broken.yaml", "a: [").is_empty());
     }
 
     #[test]
