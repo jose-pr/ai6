@@ -61,8 +61,8 @@ class AssistantEntry {
     this.data,
   });
 
-  /// `person`, `moneypenny`, `tools`, `error`, `proposal`, `view`, `navigation` or
-  /// `notice`.
+  /// `person`, `moneypenny`, `tools`, `error`, `proposal`, `permission`, `view`, `navigation`
+  /// or `notice`.
   final String role;
   final String text;
   final double at;
@@ -75,11 +75,137 @@ class AssistantEntry {
     data: (json['data'] as Map?)?.cast<String, Object?>(),
   );
 
+  AssistantEntry withText(String text) =>
+      AssistantEntry(role: role, text: text, at: at, data: data);
+
   AssistantEntry withData(Map<String, Object?> data) =>
       AssistantEntry(role: role, text: text, at: at, data: data);
 
-  /// The proposal, view or navigation ID this entry carries.
+  /// The proposal, permission, view or navigation ID this entry carries.
   String? get id => data?['id'] as String?;
+}
+
+/// Where a Moneypenny conversation runs: the Station pool or a linked own agent.
+@immutable
+class AssistantRunner {
+  const AssistantRunner.pool() : kind = 'pool', linkId = null;
+  const AssistantRunner.ownAgent(this.linkId) : kind = 'own_agent';
+
+  final String kind;
+  final String? linkId;
+
+  bool get isOwnAgent => kind == 'own_agent';
+
+  Map<String, Object?> toJson() => {
+    'kind': kind,
+    if (linkId != null) 'link_id': linkId,
+  };
+
+  factory AssistantRunner.fromJson(Object? raw) {
+    if (raw is Map && raw['kind'] == 'own_agent') {
+      return AssistantRunner.ownAgent(raw['link_id'] as String?);
+    }
+    return const AssistantRunner.pool();
+  }
+}
+
+/// How an own-agent tool permission request is answered.
+enum PermissionMode {
+  manual('manual'),
+  plan('plan'),
+  auto('auto'),
+  fullAccess('full_access');
+
+  const PermissionMode(this.wire);
+  final String wire;
+
+  static PermissionMode fromWire(Object? raw) => values.firstWhere(
+    (mode) => mode.wire == raw,
+    orElse: () => PermissionMode.manual,
+  );
+}
+
+@immutable
+class AgentOptionChoice {
+  const AgentOptionChoice({
+    required this.value,
+    required this.name,
+    this.description,
+  });
+
+  final String value;
+  final String name;
+  final String? description;
+
+  factory AgentOptionChoice.fromJson(Map<String, Object?> json) =>
+      AgentOptionChoice(
+        value: json['value'] as String? ?? '',
+        name: json['name'] as String? ?? (json['value'] as String? ?? ''),
+        description: json['description'] as String?,
+      );
+}
+
+@immutable
+class AgentConfigOption {
+  const AgentConfigOption({
+    required this.id,
+    required this.name,
+    required this.currentValue,
+    required this.options,
+    this.category,
+  });
+
+  final String id;
+  final String name;
+  final String? category;
+  final String currentValue;
+  final List<AgentOptionChoice> options;
+
+  factory AgentConfigOption.fromJson(Map<String, Object?> json) =>
+      AgentConfigOption(
+        id: json['id'] as String? ?? '',
+        name: json['name'] as String? ?? '',
+        category: json['category'] as String?,
+        currentValue: json['currentValue'] as String? ?? '',
+        options: [
+          for (final choice in json['options'] as List? ?? const [])
+            if (choice is Map)
+              AgentOptionChoice.fromJson(choice.cast<String, Object?>()),
+        ],
+      );
+}
+
+@immutable
+class AgentOptions {
+  const AgentOptions({
+    this.model,
+    this.effort,
+    this.configOptions = const [],
+    this.modeIds = const [],
+  });
+
+  final String? model;
+  final String? effort;
+  final List<AgentConfigOption> configOptions;
+  final List<String> modeIds;
+
+  factory AgentOptions.fromJson(Object? raw) {
+    if (raw is! Map) return const AgentOptions();
+    final json = raw.cast<String, Object?>();
+    return AgentOptions(
+      model: json['model'] as String?,
+      effort: json['effort'] as String?,
+      configOptions: [
+        for (final opt in json['config_options'] as List? ?? const [])
+          if (opt is Map)
+            AgentConfigOption.fromJson(opt.cast<String, Object?>()),
+      ],
+      modeIds: [
+        for (final id in json['mode_ids'] as List? ?? const [])
+          if (id is String) id,
+      ],
+    );
+  }
 }
 
 /// A conversation with Moneypenny: what was said, whether she is answering, and the
@@ -93,6 +219,8 @@ class AssistantController extends ChangeNotifier {
     this.retryMaxDelay = ChatSettings.defaultRetryMaxDelay,
     this._lastConversation,
     this.onConversation,
+    this.initialRunner,
+    this.initialFrom,
   }) : _openChannel = connect;
 
   /// The person's access token, sent in the socket's first frame only.
@@ -159,6 +287,13 @@ class AssistantController extends ChangeNotifier {
   bool stopping = false;
   bool connected = false;
   String? problem;
+
+  /// Where this conversation runs, and own-agent settings/options when on a linked agent.
+  AssistantRunner runner = const AssistantRunner.pool();
+  PermissionMode permissionMode = PermissionMode.manual;
+  AgentOptions agentOptions = const AgentOptions();
+  final AssistantRunner? initialRunner;
+  final String? initialFrom;
 
   /// A socket is open or opening and has not said it is ready: neither connected nor failed.
   bool get connecting => _channel != null && !connected;
@@ -235,6 +370,8 @@ class AssistantController extends ChangeNotifier {
         'type': 'hello',
         'token': token,
         'conversation': ?conversationId,
+        'runner': ?initialRunner?.toJson(),
+        'from': ?initialFrom,
       }),
     );
   }
@@ -314,6 +451,9 @@ class AssistantController extends ChangeNotifier {
         conversationId = message['conversation'] as String?;
         if (conversationId case final id?) onConversation?.call(id);
         busy = message['busy'] == true;
+        runner = AssistantRunner.fromJson(message['runner']);
+        permissionMode = PermissionMode.fromWire(message['permission_mode']);
+        agentOptions = AgentOptions.fromJson(message['agent_options']);
         costMicroUsd =
             ((message['usage'] as Map?)?['cost_micro_usd'] as num?)?.toInt() ??
             0;
@@ -365,6 +505,30 @@ class AssistantController extends ChangeNotifier {
                 ? entry.withData(proposal)
                 : entry,
         ];
+      case 'permission':
+        final permission = (message['permission'] as Map)
+            .cast<String, Object?>();
+        entries = [
+          for (final entry in entries)
+            entry.role == 'permission' && entry.id == permission['id']
+                ? entry.withData(permission)
+                : entry,
+        ];
+      case 'append':
+        final more = message['text'] as String? ?? '';
+        if (more.isNotEmpty &&
+            entries.isNotEmpty &&
+            entries.last.role == 'moneypenny' &&
+            entries.last.data == null) {
+          entries = [
+            ...entries.sublist(0, entries.length - 1),
+            entries.last.withText('${entries.last.text}$more'),
+          ];
+        }
+      case 'permission_mode':
+        permissionMode = PermissionMode.fromWire(message['permission_mode']);
+      case 'agent_options':
+        agentOptions = AgentOptions.fromJson(message['agent_options']);
       case 'reveal':
         _reveal = message['secret'] as String?;
       case 'busy':
@@ -452,6 +616,18 @@ class AssistantController extends ChangeNotifier {
   void cancel(String proposalId) =>
       _send({'type': 'cancel', 'proposal': proposalId});
 
+  void answerPermission(String requestId, {required bool allow}) =>
+      _send({'type': 'permission', 'request': requestId, 'allow': allow});
+
+  void setPermissionMode(PermissionMode mode) =>
+      _send({'type': 'set_mode', 'mode': mode.wire});
+
+  void setConfigOption(String configId, String value) => _send({
+    'type': 'set_config_option',
+    'config_id': configId,
+    'value': value,
+  });
+
   void submit(String viewId, Map<String, Object?> values) =>
       _send({'type': 'submit', 'view': viewId, 'values': values});
 
@@ -462,8 +638,9 @@ class AssistantController extends ChangeNotifier {
     _send({'type': 'interrupt'});
   }
 
-  /// Starts a new conversation.
-  void startOver() => _send({'type': 'new'});
+  /// Starts a new conversation, optionally targeting a specific runner or continuing from another.
+  void startOver({AssistantRunner? runner, String? from}) =>
+      _send({'type': 'new', 'runner': ?runner?.toJson(), 'from': ?from});
 
   @override
   void dispose() {
