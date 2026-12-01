@@ -6,6 +6,7 @@
 //! of the narrative docs and what Outer Office reads from the same schemas.
 
 pub mod reference;
+mod wire_dart;
 
 use guatiao::Schema;
 use serde_json::Value;

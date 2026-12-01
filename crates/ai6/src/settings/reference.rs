@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::{fields, schema};
+use super::{fields, schema, wire_dart};
 
 /// The docs holding generated tables, from the repository's root.
 pub const DOCS: [&str; 6] = [
@@ -281,9 +281,19 @@ fn oo_dart() -> Result<String, String> {
     Ok(out)
 }
 
+/// What the app's wire models should hold, each by its path from the repository's root.
+///
+/// # Errors
+///
+/// When a shape has no schema.
+pub fn models() -> Result<Vec<(String, String)>, String> {
+    wire_dart::generated()
+}
+
 /// One generated file: its path from the repository's root and what it should hold.
 fn generated(root: &Path) -> Result<Vec<(String, String)>, String> {
     let mut files = vec![(OO_DART.to_owned(), oo_dart()?)];
+    files.extend(models()?);
     for doc in DOCS {
         let text =
             std::fs::read_to_string(root.join(doc)).map_err(|error| format!("{doc}: {error}"))?;
@@ -295,16 +305,44 @@ fn generated(root: &Path) -> Result<Vec<(String, String)>, String> {
     Ok(files)
 }
 
+fn write_files(root: &Path, files: Vec<(String, String)>) -> Result<(), String> {
+    for (path, content) in files {
+        let file = root.join(&path);
+        if let Some(directory) = file.parent() {
+            std::fs::create_dir_all(directory).map_err(|error| format!("{path}: {error}"))?;
+        }
+        std::fs::write(file, content).map_err(|error| format!("{path}: {error}"))?;
+    }
+    Ok(())
+}
+
+fn differing(root: &Path, files: Vec<(String, String)>) -> Vec<String> {
+    files
+        .into_iter()
+        .filter(|(path, content)| {
+            // A copy of the repository may hold no app.
+            std::fs::read_to_string(root.join(path)).unwrap_or_default() != *content
+        })
+        .map(|(path, _)| path)
+        .collect()
+}
+
 /// Writes every generated file under `root`, the repository's root.
 ///
 /// # Errors
 ///
 /// When a file cannot be read or written, or a marker names no section.
 pub fn write(root: &Path) -> Result<(), String> {
-    for (path, content) in generated(root)? {
-        std::fs::write(root.join(&path), content).map_err(|error| format!("{path}: {error}"))?;
-    }
-    Ok(())
+    write_files(root, generated(root)?)
+}
+
+/// Writes only the app's wire models under `root`.
+///
+/// # Errors
+///
+/// When a shape has no schema or a file cannot be written.
+pub fn write_models(root: &Path) -> Result<(), String> {
+    write_files(root, models()?)
 }
 
 /// The generated files under `root` that differ from their declarations.
@@ -313,15 +351,16 @@ pub fn write(root: &Path) -> Result<(), String> {
 ///
 /// When a file cannot be read, or a marker names no section.
 pub fn stale(root: &Path) -> Result<Vec<String>, String> {
-    let mut differing = Vec::new();
-    for (path, content) in generated(root)? {
-        // A copy of the repository may hold no app.
-        let found = std::fs::read_to_string(root.join(&path)).unwrap_or_default();
-        if found != content {
-            differing.push(path);
-        }
-    }
-    Ok(differing)
+    Ok(differing(root, generated(root)?))
+}
+
+/// The wire models under `root` that differ from the shapes' schemas.
+///
+/// # Errors
+///
+/// When a shape has no schema.
+pub fn stale_models(root: &Path) -> Result<Vec<String>, String> {
+    Ok(differing(root, models()?))
 }
 
 #[cfg(test)]
@@ -340,7 +379,16 @@ mod tests {
     /// A copy of the generated files under a new root, with `change` applied to one.
     fn copied(doc: &str, change: impl FnOnce(String) -> String) -> tempfile::TempDir {
         let copy = tempfile::tempdir().unwrap();
-        for file in DOCS.into_iter().chain([OO_DART]) {
+        let models: Vec<String> = models()
+            .unwrap()
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect();
+        let files = DOCS
+            .into_iter()
+            .chain([OO_DART])
+            .chain(models.iter().map(String::as_str));
+        for file in files {
             let to = copy.path().join(file);
             std::fs::create_dir_all(to.parent().unwrap()).unwrap();
             std::fs::copy(repository().join(file), &to).unwrap();
@@ -391,6 +439,37 @@ mod tests {
         ] {
             assert!(dart.contains(row), "{row}\n{dart}");
         }
+    }
+
+    #[test]
+    fn a_hand_edit_of_a_wire_model_is_found_and_written_back() {
+        let model = models().unwrap().remove(0).0;
+        let copy = copied(&model, |text| {
+            let field = "final String operationId;";
+            assert!(text.contains(field), "the line this test changes");
+            text.replace(field, "final String operation;")
+        });
+        assert_eq!(stale(copy.path()), Ok(vec![model.clone()]));
+        assert_eq!(stale_models(copy.path()), Ok(vec![model.clone()]));
+        write_models(copy.path()).unwrap();
+        assert_eq!(stale(copy.path()), Ok(Vec::<String>::new()));
+    }
+
+    #[test]
+    fn the_wire_models_are_where_the_app_reads_them() {
+        let paths: Vec<String> = models()
+            .unwrap()
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                "clients/outer-office/lib/wire/board.g.dart",
+                "clients/outer-office/lib/wire/mission.g.dart",
+                "clients/outer-office/lib/wire/station.g.dart",
+            ]
+        );
     }
 
     #[test]
