@@ -1,6 +1,7 @@
 //! Operator command-line client for the Universal Exports public API.
 
 use std::net::IpAddr;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -206,6 +207,14 @@ enum Command {
         operation: Option<String>,
         #[command(subcommand)]
         command: Option<AgentCommand>,
+    },
+    /// Register trial suites and queue isolated trial Missions.
+    Trials {
+        /// AI6 Operation ID.
+        #[arg(long)]
+        operation: String,
+        #[command(subcommand)]
+        command: TrialCommand,
     },
     /// The models each account and route may use, as the Stations last found them through their
     /// handlers (needs roster.read). A handler that cannot list says unknown, with why.
@@ -439,6 +448,16 @@ enum Command {
         #[command(subcommand)]
         command: Option<PoolCommand>,
     },
+}
+
+#[derive(Debug, Subcommand)]
+enum TrialCommand {
+    /// List the suites and their budgets (needs mission.create).
+    Suites,
+    /// Register an immutable suite from a JSON file (needs agent.configure).
+    Register { file: PathBuf },
+    /// Queue a suite case or a replay from a JSON file (needs mission.create).
+    Queue { file: PathBuf },
 }
 
 /// Changes to an Agent's clearance in an Operation (need agent.configure; audited). Raising
@@ -2048,6 +2067,32 @@ async fn run() -> Result<(), String> {
             );
         }
         Command::Station { .. } => return Err("pass a Station ID, or `queue`".to_owned()),
+        Command::Trials { operation, command } => {
+            let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
+            let (path, method, permission, file) = match command {
+                TrialCommand::Suites => ("trial-suites", Method::GET, "mission.create", None),
+                TrialCommand::Register { file } => {
+                    ("trial-suites", Method::POST, "agent.configure", Some(file))
+                }
+                TrialCommand::Queue { file } => {
+                    ("trials", Method::POST, "mission.create", Some(file))
+                }
+            };
+            let mut request =
+                operation_request(&client, &server, &token, method, &[&operation, path])?;
+            if let Some(file) = file {
+                let bytes =
+                    std::fs::read(&file).map_err(|error| format!("{}: {error}", file.display()))?;
+                let body: serde_json::Value = serde_json::from_slice(&bytes)
+                    .map_err(|error| format!("{}: {error}", file.display()))?;
+                request = request.json(&body);
+            }
+            let response: serde_json::Value = send(request, permission, "trial").await?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&response).map_err(|error| error.to_string())?
+            );
+        }
         Command::Agents { operation, command } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
             let operation = operation.ok_or("pass --operation")?;
@@ -4800,6 +4845,19 @@ struct ScorecardView {
     unattributed: u64,
     agents: Vec<ScorecardAgent>,
     models: Vec<ScorecardModel>,
+    #[serde(default)]
+    trials: Vec<ScorecardTrial>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ScorecardTrial {
+    mission_id: String,
+    run_id: String,
+    trial: ai6::directorates::registry::trials::Trial,
+    agent: Option<String>,
+    passed: Option<bool>,
+    usage: ScorecardUsage,
+    wall_seconds: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -4948,6 +5006,29 @@ fn print_scorecard(card: &ScorecardView, show: Option<&str>) {
                     plain(&attempt.run_id)
                 );
             }
+        }
+    }
+    if !card.trials.is_empty() {
+        println!("# Trial Runs");
+        println!("SUITE\tCASE\tROLE\tAGENT\tROUTE\tGRADE\tCOST_USD\tWALL_SECS\tMISSION\tRUN");
+        for row in &card.trials {
+            println!(
+                "{}\t{}\t{}\t{}\t{}\t{}\t{:.6}\t{:.0}\t{}\t{}",
+                plain(row.trial.suite.as_deref().unwrap_or("(replay)")),
+                plain(&row.trial.case),
+                plain(&row.trial.role),
+                plain(row.agent.as_deref().unwrap_or("-")),
+                plain(&row.trial.route.to_string()),
+                match row.passed {
+                    Some(true) => "pass",
+                    Some(false) => "fail",
+                    None => "ungraded",
+                },
+                row.usage.cost_micro_usd as f64 / 1_000_000.0,
+                row.wall_seconds.unwrap_or_default(),
+                plain(&row.mission_id),
+                plain(&row.run_id),
+            );
         }
     }
 }

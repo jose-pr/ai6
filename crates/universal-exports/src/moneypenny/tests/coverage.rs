@@ -434,6 +434,21 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         Cover::Tool("agents"),
     ),
     (
+        "GET",
+        "/v1/user/operations/{operation_id}/trial-suites",
+        Cover::Exempt("an operator reads suites with ai6ctl; Moneypenny has no use for them"),
+    ),
+    (
+        "POST",
+        "/v1/user/operations/{operation_id}/trial-suites",
+        Cover::Exempt("registering a suite is an operator action through ai6ctl"),
+    ),
+    (
+        "POST",
+        "/v1/user/operations/{operation_id}/trials",
+        Cover::Exempt("a trial spends model turns, so no assistant queues one"),
+    ),
+    (
         "DELETE",
         "/v1/user/operations/{operation_id}/agents/{agent}/clearance",
         Cover::Propose("propose_agent_change"),

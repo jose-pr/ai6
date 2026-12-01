@@ -81,6 +81,7 @@ mod tls;
 mod totp_store;
 mod transcripts;
 mod tree;
+mod trials;
 mod unstarted;
 #[cfg(test)]
 mod unstarted_tests;
@@ -2276,6 +2277,14 @@ impl Gateway {
             .route(
                 "/v1/user/operations/{operation_id}/agents/scorecard",
                 get(agents::scorecard),
+            )
+            .route(
+                "/v1/user/operations/{operation_id}/trial-suites",
+                get(trials::list).post(trials::put),
+            )
+            .route(
+                "/v1/user/operations/{operation_id}/trials",
+                post(trials::queue),
             )
             .route(
                 "/v1/user/operations/{operation_id}/agents/{agent}/hold",
