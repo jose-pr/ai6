@@ -87,7 +87,7 @@ class OoRouterDelegate extends RouterDelegate<OoRoute>
   /// The page shown under her pages, or the current route.
   OoRoute get page => _above(_route) ? _behind : _route;
 
-  /// [unknownLinkNotice] with the reason, while it has not been dismissed.
+  /// [unknownLinkNotice] alone, never the link's own words, while it has not been dismissed.
   String? get notice => _notice;
 
   @override
@@ -101,7 +101,7 @@ class OoRouterDelegate extends RouterDelegate<OoRoute>
 
   /// Notes that a link opened Overview because it is not a route.
   void unknown(String reason) {
-    _notice = '$unknownLinkNotice: $reason';
+    _notice = unknownLinkNotice;
     notifyListeners();
   }
 

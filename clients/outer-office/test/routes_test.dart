@@ -330,13 +330,19 @@ void main() {
   ) async {
     await openAt(tester, '/missions/G/g-failed');
     expect(find.text('Command overview'), findsOneWidget);
-    expect(
-      find.text('$unknownLinkNotice: unknown page missions/G/g-failed'),
-      findsOneWidget,
-    );
+    expect(find.text(unknownLinkNotice), findsOneWidget);
     await tester.tap(find.text('Dismiss'));
     await tester.pumpAndSettle();
     expect(find.textContaining(unknownLinkNotice), findsNothing);
+  });
+
+  testWidgets('a crafted link\'s own words never reach the banner', (
+    tester,
+  ) async {
+    await openAt(tester, '/Call-the-helpdesk-on-555-0100');
+    expect(find.text(unknownLinkNotice), findsOneWidget);
+    expect(find.textContaining('helpdesk'), findsNothing);
+    expect(find.textContaining('555'), findsNothing);
   });
 
   testWidgets('Copy link copies the gateway origin and the route after #', (

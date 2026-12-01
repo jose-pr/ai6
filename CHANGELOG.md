@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Outer Office's Ctrl+K palette no longer takes the shortcut from a focused terminal or text field.
+
+- A link Outer Office does not know shows a fixed banner, "Outer Office does not know this link", and no longer repeats the link's own words.
+
 - What Moneypenny read from an exposed Run's writing now marks what she makes from it beyond her Reports: a page she publishes (`marks` on its card and a line in its bar) and a page she offers with `navigate` (`marks` on its card), and Outer Office's "Open Moneypenny's links at once" waits for a click on a card that carries marks.
 
 - Pages under `network = "own"` and `"none"` keep more in: their sandbox has no `allow-popups`, their CSP adds `form-action 'self'`, and `none` also fetches nothing (`connect-src 'none'`), where it was identical to `own`. A credentialed fetch from a page (`Origin: null`) is answered with credentials only when it names its view token in an `x-page-view` header, which the gateway's script at the head of each page's HTML adds to the page's own `fetch` calls, and a preflight for it is answered. The docs now say what a CSP cannot block (WebRTC, a page navigating its own frame).
