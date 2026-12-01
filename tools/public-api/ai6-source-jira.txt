@@ -4,6 +4,7 @@ impl ai6_source_jira::Jira
 pub fn ai6_source_jira::Jira::new(ai6_source_jira::Settings) -> core::result::Result<Self, alloc::string::String>
 impl ai6_api::source::Source for ai6_source_jira::Jira
 pub fn ai6_source_jira::Jira::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn ai6_source_jira::Jira::facts(&self) -> core::result::Result<ai6_api::source::SourceFacts, guatiao::library::kind::ProviderError>
 pub fn ai6_source_jira::Jira::poll(&self, ai6_api::source::SourcePoll) -> core::result::Result<ai6_api::source::SourceBatch, guatiao::library::kind::ProviderError>
 impl ai6_api::tracker::Tracker for ai6_source_jira::Jira
 pub fn ai6_source_jira::Jira::capabilities(&self, core::option::Option<alloc::string::String>) -> core::result::Result<ai6_api::tracker::TrackerCapabilities, guatiao::library::kind::ProviderError>

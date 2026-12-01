@@ -66,6 +66,7 @@ pub ai6_api::safehouse::SafeHouseSpec::reopen: core::option::Option<ai6_api::saf
 pub ai6_api::safehouse::SafeHouseSpec::source: alloc::string::String
 pub ai6_api::safehouse::SafeHouseSpec::state_root: alloc::string::String
 pub ai6_api::safehouse::SafeHouseSpec::title: alloc::string::String
+pub ai6_api::safehouse::SafeHouseSpec::trial: core::option::Option<bool>
 pub trait ai6_api::safehouse::SafeHouseProvider: core::marker::Send + core::marker::Sync
 pub fn ai6_api::safehouse::SafeHouseProvider::open(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::safehouse::SafeHouseRun>, guatiao::library::kind::ProviderError>
 impl ai6_api::safehouse::SafeHouseProvider for guatiao::library::kind::proxy::Instance<dyn ai6_api::safehouse::SafeHouseProvider>
@@ -106,6 +107,12 @@ pub mod ai6_api::source
 pub struct ai6_api::source::SourceBatch
 pub ai6_api::source::SourceBatch::cursor: core::option::Option<alloc::string::String>
 pub ai6_api::source::SourceBatch::items: alloc::vec::Vec<ai6_api::source::SourceItem>
+pub struct ai6_api::source::SourceFacts
+pub ai6_api::source::SourceFacts::credential_variables: alloc::vec::Vec<alloc::string::String>
+pub ai6_api::source::SourceFacts::hosts: alloc::vec::Vec<alloc::string::String>
+pub ai6_api::source::SourceFacts::intake_labels: alloc::vec::Vec<alloc::string::String>
+pub ai6_api::source::SourceFacts::project: core::option::Option<alloc::string::String>
+pub ai6_api::source::SourceFacts::web: core::option::Option<alloc::string::String>
 pub struct ai6_api::source::SourceItem
 pub ai6_api::source::SourceItem::author: core::option::Option<alloc::string::String>
 pub ai6_api::source::SourceItem::body: alloc::string::String
@@ -121,14 +128,17 @@ pub struct ai6_api::source::SourcePoll
 pub ai6_api::source::SourcePoll::cursor: core::option::Option<alloc::string::String>
 pub trait ai6_api::source::Source: core::marker::Send + core::marker::Sync
 pub fn ai6_api::source::Source::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn ai6_api::source::Source::facts(&self) -> core::result::Result<ai6_api::source::SourceFacts, guatiao::library::kind::ProviderError>
 pub fn ai6_api::source::Source::issue_templates(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6_api::source::Source::poll(&self, ai6_api::source::SourcePoll) -> core::result::Result<ai6_api::source::SourceBatch, guatiao::library::kind::ProviderError>
 impl ai6_api::source::Source for guatiao::library::kind::proxy::Instance<dyn ai6_api::source::Source>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::source::Source>::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::source::Source>::facts(&self) -> core::result::Result<ai6_api::source::SourceFacts, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::source::Source>::issue_templates(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::source::Source>::poll(&self, ai6_api::source::SourcePoll) -> core::result::Result<ai6_api::source::SourceBatch, guatiao::library::kind::ProviderError>
 impl ai6_api::source::Source for guatiao::library::kind::proxy::Remote<dyn ai6_api::source::Source>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::source::Source>::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::source::Source>::facts(&self) -> core::result::Result<ai6_api::source::SourceFacts, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::source::Source>::issue_templates(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::source::Source>::poll(&self, ai6_api::source::SourcePoll) -> core::result::Result<ai6_api::source::SourceBatch, guatiao::library::kind::ProviderError>
 pub mod ai6_api::tracker
