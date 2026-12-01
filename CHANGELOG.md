@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A page hand-off is tied to the browser that asked for it (a short-lived `ai6_pages_hand` cookie, on the API's own origin), so an address sent to another person no longer signs their browser in as the sender; and a request for a page's frame that another site makes with `<img>`, `<script>` or `fetch` no longer writes an "opened" audit record or mints a view token.
 
 
+
+- A browser that sends no `Sec-Fetch-Dest` or `Sec-Fetch-Site` (Safari before 16.4, Firefox before 90) can open a page again: the plain page its request is given has a button, a same-origin form post checked by `Origin`, instead of a link that came back to the same page. A cross-site request still opens nothing.
 - The prompt shown when a link is for another person than the one signed in to pages names each person's ID beside the name (`Alice (person:alice)`), since display names are not unique.
 
 

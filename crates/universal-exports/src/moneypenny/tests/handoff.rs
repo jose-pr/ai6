@@ -390,7 +390,53 @@ async fn review_another_sites_request_for_the_frame_writes_no_audit_and_mints_no
     let text = bare.text().await.unwrap();
     assert!(text.contains("Open this page"), "{text}");
     assert!(!text.contains("<iframe"), "{text}");
+    assert!(text.contains("<form method=\"post\""), "{text}");
     assert_eq!(audits(&served, "moneypenny.page.opened").len(), before);
+    // A request that sends the site and no destination is not an old browser's.
+    let odd = reqwest::Client::new()
+        .get(&frame)
+        .header("cookie", format!("{PAGE_COOKIE}={cookie}"))
+        .header("sec-fetch-site", "cross-site")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(odd.status(), StatusCode::NOT_FOUND);
+
+    // A browser that sends no fetch metadata opens it with the link page's form, which it
+    // posts with the pages' own `Origin`; another site's post, or none, opens nothing.
+    let post = |origin: Option<&'static str>, site: Option<&'static str>| {
+        let (frame, cookie) = (frame.clone(), cookie.clone());
+        async move {
+            let mut request = reqwest::Client::new()
+                .post(frame)
+                .header("cookie", format!("{PAGE_COOKIE}={cookie}"))
+                .form(&[("x", "y")]);
+            if let Some(origin) = origin {
+                request = request.header("origin", origin);
+            }
+            if let Some(site) = site {
+                request = request.header("sec-fetch-site", site);
+            }
+            request.send().await.unwrap()
+        }
+    };
+    assert_eq!(
+        post(Some("https://evil.example"), None).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(post(None, None).await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        post(Some("https://localhost"), Some("cross-site"))
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(audits(&served, "moneypenny.page.opened").len(), before);
+    let opened = post(Some("https://localhost"), None).await;
+    assert_eq!(opened.status(), StatusCode::OK);
+    assert!(opened.text().await.unwrap().contains("<iframe"));
+    assert_eq!(audits(&served, "moneypenny.page.opened").len(), before + 1);
+    let before = before + 1;
     for (dest, site) in [("document", "cross-site"), ("iframe", "same-origin")] {
         let answer = get_with(
             &frame,

@@ -1145,7 +1145,10 @@ A browser with no page cookie, or the same person's, takes it as before. A reque
 page's frame opens it only as a navigation (`Sec-Fetch-Dest: document`) or as a frame of the
 pages' own origin (`iframe` with `Sec-Fetch-Site: same-origin`); another site's `<img>`, `<script>`,
 `fetch` or `<iframe>` is answered as a page that does not exist, and a request that names no
-destination is given a plain page with a link to open it. None of them writes an "opened" audit
+destination (a browser before Safari 16.4 or Firefox 90 sends no fetch metadata) is given a plain
+page with a button, a form post of the pages' own address that opens it when its `Origin` is the
+pages' own (or `Sec-Fetch-Site` is `same-origin`); a request that names a site and no destination is
+answered as a page that does not exist. None of them writes an "opened" audit
 record or mints a view token.
 The web app on the API's own origin needs none, and opens the plain address (`{"handoff": false}`).
 

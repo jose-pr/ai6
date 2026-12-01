@@ -1678,20 +1678,52 @@ fn loads(headers: &HeaderMap) -> Loads {
         .get("sec-fetch-dest")
         .and_then(|value| value.to_str().ok())
     {
-        None => Loads::Unknown,
+        // A browser too old to send fetch metadata sends neither header; one that sends the
+        // site and no destination is not one.
+        None if site.is_none() => Loads::Unknown,
+        None => Loads::Elsewhere,
         Some("document") => Loads::Page,
         Some("iframe") if site == Some("same-origin") => Loads::Page,
         Some(_) => Loads::Elsewhere,
     }
 }
 
+/// Whether a post to the pages' own address came from it: by the fetch metadata when the browser
+/// sends it, else by `Origin`, which every browser sends with a post and which another site's
+/// form carries as its own.
+fn same_origin_post(gateway: &Gateway, headers: &HeaderMap) -> bool {
+    match headers
+        .get("sec-fetch-site")
+        .and_then(|value| value.to_str().ok())
+    {
+        Some(site) => site == "same-origin",
+        None => {
+            !headers.contains_key("sec-fetch-dest")
+                && headers.get(ORIGIN).is_some_and(|origin| {
+                    origin.as_bytes() == origin_of(&pages_base(gateway)).as_bytes()
+                })
+        }
+    }
+}
+
 /// What a request that names no destination is given: a page with a link, which a browser opens
 /// as a navigation. It looks nothing up, so it says nothing of whether the page exists.
-fn open_link(gateway: &Gateway, id: &str) -> Response {
+fn open_link(gateway: &Gateway, id: &str, network: Option<&str>) -> Response {
     let base = pages_base(gateway);
+    // A form post of the pages' own address: a browser that sends no fetch metadata cannot be
+    // told a link click from another site's, but it does send `Origin` with a post.
+    let network = network
+        .map(|network| {
+            format!(
+                "<input type=\"hidden\" name=\"network\" value=\"{}\">",
+                escape(network)
+            )
+        })
+        .unwrap_or_default();
     let html = format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>Open this page</title>\
-</head><body><p><a href=\"{base}/p/{id}/\">Open this page</a></p></body></html>",
+</head><body><form method=\"post\" action=\"{base}/p/{id}/\">{network}\
+<button type=\"submit\">Open this page</button></form></body></html>",
         id = percent(id),
     );
     let mut response = (StatusCode::OK, html).into_response();
@@ -1724,10 +1756,7 @@ async fn handed_off(
 ) -> Response {
     let navigation = if swap {
         // The button of the prompt below: a form post of the pages' own frame document.
-        *method == Method::POST
-            && headers
-                .get("sec-fetch-site")
-                .is_some_and(|site| site == "same-origin")
+        *method == Method::POST && same_origin_post(gateway, headers)
     } else {
         *method == Method::GET
             && !headers.contains_key("sec-purpose")
@@ -1883,10 +1912,27 @@ struct ContinueForm {
 async fn continue_as(
     State(gateway): State<Gateway>,
     UrlPath(id): UrlPath<String>,
+    connection: Option<Extension<ConnectInfo<SocketAddr>>>,
+    certificates: Option<Extension<ClientCertificates>>,
     method: Method,
     headers: HeaderMap,
     axum::Form(form): axum::Form<ContinueForm>,
 ) -> Response {
+    // The button of [`open_link`]: no hand-off, only the person's own click on the pages' own
+    // address, which opens the page as a navigation would.
+    if form.handoff.is_empty() {
+        if method != Method::POST || !same_origin_post(&gateway, &headers) {
+            return gone();
+        }
+        return open_frame(
+            &gateway,
+            &id,
+            form.network.as_deref(),
+            &headers,
+            (connection, certificates),
+        )
+        .await;
+    }
     handed_off(
         &gateway,
         &id,
@@ -1941,15 +1987,32 @@ async fn frame(
     // "opened" audit record and mint a view token for the person whose cookie it carries.
     match loads(&headers) {
         Loads::Page => {}
-        Loads::Unknown => return open_link(&gateway, &id),
+        Loads::Unknown => return open_link(&gateway, &id, query.network.as_deref()),
         Loads::Elsewhere => return gone(),
     }
-    let (store, page, viewer, limits) =
-        match asked(&gateway, &id, &headers, (connection, certificates)).await {
-            Ok(asked) => asked,
-            Err(refused) => return *refused,
-        };
-    let asked_network = match query.network.as_deref() {
+    open_frame(
+        &gateway,
+        &id,
+        query.network.as_deref(),
+        &headers,
+        (connection, certificates),
+    )
+    .await
+}
+
+/// The frame of private page `id` for the person the request names: audited, with its view token.
+async fn open_frame(
+    gateway: &Gateway,
+    id: &str,
+    network: Option<&str>,
+    headers: &HeaderMap,
+    connection: Connection,
+) -> Response {
+    let (store, page, viewer, limits) = match asked(gateway, id, headers, connection).await {
+        Ok(asked) => asked,
+        Err(refused) => return *refused,
+    };
+    let asked_network = match network {
         None => None,
         Some("none") => Some(PageNetwork::None),
         Some("own") => Some(PageNetwork::Own),
@@ -1962,13 +2025,13 @@ async fn frame(
         expires = expires.min(end);
     }
     let token = store.view_token(&page.id, &viewer.id, network, expires);
-    audit_opened(&gateway, &viewer, &page, network).await;
-    let base = pages_base(&gateway);
+    audit_opened(gateway, &viewer, &page, network).await;
+    let base = pages_base(gateway);
     let src = format!("{token}/f/");
     let owner = if viewer.id == page.person_id {
         String::new()
     } else {
-        crate::principals::label_of(&gateway, &page.person_id).await
+        crate::principals::label_of(gateway, &page.person_id).await
     };
     // Feeds read as whoever opens the page: another person than its own is asked once.
     let confirm = if needs_confirmation(&page, &viewer, &limits) {
