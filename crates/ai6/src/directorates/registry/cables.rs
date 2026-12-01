@@ -36,9 +36,21 @@ impl fmt::Display for CableError {
 impl Error for CableError {}
 
 /// The scope used to resolve a Cable audience.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+)]
 #[non_exhaustive]
 #[serde(rename_all = "snake_case")]
+#[map(rename_all = "snake_case")]
 pub enum CableScope {
     /// Deliver to one named Agent.
     Agent,

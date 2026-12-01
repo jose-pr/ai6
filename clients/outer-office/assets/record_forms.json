@@ -16973,7 +16973,7 @@
               ],
               "format": "bytes",
               "title": "Loadout document",
-              "description": "Bytes of the loadout document (`loadout`, `sandbox`, `mcp`, `overlay`, `secret`, `secret_provider` and `pool` records together).",
+              "description": "Bytes of the compact JSON loadout document (`loadout`, `sandbox`, `mcp`, `overlay`, `secret`, `secret_provider` and `pool` records together).",
               "default": 1048576
             },
             "loadout_value_chars": {
@@ -17014,7 +17014,7 @@
               ],
               "format": "bytes",
               "title": "Access policy",
-              "description": "Bytes of the access policy (the `access` record).",
+              "description": "Bytes of the compact JSON access policy (the `access` record).",
               "default": 1048576
             },
             "replace_retry": {

@@ -36,7 +36,6 @@ use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use serde::Deserialize as _;
 use sha2::{Digest, Sha256};
 
 use crate::bounds::Limit;
@@ -427,8 +426,8 @@ impl ConfigRevision {
 #[derive(Debug, Clone, PartialEq, Eq, guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
 #[map(deny_unknown_fields)]
 pub struct ConfigLimits {
-    /// Bytes of the loadout document (`loadout`, `sandbox`, `mcp`, `overlay`, `secret`,
-    /// `secret_provider` and `pool` records together).
+    /// Bytes of the compact JSON loadout document (`loadout`, `sandbox`, `mcp`, `overlay`,
+    /// `secret`, `secret_provider` and `pool` records together).
     #[schema(title = "Loadout document", format = "bytes")]
     #[map(default = ConfigLimits::default().loadout_bytes)]
     pub loadout_bytes: Limit,
@@ -436,7 +435,7 @@ pub struct ConfigLimits {
     #[schema(title = "One loadout value, in characters")]
     #[map(default = ConfigLimits::default().loadout_value_chars)]
     pub loadout_value_chars: Limit,
-    /// Bytes of the access policy (the `access` record).
+    /// Bytes of the compact JSON access policy (the `access` record).
     #[schema(title = "Access policy", format = "bytes")]
     #[map(default = ConfigLimits::default().access_policy_bytes)]
     pub access_policy_bytes: Limit,
@@ -539,6 +538,11 @@ fn registry_record(view: &Layer) -> Result<RegistryRecord, RosterError> {
         )
 }
 
+// Delegate the overlay on the library's defaults and its validation to coqui-peer-tls.
+#[cfg(feature = "station-tls")]
+pub(crate) type TlsPolicy =
+    guatiao_serde::Serde<coqui_peer_tls::Policy, crate::directorates::m::family_forms::TlsForm>;
+
 /// What a snapshot holds besides the roster, resolved for one Station.
 #[non_exhaustive]
 #[derive(Debug, Clone, Default)]
@@ -554,11 +558,11 @@ pub struct Settings {
     pub pins: Option<PinSet>,
     /// The Station's runtime settings (the `station` record).
     pub station: StationRuntime,
-    /// The Station TLS policy document (the `tls` record); `None` is the library's default.
-    pub tls: Option<serde_json::Value>,
-    /// Universal Exports' role policy document (the `access` record); `None` denies every
-    /// action.
-    pub access: Option<serde_json::Value>,
+    /// The Station TLS policy (the `tls` record); `None` is the library's default.
+    #[cfg(feature = "station-tls")]
+    pub tls: Option<coqui_peer_tls::Policy>,
+    /// Universal Exports' role policy (the `access` record); `None` denies every action.
+    pub access: Option<AccessPolicy>,
     /// Each Operation's own access policy (the `operation_access` records), by Operation ID.
     pub operation_access: BTreeMap<String, OperationAccess>,
     /// Universal Exports' sign-in, limits and assistant (the `unex` record).
@@ -582,13 +586,9 @@ impl Settings {
     pub fn access_policy(&self) -> Result<Option<AccessPolicy>, String> {
         self.access
             .as_ref()
-            .map(|document| {
-                let text = json_to_toml(document.clone())
-                    .and_then(|value| toml::to_string(&value).map_err(|error| error.to_string()))?;
-                let policy = AccessPolicy::from_toml(&text, self.limits.access_policy_bytes)
-                    .map_err(|error| error.to_string())?;
-                compile(&policy, &[]).map_err(|error| error.to_string())?;
-                Ok(policy)
+            .map(|policy| {
+                compile(policy, &[]).map_err(|error| error.to_string())?;
+                Ok(policy.clone())
             })
             .transpose()
             .map_err(|reason: String| format!("access: {reason}"))
@@ -599,14 +599,10 @@ impl Settings {
     ///
     /// # Errors
     ///
-    /// The policy's own error for a document it does not accept.
+    /// An invalid TLS document is refused when the configuration snapshot is built.
     #[cfg(feature = "station-tls")]
     pub fn tls_policy(&self) -> Result<coqui_peer_tls::Policy, String> {
-        match &self.tls {
-            Some(document) => coqui_peer_tls::Policy::deserialize(document)
-                .map_err(|reason| format!("tls: {reason}")),
-            None => Ok(coqui_peer_tls::Policy::default()),
-        }
+        Ok(self.tls.clone().unwrap_or_default())
     }
 }
 
@@ -1985,43 +1981,26 @@ pub fn record_weakenings(
     record: ConfigRecord,
     records: &[(String, serde_json::Value)],
 ) -> Vec<String> {
-    let first = records.first().map(|(_, definition)| definition.clone());
+    let first = records.first().map(|(_, definition)| definition);
     match record {
         ConfigRecord::Cables => first
-            .and_then(|definition| json_to_toml(definition).ok())
-            .and_then(|value| toml::to_string(&value).ok())
-            .and_then(|text| CableConfig::parse_toml(&text).ok())
+            .and_then(|definition| cable_config(definition).ok())
             .map(|cables| cables.weakenings())
             .unwrap_or_default(),
-        ConfigRecord::Plugin => {
-            let library: Vec<serde_json::Value> = records
-                .iter()
-                .map(|(key, definition)| {
-                    let mut definition = definition.clone();
-                    if let Some(entry) = definition.as_object_mut() {
-                        entry.insert("file".to_owned(), serde_json::Value::String(key.clone()));
-                    }
-                    definition
-                })
-                .collect();
-            json_to_toml(serde_json::json!({ "library": library }))
-                .ok()
-                .and_then(|value| toml::to_string(&value).ok())
-                .and_then(|text| PinSet::from_toml(&text).ok())
-                .map(|pins| pins.weakenings())
-                .unwrap_or_default()
-        }
+        ConfigRecord::Plugin => pin_set(records.iter().cloned())
+            .map(|pins| pins.weakenings())
+            .unwrap_or_default(),
         ConfigRecord::Unex => first
-            .and_then(|definition| records::from_json::<UnexRecord>(&definition).ok())
+            .and_then(|definition| records::from_json::<UnexRecord>(definition).ok())
             .map(|unex| unex.weakenings())
             .unwrap_or_default(),
         ConfigRecord::Station => first
-            .and_then(|definition| records::from_json::<StationRuntime>(&definition).ok())
+            .and_then(|definition| records::from_json::<StationRuntime>(definition).ok())
             .map(|station| station.weakenings())
             .unwrap_or_default(),
         #[cfg(feature = "station-tls")]
         ConfigRecord::Tls => first
-            .and_then(|definition| coqui_peer_tls::Policy::deserialize(&definition).ok())
+            .and_then(|definition| records::from_json::<TlsPolicy>(definition).ok())
             .map(|policy| {
                 policy
                     .non_defaults_against(&coqui_peer_tls::Policy::default())
@@ -2217,10 +2196,11 @@ pub(crate) fn export(provider: &dyn ConfigProvider, dir: &Path) -> Result<usize,
                 .extend(family_value(record, records));
         }
         for (stem, document) in files {
-            let value = json_to_toml(serde_json::Value::Object(document))
-                .map_err(|reason| error(format!("{stem}: {reason}")))?;
-            let text =
-                toml::to_string(&value).map_err(|reason| error(format!("{stem}: {reason}")))?;
+            let text = crate::bootstrap::format::to_string(
+                crate::bootstrap::format::Format::Toml,
+                &document,
+            )
+            .map_err(|reason| error(format!("{stem}: {reason}")))?;
             let path = target.join(format!("{stem}.toml"));
             std::fs::create_dir_all(&target)
                 .and_then(|()| write_private(&path, text.as_bytes()))
@@ -2402,23 +2382,7 @@ pub(crate) fn assemble(
         .map_err(|reason| error(format!("{source}: {reason}")))?;
     let theaters = Theaters::from_records(family(ConfigRecord::Theater))
         .map_err(|reason| error(format!("{source}: {reason}")))?;
-    let tables = |records: &[ConfigRecord]| {
-        let mut document = toml::Table::new();
-        for record in records {
-            let entries = family(*record);
-            if entries.is_empty() {
-                continue;
-            }
-            let table: serde_json::Map<String, serde_json::Value> = entries.into_iter().collect();
-            document.insert(
-                record.name().to_owned(),
-                json_to_toml(serde_json::Value::Object(table))
-                    .map_err(|reason| error(format!("{source}: {record}: {reason}")))?,
-            );
-        }
-        Ok::<_, RosterError>(toml::to_string(&document).unwrap_or_default())
-    };
-    let loadouts = tables(&[
+    let loadout_tables = [
         ConfigRecord::Loadout,
         ConfigRecord::Sandbox,
         ConfigRecord::Mcp,
@@ -2426,49 +2390,36 @@ pub(crate) fn assemble(
         ConfigRecord::Secret,
         ConfigRecord::SecretProvider,
         ConfigRecord::Pool,
-    ])?;
-    let loadouts = if loadouts.trim().is_empty() {
+    ]
+    .into_iter()
+    .filter_map(|record| {
+        let entries = family(record);
+        (!entries.is_empty()).then(|| {
+            let table = entries.into_iter().collect();
+            (record.name().to_owned(), serde_json::Value::Object(table))
+        })
+    })
+    .collect::<serde_json::Map<_, _>>();
+    let loadouts = if loadout_tables.is_empty() {
         LoadoutCatalog::default()
     } else {
-        LoadoutCatalog::parse(&loadouts, limits)
+        LoadoutCatalog::from_records(&serde_json::Value::Object(loadout_tables), limits)
             .map_err(|reason| error(format!("{source}: loadouts: {reason}")))?
     };
-    let singleton = |record: ConfigRecord| -> Result<Option<String>, RosterError> {
-        family(record)
-            .into_iter()
-            .next()
-            .map(|(_, definition)| {
-                json_to_toml(definition)
-                    .map(|value| toml::to_string(&value).unwrap_or_default())
-                    .map_err(|reason| error(format!("{source}: {record}: {reason}")))
-            })
-            .transpose()
+    let singleton = |record| {
+        view.get(&record)
+            .and_then(|records| records.values().next())
     };
-    let cables = match singleton(ConfigRecord::Cables)? {
-        Some(text) => CableConfig::parse_toml(&text)
-            .map_err(|reason| error(format!("{source}: cables: {reason}")))?,
-        None => CableConfig::default(),
-    };
+    let cables = singleton(ConfigRecord::Cables)
+        .map(cable_config)
+        .transpose()
+        .map_err(|reason| error(format!("{source}: cables: {reason}")))?
+        .unwrap_or_default();
     let libraries = family(ConfigRecord::Plugin);
     let pins = if libraries.is_empty() {
         None
     } else {
-        let library: Vec<serde_json::Value> = libraries
-            .into_iter()
-            .map(|(key, mut definition)| {
-                if let Some(entry) = definition.as_object_mut() {
-                    entry.insert("file".to_owned(), serde_json::Value::String(key));
-                }
-                definition
-            })
-            .collect();
-        let text = json_to_toml(serde_json::json!({ "library": library }))
-            .map(|value| toml::to_string(&value).unwrap_or_default())
-            .map_err(|reason| error(format!("{source}: plugin: {reason}")))?;
-        Some(
-            PinSet::from_toml(&text)
-                .map_err(|reason| error(format!("{source}: plugin: {reason}")))?,
-        )
+        Some(pin_set(libraries).map_err(|reason| error(format!("{source}: plugin: {reason}")))?)
     };
     let station = match family(ConfigRecord::Station).into_iter().next() {
         Some((_, definition)) => {
@@ -2484,24 +2435,24 @@ pub(crate) fn assemble(
     if let Some(base) = station.ops.base.as_deref() {
         roster.rebase_operations(Path::new(base));
     }
-    let tls = family(ConfigRecord::Tls)
-        .into_iter()
-        .next()
-        .map(|(_, definition)| definition);
     #[cfg(feature = "station-tls")]
-    if let Some(document) = &tls {
-        coqui_peer_tls::Policy::deserialize(document)
-            .map_err(|reason| error(format!("{source}: tls: {reason}")))?;
-    }
-    let access = family(ConfigRecord::Access)
-        .into_iter()
-        .next()
-        .map(|(_, definition)| definition);
-    if let Some(text) = singleton(ConfigRecord::Access)? {
-        AccessPolicy::from_toml(&text, limits.access_policy_bytes)
-            .and_then(|policy| compile(&policy, &[]))
-            .map_err(|reason| error(format!("{source}: access: {reason}")))?;
-    }
+    let tls = singleton(ConfigRecord::Tls)
+        .map(records::from_json::<TlsPolicy>)
+        .transpose()
+        .map_err(|reason| error(format!("{source}: tls: {reason}")))?
+        .map(TlsPolicy::into_inner);
+    let access = singleton(ConfigRecord::Access)
+        .map(|definition| {
+            let bytes = serde_json::to_vec(definition).map_err(|reason| reason.to_string())?;
+            AccessPolicy::check_bytes(bytes.len(), limits.access_policy_bytes)
+                .map_err(|reason| reason.to_string())?;
+            let policy =
+                AccessPolicy::from_json(definition).map_err(|reason| reason.to_string())?;
+            compile(&policy, &[]).map_err(|reason| reason.to_string())?;
+            Ok::<_, String>(policy)
+        })
+        .transpose()
+        .map_err(|reason| error(format!("{source}: access: {reason}")))?;
     let mut operation_access = BTreeMap::new();
     for (operation, definition) in family(ConfigRecord::OperationAccess) {
         let record = OperationAccess::from_json(&definition).map_err(|reason| {
@@ -2539,6 +2490,7 @@ pub(crate) fn assemble(
             cables,
             pins,
             station,
+            #[cfg(feature = "station-tls")]
             tls,
             access,
             operation_access,
@@ -2551,10 +2503,28 @@ pub(crate) fn assemble(
     })
 }
 
-/// A JSON value as TOML, for the loaders that read a TOML document; `null` has no TOML form
-/// and is refused.
-pub(crate) fn json_to_toml(value: serde_json::Value) -> Result<toml::Value, String> {
-    toml::Value::deserialize(value).map_err(|reason| reason.to_string())
+pub(crate) fn cable_config(definition: &serde_json::Value) -> Result<CableConfig, String> {
+    let cables = records::from_json::<CableConfig>(definition)
+        .map_err(|reason| format!("invalid Cable config: {reason}"))?;
+    cables.validate().map_err(|reason| reason.to_string())?;
+    Ok(cables)
+}
+
+fn pin_set(
+    records: impl IntoIterator<Item = (String, serde_json::Value)>,
+) -> Result<PinSet, String> {
+    let library: Vec<_> = records
+        .into_iter()
+        .map(|(key, mut definition)| {
+            if let Some(entry) = definition.as_object_mut() {
+                entry.insert("file".to_owned(), serde_json::Value::String(key));
+            }
+            definition
+        })
+        .collect();
+    let pins = records::from_json::<PinSet>(&serde_json::json!({ "library": library }))?;
+    pins.validate()?;
+    Ok(pins)
 }
 
 /// Configuration kept in memory, built in code. Its revision counts the replacements.
@@ -2661,6 +2631,173 @@ mod tests {
             .unwrap()
     }
 
+    fn formats<T: PartialEq + fmt::Debug>(
+        record: ConfigRecord,
+        texts: [&str; 3],
+        select: impl Fn(Settings) -> T,
+    ) -> T {
+        let [json, yaml, toml] = std::array::from_fn(|index| {
+            let extension = ["json", "yaml", "toml"][index];
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join(format!("{}.{extension}", record.file()));
+            std::fs::write(&path, texts[index]).unwrap();
+            let snapshot = FileProvider::new(root.path()).load("").unwrap();
+            assert!(
+                snapshot.refused.is_empty(),
+                "{extension}: {:?}",
+                snapshot.refused
+            );
+            select(snapshot.settings)
+        });
+        assert_eq!(json, yaml);
+        assert_eq!(json, toml);
+        json
+    }
+
+    fn record_value<T: guatiao::FromValue + guatiao::Schema>(text: &str) -> T {
+        assert!(T::schema().is_ok());
+        crate::bootstrap::format::read(Path::new("record.json"), text).unwrap()
+    }
+
+    #[test]
+    fn record_sizes_are_checked_on_the_compact_json() {
+        use serde_json::json;
+
+        for (record, key, definition, document, setting, refusal) in [
+            (
+                ConfigRecord::Access,
+                ConfigRecord::SINGLETON_KEY,
+                json!({"role": {"reader": {"actions": ["mission.read"]}}}),
+                json!({"role": {"reader": {"actions": ["mission.read"]}}}),
+                "access_policy_bytes",
+                "access policy exceeds",
+            ),
+            (
+                ConfigRecord::Loadout,
+                "007",
+                json!({"secrets": ["token"]}),
+                json!({"loadout": {"007": {"secrets": ["token"]}}}),
+                "loadout_bytes",
+                "Q Branch loadout exceeds its size limit",
+            ),
+        ] {
+            let bytes = document.to_string().len();
+            let view = |bound| {
+                Layer::from([
+                    (
+                        record,
+                        BTreeMap::from([(key.to_owned(), definition.clone())]),
+                    ),
+                    (
+                        ConfigRecord::Registry,
+                        BTreeMap::from([(
+                            ConfigRecord::SINGLETON_KEY.to_owned(),
+                            json!({"provider": {setting: bound}}),
+                        )]),
+                    ),
+                ])
+            };
+            assert!(assemble(ConfigRevision::new(0), &view(bytes), &"test").is_ok());
+            let refused = assemble(ConfigRevision::new(0), &view(bytes - 1), &"test")
+                .unwrap_err()
+                .to_string();
+            assert!(refused.contains(refusal), "{refused}");
+        }
+    }
+
+    #[test]
+    fn cable_records_have_one_value_across_file_formats() {
+        let json = r#"{"channels":{"desk":["007","007"]},"grants":[{"agent":"007","action":"send","scope":"channel","name":"desk"}],"max_fanout":7}"#;
+        let cables = formats(
+            ConfigRecord::Cables,
+            [
+                json,
+                "max_fanout: 7\nchannels: {desk: ['007', '007']}\ngrants: [{agent: '007', action: send, scope: channel, name: desk}]",
+                "max_fanout = 7\n[channels]\ndesk = ['007', '007']\n[[grants]]\nagent = '007'\naction = 'send'\nscope = 'channel'\nname = 'desk'",
+            ],
+            |settings| settings.cables,
+        );
+        assert_eq!(cables, record_value::<CableConfig>(json));
+        assert_eq!(cables.channels()["desk"].len(), 1);
+        assert_eq!(cables.max_fanout(), 7);
+        assert_eq!(
+            cable_config(&serde_json::json!({"max_fanout": 0})).unwrap_err(),
+            "Cable config limits must be positive, with default_ttl within max_ttl"
+        );
+    }
+
+    #[test]
+    fn plugin_records_have_one_value_across_file_formats() {
+        let pin = format!("sha256:{}", "ab".repeat(32));
+        let json = format!(r#"{{"library":[{{"file":"provider.so","pin":"{pin}"}}]}}"#);
+        let pins = formats(
+            ConfigRecord::Plugin,
+            [
+                &json,
+                &format!("library: [{{file: provider.so, pin: '{pin}'}}]"),
+                &format!("[[library]]\nfile = 'provider.so'\npin = '{pin}'"),
+            ],
+            |settings| settings.pins.unwrap(),
+        );
+        assert_eq!(pins, record_value::<PinSet>(&json));
+        assert_eq!(pins.libraries[0].pin.unwrap().to_string(), pin);
+        assert_eq!(
+            pin_set([("provider.so".to_owned(), serde_json::json!({}))]).unwrap_err(),
+            "library provider.so names no pin or publisher"
+        );
+    }
+
+    #[test]
+    fn access_records_have_one_value_across_file_formats() {
+        let json = r#"{"role":{"reader":{"actions":["mission.read"]}},"rule":[{"subject":"account:reader","scope":"operation:sample","role":"reader"}]}"#;
+        let access = formats(
+            ConfigRecord::Access,
+            [
+                json,
+                "role: {reader: {actions: [mission.read]}}\nrule: [{subject: 'account:reader', scope: 'operation:sample', role: reader}]",
+                "[role.reader]\nactions = ['mission.read']\n[[rule]]\nsubject = 'account:reader'\nscope = 'operation:sample'\nrole = 'reader'",
+            ],
+            |settings| settings.access.unwrap(),
+        );
+        assert_eq!(access, record_value::<AccessPolicy>(json));
+        assert!(access.rules[0].propagate);
+    }
+
+    #[test]
+    fn loadout_records_have_one_value_across_file_formats() {
+        let json = r#"{"loadout":{"007":{"mcp":["files"],"secrets":["token"]}},"mcp":{"files":{"command":["files"]}},"secret":{"token":{"provider":"test","key":"token","path":"example"}}}"#;
+        let loadouts = formats(
+            ConfigRecord::Loadout,
+            [
+                json,
+                "loadout: {'007': {mcp: [files], secrets: [token]}}\nmcp: {files: {command: [files]}}\nsecret: {token: {provider: test, key: token, path: example}}",
+                "[loadout.007]\nmcp = ['files']\nsecrets = ['token']\n[mcp.files]\ncommand = ['files']\n[secret.token]\nprovider = 'test'\nkey = 'token'\npath = 'example'",
+            ],
+            |settings| settings.loadouts,
+        );
+        assert_eq!(loadouts, record_value::<LoadoutCatalog>(json));
+        let agent = loadouts.for_agent("007").unwrap();
+        assert_eq!(loadouts.servers_for(agent).unwrap().len(), 1);
+        assert!(loadouts.knows_secret("token"));
+    }
+
+    #[cfg(feature = "station-tls")]
+    #[test]
+    fn tls_records_have_one_value_across_file_formats() {
+        let json = r#"{"tls_versions":["1.3"],"waiting":{"rerecord":"250ms"}}"#;
+        let tls = formats(
+            ConfigRecord::Tls,
+            [
+                json,
+                "tls_versions: ['1.3']\nwaiting: {rerecord: 250ms}",
+                "tls_versions = ['1.3']\n[waiting]\nrerecord = '250ms'",
+            ],
+            |settings| settings.tls.unwrap(),
+        );
+        assert_eq!(tls, record_value::<TlsPolicy>(json).into_inner());
+        assert_eq!(tls.waiting.rerecord.as_millis(), 250);
+    }
+
     #[test]
     fn a_memory_provider_reports_each_replacement_once() {
         let provider = MemoryProvider::new(roster("007"));
@@ -2689,16 +2826,23 @@ mod tests {
     #[cfg(feature = "station-tls")]
     #[test]
     fn the_tls_record_is_read_over_the_library_default_and_names_its_non_defaults() {
-        let settings = |document: Option<serde_json::Value>| Settings {
-            tls: document,
-            ..Settings::default()
+        let settings = |document: Option<serde_json::Value>| {
+            let mut view = Layer::new();
+            if let Some(document) = document {
+                view.insert(
+                    ConfigRecord::Tls,
+                    BTreeMap::from([(ConfigRecord::SINGLETON_KEY.to_owned(), document)]),
+                );
+            }
+            assemble(ConfigRevision::new(0), &view, &"test").map(|snapshot| snapshot.settings)
         };
         let default = coqui_peer_tls::Policy::default();
-        assert_eq!(settings(None).tls_policy().unwrap(), default);
+        assert_eq!(settings(None).unwrap().tls_policy().unwrap(), default);
         let read = settings(Some(serde_json::json!({
             "tls_versions": ["1.3"],
             "cipher_profiles": ["fips-140-3-compliant"],
         })))
+        .unwrap()
         .tls_policy()
         .unwrap();
         assert_eq!(read.cipher_profiles.len(), 1);
@@ -2728,6 +2872,7 @@ mod tests {
             "require_ems": false,
             "waiting": {"per_source": 4, "rerecord": 30},
         })))
+        .unwrap()
         .tls_policy()
         .unwrap();
         assert_eq!(legacy.waiting.per_source, 4);
@@ -2738,22 +2883,17 @@ mod tests {
             (serde_json::json!(30), 30_000),
         ] {
             let read = settings(Some(serde_json::json!({"waiting": {"rerecord": text}})))
+                .unwrap()
                 .tls_policy()
                 .unwrap();
             assert_eq!(read.waiting.rerecord.as_millis(), expected);
         }
-        assert!(
-            settings(Some(serde_json::json!({"waiting": {"rerecord": [30, 0]}})))
-                .tls_policy()
-                .is_err()
-        );
+        assert!(settings(Some(serde_json::json!({"waiting": {"rerecord": [30, 0]}}))).is_err());
         assert!(!legacy.non_defaults_against(&default).is_empty());
         // The earlier policy keys are unknown now.
         for key in ["profile", "policy_version", "waiting_per_source"] {
             assert!(
-                settings(Some(serde_json::json!({ key: "modern" })))
-                    .tls_policy()
-                    .is_err(),
+                settings(Some(serde_json::json!({ key: "modern" }))).is_err(),
                 "{key}"
             );
         }

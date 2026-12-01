@@ -45,8 +45,9 @@ use std::str::FromStr;
 
 use crate::bounds::Limit;
 use crate::directorates::m::config::ConfigLimits;
-use guatiao::{FromValue, Schema, ToValue};
-use serde::Deserialize;
+use crate::directorates::m::records;
+use guatiao::{Alloc, FromValue, MapError, Schema, ToValue, Value, ValueError};
+use serde::{Deserialize, Serialize};
 
 /// Stage at which a loadout operation failed.
 #[non_exhaustive]
@@ -680,6 +681,20 @@ impl LoadoutCatalog {
         parse_document(text, None, limits)
     }
 
+    /// Reads the assembled record document within the provider's limits.
+    pub(crate) fn from_records(
+        definition: &serde_json::Value,
+        limits: &ConfigLimits,
+    ) -> Result<Self, QError> {
+        let bytes = serde_json::to_vec(definition).map_err(|_| invalid_shape(None))?;
+        if !limits.loadout_bytes.allows(bytes.len()) {
+            return Err(too_large(None, limits));
+        }
+        let document =
+            records::from_json::<Document>(definition).map_err(|_| invalid_shape(None))?;
+        build_catalog(document, None, limits)
+    }
+
     /// Returns the exact Agent loadout or a schema error when none is declared.
     pub fn for_agent(&self, agent: &str) -> Result<&Loadout, QError> {
         self.loadouts.get(agent).ok_or_else(|| {
@@ -789,61 +804,102 @@ impl FromStr for LoadoutCatalog {
     }
 }
 
-#[derive(Deserialize)]
+impl FromValue for LoadoutCatalog {
+    const KINDS: guatiao::Kinds = guatiao::Kinds::MAP;
+
+    fn from_value(value: &Value) -> Result<Self, MapError> {
+        let limits = ConfigLimits::default();
+        let bytes = serde_json::to_vec(&guatiao_serde::Serializable::from(value))
+            .map_err(|_| MapError::bad_value("a loadout document"))?;
+        if !limits.loadout_bytes.allows(bytes.len()) {
+            return Err(MapError::bad_value(too_large(None, &limits).to_string()));
+        }
+        build_catalog(Document::from_value(value)?, None, &limits)
+            .map_err(|error| MapError::bad_value(error.to_string()))
+    }
+}
+
+impl Schema for LoadoutCatalog {
+    fn kind(alloc: Alloc) -> guatiao::schema::KindBuilder {
+        Document::kind(alloc)
+    }
+}
+
+#[derive(Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 struct Document {
     #[serde(default)]
+    #[map(default)]
     loadout: BTreeMap<String, RawLoadout>,
     #[serde(default)]
+    #[map(default)]
     sandbox: BTreeMap<String, RawSandbox>,
     #[serde(default)]
+    #[map(default)]
     mcp: BTreeMap<String, RawMcpServer>,
     #[serde(default)]
+    #[map(default)]
     overlay: BTreeMap<String, RawOverlay>,
     #[serde(default)]
+    #[map(default)]
     secret: BTreeMap<String, RawSecret>,
     #[serde(default)]
+    #[map(default)]
     secret_provider: BTreeMap<String, RawSecretProvider>,
     #[serde(default)]
+    #[map(default)]
     pool: BTreeMap<String, RawPool>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 struct RawPool {
     handler: String,
     #[serde(default)]
+    #[map(default)]
     operations: Vec<String>,
     strategy: Option<String>,
     login_command: Option<Vec<String>>,
     #[serde(default)]
+    #[map(default)]
     named_only: bool,
     assistant_network: Option<crate::NetworkPolicy>,
     #[serde(default)]
+    #[map(default)]
     assistant_allowed_hosts: Vec<String>,
     #[serde(default)]
+    #[map(default)]
     account: BTreeMap<String, RawAccount>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 struct RawAccount {
     kind: String,
     secret: Option<String>,
     dir: Option<String>,
     env: Option<String>,
     #[serde(default)]
+    #[map(default)]
     priority: i64,
     max_concurrent: Option<usize>,
     #[serde(default)]
+    #[map(default)]
     labels: BTreeMap<String, String>,
     #[serde(default)]
+    #[map(default)]
     files: Vec<String>,
     #[serde(default)]
+    #[map(default)]
     renew_command: Vec<String>,
     #[serde(default)]
+    #[map(default)]
     renew_env: BTreeMap<String, String>,
     #[serde(default)]
+    #[map(default)]
     logout_command: Vec<String>,
 }
 
@@ -904,67 +960,113 @@ impl RawPool {
 }
 
 /// `[secret.<name>]`: AI6's keys, then the provider, its key and that provider's fields, flat.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, Schema)]
 struct RawSecret {
     env: Option<String>,
     #[serde(default)]
+    #[map(default)]
     green_ink: bool,
     #[serde(default)]
+    #[map(default)]
     kinds: Vec<String>,
     #[serde(default)]
+    #[map(default)]
     targets: Vec<String>,
     #[serde(default)]
+    #[map(default)]
     operations: Vec<String>,
     provider: Option<String>,
     key: Option<String>,
     #[serde(flatten)]
+    #[map(skip)]
     fields: serde_json::Map<String, serde_json::Value>,
 }
 
+impl FromValue for RawSecret {
+    const KINDS: guatiao::Kinds = guatiao::Kinds::MAP;
+
+    fn from_value(value: &Value) -> Result<Self, MapError> {
+        guatiao_serde::adapt::from_value(value)
+    }
+}
+
+impl ToValue for RawSecret {
+    fn to_value_in(&self, alloc: Alloc) -> Result<Value, ValueError> {
+        guatiao_serde::adapt::to_value_in(self, alloc)
+    }
+}
+
 /// `[secret_provider.<name>]`: the provider, then its settings, flat.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, Schema)]
 struct RawSecretProvider {
     provider: String,
     #[serde(flatten)]
+    #[map(skip)]
     settings: serde_json::Map<String, serde_json::Value>,
 }
 
-#[derive(Deserialize)]
+impl FromValue for RawSecretProvider {
+    const KINDS: guatiao::Kinds = guatiao::Kinds::MAP;
+
+    fn from_value(value: &Value) -> Result<Self, MapError> {
+        guatiao_serde::adapt::from_value(value)
+    }
+}
+
+impl ToValue for RawSecretProvider {
+    fn to_value_in(&self, alloc: Alloc) -> Result<Value, ValueError> {
+        guatiao_serde::adapt::to_value_in(self, alloc)
+    }
+}
+
+#[derive(Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 struct RawLoadout {
     sandbox: Option<String>,
     #[serde(default)]
+    #[map(default)]
     mcp: Vec<String>,
     #[serde(default)]
+    #[map(default)]
     overlays: Vec<String>,
     #[serde(default)]
+    #[map(default)]
     secrets: Vec<String>,
     #[serde(default)]
+    #[map(default)]
     accept: Vec<String>,
     #[serde(default)]
+    #[map(default)]
     env: RunEnv,
     #[serde(default)]
+    #[map(default)]
     operation: BTreeMap<String, RawOperationEnv>,
 }
 
 /// `[loadout.<agent>.operation.<id>]`: what is added in that Operation only.
-#[derive(Deserialize)]
+#[derive(Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 struct RawOperationEnv {
     #[serde(default)]
+    #[map(default)]
     env: RunEnv,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 struct RawOverlay {
     source: Option<String>,
     path: Option<String>,
     pin: Option<String>,
     hooks: Option<String>,
     #[serde(default)]
+    #[map(default)]
     secrets: Vec<String>,
     #[serde(default)]
+    #[map(default)]
     private: bool,
 }
 
@@ -1016,24 +1118,31 @@ impl RawOverlay {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 struct RawSandbox {
     #[serde(default = "default_backend")]
+    #[map(default = default_backend())]
     backend: String,
     #[serde(default)]
+    #[map(default)]
     read_write: Vec<String>,
     #[serde(default)]
+    #[map(default)]
     read_only: Vec<String>,
     #[serde(default)]
+    #[map(default)]
     network: Vec<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 struct RawMcpServer {
     command: Vec<String>,
     #[serde(default)]
+    #[map(default)]
     deny: Vec<String>,
 }
 
@@ -1048,6 +1157,11 @@ fn too_large(path: Option<PathBuf>, limits: &ConfigLimits) -> QError {
     ))
 }
 
+fn invalid_shape(path: Option<PathBuf>) -> QError {
+    QError::new(QErrorKind::Schema, path)
+        .because("a key is unknown, missing or of the wrong type for the loadout schema")
+}
+
 fn parse_document(
     text: &str,
     path: Option<PathBuf>,
@@ -1056,7 +1170,6 @@ fn parse_document(
     if !limits.loadout_bytes.allows(text.len()) {
         return Err(too_large(path, limits));
     }
-    let chars = limits.loadout_value_chars;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let value = toml::from_str::<toml::Value>(text).map_err(|error| {
         let mut failure = QError::new(QErrorKind::Parse, path.clone());
@@ -1070,14 +1183,21 @@ fn parse_document(
         .map_err(|error: toml::de::Error| {
             // The toml message can quote the offending value, which may be a secret: say only
             // that the shape is wrong, at the position given.
-            let mut failure = QError::new(QErrorKind::Schema, path.clone())
-                .because("a key is unknown, missing or of the wrong type for the loadout schema");
+            let mut failure = invalid_shape(path.clone());
             if let Some(span) = error.span() {
                 failure = failure.at(text, span.start);
             }
             failure
         })?;
+    build_catalog(document, path, limits)
+}
 
+fn build_catalog(
+    document: Document,
+    path: Option<PathBuf>,
+    limits: &ConfigLimits,
+) -> Result<LoadoutCatalog, QError> {
+    let chars = limits.loadout_value_chars;
     if document.loadout.is_empty()
         && document.pool.is_empty()
         && document.secret.is_empty()

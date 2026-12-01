@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use guatiao::{FromValue, Schema, ToValue};
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -109,9 +110,10 @@ impl fmt::Display for CableRelayError {
 impl Error for CableRelayError {}
 
 /// Relay action controlled by an explicit grant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToValue, FromValue, Schema)]
 #[non_exhaustive]
 #[serde(rename_all = "snake_case")]
+#[map(rename_all = "snake_case")]
 pub enum CableAction {
     /// Send a Cable to this scope.
     Send,
@@ -124,9 +126,10 @@ pub enum CableAction {
 }
 
 /// What it takes for a Cable to reach an Agent of another Operation.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, ToValue, FromValue, Schema)]
 #[non_exhaustive]
 #[serde(rename_all = "snake_case")]
+#[map(rename_all = "snake_case")]
 pub enum CrossOperation {
     /// A compartment giving the sender `cable.send` there, as well as the Cable grants.
     #[default]
@@ -165,9 +168,10 @@ pub struct CablePeer {
 }
 
 /// Policy applied to one recipient before the Cable is persisted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToValue, FromValue, Schema)]
 #[non_exhaustive]
 #[serde(rename_all = "snake_case")]
+#[map(rename_all = "snake_case")]
 pub enum CableInboundMode {
     /// Place the Cable in the recipient's inbox.
     Deliver,
@@ -415,38 +419,61 @@ pub struct CablePolicy {
     inbound: BTreeMap<String, CableInboundMode>,
 }
 
-/// Strict TOML configuration for the daemon Cable relay.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+/// Strict configuration for the daemon Cable relay.
+#[derive(Debug, Clone, PartialEq, Deserialize, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct CableConfig {
     #[serde(default)]
+    #[map(default)]
     grants: Vec<CableGrantConfig>,
     #[serde(default)]
+    #[map(default)]
     inbound: BTreeMap<String, CableInboundMode>,
     #[serde(default)]
+    #[map(default, with = channel_members)]
     channels: BTreeMap<String, BTreeSet<String>>,
     #[serde(default = "default_max_fanout")]
+    #[map(default = default_max_fanout())]
     max_fanout: usize,
     #[serde(default = "default_sender_rate")]
+    #[map(default = default_sender_rate())]
     sender_rate: f64,
     #[serde(default = "default_sender_burst")]
+    #[map(default = default_sender_burst())]
     sender_burst: u32,
     #[serde(default = "default_scope_rate")]
+    #[map(default = default_scope_rate())]
     scope_rate: f64,
     #[serde(default = "default_scope_burst")]
+    #[map(default = default_scope_burst())]
     scope_burst: u32,
     #[serde(default = "default_body_bytes")]
+    #[map(default = default_body_bytes())]
     body_bytes: Limit,
     #[serde(default = "default_max_ttl")]
+    #[map(default = default_max_ttl())]
     max_ttl: TimeLimit,
     #[serde(default = "default_default_ttl")]
+    #[map(default = default_default_ttl())]
     default_ttl: Seconds,
     #[serde(default)]
+    #[map(default)]
     cross_operation: CrossOperation,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+// Channel membership has always collapsed repeated names.
+mod channel_members {
+    pub(super) use guatiao_serde::adapt::{from_value, to_value_in};
+
+    pub(super) fn kind(alloc: guatiao::Alloc) -> guatiao::schema::KindBuilder {
+        <std::collections::BTreeMap<String, Vec<String>> as guatiao::Schema>::kind(alloc)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 struct CableGrantConfig {
     agent: String,
     action: CableAction,
@@ -479,28 +506,33 @@ impl CableConfig {
     pub fn parse_toml(source: &str) -> Result<Self, CableError> {
         let config: Self = toml::from_str(source)
             .map_err(|error| CableError::new(format!("invalid Cable config: {error}")))?;
-        config.policy()?;
-        if config.max_fanout == 0
-            || !config.sender_rate.is_finite()
-            || config.sender_rate <= 0.0
-            || config.sender_burst == 0
-            || !config.scope_rate.is_finite()
-            || config.scope_rate <= 0.0
-            || config.scope_burst == 0
-            || config.default_ttl.0.is_zero()
-            || !config.max_ttl.allows(config.default_ttl.0)
+        config.validate()?;
+        Ok(config)
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), CableError> {
+        self.policy()?;
+        if self.max_fanout == 0
+            || !self.sender_rate.is_finite()
+            || self.sender_rate <= 0.0
+            || self.sender_burst == 0
+            || !self.scope_rate.is_finite()
+            || self.scope_rate <= 0.0
+            || self.scope_burst == 0
+            || self.default_ttl.0.is_zero()
+            || !self.max_ttl.allows(self.default_ttl.0)
         {
             return Err(CableError::new(
                 "Cable config limits must be positive, with default_ttl within max_ttl",
             ));
         }
-        for (channel, members) in &config.channels {
+        for (channel, members) in &self.channels {
             CableTarget::try_new(CableScope::Channel, Some(channel.clone()))?;
             for member in members {
                 super::validate_text("Cable channel Agent", Some(member), 256, true)?;
             }
         }
-        Ok(config)
+        Ok(())
     }
 
     /// Returns the deny-by-default policy described by this configuration.

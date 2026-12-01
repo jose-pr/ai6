@@ -286,9 +286,9 @@ right.
 <!-- schema:record.registry.provider:begin -->
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `loadout_bytes` | 1 MiB | **Loadout document.** Bytes of the loadout document (`loadout`, `sandbox`, `mcp`, `overlay`, `secret`, `secret_provider` and `pool` records together). |
+| `loadout_bytes` | 1 MiB | **Loadout document.** Bytes of the compact JSON loadout document (`loadout`, `sandbox`, `mcp`, `overlay`, `secret`, `secret_provider` and `pool` records together). |
 | `loadout_value_chars` | 4,096 | **One loadout value, in characters.** Characters of one text value in a loadout document. |
-| `access_policy_bytes` | 1 MiB | **Access policy.** Bytes of the access policy (the `access` record). |
+| `access_policy_bytes` | 1 MiB | **Access policy.** Bytes of the compact JSON access policy (the `access` record). |
 | `replace_retry` | 2 | **Wait for a reader of a family file.** Seconds a directory provider's replacement of a family file waits for a reader that has the file open. |
 <!-- schema:record.registry.provider:end -->
 

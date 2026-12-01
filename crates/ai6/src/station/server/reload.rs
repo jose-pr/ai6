@@ -1228,7 +1228,7 @@ mod tests {
     #[test]
     fn a_changed_registry_record_changes_a_running_file_registry_at_the_next_poll() {
         let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("registry.toml");
+        let path = root.path().join("registry.json");
         a_changed_registry_record_changes_a_running_registry(
             Arc::new(crate::directorates::registry::store::FileRegistry::open(
                 root.path().join("registry"),
@@ -1236,10 +1236,7 @@ mod tests {
             Arc::new(FileProvider::new(root.path())),
             root.path(),
             &|record| match record {
-                Some(record) => {
-                    let text = crate::directorates::m::config::json_to_toml(record).unwrap();
-                    fs::write(&path, toml::to_string(&text).unwrap()).unwrap();
-                }
+                Some(record) => fs::write(&path, record.to_string()).unwrap(),
                 None => fs::remove_file(&path).unwrap(),
             },
         );

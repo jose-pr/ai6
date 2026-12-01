@@ -439,8 +439,11 @@ impl<'de> Deserialize<'de> for PublisherKey {
 
 /// What an entry needs before its library loads.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema,
+)]
 #[serde(rename_all = "lowercase")]
+#[map(rename_all = "lowercase")]
 pub enum Require {
     /// The pin or the publisher's signature: either suffices.
     #[default]
@@ -454,19 +457,23 @@ pub enum Require {
 /// A publisher signs [`publisher_message`] for the library's file name and SHA-256 with
 /// Ed25519 and ships the 64-byte signature beside it as `FILE.sig`.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct LibraryPin {
     /// The library's file name as it sits on the plugin path (`ai6_claude.dll`).
     pub file: String,
     /// The digest its bytes must have (`sha256:HEX`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[map(as_text)]
     pub pin: Option<coqui_peer::PeerId>,
     /// The key whose signature it must carry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[map(as_text)]
     pub publisher: Option<PublisherKey>,
     /// Whether the pin and the publisher are each enough, or both are needed.
     #[serde(default)]
+    #[map(default)]
     pub require: Require,
 }
 
@@ -625,11 +632,13 @@ pub enum PinCheck {
 /// Removing an entry or its publisher is how a library or a key stops being accepted; there
 /// is no key server and no revocation list.
 #[non_exhaustive]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct PinSet {
     /// The accepted libraries.
     #[serde(default, rename = "library")]
+    #[map(default, rename = "library")]
     pub libraries: Vec<LibraryPin>,
 }
 

@@ -183,7 +183,9 @@ fn every_family_reads_from_a_directory() {
     assert_eq!(settings.loadouts.secrets().len(), 1);
     assert_eq!(settings.station.max_concurrent_missions, Some(2));
     assert_eq!(settings.pins.as_ref().unwrap().libraries.len(), 1);
-    assert!(settings.tls.is_some() && settings.access.is_some());
+    #[cfg(feature = "station-tls")]
+    assert!(settings.tls.is_some());
+    assert!(settings.access.is_some());
     assert!(settings.access_policy().is_ok());
     let reviewers = &settings.operation_access["G"];
     assert_eq!(

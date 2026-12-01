@@ -4,14 +4,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::Path;
 
+use guatiao::{FromValue, Schema, ToValue};
 use serde::{Deserialize, Serialize};
 
 use super::{AccessPolicyError, OPERATION_ACTIONS};
 use crate::bounds::Limit;
 
 /// A role: the actions it grants where a rule binds it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema,
+)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct RoleDef {
     /// The actions the role grants.
     pub actions: Vec<String>,
@@ -32,8 +36,9 @@ impl RoleDef {
 
 /// A rule: `subject` holds `role` at `scope`. Rules are tried in order and the first one that
 /// matches decides.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct RuleDef {
     /// `account:<name>`, `person:<id>` or `group:<name>`.
     pub subject: String,
@@ -43,6 +48,7 @@ pub struct RuleDef {
     pub role: String,
     /// Whether the rule on an Operation reaches the Operations under it (default true).
     #[serde(default = "propagates", skip_serializing_if = "is_true")]
+    #[map(default = propagates())]
     pub propagate: bool,
     /// Who last wrote the rule, filled in by the gateway.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -80,13 +86,19 @@ const fn is_true(value: &bool) -> bool {
 }
 
 /// The `[limits]` table: bounds a caller may change or lift.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema,
+)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct LimitsDef {
     /// How many Operations above a resource one request may name: a number, or `"none"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ancestors: Option<serde_json::Value>,
+    #[map(default, with = guatiao_serde::adapt::any)]
+    pub ancestors: AncestorLimit,
 }
+
+type AncestorLimit = Option<serde_json::Value>;
 
 /// The global access policy: the record `access`.
 ///
@@ -94,14 +106,17 @@ pub struct LimitsDef {
 /// `chief` and `delegable` lists. A stored role or rule may not name `chief`, which is built
 /// in.
 #[non_exhaustive]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct AccessPolicy {
     /// The roles by name.
     #[serde(default, rename = "role", skip_serializing_if = "BTreeMap::is_empty")]
+    #[map(default, rename = "role")]
     pub roles: BTreeMap<String, RoleDef>,
     /// The rules; their order is their meaning.
     #[serde(default, rename = "rule", skip_serializing_if = "Vec::is_empty")]
+    #[map(default, rename = "rule")]
     pub rules: Vec<RuleDef>,
     /// The Operation actions an Operation's own roles may hold; `None` is the default
     /// ([`default_delegable`]).
@@ -109,6 +124,7 @@ pub struct AccessPolicy {
     pub delegable: Option<Vec<String>>,
     /// Subjects that are chief, before every stored rule.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[map(default)]
     pub chief: Vec<String>,
     /// Bounds on evaluation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -136,11 +152,7 @@ impl AccessPolicy {
     /// Returns an error when the text is over `max_bytes` (`[provider] access_policy_bytes`) or
     /// is not the policy format.
     pub fn from_toml(source: &str, max_bytes: Limit) -> Result<Self, AccessPolicyError> {
-        if !max_bytes.allows(source.len()) {
-            return Err(AccessPolicyError(format!(
-                "access policy exceeds the {max_bytes}-byte limit"
-            )));
-        }
+        Self::check_bytes(source.len(), max_bytes)?;
         toml::from_str(source)
             .map_err(|error| AccessPolicyError(format!("invalid access policy: {error}")))
     }
@@ -151,8 +163,18 @@ impl AccessPolicy {
     ///
     /// Returns an error when the value is not the policy format.
     pub fn from_json(value: &serde_json::Value) -> Result<Self, AccessPolicyError> {
-        Self::deserialize(value)
-            .map_err(|error| AccessPolicyError(format!("invalid access policy: {error}")))
+        crate::directorates::m::records::from_json(value)
+            .map_err(|reason| AccessPolicyError(format!("invalid access policy: {reason}")))
+    }
+
+    pub(crate) fn check_bytes(bytes: usize, max_bytes: Limit) -> Result<(), AccessPolicyError> {
+        if max_bytes.allows(bytes) {
+            Ok(())
+        } else {
+            Err(AccessPolicyError(format!(
+                "access policy exceeds the {max_bytes}-byte limit"
+            )))
+        }
     }
 
     /// The JSON form of the record a configuration provider stores.

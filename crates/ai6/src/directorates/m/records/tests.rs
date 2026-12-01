@@ -726,17 +726,8 @@ fn a_family_record_fits_its_form_and_is_read_by_its_own_parser() {
             json!({ key: without_nulls(family_example(record)) }),
         );
     }
-    let text = toml::to_string(
-        &crate::directorates::m::config::json_to_toml(Value::Object(document)).unwrap(),
-    )
-    .unwrap();
-    text.parse::<LoadoutCatalog>().unwrap_or_else(|error| {
-        panic!(
-            "the loadout families: {error:?} {:?}
-{text}",
-            std::error::Error::source(&error)
-        )
-    });
+    from_json::<LoadoutCatalog>(&Value::Object(document))
+        .unwrap_or_else(|error| panic!("the loadout families: {error}"));
 
     // The library, TLS and Cable records, read by the parsers that accept or refuse them.
     let library = json!({
@@ -747,20 +738,14 @@ fn a_family_record_fits_its_form_and_is_read_by_its_own_parser() {
             "require": "both"
         }]
     });
-    let library =
-        toml::to_string(&crate::directorates::m::config::json_to_toml(library).unwrap()).unwrap();
-    crate::directorates::registry::bona_fides::PinSet::from_toml(&library).unwrap();
+    from_json::<crate::directorates::registry::bona_fides::PinSet>(&library)
+        .unwrap()
+        .validate()
+        .unwrap();
     #[cfg(feature = "station-tls")]
-    {
-        use serde::Deserialize as _;
-        coqui_peer_tls::Policy::deserialize(&family_example(ConfigRecord::Tls)).unwrap();
-    }
-    let cables = toml::to_string(
-        &crate::directorates::m::config::json_to_toml(family_example(ConfigRecord::Cables))
-            .unwrap(),
-    )
-    .unwrap();
-    crate::directorates::registry::cables::CableConfig::parse_toml(&cables).unwrap();
+    from_json::<crate::directorates::m::config::TlsPolicy>(&family_example(ConfigRecord::Tls))
+        .unwrap();
+    crate::directorates::m::config::cable_config(&family_example(ConfigRecord::Cables)).unwrap();
 
     let mut theater = family_example(ConfigRecord::Theater);
     theater["access"] = json!({"transport": {"provider": "qemu", "config": {}}});
