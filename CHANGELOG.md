@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Pages under `network = "own"` and `"none"` keep more in: their sandbox has no `allow-popups`, their CSP adds `form-action 'self'`, and `none` also fetches nothing (`connect-src 'none'`), where it was identical to `own`. A credentialed fetch from a page (`Origin: null`) is answered with credentials only when it names its view token in an `x-page-view` header, which the gateway's script at the head of each page's HTML adds to the page's own `fetch` calls, and a preflight for it is answered. The docs now say what a CSP cannot block (WebRTC, a page navigating its own frame).
+
 - Moneypenny's `publish_page` with `replace` no longer changes a page that is shared or has a public link on her own: the replacement is held as a draft and proposed (`POST /v1/user/pages/{id}/replacement` when confirmed), and the shares and the public link keep showing the old version until the person confirms it.
 
 - A page's file names can no longer leave the page's directory on a Windows gateway: the gateway and the Station refuse a name with `:` (such as `D:Users/Public/evil.html` or `C:../x`), a Windows device name (`CON`, `NUL`, `COM1` and the rest, with or without an extension) or a trailing dot or space, and a stored page's files are joined by path components that must stay under it.

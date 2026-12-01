@@ -5212,7 +5212,11 @@ async fn pages_a_bundle_comes_from_the_stations_upload_in_either_order() {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK, "{name}");
-        assert_eq!(response.bytes().await.unwrap().as_ref(), bytes, "{name}");
+        // A page's HTML carries the gateway's one script, which names the view token.
+        let served = response.bytes().await.unwrap();
+        let served =
+            String::from_utf8_lossy(&served).replace(crate::moneypenny::pages::VIEW_SHIM, "");
+        assert_eq!(served.as_bytes(), bytes, "{name}");
     }
     // The call waits for files that arrive after it.
     let waiting = {
@@ -5840,9 +5844,10 @@ async fn pages_the_network_profiles_and_the_options_change_the_csp() {
             .status(),
         StatusCode::BAD_REQUEST
     );
-    // The frame's iframe has the same tokens.
+    // The frame's iframe has the same tokens, and no window under `own`.
     let html = opened.reload().await.text().await.unwrap();
     assert!(!html.contains("allow-scripts"));
+    assert!(!html.contains("allow-popups"), "{html}");
 }
 
 #[test]
@@ -5858,13 +5863,24 @@ fn pages_csp_per_profile_is_exact() {
         page_csp(base, ai6::PageNetwork::Open, false),
         format!("{sandbox}; frame-ancestors {base}")
     );
+    // Neither `own` nor `none` opens a window or posts a form outside; `own` fetches its own
+    // files and feeds, `none` fetches nothing.
+    let closed = "sandbox allow-forms allow-downloads allow-modals allow-scripts";
+    let sources = "default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'";
+    assert_eq!(
+        page_csp(base, ai6::PageNetwork::Own, true),
+        format!(
+            "{closed}; frame-ancestors {base}; {sources}; connect-src 'self' data: blob:; form-action 'self'"
+        )
+    );
+    assert_eq!(
+        page_csp(base, ai6::PageNetwork::None, true),
+        format!(
+            "{closed}; frame-ancestors {base}; {sources}; connect-src 'none'; form-action 'self'"
+        )
+    );
     for network in [ai6::PageNetwork::Own, ai6::PageNetwork::None] {
-        assert_eq!(
-            page_csp(base, network, true),
-            format!(
-                "{sandbox} allow-scripts; frame-ancestors {base}; default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; connect-src 'self' data: blob:"
-            )
-        );
+        assert!(!page_csp(base, network, true).contains("allow-popups"));
     }
     assert!(frame_csp(base).starts_with("default-src 'none'"));
     assert!(frame_csp(base).ends_with("frame-ancestors 'none'"));
@@ -6284,7 +6300,7 @@ async fn pages_with_the_network_off_or_feeds_off_the_feed_route_answers_403() {
         file.headers()["content-security-policy"]
             .to_str()
             .unwrap()
-            .contains("connect-src 'self'")
+            .contains("connect-src 'none'")
     );
     let roster = pages_roster(json!({"feeds": false}));
     let off = served_with(AssistantConfig::default(), Some(roster)).await;

@@ -1142,7 +1142,12 @@ opening (`{pages base}/p/{id}/{token}/f/…`): a keyed mark of the page, the vie
 when it ends (`open_ttl`, an hour), never in an address bar. It opens nothing by itself, and
 another site, which cannot read the frame, does not know it. A page's script fetches its feeds,
 and any of its own files, with `fetch(url, {credentials: "include"})`: without its credentials
-a fetch from an opaque origin sends no cookie. `?network=none` (or `own`) on the address opens it
+a fetch from an opaque origin sends no cookie. The cookie alone is not enough to read the answer:
+the gateway answers a credentialed request from an opaque origin (`Origin: null`) with
+`Access-Control-Allow-Credentials` only when the request names the view token of the address it
+asks in an `x-page-view` header, which the script the gateway puts at the head of each of the
+page's HTML files adds to the page's own `fetch` calls (an `XMLHttpRequest` is not covered). Any
+other request reads `*`, with no credentials. `?network=none` (or `own`) on the address opens it
 with a tighter network.
 
 The key of the view tokens and page cookies is `.key` in `ai6.cfg`'s `[unex.pages] dir` (by
@@ -1188,6 +1193,16 @@ name on every platform: no hidden name, `\`, `:` (a Windows drive or stream, as 
 name (`CON`, `NUL`, `COM1`, `LPT1` and the rest, with or without an extension) or trailing dot or
 space, and what the Station reads and the gateway stores is checked against the page's own
 directory by its path components, so no name can name a place outside it.
+What a profile keeps in, and what it cannot. `open` allows anything. `own` adds a CSP with
+`default-src 'self' data: blob:`, `connect-src 'self' data: blob:` and `form-action 'self'`, and
+the sandbox has no `allow-popups`, so a page loads, fetches, posts and opens windows only to its
+own files and feeds; `none` is the same with `connect-src 'none'`: its own files load as images,
+styles, scripts and frames, and nothing is fetched, feeds included. A CSP cannot block everything:
+**WebRTC** connections (a page can open one, and send data over it, to any host), and a page
+**navigating its own frame** to an address with what it read in it, which no CSP directive stops,
+are outside it. A deployment that cannot accept either does not let pages run scripts
+(`scripts = false`), or holds what a page may read to what may leave.
+
 Feeds read; they never propose or send. A feed is held to its person, who made the page: a
 publish or a replace is refused when the person may not run that read with that input
 themselves, since the page would otherwise read it for whoever opens it. A feed reads as the

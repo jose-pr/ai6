@@ -103,6 +103,7 @@ async fn a_sign_in_sets_the_page_cookie_and_the_page_opens_by_itself_with_it() {
         assert_eq!(opened.status(), StatusCode::OK, "{site}");
     }
     let view = view_of(&frame, &cookie).await;
+    let token = view.trim_end_matches('/').rsplit('/').next().unwrap();
     for asked in ["f/index.html", "data/board", "f/data/board"] {
         let answer = get_with(
             &format!("{view}{asked}"),
@@ -111,6 +112,7 @@ async fn a_sign_in_sets_the_page_cookie_and_the_page_opens_by_itself_with_it() {
                 ("sec-fetch-dest", "empty"),
                 ("sec-fetch-site", "cross-site"),
                 ("origin", "null"),
+                ("x-page-view", token),
             ],
         )
         .await;
@@ -121,6 +123,102 @@ async fn a_sign_in_sets_the_page_cookie_and_the_page_opens_by_itself_with_it() {
     }
     // Every opening is audited as its viewer.
     assert!(audits(&served, "moneypenny.page.opened").len() >= 4);
+}
+
+#[tokio::test]
+async fn review_a_page_reads_with_its_credentials_only_when_it_names_its_view_token() {
+    let served = served(AssistantConfig::default()).await;
+    let id = dashboard(&served).await;
+    let cookie = page_cookie(&served, &served.operator).await;
+    let frame = format!("{}/pages/p/{id}/", served.base);
+    let view = view_of(&frame, &cookie).await;
+    let token = view.trim_end_matches('/').rsplit('/').next().unwrap();
+    let ask = |headers: &'static [(&'static str, &str)]| {
+        let (view, cookie) = (view.clone(), cookie.clone());
+        let headers: Vec<(&'static str, String)> = headers
+            .iter()
+            .map(|(name, value)| (*name, (*value).to_owned()))
+            .collect();
+        async move {
+            let mut request = reqwest::Client::new()
+                .get(format!("{view}data/board"))
+                .header("cookie", format!("{PAGE_COOKIE}={cookie}"))
+                .header("sec-fetch-dest", "empty")
+                .header("origin", "null");
+            for (name, value) in headers {
+                request = request.header(name, value);
+            }
+            request.send().await.unwrap()
+        }
+    };
+    // The cookie alone, from an opaque origin, reads nothing: no credentialed CORS answer.
+    let bare = ask(&[]).await;
+    assert_eq!(bare.status(), StatusCode::OK);
+    assert_eq!(bare.headers()["access-control-allow-origin"], "*");
+    assert!(
+        bare.headers()
+            .get("access-control-allow-credentials")
+            .is_none()
+    );
+    // Another page's token, or none, is no better.
+    let other = ask(&[("x-page-view", "1.own.other")]).await;
+    assert_eq!(other.headers()["access-control-allow-origin"], "*");
+    assert!(
+        other
+            .headers()
+            .get("access-control-allow-credentials")
+            .is_none()
+    );
+    // Its own script names the token in the address it asks, and reads the answer.
+    let named = reqwest::Client::new()
+        .get(format!("{view}data/board"))
+        .header("cookie", format!("{PAGE_COOKIE}={cookie}"))
+        .header("origin", "null")
+        .header("x-page-view", token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(named.headers()["access-control-allow-origin"], "null");
+    assert_eq!(named.headers()["access-control-allow-credentials"], "true");
+    // The preflight such a request needs carries no credential and names only that header.
+    let preflight = reqwest::Client::new()
+        .request(reqwest::Method::OPTIONS, format!("{view}data/board"))
+        .header("origin", "null")
+        .header("access-control-request-method", "GET")
+        .header("access-control-request-headers", "x-page-view")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(preflight.status(), StatusCode::NO_CONTENT);
+    assert_eq!(preflight.headers()["access-control-allow-origin"], "null");
+    assert_eq!(
+        preflight.headers()["access-control-allow-headers"],
+        "x-page-view"
+    );
+    let outside = reqwest::Client::new()
+        .request(reqwest::Method::OPTIONS, format!("{view}data/board"))
+        .header("origin", "https://elsewhere.example")
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        outside
+            .headers()
+            .get("access-control-allow-origin")
+            .is_none()
+    );
+    // The page's HTML carries the script that adds the header to its own fetches, after its
+    // doctype and head.
+    let html = get_with(
+        &format!("{view}f/index.html"),
+        Some(&cookie),
+        &[("sec-fetch-dest", "iframe")],
+    )
+    .await
+    .text()
+    .await
+    .unwrap();
+    assert!(html.contains("x-page-view"), "{html}");
 }
 
 #[tokio::test]
