@@ -12,6 +12,7 @@ $manifest = Join-Path $repoRoot 'Cargo.toml'
 $packages = @(
     'ai6',
     'ai6-diptel',
+    'ai6-api',
     'universal-exports',
     'ai6-agent-acp',
     'ai6-agent-antigravity',

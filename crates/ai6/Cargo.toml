@@ -104,6 +104,7 @@ clap = { workspace = true, optional = true }
 coqui-access.workspace = true
 coqui-roles.workspace = true
 coqui-access-kit = { workspace = true, optional = true }
+ai6-api = { path = "../ai6-api" }
 guatiao = { workspace = true, features = ["provider"] }
 guatiao-intake.workspace = true
 guatiao-serde = { workspace = true, features = ["json", "toml", "yaml"] }

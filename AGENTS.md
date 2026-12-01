@@ -12,6 +12,7 @@ One Cargo workspace (`Cargo.toml`, one `Cargo.lock`).
 | `crates/ai6/` | The Station daemon, the field runner and AI6 contracts: `ai6::directorates::{m,registry,q,section_00,medical}` decide, `ai6::station` runs; `ai6` command (`ai6 serve`, `ai6 runner`) |
 | `crates/universal-exports/` | Universal Exports: the authenticated public API gateway, Moneypenny's conversations and tools (`src/moneypenny/`), and the `universal-exports` command |
 | `crates/ai6-diptel/` | The DipTel wire contract (lifecycle and terminal frames), native and wasm |
+| `crates/ai6-api/` | The provider kinds a provider implements without linking the Station (Source, Tracker, safe house) and the values they carry; `ai6` re-exports them |
 | `crates/ai6ctl/` | The operator command: reads, and cancels, retries, resumes and interrupts Missions |
 | `crates/providers/{agents,terminals,theaters,safehouses,secrets,sources}/` | Guatiao providers: Claude, Codex, Antigravity CLI and `acp` (any Agent Client Protocol agent) handlers, the `pty` and `pipe` terminals, the `ephemeral-container` Theater provider, the `git` and `copy` safe houses, the `system` store (Windows Credential Manager, the Linux Secret Service) and `bitwarden` secret providers, GitHub, GitLab and Jira Sources. A Theater's way in (this machine, ssh, adb, a container, a QEMU guest, WSL) is not a crate here: `agentic-host` provides it and `ai6` links it |
 | `clients/outer-office/` | Outer Office (short name OO), the Flutter Linux, Windows and web operator app; Moneypenny is the AI assistant inside it |

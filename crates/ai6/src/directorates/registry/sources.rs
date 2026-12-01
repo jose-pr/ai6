@@ -11,8 +11,6 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-use guatiao::library::ProviderError;
-use guatiao::{FromValue, Schema, ToValue};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -26,76 +24,7 @@ use super::store::{
 /// The Brief `source` prefix that marks a brief as created from a [`Source`] provider.
 pub const SOURCE_BRIEF_PREFIX: &str = "source:";
 
-/// One unit of work found at a source.
-#[derive(ToValue, FromValue, Schema, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
-#[map(crate = ::guatiao)]
-pub struct SourceItem {
-    /// The provider-local identity, stable across polls (for example `owner/repo#12`).
-    pub id: String,
-    /// The item title as written at the source. Untrusted text.
-    pub title: String,
-    /// The item description as written at the source. Untrusted text.
-    pub body: String,
-    /// A link to the item.
-    pub url: Option<String>,
-    /// Labels or tags currently on the item.
-    pub labels: Vec<String>,
-    /// The author's name at the source.
-    pub author: Option<String>,
-    /// When the source last changed the item, as the provider spells it (ISO 8601).
-    pub updated: String,
-    /// The item's short code at the tracker, as a person writes it: `AI6-64`, `63`. It goes
-    /// into the Mission ID, made safe there; `None` uses the item's `id` instead.
-    pub code: Option<String>,
-    /// What names the tracker for a `code` that does not name it itself (`gh` for GitHub's
-    /// `63`); `None` for one that does (Jira's `AI6-64`). The Station replaces it with the
-    /// instance's name when the provider has several instances in the Operation.
-    pub code_tag: Option<String>,
-    /// The event the item reports, in the provider's words (`check_failed`), when it is one.
-    /// An item that reports an event an authorized Sleeper waits for fires that Sleeper and
-    /// is not a Report of its own. Set only by the provider, never from the item's text.
-    pub event: Option<String>,
-}
-
-/// A request for the items that changed since a cursor.
-#[derive(ToValue, FromValue, Schema, Debug, Clone, PartialEq, Eq)]
-#[map(crate = ::guatiao)]
-pub struct SourcePoll {
-    /// The cursor returned by the previous poll; `None` on the first poll.
-    pub cursor: Option<String>,
-}
-
-/// The items found by one poll and where to resume.
-#[derive(ToValue, FromValue, Schema, Debug, Clone, PartialEq, Eq)]
-#[map(crate = ::guatiao)]
-pub struct SourceBatch {
-    /// Items that match the Operation's filters, oldest change first.
-    pub items: Vec<SourceItem>,
-    /// The cursor to present on the next poll; `None` keeps the stored one.
-    pub cursor: Option<String>,
-}
-
-/// A tracker or CI system that supplies work. What is written back to a tracker goes through
-/// the [`Tracker`](super::tracker::Tracker) kind.
-#[guatiao::kind(name = "ai6_source")]
-pub trait Source: Send + Sync {
-    /// Returns the items that changed since `request.cursor` and match the filters the
-    /// provider was configured with. Blocks for the duration of the network exchange.
-    fn poll(&self, request: SourcePoll) -> Result<SourceBatch, ProviderError>;
-
-    /// The page where people read this instance's issues as a board, from its own settings and
-    /// with no request to the tracker; `None` when the provider names none.
-    fn board_url(&self) -> Result<Option<String>, ProviderError> {
-        Ok(None)
-    }
-
-    /// The text of the project's issue templates, read through the tracker: a hidden comment an
-    /// item carries from one of them is the template's own, and vetting does not hold it.
-    /// Empty when the provider has no templates or the project has none.
-    fn issue_templates(&self) -> Result<Vec<String>, ProviderError> {
-        Ok(Vec::new())
-    }
-}
+pub use ai6_api::source::{Source, SourceBatch, SourceItem, SourcePoll};
 
 /// What happened to one item when it was offered to the Registry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -819,12 +748,6 @@ mod tests {
             assert_eq!(settled_cursor(cursor, secs).as_deref(), settled, "{cursor}");
         }
         assert_eq!(settled_cursor("2026-11-01T15:56:02Z", u64::MAX), None);
-    }
-
-    // A changed required signature affects every built source provider.
-    #[test]
-    fn floor_hashes_are_pinned() {
-        assert_eq!(SourceVtable::FLOOR_HASH, 1962417369);
     }
 
     fn an_item_becomes_one_brief_and_changes_update_it(store: &dyn Store) {

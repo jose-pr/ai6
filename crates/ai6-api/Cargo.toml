@@ -1,0 +1,18 @@
+[package]
+name = "ai6-api"
+description = "The AI6 provider kinds (Source, Tracker, safe house) and the values they carry, for providers that do not link the Station"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+exclude = [".*", "*.local.*"]
+
+[dependencies]
+guatiao = { workspace = true, features = ["provider"] }
+serde = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+serde_json.workspace = true

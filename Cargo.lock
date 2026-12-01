@@ -200,6 +200,7 @@ dependencies = [
  "agentic-host-qemu",
  "agentic-host-wsl",
  "agentic-peer",
+ "ai6-api",
  "ai6-diptel",
  "ai6-safehouse-git",
  "anycfg",
@@ -329,6 +330,15 @@ dependencies = [
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ai6-api"
+version = "0.1.0"
+dependencies = [
+ "guatiao",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
