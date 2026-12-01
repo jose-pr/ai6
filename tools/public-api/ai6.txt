@@ -30,6 +30,8 @@ pub use ai6::LimitKind
 pub use ai6::Lookup
 pub use ai6::Person
 pub use ai6::PostedComment
+pub use ai6::PublishedSource
+pub use ai6::PublishedSources
 pub use ai6::PutOutcome
 pub use ai6::REVIEW_REPLY_PREFIX
 pub use ai6::Refill
@@ -42,6 +44,7 @@ pub use ai6::RoleAuthorizerBuilder
 pub use ai6::RolePolicy
 pub use ai6::RolePolicyError
 pub use ai6::Rule
+pub use ai6::SOURCE_FACTS_KEY
 pub use ai6::SafeHouseCheckpoint
 pub use ai6::SafeHouseClone
 pub use ai6::SafeHouseExports
@@ -1577,6 +1580,8 @@ pub fn ai6::directorates::m::deliverables::Deliverable::new(ai6::directorates::m
 pub fn ai6::directorates::m::deliverables::Deliverable::parse(&str) -> core::result::Result<Self, ai6::directorates::m::deliverables::InvalidDeliverable>
 impl core::fmt::Display for ai6::directorates::m::deliverables::Deliverable
 pub fn ai6::directorates::m::deliverables::Deliverable::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl guatiao::schema::describe::Schema for ai6::directorates::m::deliverables::Deliverable
+pub fn ai6::directorates::m::deliverables::Deliverable::kind(guatiao::value::alloc::Alloc) -> guatiao::schema::build::KindBuilder
 impl serde_core::ser::Serialize for ai6::directorates::m::deliverables::Deliverable
 pub fn ai6::directorates::m::deliverables::Deliverable::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
 impl<'de> serde_core::de::Deserialize<'de> for ai6::directorates::m::deliverables::Deliverable
@@ -1713,6 +1718,9 @@ impl ai6::directorates::m::intake::SourceIntake
 pub const fn ai6::directorates::m::intake::SourceIntake::as_str(self) -> &'static str
 pub fn ai6::directorates::m::intake::SourceIntake::non_default(self) -> core::option::Option<&'static str>
 pub mod ai6::directorates::m::issues
+pub use ai6::directorates::m::issues::PublishedSource
+pub use ai6::directorates::m::issues::PublishedSources
+pub use ai6::directorates::m::issues::SOURCE_FACTS_KEY
 pub enum ai6::directorates::m::issues::IssueCreate
 pub ai6::directorates::m::issues::IssueCreate::Direct
 pub ai6::directorates::m::issues::IssueCreate::Off
@@ -1771,26 +1779,18 @@ pub struct ai6::directorates::m::issues::IssuePublisher
 pub ai6::directorates::m::issues::IssuePublisher::formatting: alloc::string::String
 pub ai6::directorates::m::issues::IssuePublisher::role: alloc::string::String
 pub ai6::directorates::m::issues::IssuePublisher::tone: alloc::string::String
-#[non_exhaustive] pub struct ai6::directorates::m::issues::PublishedSource
-pub ai6::directorates::m::issues::PublishedSource::intake_labels: alloc::vec::Vec<alloc::string::String>
-pub ai6::directorates::m::issues::PublishedSource::project: core::option::Option<alloc::string::String>
-pub ai6::directorates::m::issues::PublishedSource::provider: alloc::string::String
-pub ai6::directorates::m::issues::PublishedSource::web: core::option::Option<alloc::string::String>
-impl ai6::directorates::m::issues::PublishedSource
-pub fn ai6::directorates::m::issues::PublishedSource::facts(&self) -> ai6_api::source::SourceFacts
-pub fn ai6::directorates::m::issues::PublishedSource::of(&str, &ai6_api::source::SourceFacts) -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::issues::SourcePage
 pub ai6::directorates::m::issues::SourcePage::project: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::issues::SourcePage::provider: alloc::string::String
 pub ai6::directorates::m::issues::SourcePage::web: alloc::string::String
 impl ai6::directorates::m::issues::SourcePage
 pub fn ai6::directorates::m::issues::SourcePage::of(&str, &ai6_api::source::SourceFacts) -> core::option::Option<Self>
-pub const ai6::directorates::m::issues::SOURCE_FACTS_KEY: &str
 pub fn ai6::directorates::m::issues::compose_status(ai6::directorates::m::cover::Disclosure, &str) -> alloc::string::String
 pub fn ai6::directorates::m::issues::is_ready_label(&[ai6_api::source::SourceFacts], &str) -> bool
-pub fn ai6::directorates::m::issues::published_sources(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> ai6::directorates::m::issues::PublishedSources
+pub fn ai6::directorates::m::issues::published_facts(&ai6_diptel::station::PublishedSource) -> ai6_api::source::SourceFacts
+pub fn ai6::directorates::m::issues::published_source(&str, &ai6_api::source::SourceFacts) -> ai6_diptel::station::PublishedSource
+pub fn ai6::directorates::m::issues::published_sources(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> ai6_diptel::station::PublishedSources
 pub fn ai6::directorates::m::issues::source_pages<'a>(impl core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a ai6_api::source::SourceFacts)>) -> alloc::vec::Vec<ai6::directorates::m::issues::SourcePage>
-pub type ai6::directorates::m::issues::PublishedSources = alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::m::issues::PublishedSource>>
 pub mod ai6::directorates::m::knowledge
 pub enum ai6::directorates::m::knowledge::KnowledgeForgotten
 pub ai6::directorates::m::knowledge::KnowledgeForgotten::Forgotten(ai6::directorates::registry::reports::Report)
@@ -2101,15 +2101,9 @@ impl ai6::directorates::m::placement::StationFacts
 pub fn ai6::directorates::m::placement::StationFacts::from_record(&ai6::directorates::registry::store::StationRecord, f64, core::time::Duration, usize) -> Self
 pub fn ai6::directorates::m::placement::StationFacts::occupied(&self) -> usize
 #[non_exhaustive] pub struct ai6::directorates::m::placement::StationInfo
-pub ai6::directorates::m::placement::StationInfo::capacity: usize
 pub ai6::directorates::m::placement::StationInfo::declined: alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>
-pub ai6::directorates::m::placement::StationInfo::handlers: core::option::Option<alloc::vec::Vec<alloc::string::String>>
-pub ai6::directorates::m::placement::StationInfo::labels: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
-pub ai6::directorates::m::placement::StationInfo::operations: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::m::placement::StationInfo::resource_limits: ai6::directorates::m::placement::ResourceLimits
 pub ai6::directorates::m::placement::StationInfo::resources: core::option::Option<ai6::directorates::m::placement::Resources>
-pub ai6::directorates::m::placement::StationInfo::roles: alloc::vec::Vec<alloc::string::String>
-pub ai6::directorates::m::placement::StationInfo::running: usize
 pub ai6::directorates::m::placement::StationInfo::theaters: alloc::vec::Vec<ai6::directorates::m::theaters::TheaterSummary>
 impl ai6::directorates::m::placement::StationInfo
 pub fn ai6::directorates::m::placement::StationInfo::of_record(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> Self
@@ -3800,6 +3794,8 @@ pub ai6::directorates::q::provision::ProbeReport::unmet: alloc::vec::Vec<ai6::di
 impl ai6::directorates::q::provision::ProbeReport
 pub fn ai6::directorates::q::provision::ProbeReport::failed(impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::q::provision::ProbeReport::is_fit(&self) -> bool
+impl guatiao::schema::describe::Schema for ai6::directorates::q::provision::ProbeReport
+pub fn ai6::directorates::q::provision::ProbeReport::kind(guatiao::value::alloc::Alloc) -> guatiao::schema::build::KindBuilder
 #[non_exhaustive] pub struct ai6::directorates::q::provision::ProvisionSpec
 pub ai6::directorates::q::provision::ProvisionSpec::install: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub ai6::directorates::q::provision::ProvisionSpec::install_timeout_secs: core::option::Option<u64>
@@ -3842,6 +3838,8 @@ pub fn ai6::directorates::q::provision::Requirements::with_disk_mb(self, u64) ->
 pub fn ai6::directorates::q::provision::Requirements::with_harness(self, ai6::directorates::q::provision::RequiredProgram) -> Self
 pub fn ai6::directorates::q::provision::Requirements::with_os(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::q::provision::Requirements::with_tool(self, ai6::directorates::q::provision::RequiredProgram) -> Self
+impl guatiao::schema::describe::Schema for ai6::directorates::q::provision::Requirements
+pub fn ai6::directorates::q::provision::Requirements::kind(guatiao::value::alloc::Alloc) -> guatiao::schema::build::KindBuilder
 #[non_exhaustive] pub struct ai6::directorates::q::provision::Unmet
 pub ai6::directorates::q::provision::Unmet::name: alloc::string::String
 pub ai6::directorates::q::provision::Unmet::reason: alloc::string::String
@@ -8583,6 +8581,8 @@ pub ai6::directorates::registry::runs::RunHistory::HandOff
 pub ai6::directorates::registry::runs::RunHistory::HandOff::run: alloc::string::String
 pub ai6::directorates::registry::runs::RunHistory::Resumed
 pub ai6::directorates::registry::runs::RunHistory::Resumed::provider_id: alloc::string::String
+impl guatiao::schema::describe::Schema for ai6::directorates::registry::runs::RunHistory
+pub fn ai6::directorates::registry::runs::RunHistory::kind(guatiao::value::alloc::Alloc) -> guatiao::schema::build::KindBuilder
 #[non_exhaustive] pub enum ai6::directorates::registry::runs::RunStatus
 pub ai6::directorates::registry::runs::RunStatus::Active
 pub ai6::directorates::registry::runs::RunStatus::Ended
@@ -10952,10 +10952,13 @@ pub mod ai6::settings
 pub mod ai6::settings::reference
 pub const ai6::settings::reference::DOCS: [&str; 6]
 pub const ai6::settings::reference::OO_DART: &str
+pub fn ai6::settings::reference::models() -> core::result::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String)>, alloc::string::String>
 pub fn ai6::settings::reference::rewritten(&str) -> core::result::Result<alloc::string::String, alloc::string::String>
 pub fn ai6::settings::reference::stale(&std::path::Path) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, alloc::string::String>
+pub fn ai6::settings::reference::stale_models(&std::path::Path) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, alloc::string::String>
 pub fn ai6::settings::reference::table(&str) -> core::result::Result<alloc::string::String, alloc::string::String>
 pub fn ai6::settings::reference::write(&std::path::Path) -> core::result::Result<(), alloc::string::String>
+pub fn ai6::settings::reference::write_models(&std::path::Path) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::settings::schema(&str) -> core::option::Option<serde_json::value::Value>
 pub fn ai6::settings::sections() -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
 pub mod ai6::station
@@ -11751,6 +11754,145 @@ pub async fn ai6::station::server::serve_with_plugins_and_capacity<F>(core::net:
 pub mod ai6::tls
 pub fn ai6::tls::trusting(&[alloc::vec::Vec<u8>]) -> ureq::tls::TlsConfig
 pub fn ai6::tls::trusting_file(&std::path::Path) -> core::result::Result<ureq::tls::TlsConfig, alloc::string::String>
+pub mod ai6::wire
+pub struct ai6::wire::BoardMission
+pub ai6::wire::BoardMission::brief: core::option::Option<ai6::wire::LaunchManifest>
+pub ai6::wire::BoardMission::conversation_tokens: core::option::Option<u64>
+pub ai6::wire::BoardMission::handle: alloc::string::String
+pub ai6::wire::BoardMission::history: alloc::vec::Vec<ai6::wire::MissionRun>
+pub ai6::wire::BoardMission::mission_id: alloc::string::String
+pub ai6::wire::BoardMission::operation_id: alloc::string::String
+pub ai6::wire::BoardMission::pending: core::option::Option<ai6::wire::BoardPending>
+pub ai6::wire::BoardMission::revision: core::option::Option<u64>
+pub ai6::wire::BoardMission::runs: alloc::vec::Vec<ai6::wire::BoardRun>
+pub ai6::wire::BoardMission::usage: core::option::Option<ai6::directorates::medical::usage::MissionUsage>
+pub struct ai6::wire::BoardOperation
+pub ai6::wire::BoardOperation::name: core::option::Option<alloc::string::String>
+pub ai6::wire::BoardOperation::operation_id: alloc::string::String
+pub ai6::wire::BoardOperation::parent: core::option::Option<alloc::string::String>
+pub struct ai6::wire::BoardPending
+pub ai6::wire::BoardPending::agent: core::option::Option<alloc::string::String>
+pub ai6::wire::BoardPending::at: core::option::Option<f64>
+pub ai6::wire::BoardPending::failures: u32
+pub ai6::wire::BoardPending::kind: alloc::string::String
+pub ai6::wire::BoardPending::name: core::option::Option<alloc::string::String>
+pub ai6::wire::BoardPending::placement: bool
+pub ai6::wire::BoardPending::reason: core::option::Option<alloc::string::String>
+pub ai6::wire::BoardPending::retry_at: core::option::Option<f64>
+pub ai6::wire::BoardPending::state: alloc::string::String
+pub ai6::wire::BoardPending::station: core::option::Option<alloc::string::String>
+pub struct ai6::wire::BoardQueueEntry
+pub ai6::wire::BoardQueueEntry::agent: core::option::Option<alloc::string::String>
+pub ai6::wire::BoardQueueEntry::failures: u32
+pub ai6::wire::BoardQueueEntry::mission_id: alloc::string::String
+pub ai6::wire::BoardQueueEntry::operation_id: alloc::string::String
+pub ai6::wire::BoardQueueEntry::retry_in_secs: core::option::Option<f64>
+pub ai6::wire::BoardQueueEntry::state: alloc::string::String
+pub ai6::wire::BoardQueueEntry::waiting: core::option::Option<alloc::string::String>
+pub struct ai6::wire::BoardRun
+pub ai6::wire::BoardRun::agent: core::option::Option<alloc::string::String>
+pub ai6::wire::BoardRun::exposure: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::BoardRun::mission_id: alloc::string::String
+pub ai6::wire::BoardRun::operation_id: alloc::string::String
+pub ai6::wire::BoardRun::reason: core::option::Option<alloc::string::String>
+pub ai6::wire::BoardRun::run_id: alloc::string::String
+pub ai6::wire::BoardRun::sequence: u64
+pub ai6::wire::BoardRun::state: core::option::Option<alloc::string::String>
+pub ai6::wire::BoardRun::station_id: core::option::Option<alloc::string::String>
+pub ai6::wire::BoardRun::updated_at: core::option::Option<f64>
+pub struct ai6::wire::BoardStation
+pub ai6::wire::BoardStation::agents_weakened: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::BoardStation::assistant_weakened: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::BoardStation::bootstrap_weakened: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::BoardStation::cables_weakened: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::BoardStation::capacity: usize
+pub ai6::wire::BoardStation::config: core::option::Option<ai6::directorates::m::config::ConfigStatus>
+pub ai6::wire::BoardStation::degraded: alloc::vec::Vec<ai6::directorates::m::placement::Degradation>
+pub ai6::wire::BoardStation::handlers: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::BoardStation::head_of_station: core::option::Option<ai6::directorates::registry::logbook::StationReport>
+pub ai6::wire::BoardStation::headquarters: bool
+pub ai6::wire::BoardStation::healthy: bool
+pub ai6::wire::BoardStation::issues_weakened: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::BoardStation::operations: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::BoardStation::peers_weakened: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::BoardStation::plugins_weakened: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::BoardStation::queue: alloc::vec::Vec<ai6::wire::BoardQueueEntry>
+pub ai6::wire::BoardStation::resources: core::option::Option<ai6::directorates::m::placement::Resources>
+pub ai6::wire::BoardStation::roles: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::BoardStation::running: usize
+pub ai6::wire::BoardStation::secrets_weakened: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::BoardStation::seen: f64
+pub ai6::wire::BoardStation::settings_status: alloc::vec::Vec<crate::station::settings_status::SettingsNotice>
+pub ai6::wire::BoardStation::station_id: alloc::string::String
+pub ai6::wire::BoardStation::theaters: alloc::vec::Vec<ai6::wire::BoardTheater>
+pub ai6::wire::BoardStation::tls_weakened: alloc::vec::Vec<alloc::string::String>
+pub struct ai6::wire::BoardTheater
+pub ai6::wire::BoardTheater::access: alloc::string::String
+pub ai6::wire::BoardTheater::agents: alloc::string::String
+pub ai6::wire::BoardTheater::capabilities: core::option::Option<ai6::directorates::q::transport::Capabilities>
+pub ai6::wire::BoardTheater::egress: alloc::string::String
+pub ai6::wire::BoardTheater::harnesses: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::BoardTheater::host: core::option::Option<alloc::string::String>
+pub ai6::wire::BoardTheater::id: alloc::string::String
+pub ai6::wire::BoardTheater::labels: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub ai6::wire::BoardTheater::made_for: core::option::Option<alloc::string::String>
+pub ai6::wire::BoardTheater::provider: core::option::Option<alloc::string::String>
+pub ai6::wire::BoardTheater::report: core::option::Option<ai6::directorates::q::provision::ProbeReport>
+pub ai6::wire::BoardTheater::requires: core::option::Option<ai6::directorates::q::provision::Requirements>
+pub ai6::wire::BoardTheater::resources: core::option::Option<ai6::directorates::m::placement::Resources>
+pub ai6::wire::BoardTheater::runs: usize
+pub ai6::wire::BoardTheater::settings_status: alloc::vec::Vec<crate::station::settings_status::SettingsNotice>
+pub ai6::wire::BoardTheater::unavailable: core::option::Option<alloc::string::String>
+pub ai6::wire::BoardTheater::weakened: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::BoardTheater::workdir: core::option::Option<alloc::string::String>
+pub struct ai6::wire::LaunchManifest
+pub ai6::wire::LaunchManifest::agent_id: core::option::Option<alloc::string::String>
+pub ai6::wire::LaunchManifest::effort: core::option::Option<alloc::string::String>
+pub ai6::wire::LaunchManifest::environment_keys: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::LaunchManifest::handler_provider: alloc::string::String
+pub ai6::wire::LaunchManifest::mode: ai6::directorates::m::placement::ExecutionMode
+pub ai6::wire::LaunchManifest::model: core::option::Option<alloc::string::String>
+pub ai6::wire::LaunchManifest::name: core::option::Option<alloc::string::String>
+pub ai6::wire::LaunchManifest::prompt: alloc::string::String
+pub ai6::wire::LaunchManifest::provenance: core::option::Option<ai6::directorates::registry::bona_fides::Provenance>
+pub ai6::wire::LaunchManifest::role_id: core::option::Option<alloc::string::String>
+pub ai6::wire::LaunchManifest::station_id: alloc::string::String
+pub ai6::wire::LaunchManifest::terminal_provider: alloc::string::String
+pub ai6::wire::LaunchManifest::theater_id: core::option::Option<alloc::string::String>
+pub ai6::wire::LaunchManifest::working_directory: alloc::string::String
+pub struct ai6::wire::MissionRun
+pub ai6::wire::MissionRun::account: core::option::Option<ai6::directorates::registry::accounts::AccountRef>
+pub ai6::wire::MissionRun::changes: core::option::Option<u32>
+pub ai6::wire::MissionRun::checkpoint_branch: core::option::Option<alloc::string::String>
+pub ai6::wire::MissionRun::deliverables: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::MissionRun::evidence: alloc::vec::Vec<ai6::directorates::registry::runs::Evidence>
+pub ai6::wire::MissionRun::final_report: core::option::Option<alloc::string::String>
+pub ai6::wire::MissionRun::handle: core::option::Option<alloc::string::String>
+pub ai6::wire::MissionRun::lost: core::option::Option<alloc::string::String>
+pub ai6::wire::MissionRun::number: u32
+pub ai6::wire::MissionRun::predecessor: core::option::Option<alloc::string::String>
+pub ai6::wire::MissionRun::probe_requested: core::option::Option<f64>
+pub ai6::wire::MissionRun::provider_id: core::option::Option<alloc::string::String>
+pub ai6::wire::MissionRun::recommendation: core::option::Option<ai6::directorates::registry::runs::MissionVerdict>
+pub ai6::wire::MissionRun::route: core::option::Option<ai6::directorates::m::roster::RouteRef>
+pub ai6::wire::MissionRun::run_id: alloc::string::String
+pub ai6::wire::MissionRun::starts: alloc::vec::Vec<ai6::directorates::registry::runs::RunStart>
+pub ai6::wire::MissionRun::state: core::option::Option<alloc::string::String>
+pub ai6::wire::MissionRun::station: alloc::string::String
+pub ai6::wire::MissionRun::status: alloc::string::String
+pub ai6::wire::MissionRun::theater: core::option::Option<alloc::string::String>
+pub ai6::wire::MissionRun::verdict: core::option::Option<ai6::directorates::registry::runs::MissionVerdict>
+pub struct ai6::wire::RunRegistration
+pub ai6::wire::RunRegistration::mission: core::option::Option<ai6::wire::LaunchManifest>
+pub ai6::wire::RunRegistration::mission_id: alloc::string::String
+pub ai6::wire::RunRegistration::operation_id: alloc::string::String
+pub ai6::wire::RunRegistration::run_id: alloc::string::String
+pub struct ai6::wire::StationBoard
+pub ai6::wire::StationBoard::gateway_degraded: alloc::vec::Vec<ai6::directorates::m::placement::Degradation>
+pub ai6::wire::StationBoard::gateway_settings_status: alloc::vec::Vec<crate::station::settings_status::SettingsNotice>
+pub ai6::wire::StationBoard::headquarters_station: core::option::Option<alloc::string::String>
+pub ai6::wire::StationBoard::operations: alloc::vec::Vec<ai6::wire::BoardOperation>
+pub ai6::wire::StationBoard::stations: alloc::vec::Vec<ai6::wire::BoardStation>
 #[non_exhaustive] pub enum ai6::AccountKind
 pub ai6::AccountKind::AnthropicApiKey
 pub ai6::AccountKind::AnthropicAuthToken
@@ -12340,6 +12482,8 @@ pub ai6::RunHistory::HandOff
 pub ai6::RunHistory::HandOff::run: alloc::string::String
 pub ai6::RunHistory::Resumed
 pub ai6::RunHistory::Resumed::provider_id: alloc::string::String
+impl guatiao::schema::describe::Schema for ai6::directorates::registry::runs::RunHistory
+pub fn ai6::directorates::registry::runs::RunHistory::kind(guatiao::value::alloc::Alloc) -> guatiao::schema::build::KindBuilder
 pub enum ai6::RunNow
 pub ai6::RunNow::Fired(alloc::string::String)
 pub ai6::RunNow::Refused(alloc::string::String)
@@ -15177,6 +15321,8 @@ pub ai6::ProbeReport::unmet: alloc::vec::Vec<ai6::directorates::q::provision::Un
 impl ai6::directorates::q::provision::ProbeReport
 pub fn ai6::directorates::q::provision::ProbeReport::failed(impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::q::provision::ProbeReport::is_fit(&self) -> bool
+impl guatiao::schema::describe::Schema for ai6::directorates::q::provision::ProbeReport
+pub fn ai6::directorates::q::provision::ProbeReport::kind(guatiao::value::alloc::Alloc) -> guatiao::schema::build::KindBuilder
 #[non_exhaustive] pub struct ai6::ProjectDecision
 pub ai6::ProjectDecision::load: bool
 pub ai6::ProjectDecision::manifest: core::option::Option<coqui_peer::id::PeerId>
@@ -15269,14 +15415,6 @@ pub fn ai6::directorates::q::provision::ProvisionSpec::with_runner(self, impl co
 pub ai6::ProvisionStep::detail: alloc::string::String
 pub ai6::ProvisionStep::name: alloc::string::String
 pub ai6::ProvisionStep::status: ai6::directorates::q::provision::StepStatus
-#[non_exhaustive] pub struct ai6::PublishedSource
-pub ai6::PublishedSource::intake_labels: alloc::vec::Vec<alloc::string::String>
-pub ai6::PublishedSource::project: core::option::Option<alloc::string::String>
-pub ai6::PublishedSource::provider: alloc::string::String
-pub ai6::PublishedSource::web: core::option::Option<alloc::string::String>
-impl ai6::directorates::m::issues::PublishedSource
-pub fn ai6::directorates::m::issues::PublishedSource::facts(&self) -> ai6_api::source::SourceFacts
-pub fn ai6::directorates::m::issues::PublishedSource::of(&str, &ai6_api::source::SourceFacts) -> Self
 pub struct ai6::PublisherKey(_)
 impl ai6::directorates::registry::bona_fides::PublisherKey
 pub const fn ai6::directorates::registry::bona_fides::PublisherKey::as_bytes(&self) -> &[u8; 32]
@@ -15475,6 +15613,8 @@ pub fn ai6::directorates::q::provision::Requirements::with_disk_mb(self, u64) ->
 pub fn ai6::directorates::q::provision::Requirements::with_harness(self, ai6::directorates::q::provision::RequiredProgram) -> Self
 pub fn ai6::directorates::q::provision::Requirements::with_os(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::q::provision::Requirements::with_tool(self, ai6::directorates::q::provision::RequiredProgram) -> Self
+impl guatiao::schema::describe::Schema for ai6::directorates::q::provision::Requirements
+pub fn ai6::directorates::q::provision::Requirements::kind(guatiao::value::alloc::Alloc) -> guatiao::schema::build::KindBuilder
 pub struct ai6::ResolvedSandbox
 pub ai6::ResolvedSandbox::network: alloc::vec::Vec<alloc::string::String>
 pub ai6::ResolvedSandbox::read_only: alloc::vec::Vec<alloc::string::String>
@@ -17259,7 +17399,6 @@ pub const ai6::SCRIPT_ENVIRONMENT: [&str; 14]
 pub const ai6::SESSION_COMMAND_PREFIX: &str
 pub const ai6::SLEEPER_BRIEF_SOURCE: &str
 pub const ai6::SOURCE_BRIEF_PREFIX: &str
-pub const ai6::SOURCE_FACTS_KEY: &str
 pub const ai6::STATION_ACTIONS: &[&str]
 pub static ai6::CREDENTIAL_VARIABLES: std::sync::lazy_lock::LazyLock<alloc::vec::Vec<alloc::string::String>>
 pub trait ai6::AccessTokenStore
@@ -18278,7 +18417,9 @@ pub fn ai6::parse_pairing_duration(&str) -> core::result::Result<core::time::Dur
 pub fn ai6::place(&ai6::directorates::m::placement::OperationPolicy, &ai6::directorates::m::placement::PlacementRequest, &[ai6::directorates::m::placement::StationFacts]) -> ai6::directorates::m::placement::Placement
 pub fn ai6::probe_resources(&ai6::directorates::q::transport::TransportClient, &ai6::directorates::q::transport::Capabilities, &ai6::station::limits::ProvisionLimits) -> core::result::Result<ai6::directorates::m::placement::Resources, alloc::string::String>
 pub fn ai6::propose_from_scorecard(&ai6::directorates::m::scorecard::Scorecard, &[ai6::directorates::m::placement::AgentFacts], &[ai6::directorates::registry::holds::RosterHold], &ai6::directorates::m::stewardship::StewardshipPolicy) -> alloc::vec::Vec<ai6::directorates::m::stewardship::Proposal>
-pub fn ai6::published_sources(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> ai6::directorates::m::issues::PublishedSources
+pub fn ai6::published_facts(&ai6_diptel::station::PublishedSource) -> ai6_api::source::SourceFacts
+pub fn ai6::published_source(&str, &ai6_api::source::SourceFacts) -> ai6_diptel::station::PublishedSource
+pub fn ai6::published_sources(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> ai6_diptel::station::PublishedSources
 pub fn ai6::read_definition<T: guatiao::value::convert::FromValue>(&serde_json::value::Value) -> core::result::Result<T, alloc::string::String>
 pub fn ai6::read_review(&str, &ai6::station::limits::VettingLimits) -> ai6::directorates::m::vetting::Vetting
 pub fn ai6::read_vote(&str, ai6::bounds::Limit, ai6::bounds::Limit, ai6::bounds::Limit) -> ai6::directorates::m::review::VoteAnswer
@@ -18319,5 +18460,4 @@ pub fn ai6::window_of(&ai6::directorates::registry::store::Brief) -> core::optio
 pub fn ai6::work_title(&ai6::directorates::registry::store::Brief) -> alloc::string::String
 pub type ai6::GrantReads = alloc::collections::btree::map::BTreeMap<(alloc::string::String, alloc::string::String), core::io::error::Result<ai6::directorates::registry::clearance::ClearanceGrant>>
 pub type ai6::ProviderConfig = guatiao_serde::adapt::Serde<serde_json::map::Map<alloc::string::String, serde_json::value::Value>, guatiao::value::types::map::Map>
-pub type ai6::PublishedSources = alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::m::issues::PublishedSource>>
 pub type ai6::SignatureCheck<'a> = (dyn core::ops::function::Fn(&ai6::directorates::registry::bona_fides::PublisherKey, &[u8], &[u8]) -> bool + 'a)

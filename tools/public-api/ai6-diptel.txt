@@ -1,4 +1,62 @@
 pub mod ai6_diptel
+pub mod ai6_diptel::station
+pub struct ai6_diptel::station::CheckIn
+pub ai6_diptel::station::CheckIn::agents_weakened: alloc::vec::Vec<alloc::string::String>
+pub ai6_diptel::station::CheckIn::assistant_weakened: alloc::vec::Vec<alloc::string::String>
+pub ai6_diptel::station::CheckIn::bootstrap_weakened: alloc::vec::Vec<alloc::string::String>
+pub ai6_diptel::station::CheckIn::cables_weakened: alloc::vec::Vec<alloc::string::String>
+pub ai6_diptel::station::CheckIn::capacity: usize
+pub ai6_diptel::station::CheckIn::handlers: core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub ai6_diptel::station::CheckIn::host: core::option::Option<alloc::string::String>
+pub ai6_diptel::station::CheckIn::issues_weakened: alloc::vec::Vec<alloc::string::String>
+pub ai6_diptel::station::CheckIn::labels: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub ai6_diptel::station::CheckIn::operation_lineage: core::option::Option<alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::vec::Vec<alloc::string::String>>>
+pub ai6_diptel::station::CheckIn::operation_names: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub ai6_diptel::station::CheckIn::operations: alloc::vec::Vec<alloc::string::String>
+pub ai6_diptel::station::CheckIn::peers_weakened: alloc::vec::Vec<alloc::string::String>
+pub ai6_diptel::station::CheckIn::platform: core::option::Option<alloc::string::String>
+pub ai6_diptel::station::CheckIn::plugins_weakened: alloc::vec::Vec<alloc::string::String>
+pub ai6_diptel::station::CheckIn::process_id: core::option::Option<u32>
+pub ai6_diptel::station::CheckIn::roles: alloc::vec::Vec<alloc::string::String>
+pub ai6_diptel::station::CheckIn::runnable_operations: alloc::vec::Vec<alloc::string::String>
+pub ai6_diptel::station::CheckIn::running: usize
+pub ai6_diptel::station::CheckIn::secrets_weakened: alloc::vec::Vec<alloc::string::String>
+pub ai6_diptel::station::CheckIn::source_facts: core::option::Option<ai6_diptel::station::PublishedSources>
+pub ai6_diptel::station::CheckIn::tls_weakened: alloc::vec::Vec<alloc::string::String>
+impl ai6_diptel::station::CheckIn
+pub fn ai6_diptel::station::CheckIn::read(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> Self
+pub fn ai6_diptel::station::CheckIn::write_to(&self, &mut alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>)
+#[non_exhaustive] pub struct ai6_diptel::station::ControlReport
+pub ai6_diptel::station::ControlReport::outcome: alloc::string::String
+pub ai6_diptel::station::ControlReport::reason: core::option::Option<alloc::string::String>
+pub ai6_diptel::station::ControlReport::state: core::option::Option<alloc::string::String>
+pub ai6_diptel::station::ControlReport::station: alloc::string::String
+impl ai6_diptel::station::ControlReport
+pub fn ai6_diptel::station::ControlReport::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, core::option::Option<alloc::string::String>, core::option::Option<alloc::string::String>) -> Self
+#[non_exhaustive] pub struct ai6_diptel::station::LifecycleReport
+pub ai6_diptel::station::LifecycleReport::mission_id: alloc::string::String
+pub ai6_diptel::station::LifecycleReport::operation_id: alloc::string::String
+pub ai6_diptel::station::LifecycleReport::reason: core::option::Option<alloc::string::String>
+pub ai6_diptel::station::LifecycleReport::state: alloc::string::String
+impl ai6_diptel::station::LifecycleReport
+pub fn ai6_diptel::station::LifecycleReport::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, core::option::Option<alloc::string::String>) -> Self
+#[non_exhaustive] pub struct ai6_diptel::station::PublishedSource
+pub ai6_diptel::station::PublishedSource::intake_labels: alloc::vec::Vec<alloc::string::String>
+pub ai6_diptel::station::PublishedSource::project: core::option::Option<alloc::string::String>
+pub ai6_diptel::station::PublishedSource::provider: alloc::string::String
+pub ai6_diptel::station::PublishedSource::web: core::option::Option<alloc::string::String>
+impl ai6_diptel::station::PublishedSource
+pub fn ai6_diptel::station::PublishedSource::intake_labels(self, alloc::vec::Vec<alloc::string::String>) -> Self
+pub fn ai6_diptel::station::PublishedSource::new(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6_diptel::station::PublishedSource::project(self, core::option::Option<alloc::string::String>) -> Self
+pub fn ai6_diptel::station::PublishedSource::web(self, core::option::Option<alloc::string::String>) -> Self
+#[non_exhaustive] pub struct ai6_diptel::station::RunRegistered
+pub ai6_diptel::station::RunRegistered::next_sequence: u64
+pub ai6_diptel::station::RunRegistered::terminal_bytes: core::option::Option<u64>
+impl ai6_diptel::station::RunRegistered
+pub fn ai6_diptel::station::RunRegistered::new(u64, core::option::Option<u64>) -> Self
+pub const ai6_diptel::station::SOURCE_FACTS_KEY: &str
+pub type ai6_diptel::station::PublishedSources = alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6_diptel::station::PublishedSource>>
 #[non_exhaustive] pub enum ai6_diptel::ControlAction
 pub ai6_diptel::ControlAction::Cancel
 pub ai6_diptel::ControlAction::Drop

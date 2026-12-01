@@ -1,4 +1,14 @@
 pub mod universal_exports
+pub use universal_exports::BoardMission
+pub use universal_exports::BoardOperation
+pub use universal_exports::BoardPending
+pub use universal_exports::BoardQueueEntry
+pub use universal_exports::BoardRun
+pub use universal_exports::BoardStation
+pub use universal_exports::BoardTheater
+pub use universal_exports::LaunchManifest
+pub use universal_exports::MissionRun
+pub use universal_exports::StationBoard
 pub mod universal_exports::liaison
 pub use universal_exports::liaison::LIAISON_PREFIX
 pub use universal_exports::liaison::LIAISON_STATION
@@ -201,96 +211,6 @@ pub universal_exports::BoardLoginRequest::action: alloc::string::String
 pub universal_exports::BoardLoginRequest::at: f64
 pub universal_exports::BoardLoginRequest::by: alloc::string::String
 pub universal_exports::BoardLoginRequest::station: core::option::Option<alloc::string::String>
-#[non_exhaustive] pub struct universal_exports::BoardMission
-pub universal_exports::BoardMission::brief: core::option::Option<universal_exports::LaunchManifest>
-pub universal_exports::BoardMission::conversation_tokens: core::option::Option<u64>
-pub universal_exports::BoardMission::handle: alloc::string::String
-pub universal_exports::BoardMission::history: alloc::vec::Vec<universal_exports::MissionRun>
-pub universal_exports::BoardMission::mission_id: alloc::string::String
-pub universal_exports::BoardMission::operation_id: alloc::string::String
-pub universal_exports::BoardMission::pending: core::option::Option<universal_exports::BoardPending>
-pub universal_exports::BoardMission::revision: core::option::Option<u64>
-pub universal_exports::BoardMission::runs: alloc::vec::Vec<universal_exports::BoardRun>
-pub universal_exports::BoardMission::usage: core::option::Option<ai6::directorates::medical::usage::MissionUsage>
-#[non_exhaustive] pub struct universal_exports::BoardOperation
-pub universal_exports::BoardOperation::name: core::option::Option<alloc::string::String>
-pub universal_exports::BoardOperation::operation_id: alloc::string::String
-pub universal_exports::BoardOperation::parent: core::option::Option<alloc::string::String>
-#[non_exhaustive] pub struct universal_exports::BoardPending
-pub universal_exports::BoardPending::agent: core::option::Option<alloc::string::String>
-pub universal_exports::BoardPending::at: core::option::Option<f64>
-pub universal_exports::BoardPending::failures: u32
-pub universal_exports::BoardPending::kind: alloc::string::String
-pub universal_exports::BoardPending::name: core::option::Option<alloc::string::String>
-pub universal_exports::BoardPending::placement: bool
-pub universal_exports::BoardPending::reason: core::option::Option<alloc::string::String>
-pub universal_exports::BoardPending::retry_at: core::option::Option<f64>
-pub universal_exports::BoardPending::state: alloc::string::String
-pub universal_exports::BoardPending::station: core::option::Option<alloc::string::String>
-#[non_exhaustive] pub struct universal_exports::BoardQueueEntry
-pub universal_exports::BoardQueueEntry::agent: core::option::Option<alloc::string::String>
-pub universal_exports::BoardQueueEntry::failures: u32
-pub universal_exports::BoardQueueEntry::mission_id: alloc::string::String
-pub universal_exports::BoardQueueEntry::operation_id: alloc::string::String
-pub universal_exports::BoardQueueEntry::retry_in_secs: core::option::Option<f64>
-pub universal_exports::BoardQueueEntry::state: alloc::string::String
-pub universal_exports::BoardQueueEntry::waiting: core::option::Option<alloc::string::String>
-#[non_exhaustive] pub struct universal_exports::BoardRun
-pub universal_exports::BoardRun::agent: core::option::Option<alloc::string::String>
-pub universal_exports::BoardRun::exposure: alloc::vec::Vec<alloc::string::String>
-pub universal_exports::BoardRun::mission_id: alloc::string::String
-pub universal_exports::BoardRun::operation_id: alloc::string::String
-pub universal_exports::BoardRun::reason: core::option::Option<alloc::string::String>
-pub universal_exports::BoardRun::run_id: alloc::string::String
-pub universal_exports::BoardRun::sequence: u64
-pub universal_exports::BoardRun::state: core::option::Option<alloc::string::String>
-pub universal_exports::BoardRun::station_id: core::option::Option<alloc::string::String>
-pub universal_exports::BoardRun::updated_at: core::option::Option<f64>
-#[non_exhaustive] pub struct universal_exports::BoardStation
-pub universal_exports::BoardStation::agents_weakened: alloc::vec::Vec<alloc::string::String>
-pub universal_exports::BoardStation::assistant_weakened: alloc::vec::Vec<alloc::string::String>
-pub universal_exports::BoardStation::bootstrap_weakened: alloc::vec::Vec<alloc::string::String>
-pub universal_exports::BoardStation::cables_weakened: alloc::vec::Vec<alloc::string::String>
-pub universal_exports::BoardStation::capacity: usize
-pub universal_exports::BoardStation::config: core::option::Option<ai6::directorates::m::config::ConfigStatus>
-pub universal_exports::BoardStation::degraded: alloc::vec::Vec<ai6::directorates::m::placement::Degradation>
-pub universal_exports::BoardStation::handlers: alloc::vec::Vec<alloc::string::String>
-pub universal_exports::BoardStation::head_of_station: core::option::Option<ai6::directorates::registry::logbook::StationReport>
-pub universal_exports::BoardStation::headquarters: bool
-pub universal_exports::BoardStation::healthy: bool
-pub universal_exports::BoardStation::issues_weakened: alloc::vec::Vec<alloc::string::String>
-pub universal_exports::BoardStation::operations: alloc::vec::Vec<alloc::string::String>
-pub universal_exports::BoardStation::peers_weakened: alloc::vec::Vec<alloc::string::String>
-pub universal_exports::BoardStation::plugins_weakened: alloc::vec::Vec<alloc::string::String>
-pub universal_exports::BoardStation::queue: alloc::vec::Vec<universal_exports::BoardQueueEntry>
-pub universal_exports::BoardStation::resources: core::option::Option<ai6::directorates::m::placement::Resources>
-pub universal_exports::BoardStation::roles: alloc::vec::Vec<alloc::string::String>
-pub universal_exports::BoardStation::running: usize
-pub universal_exports::BoardStation::secrets_weakened: alloc::vec::Vec<alloc::string::String>
-pub universal_exports::BoardStation::seen: f64
-pub universal_exports::BoardStation::settings_status: alloc::vec::Vec<ai6::station::settings_status::SettingsNotice>
-pub universal_exports::BoardStation::station_id: alloc::string::String
-pub universal_exports::BoardStation::theaters: alloc::vec::Vec<universal_exports::BoardTheater>
-pub universal_exports::BoardStation::tls_weakened: alloc::vec::Vec<alloc::string::String>
-#[non_exhaustive] pub struct universal_exports::BoardTheater
-pub universal_exports::BoardTheater::access: alloc::string::String
-pub universal_exports::BoardTheater::agents: alloc::string::String
-pub universal_exports::BoardTheater::capabilities: core::option::Option<ai6::directorates::q::transport::Capabilities>
-pub universal_exports::BoardTheater::egress: alloc::string::String
-pub universal_exports::BoardTheater::harnesses: alloc::vec::Vec<alloc::string::String>
-pub universal_exports::BoardTheater::host: core::option::Option<alloc::string::String>
-pub universal_exports::BoardTheater::id: alloc::string::String
-pub universal_exports::BoardTheater::labels: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
-pub universal_exports::BoardTheater::made_for: core::option::Option<alloc::string::String>
-pub universal_exports::BoardTheater::provider: core::option::Option<alloc::string::String>
-pub universal_exports::BoardTheater::report: core::option::Option<ai6::directorates::q::provision::ProbeReport>
-pub universal_exports::BoardTheater::requires: core::option::Option<ai6::directorates::q::provision::Requirements>
-pub universal_exports::BoardTheater::resources: core::option::Option<ai6::directorates::m::placement::Resources>
-pub universal_exports::BoardTheater::runs: usize
-pub universal_exports::BoardTheater::settings_status: alloc::vec::Vec<ai6::station::settings_status::SettingsNotice>
-pub universal_exports::BoardTheater::unavailable: core::option::Option<alloc::string::String>
-pub universal_exports::BoardTheater::weakened: alloc::vec::Vec<alloc::string::String>
-pub universal_exports::BoardTheater::workdir: core::option::Option<alloc::string::String>
 #[non_exhaustive] pub struct universal_exports::BoardUsageRead
 pub universal_exports::BoardUsageRead::answered_at: core::option::Option<f64>
 pub universal_exports::BoardUsageRead::requested_at: f64
@@ -357,8 +277,8 @@ impl universal_exports::Gateway
 pub fn universal_exports::Gateway::assistant_agent(&self) -> core::option::Option<alloc::string::String>
 pub async fn universal_exports::Gateway::attach(&self, &ai6_diptel::RunId, &str, u64) -> core::result::Result<universal_exports::Attachment, universal_exports::GatewayError>
 pub fn universal_exports::Gateway::authenticate_station(&self, &str) -> core::result::Result<(), universal_exports::GatewayError>
-pub async fn universal_exports::Gateway::board_missions(&self) -> alloc::vec::Vec<universal_exports::BoardMission>
-pub async fn universal_exports::Gateway::board_runs(&self) -> alloc::vec::Vec<universal_exports::BoardRun>
+pub async fn universal_exports::Gateway::board_missions(&self) -> alloc::vec::Vec<ai6::wire::BoardMission>
+pub async fn universal_exports::Gateway::board_runs(&self) -> alloc::vec::Vec<ai6::wire::BoardRun>
 pub fn universal_exports::Gateway::config(&self) -> &alloc::sync::Arc<universal_exports::GatewayConfig>
 pub async fn universal_exports::Gateway::disconnect(&self, universal_exports::Attachment)
 pub async fn universal_exports::Gateway::disconnect_connection(&self, &ai6_diptel::RunId, &str)
@@ -470,21 +390,6 @@ pub fn universal_exports::KeyProvider::with_lifetime(self, core::option::Option<
 pub fn universal_exports::KeyProvider::with_use_precision(self, core::option::Option<f64>) -> Self
 impl core::fmt::Debug for universal_exports::KeyProvider
 pub fn universal_exports::KeyProvider::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-#[non_exhaustive] pub struct universal_exports::LaunchManifest
-pub universal_exports::LaunchManifest::agent_id: core::option::Option<alloc::string::String>
-pub universal_exports::LaunchManifest::effort: core::option::Option<alloc::string::String>
-pub universal_exports::LaunchManifest::environment_keys: alloc::vec::Vec<alloc::string::String>
-pub universal_exports::LaunchManifest::handler_provider: alloc::string::String
-pub universal_exports::LaunchManifest::mode: alloc::string::String
-pub universal_exports::LaunchManifest::model: core::option::Option<alloc::string::String>
-pub universal_exports::LaunchManifest::name: core::option::Option<alloc::string::String>
-pub universal_exports::LaunchManifest::prompt: alloc::string::String
-pub universal_exports::LaunchManifest::provenance: core::option::Option<ai6::directorates::registry::bona_fides::Provenance>
-pub universal_exports::LaunchManifest::role_id: core::option::Option<alloc::string::String>
-pub universal_exports::LaunchManifest::station_id: alloc::string::String
-pub universal_exports::LaunchManifest::terminal_provider: alloc::string::String
-pub universal_exports::LaunchManifest::theater_id: core::option::Option<alloc::string::String>
-pub universal_exports::LaunchManifest::working_directory: alloc::string::String
 pub struct universal_exports::LiveAccess
 impl universal_exports::LiveAccess
 pub fn universal_exports::LiveAccess::apply(&self, &ai6::directorates::m::config::ConfigSnapshot)
@@ -530,28 +435,6 @@ pub fn universal_exports::LoginLimits::default() -> Self
 pub universal_exports::MissionIssues::entries: alloc::vec::Vec<universal_exports::EntryView>
 pub universal_exports::MissionIssues::issues: alloc::vec::Vec<universal_exports::IssueView>
 pub universal_exports::MissionIssues::replies: universal_exports::ReplyCounts
-#[non_exhaustive] pub struct universal_exports::MissionRun
-pub universal_exports::MissionRun::account: core::option::Option<ai6::directorates::registry::accounts::AccountRef>
-pub universal_exports::MissionRun::changes: core::option::Option<u32>
-pub universal_exports::MissionRun::checkpoint_branch: core::option::Option<alloc::string::String>
-pub universal_exports::MissionRun::deliverables: alloc::vec::Vec<alloc::string::String>
-pub universal_exports::MissionRun::evidence: alloc::vec::Vec<ai6::directorates::registry::runs::Evidence>
-pub universal_exports::MissionRun::final_report: core::option::Option<alloc::string::String>
-pub universal_exports::MissionRun::handle: core::option::Option<alloc::string::String>
-pub universal_exports::MissionRun::lost: core::option::Option<alloc::string::String>
-pub universal_exports::MissionRun::number: u32
-pub universal_exports::MissionRun::predecessor: core::option::Option<alloc::string::String>
-pub universal_exports::MissionRun::probe_requested: core::option::Option<f64>
-pub universal_exports::MissionRun::provider_id: core::option::Option<alloc::string::String>
-pub universal_exports::MissionRun::recommendation: core::option::Option<ai6::directorates::registry::runs::MissionVerdict>
-pub universal_exports::MissionRun::route: core::option::Option<ai6::directorates::m::roster::RouteRef>
-pub universal_exports::MissionRun::run_id: alloc::string::String
-pub universal_exports::MissionRun::starts: alloc::vec::Vec<ai6::directorates::registry::runs::RunStart>
-pub universal_exports::MissionRun::state: core::option::Option<alloc::string::String>
-pub universal_exports::MissionRun::station: alloc::string::String
-pub universal_exports::MissionRun::status: alloc::string::String
-pub universal_exports::MissionRun::theater: core::option::Option<alloc::string::String>
-pub universal_exports::MissionRun::verdict: core::option::Option<ai6::directorates::registry::runs::MissionVerdict>
 pub struct universal_exports::PagesConfig
 pub universal_exports::PagesConfig::dir: std::path::PathBuf
 pub universal_exports::PagesConfig::listen: core::option::Option<core::net::socket_addr::SocketAddr>
@@ -591,12 +474,6 @@ pub universal_exports::RosterRecords::kind: alloc::string::String
 pub universal_exports::RosterRecords::records: alloc::vec::Vec<universal_exports::RosterRecord>
 pub universal_exports::RosterRecords::revision: alloc::string::String
 pub universal_exports::RosterRecords::writable: bool
-#[non_exhaustive] pub struct universal_exports::StationBoard
-pub universal_exports::StationBoard::gateway_degraded: alloc::vec::Vec<ai6::directorates::m::placement::Degradation>
-pub universal_exports::StationBoard::gateway_settings_status: alloc::vec::Vec<ai6::station::settings_status::SettingsNotice>
-pub universal_exports::StationBoard::headquarters_station: core::option::Option<alloc::string::String>
-pub universal_exports::StationBoard::operations: alloc::vec::Vec<universal_exports::BoardOperation>
-pub universal_exports::StationBoard::stations: alloc::vec::Vec<universal_exports::BoardStation>
 #[non_exhaustive] pub struct universal_exports::TimelineItem
 pub universal_exports::TimelineItem::action: alloc::string::String
 pub universal_exports::TimelineItem::actor: core::option::Option<alloc::string::String>
