@@ -215,6 +215,13 @@ fn the_relay_carries_an_agent_and_dials_again_after_the_link_is_cut() {
         done.clone(),
     );
     let url = format!("ws://{address}/v1/assistant/agent-link");
+    let code_path = keys.path().join("code");
+    std::fs::write(
+        &code_path,
+        "first-time-code
+",
+    )
+    .unwrap();
     let running = start(
         &url,
         &[
@@ -222,8 +229,8 @@ fn the_relay_carries_an_agent_and_dials_again_after_the_link_is_cut() {
             &gateway.peer_id().to_string(),
             "--identity",
             own_path.to_str().unwrap(),
-            "--code",
-            "first-time-code",
+            "--code-file",
+            code_path.to_str().unwrap(),
             "--label",
             "the laptop",
         ],
@@ -297,4 +304,79 @@ fn a_remote_that_proves_another_key_ends_the_command_with_status_2() {
     assert_eq!(status.code(), Some(2));
     done.store(true, Ordering::SeqCst);
     listener.join().unwrap();
+}
+
+#[test]
+fn the_relay_reads_its_code_from_standard_input_and_prints_its_peer_id() {
+    use std::io::{Read as _, Write as _};
+
+    let keys = tempfile::tempdir().unwrap();
+    let gateway = Identity::open_or_create(&keys.path().join("gateway"), Method::DEFAULT).unwrap();
+    let own_path = keys.path().join("own");
+    let own = Identity::open_or_create(&own_path, Method::DEFAULT).unwrap();
+    let (sender, seen) = mpsc::channel();
+    let done = Arc::new(AtomicBool::new(false));
+    let (address, listener) = serve(
+        gateway.clone(),
+        &own.peer_id().to_string(),
+        sender,
+        done.clone(),
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ai6"))
+        .args(["theater", "dial", "--url"])
+        .arg(format!("ws://{address}/v1/assistant/agent-link"))
+        .args(["--peer", &gateway.peer_id().to_string()])
+        .args(["--identity", own_path.to_str().unwrap()])
+        .args(["--code", "-", "--label", "the laptop", "--"])
+        .arg(fake_agent())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"first-time-code\n")
+        .unwrap();
+    let Seen::Opened(_, metadata) = next(&seen) else {
+        panic!("the stream opened first");
+    };
+    let metadata: Value = serde_json::from_slice(&metadata).unwrap();
+    assert_eq!(
+        metadata,
+        json!({"code": "first-time-code", "label": "the laptop"})
+    );
+    let Seen::Answered(0, _) = next(&seen) else {
+        panic!("the first prompt was answered");
+    };
+    let _ = child.kill();
+    let mut said = String::new();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut said)
+        .unwrap();
+    let _ = child.wait();
+    assert!(
+        said.contains(&format!("peer ID: {}", own.peer_id())),
+        "the relay says which key it is: {said}"
+    );
+    done.store(true, Ordering::SeqCst);
+    listener.join().unwrap();
+}
+
+#[test]
+fn a_code_in_the_argument_list_is_refused() {
+    let output = Command::new(env!("CARGO_BIN_EXE_ai6"))
+        .args(["theater", "dial", "--url", "ws://127.0.0.1:1/x"])
+        .args(["--any-paired-peer", "--code", "first-time-code", "--"])
+        .arg(fake_agent())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("invalid value"), "{said}");
 }

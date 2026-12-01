@@ -30,11 +30,16 @@ pub(crate) struct DialArgs {
     /// The agent link to dial: wss://, or ws:// on loopback.
     #[arg(long)]
     url: Url,
-    /// A code the person's page showed: carried once, on the first link, to bind this key.
-    #[arg(long)]
+    /// Read the code the person's page showed from the first line of standard input (`--code -`):
+    /// carried once, on the first link, to bind this key. A code is never taken from the argument
+    /// list, where every process of the machine can read it.
+    #[arg(long, value_name = "-", value_parser = ["-"], conflicts_with = "code_file")]
     code: Option<String>,
+    /// Read the code from the first line of this file instead.
+    #[arg(long, value_name = "FILE")]
+    code_file: Option<PathBuf>,
     /// A name for this agent, sent with the code.
-    #[arg(long, requires = "code")]
+    #[arg(long)]
     label: Option<String>,
     /// This side's identity file, whose key's method is the one it proves by (default: this
     /// user's, in the link home, made the first time).
@@ -90,6 +95,30 @@ pub(crate) struct DialArgs {
 /// Why `run` stopped without the agent's status.
 struct Stop(String);
 
+/// The code the person gave, from standard input or a file: its first line, trimmed.
+fn read_code(args: &DialArgs) -> Result<Option<String>, Stop> {
+    let text = if args.code.is_some() {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).map_err(|e| {
+            Stop(format!(
+                "the code could not be read from standard input: {e}"
+            ))
+        })?;
+        line
+    } else if let Some(path) = &args.code_file {
+        std::fs::read_to_string(path)
+            .map_err(|e| Stop(format!("the code file {}: {e}", path.display())))?
+    } else if args.label.is_some() {
+        return Err(Stop("--label goes with --code - or --code-file".into()));
+    } else {
+        return Ok(None);
+    };
+    match text.lines().next().map(str::trim) {
+        Some(code) if !code.is_empty() => Ok(Some(code.to_owned())),
+        _ => Err(Stop("the code is empty".into())),
+    }
+}
+
 /// Runs the command: the agent's status when it ends, 2 when the remote is not accepted or the
 /// arguments do not fit.
 pub(crate) fn run(args: &DialArgs) -> ExitCode {
@@ -103,8 +132,11 @@ pub(crate) fn run(args: &DialArgs) -> ExitCode {
 }
 
 fn dial(args: &DialArgs) -> Result<u8, Stop> {
+    let code = read_code(args)?;
     let identity =
         home::identity(args.identity.as_deref(), args.method).map_err(|e| Stop(e.to_string()))?;
+    // What the person checks against the link their page lists, before confirming it.
+    eprintln!("this agent's peer ID: {}", identity.peer_id());
     let (trust, store) = if args.peers.is_empty() {
         let store = Arc::new(home::store(None).map_err(|e| Stop(e.to_string()))?);
         (Trust::Store(store.as_ref().clone()), Some(store))
@@ -142,7 +174,7 @@ fn dial(args: &DialArgs) -> Result<u8, Stop> {
     let longest_wait = Duration::from_secs(args.max_backoff_seconds);
     let mut wait = first_wait;
     // The code is single use: once a link carried it, later links prove the key alone.
-    let mut metadata = args.code.as_ref().map(|code| {
+    let mut metadata = code.as_ref().map(|code| {
         let mut object = json!({ "code": code });
         if let Some(label) = &args.label {
             object["label"] = json!(label);
