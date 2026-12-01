@@ -41,7 +41,11 @@ pub(super) fn prepare_with_workspace(
     else {
         return Ok(None);
     };
-    let Some(template_id) = operation.theater.as_deref() else {
+    let trial_template = trial_workspace
+        .is_some()
+        .then_some(operation.trial_theater.as_deref())
+        .flatten();
+    let Some(template_id) = trial_template.or(operation.theater.as_deref()) else {
         return Ok(None);
     };
     let Some((mut template, maker)) = state
@@ -70,6 +74,16 @@ pub(super) fn prepare_with_workspace(
         && !matches!(&template.access, TheaterAccess::Ephemeral(access) if access.provider == "ephemeral-container")
     {
         return Err("trials require an ephemeral-container Theater".to_owned());
+    }
+    if trial_workspace.is_some()
+        && trial_template.is_none()
+        && let TheaterAccess::Ephemeral(access) = &template.access
+        && let Some(words) = reaching_options(&access.config)
+    {
+        return Err(format!(
+            "a trial would run in Theater {template_id:?}, whose run_args carry {}: those reach              the Operation's files or secrets. Set the Operation's trial_theater to a template              without them",
+            words.join(", ")
+        ));
     }
     if trial_workspace.is_some() {
         template.workdir = Some(super::trials::CONTAINER_WORKSPACE.to_owned());
@@ -204,6 +218,13 @@ pub(super) fn sweep(state: &DaemonState) {
                 continue;
             }
             match mission_state(state, &made.mission) {
+                // A trial's container is never kept for inspection: nothing in it is the
+                // operator's, and it may hold the model's work.
+                Some(MissionState::Failed | MissionState::Blown)
+                    if is_trial(state, &made.mission) =>
+                {
+                    destroy(state, &maker, &id, "its trial is over");
+                }
                 Some(MissionState::Done | MissionState::Abandoned) => {
                     destroy(state, &maker, &id, "its Mission is over");
                 }
@@ -226,6 +247,62 @@ pub(super) fn sweep(state: &DaemonState) {
             }
         }
     }
+}
+
+/// Destroys every Theater made for `mission_id`, for a trial whose container must be gone before
+/// its workspace is read or discarded. Blocks on the Theater provider.
+pub(super) fn destroy_for_mission(state: &DaemonState, mission_id: &str, why: &str) {
+    let templates = state.transports.templates();
+    for (id, made) in state.transports.made() {
+        if made.mission != mission_id {
+            continue;
+        }
+        let maker = templates
+            .iter()
+            .find(|(template, _)| template.id == made.template)
+            .and_then(|(_, maker)| maker.as_ref().ok());
+        if let Some(maker) = maker {
+            destroy(state, maker, &id, why);
+        }
+    }
+}
+
+fn is_trial(state: &DaemonState, mission_id: &str) -> bool {
+    state
+        .missions
+        .lock()
+        .ok()
+        .and_then(|missions| {
+            missions
+                .get(mission_id)
+                .map(|mission| mission.trial.is_some())
+        })
+        .unwrap_or(false)
+}
+
+/// The container options in a template's `run_args` that mount a path or pass a variable into
+/// the container: `-v`, `-e`, `--mount` and their long and joined forms.
+pub(super) fn reaching_options(
+    config: &serde_json::Map<String, serde_json::Value>,
+) -> Option<Vec<String>> {
+    let found: Vec<String> = config
+        .get("run_args")?
+        .as_array()?
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .filter(|word| {
+            ["-v", "-e", "--mount", "--volume", "--env", "--env-file"]
+                .iter()
+                .any(|option| {
+                    word == option
+                        || word
+                            .strip_prefix(option)
+                            .is_some_and(|rest| rest.starts_with('=') || !option.starts_with("--"))
+                })
+        })
+        .map(str::to_owned)
+        .collect();
+    (!found.is_empty()).then_some(found)
 }
 
 fn mission_state(state: &DaemonState, mission_id: &str) -> Option<MissionState> {
@@ -436,6 +513,35 @@ pub(super) mod testing {
 mod tests {
     use super::theater_name;
     use crate::bounds::Limit;
+
+    #[test]
+    fn a_trial_template_with_mounts_or_variables_is_named_in_the_refusal() {
+        use crate::station::server::ephemeral::reaching_options;
+        let args = |words: &[&str]| {
+            serde_json::json!({"run_args": words})
+                .as_object()
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(reaching_options(&args(&["--network", "none"])), None);
+        assert_eq!(reaching_options(&serde_json::Map::new()), None);
+        assert_eq!(
+            reaching_options(&args(&[
+                "-v",
+                "/a:/b",
+                "--mount=type=bind",
+                "-eKEY=1",
+                "--env",
+                "A"
+            ])),
+            Some(vec![
+                "-v".to_owned(),
+                "--mount=type=bind".to_owned(),
+                "-eKEY=1".to_owned(),
+                "--env".to_owned()
+            ])
+        );
+    }
 
     #[test]
     fn a_made_theater_is_named_after_its_template_and_mission_within_bounds() {

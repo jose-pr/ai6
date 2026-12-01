@@ -21,8 +21,16 @@ pub struct TrialBudget {
     pub turns: NonZeroU32,
     /// Maximum input and output tokens together.
     pub tokens: NonZeroU64,
-    /// Estimated spend in millionths of a US dollar.
+    /// Estimated spend in millionths of a US dollar, which the handler is also told as its
+    /// cost cap where it takes one.
     pub estimate_micro_usd: u64,
+    /// Wall-clock seconds the trial may run before it is stopped, whatever the handler reports.
+    #[serde(default = "default_seconds")]
+    pub seconds: NonZeroU64,
+}
+
+fn default_seconds() -> NonZeroU64 {
+    NonZeroU64::new(600).expect("nonzero")
 }
 
 /// A deterministic check of a file produced in the trial's own workspace.

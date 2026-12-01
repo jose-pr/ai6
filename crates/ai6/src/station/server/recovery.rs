@@ -164,6 +164,29 @@ pub(super) fn reach_watch(state: &DaemonState, operation_id: Option<&str>) -> Re
     ReachWatch::new(Duration::from_secs(secs))
 }
 
+/// Why a trial in flight at a restart is not resumed.
+pub(super) const TRIAL_RESTARTED: &str = "the Station restarted during a trial";
+
+/// Gives up a trial that was running when the Station stopped: its Run on a runner is closed,
+/// its container destroyed, and the Mission fails with no grade. A trial's meter and workspace
+/// live in the Station that ran it, so it is never resumed.
+pub(super) fn give_up_trial(state: &DaemonState, mission_id: &str) {
+    let held = state
+        .missions
+        .lock()
+        .ok()
+        .and_then(|missions| missions.operation(mission_id))
+        .and_then(|manifest| Some((manifest.theater_id.clone()?, manifest.runner.clone()?)));
+    if let Some((theater, key)) = held
+        && let Ok(Some(link)) = runner_link(state, &theater)
+        && let Err(error) = link.close_run(&key)
+    {
+        eprintln!("ai6: the runner Run of trial {mission_id:?} was not closed: {error}");
+    }
+    super::ephemeral::destroy_for_mission(state, mission_id, TRIAL_RESTARTED);
+    give_up(state, mission_id, None, TRIAL_RESTARTED);
+}
+
 /// Gives up a Run this Station holds whose harness is gone or stayed out of reach.
 ///
 /// The Station stops acting on it and lets its leases lapse: the Run is marked lost with
@@ -295,7 +318,22 @@ fn hand_back(state: &DaemonState, mission_id: &str) -> MissionState {
     let Some(first) = ours() else {
         return MissionState::Failed;
     };
-    let on_lost = operation_on_lost(state, &first);
+    // A trial is given up, never queued again: repeating it would spend the budget twice.
+    let trial = state
+        .missions
+        .lock()
+        .ok()
+        .and_then(|missions| {
+            missions
+                .get(mission_id)
+                .map(|mission| mission.trial.is_some())
+        })
+        .unwrap_or(false);
+    let on_lost = if trial {
+        OnLost::Fail
+    } else {
+        operation_on_lost(state, &first)
+    };
     let handed = match on_lost {
         OnLost::Retry => MissionState::Abandoned,
         OnLost::Fail => MissionState::Failed,

@@ -57,6 +57,16 @@
           "description": "The Theater where the project is, when it is not on the Station.",
           "x-section": "checkout"
         },
+        "trial_theater": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "reported:theaters",
+          "title": "Trial Theater",
+          "description": "The ephemeral Theater template a trial runs in instead of the one above. Without it a trial uses that one, and is refused when its container options mount a volume or pass an environment variable (`-v`, `-e`, `--mount`), which would reach the Operation's own files or secrets.",
+          "x-section": "checkout"
+        },
         "workspace": {
           "type": "object",
           "properties": {

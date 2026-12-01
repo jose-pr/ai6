@@ -445,7 +445,7 @@ impl AgentHandler for ClaudeHandler {
         add_budget(&mut argv, request.max_cost_micro_usd);
         if let Some(turns) = request
             .environment
-            .get("AI6_TRIAL_MAX_TURNS")
+            .get(TRIAL_MAX_TURNS_ENV)
             .and_then(|turns| turns.parse::<std::num::NonZeroU32>().ok())
         {
             argv.extend(["--max-turns".to_owned(), turns.to_string()]);
@@ -786,6 +786,9 @@ fn harness_environment(
         environment
             .entry(MCP_TOOL_TIMEOUT_ENV.to_owned())
             .or_insert(timeout);
+    }
+    if is_trial(&environment) {
+        environment.insert(DISABLE_WEB_FETCH_ENV.to_owned(), "1".to_owned());
     }
     if restricted {
         environment.insert(DISABLE_ADVISOR_ENV.to_owned(), "1".to_owned());
@@ -1551,6 +1554,17 @@ fn http_server(prefix: &str) -> Value {
     })
 }
 
+/// Set by the Station on a trial Run: the turn cap the Run is held to.
+const TRIAL_MAX_TURNS_ENV: &str = "AI6_TRIAL_MAX_TURNS";
+
+/// The tools a trial never has, by name.
+const TRIAL_DENIED: [&str; 2] = ["WebFetch", "WebSearch"];
+
+/// Whether `environment` is a trial Run's.
+fn is_trial(environment: &BTreeMap<String, String>) -> bool {
+    environment.contains_key(TRIAL_MAX_TURNS_ENV)
+}
+
 /// The tool a permission rule is for: `WebFetch` for `WebFetch(domain:example.com)`.
 fn rule_tool(rule: &str) -> &str {
     rule.split('(').next().unwrap_or(rule).trim()
@@ -1569,6 +1583,22 @@ fn add_field_tools(
     settings: &ClaudeSettings,
     commands: bool,
 ) {
+    // A trial keeps no web tool whatever the Agent's settings allow: its network is the sandbox's.
+    let trial_settings;
+    let settings = if is_trial(environment) {
+        trial_settings = ClaudeSettings {
+            allowed_tools: Vec::new(),
+            denied_tools: settings
+                .denied_tools
+                .iter()
+                .cloned()
+                .chain(TRIAL_DENIED.iter().map(|tool| (*tool).to_owned()))
+                .collect(),
+        };
+        &trial_settings
+    } else {
+        settings
+    };
     let remote_hands = has_endpoint(environment, "AI6_THEATER_MCP");
     let taken_over = remote_hands && environment.contains_key(THEATER_PLUGIN_ENV);
     let own = |tool: &str| {
@@ -4893,6 +4923,43 @@ mod tests {
             true,
         );
         assert!(!argv.iter().any(|argument| argument.contains("mcp__")));
+    }
+
+    #[test]
+    fn a_trial_denies_web_tools_whatever_the_agent_allows() {
+        let environment = BTreeMap::from([(TRIAL_MAX_TURNS_ENV.to_owned(), "2".to_owned())]);
+        let settings = ClaudeSettings {
+            allowed_tools: vec![
+                "WebFetch".to_owned(),
+                "WebSearch(domain:example.test)".to_owned(),
+            ],
+            denied_tools: Vec::new(),
+        };
+        let mut argv = vec!["claude".to_owned()];
+        add_field_tools(&mut argv, &environment, &settings, true);
+        let after = |flag: &str| {
+            let at = argv.iter().position(|argument| argument == flag).unwrap();
+            argv[at + 1]
+                .split(',')
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        for tool in TRIAL_DENIED {
+            assert!(after("--disallowedTools").iter().any(|name| name == tool));
+            assert!(!after("--tools").iter().any(|name| name == tool));
+        }
+        assert!(
+            !after("--allowedTools")
+                .iter()
+                .any(|rule| rule.starts_with("Web"))
+        );
+        let harness = harness_environment(&environment, false, None);
+        assert_eq!(
+            harness.get(DISABLE_WEB_FETCH_ENV).map(String::as_str),
+            Some("1")
+        );
+        let plain = harness_environment(&BTreeMap::new(), false, None);
+        assert_eq!(plain.get(DISABLE_WEB_FETCH_ENV), None);
     }
 
     #[test]

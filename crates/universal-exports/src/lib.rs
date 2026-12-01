@@ -9891,13 +9891,13 @@ mod tests {
         impl Authenticator for TestAuthenticator {
             fn authenticate(&self, attempt: Attempt) -> Result<Verdict, ProviderError> {
                 match (attempt.name.as_deref(), attempt.secret.as_deref()) {
-                    (Some("viewer"), Some("secret")) | (Some("operator"), Some("secret")) => {
-                        Ok(Verdict::Valid(Lookup {
-                            by: "name".to_owned(),
-                            value: attempt.name.unwrap(),
-                            ..Default::default()
-                        }))
-                    }
+                    (Some("viewer"), Some("secret"))
+                    | (Some("operator"), Some("secret"))
+                    | (Some("creator"), Some("secret")) => Ok(Verdict::Valid(Lookup {
+                        by: "name".to_owned(),
+                        value: attempt.name.unwrap(),
+                        ..Default::default()
+                    })),
                     _ => Ok(Verdict::Invalid),
                 }
             }
@@ -9912,6 +9912,7 @@ mod tests {
                     "operator" => Some(("operator-007", "operator", Vec::new())),
                     "viewer-007" => Some(("viewer-007", "viewer", vec!["field"])),
                     "operator-007" => Some(("operator-007", "operator", Vec::new())),
+                    "creator" | "creator-007" => Some(("creator-007", "creator", Vec::new())),
                     _ => None,
                 };
                 Ok(person.map(|(id, name, groups)| Person {
@@ -9933,8 +9934,16 @@ mod tests {
                 [role.operator]
                 actions = ["mission.read", "mission.create", "run.read", "run.input", "audit.read", "agent.read", "agent.configure"]
 
+                [role.creator]
+                actions = ["mission.read", "mission.create"]
+
                 [role.station-operator]
                 actions = ["station.read", "station.configure", "audit.read"]
+
+                [[rule]]
+                subject = "person:creator-007"
+                scope = "operation:G"
+                role = "creator"
 
                 [[rule]]
                 subject = "person:viewer-007"
@@ -10303,6 +10312,35 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .to_owned();
+        // Pinning the Agent and route a trial spends takes `agent.configure`, not only
+        // `mission.create`.
+        let creator_login = login("creator").send().await.unwrap();
+        let creator_token: String =
+            creator_login.json::<serde_json::Value>().await.unwrap()["token"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+        let trial_request = serde_json::json!({
+            "agent": "007",
+            "route": {"handler": "claude", "model": "stand-in"},
+            "work": {"kind": "suite", "suite": "none", "case": "none"}
+        });
+        let creator_trial = client
+            .post(format!("{base}/v1/user/operations/G/trials"))
+            .bearer_auth(&creator_token)
+            .json(&trial_request)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(creator_trial.status(), StatusCode::FORBIDDEN);
+        let operator_trial = client
+            .post(format!("{base}/v1/user/operations/G/trials"))
+            .bearer_auth(&operator_token)
+            .json(&trial_request)
+            .send()
+            .await
+            .unwrap();
+        assert_ne!(operator_trial.status(), StatusCode::FORBIDDEN);
         let operator_profile = client
             .get(format!("{base}/v1/user/profile"))
             .bearer_auth(&operator_token)

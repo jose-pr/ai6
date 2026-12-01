@@ -682,6 +682,8 @@ pub struct Operation {
     pub path: Option<PathBuf>,
     /// Remote Theater name, when the Operation is elsewhere.
     pub theater: Option<String>,
+    /// The ephemeral Theater template trials use instead of `theater`.
+    pub trial_theater: Option<String>,
     /// Alternate local location for this Operation's trusted `.ai6` config.
     pub config: Option<PathBuf>,
     /// Whether its work stays off routes whose source may train on what it is sent
@@ -2279,6 +2281,16 @@ pub(crate) struct OperationDefinition {
     /// The Theater where the project is, when it is not on the Station.
     #[schema(title = "Theater", section = "checkout", format = "reported:theaters")]
     theater: Option<String>,
+    /// The ephemeral Theater template a trial runs in instead of the one above. Without it a
+    /// trial uses that one, and is refused when its container options mount a volume or pass
+    /// an environment variable (`-v`, `-e`, `--mount`), which would reach the Operation's own
+    /// files or secrets.
+    #[schema(
+        title = "Trial Theater",
+        section = "checkout",
+        format = "reported:theaters"
+    )]
+    trial_theater: Option<String>,
     /// How each Mission gets its working directory.
     #[schema(title = "Mission workspace", section = "checkout")]
     #[map(default)]
@@ -2467,6 +2479,7 @@ impl Default for OperationDefinition {
             inherit: true,
             path: None,
             theater: None,
+            trial_theater: None,
             workspace: WorkspaceDefinition::default(),
             config: None,
             private: false,
@@ -2652,6 +2665,7 @@ impl OperationDefinition {
             description: self.description,
             path,
             theater: self.theater,
+            trial_theater: self.trial_theater,
             config,
             private: self.private,
             roster: self.roster,

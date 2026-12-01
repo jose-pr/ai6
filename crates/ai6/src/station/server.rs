@@ -1013,6 +1013,7 @@ where
         Err(error) => eprintln!("ai6: warning: this Station has no sealing key: {error}"),
     }
     let startup_recovery = recover_startup_missions(&mut missions)?;
+    trials::remove_orphans(&state_dir);
     let listener = TcpListener::bind(config.address).await?;
     #[cfg(feature = "publisher")]
     let publisher = {
@@ -2485,6 +2486,22 @@ async fn schedule_recovered_once(state: &DaemonState) {
 /// The Mission ends here, a run lost at restart is handed back to the Registry under the
 /// Operation's `on_lost`, and `true` is answered. `false` leaves the Mission to be resumed.
 async fn settle_at_restart(state: &DaemonState, mission_id: &str) -> bool {
+    let is_trial = state
+        .missions
+        .lock()
+        .ok()
+        .and_then(|missions| {
+            missions
+                .get(mission_id)
+                .map(|mission| mission.trial.is_some())
+        })
+        .unwrap_or(false);
+    if is_trial {
+        let worker = state.clone();
+        let id = mission_id.to_owned();
+        let _ = tokio::task::spawn_blocking(move || recovery::give_up_trial(&worker, &id)).await;
+        return true;
+    }
     let worker = state.clone();
     let id = mission_id.to_owned();
     let verdict = tokio::task::spawn_blocking(move || {
@@ -5660,6 +5677,14 @@ async fn start_mission(
     if let Some(retired) = agents::retired(&state, &agent) {
         return Err(conflict(&retired));
     }
+    if let Some(trial) = trial
+        && !agent.has_role(&trial.role)
+    {
+        return Err(unstartable(format!(
+            "Agent {agent_id:?} does not have the trial's role {:?}",
+            trial.role
+        )));
+    }
     let role = mission
         .role_id
         .as_deref()
@@ -6484,7 +6509,10 @@ async fn start_mission(
         environment: environment.clone(),
         model: model.clone(),
         effort: effort.clone(),
-        max_cost_micro_usd: medical::remaining_mission_cost(&state, &mission_id),
+        max_cost_micro_usd: match &trial {
+            Some(trial) => Some(trial.budget.estimate_micro_usd).filter(|micro| *micro > 0),
+            None => medical::remaining_mission_cost(&state, &mission_id),
+        },
         project_settings,
         project_mcp,
         answer_only: review,
@@ -8278,6 +8306,7 @@ fn spawn_event_pump_with_monitor(
             .ok()
             .and_then(|missions| missions.get(&mission_id)?.trial.clone());
         let mut trial_meter = trials::Meter::default();
+        let trial_started = Instant::now();
         let (exposure, gate, reach) = state
             .runs
             .lock()
@@ -8308,6 +8337,12 @@ fn spawn_event_pump_with_monitor(
                 break;
             }
             if !is_current_run(&state, &mission_id, &run) {
+                break;
+            }
+            if trial.as_ref().is_some_and(|trial| {
+                trial_started.elapsed() >= Duration::from_secs(trial.budget.seconds.get())
+            }) {
+                finish_trial_budget(&state, &mission_id, &run);
                 break;
             }
             gate.yield_to_operator();
@@ -9769,6 +9804,11 @@ fn finish_operation(
         }
     }
 
+    if grader.is_some() {
+        // The container is gone before its workspace is read, so nothing in it can change a
+        // file between the check and the read, or outlive the grade.
+        ephemeral::destroy_for_mission(state, mission_id, "its trial ended");
+    }
     if let Some(safe_house) = operation.safe_house.filter(SafeHouse::is_isolated) {
         if let Some(grader) = grader {
             let passed = trials::grade(safe_house.path(), grader);
@@ -9826,7 +9866,10 @@ fn finish_trial_budget(
         mission_id,
         AgentEvent {
             kind: "failed".to_owned(),
-            text: Some("trial budget reached, or the handler did not report usage".to_owned()),
+            text: Some(
+                "trial budget reached (tokens, turns or time), or the handler did not report usage"
+                    .to_owned(),
+            ),
             data: None,
             limit: None,
             tools: Vec::new(),
@@ -14409,6 +14452,45 @@ theater = \"other-box\"
         );
 
         (state, run)
+    }
+
+    #[tokio::test]
+    async fn a_trial_in_flight_at_a_restart_is_failed_and_its_workspace_removed() {
+        let mission = "trial-restart";
+        let trial = crate::directorates::registry::trials::example_trial();
+        let (state, _run) =
+            mock_run_state(mission, RunGate::default(), Some(trial), VecDeque::new());
+        let kept = tempfile::tempdir().unwrap();
+        let workspace = kept.path().join("trials").join("one").join("work");
+        std::fs::create_dir_all(&workspace).unwrap();
+        assert!(settle_at_restart(&state, mission).await);
+        trials::remove_orphans(kept.path());
+        let ended = mission_state(&state, mission);
+        assert_eq!(ended.state, MissionState::Failed);
+        assert!(ended.trial.is_some() && ended.trial_passed.is_none());
+        assert!(!workspace.exists());
+        assert!(!state.runs.lock().unwrap().contains_key(mission));
+    }
+
+    #[tokio::test]
+    async fn a_trial_that_reports_nothing_stops_at_its_time_limit() {
+        let mission = "trial-time";
+        let mut trial = crate::directorates::registry::trials::example_trial();
+        trial.budget.seconds = std::num::NonZeroU64::new(1).unwrap();
+        let (state, run) =
+            mock_run_state(mission, RunGate::default(), Some(trial), VecDeque::new());
+        spawn_event_pump(state.clone(), mission.to_owned(), run);
+        let finished = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if mission_state(&state, mission).state == MissionState::Failed {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        state.stopping.store(true, Ordering::Release);
+        assert!(finished.is_ok(), "the time limit did not stop the Run");
     }
 
     #[tokio::test]

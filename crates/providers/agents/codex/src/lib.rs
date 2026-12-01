@@ -2004,6 +2004,10 @@ fn app_server_argv(
     if is_remote_hands(environment) && native_environment(environment).is_none() {
         argv.extend(["-c".to_owned(), "features.shell_tool=false".to_owned()]);
     }
+    // A trial has no web search: its network is the sandbox's.
+    if environment.contains_key("AI6_TRIAL_MAX_TURNS") {
+        argv.extend(["-c".to_owned(), "web_search=\"disabled\"".to_owned()]);
+    }
     argv
 }
 
@@ -2222,6 +2226,15 @@ mod tests {
     };
     use ai6::guatiao::{FromValue, ToValue};
     use std::collections::BTreeMap;
+
+    #[test]
+    fn a_trial_has_web_search_off() {
+        let trial =
+            std::collections::BTreeMap::from([("AI6_TRIAL_MAX_TURNS".to_owned(), "2".to_owned())]);
+        let off = "web_search=\"disabled\"".to_owned();
+        assert!(app_server_argv("codex", &trial).contains(&off));
+        assert!(!app_server_argv("codex", &std::collections::BTreeMap::new()).contains(&off));
+    }
 
     #[test]
     fn a_threads_rollout_is_found_under_codex_home() {

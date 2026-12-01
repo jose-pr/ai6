@@ -4,7 +4,7 @@ use ai6::directorates::m::roster::RouteRef;
 use ai6::directorates::registry::backend::*;
 use ai6::directorates::registry::bona_fides::{Origin, Provenance};
 use ai6::directorates::registry::trials::{TRIAL, Trial, TrialBudget, TrialGrader, TrialSuite};
-use ai6::{AuditRecord, Brief};
+use ai6::{AuditRecord, Brief, Person};
 use ai6_diptel::OperationId;
 use axum::Json;
 use axum::extract::{Path, State};
@@ -12,7 +12,7 @@ use axum::http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ApiError, GATEWAY_RECEIVER, Gateway, authorize_operation_action, bearer,
+    ApiError, GATEWAY_RECEIVER, Gateway, actor_of, authorize_operation_action, bearer,
     ensure_operation_registered, mission_key, resolve_user, unix_timestamp, utc_timestamp,
 };
 
@@ -46,22 +46,32 @@ pub(crate) async fn put(
     ensure_operation_registered(&registry, &operation).await?;
     let at = unix_timestamp()?;
     let suite = tokio::task::spawn_blocking(move || {
-        audit(
-            registry.as_ref(),
-            operation.as_str(),
-            &person.id,
-            "trial.suite.create.requested",
-            &suite.id,
-            at,
-        )?;
-        registry
-            .put_trial_suite(operation.as_str(), &suite)
-            .map_err(input_error)?;
-        Ok::<_, ApiError>(suite)
+        register_suite(registry.as_ref(), operation.as_str(), &person, suite, at)
     })
     .await
     .map_err(|_| ApiError::internal())??;
     Ok((StatusCode::CREATED, Json(suite)))
+}
+
+fn register_suite(
+    registry: &dyn RegistryBackend,
+    operation: &str,
+    person: &Person,
+    suite: TrialSuite,
+    at: f64,
+) -> Result<TrialSuite, ApiError> {
+    audit(
+        registry,
+        operation,
+        &actor_of(person),
+        "trial.suite.create.requested",
+        &suite.id,
+        at,
+    )?;
+    registry
+        .put_trial_suite(operation, &suite)
+        .map_err(input_error)?;
+    Ok(suite)
 }
 
 #[derive(Deserialize)]
@@ -104,6 +114,8 @@ pub(crate) async fn queue(
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let operation = OperationId::new(operation).map_err(|_| ApiError::bad_request())?;
     authorize_operation_action(&gateway, person.clone(), &operation, "mission.create").await?;
+    // Naming the Agent and route a trial spends is configuring the roster's use, not creating work.
+    authorize_operation_action(&gateway, person.clone(), &operation, "agent.configure").await?;
     if let Work::Replay { mission, .. } = &mut request.work {
         authorize_operation_action(&gateway, person.clone(), &operation, "mission.read").await?;
         *mission = mission_key(&gateway, mission).await?;
@@ -116,7 +128,7 @@ pub(crate) async fn queue(
         queue_one(
             registry.as_ref(),
             operation.as_str(),
-            &person.id,
+            &person,
             at,
             &created,
             request,
@@ -130,11 +142,12 @@ pub(crate) async fn queue(
 fn queue_one(
     registry: &dyn RegistryBackend,
     operation: &str,
-    actor: &str,
+    person: &Person,
     at: f64,
     created: &str,
     request: QueueTrial,
 ) -> Result<QueuedTrial, ApiError> {
+    let actor = &actor_of(person);
     let QueueTrial { agent, route, work } = request;
     if agent.trim().is_empty()
         || route.handler.trim().is_empty()
@@ -298,6 +311,35 @@ mod tests {
     use super::*;
     use ai6::directorates::registry::store::FileRegistry;
 
+    fn person(id: &str) -> Person {
+        Person {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            display_name: None,
+            email: None,
+            groups: Vec::new(),
+            attributes: std::collections::BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn trial_audit_records_name_the_key_a_person_signed_in_with() {
+        let root = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(root.path());
+        let mut keyed = person("alice");
+        ai6::narrow_to_key(&mut keyed, "key-1", &[]);
+        let suite: TrialSuite =
+            serde_json::from_str(include_str!("../../../examples/trials/suite.json")).unwrap();
+        assert!(register_suite(&registry, "G", &keyed, suite, 1.0).is_ok());
+        let actors: Vec<String> = registry
+            .audit_records()
+            .unwrap()
+            .into_iter()
+            .map(|record| record.actor)
+            .collect();
+        assert_eq!(actors, ["alice via key key-1"]);
+    }
+
     #[test]
     fn trial_replay_copies_the_brief_and_reports_whether_the_starting_commit_is_known() {
         let root = tempfile::tempdir().unwrap();
@@ -329,7 +371,7 @@ mod tests {
             let queued = queue_one(
                 &registry,
                 "G",
-                "test",
+                &person("test"),
                 1.0,
                 "2026-01-01T00:00:00Z",
                 QueueTrial {

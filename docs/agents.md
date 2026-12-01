@@ -784,8 +784,10 @@ never_prefer = ["claude-fable-5-1"] # models M never proposes putting an Agent o
 #### Trials
 
 A trial runs a suite case or replays a finished Mission on a named Agent route. A person queues it
-with `mission.create` on its Operation. Replay also needs `mission.read` there. Registering an
-immutable suite needs `agent.configure`. List suites and budgets with `ai6ctl trials suites`, then
+with `mission.create` and `agent.configure` on its Operation, since naming the Agent and route
+spends that route's account. Replay also needs `mission.read` there, and the Agent must hold the
+suite's role. Registering an immutable suite needs `agent.configure`. Audit records name the
+person and, for a personal key, the key. List suites and budgets with `ai6ctl trials suites`, then
 queue a case through the Agent's scorecard in Outer Office or with `ai6ctl trials queue`. See the
 [example suite and request shapes](https://github.com/jose-pr/ai6/tree/main/examples/trials).
 
@@ -798,13 +800,23 @@ Bind the Operation to an `ephemeral-container` Theater in field mode. Its image 
 configured harness and its sandbox dependencies, and it needs egress to the model service.
 The container receives the trial's workspace at `/ai6-trial` and the credentials needed to
 authenticate its selected model. Use a dedicated image without ambient logins, mounts, or MCP
-servers. AI6 withholds loadout secrets, project settings and MCP, and limits the handler's tools to
-the trial workspace with no network. The Station refuses tracker writes, Cables, safe-house
-checkpoints and Source reports. It discards the workspace after grading.
+servers. Set the Operation's `trial_theater` to a template made for trials. Without it a trial uses
+the Operation's `theater`, and is refused when that template's `run_args` carry `-e`, `--env`,
+`-v`, `--volume` or `--mount`, which would reach the Operation's files or secrets; the refusal
+names them. AI6 withholds loadout secrets, project settings and MCP, and limits the handler's tools to
+the trial workspace with no network: a trial ignores the Agent's `allowed_tools`, denies
+`WebFetch` and `WebSearch`, and turns Claude Code's web fetch off, and Codex runs with web search
+off. The Station refuses tracker writes, Cables, safe-house
+checkpoints and Source reports. It destroys the container, then grades and discards the
+workspace; the grader opens the answer without following a link or waiting on a pipe. A Station
+that restarts during a trial gives it up instead of resuming it: the Run is stopped, the container
+destroyed, the workspace removed, and the Mission fails ungraded, never queued again.
 
-The suite or replay states the turn limit, token limit and estimated cost before queueing.
+The suite or replay states the turn limit, token limit, estimated cost and wall-clock `seconds`
+(default 600) before queueing. The estimate is also the handler's cost cap where it takes one.
 Actual usage counts against the route's account. The Station stops on the first reported budget
-crossing. Provider usage arrives after a request, so the last request can exceed the token
+crossing, when tool calls alone pass the turn limit, or when the time is up, even if the handler
+reports no usage. Provider usage arrives after a request, so the last request can exceed the token
 limit before the Station learns its size. The grader compares one workspace file with the
 expected bytes and does not execute the Agent's output.
 

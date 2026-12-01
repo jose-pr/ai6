@@ -153,12 +153,52 @@ pub(super) fn grade(root: &Path, grader: &TrialGrader) -> bool {
         }
     }
     let mut answer = Vec::new();
-    fs::File::open(path)
-        .and_then(|file| {
-            file.take(grader.equals.len() as u64 + 1)
-                .read_to_end(&mut answer)
-        })
-        .is_ok_and(|_| answer == grader.equals.as_bytes())
+    let Ok(file) = open_regular(&path) else {
+        return false;
+    };
+    // The type and length are read from the open handle: what the path names may have changed
+    // since it was looked at.
+    file.metadata()
+        .is_ok_and(|metadata| metadata.is_file() && metadata.len() == grader.equals.len() as u64)
+        && file
+            .take(grader.equals.len() as u64 + 1)
+            .read_to_end(&mut answer)
+            .is_ok_and(|_| answer == grader.equals.as_bytes())
+}
+
+/// Opens `path` without following a link or waiting on a pipe.
+fn open_regular(path: &Path) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    options.open(path)
+}
+
+/// Removes the workspaces of trials a stopped Station left behind. Run before anything starts, so
+/// no live trial owns one.
+pub(super) fn remove_orphans(state_dir: &Path) {
+    let Ok(entries) = fs::read_dir(state_dir.join("trials")) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let linked = fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_symlink());
+        let removed = if linked {
+            fs::remove_file(&path)
+        } else {
+            fs::remove_dir_all(&path)
+        };
+        if let Err(error) = removed {
+            eprintln!(
+                "ai6: the trial workspace {} was not removed: {error}",
+                path.display()
+            );
+        }
+    }
 }
 
 #[derive(Default)]
@@ -168,6 +208,8 @@ pub(super) struct Meter {
     turns: u64,
     claude_messages: BTreeSet<String>,
     claude_tokens: u64,
+    /// Tool calls seen, each one a model turn that reported no usage of its own.
+    tool_turns: u64,
 }
 
 impl Meter {
@@ -212,6 +254,9 @@ impl Meter {
                     .max(message["num_turns"].as_u64().unwrap_or_default());
             }
         }
+        if event.kind == "tool" {
+            self.tool_turns = self.tool_turns.saturating_add(1);
+        }
         let terminal = event.kind == "completed";
         let tokens = self
             .totals
@@ -220,6 +265,7 @@ impl Meter {
             .max(self.claude_tokens);
         tokens > budget.tokens.get()
             || self.turns > u64::from(budget.turns.get())
+            || self.tool_turns > u64::from(budget.turns.get())
             || (!terminal && tokens == budget.tokens.get())
             || (!terminal
                 && event.kind != "tool"
@@ -252,6 +298,63 @@ mod tests {
             std::os::unix::fs::symlink(answer, root.path().join(&grader.file)).unwrap();
             assert!(!grade(root.path(), grader));
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn trial_grader_opens_neither_a_link_nor_a_pipe_that_waits() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = root.path().join("outside");
+        fs::write(&outside, "4\n").unwrap();
+        let link = root.path().join("link");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        assert!(open_regular(&link).is_err(), "a link is not followed");
+        let pipe = root.path().join("pipe");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&pipe)
+                .status()
+                .unwrap()
+                .success()
+        );
+        // A blocking open of a pipe nobody writes would hang here.
+        let opened = open_regular(&pipe).unwrap();
+        assert!(!opened.metadata().unwrap().is_file());
+        let grader = TrialGrader {
+            file: "pipe".to_owned(),
+            equals: "4\n".to_owned(),
+        };
+        assert!(!grade(root.path(), &grader));
+    }
+
+    #[test]
+    fn a_trial_that_reports_no_usage_is_stopped_by_its_tool_turns() {
+        let budget = example_suite().budget;
+        let mut meter = Meter::default();
+        let tool = AgentEvent::new("tool", None);
+        for _ in 0..budget.turns.get() {
+            assert!(!meter.observe(budget, &tool));
+        }
+        assert!(meter.observe(budget, &tool));
+    }
+
+    #[test]
+    fn a_budget_without_seconds_gets_the_default_time_limit() {
+        let budget: TrialBudget =
+            serde_json::from_str(r#"{"turns": 2, "tokens": 100, "estimate_micro_usd": 0}"#)
+                .unwrap();
+        assert_eq!(budget.seconds.get(), 600);
+    }
+
+    #[test]
+    fn orphaned_trial_workspaces_are_removed_at_startup() {
+        let state = tempfile::tempdir().unwrap();
+        let orphan = state.path().join("trials").join("abc").join("work");
+        fs::create_dir_all(&orphan).unwrap();
+        fs::write(orphan.join("file"), "x").unwrap();
+        remove_orphans(state.path());
+        assert!(!state.path().join("trials").join("abc").exists());
+        remove_orphans(&state.path().join("absent"));
     }
 
     #[test]

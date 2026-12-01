@@ -166,6 +166,7 @@ fn full_example(record: ConfigRecord) -> Value {
             // Set apart: one more key in the literal above passes `json!`'s recursion limit.
             operation["memory_write"] = json!("field");
             operation["private"] = json!(true);
+            operation["trial_theater"] = json!("trial-lab");
             operation["overlays"] = json!(["engineering"]);
             operation["intake"] = json!("direct");
             operation["intake_role"] = json!("case-officer");

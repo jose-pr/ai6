@@ -85,6 +85,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Operators can register trial suites and queue suite cases or past Mission replays on a named model route. Trials have turn and token budgets, use throwaway container workspaces, and record grades and costs separately on the scorecard. M can propose a role preference from graded cases in the same suite.
 
+- Operators can register trial suites and queue suite cases or past Mission replays on a named model route. Trials have turn and token budgets, use throwaway container workspaces, and record grades and costs separately on the scorecard. M can propose a role preference from graded cases in the same suite. A trial denies web tools whatever its Agent allows, stops on wall time and on tool turns when no usage is reported, is given up (never resumed) by a restarting Station, and is refused on a template whose `run_args` mount or pass variables unless the Operation names a `trial_theater`.
+
 - Universal Exports stores each person's Outer Office preferences in the Registry. Signed-in people can read and save their own settings at `/v1/user/oo-preferences`. Account administrators can name another person explicitly, and saves are audited.  Moneypenny reads a person's own with `oo_preferences` and proposes replacing them with `propose_oo_preferences`: the card shows each changed field before and after, and the person's Confirm saves them as that person.
 
 - `ai6 secret-trust rotate-station` verifies a higher-serial Station certificate with Universal Exports before publishing or installing it. Stations adopt the replacement live and the Registry audits verification, activation and signed revocation. The Station guide includes the serial-1 renewal procedure.
