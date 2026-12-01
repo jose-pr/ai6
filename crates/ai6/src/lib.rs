@@ -14,6 +14,7 @@ extern crate alloc;
 
 pub mod bootstrap;
 pub mod bounds;
+pub mod kinds;
 pub mod provider_settings;
 pub mod providers;
 pub mod settings;

@@ -1,0 +1,888 @@
+{
+  "kinds": [
+    {
+      "name": "agent_session",
+      "floor_hash": 1414216972,
+      "object": true,
+      "doc": "One provider-owned, resumable agent operation.\n\nEvery method may be called while another runs, from another thread: `next_event` blocks for its\ntimeout, and `interrupt` and `close` have to reach it.",
+      "slots": [
+        {
+          "name": "session_id",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The provider-issued session identity, once the provider has one."
+        },
+        {
+          "name": "send_message",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "message",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "Submits a message to the running operation."
+        },
+        {
+          "name": "next_event",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "timeout_ms",
+              "type": "i64"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Reads one event, or returns `None` when `timeout_ms` expires.\n\nA harness's exit must be reported as a `completed` or `failed` event, the `failed` text saying how\nit ended and what it wrote last: a provider that only returns `None` after end-of-file leaves its\nconsumer waiting forever. A method that takes much longer than `timeout_ms` to return counts as\nhung."
+        },
+        {
+          "name": "interrupt",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "doc": "Asks the provider to interrupt the running turn, which then ends with an event as any turn does."
+        },
+        {
+          "name": "close",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "doc": "Closes the operation and releases what it holds. It returns once the harness has exited, or after a\nshort wait when that cannot be told, since the caller may remove the working directory next."
+        }
+      ]
+    },
+    {
+      "name": "ai6_agent_handler",
+      "floor_hash": 3553645169,
+      "object": false,
+      "doc": "Starts or resumes the configured Agent implementation.",
+      "slots": [
+        {
+          "name": "start",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "terminal",
+              "type": "object",
+              "kind": "ai6_agent_terminal",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "agent_session"
+          },
+          "doc": "Starts an Agent Run with context established before its task prompt.\n\n`terminal` is an AI6-owned object bridge over its selected terminal provider; the\nhandler selects its command and protocol while the provider owns process lifetime."
+        },
+        {
+          "name": "resume",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "terminal",
+              "type": "object",
+              "kind": "ai6_agent_terminal",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "agent_session"
+          },
+          "doc": "Reattaches to the same provider ID after an interruption."
+        },
+        {
+          "name": "stdio",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "How the harness talks over its standard input and output, which decides the terminal\nprovider the Station gives it; the default is [`HarnessStdio::Terminal`]. A handler\ndeclares a requirement here, never a provider."
+        },
+        {
+          "name": "assistant_scripts",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "environment",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Whether the harness can run an assistant's interpreters inside its own sandbox on this\nStation, started with `environment` (as the Station would give it): `None` when it\ncan, else why not, in a sentence. The default: it cannot."
+        },
+        {
+          "name": "assistant_skills",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Whether the harness can load exactly an assistant's [`AssistantMode::skills`] and no\nother skill: `None` when it can, else why not, in a sentence; a Station installs no\nskill for a handler that cannot. The default: it cannot."
+        },
+        {
+          "name": "assistant_network",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Whether the harness can be kept to an assistant's MCP servers and the network its\n[`AssistantMode::network`] allows (nothing, for `denied`): `None` when it can, else why\nnot, in a sentence. The Station starts an assistant on a handler that cannot only when the\nnetwork is `open`, which asks nothing to be kept. The default: it cannot."
+        },
+        {
+          "name": "loadout_support",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What of a Run's [`RunLoadout`] this handler applies to its harness: each part `None`, or why\nnot, in a sentence. A Station refuses a Run whose loadout needs a part declared here as\nunsupported, unless the loadout accepts that part as unenforced; the handler refuses it too,\nso a runner that never asked starts nothing the loadout needs and cannot get. The default:\nnone of it."
+        },
+        {
+          "name": "weakenings",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Each way this handler's settings are looser than its default, one line each, for the\nStation to report. The default: none."
+        },
+        {
+          "name": "clearance_refusal",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "clearance",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Why this handler, with its settings, would refuse a Mission's Run at `clearance`, in a\nsentence; `None` when it holds such a Run to what the clearance promises. A route of\nan Agent that would be refused is passed over. The default: it can hold any."
+        },
+        {
+          "name": "read_only_refusal",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Why this handler cannot hold a Mission's Run to reading at [`READ_CLEARANCE`] and then\ngive it the Mission's tools on a resume of the same Run, in a sentence; `None` when it\ncan. The default: it cannot say it can, so a Mission whose plan is reviewed does not start\non it."
+        },
+        {
+          "name": "start_options",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "environment",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What a Run on the account behind `environment` (the variables a Run would start with)\ncan start with: the models, efforts, modes, other options and sessions, each as the\nharness says it with no model turn. The default answers every part unknown, saying the\nhandler does not describe its options; a handler declares [`Answer::NotSupported`] for\nwhat its harness has no such thing as, and never infers it from a missing report. A\nhandler never puts a credential from `environment` in its answer."
+        },
+        {
+          "name": "run_record",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "query",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Where the harness keeps its own record of the Run `query` names, when it keeps one\nand the file is there; the Station reads it as that Run's context. The default:\nnone, and the Station keeps its event stream instead."
+        },
+        {
+          "name": "program",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The program the harness is started as, a name looked up on the Run's `PATH` or a\npath, so a Station can say a harness cannot be found before it asks a terminal to start\nit. The default: `None`, and the Station does not look."
+        },
+        {
+          "name": "image_input",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Why the harness cannot be shown images, in a sentence; `None` when it reads a message in\nthe [content form](super::content), and gives its images to the model with the text. The\ndefault: it cannot."
+        },
+        {
+          "name": "session_commands",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Which [`SessionCommand`]s the handler carries out on a live Run, so the Station can ask\nfor a compaction or a clear before it starts a fresh Run. The default: none. A handler\nthat lists one reads the message [`SessionCommand::encode`] makes, and refuses the form\nit cannot act on; it never gives it to the model as words.\n\n[`SessionCommand`]: super::session_command::SessionCommand\n[`SessionCommand::encode`]: super::session_command::SessionCommand::encode"
+        },
+        {
+          "name": "usage_support",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What the harness can report of its account's usage, known before anything starts. A\nhandler whose `needs_turn` is set learns its usage only from a turn's events, and the\nStation never asks it to [`read`](Self::usage) one; `needs_run` is for one that\nlearns it once a run is open. The default: it reports nothing."
+        },
+        {
+          "name": "usage",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "environment",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The usage of the account behind `environment` (the variables a Run would start with),\nread with no model turn. The report holds the account's buckets, each with the models it\ncovers, how much is used and when it refills; a handler never puts a credential from\n`environment` in it. The default: this handler reports no usage."
+        }
+      ]
+    },
+    {
+      "name": "ai6_agent_terminal",
+      "floor_hash": 1539397898,
+      "object": true,
+      "doc": "The object handle AgentHandlers use to ask AI6's selected terminal provider to spawn.",
+      "slots": [
+        {
+          "name": "spawn",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "spec",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "ai6_terminal_run"
+          },
+          "doc": "Starts a terminal process through AI6's selected Terminal provider."
+        },
+        {
+          "name": "spawn_private",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "spec",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "ai6_terminal_run"
+          },
+          "doc": "Starts a command the handler runs for itself, through the same provider: its output goes\nto the handler alone, never to the Run's viewers, its watchdog or operator input. For\na probe, whose output can hold what no viewer may read."
+        }
+      ]
+    },
+    {
+      "name": "ai6_terminal",
+      "floor_hash": 3690241982,
+      "object": false,
+      "doc": "Starts programs on terminals.",
+      "slots": [
+        {
+          "name": "spawn",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "spec",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "ai6_terminal_run"
+          },
+          "doc": "Starts `spec` (a [`Spec`] as a value) and hands over its run."
+        },
+        {
+          "name": "tty",
+          "required": false,
+          "fallible": false,
+          "args": [],
+          "answer": {
+            "type": "bool"
+          },
+          "doc": "Whether a program started here has a terminal for its standard input and output. A\nprovider that gives it plain pipes (`pipe`) answers `false`; the default is `true`."
+        }
+      ]
+    },
+    {
+      "name": "ai6_terminal_run",
+      "floor_hash": 3148381037,
+      "object": true,
+      "doc": "One running program on one terminal. Every slot takes `&self`, so a caller may\nwrite, resize or kill from one thread while another blocks in `read`.",
+      "slots": [
+        {
+          "name": "pid",
+          "required": true,
+          "fallible": false,
+          "args": [],
+          "answer": {
+            "type": "i64"
+          },
+          "doc": "The program's process id."
+        },
+        {
+          "name": "read",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "dst",
+              "type": "bytes_mut"
+            },
+            {
+              "name": "timeout_ms",
+              "type": "i64"
+            }
+          ],
+          "answer": {
+            "type": "i64"
+          },
+          "doc": "Copies output into `dst`: the byte count, `0` once no more can ever arrive, or\n[`READ_TIMED_OUT`] after `timeout_ms` milliseconds with nothing. A provider whose\noutput can stay open after its program has exited (ConPTY) answers `0` once the program\nhas exited and its output is drained."
+        },
+        {
+          "name": "write",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "data",
+              "type": "bytes"
+            }
+          ],
+          "doc": "Input, as typed at the terminal; all of it, or an error."
+        },
+        {
+          "name": "resize",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "rows",
+              "type": "i64"
+            },
+            {
+              "name": "cols",
+              "type": "i64"
+            }
+          ]
+        },
+        {
+          "name": "kill",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "doc": "Ends the program and every process it started. Idempotent."
+        },
+        {
+          "name": "exit_status",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "timeout_ms",
+              "type": "i64"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Waits up to `timeout_ms` (0 polls) and answers an [`ExitInfo`] as a value."
+        }
+      ]
+    },
+    {
+      "name": "ai6_safehouse",
+      "floor_hash": 4168913036,
+      "object": false,
+      "doc": "Makes safe houses for Missions.",
+      "slots": [
+        {
+          "name": "open",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "spec",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "ai6_safehouse_run"
+          },
+          "doc": "Opens the safe house described by `spec` (a [`SafeHouseSpec`] as a value)."
+        }
+      ]
+    },
+    {
+      "name": "ai6_safehouse_run",
+      "floor_hash": 1018608612,
+      "object": true,
+      "doc": "One Mission's safe house. Every slot takes `&self`.",
+      "slots": [
+        {
+          "name": "info",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Answers a [`SafeHouseInfo`] as a value."
+        },
+        {
+          "name": "changes",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Answers a [`ChangeLog`] as a value: the changes since the base, newest first.\nEmpty when the provider has no history."
+        },
+        {
+          "name": "finish",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Removes an untouched isolated safe house and retains one that holds work; answers\na [`SafeHouseReport`] as a value. Idempotent; a safe house in place is left alone."
+        },
+        {
+          "name": "checkpoint",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "spec",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Saves the work so far where another Station can fetch it, as `spec` (a\n[`CheckpointSpec`] as a value) says, without touching the working directory, and\nanswers a [`SafeHouseCheckpoint`] as a value. Unsupported unless the provider has it."
+        },
+        {
+          "name": "diff",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "bytes",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Answers a [`SafeHouseDiff`] as a value: the change since the base, at most `bytes` of it.\nUnsupported unless the provider has history."
+        },
+        {
+          "name": "exports",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Answers a [`SafeHouseExports`] as a value: what of the work exists only here.\nUnsupported unless the provider can tell; a caller then treats all of it as\nunexported."
+        },
+        {
+          "name": "discard",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "doc": "Removes an isolated safe house whatever it holds: its working directory and, for a\nversion-control provider, the Mission's branch. A safe house in place is refused.\nUnsupported unless the provider has it."
+        }
+      ]
+    },
+    {
+      "name": "ai6_theater_provider",
+      "floor_hash": 102960253,
+      "object": false,
+      "doc": "Makes and destroys Theaters for single Missions.",
+      "slots": [
+        {
+          "name": "capabilities",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Answers the [`Capabilities`] of the Theaters it makes, without making one."
+        },
+        {
+          "name": "create",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Makes `request` (a [`TheaterRequest`] as a value) and answers a [`MadeTheater`]. Asked\nagain for a name it already made, it answers that one."
+        },
+        {
+          "name": "destroy",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "name",
+              "type": "str"
+            }
+          ],
+          "doc": "Destroys the Theater `name`; one already gone is not an error."
+        },
+        {
+          "name": "list",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "template",
+              "type": "str"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Answers [`MadeTheaters`]: every Theater it made from `template` that still exists."
+        }
+      ]
+    },
+    {
+      "name": "ai6_source",
+      "floor_hash": 1962417369,
+      "object": false,
+      "doc": "A tracker or CI system that supplies work. What is written back to a tracker goes through\nthe [`Tracker`](super::tracker::Tracker) kind.",
+      "slots": [
+        {
+          "name": "poll",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Returns the items that changed since `request.cursor` and match the filters the\nprovider was configured with. Blocks for the duration of the network exchange."
+        },
+        {
+          "name": "board_url",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The page where people read this instance's issues as a board, from its own settings and\nwith no request to the tracker; `None` when the provider names none."
+        },
+        {
+          "name": "issue_templates",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The text of the project's issue templates, read through the tracker: a hidden comment an\nitem carries from one of them is the template's own, and vetting does not hold it.\nEmpty when the provider has no templates or the project has none."
+        }
+      ]
+    },
+    {
+      "name": "ai6_tracker",
+      "floor_hash": 11669220,
+      "object": false,
+      "doc": "An issue tracker that is read, commented on and written to on demand.\n\nA call the instance cannot make fails with `GUATIAO_ERR_UNSUPPORTED` and a message\nnaming what it can do; an item outside the instance's repository or project fails with\n`GUATIAO_ERR_BAD_VALUE` and a message that starts `foreign item`.",
+      "slots": [
+        {
+          "name": "capabilities",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "item",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Returns what the instance can do; `item` adds the answers that depend on one issue."
+        },
+        {
+          "name": "issue",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "item",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Reads one issue."
+        },
+        {
+          "name": "replies",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Lists the comments made after `request.since` on the issues it names."
+        },
+        {
+          "name": "pull_for_branch",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "branch",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The open pull request whose head is `branch` in this instance's repository, as its\nitem ID; `None` when there is none or the instance has no pull requests."
+        },
+        {
+          "name": "post",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "post",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Posts a comment, or edits the one `post.edit` names."
+        },
+        {
+          "name": "update",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "update",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "Changes labels, workflow state or assignees."
+        },
+        {
+          "name": "create",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "spec",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Creates an issue and returns it, with its parent when one was attached."
+        },
+        {
+          "name": "link",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "link",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "doc": "Links two issues, or an issue and an address elsewhere."
+        }
+      ]
+    },
+    {
+      "name": "ai6_secret",
+      "floor_hash": 2241544374,
+      "object": false,
+      "doc": "Reads secrets by key, and may lease, revoke and store them.",
+      "slots": [
+        {
+          "name": "read",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "ask",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "sensitive": true,
+          "doc": "Reads `ask` (a [`SecretAsk`] as a value) and answers a [`SecretRead`]. An error's text\nnever holds a value: AI6 withholds it from people anyway."
+        },
+        {
+          "name": "fields",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The JSON Schema, as a value, of the fields one secret names besides `key`. A field may\nnot take a name in [`RESERVED_FIELDS`]. The default declares none."
+        },
+        {
+          "name": "lease",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "ask",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "sensitive": true,
+          "doc": "Leases `ask` (a [`SecretLeaseAsk`] as a value) and answers a [`SecretLeased`]. A\nprovider that does not lease leaves the default, and is read instead."
+        },
+        {
+          "name": "revoke",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "lease",
+              "type": "str"
+            }
+          ],
+          "doc": "Revokes the lease `lease`; one already gone is not an error."
+        },
+        {
+          "name": "store",
+          "required": false,
+          "fallible": true,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "sensitive": true,
+          "doc": "Keeps `request` (a [`SecretStore`] as a value) and answers a [`SecretStored`]."
+        }
+      ]
+    }
+  ]
+}
