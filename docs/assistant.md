@@ -238,6 +238,7 @@ says so. When the person signs out, her tools stop working.
 | `agent_roles`, `quarantines`, `placement_preview`, `station_settings` | Operation and Station settings |
 | `profile` | Who the person is and what they may do |
 | `oo_preferences` | The person's own Outer Office preferences (theme, wallpaper, polling, page sizes), or none saved; never another person's |
+| `agent_links` | The links from your own agents: label, the relay key's peer ID, pending (not yet confirmed and given no tools), connected or revoked; never the one-time code |
 | `field_guide` | A page of this guide |
 | `overlays` | The overlays each Station reported at its last check-in |
 | `mission_search`, `mission_products`, `mission_reports`, `mission_reviews`, `mission_ledger`, `mission_control_status` | Missions searched by Operation, Agent, state, handle, ticket and words; what a Mission produced, the Reports it filed, its review gates, its ledger, and how a control asked of it came out |
@@ -269,7 +270,7 @@ is only a proposal, or it is excluded with its reason. The table is
 and fails, naming the route, when one has neither. What is excluded: the Station channel, sign-in
 and session routes, sockets, her own transport and the Liaison endpoint, by prefix; and by route
 what carries a secret or a credential (a new key, a second factor, an account's certificate pins, the sign-in policy, a terminal attach token, a
-page's hand-off token, the secrets API), her own conversation records, how a page is shared, and
+page's hand-off token, the code that links an own agent, the secrets API), her own conversation records, how a page is shared, and
 the import of a file the person chose.
 
 Results reach her as data, marked as such: briefs, issue bodies and Agent output inside them
@@ -322,6 +323,8 @@ Moneypenny changes nothing herself. Her write tools only propose:
 | `propose_compartment_change` | A compartment set or removed, a cover or a read-in added or removed | `compartment.manage` |
 | `propose_key_revoke` | One of your own API keys revoked (an account manager's: anyone's) | none to propose; the route decides when you confirm |
 | `propose_oo_preferences` | Your Outer Office preferences replaced. The card shows each changed field before and after; Confirm saves them as you | none to propose; the route decides when you confirm |
+| `propose_agent_link_accept` | A pending link to your own agent confirmed, after you checked its peer ID | `assistant.own_agent`, which the route checks again when you confirm |
+| `propose_agent_link_revoke` | A link to your own agent revoked: it is closed and its tool tokens withdrawn when you confirm | none to propose; the route decides (your own, or `account.manage` for anyone's) |
 | `propose_library_approval` | A library a Station found, approved by its digest and the trust shown on the card | `plugin.manage` on `config:plugin` and `station.read` on the Station |
 | `propose_mcp_tools` | Listing a configured MCP server's tools on a named Station. Confirm starts the server's configured command there, lists its tools and stops it | `config.read` on `config:mcp` |
 | `propose_resources_apply` | Several roster records (operations, agents, roles, covers or your own `assistant` settings, at most `[assistant.gateway] apply_records` of them) applied at once, all or none. The card shows what each would create or change, and what it loosens, from a dry run made as you | `roster.manage` for every kind it takes, which is what the route asks of each kind named; the configuration families that need `config.manage` (secrets, providers, the Station's own tables) are not offered |
@@ -1266,69 +1269,110 @@ records who each key belongs to. **No conversation runs on a link yet**, and no 
 code is asked of the gateway's own route, below.
 
 ```sh
-ai6 theater dial --url wss://ORIGIN/v1/assistant/agent-link --peer GATEWAY_ID     --code CODE --label "my laptop" -- AGENT_COMMAND ARGS...
+echo CODE | ai6 theater dial --url wss://ORIGIN/v1/assistant/agent-link --peer GATEWAY_ID \
+    --code - --label "my laptop" -- AGENT_COMMAND ARGS...
+ai6 theater dial --url wss://ORIGIN/v1/assistant/agent-link --peer GATEWAY_ID \
+    --code-file code.txt --label "my laptop" -- AGENT_COMMAND ARGS...
 ```
 
-The first link carries `--code` and `--label` in the `acp/1` stream's metadata; later starts prove the key
-alone and leave them out. The key is the person's link identity (`--identity FILE`, else the one in their
-home directory, made the first time; Noise unless `--method webcrypto`). `--peer` pins the gateway, so the
-agent is not handed to another remote; `--any-paired-peer` accepts the peers this person has paired
-instead. After a lost link the command dials again with a growing wait (`--backoff-start-seconds`,
-`--max-backoff-seconds`) and keeps the agent running meanwhile. It ends with the agent's exit status, or 2
-when the remote proves another key or does not accept the agent.
+The code is read from the first line of standard input (`--code -`) or of a file (`--code-file`), and
+never from the argument list, where every process on the machine can read it: `--code CODE` is refused. The
+first link carries it and `--label` in the `acp/1` stream's metadata; later starts prove the key alone and
+leave them out. The command prints its own peer ID, `this agent's peer ID: sha256:…`, which the person
+checks against the link their page lists before confirming it. The key is the person's link identity
+(`--identity FILE`, else the one in their home directory, made the first time; Noise unless
+`--method webcrypto`). `--peer` pins the gateway, so the agent is not handed to another remote;
+`--any-paired-peer` accepts the peers this person has paired instead. After a lost link the command dials
+again with a growing wait (`--backoff-start-seconds`, `--max-backoff-seconds`) and keeps the agent running
+meanwhile. It ends with the agent's exit status, or 2 when the remote proves another key or does not
+accept the agent.
 
 ### Linking it
 
 A person who holds `assistant.own_agent` on `config:assistant` (every seeded role does; see
 [Access](access.md#the-access-policy)) asks for a code with their sign-in token, and gives it to the
-command once:
+command once. Linking needs the action; cutting a link off does not, so a person who lost it still lists
+and revokes their own links.
 
 | Route | Needs | Answers |
 | --- | --- | --- |
 | `POST /v1/user/assistant/agent-links` | a signed-in person holding `assistant.own_agent` | `{code, expires_at, gateway_peer_id}`: the one-time code, when it lapses (Unix seconds) and the gateway's key ID to give `--peer`; `409` naming `links_per_person` when the person already holds that many links, `503` when she is not served |
-| `GET /v1/user/assistant/agent-links` | the same | `{links: [{link_id, label, peer_id, created_at, last_seen, revoked_at, connected}]}`, the person's own, revoked ones included |
-| `DELETE /v1/user/assistant/agent-links/{id}` | the same, and the link is theirs (another person's is `404`) | `{revoked, link_id, tokens_withdrawn}`: the link is closed and the tool tokens given to its agent are withdrawn before this answers; the key then needs a new code |
-| `GET /v1/assistant/agent-link` | no bearer: a key proved in-band | the WebSocket the command dials, a [link](https://github.com/Boriken-Dev/cabuya) whose peers prove their keys inside it (Noise, or WebCrypto where a key was made so), so it holds through a proxy that ends TLS |
+| `GET /v1/user/assistant/agent-links` | a signed-in person | `{links: [{link_id, person_id, label, peer_id, created_at, pending, confirmed_at, last_seen, revoked_at, connected}]}`, the person's own, revoked ones included. `?person_id=ID` or `?all=true` name others', which needs `account.manage` on `config:accounts` (`403` otherwise) and is audited `moneypenny.own_agent.listed` |
+| `POST /v1/user/assistant/agent-links/{id}/confirm` | a signed-in person holding `assistant.own_agent`, and the link is theirs (another person's is `404`; a revoked one `409`) | the link, no longer pending |
+| `DELETE /v1/user/assistant/agent-links/{id}` | a signed-in person whose link it is, or `account.manage` on `config:accounts` (anyone else's is `404`) | `{revoked, link_id, tokens_withdrawn, audited}`: the record is revoked, the link closed and the tool tokens given to its agent withdrawn before this answers, and only then audited: a failure to write the audit record is reported in `audited` and does not undo the revoke. The key then needs a new code |
+| `GET /v1/assistant/agent-link` | no bearer: a key proved in-band | the WebSocket the command dials, a [link](https://github.com/Boriken-Dev/cabuya) whose peers prove their keys inside it, so it holds through a proxy that ends TLS. The gateway proves by Noise, and a relay whose key proves by WebCrypto is not admitted |
 
-What each side keeps. The gateway holds a code only as a SHA-256 digest, in memory, for
-`code_ttl` and one use, and a person has one at a time: asking again replaces it, and a restart
-forgets it. The Registry holds, for a link, the relay's public key ID, its label and the person it
-belongs to; no code, secret or key material. The relay keeps its private key. Nothing the gateway
+A new link is **pending**: it connects, and is given no tools until the person confirms it in the app or
+with the confirm route, after checking that its peer ID is the one the command printed. Moneypenny reads
+the list with `agent_links` and proposes `propose_agent_link_accept` and `propose_agent_link_revoke`, each
+the person's own Confirm. Only the code itself is kept out of her reach.
+
+What each side keeps. The Registry holds a code only as a SHA-256 digest, for `code_ttl` and one use, and a
+person has one at a time: asking again replaces it. It is spent in the same write that stores the link, so
+two gateways cannot both bind it. For a link it holds the relay's public key ID, its label and the person
+it belongs to: no code, secret or key material. The relay keeps its private key. Nothing the gateway
 stores can bind another relay or sign in as the person.
 
-How a key is admitted:
+How a connection is admitted:
 
 1. A key that proved itself and has a link of a person who still holds the action is admitted, and
-   may open the `acp/1` stream that carries the agent's JSON-RPC lines. Each connect asks the directory
-   and the policy again, and a running link is asked each second, so a person who loses the action,
-   or whose link is revoked, is closed within a second (a revoke closes it at once).
-2. Any other key may open one `acp/1` stream whose metadata is `{"code": CODE, "label": NAME}`. A good
-   code binds that key to the person who asked for it as a new link, once, and only if that person still
-   holds the action and has a place left (`links_per_person`). A code used twice, one past
-   `code_ttl`, one that was never issued and a stream with none are all refused with the same words
-   ("that code is not good"), and the connection is closed. A connection that has said nothing in
-   `hello_timeout` is closed, and past `unlinked` connections that are neither admitted nor refused yet, new
-   ones are turned away with `429`.
+   may open the `acp/1` stream that carries the agent's JSON-RPC lines. It uses no place of the
+   unlinked ones. Each connect asks the directory and the policy again, and a running link is asked each
+   second, so a person who loses the action, or whose link is revoked on this or another gateway, is
+   closed within about a second (a revoke on this gateway closes it at once). A link holds one
+   connection: a new one replaces the old, and a person's links hold at most `connections_per_person`
+   between them.
+2. Any other key may open one `acp/1` stream whose metadata is `{"code": CODE, "label": NAME}`, and holds
+   a place (`unlinked`, `unlinked_per_address` from one address) while it does. A good code binds that key
+   to the person who asked for it as a new, pending link, once, and only if that person still holds the
+   action and has a place left (`links_per_person`). A code used twice, one past `code_ttl` and one that was
+   never issued are refused with the same words ("that code is not good"). A stream with no code is
+   refused at admission. Either closes the connection at once, and neither is audited one by one: they are
+   counted against the address in the gateway's login limits, which holds an address off with `429` and
+   a `Retry-After` once it has been refused too often, and written to the audit log as one
+   `moneypenny.own_agent.refused` record per address per `refusal_window`, with a count of the rest at the
+   next window.
 3. A revoked key is no one's: it has the same one stream for a new code.
 
+A socket that says nothing costs the gateway a task and no thread; it may hold at most
+`sockets_per_address` sockets from one address, must send its first message and finish its proof within
+`proof_timeout`, and a key without a link must have presented its code within `hello_timeout` of the socket
+opening in all. The link's loop runs on a thread of its own, not on the pool the Registry routes use.
+
 Every step is audited on `config:assistant`, and never with a code: `moneypenny.own_agent.code_created`,
-`.linked`, `.refused` (with the reason), `.connected`, `.disconnected` and `.revoked`. An audit record that
-cannot be written stops the step: a link that was bound but could not be audited is revoked at once.
+`.linked`, `.refused`, `.connected`, `.disconnected`, `.confirmed`, `.listed` and `.revoked`. An audit record
+that cannot be written stops a code, a link, a connect or a confirm, and a link that was bound but could not
+be audited is revoked at once; a revoke, which cuts access off, goes first.
+
+Several gateways may serve the link route over one Registry. They share the codes and the links, and a
+revoke made on one reaches a connection held by another within about a second. Each proves itself with its
+own key unless they share one: set `[unex] agent_link_identity` in `ai6.cfg` to one key file on all of them,
+or have each relay pin the gateway it dials (`--peer`). A relay that pins one gateway's ID will refuse
+another's.
 
 | Setting | Default | `[assistant.own_agent]` |
 | --- | --- | --- |
 | A code lasts | 300 seconds, once | `code_ttl` |
 | Links a person holds at once (a revoked one frees its place) | 4 | `links_per_person` |
+| Live connections a person's links hold between them | 4 | `connections_per_person` |
 | The longest message on a link | 1 MiB | `frame_bytes` |
 | A connection says hello within | 30 seconds | `hello_timeout` |
+| A key is proved within | 5 seconds | `proof_timeout` |
+| Sockets proving a key, per address | 32 | `sockets_per_address` |
+| Connections of keys without a link, in all and per address | 8 and 2 | `unlinked`, `unlinked_per_address` |
+| Refused codes of an address are audited as one record per | 60 seconds | `refusal_window` |
 | A permission request their agent forwards waits | 120 seconds, then it is refused | `permission_timeout` (read by the conversation that runs on the link) |
 | A quiet link is checked every | 30 seconds; three silent ones close it | `idle_ping` |
-| Connections that are not yet a person's link | 8 | `unlinked` |
 
-Raising `code_ttl`, `links_per_person`, `frame_bytes`, `hello_timeout`, `permission_timeout` or
-`unlinked` loosens the link, and the roster editor reports it as it does any other raised bound; `none`
-removes a count. A key that is trusted is a key kept somewhere: whoever holds the
-relay's private key is that person's agent, so keep it as private as the agent's own login.
+Revoked links are kept for the person to see for `[registry.limits.agent_links] revoked_keep` (90 days) and
+removed by the next bind after that; only links that stand count against `links`. A row of the Registry
+that cannot be read counts as standing for its key and person, so it cannot be bound around.
+
+Raising a count or a time in the table loosens the link, and the roster editor reports it as it does any
+other raised bound, except for `idle_ping` and `refusal_window`, which pace; `none` removes a count. The
+settings are read when a socket opens, from the gateway's loaded roster, so a socket that is not yet
+accepted never reads the roster. A key that is trusted is a key kept somewhere: whoever holds the relay's
+private key is that person's agent, so keep it as private as the agent's own login.
 
 ## In the app
 
