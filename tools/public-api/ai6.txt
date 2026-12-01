@@ -2169,6 +2169,14 @@ pub fn ai6::directorates::m::provider_secrets::SecretBearing<'_>::redact(&self, 
 pub fn ai6::directorates::m::provider_secrets::SecretBearing<'_>::resolve(&self, &mut serde_json::map::Map<alloc::string::String, serde_json::value::Value>, &dyn core::ops::function::Fn(&ai6::bootstrap::SecretRef) -> core::result::Result<zeroize::Zeroizing<alloc::string::String>, alloc::string::String>) -> core::result::Result<(), alloc::string::String>
 pub const ai6::directorates::m::provider_secrets::REDACTED: &str
 pub mod ai6::directorates::m::records
+pub enum ai6::directorates::m::records::EditorForm
+pub ai6::directorates::m::records::EditorForm::AccessRole
+pub ai6::directorates::m::records::EditorForm::AccessRule
+pub ai6::directorates::m::records::EditorForm::Account
+pub ai6::directorates::m::records::EditorForm::AccountGroups
+pub ai6::directorates::m::records::EditorForm::AgentRole
+impl ai6::directorates::m::records::EditorForm
+pub fn ai6::directorates::m::records::EditorForm::form(self) -> core::result::Result<ai6::directorates::m::records::RecordForm, ai6::directorates::m::records::RecordFormError>
 #[non_exhaustive] pub struct ai6::directorates::m::records::RecordForm
 pub ai6::directorates::m::records::RecordForm::form: serde_json::value::Value
 pub ai6::directorates::m::records::RecordForm::key: ai6::directorates::m::records::RecordKey
