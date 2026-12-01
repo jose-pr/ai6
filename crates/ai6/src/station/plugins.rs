@@ -1,6 +1,7 @@
 //! Guatiao provider discovery and construction for the daemon.
 
 mod sources;
+pub use sources::BundleLimits;
 #[cfg(test)]
 mod sources_tests;
 
@@ -124,6 +125,7 @@ pub struct PluginPolicy {
     verified_dir: Option<PathBuf>,
     keep_verified: KeepVerified,
     source_settings: BTreeMap<String, guatiao::Map>,
+    bundle_limits: BundleLimits,
 }
 
 impl Default for PluginPolicy {
@@ -135,6 +137,7 @@ impl Default for PluginPolicy {
             verified_dir: None,
             keep_verified: KeepVerified::default(),
             source_settings: BTreeMap::new(),
+            bundle_limits: BundleLimits::default(),
         }
     }
 }
@@ -151,6 +154,7 @@ impl PluginPolicy {
             verified_dir: Some(verified_dir.into()),
             keep_verified: KeepVerified::default(),
             source_settings: BTreeMap::new(),
+            bundle_limits: BundleLimits::default(),
         }
     }
 
@@ -209,9 +213,18 @@ impl PluginPolicy {
         self
     }
 
+    /// Sets how much a script library may hold before it is read; each limit raised above its
+    /// default is reported as a weakening by every scan.
+    #[must_use]
+    pub fn bundle_limits(mut self, limits: BundleLimits) -> Self {
+        self.bundle_limits = limits;
+        self
+    }
+
     /// Configures the source files of type `serves` (`python`, `js`, ...) with `settings`, as
     /// their own documentation names the keys (`isolation`, `paths`, `home`, `limits`). The
-    /// scan sets `manifests` and `kinds` itself, over any given here.
+    /// scan sets `manifests` and `kinds` itself: `dirs` and `manifests` given here are dropped and
+    /// reported, since they would name libraries no pin covers.
     #[must_use]
     pub fn source_settings(mut self, serves: impl Into<String>, settings: guatiao::Map) -> Self {
         self.source_settings.insert(serves.into(), settings);
@@ -331,7 +344,12 @@ impl Plugins {
         register_builtins(&mut registry);
         let mut summary = PluginScanSummary {
             profile: policy.profile.as_str().to_owned(),
-            weakened: policy.pins.weakenings(),
+            weakened: policy
+                .pins
+                .weakenings()
+                .into_iter()
+                .chain(policy.bundle_limits.weakenings())
+                .collect(),
             ..PluginScanSummary::default()
         };
         let mut search = SearchPath::new();
@@ -361,7 +379,11 @@ impl Plugins {
                     });
                 }
             }
-            scripts.extend(sources::unchecked(paths, &mut summary));
+            scripts.extend(sources::unchecked(
+                paths,
+                &policy.bundle_limits,
+                &mut summary,
+            ));
         } else {
             let mut chosen = Vec::new();
             for candidate in candidates(paths, &mut summary) {
@@ -1594,7 +1616,8 @@ fn clear_verified(
 
 /// Whether `path` is named as [`copy_verified`] names a copy.
 fn is_verified_copy(path: &Path) -> bool {
-    let expected = if path.is_dir() {
+    let is_dir = std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
+    let expected = if is_dir {
         sources::SCRIPT_COPY
     } else {
         DLL_EXTENSION
@@ -1608,7 +1631,7 @@ fn is_verified_copy(path: &Path) -> bool {
 
 /// Removes a copy unless a process holds it ([`hold_copy`]).
 fn remove_copy(copy: &Path) -> std::io::Result<()> {
-    if copy.is_dir() {
+    if std::fs::symlink_metadata(copy)?.is_dir() {
         let held = File::open(copy.join(".held"))?;
         held.try_lock().map_err(|error| match error {
             TryLockError::WouldBlock => std::io::Error::other("another process holds it"),
@@ -1645,7 +1668,8 @@ fn provider_library_name(path: &Path) -> std::io::Result<String> {
         .file_name()
         .is_some_and(|name| sources::is_manifest_name(&name.to_string_lossy()));
     if is_manifest {
-        let script = sources::read_manifest(path).map_err(|_| not_one())?;
+        let script =
+            sources::read_manifest(path, &BundleLimits::default()).map_err(|_| not_one())?;
         if !script.kinds.iter().any(|kind| is_ai6_kind(kind)) {
             return Err(not_one());
         }
@@ -1672,7 +1696,7 @@ pub fn pin_entry(path: &Path) -> std::io::Result<LibraryPin> {
     let file = provider_library_name(path)?;
     Ok(LibraryPin::digest(
         file,
-        library_pin(&sources::pinned_bytes(path)?),
+        PeerId::from_bytes(sources::pinned_sha256(path)?),
     ))
 }
 
@@ -1698,6 +1722,7 @@ pub fn check_libraries(paths: &[PathBuf], pins: &PinSet) -> PluginScanSummary {
         verified_dir: None,
         keep_verified: KeepVerified::default(),
         source_settings: BTreeMap::new(),
+        bundle_limits: BundleLimits::default(),
     };
     let mut summary = PluginScanSummary {
         profile: policy.profile.as_str().to_owned(),
@@ -1785,7 +1810,7 @@ impl PublisherSigner {
     /// signature cannot be written.
     pub fn sign(&self, path: &Path) -> std::io::Result<PathBuf> {
         let file = provider_library_name(path)?;
-        let sha256: [u8; 32] = sha2::Sha256::digest(sources::pinned_bytes(path)?).into();
+        let sha256 = sources::pinned_sha256(path)?;
         let signature = self.0.sign(&publisher_message(&file, &sha256));
         let written = path.with_file_name(format!("{file}.sig"));
         coqui_peer::file::replace(

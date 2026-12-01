@@ -5,12 +5,12 @@
 //! `rhai`, `wasm`, `remote`): it is code the Station runs, so it is pinned by the digest of its
 //! bytes, signed by a publisher, copied and refused exactly as a provider library is. A *script
 //! library* is a manifest (`NAME.guatiao`, TOML) and the files under its `paths`: it is pinned,
-//! keyed by the manifest's file name, by the digest of one byte string made from the manifest and
-//! those files ([`bundle_bytes`]), and under `strict` it is served from a copy under that digest.
+//! keyed by the manifest's file name, by a SHA-256 over the manifest and those files
+//! ([`bundle_sha256`]), and under `strict` it is served from a copy under that digest.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::File;
-use std::io::Write as _;
+use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 
 use guatiao::library::Registry;
@@ -19,7 +19,7 @@ use sha2::Digest as _;
 
 use super::{
     FoundLibrary, LibraryCheck, PeerId, PinCheck, PluginPolicy, PluginProfile, PluginScanSummary,
-    hold_copy, is_ai6_kind, library_pin, verify_ed25519,
+    hold_copy, is_ai6_kind, verify_ed25519,
 };
 
 /// The extension a verified copy of a script library's directory carries.
@@ -29,8 +29,58 @@ pub(super) const SCRIPT_COPY: &str = "script";
 /// from the copy. It is not part of the bundle.
 const HELD: &str = ".held";
 
-/// Directory names a bundle leaves out: what an interpreter writes next to the code it ran.
-const GENERATED: [&str; 1] = ["__pycache__"];
+/// The directory an interpreter writes bytecode into next to the code it ran: never part of a
+/// library, since what it holds is code no pin covers.
+const GENERATED: &str = "__pycache__";
+
+/// What a script library may hold before it is read: a library over any of these is refused
+/// without reading its files. The defaults are strict; raising one is reported as a weakening.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BundleLimits {
+    /// The most bytes a manifest may have.
+    pub manifest_bytes: u64,
+    /// The most bytes the files of one library may have in all.
+    pub total_bytes: u64,
+    /// The most files one library may have (guatiao's own limit).
+    pub files: u32,
+    /// The deepest directory under the manifest's, counting the manifest's as 0 (guatiao's own).
+    pub depth: u32,
+}
+
+impl Default for BundleLimits {
+    fn default() -> Self {
+        Self {
+            manifest_bytes: 1 << 20,
+            total_bytes: 512 << 20,
+            files: 10_000,
+            depth: 8,
+        }
+    }
+}
+
+impl BundleLimits {
+    /// One line for each limit raised above its default.
+    pub(super) fn weakenings(&self) -> Vec<String> {
+        let default = Self::default();
+        let mut lines = Vec::new();
+        let mut raised = |name: &str, now: u64, was: u64| {
+            if now > was {
+                lines.push(format!(
+                    "script library limit {name} is raised to {now} (default {was})"
+                ));
+            }
+        };
+        raised(
+            "manifest_bytes",
+            self.manifest_bytes,
+            default.manifest_bytes,
+        );
+        raised("total_bytes", self.total_bytes, default.total_bytes);
+        raised("files", self.files.into(), default.files.into());
+        raised("depth", self.depth.into(), default.depth.into());
+        lines
+    }
+}
 
 /// Whether `name` is a manifest's file name: `X.guatiao`, `X.guatiao.N` or `X.guatiao.N.M`.
 pub(super) fn is_manifest_name(name: &str) -> bool {
@@ -66,12 +116,31 @@ pub(super) struct Script {
     pub serves: String,
     /// The kinds its providers serve.
     pub kinds: Vec<String>,
-    /// Where its code is, relative to the manifest.
+    /// Where its code is, relative to the manifest; `["."]` when it names none.
     pub paths: Vec<String>,
+    /// The library's `module`, which a source joins onto each of `paths`.
+    pub module: Option<String>,
+    /// A JavaScript library's entry file, relative to the manifest.
+    pub main: Option<String>,
+    /// A `remote` library's server program and arguments, which the Station runs.
+    pub child: Option<Vec<String>>,
+    /// The limits it was read under, which its files are walked under.
+    limits: BundleLimits,
 }
 
 /// Reads the manifest at `path`: TOML, with or without a `#!toml` first line.
-pub(super) fn read_manifest(path: &Path) -> Result<Script, String> {
+pub(super) fn read_manifest(path: &Path, limits: &BundleLimits) -> Result<Script, String> {
+    let meta = std::fs::symlink_metadata(path).map_err(|error| error.to_string())?;
+    if meta.file_type().is_symlink() {
+        return Err("the manifest is a symbolic link".to_owned());
+    }
+    if meta.len() > limits.manifest_bytes {
+        return Err(format!(
+            "the manifest has {} bytes, over the limit of {}",
+            meta.len(),
+            limits.manifest_bytes
+        ));
+    }
     let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
     let body = match text.split_once('\n') {
         Some((first, rest)) if first.trim() == "#!toml" => rest,
@@ -99,133 +168,336 @@ pub(super) fn read_manifest(path: &Path) -> Result<Script, String> {
             Some(_) => Err(format!("`{key}` is not a list of text")),
         }
     };
+    let text_of = |key: &str| -> Result<Option<String>, String> {
+        match table.get(key) {
+            None => Ok(None),
+            Some(toml::Value::String(text)) => Ok(Some(text.clone())),
+            Some(_) => Err(format!("`{key}` is not text")),
+        }
+    };
     let serves = table
         .get("type")
         .and_then(toml::Value::as_str)
         .ok_or("`type` is missing or not text")?
         .to_owned();
+    // An empty `paths` is the manifest's directory, as guatiao reads it.
+    let paths = match text_list("paths")? {
+        Some(paths) if !paths.is_empty() => paths,
+        _ => vec![".".to_owned()],
+    };
+    let file = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("the manifest's file name is not UTF-8")?
+        .to_owned();
     Ok(Script {
         manifest: path.to_path_buf(),
-        file: path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .ok_or("no file name")?,
+        file,
         serves,
         kinds: text_list("kinds")?.unwrap_or_default(),
-        paths: text_list("paths")?.unwrap_or_else(|| vec![".".to_owned()]),
+        paths,
+        module: text_of("module")?,
+        main: text_of("main")?,
+        child: text_list("child")?,
+        limits: *limits,
     })
+}
+
+/// Whether `name` is a plain name a source may join onto a directory: no separator, drive or
+/// stream colon, NUL or `..`, and not empty.
+fn plain_name(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || name.contains(['/', '\\', ':', '\0'])
+        || name.contains("..")
+        || Path::new(name).is_absolute()
+    {
+        return Err(format!(
+            "`{name}` is not a plain name: it is empty, or holds `/`, `\\`, `:` or `..`"
+        ));
+    }
+    Ok(())
+}
+
+/// `entry` as a `/` path of normal components under the manifest's directory (`""` for it).
+fn normal_entry(entry: &str) -> Result<String, String> {
+    if entry.contains([':', '\0']) || (cfg!(not(windows)) && entry.contains('\\')) {
+        return Err(format!("its `paths` entry `{entry}` holds `:` or `\\`"));
+    }
+    let mut parts = Vec::new();
+    for part in Path::new(entry).components() {
+        match part {
+            Component::Normal(name) => parts.push(
+                name.to_str()
+                    .ok_or_else(|| format!("its `paths` entry `{entry}` is not UTF-8"))?
+                    .to_owned(),
+            ),
+            Component::CurDir => {}
+            _ => {
+                return Err(format!(
+                    "its `paths` entry `{entry}` leaves the manifest's directory"
+                ));
+            }
+        }
+    }
+    Ok(parts.join("/"))
 }
 
 /// Every file a manifest's library is made of, by its name relative to the manifest's directory
 /// with `/` as the separator: the manifest, and every file under each of its `paths`.
 ///
+/// Nothing is read but metadata, and a library over a limit is refused before any file is opened.
+///
 /// # Errors
 ///
-/// A `paths` entry that leaves the manifest's directory, a symbolic link, or a file that cannot
-/// be read: a library that cannot be told from another by its bytes is not pinned.
+/// A `paths` entry that leaves the manifest's directory or has a symbolic link on its way, a
+/// symbolic link or a `__pycache__` or a name that is not UTF-8 in the tree, a limit passed, or a
+/// `module`, `main` or `child` that would run code the pin does not cover.
 pub(super) fn bundle_files(script: &Script) -> Result<BTreeMap<String, PathBuf>, String> {
     let root = script.manifest.parent().unwrap_or(Path::new("."));
-    let mut files = BTreeMap::new();
-    files.insert(script.file.clone(), script.manifest.clone());
+    let mut walk = Walk {
+        root,
+        limits: script.limits,
+        signature: format!("{}.sig", script.file),
+        files: BTreeMap::new(),
+        total: 0,
+    };
+    walk.files
+        .insert(script.file.clone(), script.manifest.clone());
     for entry in &script.paths {
-        let relative = Path::new(entry);
-        if relative
-            .components()
-            .any(|part| !matches!(part, Component::Normal(_) | Component::CurDir))
-        {
-            return Err(format!(
-                "its `paths` entry `{entry}` leaves the manifest's directory"
-            ));
+        let relative = normal_entry(entry)?;
+        let mut at = root.to_path_buf();
+        for part in relative.split('/').filter(|part| !part.is_empty()) {
+            at.push(part);
+            let meta = std::fs::symlink_metadata(&at)
+                .map_err(|error| format!("{}: {error}", at.display()))?;
+            if meta.file_type().is_symlink() {
+                return Err(format!("{} is a symbolic link", at.display()));
+            }
         }
-        collect(
-            root,
-            &root.join(relative),
-            &mut files,
-            &format!("{}.sig", script.file),
-        )?;
+        walk.visit(&at, 0)?;
     }
+    let files = walk.files;
+    validate(script, &files)?;
     Ok(files)
 }
 
-fn collect(
-    root: &Path,
-    at: &Path,
-    files: &mut BTreeMap<String, PathBuf>,
-    signature: &str,
-) -> Result<(), String> {
-    let meta =
-        std::fs::symlink_metadata(at).map_err(|error| format!("{}: {error}", at.display()))?;
-    if meta.file_type().is_symlink() {
-        return Err(format!("{} is a symbolic link", at.display()));
-    }
-    if meta.is_dir() {
-        let mut names: Vec<PathBuf> = std::fs::read_dir(at)
-            .map_err(|error| format!("{}: {error}", at.display()))?
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .collect();
-        names.sort();
-        for path in names {
-            let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-            if path.is_dir() && name.as_deref().is_some_and(|n| GENERATED.contains(&n)) {
-                continue;
-            }
-            if at == root && name.as_deref().is_some_and(|n| n == HELD || n == signature) {
-                continue;
-            }
-            collect(root, &path, files, signature)?;
+struct Walk<'a> {
+    root: &'a Path,
+    limits: BundleLimits,
+    signature: String,
+    files: BTreeMap<String, PathBuf>,
+    total: u64,
+}
+
+impl Walk<'_> {
+    fn visit(&mut self, at: &Path, depth: u32) -> Result<(), String> {
+        let meta =
+            std::fs::symlink_metadata(at).map_err(|error| format!("{}: {error}", at.display()))?;
+        if meta.file_type().is_symlink() {
+            return Err(format!("{} is a symbolic link", at.display()));
         }
-    } else if meta.is_file() {
-        let relative = at
-            .strip_prefix(root)
-            .map_err(|_| format!("{} is outside the manifest's directory", at.display()))?;
-        let name = relative
-            .components()
-            .map(|part| part.as_os_str().to_string_lossy().into_owned())
-            .collect::<Vec<_>>()
-            .join("/");
-        files.insert(name, at.to_path_buf());
+        if meta.is_dir() {
+            if depth > self.limits.depth {
+                return Err(format!(
+                    "{} is deeper than the limit of {} directories",
+                    at.display(),
+                    self.limits.depth
+                ));
+            }
+            let mut names = Vec::new();
+            for entry in
+                std::fs::read_dir(at).map_err(|error| format!("{}: {error}", at.display()))?
+            {
+                let path = entry
+                    .map_err(|error| format!("{}: {error}", at.display()))?
+                    .path();
+                let name = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .ok_or_else(|| format!("{} has a name that is not UTF-8", path.display()))?
+                    .to_owned();
+                names.push((name, path));
+            }
+            names.sort();
+            for (name, path) in names {
+                if name == GENERATED {
+                    return Err(format!(
+                        "{} holds bytecode no pin covers: remove it",
+                        path.display()
+                    ));
+                }
+                if at == self.root && (name == HELD || name == self.signature) {
+                    continue;
+                }
+                self.visit(&path, depth + 1)?;
+            }
+        } else if meta.is_file() {
+            if self.files.len() >= self.limits.files as usize {
+                return Err(format!(
+                    "more than the limit of {} files",
+                    self.limits.files
+                ));
+            }
+            self.total = self.total.saturating_add(meta.len());
+            if self.total > self.limits.total_bytes {
+                return Err(format!(
+                    "more than the limit of {} bytes ({} is the file that passes it)",
+                    self.limits.total_bytes,
+                    at.display()
+                ));
+            }
+            let relative = at
+                .strip_prefix(self.root)
+                .map_err(|_| format!("{} is outside the manifest's directory", at.display()))?;
+            let mut parts = Vec::new();
+            for part in relative.components() {
+                parts.push(
+                    part.as_os_str()
+                        .to_str()
+                        .ok_or_else(|| format!("{} has a name that is not UTF-8", at.display()))?,
+                );
+            }
+            self.files.insert(parts.join("/"), at.to_path_buf());
+        }
+        Ok(())
+    }
+}
+
+/// The extensions, and the package files, that a library of `serves` is a `module` by.
+fn module_files(serves: &str) -> Option<(&'static str, &'static str)> {
+    match serves {
+        "python" => Some(("py", "__init__.py")),
+        "lua" => Some(("lua", "init.lua")),
+        "rhai" => Some(("rhai", "")),
+        "wasm" => Some(("wasm", "")),
+        _ => None,
+    }
+}
+
+/// Refuses a manifest whose `module`, `main` or `child` names code outside the bundle: what is
+/// pinned is the files in `files`, and nothing else may be run for the library.
+fn validate(script: &Script, files: &BTreeMap<String, PathBuf>) -> Result<(), String> {
+    let entries = script
+        .paths
+        .iter()
+        .map(|entry| normal_entry(entry))
+        .collect::<Result<Vec<_>, _>>()?;
+    let under = |relative: &str| -> Vec<String> {
+        entries
+            .iter()
+            .map(|entry| {
+                if entry.is_empty() {
+                    relative.to_owned()
+                } else {
+                    format!("{entry}/{relative}")
+                }
+            })
+            .collect()
+    };
+    if let Some((extension, package)) = module_files(&script.serves) {
+        let module = script
+            .module
+            .as_deref()
+            .ok_or("its manifest names no `module`")?;
+        plain_name(module).map_err(|why| format!("its `module` {why}"))?;
+        let mut stems = vec![module.to_owned()];
+        if module.contains('.') {
+            stems.push(module.replace('.', "/"));
+        }
+        let found = stems.iter().any(|stem| {
+            let mut wanted = under(&format!("{stem}.{extension}"));
+            if !package.is_empty() {
+                wanted.extend(under(&format!("{stem}/{package}")));
+            }
+            wanted.iter().any(|name| files.contains_key(name))
+        });
+        if !found {
+            return Err(format!(
+                "its `module` `{module}` is not a file under its `paths` that the pin covers"
+            ));
+        }
+    } else if let Some(module) = &script.module {
+        plain_name(module).map_err(|why| format!("its `module` {why}"))?;
+    }
+    if script.serves == "js" {
+        let mut mains: Vec<String> = script.main.iter().cloned().collect();
+        if let Some(package) = files.get("package.json")
+            && let Ok(text) = std::fs::read_to_string(package)
+            && let Ok(json) = serde_json::from_str::<serde_json::Value>(&text)
+            && let Some(main) = json.get("main").and_then(serde_json::Value::as_str)
+        {
+            mains.push(main.to_owned());
+        }
+        for main in mains {
+            let relative = normal_entry(&main)
+                .map_err(|_| format!("its entry file `{main}` leaves the manifest's directory"))?;
+            if !files.contains_key(&relative) {
+                return Err(format!(
+                    "its entry file `{main}` is not a file the pin covers"
+                ));
+            }
+        }
     }
     Ok(())
 }
 
-/// The one byte string a script library is pinned by: for each file in name order, the name's
+/// The SHA-256 a script library is pinned by, streamed: for each file in name order, the name's
 /// length (8 bytes, big endian), the name, the content's length (8 bytes) and the content.
 ///
 /// # Errors
 ///
-/// A file that cannot be read.
-pub(super) fn bundle_bytes(files: &BTreeMap<String, PathBuf>) -> std::io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
+/// A file that cannot be read, or that changed length while it was.
+pub(super) fn bundle_sha256(files: &BTreeMap<String, PathBuf>) -> std::io::Result<[u8; 32]> {
+    let mut hash = sha2::Sha256::new();
+    let mut buffer = vec![0u8; 64 * 1024];
     for (name, path) in files {
-        let content = std::fs::read(path)?;
-        bytes.extend_from_slice(&(name.len() as u64).to_be_bytes());
-        bytes.extend_from_slice(name.as_bytes());
-        bytes.extend_from_slice(&(content.len() as u64).to_be_bytes());
-        bytes.extend_from_slice(&content);
+        let mut file = File::open(path)?;
+        let length = file.metadata()?.len();
+        hash.update((name.len() as u64).to_be_bytes());
+        hash.update(name.as_bytes());
+        hash.update(length.to_be_bytes());
+        let mut seen = 0u64;
+        loop {
+            let read = file.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            seen += read as u64;
+            if seen > length {
+                break;
+            }
+            hash.update(&buffer[..read]);
+        }
+        if seen != length {
+            return Err(std::io::Error::other(format!(
+                "{} changed while it was read",
+                path.display()
+            )));
+        }
     }
-    Ok(bytes)
+    Ok(hash.finalize().into())
 }
 
-/// The digest `script`'s library has now, read from `manifest`'s directory.
-pub(super) fn bundle_digest(manifest: &Path) -> Result<PeerId, String> {
-    let script = read_manifest(manifest)?;
-    let bytes = bundle_bytes(&bundle_files(&script)?).map_err(|error| error.to_string())?;
-    Ok(library_pin(&bytes))
+/// The digest `manifest`'s library has now, read from its directory.
+pub(super) fn bundle_digest(manifest: &Path, limits: &BundleLimits) -> Result<PeerId, String> {
+    let script = read_manifest(manifest, limits)?;
+    let sha = bundle_sha256(&bundle_files(&script)?).map_err(|error| error.to_string())?;
+    Ok(PeerId::from_bytes(sha))
 }
 
-/// The bytes of whatever is at `path` that a pin names: a library or source file's own, or a
+/// The SHA-256 a pin names for whatever is at `path`: a library or source file's own bytes, or a
 /// manifest's bundle.
-pub(super) fn pinned_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
+pub(super) fn pinned_sha256(path: &Path) -> std::io::Result<[u8; 32]> {
     let is_manifest = path
         .file_name()
         .is_some_and(|name| is_manifest_name(&name.to_string_lossy()));
     if !is_manifest {
-        return std::fs::read(path);
+        return Ok(sha2::Sha256::digest(std::fs::read(path)?).into());
     }
     let other = |message: String| std::io::Error::new(std::io::ErrorKind::InvalidInput, message);
-    let script = read_manifest(path).map_err(other)?;
-    bundle_bytes(&bundle_files(&script).map_err(other)?)
+    let script = read_manifest(path, &BundleLimits::default()).map_err(other)?;
+    let files = bundle_files(&script).map_err(other)?;
+    bundle_sha256(&files)
 }
 
 /// The manifests on `paths`: in each directory entry and its immediate subdirectories, and each
@@ -236,7 +508,8 @@ pub(super) fn manifests(paths: &[PathBuf]) -> Vec<PathBuf> {
         path.is_file()
             && path
                 .file_name()
-                .is_some_and(|name| is_manifest_name(&name.to_string_lossy()))
+                .and_then(|name| name.to_str())
+                .is_some_and(is_manifest_name)
     };
     for entry in paths {
         if entry.is_dir() {
@@ -294,10 +567,47 @@ pub(super) fn source_of(path: &Path) -> Option<String> {
     probed.declared.values("source").next().map(str::to_owned)
 }
 
+/// What the pin set says about the program a `remote` manifest's `child` runs: `Ok` when it is an
+/// absolute path to a file the pin set accepts as a library, else why not.
+fn child_pinned(child: &[String], policy: &PluginPolicy) -> Result<(), String> {
+    let program = child.first().ok_or("its `child` names no program")?;
+    let path = Path::new(program);
+    if !path.is_absolute() {
+        return Err(format!(
+            "its `child` program `{program}` is not an absolute path"
+        ));
+    }
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("its `child` program has no UTF-8 file name")?;
+    let sha: [u8; 32] = sha2::Sha256::digest(
+        std::fs::read(path).map_err(|error| format!("its `child` program: {error}"))?,
+    )
+    .into();
+    let signature = std::fs::read(path.with_file_name(format!("{name}.sig"))).ok();
+    match policy
+        .pins
+        .check_digested(name, &[], &sha, signature.as_deref(), &verify_ed25519)
+    {
+        PinCheck::Accepted(_) => Ok(()),
+        PinCheck::Unpinned => Err(format!(
+            "its `child` program `{program}` is not pinned as a library ({})",
+            PeerId::from_bytes(sha)
+        )),
+        PinCheck::Refused(why) => Err(format!(
+            "its `child` program `{program}` is not accepted by its pin ({why})"
+        )),
+    }
+}
+
 /// Checks each manifest on `paths` against `policy`, as a provider library is checked, and
 /// returns the ones to serve. Under `strict` an accepted library is copied into the verified
 /// directory (when `copy`) and served from the copy; `found_at` records copy to original for the
 /// clearing of old copies.
+///
+/// A library that cannot be pinned (a `paths` entry that escapes, a link, a `module` outside the
+/// bundle, a limit passed) is refused under every profile that checks.
 pub(super) fn check_scripts(
     paths: &[PathBuf],
     policy: &PluginPolicy,
@@ -309,7 +619,7 @@ pub(super) fn check_scripts(
     let mut accepted = Vec::new();
     for manifest in manifests(paths) {
         let shown = manifest.display().to_string();
-        let script = match read_manifest(&manifest) {
+        let script = match read_manifest(&manifest, &policy.bundle_limits) {
             Ok(script) => script,
             Err(why) => {
                 summary.skipped.push(format!("{shown}: {why}"));
@@ -323,39 +633,48 @@ pub(super) fn check_scripts(
             continue;
         }
         let gathered = bundle_files(&script).and_then(|files| {
-            bundle_bytes(&files)
-                .map(|bytes| (files, bytes))
+            bundle_sha256(&files)
+                .map(|sha| (files, sha))
                 .map_err(|error| format!("{}: {error}", manifest.display()))
         });
-        let (files, bytes) = match gathered {
+        let (files, sha256) = match gathered {
             Ok(gathered) => gathered,
-            Err(why) if policy.profile == PluginProfile::Strict => {
+            Err(why) => {
                 summary
                     .refused
                     .push(format!("{shown}: cannot be pinned: {why}"));
                 continue;
             }
-            Err(why) => {
-                // Not strict: it loads from where it is, and the pin cannot be checked.
-                summary.weakened.push(format!(
-                    "script library {} cannot be pinned ({why}) and loads because the plugin profile is {}",
-                    script.file,
-                    policy.profile.as_str()
-                ));
-                accepted.push(Accepted {
-                    manifest: manifest.clone(),
-                    shown,
-                    serves: script.serves,
-                });
-                continue;
-            }
         };
-        let sha256: [u8; 32] = sha2::Sha256::digest(&bytes).into();
+        if let Some(child) = &script.child {
+            let verdict = if policy.profile == PluginProfile::Strict {
+                child_pinned(child, policy)
+            } else {
+                Ok(())
+            };
+            match verdict {
+                Err(why) => {
+                    summary.refused.push(format!("{shown}: {why}"));
+                    continue;
+                }
+                Ok(()) if policy.profile != PluginProfile::Strict => {
+                    summary.weakened.push(format!(
+                        "script library {} runs the local program `{}` (`child`), which no pin covers, because the plugin profile is {}",
+                        script.file,
+                        child.first().map_or("", String::as_str),
+                        policy.profile.as_str()
+                    ));
+                }
+                Ok(()) => {}
+            }
+        }
         let digest = PeerId::from_bytes(sha256);
         let signature = std::fs::read(manifest.with_file_name(format!("{}.sig", script.file))).ok();
+        // Only the SHA-256 is known to the pin check: the files are not held in one buffer, so
+        // a pin by another digest cannot match.
         let check = policy.pins.check_digested(
             &script.file,
-            &bytes,
+            &[],
             &sha256,
             signature.as_deref(),
             &verify_ed25519,
@@ -479,11 +798,22 @@ fn found_script(
     {
         return;
     }
+    let mut declared = vec![format!("type={}", script.serves)];
+    if let Some(module) = &script.module {
+        declared.push(format!("module={module}"));
+    }
+    if let Some(main) = &script.main {
+        declared.push(format!("main={main}"));
+    }
+    declared.push(format!("paths={}", script.paths.join(",")));
+    if let Some(child) = &script.child {
+        declared.push(format!("child={}", child.join(" ")));
+    }
     summary.found.push(FoundLibrary {
         file: script.file.clone(),
         digest,
         kinds: script.kinds.clone(),
-        declared: vec![format!("type={}", script.serves)],
+        declared,
         verdict: verdict.to_owned(),
         signed: signature.is_some(),
         publisher: signature
@@ -496,8 +826,52 @@ fn found_script(
     });
 }
 
+/// Every entry under `dir` (files, and the directories that hold them) by `/` name; a link is an
+/// error.
+fn entries(dir: &Path, prefix: &str, out: &mut BTreeSet<String>) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().into_string().map_err(|_| {
+            std::io::Error::other("an entry of the copy has a name that is not UTF-8")
+        })?;
+        let relative = if prefix.is_empty() {
+            name
+        } else {
+            format!("{prefix}/{name}")
+        };
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            return Err(std::io::Error::other("the copy holds a symbolic link"));
+        }
+        out.insert(relative.clone());
+        if kind.is_dir() {
+            entries(&entry.path(), &relative, out)?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether `copy` holds the bundle's files and nothing else: no entry outside it, so a copy
+/// someone added to is never reused.
+fn exactly(copy: &Path, files: &BTreeMap<String, PathBuf>) -> bool {
+    let mut allowed: BTreeSet<String> = BTreeSet::from([HELD.to_owned()]);
+    for name in files.keys() {
+        let mut at = String::new();
+        for part in name.split('/') {
+            if !at.is_empty() {
+                at.push('/');
+            }
+            at.push_str(part);
+            allowed.insert(at.clone());
+        }
+    }
+    let mut found = BTreeSet::new();
+    entries(copy, "", &mut found).is_ok() && found == allowed
+}
+
 /// Writes the bundle into `directory` as `sha256-HEX.script/`, unless a copy of that name already
-/// holds the digest, and returns it with a shared lock held on it. On Unix the copy is read-only.
+/// holds exactly the bundle, and returns it with a shared lock held on it. The copy is read-only,
+/// and on Windows reachable by its owner alone.
 fn copy_bundle(
     directory: &Path,
     digest: &PeerId,
@@ -510,9 +884,15 @@ fn copy_bundle(
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700))?;
     }
+    #[cfg(windows)]
+    restrict_to_owner(directory)?;
     let target = directory.join(format!("sha256-{}.{SCRIPT_COPY}", digest.hex()));
-    let whole = |at: &Path| bundle_digest(&at.join(&script.file)).is_ok_and(|held| held == *digest);
-    if target.is_dir() && whole(&target) {
+    let whole = |at: &Path| {
+        exactly(at, files)
+            && bundle_digest(&at.join(&script.file), &script.limits)
+                .is_ok_and(|held| held == *digest)
+    };
+    if std::fs::symlink_metadata(&target).is_ok_and(|meta| meta.is_dir()) && whole(&target) {
         return Ok((target.clone(), hold_copy(&target.join(HELD))));
     }
     let partial = directory.join(format!(
@@ -520,7 +900,7 @@ fn copy_bundle(
         std::process::id(),
         digest.hex().get(..12).unwrap_or("copy")
     ));
-    if partial.exists() {
+    if std::fs::symlink_metadata(&partial).is_ok() {
         make_writable(&partial)?;
         std::fs::remove_dir_all(&partial)?;
     }
@@ -531,7 +911,7 @@ fn copy_bundle(
             std::fs::create_dir_all(parent)?;
         }
         let mut copy = File::create(&to)?;
-        copy.write_all(&std::fs::read(from)?)?;
+        std::io::copy(&mut File::open(from)?, &mut copy)?;
         copy.sync_all()?;
     }
     File::create(partial.join(HELD))?;
@@ -540,7 +920,7 @@ fn copy_bundle(
         std::fs::remove_dir_all(&partial)?;
         return Err(std::io::Error::other("changed after it was verified"));
     }
-    if target.exists() {
+    if std::fs::symlink_metadata(&target).is_ok() {
         make_writable(&target)?;
         std::fs::remove_dir_all(&target)?;
     }
@@ -552,10 +932,37 @@ fn copy_bundle(
     Ok((target.clone(), hold_copy(&target.join(HELD))))
 }
 
+/// Leaves `directory` (and what is made in it) reachable by the current account alone: its
+/// inherited access is removed and only the account is granted.
+#[cfg(windows)]
+fn restrict_to_owner(directory: &Path) -> std::io::Result<()> {
+    let user = std::env::var("USERNAME").map_err(|_| std::io::Error::other("no USERNAME"))?;
+    let account = match std::env::var("USERDOMAIN") {
+        Ok(domain) if !domain.is_empty() => format!("{domain}\\{user}"),
+        _ => user,
+    };
+    let status = std::process::Command::new("icacls")
+        .arg(directory)
+        .args(["/inheritance:r", "/grant:r"])
+        .arg(format!("{account}:(OI)(CI)F"))
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(
+            "the verified directory could not be restricted to its owner",
+        ))
+    }
+}
+
 #[cfg(unix)]
 fn walk_permissions(path: &Path, dir: u32, file: u32) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    if path.is_dir() {
+    let meta = std::fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() {
+        return Err(std::io::Error::other("the copy holds a symbolic link"));
+    }
+    if meta.is_dir() {
         // The directory must stay writable while its entries change.
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
         for entry in std::fs::read_dir(path)? {
@@ -567,13 +974,36 @@ fn walk_permissions(path: &Path, dir: u32, file: u32) -> std::io::Result<()> {
     }
 }
 
+/// Sets the read-only attribute of every file under `path` (never following a link).
+#[cfg(windows)]
+fn walk_attributes(path: &Path, read_only: bool) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() {
+        return Err(std::io::Error::other("the copy holds a symbolic link"));
+    }
+    if meta.is_dir() {
+        for entry in std::fs::read_dir(path)? {
+            walk_attributes(&entry?.path(), read_only)?;
+        }
+        Ok(())
+    } else {
+        let mut permissions = meta.permissions();
+        permissions.set_readonly(read_only);
+        std::fs::set_permissions(path, permissions)
+    }
+}
+
 /// Makes `path` and everything under it writable, so it can be removed.
 pub(super) fn make_writable(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         walk_permissions(path, 0o700, 0o600)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        walk_attributes(path, false)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = path;
         Ok(())
@@ -585,7 +1015,11 @@ fn make_read_only(path: &Path) -> std::io::Result<()> {
     {
         walk_permissions(path, 0o500, 0o400)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        walk_attributes(path, true)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = path;
         Ok(())
@@ -626,6 +1060,25 @@ pub(super) fn serve(
             .get(&source.serves)
             .cloned()
             .unwrap_or_else(Map::new);
+        // The scan alone says which libraries a source serves: a directory or a manifest an
+        // operator names here would load code no pin covers.
+        for key in ["dirs", "manifests"] {
+            if config.remove(key).is_some() {
+                summary.failed.push(format!(
+                    "source settings for `{}` name `{key}`, which the scan sets itself: ignored",
+                    source.serves
+                ));
+            }
+        }
+        if source.serves == "python" {
+            if config.get("isolation").is_none() {
+                config.set("isolation", "isolated");
+            }
+            summary.notes.push(format!(
+                "{}: PYTHONPYCACHEPREFIX cannot be set: the source ignores PYTHON* variables and takes no setting for it; under strict the verified copy is read-only, so no bytecode is written beside the code",
+                source.shown
+            ));
+        }
         let list = |items: Vec<Value>| VecDeque::from(items).to_value();
         let configured = list(manifests).and_then(|manifests| {
             config.set("manifests", manifests);
@@ -674,11 +1127,15 @@ pub(super) fn serve(
 }
 
 /// The manifests on `paths` with no check, as the `off` profile takes them.
-pub(super) fn unchecked(paths: &[PathBuf], summary: &mut PluginScanSummary) -> Vec<Accepted> {
+pub(super) fn unchecked(
+    paths: &[PathBuf],
+    limits: &BundleLimits,
+    summary: &mut PluginScanSummary,
+) -> Vec<Accepted> {
     let mut accepted = Vec::new();
     for manifest in manifests(paths) {
         let shown = manifest.display().to_string();
-        match read_manifest(&manifest) {
+        match read_manifest(&manifest, limits) {
             Ok(script) if script.kinds.iter().any(|kind| is_ai6_kind(kind)) => {
                 accepted.push(Accepted {
                     manifest,

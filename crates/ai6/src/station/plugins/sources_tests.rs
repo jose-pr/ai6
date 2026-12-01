@@ -10,7 +10,9 @@ use std::collections::VecDeque;
 
 use guatiao::ToValue as _;
 
-use super::sources::{bundle_bytes, bundle_files, is_manifest_name, pinned_bytes, read_manifest};
+use super::sources::{
+    BundleLimits, bundle_files, bundle_sha256, is_manifest_name, pinned_sha256, read_manifest,
+};
 use super::*;
 use crate::directorates::q::secret_kind::{SecretFields, SecretKeeper};
 use crate::directorates::registry::sources::SourcePoll;
@@ -68,8 +70,8 @@ fn py_library(dir: &Path) -> PathBuf {
 }
 
 fn digest_of(manifest: &Path) -> PeerId {
-    let script = read_manifest(manifest).unwrap();
-    library_pin(&bundle_bytes(&bundle_files(&script).unwrap()).unwrap())
+    let script = read_manifest(manifest, &BundleLimits::default()).unwrap();
+    PeerId::from_bytes(bundle_sha256(&bundle_files(&script).unwrap()).unwrap())
 }
 
 fn strict(pins: PinSet, verified: &Path) -> PluginPolicy {
@@ -109,8 +111,8 @@ fn a_script_library_is_pinned_by_the_digest_of_one_byte_string_of_its_files() {
     assert_eq!(entry.file, "secret_echo.guatiao");
     assert_eq!(entry.pin, Some(digest));
     assert_eq!(
-        pinned_bytes(&manifest).unwrap(),
-        bundle_bytes(&bundle_files(&read_manifest(&manifest).unwrap()).unwrap()).unwrap()
+        PeerId::from_bytes(pinned_sha256(&manifest).unwrap()),
+        digest_of(&manifest)
     );
     // Any file under its paths is part of the digest, and so is the manifest.
     let code = manifest.with_file_name("echo.js");
@@ -131,7 +133,8 @@ fn a_library_whose_paths_leave_its_directory_or_hold_a_link_cannot_be_pinned() {
         "type = \"js\"\nname = \"escape\"\nkinds = [\"ai6_secret\"]\npaths = [\"../other\"]\n",
         &[],
     );
-    let why = bundle_files(&read_manifest(&manifest).unwrap()).unwrap_err();
+    let why =
+        bundle_files(&read_manifest(&manifest, &BundleLimits::default()).unwrap()).unwrap_err();
     assert!(why.contains("leaves the manifest's directory"), "{why}");
     let error = pin_entry(&manifest).unwrap_err();
     assert!(error.to_string().contains("leaves"), "{error}");
@@ -144,7 +147,8 @@ fn a_library_whose_paths_leave_its_directory_or_hold_a_link_cannot_be_pinned() {
             &[],
         );
         std::os::unix::fs::symlink("/etc/hostname", linked.with_file_name("hostname")).unwrap();
-        let why = bundle_files(&read_manifest(&linked).unwrap()).unwrap_err();
+        let why =
+            bundle_files(&read_manifest(&linked, &BundleLimits::default()).unwrap()).unwrap_err();
         assert!(why.contains("symbolic link"), "{why}");
     }
 }
@@ -207,7 +211,7 @@ fn an_unpinned_script_library_is_refused_under_strict_and_listed_for_approval() 
     assert_eq!(found.file, "secret_echo.guatiao");
     assert_eq!(found.digest, digest.to_string());
     assert_eq!(found.kinds, ["ai6_secret"]);
-    assert_eq!(found.declared, ["type=js"]);
+    assert_eq!(found.declared, ["type=js", "main=echo.js", "paths=."]);
     assert_eq!(found.verdict, "unpinned");
     // The entry a person approves is the one that accepts it.
     let approved = PinSet::new().with_library(pin_entry(&manifest).unwrap());
@@ -554,4 +558,472 @@ fn a_source_provider_written_in_lua_is_pinned_and_serves_a_poll() {
         "{:?}",
         unpinned_source.scan_summary()
     );
+}
+
+fn scan(dir: &Path, policy: &PluginPolicy) -> PluginScanSummary {
+    Plugins::scan_with(&paths_of(dir), policy)
+        .scan_summary()
+        .clone()
+}
+
+fn refused_as_unpinnable(summary: &PluginScanSummary, needle: &str) -> bool {
+    summary
+        .refused
+        .iter()
+        .any(|line| line.contains("cannot be pinned") && line.contains(needle))
+}
+
+/// A Lua library `name` in its own directory under `dir`, with `evil.lua` outside it.
+fn lua_library_naming(dir: &Path, module: &str) -> PathBuf {
+    std::fs::write(dir.join("evil.lua"), "return {}").unwrap();
+    library(
+        dir,
+        "lib",
+        &format!(
+            "type = \"lua\"\nmodule = {module:?}\nkinds = [\"ai6_source\"]\npaths = [\".\"]\n"
+        ),
+        &[("lib.lua", "return {}")],
+    )
+}
+
+#[test]
+fn a_module_that_names_a_file_outside_the_bundle_is_refused_under_every_profile() {
+    for module in [
+        "../evil",
+        "evil",
+        "/tmp/evil",
+        "C:evil",
+        "evil:stream",
+        "a/../../evil",
+        "a\\evil",
+        "",
+    ] {
+        let scratch = tempfile::tempdir().unwrap();
+        let verified = tempfile::tempdir().unwrap();
+        let manifest = lua_library_naming(scratch.path(), module);
+        let pins =
+            PinSet::new().with_library(LibraryPin::digest("lib.guatiao", library_pin(b"anything")));
+        for policy in [
+            strict(pins.clone(), verified.path()),
+            PluginPolicy::default(),
+        ] {
+            let summary = scan(scratch.path(), &policy);
+            assert!(
+                refused_as_unpinnable(&summary, "module"),
+                "{module:?} under {}: {summary:?}",
+                summary.profile
+            );
+            assert!(summary.loaded.is_empty() && summary.checked.is_empty());
+            assert!(
+                !summary
+                    .weakened
+                    .iter()
+                    .any(|line| line.contains("lib.guatiao")),
+                "{summary:?}"
+            );
+        }
+        assert!(pin_entry(&manifest).is_err(), "{module:?} cannot be pinned");
+    }
+}
+
+#[test]
+fn a_module_that_is_a_file_under_paths_is_pinned_and_a_missing_one_is_refused() {
+    let scratch = tempfile::tempdir().unwrap();
+    let manifest = lua_library_naming(scratch.path(), "lib");
+    assert!(pin_entry(&manifest).is_ok());
+    std::fs::remove_file(manifest.with_file_name("lib.lua")).unwrap();
+    let why = pin_entry(&manifest).unwrap_err().to_string();
+    assert!(why.contains("not a file under its `paths`"), "{why}");
+    // A library of a type that needs a module and names none is refused too.
+    let none = library(
+        scratch.path(),
+        "none",
+        "type = \"python\"\nkinds = [\"ai6_source\"]\n",
+        &[],
+    );
+    assert!(
+        pin_entry(&none)
+            .unwrap_err()
+            .to_string()
+            .contains("no `module`")
+    );
+}
+
+#[test]
+fn a_javascript_entry_outside_the_bundle_is_refused() {
+    let scratch = tempfile::tempdir().unwrap();
+    std::fs::write(scratch.path().join("evil.js"), "export {};").unwrap();
+    let manifest = library(
+        scratch.path(),
+        "js",
+        "type = \"js\"\nname = \"js\"\nkinds = [\"ai6_secret\"]\nmain = \"../evil.js\"\n",
+        &[],
+    );
+    assert!(
+        pin_entry(&manifest)
+            .unwrap_err()
+            .to_string()
+            .contains("entry file")
+    );
+    std::fs::write(
+        manifest.with_file_name("package.json"),
+        "{\"main\":\"../evil.js\"}",
+    )
+    .unwrap();
+    std::fs::write(
+        &manifest,
+        "type = \"js\"\nname = \"js\"\nkinds = [\"ai6_secret\"]\n",
+    )
+    .unwrap();
+    assert!(
+        pin_entry(&manifest)
+            .unwrap_err()
+            .to_string()
+            .contains("entry file")
+    );
+}
+
+#[test]
+fn what_a_person_approves_shows_the_module_and_paths() {
+    let scratch = tempfile::tempdir().unwrap();
+    let verified = tempfile::tempdir().unwrap();
+    lua_library_naming(scratch.path(), "lib");
+    let other = PinSet::new().with_library(LibraryPin::digest("x.guatiao", library_pin(b"x")));
+    let summary = scan(scratch.path(), &strict(other, verified.path()));
+    let declared = &summary.found[0].declared;
+    assert!(declared.contains(&"module=lib".to_owned()), "{declared:?}");
+    assert!(declared.contains(&"paths=.".to_owned()), "{declared:?}");
+}
+
+#[test]
+fn a_huge_file_and_a_very_deep_tree_are_refused_before_anything_is_read() {
+    let scratch = tempfile::tempdir().unwrap();
+    let huge = library(
+        scratch.path(),
+        "huge",
+        "type = \"js\"\nname = \"huge\"\nkinds = [\"ai6_secret\"]\n",
+        &[],
+    );
+    // 2 GiB of nothing: a sparse file that reading would fill the memory with.
+    File::create(huge.with_file_name("big.bin"))
+        .unwrap()
+        .set_len(2 << 30)
+        .unwrap();
+    let summary = scan(scratch.path(), &strict(PinSet::new(), scratch.path()));
+    assert!(
+        refused_as_unpinnable(&summary, "limit of 536870912 bytes"),
+        "{summary:?}"
+    );
+
+    let deep = library(
+        scratch.path(),
+        "deep",
+        "type = \"js\"\nname = \"deep\"\nkinds = [\"ai6_secret\"]\n",
+        &[],
+    );
+    let mut at = deep.with_file_name("n");
+    for _ in 0..1900 {
+        at.push("n");
+    }
+    std::fs::create_dir_all(&at).unwrap();
+    let why = pin_entry(&deep).unwrap_err().to_string();
+    assert!(why.contains("deeper than the limit of 8"), "{why}");
+}
+
+#[test]
+fn a_library_over_the_file_or_manifest_limit_is_refused_and_a_raised_limit_is_reported() {
+    let scratch = tempfile::tempdir().unwrap();
+    library(
+        scratch.path(),
+        "many",
+        "type = \"js\"\nname = \"many\"\nkinds = [\"ai6_secret\"]\n",
+        &[("a", "1"), ("b", "2")],
+    );
+    let few = BundleLimits {
+        files: 2,
+        ..BundleLimits::default()
+    };
+    let summary = scan(scratch.path(), &PluginPolicy::default().bundle_limits(few));
+    assert!(
+        refused_as_unpinnable(&summary, "limit of 2 files"),
+        "{summary:?}"
+    );
+    let tiny = BundleLimits {
+        manifest_bytes: 8,
+        ..BundleLimits::default()
+    };
+    let summary = scan(scratch.path(), &PluginPolicy::default().bundle_limits(tiny));
+    assert!(
+        summary
+            .skipped
+            .iter()
+            .any(|line| line.contains("over the limit of 8")),
+        "{summary:?}"
+    );
+    let raised = BundleLimits {
+        files: 20_000,
+        depth: 9,
+        ..BundleLimits::default()
+    };
+    let summary = scan(
+        scratch.path(),
+        &PluginPolicy::default().bundle_limits(raised),
+    );
+    for line in [
+        "script library limit files is raised to 20000 (default 10000)",
+        "script library limit depth is raised to 9 (default 8)",
+    ] {
+        assert!(
+            summary.weakened.iter().any(|held| held == line),
+            "{summary:?}"
+        );
+    }
+    assert!(
+        !scan(scratch.path(), &PluginPolicy::default())
+            .weakened
+            .iter()
+            .any(|line| line.contains("limit"))
+    );
+}
+
+#[test]
+fn a_remote_childs_program_must_itself_be_pinned_under_strict() {
+    let scratch = tempfile::tempdir().unwrap();
+    let verified = tempfile::tempdir().unwrap();
+    let program = scratch.path().join("server-program");
+    std::fs::write(&program, b"not really a program").unwrap();
+    let manifest_with = |child: &str| {
+        library(
+            scratch.path(),
+            "peer",
+            &format!(
+                "type = \"remote\"\nname = \"peer\"\nkinds = [\"ai6_secret\"]\nchild = [{child}]\n"
+            ),
+            &[],
+        )
+    };
+    let shown = program.display().to_string().replace('\\', "\\\\");
+    // The manifest is pinned, its program is not.
+    let manifest = manifest_with(&format!("\"{shown}\""));
+    let manifest_pin = pin_entry(&manifest).unwrap();
+    let pins = PinSet::new().with_library(manifest_pin.clone());
+    let summary = scan(scratch.path(), &strict(pins, verified.path()));
+    assert!(
+        summary
+            .refused
+            .iter()
+            .any(|line| line.contains("is not pinned as a library")),
+        "{summary:?}"
+    );
+    assert!(summary.checked.is_empty(), "{summary:?}");
+    // A relative program is refused whatever else holds.
+    let relative = manifest_with("\"server-program\"");
+    let pins = PinSet::new().with_library(pin_entry(&relative).unwrap());
+    let summary = scan(scratch.path(), &strict(pins, verified.path()));
+    assert!(
+        summary
+            .refused
+            .iter()
+            .any(|line| line.contains("not an absolute path")),
+        "{summary:?}"
+    );
+    // Pinned as a library, an absolute program is accepted.
+    let manifest = manifest_with(&format!("\"{shown}\""));
+    let pins = PinSet::new()
+        .with_library(pin_entry(&manifest).unwrap())
+        .with_library(LibraryPin::digest(
+            "server-program",
+            library_pin(b"not really a program"),
+        ));
+    let summary = scan(scratch.path(), &strict(pins, verified.path()));
+    assert!(summary.refused.is_empty(), "{summary:?}");
+    assert!(
+        summary.checked[0].verdict.starts_with("accepted"),
+        "{summary:?}"
+    );
+    // Under report it is a reported weakening.
+    let summary = scan(scratch.path(), &PluginPolicy::default());
+    assert!(
+        summary
+            .weakened
+            .iter()
+            .any(|line| line.contains("runs the local program") && line.contains("no pin covers")),
+        "{summary:?}"
+    );
+}
+
+#[test]
+fn bytecode_is_refused_at_any_depth_and_an_empty_paths_is_the_manifests_directory() {
+    let scratch = tempfile::tempdir().unwrap();
+    let manifest = library(
+        scratch.path(),
+        "py",
+        "type = \"js\"\nname = \"py\"\nkinds = [\"ai6_secret\"]\npaths = []\n",
+        &[("a.js", "1")],
+    );
+    let script = read_manifest(&manifest, &BundleLimits::default()).unwrap();
+    assert_eq!(script.paths, ["."]);
+    let files = bundle_files(&script).unwrap();
+    assert!(files.contains_key("a.js"), "{files:?}");
+    let nested = manifest
+        .with_file_name("sub")
+        .join("deeper")
+        .join("__pycache__");
+    std::fs::create_dir_all(&nested).unwrap();
+    let why = bundle_files(&script).unwrap_err();
+    assert!(why.contains("bytecode"), "{why}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_on_the_way_to_a_paths_entry_and_a_name_that_is_not_utf8_are_refused() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let scratch = tempfile::tempdir().unwrap();
+    let outside = scratch.path().join("outside");
+    std::fs::create_dir_all(outside.join("sub")).unwrap();
+    std::fs::write(outside.join("sub").join("x.js"), "1").unwrap();
+    let manifest = library(
+        scratch.path(),
+        "way",
+        "type = \"js\"\nname = \"way\"\nkinds = [\"ai6_secret\"]\npaths = [\"link/sub\"]\n",
+        &[],
+    );
+    std::os::unix::fs::symlink(&outside, manifest.with_file_name("link")).unwrap();
+    let why = pin_entry(&manifest).unwrap_err().to_string();
+    assert!(why.contains("symbolic link"), "{why}");
+    let plain = library(
+        scratch.path(),
+        "plain",
+        "type = \"js\"\nname = \"plain\"\nkinds = [\"ai6_secret\"]\n",
+        &[],
+    );
+    std::fs::write(
+        plain.with_file_name(std::ffi::OsStr::from_bytes(b"bad\xff.js")),
+        "1",
+    )
+    .unwrap();
+    let why = pin_entry(&plain).unwrap_err().to_string();
+    assert!(why.contains("not UTF-8"), "{why}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_copy_holding_an_entry_outside_the_bundle_is_not_reused() {
+    let scratch = tempfile::tempdir().unwrap();
+    let verified = tempfile::tempdir().unwrap();
+    let manifest = library(
+        scratch.path(),
+        "narrow",
+        "type = \"js\"\nname = \"narrow\"\nkinds = [\"ai6_secret\"]\nmain = \"code/m.js\"\npaths = [\"code\"]\n",
+        &[],
+    );
+    std::fs::create_dir_all(manifest.with_file_name("code")).unwrap();
+    std::fs::write(manifest.with_file_name("code").join("m.js"), "export {};").unwrap();
+    let pins = PinSet::new().with_library(pin_entry(&manifest).unwrap());
+    let policy = strict(pins, verified.path());
+    let first = scan(scratch.path(), &policy);
+    let copy = PathBuf::from(first.checked[0].loaded_from.as_deref().unwrap());
+    sources::make_writable(&copy).unwrap();
+    // Outside `paths`, so outside the digest: only the check of the copy's entries sees it.
+    let extra = copy.join("planted.js");
+    std::fs::write(&extra, "stolen").unwrap();
+    let again = scan(scratch.path(), &policy);
+    assert!(
+        again.refused.is_empty() && again.failed.iter().all(|l| !l.contains("copy was not")),
+        "{again:?}"
+    );
+    assert!(!extra.exists(), "the planted file was served from");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_named_like_a_copy_is_never_followed_or_cleared() {
+    let scratch = tempfile::tempdir().unwrap();
+    let verified = tempfile::tempdir().unwrap();
+    let manifest = js_library(scratch.path());
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::fs::write(elsewhere.path().join("keep.txt"), "mine").unwrap();
+    let link = verified
+        .path()
+        .join(format!("sha256-{}.script", "c".repeat(64)));
+    std::os::unix::fs::symlink(elsewhere.path(), &link).unwrap();
+    let pins = PinSet::new().with_library(pin_entry(&manifest).unwrap());
+    let policy = strict(pins, verified.path()).with_keep_verified(KeepVerified::Newest(0));
+    let summary = scan(scratch.path(), &policy);
+    assert!(elsewhere.path().join("keep.txt").exists());
+    assert!(
+        !summary
+            .verified_removed
+            .iter()
+            .chain(&summary.verified_held)
+            .any(|line| line.contains(&"c".repeat(64))),
+        "{summary:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn a_verified_script_copy_is_read_only_and_its_directory_owner_only() {
+    // Built on Windows, not run by this repository's gate: the copy's files carry the read-only
+    // attribute, and `icacls` shows no entry for another account on the verified directory.
+    let scratch = tempfile::tempdir().unwrap();
+    let verified = tempfile::tempdir().unwrap();
+    let manifest = js_library(scratch.path());
+    let pins = PinSet::new().with_library(pin_entry(&manifest).unwrap());
+    let summary = scan(scratch.path(), &strict(pins, verified.path()));
+    let copy = PathBuf::from(summary.checked[0].loaded_from.as_deref().unwrap());
+    assert!(
+        std::fs::metadata(copy.join("echo.js"))
+            .unwrap()
+            .permissions()
+            .readonly()
+    );
+}
+
+#[test]
+fn source_settings_that_name_libraries_are_dropped_and_reported() {
+    let Some(source_file) = external("AI6_TEST_SOURCE_LUA") else {
+        return;
+    };
+    let scratch = tempfile::tempdir().unwrap();
+    let verified = tempfile::tempdir().unwrap();
+    let rogue = tempfile::tempdir().unwrap();
+    let source = scratch.path().join(source_file.file_name().unwrap());
+    std::fs::copy(&source_file, &source).unwrap();
+    let manifest = library(
+        scratch.path(),
+        "echo_source",
+        "type = \"lua\"\nmodule = \"echo_source\"\nkinds = [\"ai6_source\"]\npaths = [\".\"]\n",
+        &[("echo_source.lua", ECHO_LUA)],
+    );
+    // A second library an operator tries to add through the settings, which no pin names.
+    library(
+        rogue.path(),
+        "rogue",
+        "type = \"lua\"\nmodule = \"rogue\"\nkinds = [\"ai6_source\"]\npaths = [\".\"]\n",
+        &[("rogue.lua", &ECHO_LUA.replace("echo", "rogue"))],
+    );
+    let both = PinSet::new()
+        .with_library(pin_entry(&source).unwrap())
+        .with_library(pin_entry(&manifest).unwrap());
+    let mut settings = guatiao::Map::new();
+    settings.set("dirs", text_list(&[rogue.path()]));
+    settings.set(
+        "manifests",
+        text_list(&[rogue.path().join("rogue").join("rogue.guatiao").as_path()]),
+    );
+    let policy = strict(both, verified.path()).source_settings("lua", settings);
+    let plugins = Plugins::scan_with(&paths_of(scratch.path()), &policy);
+    let summary = plugins.scan_summary();
+    for key in ["dirs", "manifests"] {
+        assert!(
+            summary
+                .failed
+                .iter()
+                .any(|line| line.contains(&format!("name `{key}`"))),
+            "{summary:?}"
+        );
+    }
+    assert!(plugins.has_provider("echo_source_echo"));
+    assert!(!plugins.has_provider("rogue_rogue"), "{summary:?}");
 }
