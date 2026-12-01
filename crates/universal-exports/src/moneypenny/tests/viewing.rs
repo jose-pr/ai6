@@ -47,6 +47,9 @@ pub(super) async fn get_with(
         .build()
         .unwrap()
         .get(url);
+    if is_frame_address(url) && !headers.iter().any(|(name, _)| *name == "sec-fetch-dest") {
+        request = request.header("sec-fetch-dest", "document");
+    }
     if let Some(cookie) = cookie {
         request = request.header("cookie", format!("{PAGE_COOKIE}={cookie}"));
     }

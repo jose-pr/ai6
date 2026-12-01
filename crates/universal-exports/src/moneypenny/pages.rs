@@ -1557,12 +1557,47 @@ fn top_level(headers: &HeaderMap) -> bool {
         == Some("document")
 }
 
-/// Whether a request for a frame is a browser loading a page: a navigation or a frame, or a
-/// client that sends no `Sec-Fetch-Dest`.
-fn loads_as_page(headers: &HeaderMap) -> bool {
-    headers
+/// What a request for a frame is.
+enum Loads {
+    /// A browser loading the page: a navigation, or a frame of the pages' own address.
+    Page,
+    /// A request that says nothing of what it loads (a script's `fetch` is `empty`, but a client
+    /// that sends no `Sec-Fetch-Dest` could be anything): it opens nothing and records nothing.
+    Unknown,
+    /// Another site's `<img>`, `<script>`, `fetch` or `<iframe>`.
+    Elsewhere,
+}
+
+/// Classifies a request for a frame by `Sec-Fetch-Dest`: `document` is a browser navigating, and
+/// `iframe` only counts when the site that framed it is this origin, since another site's frame
+/// would otherwise write an "opened" audit record and mint a view token for whoever it reaches.
+fn loads(headers: &HeaderMap) -> Loads {
+    let site = headers
+        .get("sec-fetch-site")
+        .and_then(|value| value.to_str().ok());
+    match headers
         .get("sec-fetch-dest")
-        .is_none_or(|dest| dest == "document" || dest == "iframe")
+        .and_then(|value| value.to_str().ok())
+    {
+        None => Loads::Unknown,
+        Some("document") => Loads::Page,
+        Some("iframe") if site == Some("same-origin") => Loads::Page,
+        Some(_) => Loads::Elsewhere,
+    }
+}
+
+/// What a request that names no destination is given: a page with a link, which a browser opens
+/// as a navigation. It looks nothing up, so it says nothing of whether the page exists.
+fn open_link(gateway: &Gateway, id: &str) -> Response {
+    let base = pages_base(gateway);
+    let html = format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Open this page</title>\
+</head><body><p><a href=\"{base}/p/{id}/\">Open this page</a></p></body></html>",
+        id = percent(id),
+    );
+    let mut response = (StatusCode::OK, html).into_response();
+    *response.headers_mut() = frame_headers(&base);
+    response
 }
 
 #[derive(Deserialize, Default)]
@@ -1799,10 +1834,12 @@ async fn frame(
         let network = query.network.as_deref();
         return handed_off(&gateway, &id, token, network, &method, &headers, false).await;
     }
-    // Another site's `<img>` or `<script>` for this address would otherwise write an "opened"
-    // audit record and mint a view token for the person whose cookie it carries.
-    if !loads_as_page(&headers) {
-        return gone();
+    // Another site's `<img>`, `<script>` or `<iframe>` for this address would otherwise write an
+    // "opened" audit record and mint a view token for the person whose cookie it carries.
+    match loads(&headers) {
+        Loads::Page => {}
+        Loads::Unknown => return open_link(&gateway, &id),
+        Loads::Elsewhere => return gone(),
     }
     let (store, page, viewer, limits) =
         match asked(&gateway, &id, &headers, (connection, certificates)).await {

@@ -1141,9 +1141,11 @@ therefore not signed in as the link's person on a GET: it is shown "You are sign
 X; this link is for Y. Continue as Y?" with a button (a form post of the pages' own address, with
 no script, refused from another site) that signs it in as Y, and the hand-off is used only then.
 A browser with no page cookie, or the same person's, takes it as before. A request for a
-page's frame from another site's `<img>`, `<script>` or `fetch` (`Sec-Fetch-Dest` other than
-`document` or `iframe`) is answered as a page that does not exist, so it writes no "opened" audit
-record and mints no view token.
+page's frame opens it only as a navigation (`Sec-Fetch-Dest: document`) or as a frame of the
+pages' own origin (`iframe` with `Sec-Fetch-Site: same-origin`); another site's `<img>`, `<script>`,
+`fetch` or `<iframe>` is answered as a page that does not exist, and a request that names no
+destination is given a plain page with a link to open it. None of them writes an "opened" audit
+record or mints a view token.
 The web app on the API's own origin needs none, and opens the plain address (`{"handoff": false}`).
 
 None of these counts under `/v1`: the API keeps its bearer token, and a request carrying only a

@@ -369,8 +369,35 @@ async fn review_another_sites_request_for_the_frame_writes_no_audit_and_mints_no
         assert_eq!(answer.status(), StatusCode::NOT_FOUND, "{dest}");
     }
     assert_eq!(audits(&served, "moneypenny.page.opened").len(), before);
-    for dest in ["document", "iframe"] {
-        let answer = get_with(&frame, Some(&cookie), &[("sec-fetch-dest", dest)]).await;
+    // A frame of another site, or a same-site one, is no better than an image.
+    for site in ["cross-site", "same-site"] {
+        let answer = get_with(
+            &frame,
+            Some(&cookie),
+            &[("sec-fetch-dest", "iframe"), ("sec-fetch-site", site)],
+        )
+        .await;
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND, "iframe from {site}");
+    }
+    // A request that names no destination is given a link, and opens and records nothing.
+    let bare = reqwest::Client::new()
+        .get(&frame)
+        .header("cookie", format!("{PAGE_COOKIE}={cookie}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bare.status(), StatusCode::OK);
+    let text = bare.text().await.unwrap();
+    assert!(text.contains("Open this page"), "{text}");
+    assert!(!text.contains("<iframe"), "{text}");
+    assert_eq!(audits(&served, "moneypenny.page.opened").len(), before);
+    for (dest, site) in [("document", "cross-site"), ("iframe", "same-origin")] {
+        let answer = get_with(
+            &frame,
+            Some(&cookie),
+            &[("sec-fetch-dest", dest), ("sec-fetch-site", site)],
+        )
+        .await;
         assert_eq!(answer.status(), StatusCode::OK, "{dest}");
     }
     assert_eq!(audits(&served, "moneypenny.page.opened").len(), before + 2);

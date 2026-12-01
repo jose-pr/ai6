@@ -4968,7 +4968,10 @@ impl Plain {
                     .map(|(_, cookie)| cookie.clone()),
             ),
         };
-        let request = self.0.get(address);
+        let mut request = self.0.get(address);
+        if is_frame_address(address) {
+            request = request.header("sec-fetch-dest", "document");
+        }
         match cookie {
             // Pages on their own origin, where the test page authenticator names the viewer.
             Some(cookie) if cookie.starts_with("viewer=") => {
@@ -4978,6 +4981,14 @@ impl Plain {
             None => request,
         }
     }
+}
+
+/// Whether `address` is a private page's frame (`.../p/{id}/`), which a browser asks for as a
+/// navigation and the gateway otherwise answers with a link.
+pub(super) fn is_frame_address(address: &str) -> bool {
+    let path = address.split(['?', '#']).next().unwrap_or_default();
+    path.split_once("/p/")
+        .is_some_and(|(_, rest)| rest.ends_with('/') && !rest[..rest.len() - 1].contains('/'))
 }
 
 fn plain() -> Plain {
