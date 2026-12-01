@@ -803,6 +803,7 @@ pub ai6::directorates::m::assistant::AssistantPageLimits::title_chars: ai6::boun
 pub ai6::directorates::m::assistant::AssistantPageLimits::upload_wait: ai6::bounds::Seconds
 impl ai6::AssistantPageLimits
 pub fn ai6::AssistantPageLimits::validate(&self) -> core::result::Result<(), alloc::string::String>
+pub fn ai6::AssistantPageLimits::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
 impl core::default::Default for ai6::AssistantPageLimits
 pub fn ai6::AssistantPageLimits::default() -> Self
 pub struct ai6::directorates::m::assistant::AssistantSettings
@@ -12958,6 +12959,7 @@ pub ai6::AssistantPageLimits::title_chars: ai6::bounds::Limit
 pub ai6::AssistantPageLimits::upload_wait: ai6::bounds::Seconds
 impl ai6::AssistantPageLimits
 pub fn ai6::AssistantPageLimits::validate(&self) -> core::result::Result<(), alloc::string::String>
+pub fn ai6::AssistantPageLimits::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
 impl core::default::Default for ai6::AssistantPageLimits
 pub fn ai6::AssistantPageLimits::default() -> Self
 pub struct ai6::AssistantReach

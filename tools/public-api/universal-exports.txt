@@ -245,6 +245,10 @@ pub universal_exports::BoardRun::state: core::option::Option<alloc::string::Stri
 pub universal_exports::BoardRun::station_id: core::option::Option<alloc::string::String>
 pub universal_exports::BoardRun::updated_at: core::option::Option<f64>
 #[non_exhaustive] pub struct universal_exports::BoardStation
+pub universal_exports::BoardStation::agents_weakened: alloc::vec::Vec<alloc::string::String>
+pub universal_exports::BoardStation::assistant_weakened: alloc::vec::Vec<alloc::string::String>
+pub universal_exports::BoardStation::bootstrap_weakened: alloc::vec::Vec<alloc::string::String>
+pub universal_exports::BoardStation::cables_weakened: alloc::vec::Vec<alloc::string::String>
 pub universal_exports::BoardStation::capacity: usize
 pub universal_exports::BoardStation::config: core::option::Option<ai6::directorates::m::config::ConfigStatus>
 pub universal_exports::BoardStation::degraded: alloc::vec::Vec<ai6::directorates::m::placement::Degradation>
@@ -255,13 +259,17 @@ pub universal_exports::BoardStation::healthy: bool
 pub universal_exports::BoardStation::issues_weakened: alloc::vec::Vec<alloc::string::String>
 pub universal_exports::BoardStation::operations: alloc::vec::Vec<alloc::string::String>
 pub universal_exports::BoardStation::peers_weakened: alloc::vec::Vec<alloc::string::String>
+pub universal_exports::BoardStation::plugins_weakened: alloc::vec::Vec<alloc::string::String>
 pub universal_exports::BoardStation::queue: alloc::vec::Vec<universal_exports::BoardQueueEntry>
 pub universal_exports::BoardStation::resources: core::option::Option<ai6::directorates::m::placement::Resources>
 pub universal_exports::BoardStation::roles: alloc::vec::Vec<alloc::string::String>
 pub universal_exports::BoardStation::running: usize
+pub universal_exports::BoardStation::secrets_weakened: alloc::vec::Vec<alloc::string::String>
 pub universal_exports::BoardStation::seen: f64
+pub universal_exports::BoardStation::settings_status: alloc::vec::Vec<ai6::station::settings_status::SettingsNotice>
 pub universal_exports::BoardStation::station_id: alloc::string::String
 pub universal_exports::BoardStation::theaters: alloc::vec::Vec<universal_exports::BoardTheater>
+pub universal_exports::BoardStation::tls_weakened: alloc::vec::Vec<alloc::string::String>
 #[non_exhaustive] pub struct universal_exports::BoardTheater
 pub universal_exports::BoardTheater::access: alloc::string::String
 pub universal_exports::BoardTheater::agents: alloc::string::String
@@ -277,6 +285,7 @@ pub universal_exports::BoardTheater::report: core::option::Option<ai6::directora
 pub universal_exports::BoardTheater::requires: core::option::Option<ai6::directorates::q::provision::Requirements>
 pub universal_exports::BoardTheater::resources: core::option::Option<ai6::directorates::m::placement::Resources>
 pub universal_exports::BoardTheater::runs: usize
+pub universal_exports::BoardTheater::settings_status: alloc::vec::Vec<ai6::station::settings_status::SettingsNotice>
 pub universal_exports::BoardTheater::unavailable: core::option::Option<alloc::string::String>
 pub universal_exports::BoardTheater::weakened: alloc::vec::Vec<alloc::string::String>
 pub universal_exports::BoardTheater::workdir: core::option::Option<alloc::string::String>
@@ -572,6 +581,7 @@ pub universal_exports::RosterChange::weakened: alloc::vec::Vec<alloc::string::St
 pub universal_exports::RosterRecord::definition: serde_json::value::Value
 pub universal_exports::RosterRecord::key: alloc::string::String
 pub universal_exports::RosterRecord::revision: alloc::string::String
+pub universal_exports::RosterRecord::settings_differ: alloc::vec::Vec<alloc::string::String>
 #[non_exhaustive] pub struct universal_exports::RosterRecords
 pub universal_exports::RosterRecords::kind: alloc::string::String
 pub universal_exports::RosterRecords::records: alloc::vec::Vec<universal_exports::RosterRecord>
@@ -579,6 +589,7 @@ pub universal_exports::RosterRecords::revision: alloc::string::String
 pub universal_exports::RosterRecords::writable: bool
 #[non_exhaustive] pub struct universal_exports::StationBoard
 pub universal_exports::StationBoard::gateway_degraded: alloc::vec::Vec<ai6::directorates::m::placement::Degradation>
+pub universal_exports::StationBoard::gateway_settings_status: alloc::vec::Vec<ai6::station::settings_status::SettingsNotice>
 pub universal_exports::StationBoard::headquarters_station: core::option::Option<alloc::string::String>
 pub universal_exports::StationBoard::operations: alloc::vec::Vec<universal_exports::BoardOperation>
 pub universal_exports::StationBoard::stations: alloc::vec::Vec<universal_exports::BoardStation>
