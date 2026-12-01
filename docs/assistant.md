@@ -1134,7 +1134,13 @@ When a browser asks (the web app's request carries `Origin`) on the API's own or
 sets a short-lived `ai6_pages_hand` cookie (`HttpOnly`, `SameSite=Lax`) and the hand-off only works
 in a browser that sends it back, so an address sent to someone else signs them in as no one. The
 desktop app has no browser to bind, and pages on an origin of their own cannot be given the
-cookie from the API: those hand-offs stay single-use and short, nothing more. A request for a
+cookie from the API: those hand-offs stay single-use and short, nothing more, so a person who
+holds no cookie of their own can still be handed a link another person minted with no browser
+(a request with no `Origin`). A browser that already holds a page cookie of someone else is
+therefore not signed in as the link's person on a GET: it is shown "You are signed in to pages as
+X; this link is for Y. Continue as Y?" with a button (a form post of the pages' own address, with
+no script, refused from another site) that signs it in as Y, and the hand-off is used only then.
+A browser with no page cookie, or the same person's, takes it as before. A request for a
 page's frame from another site's `<img>`, `<script>` or `fetch` (`Sec-Fetch-Dest` other than
 `document` or `iframe`) is answered as a page that does not exist, so it writes no "opened" audit
 record and mints no view token.

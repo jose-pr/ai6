@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - A page hand-off is tied to the browser that asked for it (a short-lived `ai6_pages_hand` cookie, on the API's own origin), so an address sent to another person no longer signs their browser in as the sender; and a request for a page's frame that another site makes with `<img>`, `<script>` or `fetch` no longer writes an "opened" audit record or mints a view token.
 
+- A page hand-off minted with no browser (a request with no `Origin`) no longer signs a browser in as its maker over a person already signed in to pages: a browser holding another person's page cookie is asked "You are signed in to pages as X; this link is for Y. Continue as Y?" and the hand-off is used only by the button (a same-origin form post, no script). A browser with no page cookie takes it as before.
+
 - Moneypenny's SVG check refuses a backslash in an attribute value, which CSS reads as an escape (`fill="\75 rl(https://…)"`) that the textual `url(` check did not see.
 
 - Outer Office's Ctrl+K palette no longer takes the shortcut from a focused terminal or text field.

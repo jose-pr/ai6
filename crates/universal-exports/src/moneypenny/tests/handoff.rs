@@ -375,3 +375,56 @@ async fn review_another_sites_request_for_the_frame_writes_no_audit_and_mints_no
     }
     assert_eq!(audits(&served, "moneypenny.page.opened").len(), before + 2);
 }
+
+#[tokio::test]
+async fn review_a_link_does_not_replace_the_person_a_browser_is_signed_in_as_without_asking() {
+    let served = served(AssistantConfig::default()).await;
+    let id = report(&served).await;
+    let url = handed(&served, &served.operator, &id, None).await;
+    let admin = page_cookie(&served, &served.admin).await;
+
+    // A browser already signed in to pages as the administrator is asked, not signed in as the
+    // person who made the link: no cookie is set and nothing is used up.
+    let asked = get_with(&url, Some(&admin), &[("sec-fetch-dest", "document")]).await;
+    assert_eq!(asked.status(), StatusCode::OK);
+    assert!(asked.headers().get("set-cookie").is_none());
+    let text = asked.text().await.unwrap();
+    assert!(text.contains("You are signed in to pages as"), "{text}");
+    assert!(text.contains("<form method=\"post\""), "{text}");
+    assert!(!text.contains("<script"), "{text}");
+    assert!(audits(&served, "moneypenny.page.handoff_used").is_empty());
+
+    // The button is a post from the pages' own address; another site's post is refused.
+    let form = [("handoff", token_of(&url))];
+    let post = |site: &'static str| {
+        let url = url.split('?').next().unwrap().to_owned();
+        let admin = admin.clone();
+        async move {
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap()
+                .post(url)
+                .header("cookie", format!("{PAGE_COOKIE}={admin}"))
+                .header("sec-fetch-site", site)
+                .form(&form)
+                .send()
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(post("cross-site").await.status(), StatusCode::NOT_FOUND);
+    let swapped = post("same-origin").await;
+    assert_eq!(swapped.status(), StatusCode::SEE_OTHER);
+    assert_ne!(cookie_set(&swapped), admin);
+    assert_eq!(audits(&served, "moneypenny.page.handoff_used").len(), 1);
+
+    // A browser with no page cookie takes it as before.
+    let url = handed(&served, &served.operator, &id, None).await;
+    assert_eq!(navigate(&url).await.status(), StatusCode::SEE_OTHER);
+    // So does one signed in as the same person.
+    let url = handed(&served, &served.operator, &id, None).await;
+    let own = page_cookie(&served, &served.operator).await;
+    let again = get_with(&url, Some(&own), &[("sec-fetch-dest", "document")]).await;
+    assert_eq!(again.status(), StatusCode::SEE_OTHER);
+}

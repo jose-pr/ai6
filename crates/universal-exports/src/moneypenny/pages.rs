@@ -673,6 +673,14 @@ impl PageStore {
         (handoff.expires > now()).then_some(handoff)
     }
 
+    /// Puts back a hand-off [`PageStore::take_handoff`] spent, for a browser that has to say it
+    /// means to swap the person its pages are signed in as before it is used.
+    pub(crate) fn restore_handoff(&self, token: &str, handoff: Handoff) {
+        self.state()
+            .handoffs
+            .insert(sha256_hex(token.as_bytes()), handoff);
+    }
+
     /// Logs why a request for a page was refused, once for each [`viewing`] key and reason.
     pub(crate) fn note(&self, key: &str, reason: &str) {
         let mut state = self.state();
@@ -1385,7 +1393,7 @@ pub(crate) fn pages_base(gateway: &Gateway) -> String {
 /// no feed. Nothing of `/v1`.
 pub(crate) fn pages_router() -> Router<Gateway> {
     Router::new()
-        .route("/p/{id}/", get(frame))
+        .route("/p/{id}/", get(frame).post(continue_as))
         .route("/p/{id}/{token}/f/{*path}", get(file))
         .route("/p/{id}/{token}/data/{name}", get(feed))
         .route("/p/{id}/{token}/confirm", post(confirm))
@@ -1578,12 +1586,21 @@ async fn handed_off(
     network: Option<&str>,
     method: &Method,
     headers: &HeaderMap,
+    swap: bool,
 ) -> Response {
-    let navigation = *method == Method::GET
-        && !headers.contains_key("sec-purpose")
-        && headers
-            .get("sec-fetch-dest")
-            .is_none_or(|dest| dest == "document");
+    let navigation = if swap {
+        // The button of the prompt below: a form post of the pages' own frame document.
+        *method == Method::POST
+            && headers
+                .get("sec-fetch-site")
+                .is_some_and(|site| site == "same-origin")
+    } else {
+        *method == Method::GET
+            && !headers.contains_key("sec-purpose")
+            && headers
+                .get("sec-fetch-dest")
+                .is_none_or(|dest| dest == "document")
+    };
     if !navigation || !matches!(network, None | Some("none" | "own" | "open")) {
         return gone();
     }
@@ -1615,6 +1632,26 @@ async fn handed_off(
     let Some(viewer) = handoff_viewer(gateway, &store, &page, &handoff).await else {
         return gone();
     };
+    // A browser that already holds a page cookie of another signed-in person is not signed in
+    // as someone else by a link: whoever made the link may be that someone else. It asks first.
+    if !swap
+        && let Ok(held) = page_access::viewer(gateway, headers, (None, None)).await
+        && held.id != viewer.id
+    {
+        let held_label = crate::principals::label_of(gateway, &held.id).await;
+        let for_label = crate::principals::label_of(gateway, &viewer.id).await;
+        store.restore_handoff(token, handoff);
+        store.note(
+            &viewing(&page.id, &viewer.id),
+            "a hand-off for another person than the browser's pages are signed in as",
+        );
+        return swap_prompt(
+            gateway,
+            &page.id,
+            (token, network),
+            (&held_label, &for_label),
+        );
+    }
     let registry = gateway.registry.clone();
     let sign_in = handoff.sign_in.clone();
     let Some(Ok(Ok(Some(login)))) = (match registry {
@@ -1660,6 +1697,70 @@ async fn handed_off(
     response
 }
 
+/// The page a browser is shown when a hand-off is for someone other than the person its pages are
+/// signed in as: who is signed in, who the link is for, and a button that is a form post of this
+/// page's own address, with no script, that signs it in as the other.
+fn swap_prompt(
+    gateway: &Gateway,
+    id: &str,
+    (token, network): (&str, Option<&str>),
+    (held, linked): (&str, &str),
+) -> Response {
+    let base = pages_base(gateway);
+    let fields = format!(
+        "<input type=\"hidden\" name=\"handoff\" value=\"{}\">{}",
+        escape(token),
+        network
+            .map(|network| format!(
+                "<input type=\"hidden\" name=\"network\" value=\"{}\">",
+                escape(network)
+            ))
+            .unwrap_or_default()
+    );
+    let html = format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Open this page</title>\
+<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>\
+body{{font:16px system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem}}\
+</style></head><body><p>You are signed in to pages as <b>{held}</b>; this link is for \
+<b>{linked}</b>. Continue as {linked}?</p>\
+<form method=\"post\" action=\"{base}/p/{id}/\">{fields}<button type=\"submit\">Continue as \
+{linked}</button></form></body></html>",
+        held = escape(held),
+        linked = escape(linked),
+        id = percent(id),
+    );
+    let mut response = (StatusCode::OK, html).into_response();
+    *response.headers_mut() = frame_headers(&base);
+    response
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct ContinueForm {
+    handoff: String,
+    network: Option<String>,
+}
+
+/// `POST /p/{id}/`: the button of [`swap_prompt`], from the pages' own address.
+async fn continue_as(
+    State(gateway): State<Gateway>,
+    UrlPath(id): UrlPath<String>,
+    method: Method,
+    headers: HeaderMap,
+    axum::Form(form): axum::Form<ContinueForm>,
+) -> Response {
+    handed_off(
+        &gateway,
+        &id,
+        &form.handoff,
+        form.network.as_deref(),
+        &method,
+        &headers,
+        true,
+    )
+    .await
+}
+
 /// The person a hand-off stands for, when the page may still be shown to them.
 async fn handoff_viewer(
     gateway: &Gateway,
@@ -1696,7 +1797,7 @@ async fn frame(
 ) -> Response {
     if let Some(token) = &query.handoff {
         let network = query.network.as_deref();
-        return handed_off(&gateway, &id, token, network, &method, &headers).await;
+        return handed_off(&gateway, &id, token, network, &method, &headers, false).await;
     }
     // Another site's `<img>` or `<script>` for this address would otherwise write an "opened"
     // audit record and mint a view token for the person whose cookie it carries.
