@@ -50,6 +50,7 @@ class AssistantPanel extends StatefulWidget {
     this.scopeBar,
     this.onOpen,
     this.onMemory,
+    this.onOwnAgent,
     this.followAtOnce = false,
     this.onFollowAtOnce,
     this.onClose,
@@ -86,6 +87,9 @@ class AssistantPanel extends StatefulWidget {
 
   /// Opens the Memory page; without it the menu does not offer it.
   final VoidCallback? onMemory;
+
+  /// Opens the Your agents page; without it the menu does not offer it.
+  final VoidCallback? onOwnAgent;
 
   /// Whether pages she offers open without a click, and where the menu changes that;
   /// without [onFollowAtOnce] the menu does not offer it.
@@ -618,6 +622,14 @@ class _AssistantPanelState extends State<AssistantPanel> {
                             child: const ListTile(
                               leading: Icon(Icons.web_outlined),
                               title: Text('Her pages'),
+                            ),
+                          ),
+                        if (widget.onOwnAgent case final onOwnAgent?)
+                          PopupMenuItem<void>(
+                            onTap: onOwnAgent,
+                            child: const ListTile(
+                              leading: Icon(Icons.hub_outlined),
+                              title: Text('Your agents'),
                             ),
                           ),
                         if (widget.onFollowAtOnce case final onFollow?)

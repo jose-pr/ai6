@@ -203,10 +203,11 @@ pub(crate) enum Page {
     SystemSettings,
     NewMission,
     Profile,
+    OwnAgent,
 }
 
 impl Page {
-    const ALL: [Self; 27] = [
+    const ALL: [Self; 28] = [
         Self::Overview,
         Self::Operations,
         Self::Missions,
@@ -234,6 +235,7 @@ impl Page {
         Self::SystemSettings,
         Self::NewMission,
         Self::Profile,
+        Self::OwnAgent,
     ];
 
     /// The page's name in both forms.
@@ -266,6 +268,7 @@ impl Page {
             Self::SystemSettings => "system_settings",
             Self::NewMission => "new_mission",
             Self::Profile => "profile",
+            Self::OwnAgent => "own-agent",
         }
     }
 
@@ -422,6 +425,7 @@ impl Page {
                 ("station_id", Identifier),
                 ("tab", OneOf(CHARGE_TABS)),
             ],
+            Self::OwnAgent => &[],
         }
     }
 

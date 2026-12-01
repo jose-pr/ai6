@@ -152,7 +152,16 @@ enum OoPage {
 
   /// A person's page: the signed-in person's own account, or another person's from Access;
   /// opened from the account chip or an Accounts row, not the rail.
-  profile('profile', 'Account', OoIconName.settings, '');
+  profile('profile', 'Account', OoIconName.settings, ''),
+
+  /// Links to a person's own agents over `ai6 theater dial`; opened from Moneypenny's menu,
+  /// not the rail.
+  ownAgent(
+    'own-agent',
+    'Your agents',
+    OoIconName.agents,
+    'Connect an agent running on your own machine, and check or disconnect your links.',
+  );
 
   const OoPage(this.id, this.label, this.iconName, this.purpose);
 

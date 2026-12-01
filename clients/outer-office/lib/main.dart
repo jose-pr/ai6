@@ -36,6 +36,7 @@ import 'assistant/demo_conversation.dart';
 import 'assistant/images.dart' show platformImageInput;
 import 'assistant/mission_draft.dart';
 import 'assistant/navigation_card.dart';
+import 'assistant/own_agent_page.dart';
 import 'assistant/pages.dart';
 import 'assistant/transcripts.dart';
 import 'controls/mission_actions.dart';
@@ -261,7 +262,12 @@ class AppearancePreferences {
 }
 
 class MissionBoard extends ChangeNotifier
-    implements PageActions, TranscriptReads, ChatCommands, MissionDraftReads {
+    implements
+        PageActions,
+        TranscriptReads,
+        ChatCommands,
+        MissionDraftReads,
+        OwnAgentApi {
   MissionBoard({
     required this.apiOrigin,
     this.demo = false,
@@ -391,7 +397,45 @@ class MissionBoard extends ChangeNotifier
             actions: ['station.read', 'station.configure', 'station.enroll'],
           ),
         ],
+        globalActions: ['assistant.own_agent'],
+        moneypenny: true,
       );
+      _demoAgentLinks = [
+        AgentLink(
+          linkId: 'demo-link-1',
+          personId: 'preview-operator',
+          label: 'work-laptop',
+          peerId: 'sha256:a1b2c3d4e5f60718293a4b5c6d7e8f90112233445566778899aabbccddeeff00',
+          createdAt: _demoNow() - 7200,
+          pending: false,
+          confirmedAt: _demoNow() - 7100,
+          lastSeen: _demoNow() - 1800,
+          connected: true,
+          tools: true,
+        ),
+        AgentLink(
+          linkId: 'demo-link-2',
+          personId: 'preview-operator',
+          label: 'home-desktop',
+          peerId: 'sha256:11223344556677889900aabbccddeeff00112233445566778899aabbccddeeff',
+          createdAt: _demoNow() - 90,
+          pending: true,
+          connected: true,
+          tools: false,
+        ),
+        AgentLink(
+          linkId: 'demo-link-3',
+          personId: 'preview-operator',
+          label: 'ci-runner-box',
+          peerId: 'sha256:deadbeefcafebabe00112233445566778899aabbccddeeff0011223344556677',
+          createdAt: _demoNow() - 86400,
+          pending: false,
+          confirmedAt: _demoNow() - 86300,
+          lastSeen: _demoNow() - 3600,
+          connected: false,
+          tools: false,
+        ),
+      ];
       stationBoard = StationBoardSummary(
         headquartersStation: 'station-control-01',
         stations: [
@@ -468,6 +512,7 @@ class MissionBoard extends ChangeNotifier
     _poll = every == null ? null : Timer.periodic(every, (_) => _tick());
   }
 
+  @override
   final Uri apiOrigin;
   final bool demo;
 
@@ -521,6 +566,7 @@ class MissionBoard extends ChangeNotifier
 
   /// Whether the tab or window can be seen; hidden, the board and the pages' own timers back
   /// off (`[refresh] hidden`).
+  @override
   bool visible = true;
   List<RunSummary> runs = const [];
   List<MissionBriefSummary> missionBriefs = const [];
@@ -651,6 +697,7 @@ class MissionBoard extends ChangeNotifier
       _loadedIssues.clear();
       _loadedCharges = const [];
       _loadedReports = const [];
+      _agentLinksForbidden = false;
     }
     _userSession = session;
     OperationNames.use({
@@ -685,6 +732,7 @@ class MissionBoard extends ChangeNotifier
       for (final action in session.reports) ('reports', action, ''),
       for (final action in session.config['charges'] ?? const <String>[])
         ('charges', action, ''),
+      for (final action in session.globalActions) ('global', action, ''),
     },
   };
 
@@ -2792,6 +2840,188 @@ class MissionBoard extends ChangeNotifier
 
   /// Whether Moneypenny is on this deployment, once the profile has said so.
   bool get moneypennyServed => demo || (userSession?.moneypenny ?? false);
+
+  /// Whether the person holds `assistant.own_agent` to create a link code and confirm
+  /// pending links.
+  @override
+  bool get canOwnAgent => demo || globalActions.contains('assistant.own_agent');
+
+  bool _agentLinksForbidden = false;
+
+  /// Whether `GET /v1/user/assistant/agent-links` answered 403 for this sign-in.
+  bool get agentLinksForbidden => !demo && _agentLinksForbidden;
+
+  List<AgentLink> _demoAgentLinks = const [];
+
+  String _gatewayErrorMessage(http.Response response, String fallback) {
+    try {
+      final body = jsonDecode(response.body);
+      if (body is Map<String, dynamic> && body['error'] is String) {
+        return body['error'] as String;
+      }
+    } on FormatException {
+      final text = response.body.trim();
+      if (text.isNotEmpty && text.length < 512) return text;
+    }
+    return fallback;
+  }
+
+  /// The person's own-agent links (`GET /v1/user/assistant/agent-links`), oldest first.
+  @override
+  Future<List<AgentLink>> loadAgentLinks() async {
+    if (demo) return List<AgentLink>.unmodifiable(_demoAgentLinks);
+    final epoch = _searchEpoch;
+    final response = await _userRequest(
+      'GET',
+      '/v1/user/assistant/agent-links',
+    );
+    if (response.statusCode == 403) {
+      if (epoch == _searchEpoch && !_agentLinksForbidden) {
+        _agentLinksForbidden = true;
+        notifyListeners();
+      }
+      throw GatewayRefused(
+        403,
+        _gatewayErrorMessage(
+          response,
+          'Your account may not list agent links.',
+        ),
+      );
+    }
+    if (response.statusCode != 200) {
+      throw GatewayRefused(
+        response.statusCode,
+        _gatewayErrorMessage(
+          response,
+          'The gateway refused the list of agent links.',
+        ),
+      );
+    }
+    if (epoch == _searchEpoch && _agentLinksForbidden) {
+      _agentLinksForbidden = false;
+      notifyListeners();
+    }
+    final body = jsonDecode(response.body) as Map<String, dynamic>;
+    return [
+      for (final raw in (body['links'] as List<dynamic>? ?? const []))
+        AgentLink.fromJson(raw as Map<String, dynamic>),
+    ];
+  }
+
+  /// Creates a one-time code to bind a relay (`POST /v1/user/assistant/agent-links`).
+  @override
+  Future<AgentLinkCode> createAgentLinkCode() async {
+    if (demo) {
+      return AgentLinkCode(
+        code: 'demo-one-time-code-not-real',
+        expiresAt: _demoNow() + 300,
+        gatewayPeerId: 'sha256:0000000000000000000000000000000000000000000000000000000000000000',
+      );
+    }
+    final response = await _userRequest(
+      'POST',
+      '/v1/user/assistant/agent-links',
+    );
+    if (response.statusCode != 200) {
+      throw GatewayRefused(
+        response.statusCode,
+        _gatewayErrorMessage(
+          response,
+          'The gateway refused to create a link code.',
+        ),
+      );
+    }
+    return AgentLinkCode.fromJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+    );
+  }
+
+  /// Confirms a pending link (`POST /v1/user/assistant/agent-links/{id}/confirm`).
+  @override
+  Future<AgentLink> confirmAgentLink(String linkId) async {
+    if (demo) {
+      final now = _demoNow();
+      AgentLink? confirmed;
+      _demoAgentLinks = [
+        for (final link in _demoAgentLinks)
+          if (link.linkId == linkId)
+            confirmed = AgentLink(
+              linkId: link.linkId,
+              personId: link.personId,
+              label: link.label,
+              peerId: link.peerId,
+              createdAt: link.createdAt,
+              pending: false,
+              confirmedAt: link.confirmedAt ?? now,
+              lastSeen: link.lastSeen,
+              revokedAt: link.revokedAt,
+              connected: link.connected,
+              tools: link.tools,
+            )
+          else
+            link,
+      ];
+      return confirmed ??
+          (throw StateError('Agent link $linkId was not found.'));
+    }
+    final response = await _userRequest(
+      'POST',
+      '/v1/user/assistant/agent-links/${Uri.encodeComponent(linkId)}/confirm',
+    );
+    if (response.statusCode != 200) {
+      throw GatewayRefused(
+        response.statusCode,
+        _gatewayErrorMessage(
+          response,
+          'The gateway refused to confirm the link.',
+        ),
+      );
+    }
+    return AgentLink.fromJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+    );
+  }
+
+  /// Revokes a link (`DELETE /v1/user/assistant/agent-links/{id}`).
+  @override
+  Future<void> revokeAgentLink(String linkId) async {
+    if (demo) {
+      final now = _demoNow();
+      _demoAgentLinks = [
+        for (final link in _demoAgentLinks)
+          if (link.linkId == linkId)
+            AgentLink(
+              linkId: link.linkId,
+              personId: link.personId,
+              label: link.label,
+              peerId: link.peerId,
+              createdAt: link.createdAt,
+              pending: link.pending,
+              confirmedAt: link.confirmedAt,
+              lastSeen: link.lastSeen,
+              revokedAt: link.revokedAt ?? now,
+              connected: false,
+              tools: false,
+            )
+          else
+            link,
+      ];
+      return;
+    }
+    final response = await _userRequest(
+      'DELETE',
+      '/v1/user/assistant/agent-links/${Uri.encodeComponent(linkId)}',
+    );
+    if (response.statusCode != 200) {
+      throw GatewayRefused(
+        response.statusCode,
+        _gatewayErrorMessage(
+          response,
+          'The gateway refused to disconnect the link.',
+        ),
+      );
+    }
+  }
 
   /// Whether the person may read the roster every Station reads.
   bool get canReadRoster =>
@@ -7597,6 +7827,7 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
     if (board.demo || board.canReadAudit) OoPage.audit,
     if (board.canOpenAccess) OoPage.access,
     if (board.canOpenCompartments) OoPage.compartments,
+    if (board.moneypennyServed && !board.agentLinksForbidden) OoPage.ownAgent,
     OoPage.profile,
   ];
 
@@ -7609,6 +7840,21 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
   }
 
   void _open(OoPage page) => _openRoute(OoRoute(page));
+
+  /// Opens a route chosen from Moneypenny's menu: docks an expanded chat and collapses a
+  /// modal or full-screen one so the page is visible.
+  void _openFromChat(OoRoute route) {
+    if (widget.chat case final chat?) {
+      switch (chatPlacement(chat.layout, MediaQuery.sizeOf(context).width)) {
+        case ChatPlacement.centre:
+          chat.dock();
+        case ChatPlacement.sheet || ChatPlacement.fullScreen:
+          chat.collapse();
+        case _:
+      }
+    }
+    widget.onRoute(route);
+  }
 
   /// Opens a page of the person's own choosing: an expanded chat hides the page, so it docks.
   void _openRoute(OoRoute route) {
@@ -8007,6 +8253,10 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
               route: route,
               onRoute: onRoute,
             ),
+            OoPage.ownAgent => OwnAgentPage(
+              api: board,
+              refreshEvery: board.limits.refresh.slow,
+            ),
           };
         },
       );
@@ -8063,6 +8313,9 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
       onMemory: (context) => _openRoute(
         OoRoute(OoPage.reports).withField('report_kind', ['memory']),
       ),
+      onOwnAgent: widget.board.canOwnAgent && !widget.board.agentLinksForbidden
+          ? (context) => _openFromChat(const OoRoute(OoPage.ownAgent))
+          : null,
       child: OoShell(
         pages: pages,
         page: route.page,

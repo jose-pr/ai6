@@ -38,6 +38,7 @@ class ChatShell extends StatefulWidget {
     this.operations = const [],
     this.onLink,
     this.onMemory,
+    this.onOwnAgent,
     super.key,
   });
 
@@ -56,6 +57,9 @@ class ChatShell extends StatefulWidget {
 
   /// Opens her memory of the person above the given context.
   final void Function(BuildContext context)? onMemory;
+
+  /// Opens the Your agents page for the given context.
+  final void Function(BuildContext context)? onOwnAgent;
 
   @override
   State<ChatShell> createState() => _ChatShellState();
@@ -132,6 +136,7 @@ class _ChatShellState extends State<ChatShell> {
     chat
       ..onLink = widget.onLink
       ..onMemory = widget.onMemory
+      ..onOwnAgent = widget.onOwnAgent
       ..operations = widget.operations;
     final route = widget.route;
     final person = widget.personId;
@@ -389,6 +394,9 @@ class ChatPanel extends StatelessWidget {
             onMemory: chat.onMemory == null
                 ? null
                 : () => chat.onMemory?.call(context),
+            onOwnAgent: chat.onOwnAgent == null
+                ? null
+                : () => chat.onOwnAgent?.call(context),
             proposalWait: chat.proposalWait,
             pageActions: chat.pageActions,
             missions: chat.missions,

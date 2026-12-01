@@ -32,7 +32,7 @@ List<double> tops(WidgetTester tester, List<String> labels) => [
 
 void main() {
   group('the groups', () {
-    test('every page but her pages, the New Mission form and the account page is in one group', () {
+    test('every page but her pages, your agents, the New Mission form and the account page is in one group', () {
       final grouped = [for (final group in OoRailGroup.values) ...group.pages];
       expect(grouped.toSet(), hasLength(grouped.length));
       expect(
@@ -40,6 +40,7 @@ void main() {
         OoPage.values.toSet()
           ..remove(OoPage.roster)
           ..remove(OoPage.pages)
+          ..remove(OoPage.ownAgent)
           ..remove(OoPage.newMission)
           ..remove(OoPage.profile),
       );

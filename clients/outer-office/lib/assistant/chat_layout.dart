@@ -374,6 +374,9 @@ class MoneypennyChat extends ChangeNotifier {
   /// Opens her memory of the person above the given context.
   void Function(BuildContext context)? onMemory;
 
+  /// Opens the Your agents page for the given context.
+  void Function(BuildContext context)? onOwnAgent;
+
   /// Keeps the panel's state (scroll, draft) while it moves between places in one window.
   final panelKey = GlobalKey(debugLabel: 'Moneypenny panel');
 

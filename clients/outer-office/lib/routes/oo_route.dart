@@ -339,6 +339,7 @@ const _fields = <OoPage, List<_Field>>{
     _Field('station_id', _Kind.identifier),
     _Field('tab', _Kind.oneOf, ['live', 'decisions', 'logbook']),
   ],
+  OoPage.ownAgent: [],
 };
 
 /// Whether [rune] is a control character (Unicode category Cc), as Rust's `char::is_control`.
