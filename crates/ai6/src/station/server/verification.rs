@@ -280,10 +280,10 @@ fn comment(
                 &read,
                 &worker.roster,
                 &worker.station.limits().sources,
-                &|provider: &str, settings: &toml::Table| {
+                &|provider: &str, settings: &crate::station::sources::SourceSettings| {
                     build_source(&plugins, provider, settings)
                 },
-                &|provider: &str, settings: &toml::Table| {
+                &|provider: &str, settings: &crate::station::sources::SourceSettings| {
                     build_tracker(&plugins, provider, settings)
                 },
             )

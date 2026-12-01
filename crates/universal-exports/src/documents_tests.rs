@@ -17,7 +17,7 @@ use ai6::{
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use crate::controls::tests::{STATION_TOKEN, Served, served_with_unex};
+use crate::controls::tests::{STATION_TOKEN, Served, served_configured};
 
 /// `operator-007` reads and decides in G; `viewer-007` only reads G. Neither has a rule on L.
 const ROLES: &str = r#"
@@ -42,6 +42,29 @@ struct Fixture {
     served: Served,
     source: Arc<SqlProvider>,
     _config: tempfile::TempDir,
+}
+
+/// What a GitHub or Jira Source provider says of an instance, for a gateway that loads none.
+fn source_pages_stand_in(
+    provider: &str,
+    settings: &serde_json::Map<String, serde_json::Value>,
+) -> ai6::SourceFacts {
+    let get = |key: &str| settings.get(key).and_then(serde_json::Value::as_str);
+    let mut facts = ai6::SourceFacts::default();
+    match provider {
+        "github" => {
+            let root = get("api_url")
+                .and_then(|api| api.trim_end_matches('/').strip_suffix("/api/v3"))
+                .unwrap_or("https://github.com");
+            facts.web = get("repo").map(|repo| format!("{root}/{repo}"));
+        }
+        "jira" => {
+            facts.web = get("site").map(|site| site.trim_end_matches('/').to_owned());
+            facts.project = get("project").map(str::to_owned);
+        }
+        _ => {}
+    }
+    facts
 }
 
 /// Operation G has a GitHub Enterprise and a Jira Source; L has none. Each has a Mission.
@@ -78,10 +101,11 @@ async fn fixture() -> Fixture {
         .unwrap();
     let mut unex = ai6::UnexLimits::default();
     unex.text.document_board_wait = ai6::Seconds(Duration::from_secs(2));
-    let served = served_with_unex(
+    let served = served_configured(
         ROLES,
         Some(source.clone() as Arc<dyn ConfigProvider>),
         Some(unex),
+        |gateway| gateway.with_source_facts(Arc::new(source_pages_stand_in)),
     )
     .await;
     for (mission, operation) in [("mission-g", "G"), ("mission-l", "L")] {
@@ -579,10 +603,11 @@ async fn a_text_past_the_documents_limits_is_cut_and_its_references_stay_text() 
         let mut unex = ai6::UnexLimits::default();
         unex.text.document_references = ai6::Limit::at(2);
         unex.text.document_bytes = ai6::Limit::at(1_000);
-        let served = served_with_unex(
+        let served = served_configured(
             ROLES,
             Some(source.clone() as Arc<dyn ConfigProvider>),
             Some(unex),
+            |gateway| gateway.with_source_facts(Arc::new(source_pages_stand_in)),
         )
         .await;
         Fixture {

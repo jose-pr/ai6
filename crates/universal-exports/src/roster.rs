@@ -494,7 +494,12 @@ pub(crate) async fn effective(
             .map(str::to_owned)
             .collect(),
         inherit: operation.inherit,
-        definition: operation.definition().clone(),
+        definition: match serde_json::to_value(guatiao_serde::Serializable::from(
+            &guatiao::Value::from(operation.definition().clone()),
+        )) {
+            Ok(serde_json::Value::Object(table)) => table,
+            _ => serde_json::Map::new(),
+        },
         origins: operation.origins().clone(),
         revision: snapshot.revision.get().to_string(),
     }))

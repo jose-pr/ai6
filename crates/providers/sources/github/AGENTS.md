@@ -22,6 +22,7 @@ impl TryFrom<Settings> for Github { /* same validation; BAD_VALUE on refusal */ 
 impl ai6::Source for Github {
     fn poll(&self, request: SourcePoll) -> Result<SourceBatch, ProviderError>;
     fn board_url(&self) -> Result<Option<String>, ProviderError>;   // no request; see Settings `board_url`
+    fn facts(&self) -> Result<SourceFacts, ProviderError>;          // web page, intake labels (`labels`), hosts, credential variables; no request
     fn issue_templates(&self) -> Result<Vec<String>, ProviderError>; // text of .github/ISSUE_TEMPLATE/*.md and ISSUE_TEMPLATE.md; none found is empty
 }
 impl ai6::Tracker for Github {

@@ -13,8 +13,6 @@
 
 use std::time::Duration;
 
-use guatiao::{FromValue, Schema, ToValue};
-
 use crate::directorates::m::approvals::DEFAULT_APPROVAL_TTL;
 use crate::directorates::m::promotion::CLEARANCE_KIND;
 use crate::directorates::m::stewardship::HOLD_KIND;
@@ -29,20 +27,7 @@ use crate::directorates::registry::tracker::Reply;
 const TIMELINE_KIND: &str = "issue";
 
 /// `[operation.ID.sources.NAME] decisions`: who may decide from the tracker.
-#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
-#[map(deny_unknown_fields)]
-pub(crate) struct Decisions {
-    /// The tracker's account IDs whose `/approve` and `/reject` comments decide green ink. Empty
-    /// turns tracker decisions off, and such comments are ordinary comments.
-    #[schema(title = "Approvers")]
-    #[map(default)]
-    pub approvers: Vec<String>,
-    /// Seconds an approval given by comment covers its step; the same default as an approval
-    /// given in the app when unset.
-    #[schema(title = "An approval lasts", format = "seconds")]
-    pub approval_secs: Option<u64>,
-}
-
+pub(crate) use crate::directorates::m::source_instance::Decisions;
 impl Decisions {
     /// Whether this instance reads decisions from comments at all.
     pub(crate) fn enabled(&self) -> bool {

@@ -31,6 +31,7 @@ use crate::directorates::m::recovery::DEFAULT_LOST_AFTER_SECS;
 use crate::directorates::m::reports::ReportSettings;
 use crate::directorates::m::review::{ReviewChoice, ReviewPolicy, policies_from_records};
 use crate::directorates::m::scorecard::{ScorecardDefinition, ScorecardPolicy};
+use crate::directorates::m::source_instance::SourceInstance;
 use crate::directorates::m::stewardship::StewardshipPolicy;
 use crate::directorates::m::vetting::{VettingPolicy, VettingSetting, policy_of};
 use crate::directorates::medical::exposure::{ExposureDefinition, ExposurePolicy};
@@ -736,7 +737,7 @@ pub struct Operation {
     /// Which review policy applies to its Missions at each gate; none unless configured.
     pub review: ReviewChoice,
     /// Work sources (trackers, CI) this Operation takes briefs from.
-    pub sources: toml::Table,
+    pub sources: BTreeMap<String, SourceInstance>,
     /// Who decides what a Source item becomes; the Operation's charge unless configured.
     pub intake: SourceIntake,
     /// The Agent role the first run of a Source item takes when nothing else names one: its
@@ -762,7 +763,21 @@ pub struct Operation {
     /// Each key its definition was resolved with, dotted, and the Operation that wrote it.
     origins: BTreeMap<String, String>,
     /// The definition it was resolved from, its ancestors' keys layered in.
-    definition: serde_json::Map<String, serde_json::Value>,
+    definition: Definition,
+}
+
+/// The keys of an Operation's definition as one guatiao value, shown as the JSON a record holds.
+#[derive(Clone, Default, PartialEq, Eq)]
+struct Definition(guatiao::Map);
+
+impl fmt::Debug for Definition {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let value = guatiao::Value::from(self.0.clone());
+        match serde_json::to_string(&guatiao_serde::Serializable::from(&value)) {
+            Ok(json) => f.write_str(&json),
+            Err(_) => f.write_str("{..}"),
+        }
+    }
 }
 
 /// How an Operation's Missions get their working directory (`workspace = { .. }`).
@@ -853,8 +868,8 @@ impl Operation {
     /// The definition it was resolved from, as the keys of an `[operation.<id>]` table with
     /// its ancestors' keys layered in, before presets and defaults; [`origins`](Self::origins)
     /// names the writer of each. Empty for an Operation built in code.
-    pub fn definition(&self) -> &serde_json::Map<String, serde_json::Value> {
-        &self.definition
+    pub fn definition(&self) -> &guatiao::Map {
+        &self.definition.0
     }
 
     /// Whether a Mission of this Operation has no place to work: no `path`, `theater` or
@@ -2039,7 +2054,10 @@ fn resolve_operations(
     };
     let mut tables = BTreeMap::new();
     for (id, definition) in definitions {
-        let serde_json::Value::Object(table) = definition else {
+        let table = guatiao_serde::from_serde(&definition)
+            .ok()
+            .and_then(|value| <&guatiao::Map>::try_from(&value).ok().cloned());
+        let Some(table) = table else {
             return Err(invalid(&id, &"the definition is not a table"));
         };
         tables.insert(id, table);
@@ -2049,13 +2067,17 @@ fn resolve_operations(
     for (id, table) in &tables {
         let parent = match table.get("parent") {
             None => None,
-            Some(serde_json::Value::String(parent)) => Some(parent.as_str()),
-            Some(_) => return Err(invalid(id, &"parent must be an Operation's codename")),
+            Some(value) => match <&str>::try_from(value) {
+                Ok(parent) => Some(parent),
+                Err(_) => return Err(invalid(id, &"parent must be an Operation's codename")),
+            },
         };
         let inherit = match table.get("inherit") {
             None => true,
-            Some(serde_json::Value::Bool(inherit)) => *inherit,
-            Some(_) => return Err(invalid(id, &"inherit must be true or false")),
+            Some(value) => match bool::from_value(value) {
+                Ok(inherit) => inherit,
+                Err(_) => return Err(invalid(id, &"inherit must be true or false")),
+            },
         };
         parents.insert(id.as_str(), parent);
         inherits.insert(id.as_str(), inherit);
@@ -2075,11 +2097,11 @@ fn resolve_operations(
         chain.reverse();
         let layered = inherit::layer(&chain);
         let definition: OperationDefinition =
-            records::from_json(&serde_json::Value::Object(layered.definition.clone()))
+            records::from_value(&guatiao::Value::from(layered.definition.clone()))
                 .map_err(|reason| invalid(id, &reason))?;
         let mut operation = definition.resolve(id.clone(), source)?;
         operation.origins = layered.origins;
-        operation.definition = layered.definition;
+        operation.definition = Definition(layered.definition);
         operations.push(operation);
     }
     Ok(operations)
@@ -2412,9 +2434,9 @@ pub(crate) struct OperationDefinition {
 
     /// Trackers and CI this Operation takes briefs from; each source's settings are its own.
     #[schema(title = "Work sources", section = "sources", advanced)]
-    #[map(with = crate::directorates::m::family_forms::source_instances, default)]
+    #[map(default)]
     #[form(form = crate::directorates::m::family_forms::SourceInstanceForm)]
-    sources: toml::Table,
+    sources: BTreeMap<String, SourceInstance>,
     /// Whether Source items are reported to the charge, which decides what each becomes, or
     /// queued as briefs at once.
     #[schema(title = "Source intake", section = "sources", advanced)]
@@ -2474,7 +2496,7 @@ impl Default for OperationDefinition {
             harness: HarnessPolicy::default(),
             promotion: PromotionDefinition::default(),
             scorecard: ScorecardDefinition::default(),
-            sources: toml::Table::new(),
+            sources: BTreeMap::new(),
             intake: SourceIntake::default(),
             intake_role: None,
             sleepers: BTreeMap::new(),
@@ -2665,7 +2687,7 @@ impl OperationDefinition {
             scorecard: self.scorecard.resolve(),
             stewardship,
             origins: BTreeMap::new(),
-            definition: serde_json::Map::new(),
+            definition: Definition::default(),
         })
     }
 }
@@ -4049,7 +4071,7 @@ sources = {{ jira = \"GUA\" }}\n",
         assert_eq!(operation.workspace.branch, "ai6/{id}");
         assert!(!operation.workspace.isolate);
         assert_eq!(operation.cover_identity.as_ref().unwrap().name, "Station");
-        assert_eq!(operation.sources["jira"].as_str(), Some("GUA"));
+        assert_eq!(operation.sources["jira"].settings["target"], "GUA");
         let agent = roster.agent(Some("project"), "JamesBond").unwrap();
         assert_eq!(agent.id, "007");
         assert_eq!(agent.handler.as_deref(), Some("codex"));
@@ -4779,6 +4801,105 @@ sources = {{ jira = \"GUA\" }}\n",
         assert_eq!(roster.subtree("NORTH"), ["NORTH"]);
         assert!(roster.subtree("missing").is_empty());
         assert!(roster.operation("FORTITUDE").unwrap().has_nowhere_to_work());
+    }
+
+    /// One Operation's Sources, written in each format a configuration file may have.
+    fn sources_in(extension: &str, text: &str) -> BTreeMap<String, SourceInstance> {
+        let directory = TestDirectory::new();
+        let name = format!("operations.{extension}");
+        directory.write(&name, text);
+        let document: OperationsDocument = parse_file(&directory.0.join(&name)).unwrap();
+        resolve_operations(document.operation, &document.roster, &"test")
+            .unwrap()
+            .into_iter()
+            .find(|operation| operation.id == "G")
+            .unwrap()
+            .sources
+    }
+
+    #[test]
+    fn an_operations_sources_read_the_same_from_toml_yaml_json_and_cfg() {
+        let toml = "[operation.G]\npath = \"/srv/g\"\n\
+            [operation.G.sources]\n\
+            jira = \"GUA\"\n\
+            [operation.G.sources.board]\n\
+            provider = \"github\"\n\
+            repo = \"o/board\"\n\
+            labels = [\"ai6:ready\", \"triage\"]\n\
+            interval_secs = 120\n\
+            intake = false\n\
+            retakes = 2\n\
+            reopen = \"comment\"\n\
+            agent_labels = [\"ai6:working\"]\n\
+            status_labels = { working = \"ai6:working\", done = \"ai6:done\" }\n\
+            decisions = { approvers = [\"7\"], approval_secs = 600 }\n";
+        let yaml = "operation:\n  G:\n    path: /srv/g\n    sources:\n      jira: GUA\n      board:\n        \
+            provider: github\n        repo: o/board\n        labels: [\"ai6:ready\", triage]\n        \
+            interval_secs: 120\n        intake: false\n        retakes: 2\n        reopen: comment\n        \
+            agent_labels: [\"ai6:working\"]\n        status_labels: { working: \"ai6:working\", done: \"ai6:done\" }\n        \
+            decisions: { approvers: [\"7\"], approval_secs: 600 }\n";
+        let json = r#"{"operation": {"G": {"path": "/srv/g", "sources": {
+            "jira": "GUA",
+            "board": {"provider": "github", "repo": "o/board", "labels": ["ai6:ready", "triage"],
+                "interval_secs": 120, "intake": false, "retakes": 2, "reopen": "comment",
+                "agent_labels": ["ai6:working"],
+                "status_labels": {"working": "ai6:working", "done": "ai6:done"},
+                "decisions": {"approvers": ["7"], "approval_secs": 600}}}}}}"#;
+        let read = sources_in("toml", toml);
+        for (extension, text) in [("yaml", yaml), ("json", json)] {
+            assert_eq!(sources_in(extension, text), read, "{extension}");
+        }
+        assert_eq!(
+            sources_in("cfg", &format!("#!yaml\n{yaml}")),
+            read,
+            "a .cfg document in YAML"
+        );
+        let board = &read["board"];
+        assert_eq!(board.provider.as_deref(), Some("github"));
+        assert_eq!(board.intake, Some(false));
+        assert_eq!(board.interval_secs, Some(120));
+        assert_eq!(board.keys.retakes, 2);
+        assert_eq!(
+            board.keys.status_labels.working.as_deref(),
+            Some("ai6:working")
+        );
+        assert_eq!(board.keys.decisions.approvers, ["7"]);
+        assert_eq!(board.settings["repo"], "o/board");
+        assert_eq!(
+            board.settings["labels"],
+            serde_json::json!(["ai6:ready", "triage"])
+        );
+        assert!(!board.settings.contains_key("retakes"), "a desk key");
+        assert_eq!(read["jira"].settings["target"], "GUA");
+    }
+
+    #[test]
+    fn a_yaml_source_may_leave_a_setting_null() {
+        let sources = sources_in(
+            "yaml",
+            "operation:\n  G:\n    path: /srv/g\n    sources:\n      gh: { provider: github, repo: o/n, assignee: null }\n",
+        );
+        assert_eq!(sources["gh"].settings["assignee"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn a_source_the_station_could_not_use_is_refused_with_the_operation_naming_the_key() {
+        for (instance, key) in [
+            ("{ provider = \"\" }", "provider"),
+            ("{ interval_secs = 0 }", "interval_secs"),
+            ("{ intake = \"yes\" }", "intake"),
+            ("{ reopen = \"sometimes\" }", "reopen"),
+            ("{ status_labels = { working = 1 } }", "working"),
+            ("7", "sources"),
+        ] {
+            let directory = TestDirectory::new();
+            directory.write(
+                "operations.toml",
+                &format!("[operation.G]\npath = \"/srv/g\"\nsources = {{ gh = {instance} }}\n"),
+            );
+            let reason = Roster::load(&directory.0).unwrap_err().to_string();
+            assert!(reason.contains(key), "{instance}: {reason}");
+        }
     }
 
     #[test]

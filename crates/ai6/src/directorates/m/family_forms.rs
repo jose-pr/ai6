@@ -888,17 +888,3 @@ pub(crate) struct SourceInstanceForm {
     #[map(with = guatiao_serde::adapt::object, default)]
     settings: serde_json::Map<String, serde_json::Value>,
 }
-
-/// `#[map(with)]` for an Operation's `sources`: a table of any shape on the way in and out, drawn
-/// as a table of [`SourceInstanceForm`]s.
-pub(crate) mod source_instances {
-    pub use guatiao_serde::adapt::{from_value, to_value_in};
-
-    use super::SourceInstanceForm;
-
-    /// A table of Source instances.
-    pub fn kind(alloc: guatiao::Alloc) -> guatiao::schema::KindBuilder {
-        use guatiao::Schema;
-        guatiao::schema::KindBuilder::map_of_in(alloc, SourceInstanceForm::kind(alloc))
-    }
-}

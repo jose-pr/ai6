@@ -57,10 +57,41 @@ pub struct SourceBatch {
     pub cursor: Option<String>,
 }
 
+/// What one Source instance's own settings say, which the Station cannot read from a key it
+/// does not know the name of: the provider answers, with no request to the tracker.
+#[derive(ToValue, FromValue, Schema, Debug, Clone, Default, PartialEq, Eq)]
+#[map(crate = ::guatiao)]
+pub struct SourceFacts {
+    /// The `https` page of the repository or project, or a Jira site's root; `None` when the
+    /// provider names none, or the instance is not served over `https`.
+    pub web: Option<String>,
+    /// The project's key at the tracker, when it has one (a Jira project's); `None` for a
+    /// repository, or an instance that reads by query alone.
+    pub project: Option<String>,
+    /// The labels an item needs to be taken in. An Agent never sets one, and nothing AI6 creates
+    /// carries one by itself.
+    #[map(default)]
+    pub intake_labels: Vec<String>,
+    /// The host names the tracker is reached at and writes its links to, which an Agent's links
+    /// may name.
+    #[map(default)]
+    pub hosts: Vec<String>,
+    /// The environment variables its credentials are read from, and the ones the tracker's own
+    /// command line tools read: a Run is given none of them and their values are masked.
+    #[map(default)]
+    pub credential_variables: Vec<String>,
+}
+
 /// A tracker or CI system that supplies work. What is written back to a tracker goes through
 /// the [`Tracker`](super::tracker::Tracker) kind.
 #[guatiao::kind(name = "ai6_source")]
 pub trait Source: Send + Sync {
+    /// What this instance's settings say of its web page, intake labels, hosts and credential
+    /// variables, with no request to the tracker. The default says nothing.
+    fn facts(&self) -> Result<SourceFacts, ProviderError> {
+        Ok(SourceFacts::default())
+    }
+
     /// Returns the items that changed since `request.cursor` and match the filters the
     /// provider was configured with. Blocks for the duration of the network exchange.
     fn poll(&self, request: SourcePoll) -> Result<SourceBatch, ProviderError>;
@@ -86,6 +117,6 @@ mod tests {
     // A changed required signature affects every built source provider.
     #[test]
     fn floor_hashes_are_pinned() {
-        assert_eq!(SourceVtable::FLOOR_HASH, 1962417369);
+        assert_eq!(SourceVtable::FLOOR_HASH, 2228427855);
     }
 }

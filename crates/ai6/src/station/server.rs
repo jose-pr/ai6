@@ -103,6 +103,7 @@ use crate::directorates::m::limits::{
 use crate::directorates::m::mission::{
     Denial, LaunchManifest, Mission, MissionError, MissionState, MissionStore, RunHold,
 };
+use crate::directorates::m::placement::StationInfo;
 use crate::directorates::m::placement::{
     self, Degradation, ExecutionMode, OperationPolicy, PlacementChoice, PlacementRequest,
     ResourceLimits, StationFacts,
@@ -2932,7 +2933,6 @@ fn publish_station_check_in(state: &DaemonState) {
         "process_id".to_owned(),
         serde_json::json!(std::process::id()),
     );
-    info.insert("roles".to_owned(), serde_json::json!(roles));
     let catalog_bytes = state.station.limits().scheduler.role_catalog_bytes;
     match serde_json::to_vec(&agent_roles) {
         Ok(encoded) if catalog_bytes.allows(encoded.len()) => {
@@ -2945,30 +2945,11 @@ fn publish_station_check_in(state: &DaemonState) {
         ),
         Err(error) => eprintln!("ai6: could not encode Station role catalog: {error}"),
     }
-    info.insert("labels".to_owned(), serde_json::json!(labels));
-    info.insert(
-        "capacity".to_owned(),
-        serde_json::json!(if state.station.roles.contains(&StationRole::Execution) {
-            state.mission_capacity()
-        } else {
-            0
-        }),
-    );
-    info.insert("running".to_owned(), serde_json::json!(active_runs));
     // Another Station placing work here leaves these out of this Station's load.
     info.insert(
         "waiting_missions".to_owned(),
         serde_json::json!(waiting_missions(state).unwrap_or_default()),
     );
-    info.insert(
-        "resources".to_owned(),
-        serde_json::json!(crate::station::resources::sample()),
-    );
-    info.insert(
-        "resource_limits".to_owned(),
-        serde_json::json!(state.resource_limits()),
-    );
-    info.insert("operations".to_owned(), serde_json::json!(operations));
     info.insert(
         "runnable_operations".to_owned(),
         serde_json::json!(runnable),
@@ -3031,10 +3012,6 @@ fn publish_station_check_in(state: &DaemonState) {
         ),
         Err(error) => eprintln!("ai6: could not encode Station placement policies: {error}"),
     }
-    info.insert(
-        "handlers".to_owned(),
-        serde_json::json!(available_handlers(state)),
-    );
     info.insert("providers".to_owned(), provider_catalog(state));
     info.insert("found_libraries".to_owned(), found_libraries(state));
     let degraded = health::degradations(state);
@@ -3049,7 +3026,23 @@ fn publish_station_check_in(state: &DaemonState) {
     for theater in &mut theaters {
         theater.runs = running.get(&theater.id).copied().unwrap_or_default();
     }
-    info.insert("theaters".to_owned(), serde_json::json!(theaters));
+    StationInfo {
+        roles: roles.iter().map(|role| (*role).to_owned()).collect(),
+        capacity: if state.station.roles.contains(&StationRole::Execution) {
+            state.mission_capacity()
+        } else {
+            0
+        },
+        running: active_runs,
+        labels,
+        operations,
+        handlers: Some(available_handlers(state)),
+        theaters,
+        resources: Some(crate::station::resources::sample()),
+        resource_limits: state.resource_limits(),
+        declined: BTreeMap::new(),
+    }
+    .write_to(&mut info);
     if state.cables.cross_operation() == CrossOperation::StationGrants {
         info.insert(
             "cables_weakened".to_owned(),
@@ -11413,6 +11406,65 @@ queue = 1
         }
     }
 
+    use crate::Source;
+
+    /// A Source provider that reports, as a tracker's provider does, the variables its
+    /// credentials are read from, beside the one its settings name.
+    #[derive(Debug, Provider)]
+    #[provider(Source, id = "github", name = "Mock GitHub", config = MockForgeSettings, crate = crate::guatiao)]
+    struct MockForge {
+        token_env: String,
+        labels: Vec<String>,
+    }
+
+    #[derive(crate::guatiao::ToValue, crate::guatiao::FromValue, crate::guatiao::Schema)]
+    #[map(crate = crate::guatiao, deny_unknown_fields)]
+    struct MockForgeSettings {
+        #[map(default = "FORGE_TOKEN".to_owned())]
+        token_env: String,
+        #[map(default)]
+        repo: String,
+        #[map(default)]
+        site: String,
+        #[map(default)]
+        project: String,
+        #[map(default)]
+        labels: Vec<String>,
+    }
+
+    impl TryFrom<MockForgeSettings> for MockForge {
+        type Error = ProviderError;
+
+        fn try_from(settings: MockForgeSettings) -> Result<Self, Self::Error> {
+            Ok(Self {
+                token_env: settings.token_env,
+                labels: settings.labels,
+            })
+        }
+    }
+
+    impl crate::Source for MockForge {
+        fn poll(&self, _: crate::SourcePoll) -> Result<crate::SourceBatch, ProviderError> {
+            Ok(crate::SourceBatch {
+                items: Vec::new(),
+                cursor: None,
+            })
+        }
+
+        fn facts(&self) -> Result<crate::SourceFacts, ProviderError> {
+            Ok(crate::SourceFacts {
+                credential_variables: vec![
+                    self.token_env.clone(),
+                    "GH_TOKEN".to_owned(),
+                    "JIRA_TOKEN".to_owned(),
+                ],
+                intake_labels: self.labels.clone(),
+                hosts: vec!["github.com".to_owned()],
+                ..crate::SourceFacts::default()
+            })
+        }
+    }
+
     /// A provider that keeps no history and works where the source is.
     #[derive(Default, Provider)]
     #[provider(SafeHouseProvider, id = "mock-plain", name = "Mock Plain", crate = crate::guatiao)]
@@ -11531,6 +11583,7 @@ queue = 1
             MockTerminalProvider,
             MockSafeHouseProvider,
             MockPlainProvider,
+            MockForge,
             super::stream_tests::MockStreamHandler,
             super::ephemeral::testing::MockMaker,
             super::vetting::testing::MockVerdictHandler,
@@ -16217,7 +16270,7 @@ theater = \"other-box\"
         let mut state = test_state(
             root.path(),
             "[operation.H]\npath = \".\"\n\
-             sources = { forge = { provider = \"gitlab\", project = \"o/r\", token_env = \"TRACKER_AUTH\" } }",
+             sources = { forge = { provider = \"github\", token_env = \"TRACKER_AUTH\" } }",
             "[agent.007]\nhandler = \"mock-recorder\"\n[agent.007.env]\nGH_TOKEN = \"personal-fixture\"\n",
         );
         let catalog = "[loadout.007]\nsecrets = [\"tracker\", \"forge-token\", \"foreign\"]\n\

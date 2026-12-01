@@ -24,7 +24,7 @@ use super::store::{
 /// The Brief `source` prefix that marks a brief as created from a [`Source`] provider.
 pub const SOURCE_BRIEF_PREFIX: &str = "source:";
 
-pub use ai6_api::source::{Source, SourceBatch, SourceItem, SourcePoll};
+pub use ai6_api::source::{Source, SourceBatch, SourceFacts, SourceItem, SourcePoll};
 
 /// What happened to one item when it was offered to the Registry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

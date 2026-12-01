@@ -29,10 +29,13 @@ use crate::directorates::registry::mission_issues::{
     IssueLink, IssueProposal, IssueQuestion, LinkRelation, LinkState, OutboxEntry, OutboxKind,
     OutboxState, ProposalState, ProposedIssue, QuestionState, ReplyState,
 };
+use crate::directorates::registry::sources::SourceFacts;
 use crate::directorates::registry::store::AuditRecord;
 use crate::station::issues::{ISSUE_REASON, audit, instances, is_intake_label, update_payload};
 use crate::station::limits::SourceLimits;
-use crate::station::sources::{SourceSetup, source_setups};
+use crate::station::sources::{
+    SourceSettings, SourceSetup, build_source, source_facts, source_setups,
+};
 use crate::{MissionId, RunId};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -182,6 +185,27 @@ impl IssueDesk {
             .into_iter()
             .filter_map(Result::ok)
             .find(|setup| setup.name == tracker)
+            .map(|setup| setup.with_facts(&self.facts()))
+    }
+
+    /// What each Source provider says of an instance, asked of the plugins this Station loaded.
+    fn facts(&self) -> impl Fn(&str, &SourceSettings) -> SourceFacts + '_ {
+        |provider, settings| {
+            source_facts(
+                &|provider, settings| build_source(&self.state.plugins, provider, settings),
+                provider,
+                settings,
+            )
+        }
+    }
+
+    /// The Operation's instances, each with what its provider says of it.
+    fn instances(&self, operation: &crate::directorates::m::roster::Operation) -> Vec<SourceSetup> {
+        let facts = self.facts();
+        instances(operation)
+            .into_iter()
+            .map(|setup| setup.with_facts(&facts))
+            .collect()
     }
 
     /// Whether the Agent may write to the link at all: the source, a related issue a person
@@ -745,7 +769,7 @@ impl IssueDesk {
             .roster
             .operation(&caller.operation)
             .map_err(|error| error.to_string())?;
-        let setups = instances(operation);
+        let setups = self.instances(operation);
         let mut dropped: Vec<String> = NEVER_MIRRORED.map(str::to_owned).to_vec();
         let priority = original
             .priority
@@ -825,7 +849,7 @@ impl IssueDesk {
         let rule = self.link_rule(&setup, &link, policy, operation);
         let title = self.checked(caller, &rule, &link, &issue.title, policy)?;
         let body = self.checked(caller, &rule, &link, &issue.body, policy)?;
-        let setups = instances(operation);
+        let setups = self.instances(operation);
         Ok(ProposedIssue {
             tracker: tracker.to_owned(),
             title,
@@ -1612,13 +1636,8 @@ fn allowed_hosts(setup: &SourceSetup, link: &IssueLink, remote: Option<&str>) ->
             hosts.push(host.to_lowercase());
         }
     };
-    for key in ["site", "api_url"] {
-        if let Some(address) = setup.settings.get(key).and_then(toml::Value::as_str) {
-            add(address);
-        }
-    }
-    if setup.provider == "github" {
-        add("github.com");
+    for host in &setup.facts.hosts {
+        add(host);
     }
     if let Some(url) = &link.url {
         add(url);
@@ -2120,13 +2139,16 @@ mod tests {
             "green ink must cover the replacement"
         );
         let recorded = recording_posts();
-        let build = |provider: &str, settings: &toml::Table| recorded.build(provider, settings);
+        let build = |provider: &str, settings: &crate::station::sources::SourceSettings| {
+            recorded.build(provider, settings)
+        };
         let memory = DrainState::new();
         let drain = || {
             drain_outbox(
                 state.intake.as_ref(),
                 &state.roster,
                 &build,
+                &crate::station::issues::no_facts,
                 &state.station_id,
                 &SourceLimits::default(),
                 &memory,
@@ -2256,11 +2278,14 @@ mod tests {
                 .unwrap();
             review_publications(&state);
             let recorded = recording_posts();
-            let build = |provider: &str, settings: &toml::Table| recorded.build(provider, settings);
+            let build = |provider: &str, settings: &crate::station::sources::SourceSettings| {
+                recorded.build(provider, settings)
+            };
             drain_outbox(
                 state.intake.as_ref(),
                 &state.roster,
                 &build,
+                &crate::station::issues::no_facts,
                 &state.station_id,
                 &SourceLimits::default(),
                 &DrainState::new(),

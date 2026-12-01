@@ -845,12 +845,15 @@ fn assemble(
     )
 }
 
-/// The pages of `operation`'s Sources, from the roster.
+/// The pages of `operation`'s Sources, from what their providers say of each instance.
 fn pages_of(gateway: &Gateway, operation: &str) -> Option<Vec<SourcePage>> {
     let roster = gateway.roster.clone()?;
     let snapshot = roster.load("").ok()?;
+    let facts = gateway.instance_facts(snapshot.roster.operation(operation).ok()?);
     Some(ai6::source_pages(
-        &snapshot.roster.operation(operation).ok()?.sources,
+        facts
+            .iter()
+            .map(|(provider, facts)| (provider.as_str(), facts)),
     ))
 }
 

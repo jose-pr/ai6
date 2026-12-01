@@ -29,7 +29,7 @@ use crate::directorates::registry::sleepers::{
 };
 use crate::directorates::registry::source_items::{self, Offered};
 use crate::directorates::registry::sources::{
-    FinishedSourceBrief, Ingest, IntakeRoles, Source, SourcePoll, reportable,
+    FinishedSourceBrief, Ingest, IntakeRoles, Source, SourceFacts, SourcePoll, reportable,
 };
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::directorates::registry::tracker::Tracker;
@@ -40,191 +40,26 @@ use crate::station::issues::{
 use crate::station::limits::SourceLimits;
 use crate::station::plugins::Plugins;
 use crate::station::tracker_decisions::Decisions;
-use guatiao::{FromValue, Schema, ToValue};
+
+pub(crate) use crate::directorates::m::source_instance::{
+    InstanceKeys, Reopen, StatusComments, StatusWords,
+};
+
+/// An instance's provider settings: the keys that are not the Station's own.
+pub(crate) type SourceSettings = serde_json::Map<String, serde_json::Value>;
 
 /// Constructs the provider for a provider ID and an Operation's settings.
 pub(crate) type SourceBuilder<'a> =
-    dyn Fn(&str, &toml::Table) -> Result<Box<dyn Source>, String> + 'a;
-
-/// The words a Mission's progress is written in on an instance: a label or a workflow
-/// transition per milestone. Unset milestones write nothing.
-#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
-#[map(deny_unknown_fields)]
-pub(crate) struct StatusWords {
-    /// While an Agent works.
-    #[schema(title = "While working")]
-    pub working: Option<String>,
-    /// While the Mission waits for an answer on the issue.
-    #[schema(title = "While waiting for an answer")]
-    pub waiting: Option<String>,
-    /// While the Mission is paused.
-    #[schema(title = "While paused")]
-    pub paused: Option<String>,
-    /// When the Mission ended successfully.
-    #[schema(title = "When done")]
-    pub done: Option<String>,
-    /// When the Mission ended without completing.
-    #[schema(title = "When failed")]
-    pub failed: Option<String>,
-}
-
-/// What the Station itself reads of `[operation.ID.sources.NAME]`; the rest of the table goes
-/// to the provider.
-#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
-#[map(deny_unknown_fields)]
-pub(crate) struct InstanceKeys {
-    /// The labels a Mission's milestones write.
-    #[schema(title = "Status labels")]
-    #[map(default)]
-    pub status_labels: StatusWords,
-    /// The workflow transitions a Mission's milestones make.
-    #[schema(title = "Status transitions")]
-    #[map(default)]
-    pub status_transitions: StatusWords,
-    /// The only labels an Agent may add or remove on a linked issue.
-    #[schema(title = "Labels Agents may touch")]
-    #[map(default)]
-    pub agent_labels: Vec<String>,
-    /// The workflow transitions an Agent may make without green ink.
-    #[schema(title = "Transitions Agents may make")]
-    #[map(default)]
-    pub agent_transitions: Vec<String>,
-    /// The priority a mirrored issue takes here, by the priority it has where it comes from.
-    #[schema(title = "Priority map")]
-    #[map(default)]
-    pub priority_map: BTreeMap<String, String>,
-    /// What queues an item whose Mission settled again, as the Mission's next run.
-    #[schema(title = "Reopen a settled item on")]
-    #[map(default)]
-    pub reopen: Reopen,
-    /// How many times an item whose Mission failed is queued again while it is still labeled for
-    /// work; `0` leaves a failed Mission failed. Past the count the item stays failed.
-    #[schema(title = "Retakes of a failed Mission")]
-    #[map(default = DEFAULT_RETAKES)]
-    pub retakes: u64,
-    /// Who may decide green ink by a comment on a linked item. Off by default.
-    #[schema(title = "Decisions by comment")]
-    #[map(default)]
-    pub decisions: Decisions,
-    /// Which comments AI6 writes on this instance's issues; unset, the Operation's `updates`
-    /// decides.
-    #[schema(title = "Status comments")]
-    pub comments: Option<StatusComments>,
-    /// Regular expressions for hidden HTML comments in this instance's issues that vetting does
-    /// not hold, beside the ones its issue templates carry. A pattern matches the comment's
-    /// text as written.
-    #[schema(title = "Hidden comments to allow")]
-    #[map(default)]
-    pub allowed_hidden: Vec<String>,
-}
-
-/// Which of its own comments AI6 writes on one instance's issues. A claim comment is the
-/// progress status (working, waiting, paused); a settle comment is the report when the Mission
-/// ends, and the final status on a linked issue other than the source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ToValue, FromValue, Schema)]
-#[map(rename_all = "kebab-case")]
-pub(crate) enum StatusComments {
-    /// Neither: nothing is written on the issue by itself.
-    #[schema(label = "None")]
-    Off,
-    /// The progress status only.
-    #[schema(label = "When work starts, and while it waits or pauses")]
-    ClaimOnly,
-    /// The closing comment only.
-    #[schema(label = "When the Mission ends")]
-    SettleOnly,
-    /// Both.
-    #[schema(label = "Both")]
-    Both,
-}
-
-impl StatusComments {
-    /// Whether the progress status is written.
-    pub(crate) fn claims(self) -> bool {
-        matches!(self, Self::ClaimOnly | Self::Both)
-    }
-
-    /// Whether the closing comment is written.
-    pub(crate) fn settles(self) -> bool {
-        matches!(self, Self::SettleOnly | Self::Both)
-    }
-}
+    dyn Fn(&str, &SourceSettings) -> Result<Box<dyn Source>, String> + 'a;
 
 /// The choice an Operation's `sources.NAME` makes of its status comments; `None` when it makes
-/// none, and the Operation's `updates` stands. A value that is not a choice is refused when
-/// the Station reads the instance, so here it reads as none.
+/// none, and the Operation's `updates` stands.
 pub(crate) fn instance_comments(operation: &Operation, name: &str) -> Option<StatusComments> {
-    let named = operation
-        .sources
-        .get(name)?
-        .as_table()?
-        .get("comments")?
-        .as_str()?;
-    Some(match named {
-        "off" => StatusComments::Off,
-        "claim-only" => StatusComments::ClaimOnly,
-        "settle-only" => StatusComments::SettleOnly,
-        "both" => StatusComments::Both,
-        _ => return None,
-    })
+    operation.sources.get(name)?.keys.comments
 }
-
-/// How many times a failed Mission of a still-labeled item is taken again unless the instance says.
-const DEFAULT_RETAKES: u64 = 1;
 
 /// The brief datum that counts the retakes a Mission has had.
 const RETAKES_KEY: &str = "retakes";
-
-impl Default for InstanceKeys {
-    fn default() -> Self {
-        Self {
-            status_labels: StatusWords::default(),
-            status_transitions: StatusWords::default(),
-            agent_labels: Vec::new(),
-            agent_transitions: Vec::new(),
-            priority_map: BTreeMap::new(),
-            reopen: Reopen::default(),
-            retakes: DEFAULT_RETAKES,
-            decisions: Decisions::default(),
-            comments: None,
-            allowed_hidden: Vec::new(),
-        }
-    }
-}
-
-impl InstanceKeys {
-    const NAMES: [&str; 10] = [
-        "status_labels",
-        "status_transitions",
-        "agent_labels",
-        "agent_transitions",
-        "priority_map",
-        "reopen",
-        "retakes",
-        "decisions",
-        "comments",
-        "allowed_hidden",
-    ];
-}
-
-/// What reopens an item whose Mission settled. A reopened item is queued again as the same
-/// Mission's next run, from the item as it reads then; never while a run is in flight.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
-#[map(rename_all = "lowercase")]
-pub(crate) enum Reopen {
-    /// A label added after the Mission settled: a poll finds the item with a label it did not
-    /// have when AI6 last read it. The labels AI6 and its Agents write do not count.
-    #[default]
-    #[schema(label = "A label added again")]
-    Label,
-    /// As `label`, and also a comment that AI6 did not write, by anyone the tracker lets answer
-    /// for the item. Reported as a weakening: such a person can then start work again.
-    #[schema(label = "A label or a comment")]
-    Comment,
-    /// Nothing: a settled item stays settled.
-    #[schema(label = "Never")]
-    Never,
-}
 
 impl StatusWords {
     /// The word for a phase: `working`, `waiting`, `paused`, `done`; any other is `failed`.
@@ -352,7 +187,7 @@ pub(crate) struct SourceSetup {
     /// The provider that serves it.
     pub provider: String,
     /// The settings the provider is built with.
-    pub settings: toml::Table,
+    pub settings: SourceSettings,
     pub interval: Duration,
     /// Whether the instance is polled for work; `false` for one used only to link or create.
     pub intake: bool,
@@ -378,16 +213,25 @@ pub(crate) struct SourceSetup {
     pub allowed_hidden: Vec<String>,
     /// Whether an open green ink decision pauses this Mission's Source route.
     pub pause_lane: bool,
+    /// What its provider says of the instance from its settings; empty until
+    /// [`SourceSetup::with_facts`] asks.
+    pub facts: SourceFacts,
 }
 
 impl SourceSetup {
+    /// This setup with what its provider says of it.
+    pub(crate) fn with_facts(mut self, facts: &crate::station::issues::FactsBuilder<'_>) -> Self {
+        self.facts = facts(&self.provider, &self.settings);
+        self
+    }
+
     /// An instance named `name` that polls for work, with every other setting at its default.
     #[cfg(test)]
     pub(crate) fn stand_in(name: &str) -> Self {
         Self {
             name: name.to_owned(),
             provider: name.to_owned(),
-            settings: toml::Table::new(),
+            settings: SourceSettings::new(),
             interval: Duration::from_secs(60),
             intake: true,
             status_labels: StatusWords::default(),
@@ -396,11 +240,12 @@ impl SourceSetup {
             agent_transitions: Vec::new(),
             priority_map: BTreeMap::new(),
             reopen: Reopen::default(),
-            retakes: DEFAULT_RETAKES,
+            retakes: crate::directorates::m::source_instance::DEFAULT_RETAKES,
             decisions: Decisions::default(),
             comments: None,
             allowed_hidden: Vec::new(),
             pause_lane: true,
+            facts: SourceFacts::default(),
         }
     }
 
@@ -448,12 +293,12 @@ impl Reopening {
     }
 }
 
-/// Reads an Operation's `sources` table into per-instance settings.
+/// Reads an Operation's `sources` into per-instance settings.
 ///
-/// A table value holds the provider's settings; a bare string is shorthand for
-/// `{ target = "<string>" }`. `provider`, `intake` and `interval_secs` belong to the desk
-/// and are not passed on: `provider` defaults to the key, `intake` to `true`, and the
-/// interval to `limits.poll`, raised to `limits.min_poll`, so a typo cannot hammer a tracker.
+/// `provider`, `intake` and `interval_secs` belong to the desk and are not passed on: `provider`
+/// defaults to the key, `intake` to `true`, and the interval to `limits.poll`, raised to
+/// `limits.min_poll`, so a typo cannot hammer a tracker. The instances were read, and refused when
+/// they were not acceptable, with the Operation's record, so each answer is `Ok`.
 pub(crate) fn source_setups(
     operation: &Operation,
     limits: &SourceLimits,
@@ -461,67 +306,18 @@ pub(crate) fn source_setups(
     operation
         .sources
         .iter()
-        .map(|(name, value)| {
-            let mut settings = match value {
-                toml::Value::Table(table) => table.clone(),
-                toml::Value::String(target) => {
-                    let mut table = toml::Table::new();
-                    table.insert("target".to_owned(), toml::Value::String(target.clone()));
-                    table
-                }
-                _ => {
-                    return Err(format!(
-                        "Operation {}: sources.{name} must be a table or a string",
-                        operation.id
-                    ));
-                }
-            };
-            let provider = match settings.remove("provider") {
-                None => name.clone(),
-                Some(toml::Value::String(provider)) if !provider.is_empty() => provider,
-                Some(_) => {
-                    return Err(format!(
-                        "Operation {}: sources.{name}.provider must be a provider ID",
-                        operation.id
-                    ));
-                }
-            };
-            let intake = match settings.remove("intake") {
-                None => true,
-                Some(toml::Value::Boolean(intake)) => intake,
-                Some(_) => {
-                    return Err(format!(
-                        "Operation {}: sources.{name}.intake must be true or false",
-                        operation.id
-                    ));
-                }
-            };
-            let mut own = toml::Table::new();
-            for key in InstanceKeys::NAMES {
-                if let Some(value) = settings.remove(key) {
-                    own.insert(key.to_owned(), value);
-                }
-            }
-            let keys: InstanceKeys = crate::settings_from_table(own)
-                .map_err(|error| format!("Operation {}: sources.{name}: {error}", operation.id))?;
-            let interval = match settings.remove("interval_secs") {
+        .map(|(name, instance)| {
+            let keys = instance.keys.clone();
+            let interval = match instance.interval_secs {
                 None => limits.poll.0,
-                Some(toml::Value::Integer(seconds)) if seconds > 0 => {
-                    Duration::from_secs(seconds as u64).max(limits.min_poll.0)
-                }
-                Some(_) => {
-                    return Err(format!(
-                        "Operation {}: sources.{name}.interval_secs must be a positive integer",
-                        operation.id
-                    ));
-                }
+                Some(seconds) => Duration::from_secs(seconds).max(limits.min_poll.0),
             };
             Ok(SourceSetup {
                 name: name.clone(),
-                provider,
-                settings,
+                provider: instance.provider.clone().unwrap_or_else(|| name.clone()),
+                settings: instance.settings.clone(),
                 interval,
-                intake,
+                intake: instance.intake.unwrap_or(true),
                 status_labels: keys.status_labels,
                 status_transitions: keys.status_transitions,
                 agent_labels: keys.agent_labels,
@@ -533,16 +329,30 @@ pub(crate) fn source_setups(
                 comments: keys.comments,
                 allowed_hidden: keys.allowed_hidden,
                 pause_lane: operation.green_ink.pause_lane(),
+                facts: SourceFacts::default(),
             })
         })
         .collect()
+}
+
+/// What the Source provider `build` makes says of an instance, from its settings alone; nothing
+/// when it cannot be built or answers none.
+pub(crate) fn source_facts(
+    build: &SourceBuilder<'_>,
+    provider: &str,
+    settings: &SourceSettings,
+) -> SourceFacts {
+    build(provider, settings)
+        .ok()
+        .and_then(|source| source.facts().ok())
+        .unwrap_or_default()
 }
 
 /// Builds the provider for one Operation's settings through the plugin host.
 pub(crate) fn build_source(
     plugins: &Plugins,
     provider: &str,
-    settings: &toml::Table,
+    settings: &SourceSettings,
 ) -> Result<Box<dyn Source>, String> {
     plugins
         .source_with(provider, settings)
@@ -553,7 +363,7 @@ pub(crate) fn build_source(
 pub(crate) fn build_tracker(
     plugins: &Plugins,
     provider: &str,
-    settings: &toml::Table,
+    settings: &SourceSettings,
 ) -> Result<Box<dyn Tracker>, String> {
     plugins
         .tracker_with(provider, settings)
@@ -2471,10 +2281,12 @@ impl SourceDesk {
 
     /// Polls every source that is due and posts pending reports. Blocks on the network.
     pub(crate) fn run(&self, plugins: &Plugins, roster: &Roster, registry: &dyn RegistryBackend) {
-        let build =
-            |provider: &str, settings: &toml::Table| build_source(plugins, provider, settings);
-        let build_tracker =
-            |provider: &str, settings: &toml::Table| build_tracker(plugins, provider, settings);
+        let build = |provider: &str, settings: &crate::station::sources::SourceSettings| {
+            build_source(plugins, provider, settings)
+        };
+        let build_tracker = |provider: &str, settings: &crate::station::sources::SourceSettings| {
+            build_tracker(plugins, provider, settings)
+        };
         self.run_with(roster, registry, &build, &build_tracker);
     }
 
@@ -2620,6 +2432,9 @@ impl SourceDesk {
                 registry,
                 roster,
                 build_tracker,
+                &|provider: &str, settings: &SourceSettings| {
+                    source_facts(build, provider, settings)
+                },
                 &self.station,
                 &self.limits(),
                 &self.drained,
@@ -2862,12 +2677,10 @@ mod tests {
     #[test]
     fn a_key_the_providers_schema_does_not_know_is_refused_naming_the_provider_and_the_key() {
         let plugins = plugins();
-        let settings: toml::Table = toml::from_str(
-            "ids = [\"1\"]
-bogus = true
-",
-        )
-        .unwrap();
+        let settings = serde_json::json!({ "ids": ["1"], "bogus": true })
+            .as_object()
+            .unwrap()
+            .clone();
         for error in [
             build_source(&plugins, "fake", &settings).err().unwrap(),
             build_tracker(&plugins, "fake", &settings).err().unwrap(),
@@ -2877,15 +2690,25 @@ bogus = true
                 "{error}"
             );
         }
-        let known: toml::Table = toml::from_str(
-            "ids = [\"1\"]
-",
-        )
-        .unwrap();
+        let known = serde_json::json!({ "ids": ["1"] })
+            .as_object()
+            .unwrap()
+            .clone();
         assert!(build_source(&plugins, "fake", &known).is_ok());
     }
 
     fn roster_with(cover: &str, sources: &str) -> (tempfile::TempDir, Roster) {
+        let (dir, roster) = try_roster_with(cover, sources);
+        (dir, roster.unwrap())
+    }
+
+    fn try_roster_with(
+        cover: &str,
+        sources: &str,
+    ) -> (
+        tempfile::TempDir,
+        Result<Roster, crate::directorates::m::roster::RosterError>,
+    ) {
         let dir = tempfile::tempdir().unwrap();
         fs::write(
             dir.path().join("operations.toml"),
@@ -2894,7 +2717,7 @@ bogus = true
             ),
         )
         .unwrap();
-        let roster = Roster::load(dir.path()).unwrap();
+        let roster = Roster::load(dir.path());
         (dir, roster)
     }
 
@@ -3095,12 +2918,14 @@ bogus = true
             .remove(0)
             .unwrap();
         assert_eq!(setup.interval, Duration::from_secs(1));
-        let (_dir, roster) = roster_with("covert", "{ fake = { interval_secs = \"soon\" } }");
-        assert!(
-            source_setups(roster.operation("G").unwrap(), &limits)
-                .remove(0)
-                .is_err()
-        );
+        for bad in ["\"soon\"", "0"] {
+            let (_dir, roster) = try_roster_with(
+                "covert",
+                &format!("{{ fake = {{ interval_secs = {bad} }} }}"),
+            );
+            let reason = roster.unwrap_err().to_string();
+            assert!(reason.contains("interval_secs"), "{bad}: {reason}");
+        }
     }
 
     #[test]
@@ -3206,12 +3031,8 @@ bogus = true
         );
         assert_eq!(queued[0].shown_handle(), "G-board-1");
         assert!(registry.source_cursor("G", "mirror").unwrap().is_none());
-        let (_dir, roster) = roster_with("covert", "{ board = { provider = 3 } }");
-        assert!(
-            source_setups(roster.operation("G").unwrap(), &SourceLimits::default())
-                .remove(0)
-                .is_err()
-        );
+        let (_dir, roster) = try_roster_with("covert", "{ board = { provider = 3 } }");
+        assert!(roster.unwrap_err().to_string().contains("provider"));
     }
 
     /// 2026-10-25T10:00:00Z, a Sunday.
@@ -4376,12 +4197,11 @@ Branch: `agent/br-1`"
             );
         }
         // A value that is no choice is refused with the instance.
-        let (_dir, roster) = roster_with(
+        let (_dir, roster) = try_roster_with(
             "overt",
             "{ fake = { ids = [\"cs-1\"], comments = \"sometimes\" } }",
         );
-        let operation = roster.operation("G").unwrap();
-        assert!(source_setups(operation, &SourceLimits::default())[0].is_err());
+        assert!(roster.unwrap_err().to_string().contains("comments"));
     }
 
     #[test]
@@ -4642,13 +4462,16 @@ Branch: `agent/br-1`"
         let memory = crate::station::issues::DrainState::new();
         let limits = SourceLimits::default();
         let now = unix_seconds() as f64;
-        let down = |_: &str, _: &toml::Table| -> Result<Box<dyn Tracker>, String> {
+        let down = |_: &str,
+                    _: &crate::station::sources::SourceSettings|
+         -> Result<Box<dyn Tracker>, String> {
             Err("the tracker is unreachable".to_owned())
         };
         drain_outbox(
             &registry,
             &roster,
             &down,
+            &crate::station::issues::no_facts,
             "station-a",
             &limits,
             &memory,
@@ -4663,6 +4486,7 @@ Branch: `agent/br-1`"
                 &registry,
                 &roster,
                 &down,
+                &crate::station::issues::no_facts,
                 "station-a",
                 &limits,
                 &memory,
@@ -4683,6 +4507,7 @@ Branch: `agent/br-1`"
             &registry,
             &roster,
             &down,
+            &crate::station::issues::no_facts,
             "station-a",
             &limits,
             &memory,
@@ -4757,8 +4582,9 @@ Branch: `agent/br-1`"
             review("a2", "rv-pr-9", "Station Bot"),
             review("a3", "rv-pr-77", "reviewer"),
         ]);
-        let build =
-            |provider: &str, settings: &toml::Table| build_tracker(&plugins, provider, settings);
+        let build = |provider: &str, settings: &crate::station::sources::SourceSettings| {
+            build_tracker(&plugins, provider, settings)
+        };
 
         // Until the Mission has a branch there is no pull request to look for.
         assert_eq!(
@@ -4832,8 +4658,9 @@ Branch: `agent/br-1`"
             reply("r2", false, false),
             reply("r3", false, true),
         ]);
-        let build =
-            |provider: &str, settings: &toml::Table| build_tracker(&plugins, provider, settings);
+        let build = |provider: &str, settings: &crate::station::sources::SourceSettings| {
+            build_tracker(&plugins, provider, settings)
+        };
         assert_eq!(
             poll_replies(&registry, &roster, &build, "station-b", 5.0),
             0,
@@ -5096,9 +4923,9 @@ mod reopen_tests {
 
         // The label is taken off, and a later round reads the item without it.
         issue.label(&["ai6:done"]);
-        let build = |_: &str, _: &toml::Table| -> Result<Box<dyn Tracker>, String> {
-            Ok(Box::new(issue.clone()))
-        };
+        let build = |_: &str,
+                     _: &crate::station::sources::SourceSettings|
+         -> Result<Box<dyn Tracker>, String> { Ok(Box::new(issue.clone())) };
         assert_eq!(
             charge_settled(
                 registry,
@@ -5172,9 +4999,9 @@ mod reopen_tests {
         issue.label(&["ai6"]);
         poll(registry, &issue, &setup);
         let key = settle(registry, 1);
-        let build = |_: &str, _: &toml::Table| -> Result<Box<dyn Tracker>, String> {
-            Ok(Box::new(issue.clone()))
-        };
+        let build = |_: &str,
+                     _: &crate::station::sources::SourceSettings|
+         -> Result<Box<dyn Tracker>, String> { Ok(Box::new(issue.clone())) };
         let comment = |id: &str, author: &str, own: bool| Reply {
             id: id.to_owned(),
             item: "o/r#7".to_owned(),
@@ -5263,9 +5090,9 @@ mod reopen_tests {
         let mission = settle(registry, 1);
         let now = unix_seconds() as f64;
         let decision = open_decision(registry, &mission, now);
-        let build = |_: &str, _: &toml::Table| -> Result<Box<dyn Tracker>, String> {
-            Ok(Box::new(issue.clone()))
-        };
+        let build = |_: &str,
+                     _: &crate::station::sources::SourceSettings|
+         -> Result<Box<dyn Tracker>, String> { Ok(Box::new(issue.clone())) };
         issue.replies.lock().unwrap().push(Reply {
             id: "c1".to_owned(),
             item: "o/r#7".to_owned(),

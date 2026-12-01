@@ -135,13 +135,16 @@ fn read(item: Option<&str>, query: Option<&str>) -> SourceRead {
 fn one_item_comes_with_its_latest_comments_and_their_authors_roles() {
     let (_dir, roster) = roster();
     let tracker = Recording::default();
-    let build_tracker = |provider: &str, _: &toml::Table| -> Result<Box<dyn Tracker>, String> {
+    let build_tracker = |provider: &str,
+                         _: &crate::station::sources::SourceSettings|
+     -> Result<Box<dyn Tracker>, String> {
         assert_eq!(provider, "github");
         Ok(Box::new(tracker.clone()))
     };
-    let build = |_: &str, _: &toml::Table| -> Result<Box<dyn Source>, String> {
-        unreachable!("one item is read from its tracker")
-    };
+    let build =
+        |_: &str, _: &crate::station::sources::SourceSettings| -> Result<Box<dyn Source>, String> {
+            unreachable!("one item is read from its tracker")
+        };
     let answer = answer(
         &read(Some("o/r#7"), None),
         &roster,
@@ -179,11 +182,13 @@ fn one_item_comes_with_its_latest_comments_and_their_authors_roles() {
 #[test]
 fn a_list_filters_by_title_and_stops_at_its_bound() {
     let (_dir, roster) = roster();
-    let build =
-        |_: &str, _: &toml::Table| -> Result<Box<dyn Source>, String> { Ok(Box::new(Three)) };
-    let build_tracker = |_: &str, _: &toml::Table| -> Result<Box<dyn Tracker>, String> {
-        unreachable!("a list reads the source")
-    };
+    let build = |_: &str,
+                 _: &crate::station::sources::SourceSettings|
+     -> Result<Box<dyn Source>, String> { Ok(Box::new(Three)) };
+    let build_tracker =
+        |_: &str,
+         _: &crate::station::sources::SourceSettings|
+         -> Result<Box<dyn Tracker>, String> { unreachable!("a list reads the source") };
     let limits = SourceLimits::default();
     let fixes = answer(
         &read(None, Some("fix")),
@@ -207,12 +212,12 @@ fn a_list_filters_by_title_and_stops_at_its_bound() {
 #[test]
 fn an_unknown_operation_or_source_is_an_answer_not_a_panic() {
     let (_dir, roster) = roster();
-    let build = |_: &str, _: &toml::Table| -> Result<Box<dyn Source>, String> {
-        Err("never built".to_owned())
-    };
-    let build_tracker = |_: &str, _: &toml::Table| -> Result<Box<dyn Tracker>, String> {
-        Err("never built".to_owned())
-    };
+    let build = |_: &str,
+                 _: &crate::station::sources::SourceSettings|
+     -> Result<Box<dyn Source>, String> { Err("never built".to_owned()) };
+    let build_tracker = |_: &str,
+                         _: &crate::station::sources::SourceSettings|
+     -> Result<Box<dyn Tracker>, String> { Err("never built".to_owned()) };
     let limits = SourceLimits::default();
     let mut unknown = read(Some("o/r#1"), None);
     unknown.operation = "Z".to_owned();
@@ -248,9 +253,12 @@ impl Source for Boarded {
 #[test]
 fn a_board_read_asks_each_provider_for_its_page_and_no_tracker() {
     let (_dir, roster) = roster();
-    let build =
-        |_: &str, _: &toml::Table| -> Result<Box<dyn Source>, String> { Ok(Box::new(Boarded)) };
-    let build_tracker = |_: &str, _: &toml::Table| -> Result<Box<dyn Tracker>, String> {
+    let build = |_: &str,
+                 _: &crate::station::sources::SourceSettings|
+     -> Result<Box<dyn Source>, String> { Ok(Box::new(Boarded)) };
+    let build_tracker = |_: &str,
+                         _: &crate::station::sources::SourceSettings|
+     -> Result<Box<dyn Tracker>, String> {
         unreachable!("a board read touches no tracker")
     };
     let mut ask = read(None, None);
@@ -277,9 +285,12 @@ fn a_board_read_asks_each_provider_for_its_page_and_no_tracker() {
 #[test]
 fn a_provider_with_no_board_has_no_entry() {
     let (_dir, roster) = roster();
-    let build =
-        |_: &str, _: &toml::Table| -> Result<Box<dyn Source>, String> { Ok(Box::new(Three)) };
-    let build_tracker = |_: &str, _: &toml::Table| -> Result<Box<dyn Tracker>, String> {
+    let build = |_: &str,
+                 _: &crate::station::sources::SourceSettings|
+     -> Result<Box<dyn Source>, String> { Ok(Box::new(Three)) };
+    let build_tracker = |_: &str,
+                         _: &crate::station::sources::SourceSettings|
+     -> Result<Box<dyn Tracker>, String> {
         unreachable!("a board read touches no tracker")
     };
     let mut ask = read(None, None);

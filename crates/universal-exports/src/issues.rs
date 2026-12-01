@@ -16,7 +16,7 @@ use ai6::directorates::registry::mission_issues::{
     IssueLink, IssueProposal, IssueQuestion, IssueReply, LinkRelation, LinkState, OutboxEntry,
     OutboxKind, ProposalState, ProposedIssue, QuestionState, ReplyState,
 };
-use ai6::{AuditRecord, Person, TimelineEvent};
+use ai6::{AuditRecord, Person, SourceFacts, TimelineEvent};
 use ai6_diptel::OperationId;
 use axum::Json;
 use axum::extract::{Path, State};
@@ -261,12 +261,18 @@ async fn policy_of(gateway: &Gateway, operation: &OperationId) -> IssuePolicy {
 async fn starts_work(gateway: &Gateway, operation: &OperationId, labels: Vec<String>) -> bool {
     let wanted = operation.to_string();
     let source = gateway.roster.clone();
+    let gateway = gateway.clone();
     tokio::task::spawn_blocking(move || {
         let snapshot = source.and_then(|source| source.load("").ok());
-        let held = snapshot
+        let instances: Vec<SourceFacts> = snapshot
             .as_ref()
-            .and_then(|snapshot| snapshot.roster.operation(&wanted).ok());
-        labels.iter().any(|label| is_ready_label(held, label))
+            .and_then(|snapshot| snapshot.roster.operation(&wanted).ok())
+            .map(|operation| gateway.instance_facts(operation))
+            .into_iter()
+            .flatten()
+            .map(|(_, facts)| facts)
+            .collect();
+        labels.iter().any(|label| is_ready_label(&instances, label))
     })
     .await
     .unwrap_or(true)

@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 use ai6::guatiao::library::ProviderError;
 use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
 use ai6::{
-    IssueSpec, PostedComment, Reply, ReplyBatch, ReplyPoll, Source, SourceBatch, SourceItem,
-    SourcePoll, Tracker, TrackerCapabilities, TrackerIssue, TrackerLink, TrackerPost,
+    IssueSpec, PostedComment, Reply, ReplyBatch, ReplyPoll, Source, SourceBatch, SourceFacts,
+    SourceItem, SourcePoll, Tracker, TrackerCapabilities, TrackerIssue, TrackerLink, TrackerPost,
     TrackerUpdate, settled_cursor,
 };
 use url::Url;
@@ -706,7 +706,29 @@ impl Source for Gitlab {
                 .map(|web| format!("{web}/-/boards"))
         }))
     }
+
+    fn facts(&self) -> Result<SourceFacts, ProviderError> {
+        let mut credential_variables = vec![self.settings.token_env.clone()];
+        credential_variables.extend(CLI_TOKEN_VARIABLES.map(str::to_owned));
+        credential_variables.sort();
+        credential_variables.dedup();
+        Ok(SourceFacts {
+            web: self.web_project().filter(|web| web.starts_with("https://")),
+            project: None,
+            intake_labels: self.settings.labels.clone(),
+            hosts: self
+                .api
+                .host_str()
+                .map(str::to_lowercase)
+                .into_iter()
+                .collect(),
+            credential_variables,
+        })
+    }
 }
+
+/// The variables GitLab's command line tool reads its token from, beside the one configured.
+const CLI_TOKEN_VARIABLES: [&str; 2] = ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN"];
 
 impl Tracker for Gitlab {
     fn capabilities(&self, item: Option<String>) -> Result<TrackerCapabilities, ProviderError> {
@@ -1168,6 +1190,32 @@ mod tests {
         fn from_settings(text: &str) -> Result<Self, String> {
             Gitlab::new(ai6::provider_settings::settings_from_text(text)?)
         }
+    }
+
+    #[test]
+    fn the_facts_name_the_page_the_labels_the_hosts_and_the_credential_variables() {
+        let facts = |text: &str| Gitlab::from_settings(text).unwrap().facts().unwrap();
+        let public = facts("project = \"g/n\"");
+        assert_eq!(public.web.as_deref(), Some("https://gitlab.com/g/n"));
+        assert_eq!(
+            public.intake_labels,
+            ["ai6:ready"],
+            "a GitLab instance has an intake label"
+        );
+        assert_eq!(public.hosts, ["gitlab.com"]);
+        for name in ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN"] {
+            assert!(
+                public.credential_variables.iter().any(|v| v == name),
+                "{name}"
+            );
+        }
+        let lab = facts(
+            "project = \"g/s/n\"
+token_env = \"LAB\"
+api_url = \"https://gitlab.example/api/v4\"",
+        );
+        assert_eq!(lab.web.as_deref(), Some("https://gitlab.example/g/s/n"));
+        assert!(lab.credential_variables.contains(&"LAB".to_owned()));
     }
 
     #[test]

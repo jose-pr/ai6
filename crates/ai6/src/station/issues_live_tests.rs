@@ -82,7 +82,11 @@ impl Live {
         }
     }
 
-    fn tracker(&self, provider: &str, table: toml::Table) -> Box<dyn Tracker> {
+    fn tracker(
+        &self,
+        provider: &str,
+        table: crate::station::sources::SourceSettings,
+    ) -> Box<dyn Tracker> {
         self.plugins.tracker_with(provider, &table).unwrap()
     }
 
@@ -92,7 +96,9 @@ impl Live {
     }
 
     fn drain(&self) {
-        let build = |provider: &str, settings: &toml::Table| -> Result<Box<dyn Tracker>, String> {
+        let build = |provider: &str,
+                     settings: &crate::station::sources::SourceSettings|
+         -> Result<Box<dyn Tracker>, String> {
             self.plugins
                 .tracker_with(provider, settings)
                 .map_err(|e| e.to_string())
@@ -102,6 +108,7 @@ impl Live {
                 &self.registry,
                 &self.roster,
                 &build,
+                &crate::station::issues::no_facts,
                 "station-a",
                 &SourceLimits::default(),
                 &self.memory,

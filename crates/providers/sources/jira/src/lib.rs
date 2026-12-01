@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 use ai6::guatiao::library::ProviderError;
 use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
 use ai6::{
-    IssueSpec, PostedComment, Reply, ReplyBatch, ReplyPoll, Source, SourceBatch, SourceItem,
-    SourcePoll, Tracker, TrackerCapabilities, TrackerIssue, TrackerLink, TrackerPost,
+    IssueSpec, PostedComment, Reply, ReplyBatch, ReplyPoll, Source, SourceBatch, SourceFacts,
+    SourceItem, SourcePoll, Tracker, TrackerCapabilities, TrackerIssue, TrackerLink, TrackerPost,
     TrackerUpdate, settled_cursor,
 };
 use url::Url;
@@ -715,6 +715,27 @@ impl Source for Jira {
         Ok(SourceBatch { items, cursor })
     }
 
+    fn facts(&self) -> Result<SourceFacts, ProviderError> {
+        let mut credential_variables = vec![self.settings.token_env.clone()];
+        credential_variables.extend(self.settings.email_env.clone());
+        credential_variables.extend(CLI_TOKEN_VARIABLES.map(str::to_owned));
+        credential_variables.sort();
+        credential_variables.dedup();
+        Ok(SourceFacts {
+            web: (self.site.scheme() == "https")
+                .then(|| self.site.as_str().trim_end_matches('/').to_owned()),
+            project: self.settings.project.clone(),
+            intake_labels: self.settings.labels.clone(),
+            hosts: self
+                .site
+                .host_str()
+                .map(str::to_lowercase)
+                .into_iter()
+                .collect(),
+            credential_variables,
+        })
+    }
+
     fn board_url(&self) -> Result<Option<String>, ProviderError> {
         if let Some(board) = &self.settings.board_url {
             return Ok(Some(board.clone()));
@@ -731,6 +752,9 @@ impl Source for Jira {
         )
     }
 }
+
+/// The variables other Jira tools read their token from, beside the one configured.
+const CLI_TOKEN_VARIABLES: [&str; 2] = ["JIRA_API_TOKEN", "JIRA_TOKEN"];
 
 impl Tracker for Jira {
     fn capabilities(&self, item: Option<String>) -> Result<TrackerCapabilities, ProviderError> {
@@ -1368,6 +1392,32 @@ mod tests {
         fn from_settings(text: &str) -> Result<Self, String> {
             Jira::new(ai6::provider_settings::settings_from_text(text)?)
         }
+    }
+
+    #[test]
+    fn the_facts_name_the_page_the_labels_the_hosts_and_the_credential_variables() {
+        let facts = |text: &str| Jira::from_settings(text).unwrap().facts().unwrap();
+        let cloud = facts(
+            "site = \"https://example.atlassian.net/\"
+project = \"OPS\"
+             email_env = \"MAIL\"",
+        );
+        assert_eq!(cloud.web.as_deref(), Some("https://example.atlassian.net"));
+        assert_eq!(cloud.project.as_deref(), Some("OPS"));
+        assert_eq!(cloud.intake_labels, ["ai6-ready"]);
+        assert_eq!(cloud.hosts, ["example.atlassian.net"]);
+        for name in ["JIRA_API_TOKEN", "JIRA_TOKEN", "MAIL"] {
+            assert!(
+                cloud.credential_variables.iter().any(|v| v == name),
+                "{name}"
+            );
+        }
+        let query = facts(
+            "site = \"https://other.atlassian.net\"
+auth = \"bearer\"
+jql = \"labels = ready\"",
+        );
+        assert_eq!(query.project, None, "a query alone has no project");
     }
 
     #[test]

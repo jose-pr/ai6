@@ -249,8 +249,8 @@ pub use directorates::registry::sleepers::{
     window_of,
 };
 pub use directorates::registry::sources::{
-    FinishedSourceBrief, Ingest, IntakeRoles, SOURCE_BRIEF_PREFIX, Source, SourceBatch, SourceItem,
-    SourcePoll, settled_cursor, source_brief,
+    FinishedSourceBrief, Ingest, IntakeRoles, SOURCE_BRIEF_PREFIX, Source, SourceBatch,
+    SourceFacts, SourceItem, SourcePoll, settled_cursor, source_brief,
 };
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 pub use directorates::registry::sql::{SqlOptions, SqlRegistry};

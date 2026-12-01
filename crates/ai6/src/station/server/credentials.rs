@@ -27,7 +27,9 @@ use crate::directorates::q::{
 use crate::directorates::registry::approvals::{Approval, ApprovalStatus};
 use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::timeline::TimelineEvent;
+use crate::station::limits::SourceLimits;
 use crate::station::plugins::{PluginBuildError, Plugins};
+use crate::station::sources::{SourceSettings, build_source, source_facts, source_setups};
 
 use super::DaemonState;
 use super::accounts::Holder;
@@ -526,7 +528,8 @@ pub(super) fn run_environment(
 }
 
 /// Tracker identities belong to the Station across all Operations, including on a Run
-/// whose own Operation has no Sources. Operation scoping only narrows ordinary leases.
+/// whose own Operation has no Sources. Operation scoping only narrows ordinary leases. The names
+/// are the variables each configured Source instance's provider says its credentials are read from.
 struct TrackerCredentials {
     names: BTreeSet<String>,
     values: BTreeSet<String>,
@@ -534,26 +537,18 @@ struct TrackerCredentials {
 
 impl TrackerCredentials {
     fn of(state: &DaemonState, read: impl Fn(&str) -> Option<String>) -> Self {
-        let mut names = [
-            "GITHUB_TOKEN",
-            "GH_TOKEN",
-            "GITHUB_ENTERPRISE_TOKEN",
-            "GH_ENTERPRISE_TOKEN",
-            "GITLAB_TOKEN",
-            "GITLAB_ACCESS_TOKEN",
-            "JIRA_API_TOKEN",
-            "JIRA_TOKEN",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect::<BTreeSet<_>>();
+        let mut names = BTreeSet::new();
+        let build = |provider: &str, settings: &SourceSettings| {
+            build_source(&state.plugins, provider, settings)
+        };
         for operation in state.roster.operations() {
-            for source in operation.sources.values().filter_map(toml::Value::as_table) {
-                for key in ["token_env", "email_env"] {
-                    if let Some(name) = source.get(key).and_then(toml::Value::as_str) {
-                        names.insert(name.to_owned());
-                    }
-                }
+            for setup in source_setups(operation, &SourceLimits::default())
+                .into_iter()
+                .flatten()
+            {
+                names.extend(
+                    source_facts(&build, &setup.provider, &setup.settings).credential_variables,
+                );
             }
         }
         let values = names

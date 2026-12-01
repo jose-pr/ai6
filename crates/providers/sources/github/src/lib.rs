@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 use ai6::guatiao::library::ProviderError;
 use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
 use ai6::{
-    IssueSpec, PostedComment, Reply, ReplyBatch, ReplyPoll, Source, SourceBatch, SourceItem,
-    SourcePoll, Tracker, TrackerCapabilities, TrackerIssue, TrackerLink, TrackerPost,
+    IssueSpec, PostedComment, Reply, ReplyBatch, ReplyPoll, Source, SourceBatch, SourceFacts,
+    SourceItem, SourcePoll, Tracker, TrackerCapabilities, TrackerIssue, TrackerLink, TrackerPost,
     TrackerUpdate, settled_cursor,
 };
 use url::Url;
@@ -205,9 +205,9 @@ impl Github {
         })
     }
 
-    /// The repository's issues page on the web, from the API address: github.com for the public
-    /// API, the host of a GitHub Enterprise `.../api/v3` root; none for any other root.
-    fn issues_page(&self) -> Option<String> {
+    /// The site the API address belongs to: github.com for the public API, the host of a GitHub
+    /// Enterprise `.../api/v3` root; none for any other root, or one not served over `https`.
+    fn web_origin(&self) -> Option<String> {
         let origin = match self.api.path().trim_end_matches('/') {
             "" if self.api.host_str() == Some("api.github.com") => "https://github.com".to_owned(),
             "/api/v3" => {
@@ -220,7 +220,13 @@ impl Github {
             }
             _ => return None,
         };
-        (self.api.scheme() == "https").then(|| format!("{origin}/{}/issues", self.settings.repo))
+        (self.api.scheme() == "https").then_some(origin)
+    }
+
+    /// The repository's issues page on the web.
+    fn issues_page(&self) -> Option<String> {
+        self.web_origin()
+            .map(|origin| format!("{origin}/{}/issues", self.settings.repo))
     }
 
     fn endpoint(&self, path: &str) -> String {
@@ -629,7 +635,38 @@ impl Source for Github {
             .clone()
             .or_else(|| self.issues_page()))
     }
+
+    fn facts(&self) -> Result<SourceFacts, ProviderError> {
+        let mut hosts: Vec<String> = self
+            .api
+            .host_str()
+            .map(str::to_lowercase)
+            .into_iter()
+            .collect();
+        hosts.push("github.com".to_owned());
+        let mut credential_variables = vec![self.settings.token_env.clone()];
+        credential_variables.extend(CLI_TOKEN_VARIABLES.map(str::to_owned));
+        credential_variables.sort();
+        credential_variables.dedup();
+        Ok(SourceFacts {
+            web: self
+                .web_origin()
+                .map(|origin| format!("{origin}/{}", self.settings.repo)),
+            project: None,
+            intake_labels: self.settings.labels.clone(),
+            hosts,
+            credential_variables,
+        })
+    }
 }
+
+/// The variables the `gh` command line tool reads its token from, beside the one configured.
+const CLI_TOKEN_VARIABLES: [&str; 4] = [
+    "GITHUB_TOKEN",
+    "GH_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+];
 
 impl Tracker for Github {
     fn capabilities(&self, item: Option<String>) -> Result<TrackerCapabilities, ProviderError> {
@@ -1156,6 +1193,42 @@ mod tests {
     impl FromText for Github {
         fn from_settings(text: &str) -> Result<Self, String> {
             Github::new(ai6::provider_settings::settings_from_text(text)?)
+        }
+    }
+
+    #[test]
+    fn the_facts_name_the_page_the_labels_the_hosts_and_the_credential_variables() {
+        let facts = |text: &str| Github::from_settings(text).unwrap().facts().unwrap();
+        let public = facts("repo = \"o/n\"");
+        assert_eq!(public.web.as_deref(), Some("https://github.com/o/n"));
+        assert_eq!(public.intake_labels, ["ai6:ready"]);
+        assert!(public.hosts.contains(&"api.github.com".to_owned()));
+        assert!(public.hosts.contains(&"github.com".to_owned()));
+        for name in ["GITHUB_TOKEN", "GH_TOKEN", "GH_ENTERPRISE_TOKEN"] {
+            assert!(
+                public.credential_variables.iter().any(|v| v == name),
+                "{name}"
+            );
+        }
+        let own = facts(
+            "repo = \"o/own\"
+labels = [\"go\"]
+token_env = \"OWN_TOKEN\"
+             api_url = \"https://ghe.example/api/v3/\"",
+        );
+        assert_eq!(own.web.as_deref(), Some("https://ghe.example/o/own"));
+        assert_eq!(own.intake_labels, ["go"]);
+        assert!(own.credential_variables.contains(&"OWN_TOKEN".to_owned()));
+        assert!(own.hosts.contains(&"ghe.example".to_owned()));
+        for odd in ["https://proxy.example/github", "http://127.0.0.1:1/api/v3"] {
+            let odd = facts(&format!(
+                "repo = \"o/odd\"
+api_url = \"{odd}\""
+            ));
+            assert_eq!(
+                odd.web, None,
+                "no page for an unknown root or without https"
+            );
         }
     }
 

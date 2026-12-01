@@ -37,10 +37,10 @@ pub(super) fn spawn(state: &DaemonState) -> std::io::Result<()> {
                     &read,
                     &state.roster,
                     &limits.sources,
-                    &|provider: &str, settings: &toml::Table| {
+                    &|provider: &str, settings: &crate::station::sources::SourceSettings| {
                         build_source(&plugins, provider, settings)
                     },
-                    &|provider: &str, settings: &toml::Table| {
+                    &|provider: &str, settings: &crate::station::sources::SourceSettings| {
                         build_tracker(&plugins, provider, settings)
                     },
                 );

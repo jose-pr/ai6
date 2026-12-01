@@ -127,9 +127,10 @@ impl World {
 
     fn poll(&self) {
         let said = self.said.clone();
-        let build = move |_: &str, _: &toml::Table| -> Result<Box<dyn Tracker>, String> {
-            Ok(Box::new(said.clone()))
-        };
+        let build =
+            move |_: &str,
+                  _: &crate::station::sources::SourceSettings|
+                  -> Result<Box<dyn Tracker>, String> { Ok(Box::new(said.clone())) };
         poll_replies(
             &self.registry,
             &self.roster,

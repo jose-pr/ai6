@@ -329,10 +329,14 @@ pub(crate) async fn sources(
         return Ok(Json(Vec::new()));
     };
     let wanted = operation.to_string();
+    let worker = gateway.clone();
     let pages = tokio::task::spawn_blocking(move || {
         let snapshot = roster.load("").ok()?;
+        let facts = worker.instance_facts(snapshot.roster.operation(&wanted).ok()?);
         Some(ai6::source_pages(
-            &snapshot.roster.operation(&wanted).ok()?.sources,
+            facts
+                .iter()
+                .map(|(provider, facts)| (provider.as_str(), facts)),
         ))
     })
     .await

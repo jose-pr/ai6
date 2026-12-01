@@ -741,7 +741,7 @@ pub struct Operation {
     pub quarantine: QuarantinePolicy,             // 3 stalls/loops, 2 budget stops, 1 blown cover per 24 h
     pub green_ink: GreenInkPolicy,                // strict unless configured; see Green ink
     pub vetting: VettingPolicy,                   // every check on unless configured; see Vetting
-    pub sources: toml::Table,                     // provider ID -> that provider's settings (or a target string)
+    pub sources: BTreeMap<String, SourceInstance>, // instance name -> provider, intake, interval_secs, the Station's keys (`keys`) and the provider's own `settings`
     pub intake: SourceIntake,                     // [operation.ID] intake: Charge (default, items are Reports the charge decides) or Direct (each item queued as a brief); Direct is a reported non-default
     pub sleepers: BTreeMap<String, Sleeper>,      // standing orders; see Sleepers
     pub pools: Option<Vec<String>>,               // account pools it may use; None (default): every pool
@@ -3643,6 +3643,7 @@ pub trait Source: Send + Sync {
     // The page where people read this instance's issues as a board, from its own settings with no
     // request to the tracker; None names none (the default body). An optional slot of the kind.
     fn board_url(&self) -> Result<Option<String>, ProviderError> { Ok(None) }
+    fn facts(&self) -> Result<SourceFacts, ProviderError> { Ok(SourceFacts::default()) } // web, project, intake_labels, hosts, credential_variables; no request
     fn issue_templates(&self) -> Result<Vec<String>, ProviderError> { Ok(Vec::new()) } // the project's issue templates as text; github and gitlab read theirs
 }
 pub const SOURCE_BRIEF_PREFIX: &str = "source:";
@@ -3842,8 +3843,7 @@ dropped oldest first), `entry_bytes` 128 KiB. Station `[sources]` gains `outbox_
 `max_created_per_day` 50, `max_split_depth` 2; counts are `Limit`s. It is parsed as written,
 the one declaration of these keys with their titles (`Schema`); `validate()` refuses what cannot
 work, `weakenings()` lists each value looser than the default, printed at start and published at check-in as `issues_weakened`;
-`source_pages(&toml::Table) -> Vec<SourcePage { provider, web, project }>` says where an Operation's
-`sources` are read on the web. `compose_status(disclosure, phase)` words a status for the cover policy; `is_ready_label(operation,
+`source_pages(impl IntoIterator<Item = (&str provider, &SourceFacts)>) -> Vec<SourcePage { provider, web, project }>` says where Source instances are read on the web, from what their providers say (`Source::facts`). `compose_status(disclosure, phase)` words a status for the cover policy; `is_ready_label(&[SourceFacts],
 label)` says whether a label would start work.
 
 `IssueLink` also carries `branch: Option<String>` (`MissionIssueStore::set_issue_branch(mission, Option<&str>)`, `None` once the Mission ends), and `snapshot: Option<IssueSnapshot { title, body, state, labels, priority }>`, what the issue said when last read (untrusted; `set_issue_snapshot`). `[registry.limits.issues]` adds

@@ -631,10 +631,20 @@
     },
     {
       "name": "ai6_source",
-      "floor_hash": 1962417369,
+      "floor_hash": 2228427855,
       "object": false,
       "doc": "A tracker or CI system that supplies work. What is written back to a tracker goes through\nthe [`Tracker`](super::tracker::Tracker) kind.",
       "slots": [
+        {
+          "name": "facts",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What this instance's settings say of its web page, intake labels, hosts and credential\nvariables, with no request to the tracker. The default says nothing."
+        },
         {
           "name": "poll",
           "required": true,

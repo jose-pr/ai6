@@ -19,6 +19,7 @@ use crate::directorates::registry::mission_issues::{
     IssueLink, IssueProposal, IssueReply, IssueSnapshot, LinkRelation, LinkState, OutboxEntry,
     OutboxKind, OutboxResult, OutboxSettle, OutboxState, ProposalState, ProposedIssue, ReplyState,
 };
+use crate::directorates::registry::sources::SourceFacts;
 use crate::directorates::registry::store::AuditRecord;
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::directorates::registry::tracker::{
@@ -39,9 +40,19 @@ const NO_MISSION: &str = "operation-created";
 /// Timeline kind of everything the issue machinery records.
 const TIMELINE_KIND: &str = "issue";
 
+/// What the provider of an instance says of it from its settings; nothing when it cannot be built.
+pub(crate) type FactsBuilder<'a> =
+    dyn Fn(&str, &crate::station::sources::SourceSettings) -> SourceFacts + 'a;
+
+/// A provider that says nothing, for tests that do not need what a provider says.
+#[cfg(test)]
+pub(crate) fn no_facts(_: &str, _: &crate::station::sources::SourceSettings) -> SourceFacts {
+    SourceFacts::default()
+}
+
 /// Constructs the Tracker for a provider ID and an instance's settings.
 pub(crate) type TrackerBuilder<'a> =
-    dyn Fn(&str, &toml::Table) -> Result<Box<dyn Tracker>, String> + 'a;
+    dyn Fn(&str, &crate::station::sources::SourceSettings) -> Result<Box<dyn Tracker>, String> + 'a;
 
 /// The phase a Mission state shows on its issue, if it shows one.
 pub(crate) fn phase_of(state: MissionState, blocked_reason: Option<&str>) -> Option<&'static str> {
@@ -177,7 +188,7 @@ pub(crate) fn weakenings(roster: &Roster) -> Vec<String> {
                 .into_iter()
                 .map(|line| format!("Operation {:?} issues is weakened: {line}", operation.id));
             let trusted = operation.sources.iter().filter_map(|(name, source)| {
-                let file = source.get("ca_file")?;
+                let file = source.settings.get("ca_file")?;
                 Some(format!(
                     "Operation {:?} source {name:?}: ca_file is set to {file} (default none): its certificates are trusted besides the public roots",
                     operation.id
@@ -717,10 +728,12 @@ fn setups_of(
 
 /// Sends the entries that are due. Only the Headquarters Station of the current term does;
 /// returns how many were settled.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn drain_outbox(
     registry: &dyn RegistryBackend,
     roster: &Roster,
     build: &TrackerBuilder<'_>,
+    facts: &FactsBuilder<'_>,
     station: &str,
     limits: &SourceLimits,
     memory: &DrainState,
@@ -735,7 +748,7 @@ pub(crate) fn drain_outbox(
     let term = lease.term();
     release_held(registry, now);
     let mut trackers = TrackerCache::new();
-    advance_proposals(registry, roster, build, &mut trackers, now);
+    advance_proposals(registry, roster, (build, facts), &mut trackers, now);
     let mut settled = recover_sending(registry, roster, build, &mut trackers, term, now);
     let Ok(due) = registry.due_outbox(now, limits.outbox_batch.or_max()) else {
         return settled;
@@ -1163,20 +1176,9 @@ fn create_issue(tracker: &dyn Tracker, entry: &OutboxEntry) -> Result<OutboxResu
     })
 }
 
-/// The labels an instance takes intake from.
+/// The labels an instance takes intake from, as its provider says.
 pub(crate) fn intake_labels(setup: &SourceSetup) -> Vec<String> {
-    match setup.settings.get("labels").and_then(toml::Value::as_array) {
-        Some(labels) => labels
-            .iter()
-            .filter_map(toml::Value::as_str)
-            .map(str::to_owned)
-            .collect(),
-        None => match setup.provider.as_str() {
-            "github" => vec!["ai6:ready".to_owned()],
-            "jira" => vec!["ai6-ready".to_owned()],
-            _ => Vec::new(),
-        },
-    }
+    setup.facts.intake_labels.clone()
 }
 
 /// Whether `label` is one any of the Operation's instances takes intake from, or looks like one,
@@ -1234,7 +1236,7 @@ fn create_payload(
 fn advance_proposals(
     registry: &dyn RegistryBackend,
     roster: &Roster,
-    build: &TrackerBuilder<'_>,
+    (build, facts): (&TrackerBuilder<'_>, &FactsBuilder<'_>),
     trackers: &mut TrackerCache,
     now: f64,
 ) {
@@ -1287,7 +1289,14 @@ fn advance_proposals(
                         let name = format!("{}:{item}", entry.tracker);
                         if !proposal.created.contains(&name) {
                             after_created(
-                                registry, roster, build, trackers, &proposal, spec, entry, item,
+                                registry,
+                                roster,
+                                (build, facts),
+                                trackers,
+                                &proposal,
+                                spec,
+                                entry,
+                                item,
                                 now,
                             );
                         }
@@ -1321,7 +1330,7 @@ fn advance_proposals(
 fn after_created(
     registry: &dyn RegistryBackend,
     roster: &Roster,
-    build: &TrackerBuilder<'_>,
+    (build, facts): (&TrackerBuilder<'_>, &FactsBuilder<'_>),
     trackers: &mut TrackerCache,
     proposal: &IssueProposal,
     spec: Option<&ProposedIssue>,
@@ -1380,7 +1389,7 @@ fn after_created(
         );
     }
     if proposal.mark_ready {
-        mark_ready(registry, roster, proposal, entry, item, now);
+        mark_ready(registry, roster, facts, proposal, entry, item, now);
     }
 }
 
@@ -1521,6 +1530,7 @@ fn back_link(
 fn mark_ready(
     registry: &dyn RegistryBackend,
     roster: &Roster,
+    facts: &FactsBuilder<'_>,
     proposal: &IssueProposal,
     entry: &OutboxEntry,
     item: &str,
@@ -1534,6 +1544,7 @@ fn mark_ready(
     ) else {
         return;
     };
+    let setup = setup.with_facts(facts);
     let actor = proposal
         .decided_by
         .as_deref()

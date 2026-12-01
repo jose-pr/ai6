@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::bounds::Limit;
 use crate::directorates::m::cover::Disclosure;
+use crate::directorates::registry::sources::SourceFacts;
 
 /// A starting point for the keys left out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ToValue, FromValue, Schema)]
@@ -386,27 +387,17 @@ impl IssuePolicy {
     }
 }
 
-/// Whether `label` would start work: it looks like a ready label, or the Operation's instances
-/// take intake from it. `None` when the Operation's settings cannot be read.
-pub fn is_ready_label(
-    operation: Option<&crate::directorates::m::roster::Operation>,
-    label: &str,
-) -> bool {
+/// Whether `label` would start work: it looks like a ready label, or one of `instances` (what each
+/// of an Operation's Source providers says of its instance) takes intake from it.
+pub fn is_ready_label(instances: &[SourceFacts], label: &str) -> bool {
     let lower = label.to_lowercase();
     lower.starts_with("ai6:ready")
         || lower.starts_with("ai6-ready")
-        || operation.is_some_and(|operation| {
-            operation.sources.values().any(|instance| {
-                instance
-                    .get("labels")
-                    .and_then(toml::Value::as_array)
-                    .is_some_and(|labels| {
-                        labels
-                            .iter()
-                            .filter_map(toml::Value::as_str)
-                            .any(|named| named.eq_ignore_ascii_case(label))
-                    })
-            })
+        || instances.iter().any(|facts| {
+            facts
+                .intake_labels
+                .iter()
+                .any(|named| named.eq_ignore_ascii_case(label))
         })
 }
 
@@ -456,45 +447,27 @@ pub struct SourcePage {
     pub project: Option<String>,
 }
 
-/// The web pages of an Operation's `sources`, from the settings its providers read: `github`
-/// (`repo`, `api_url`), `gitlab` (`project`, `api_url`) and `jira` (`site`, `project`). An instance
-/// of another provider, or one not served over `https`, has none.
-pub fn source_pages(sources: &toml::Table) -> Vec<SourcePage> {
-    sources
-        .iter()
-        .filter_map(|(name, source)| {
-            let table = source.as_table();
-            let get = |key: &str| table.and_then(|table| table.get(key)?.as_str());
-            let provider = get("provider").unwrap_or(name);
-            let target = source.as_str();
-            let (web, project) = match provider {
-                "github" => {
-                    let repo = get("repo").or(get("target")).or(target)?;
-                    let api = get("api_url").unwrap_or("https://api.github.com");
-                    let root = match api.trim_end_matches('/') {
-                        "https://api.github.com" => "https://github.com",
-                        other => other.strip_suffix("/api/v3")?,
-                    };
-                    (format!("{root}/{repo}"), None)
-                }
-                "gitlab" => {
-                    let project = get("project").or(get("target")).or(target)?;
-                    let api = get("api_url").unwrap_or("https://gitlab.com/api/v4");
-                    let root = api.trim_end_matches('/').strip_suffix("/api/v4")?;
-                    (format!("{root}/{project}"), None)
-                }
-                "jira" => {
-                    let site = get("site")?.trim_end_matches('/').to_owned();
-                    (site, get("project").or(get("target")).map(str::to_owned))
-                }
-                _ => return None,
-            };
-            web.starts_with("https://").then(|| SourcePage {
-                provider: provider.to_owned(),
-                web,
-                project,
-            })
+impl SourcePage {
+    /// The page of an instance served by `provider`, from what the provider says of it; `None`
+    /// when it names none, or one that is not served over `https`.
+    pub fn of(provider: &str, facts: &SourceFacts) -> Option<Self> {
+        let web = facts.web.as_ref()?;
+        web.starts_with("https://").then(|| Self {
+            provider: provider.to_owned(),
+            web: web.clone(),
+            project: facts.project.clone(),
         })
+    }
+}
+
+/// The web pages of Source instances, each by its provider's ID and what the provider says of the
+/// instance. An instance whose provider names no page, or one not served over `https`, has none.
+pub fn source_pages<'a>(
+    instances: impl IntoIterator<Item = (&'a str, &'a SourceFacts)>,
+) -> Vec<SourcePage> {
+    instances
+        .into_iter()
+        .filter_map(|(provider, facts)| SourcePage::of(provider, facts))
         .collect()
 }
 
@@ -509,80 +482,54 @@ mod tests {
     }
 
     #[test]
-    fn each_provider_names_its_page() {
-        let sources: toml::Table = toml::from_str(
-            r#"
-            github = "o/n"
-            jira = "GUA"
-
-            [board]
-            provider = "github"
-            repo = "o/board"
-
-            [own]
-            provider = "github"
-            repo = "o/own"
-            api_url = "https://ghe.example/api/v3/"
-
-            [lab]
-            provider = "gitlab"
-            project = "g/s/n"
-            api_url = "https://gitlab.example/api/v4"
-
-            [gitlab]
-            project = "g/n"
-
-            [tracker]
-            provider = "jira"
-            site = "https://example.atlassian.net/"
-            project = "OPS"
-
-            [query]
-            provider = "jira"
-            site = "https://other.atlassian.net"
-            jql = "labels = ready"
-
-            [plain]
-            provider = "github"
-            repo = "o/local"
-            api_url = "http://127.0.0.1:1/api/v3"
-
-            [odd]
-            provider = "github"
-            repo = "o/odd"
-            api_url = "https://proxy.example/github"
-
-            [custom]
-            provider = "tickets"
-            site = "https://tickets.example"
-            "#,
-        )
-        .unwrap();
-        let pages: Vec<_> = source_pages(&sources)
+    fn a_page_is_the_one_the_provider_names_and_only_over_https() {
+        let facts = |web: Option<&str>, project: Option<&str>| SourceFacts {
+            web: web.map(str::to_owned),
+            project: project.map(str::to_owned),
+            ..SourceFacts::default()
+        };
+        let named = [
+            ("github", facts(Some("https://github.com/o/n"), None)),
+            (
+                "jira",
+                facts(Some("https://example.atlassian.net"), Some("OPS")),
+            ),
+            ("jira", facts(Some("http://127.0.0.1:1"), None)),
+            ("tickets", facts(None, None)),
+        ];
+        let pages: Vec<_> = source_pages(named.iter().map(|(provider, facts)| (*provider, facts)))
             .into_iter()
             .map(|page| (page.provider, page.web, page.project))
             .collect();
-        let page = |provider: &str, web: &str, project: Option<&str>| {
-            (
-                provider.to_owned(),
-                web.to_owned(),
-                project.map(str::to_owned),
-            )
-        };
         assert_eq!(
             pages,
             [
-                page("github", "https://github.com/o/board", None),
-                page("github", "https://github.com/o/n", None),
-                page("gitlab", "https://gitlab.com/g/n", None),
-                page("gitlab", "https://gitlab.example/g/s/n", None),
-                page("github", "https://ghe.example/o/own", None),
-                page("jira", "https://other.atlassian.net", None),
-                page("jira", "https://example.atlassian.net", Some("OPS")),
+                (
+                    "github".to_owned(),
+                    "https://github.com/o/n".to_owned(),
+                    None
+                ),
+                (
+                    "jira".to_owned(),
+                    "https://example.atlassian.net".to_owned(),
+                    Some("OPS".to_owned())
+                ),
             ],
-            "a bare Jira key has no site, and http, unknown API roots and other providers have \
-             no page"
+            "an address that is not https and a provider that names none have no page"
         );
+    }
+
+    #[test]
+    fn a_label_an_instance_takes_intake_from_is_a_ready_label_and_so_is_one_that_looks_like_it() {
+        let instance = SourceFacts {
+            intake_labels: vec!["Ship-It".to_owned()],
+            ..SourceFacts::default()
+        };
+        assert!(is_ready_label(std::slice::from_ref(&instance), "ship-it"));
+        assert!(!is_ready_label(&[], "ship-it"));
+        assert!(is_ready_label(&[], "ai6:ready-now"));
+        assert!(is_ready_label(&[], "AI6-READY"));
+        assert!(!is_ready_label(&[], "bug"));
     }
 
     #[test]

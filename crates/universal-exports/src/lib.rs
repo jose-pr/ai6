@@ -143,6 +143,11 @@ pub use moneypenny::{AssistantConfig, PagesConfig, ViewLimits};
 pub use pools::{
     BoardAccount, BoardClaim, BoardLogin, BoardLoginRequest, BoardUsageRead, BoardWindow, PoolBoard,
 };
+/// What a Source provider says of an instance, from its provider ID and the instance's settings.
+pub type SourceFactsFn = Arc<
+    dyn Fn(&str, &serde_json::Map<String, serde_json::Value>) -> ai6::SourceFacts + Send + Sync,
+>;
+
 pub use roster::{EffectiveOperation, RosterChange, RosterRecord, RosterRecords};
 pub use second_factor::{TOTP as TOTP_PROVIDER, totp_builder, totp_provider};
 pub use sign_in::{LiveSignIn, SignInLoader, nothing_offered};
@@ -819,6 +824,7 @@ pub struct Gateway {
     secret_trust: ai6::directorates::q::sealing::Trust,
     access: Option<AccessProviders>,
     roster: Option<Arc<dyn ConfigProvider>>,
+    source_facts: Option<SourceFactsFn>,
     access_admin: Option<Arc<access_admin::LiveAccess>>,
     compartment_reads: compartments::AuditMemory,
     accounts: Option<Arc<dyn ai6::Accounts>>,
@@ -995,6 +1001,7 @@ impl Gateway {
             secret_trust: ai6::directorates::q::sealing::Trust::default(),
             access: None,
             roster: None,
+            source_facts: None,
             access_admin: None,
             compartment_reads: Default::default(),
             accounts: None,
@@ -1098,6 +1105,48 @@ impl Gateway {
     pub fn with_roster(mut self, source: Arc<dyn ConfigProvider>) -> Self {
         self.roster = Some(source);
         self
+    }
+
+    /// Reads what a Source provider says of an instance (its web page, intake labels) through
+    /// `facts`, which builds the provider from the instance's settings. A gateway that loads no
+    /// Source provider lists no page, and takes intake labels from the instances' own `labels`.
+    #[must_use]
+    pub fn with_source_facts(mut self, facts: SourceFactsFn) -> Self {
+        self.source_facts = Some(facts);
+        self
+    }
+
+    /// What the Source providers say of each instance of `operation`, by the provider's ID.
+    pub(crate) fn instance_facts(
+        &self,
+        operation: &ai6::Operation,
+    ) -> Vec<(String, ai6::SourceFacts)> {
+        operation
+            .sources
+            .iter()
+            .map(|(name, instance)| {
+                let provider = instance.provider.clone().unwrap_or_else(|| name.clone());
+                let facts = match &self.source_facts {
+                    Some(facts) => facts(&provider, &instance.settings),
+                    None => ai6::SourceFacts {
+                        intake_labels: instance
+                            .settings
+                            .get("labels")
+                            .and_then(serde_json::Value::as_array)
+                            .map(|labels| {
+                                labels
+                                    .iter()
+                                    .filter_map(serde_json::Value::as_str)
+                                    .map(str::to_owned)
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                        ..ai6::SourceFacts::default()
+                    },
+                };
+                (provider, facts)
+            })
+            .collect()
     }
 
     /// What this request is allowed: the access policy with what compartments add, what they

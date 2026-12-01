@@ -508,7 +508,9 @@ async fn a_failing_write_check_reaches_the_station_charge_once_and_station_repor
             call(tools, &reading, "station_report", json!({}));
         }
     });
-    let refuse = |_: &str, _: &toml::Table| -> Result<Box<dyn crate::Tracker>, String> {
+    let refuse = |_: &str,
+                  _: &crate::station::sources::SourceSettings|
+     -> Result<Box<dyn crate::Tracker>, String> {
         Err("401 bad credentials".to_owned())
     };
     let now = unix_now();
@@ -592,10 +594,13 @@ async fn a_frozen_source_poll_is_flagged_on_ms_board_by_its_charge() {
             let desk =
                 SourceDesk::new("test", Default::default()).with_board(state.charges.polls.clone());
             let source = release.clone();
-            let build = move |_: &str, _: &toml::Table| -> Result<Box<dyn Source>, String> {
+            let build = move |_: &str,
+                              _: &crate::station::sources::SourceSettings|
+                  -> Result<Box<dyn Source>, String> {
                 Ok(Box::new(Frozen(source.clone())))
             };
-            let no_tracker = |_: &str, _: &toml::Table| Err("no tracker".to_owned());
+            let no_tracker =
+                |_: &str, _: &crate::station::sources::SourceSettings| Err("no tracker".to_owned());
             desk.run_with(&state.roster, state.intake.as_ref(), &build, &no_tracker);
         })
     };

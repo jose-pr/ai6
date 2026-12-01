@@ -605,9 +605,13 @@ fn check_write(build: &TrackerBuilder<'_>, setup: &SourceSetup) -> Option<String
 /// Only the Headquarters Station holds tracker tokens; any other leaves it alone.
 pub(super) fn run_canaries(state: &DaemonState, now: f64) {
     let plugins = state.plugins.clone();
-    run_canaries_with(state, now, &|provider: &str, settings: &toml::Table| {
-        build_tracker(&plugins, provider, settings)
-    });
+    run_canaries_with(
+        state,
+        now,
+        &|provider: &str, settings: &crate::station::sources::SourceSettings| {
+            build_tracker(&plugins, provider, settings)
+        },
+    );
 }
 
 /// [`run_canaries`] with the trackers built by `build`.
@@ -769,9 +773,13 @@ mod tests {
                 .iter()
                 .all(|found| found.kind != "source-write")
         );
-        run_canaries_with(&state, 1_000.0, &|_: &str, _: &toml::Table| {
-            Ok(Box::new(ReadOnly(false)) as Box<dyn Tracker>)
-        });
+        run_canaries_with(
+            &state,
+            1_000.0,
+            &|_: &str, _: &crate::station::sources::SourceSettings| {
+                Ok(Box::new(ReadOnly(false)) as Box<dyn Tracker>)
+            },
+        );
         let degraded = degradations(&state);
         let write = degraded
             .iter()
@@ -788,9 +796,13 @@ mod tests {
         // The checks are kept by Station, so another test's Station must not see these.
         state.station_id = "write-check-since".to_owned();
         let check = |now: f64, comment: bool| {
-            run_canaries_with(&state, now, &move |_: &str, _: &toml::Table| {
-                Ok(Box::new(ReadOnly(comment)) as Box<dyn Tracker>)
-            });
+            run_canaries_with(
+                &state,
+                now,
+                &move |_: &str, _: &crate::station::sources::SourceSettings| {
+                    Ok(Box::new(ReadOnly(comment)) as Box<dyn Tracker>)
+                },
+            );
         };
         check(1_000.0, false);
         let first = failing_writes(&state);

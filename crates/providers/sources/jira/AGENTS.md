@@ -22,6 +22,7 @@ impl TryFrom<Settings> for Jira { /* same validation; BAD_VALUE on refusal */ }
 impl ai6::Source for Jira {
     fn poll(&self, request: SourcePoll) -> Result<SourceBatch, ProviderError>;
     fn board_url(&self) -> Result<Option<String>, ProviderError>;   // no request; see Settings `board_url`
+    fn facts(&self) -> Result<SourceFacts, ProviderError>;          // web page, intake labels (`labels`), hosts, credential variables; no request
 }
 impl ai6::Tracker for Jira {
     fn capabilities(&self, item: Option<String>) -> Result<TrackerCapabilities, ProviderError>;

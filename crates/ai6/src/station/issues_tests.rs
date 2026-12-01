@@ -40,7 +40,7 @@ impl RecordedPosts {
     pub(in crate::station) fn build(
         &self,
         provider: &str,
-        _: &toml::Table,
+        _: &crate::station::sources::SourceSettings,
     ) -> Result<Box<dyn Tracker>, String> {
         assert_eq!(provider, "github");
         Ok(Box::new(self.tracker.clone()))
@@ -201,7 +201,9 @@ impl World {
 
     fn drain(&self) {
         let (github, jira) = (self.github.clone(), self.jira.clone());
-        let build = move |provider: &str, _: &toml::Table| -> Result<Box<dyn Tracker>, String> {
+        let build = move |provider: &str,
+                          _: &crate::station::sources::SourceSettings|
+              -> Result<Box<dyn Tracker>, String> {
             Ok(match provider {
                 "github" => Box::new(github.clone()),
                 _ => Box::new(jira.clone()),
@@ -213,6 +215,7 @@ impl World {
                 &self.registry,
                 &self.roster,
                 &build,
+                &intake_labels_in_settings,
                 "station-a",
                 &SourceLimits::default(),
                 &self.memory,
@@ -704,7 +707,9 @@ fn a_comment_older_than_the_link_is_not_a_reply() {
         ))
         .unwrap();
     let github = world.github.clone();
-    let build = move |_: &str, _: &toml::Table| -> Result<Box<dyn Tracker>, String> {
+    let build = move |_: &str,
+                      _: &crate::station::sources::SourceSettings|
+          -> Result<Box<dyn Tracker>, String> {
         Ok(Box::new(Comments(github.clone())))
     };
     poll_replies(
@@ -717,4 +722,21 @@ fn a_comment_older_than_the_link_is_not_a_reply() {
     let stored = world.registry.issue_replies("m1").unwrap();
     assert_eq!(stored.len(), 1, "{stored:?}");
     assert_eq!(stored[0].id, "after");
+}
+
+/// What a provider says of an instance whose settings list its `labels`.
+fn intake_labels_in_settings(
+    _: &str,
+    settings: &crate::station::sources::SourceSettings,
+) -> crate::SourceFacts {
+    crate::SourceFacts {
+        intake_labels: settings
+            .get("labels")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|label| label.as_str().map(str::to_owned))
+            .collect(),
+        ..crate::SourceFacts::default()
+    }
 }

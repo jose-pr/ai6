@@ -944,7 +944,7 @@ impl Plugins {
     pub fn source_with(
         &self,
         provider: &str,
-        settings: &toml::Table,
+        settings: &crate::station::sources::SourceSettings,
     ) -> Result<Box<dyn Source>, PluginBuildError> {
         let config = self.source_config(provider, settings)?;
         self.source(provider, Some(&config))
@@ -958,7 +958,7 @@ impl Plugins {
     pub fn tracker_with(
         &self,
         provider: &str,
-        settings: &toml::Table,
+        settings: &crate::station::sources::SourceSettings,
     ) -> Result<Box<dyn Tracker>, PluginBuildError> {
         let config = self.source_config(provider, settings)?;
         self.tracker(provider, Some(&config))
@@ -967,9 +967,9 @@ impl Plugins {
     fn source_config(
         &self,
         provider: &str,
-        settings: &toml::Table,
+        settings: &crate::station::sources::SourceSettings,
     ) -> Result<Value, PluginBuildError> {
-        self.checked(provider, crate::provider_settings::table_value(settings))
+        self.checked(provider, crate::provider_settings::settings_value(settings))
             .map_err(|reason| PluginBuildError::InvalidConfiguration {
                 provider: provider.to_owned(),
                 reason,
