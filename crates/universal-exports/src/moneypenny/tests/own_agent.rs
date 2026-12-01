@@ -1655,3 +1655,25 @@ async fn the_log_keeps_a_permission_card_s_title_and_kind_and_never_the_tool_s_i
     );
     relay.finished().await;
 }
+
+#[tokio::test]
+async fn an_own_agent_turn_is_given_up_on_after_the_answer_deadline_of_silence() {
+    let config = super::tuned(|limits| limits.answer_deadline = ai6::Seconds::new(1));
+    let (served, mut relay, link_id) = setup_confirmed_agent(config, &[("FAKE_HOLD", "1")]).await;
+    let (mut socket, _) = open_ws_with_hello(&served, own_agent_hello(&served, &link_id)).await;
+    ws_send(
+        &mut socket,
+        json!({"type": "message", "text": "never answered"}),
+    )
+    .await;
+    let frames = collect_until_idle(&mut socket).await;
+    assert!(
+        frames.iter().any(|f| f["type"] == "entry"
+            && f["entry"]["role"] == "error"
+            && f["entry"]["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("said nothing for 1 seconds"))),
+        "{frames:?}"
+    );
+    relay.finished().await;
+}

@@ -960,11 +960,49 @@ async fn drive_session(
                         "prompt": [{"type": "text", "text": body}],
                     }),
                 )?;
+                // A turn is given up on after `answer_deadline` of silence, as a Station's is; a
+                // request waiting for the person is not silence.
+                let silence = assistant.config().gateway.answer_deadline.0.as_secs_f64();
+                if let Some(conv) = assistant
+                    .desk()
+                    .store
+                    .conversations
+                    .get_mut(conversation_id)
+                {
+                    conv.heard_at = now();
+                }
+                let mut gave_up = false;
+                let mut watch = tokio::time::interval(std::time::Duration::from_millis(250));
+                watch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 turn.store(true, Ordering::Release);
                 let mut prompt_fut = std::pin::pin!(cx.send_request(prompt_msg).block_task());
                 let prompt_result: Result<Value, agent_client_protocol::Error> = loop {
                     tokio::select! {
                         res = &mut prompt_fut => break res,
+                        _ = watch.tick() => {
+                            let quiet = {
+                                let desk = assistant.desk();
+                                !desk
+                                    .pending_permissions
+                                    .keys()
+                                    .any(|(conversation, _)| conversation == conversation_id)
+                                    && desk
+                                        .store
+                                        .conversations
+                                        .get(conversation_id)
+                                        .is_some_and(|conv| now() - conv.heard_at > silence)
+                            };
+                            if quiet {
+                                if let Ok(cancel) = UntypedMessage::new(
+                                    "session/cancel",
+                                    json!({"sessionId": session_id}),
+                                ) {
+                                    let _ = cx.send_notification(cancel);
+                                }
+                                gave_up = true;
+                                break Err(agent_client_protocol::Error::internal_error());
+                            }
+                        }
                         maybe_cmd = rx.recv() => match maybe_cmd {
                             Some(Command::Cancel) => {
                                 if let Ok(cancel) = UntypedMessage::new(
@@ -985,7 +1023,27 @@ async fn drive_session(
                                     let _ = tx.send(Err(("busy", "Wait for the current answer to finish.".to_owned())));
                                 }
                             }
-                            Some(Command::Prompt { .. }) => {}
+                            Some(Command::Prompt { .. }) => {
+                                let bounds = assistant.config().bounds();
+                                if let Some(conv) = assistant
+                                    .desk()
+                                    .store
+                                    .conversations
+                                    .get_mut(conversation_id)
+                                {
+                                    conv.push(
+                                        Entry {
+                                            role: Role::Error,
+                                            text: "Moneypenny is still answering the last message; \
+                                                   send this one when she is done."
+                                                .to_owned(),
+                                            at: now(),
+                                            data: None,
+                                        },
+                                        bounds,
+                                    );
+                                }
+                            }
                             None => return Ok(()),
                         }
                     }
@@ -1027,7 +1085,14 @@ async fn drive_session(
                                 );
                                 conv.set_busy(false);
                             } else {
-                                let msg = err.to_string();
+                                let msg = if gave_up {
+                                    format!(
+                                        "Your agent said nothing for {silence:.0} seconds, so \
+                                         Moneypenny stopped waiting for it."
+                                    )
+                                } else {
+                                    err.to_string()
+                                };
                                 let failed = AssistantEvent::new(
                                     EVENT_FAILED,
                                     Some(or_unknown(&msg).to_owned()),
