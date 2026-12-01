@@ -12,28 +12,61 @@ pub use ai6::AuthorizationRequest
 pub use ai6::Authorizer
 pub use ai6::Bucket
 pub use ai6::BucketStatus
+pub use ai6::Change
+pub use ai6::ChangeLog
+pub use ai6::CheckpointFile
+pub use ai6::CheckpointSpec
 pub use ai6::Claims
 pub use ai6::Coverage
 pub use ai6::DEFAULT_LIMIT_PHRASES
 pub use ai6::DENIED_EVENT
 pub use ai6::Description
 pub use ai6::Directory
+pub use ai6::IssueSpec
 pub use ai6::KIND_PREFIX
 pub use ai6::LIMIT_EVENT
 pub use ai6::LimitHit
 pub use ai6::LimitKind
 pub use ai6::Lookup
 pub use ai6::Person
+pub use ai6::PostedComment
 pub use ai6::PutOutcome
+pub use ai6::REVIEW_REPLY_PREFIX
 pub use ai6::Refill
+pub use ai6::Reply
+pub use ai6::ReplyBatch
+pub use ai6::ReplyPoll
 pub use ai6::Role
 pub use ai6::RoleAuthorizer
 pub use ai6::RoleAuthorizerBuilder
 pub use ai6::RolePolicy
 pub use ai6::RolePolicyError
 pub use ai6::Rule
+pub use ai6::SafeHouseCheckpoint
+pub use ai6::SafeHouseClone
+pub use ai6::SafeHouseExports
+pub use ai6::SafeHouseInfo
+pub use ai6::SafeHouseProvider
+pub use ai6::SafeHouseReport
+pub use ai6::SafeHouseRun
+pub use ai6::SafeHouseSpec
+pub use ai6::Source
+pub use ai6::SourceBatch
+pub use ai6::SourceBoard
+pub use ai6::SourceItem
+pub use ai6::SourcePoll
+pub use ai6::SourceRead
+pub use ai6::SourceReadAnswer
+pub use ai6::SourceReadComment
+pub use ai6::SourceReadItem
 pub use ai6::Spend
 pub use ai6::Subject
+pub use ai6::Tracker
+pub use ai6::TrackerCapabilities
+pub use ai6::TrackerIssue
+pub use ai6::TrackerLink
+pub use ai6::TrackerPost
+pub use ai6::TrackerUpdate
 pub use ai6::Unit
 pub use ai6::UsageReport
 pub use ai6::UsageSource
@@ -556,7 +589,7 @@ pub const ai6::directorates::m::access::CONFIG_ACCESS: &str
 pub const ai6::directorates::m::access::CONFIG_ACCOUNTS: &str
 pub const ai6::directorates::m::access::KEY_ID_ATTRIBUTE: &str
 pub const ai6::directorates::m::access::KEY_SCOPES_ATTRIBUTE: &str
-pub const ai6::directorates::m::access::NOT_DELEGABLE: [&str; 3]
+pub const ai6::directorates::m::access::NOT_DELEGABLE: [&str; 5]
 pub const ai6::directorates::m::access::OPERATION_ACTIONS: &[&str]
 pub const ai6::directorates::m::access::RESERVED_ROLES: [&str; 4]
 pub const ai6::directorates::m::access::SCOPE_KINDS: [&str; 5]
@@ -1465,7 +1498,7 @@ pub ai6::directorates::m::cover::Disclosure::Hidden
 #[non_exhaustive] pub struct ai6::directorates::m::cover::Cover
 impl ai6::directorates::m::cover::Cover
 pub fn ai6::directorates::m::cover::Cover::briefing(&self, core::option::Option<&ai6::directorates::m::roster::CoverIdentity>, &str, &str) -> alloc::string::String
-pub fn ai6::directorates::m::cover::Cover::check_commits(&self, &[ai6::directorates::q::safehouse::Change], core::option::Option<&ai6::directorates::m::roster::CoverIdentity>, &str) -> alloc::vec::Vec<ai6::directorates::m::cover::CoverViolation>
+pub fn ai6::directorates::m::cover::Cover::check_commits(&self, &[ai6_api::safehouse::Change], core::option::Option<&ai6::directorates::m::roster::CoverIdentity>, &str) -> alloc::vec::Vec<ai6::directorates::m::cover::CoverViolation>
 pub fn ai6::directorates::m::cover::Cover::checkpoint_message(&self) -> alloc::string::String
 pub fn ai6::directorates::m::cover::Cover::disclosure(&self) -> ai6::directorates::m::cover::Disclosure
 pub fn ai6::directorates::m::cover::Cover::name(&self) -> &str
@@ -1875,7 +1908,7 @@ pub ai6::directorates::m::mission::Mission::revision: u64
 pub ai6::directorates::m::mission::Mission::role_id: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::mission::Mission::run_ids: alloc::vec::Vec<ai6::directorates::m::identity::RunId>
 pub ai6::directorates::m::mission::Mission::runs_past_brief: bool
-pub ai6::directorates::m::mission::Mission::safe_house: core::option::Option<ai6::directorates::q::safehouse::SafeHouseReport>
+pub ai6::directorates::m::mission::Mission::safe_house: core::option::Option<ai6_api::safehouse::SafeHouseReport>
 pub ai6::directorates::m::mission::Mission::state: ai6::directorates::m::mission::MissionState
 pub ai6::directorates::m::mission::Mission::waiting: core::option::Option<alloc::string::String>
 impl ai6::directorates::m::mission::Mission
@@ -1892,6 +1925,7 @@ pub fn ai6::directorates::m::mission::MissionStore::expose(&mut self, &str, &[al
 pub fn ai6::directorates::m::mission::MissionStore::fail_for(&mut self, &str, &str) -> core::result::Result<ai6::directorates::m::mission::Mission, ai6::directorates::m::mission::MissionError>
 pub fn ai6::directorates::m::mission::MissionStore::fail_reported(&mut self, &str, &str) -> core::result::Result<ai6::directorates::m::mission::Mission, ai6::directorates::m::mission::MissionError>
 pub fn ai6::directorates::m::mission::MissionStore::forget_queued(&mut self, &str) -> core::result::Result<bool, ai6::directorates::m::mission::MissionError>
+pub fn ai6::directorates::m::mission::MissionStore::forget_settled(&mut self, &str) -> core::result::Result<bool, ai6::directorates::m::mission::MissionError>
 pub fn ai6::directorates::m::mission::MissionStore::get(&self, &str) -> core::option::Option<&ai6::directorates::m::mission::Mission>
 pub fn ai6::directorates::m::mission::MissionStore::hold_for(&mut self, &str, &str) -> core::result::Result<ai6::directorates::m::mission::Mission, ai6::directorates::m::mission::MissionError>
 pub fn ai6::directorates::m::mission::MissionStore::list(&self) -> alloc::vec::Vec<ai6::directorates::m::mission::Mission>
@@ -1914,7 +1948,7 @@ pub fn ai6::directorates::m::mission::MissionStore::reopen(&mut self, &str, allo
 pub fn ai6::directorates::m::mission::MissionStore::requeue_for(&mut self, &str, alloc::string::String) -> core::result::Result<ai6::directorates::m::mission::Mission, ai6::directorates::m::mission::MissionError>
 pub fn ai6::directorates::m::mission::MissionStore::set_cover_report(&mut self, &str, ai6::directorates::m::cover::CoverReport) -> core::result::Result<ai6::directorates::m::mission::Mission, ai6::directorates::m::mission::MissionError>
 pub fn ai6::directorates::m::mission::MissionStore::set_plan(&mut self, &str, core::option::Option<alloc::string::String>) -> core::result::Result<(), ai6::directorates::m::mission::MissionError>
-pub fn ai6::directorates::m::mission::MissionStore::set_safe_house(&mut self, &str, ai6::directorates::q::safehouse::SafeHouseReport) -> core::result::Result<ai6::directorates::m::mission::Mission, ai6::directorates::m::mission::MissionError>
+pub fn ai6::directorates::m::mission::MissionStore::set_safe_house(&mut self, &str, ai6_api::safehouse::SafeHouseReport) -> core::result::Result<ai6::directorates::m::mission::Mission, ai6::directorates::m::mission::MissionError>
 pub fn ai6::directorates::m::mission::MissionStore::set_waiting(&mut self, &str, core::option::Option<alloc::string::String>) -> core::result::Result<bool, ai6::directorates::m::mission::MissionError>
 pub fn ai6::directorates::m::mission::MissionStore::transition(&mut self, &str, ai6::directorates::m::mission::MissionState) -> core::result::Result<ai6::directorates::m::mission::Mission, ai6::directorates::m::mission::MissionError>
 #[non_exhaustive] pub struct ai6::directorates::m::mission::ParkedOn
@@ -3681,108 +3715,7 @@ pub fn ai6::directorates::q::provision::probe(&ai6::directorates::q::transport::
 pub fn ai6::directorates::q::provision::probe_resources(&ai6::directorates::q::transport::TransportClient, &ai6::directorates::q::transport::Capabilities, &ai6::station::limits::ProvisionLimits) -> core::result::Result<ai6::directorates::m::placement::Resources, alloc::string::String>
 pub fn ai6::directorates::q::provision::provision(&ai6::directorates::q::transport::TransportClient, &ai6::directorates::m::theaters::Theater, bool, &ai6::station::limits::ProvisionLimits) -> alloc::vec::Vec<ai6::directorates::q::provision::ProvisionStep>
 pub mod ai6::directorates::q::safehouse
-pub struct ai6::directorates::q::safehouse::Change
-pub ai6::directorates::q::safehouse::Change::author: alloc::string::String
-pub ai6::directorates::q::safehouse::Change::committer: alloc::string::String
-pub ai6::directorates::q::safehouse::Change::id: alloc::string::String
-pub ai6::directorates::q::safehouse::Change::message: alloc::string::String
-pub struct ai6::directorates::q::safehouse::ChangeLog
-pub ai6::directorates::q::safehouse::ChangeLog::changes: alloc::vec::Vec<ai6::directorates::q::safehouse::Change>
-pub struct ai6::directorates::q::safehouse::CheckpointFile
-pub ai6::directorates::q::safehouse::CheckpointFile::base: core::option::Option<alloc::string::String>
-pub ai6::directorates::q::safehouse::CheckpointFile::path: alloc::string::String
-pub ai6::directorates::q::safehouse::CheckpointFile::text: core::option::Option<alloc::string::String>
-pub struct ai6::directorates::q::safehouse::CheckpointSpec
-pub ai6::directorates::q::safehouse::CheckpointSpec::author_email: core::option::Option<alloc::string::String>
-pub ai6::directorates::q::safehouse::CheckpointSpec::author_name: core::option::Option<alloc::string::String>
-pub ai6::directorates::q::safehouse::CheckpointSpec::branch: core::option::Option<alloc::string::String>
-pub ai6::directorates::q::safehouse::CheckpointSpec::exclude: core::option::Option<alloc::vec::Vec<alloc::string::String>>
-pub ai6::directorates::q::safehouse::CheckpointSpec::fallback: core::option::Option<alloc::string::String>
-pub ai6::directorates::q::safehouse::CheckpointSpec::files: core::option::Option<alloc::vec::Vec<ai6::directorates::q::safehouse::CheckpointFile>>
-pub ai6::directorates::q::safehouse::CheckpointSpec::max_bytes: core::option::Option<u64>
-pub ai6::directorates::q::safehouse::CheckpointSpec::message: alloc::string::String
-pub ai6::directorates::q::safehouse::CheckpointSpec::remote: alloc::string::String
-pub struct ai6::directorates::q::safehouse::SafeHouseCheckpoint
-pub ai6::directorates::q::safehouse::SafeHouseCheckpoint::base: core::option::Option<alloc::string::String>
-pub ai6::directorates::q::safehouse::SafeHouseCheckpoint::branch: alloc::string::String
-pub ai6::directorates::q::safehouse::SafeHouseCheckpoint::commit: alloc::string::String
-pub ai6::directorates::q::safehouse::SafeHouseCheckpoint::remote: alloc::string::String
-pub struct ai6::directorates::q::safehouse::SafeHouseClone
-pub ai6::directorates::q::safehouse::SafeHouseClone::create_source: bool
-pub ai6::directorates::q::safehouse::SafeHouseClone::depth: core::option::Option<u32>
-pub ai6::directorates::q::safehouse::SafeHouseClone::git_dir: core::option::Option<alloc::string::String>
-pub ai6::directorates::q::safehouse::SafeHouseClone::max_bytes: core::option::Option<u64>
-pub ai6::directorates::q::safehouse::SafeHouseClone::path: alloc::string::String
-pub ai6::directorates::q::safehouse::SafeHouseClone::timeout_secs: core::option::Option<u64>
-pub struct ai6::directorates::q::safehouse::SafeHouseDiff
-pub ai6::directorates::q::safehouse::SafeHouseDiff::cut: bool
-pub ai6::directorates::q::safehouse::SafeHouseDiff::text: alloc::string::String
-pub struct ai6::directorates::q::safehouse::SafeHouseExports
-pub ai6::directorates::q::safehouse::SafeHouseExports::dirty: bool
-pub ai6::directorates::q::safehouse::SafeHouseExports::ignored: alloc::vec::Vec<alloc::string::String>
-pub ai6::directorates::q::safehouse::SafeHouseExports::unexported: alloc::vec::Vec<alloc::string::String>
-impl ai6::directorates::q::safehouse::SafeHouseExports
-pub fn ai6::directorates::q::safehouse::SafeHouseExports::is_exported(&self, impl core::ops::function::Fn(&str) -> bool) -> bool
-pub struct ai6::directorates::q::safehouse::SafeHouseInfo
-pub ai6::directorates::q::safehouse::SafeHouseInfo::base: core::option::Option<alloc::string::String>
-pub ai6::directorates::q::safehouse::SafeHouseInfo::branch: core::option::Option<alloc::string::String>
-pub ai6::directorates::q::safehouse::SafeHouseInfo::isolated: bool
-pub ai6::directorates::q::safehouse::SafeHouseInfo::path: alloc::string::String
-pub ai6::directorates::q::safehouse::SafeHouseInfo::supports_history: bool
-pub struct ai6::directorates::q::safehouse::SafeHouseReport
-pub ai6::directorates::q::safehouse::SafeHouseReport::base: core::option::Option<alloc::string::String>
-pub ai6::directorates::q::safehouse::SafeHouseReport::branch: core::option::Option<alloc::string::String>
-pub ai6::directorates::q::safehouse::SafeHouseReport::changes: alloc::vec::Vec<alloc::string::String>
-pub ai6::directorates::q::safehouse::SafeHouseReport::kept: bool
-pub ai6::directorates::q::safehouse::SafeHouseReport::path: alloc::string::String
-pub struct ai6::directorates::q::safehouse::SafeHouseSpec
-pub ai6::directorates::q::safehouse::SafeHouseSpec::base: alloc::string::String
-pub ai6::directorates::q::safehouse::SafeHouseSpec::branch: alloc::string::String
-pub ai6::directorates::q::safehouse::SafeHouseSpec::checkpoint: core::option::Option<ai6::directorates::q::safehouse::SafeHouseCheckpoint>
-pub ai6::directorates::q::safehouse::SafeHouseSpec::clone: core::option::Option<ai6::directorates::q::safehouse::SafeHouseClone>
-pub ai6::directorates::q::safehouse::SafeHouseSpec::isolate: bool
-pub ai6::directorates::q::safehouse::SafeHouseSpec::mission_id: alloc::string::String
-pub ai6::directorates::q::safehouse::SafeHouseSpec::operation_id: alloc::string::String
-pub ai6::directorates::q::safehouse::SafeHouseSpec::reopen: core::option::Option<ai6::directorates::q::safehouse::SafeHouseReport>
-pub ai6::directorates::q::safehouse::SafeHouseSpec::source: alloc::string::String
-pub ai6::directorates::q::safehouse::SafeHouseSpec::state_root: alloc::string::String
-pub ai6::directorates::q::safehouse::SafeHouseSpec::title: alloc::string::String
-pub trait ai6::directorates::q::safehouse::SafeHouseProvider: core::marker::Send + core::marker::Sync
-pub fn ai6::directorates::q::safehouse::SafeHouseProvider::open(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::safehouse::SafeHouseRun>, guatiao::library::kind::ProviderError>
-impl ai6::directorates::q::safehouse::SafeHouseProvider for guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::safehouse::SafeHouseProvider>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::safehouse::SafeHouseProvider>::open(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::safehouse::SafeHouseRun>, guatiao::library::kind::ProviderError>
-impl ai6::directorates::q::safehouse::SafeHouseProvider for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseProvider>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseProvider>::open(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::safehouse::SafeHouseRun>, guatiao::library::kind::ProviderError>
-pub trait ai6::directorates::q::safehouse::SafeHouseRun: core::marker::Send + core::marker::Sync
-pub fn ai6::directorates::q::safehouse::SafeHouseRun::changes(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::safehouse::SafeHouseRun::changes_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::safehouse::SafeHouseRun::checkpoint(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::safehouse::SafeHouseRun::checkpoint_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::safehouse::SafeHouseRun::diff(&self, u64) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::safehouse::SafeHouseRun::diff_in(&self, u64, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::safehouse::SafeHouseRun::discard(&self) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::safehouse::SafeHouseRun::exports(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::safehouse::SafeHouseRun::exports_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::safehouse::SafeHouseRun::finish(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::safehouse::SafeHouseRun::finish_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::safehouse::SafeHouseRun::info(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::safehouse::SafeHouseRun::info_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::q::safehouse::SafeHouseRun::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6::directorates::q::safehouse::SafeHouseRun> where Self: core::marker::Sized + core::marker::Send + 'static
-impl ai6::directorates::q::safehouse::SafeHouseRun for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::changes(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::changes_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::checkpoint(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::checkpoint_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::diff(&self, u64) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::diff_in(&self, u64, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::discard(&self) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::exports(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::exports_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::finish(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::finish_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::info(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::info_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6::directorates::q::safehouse::SafeHouseRun> where Self: core::marker::Sized + core::marker::Send + 'static
+pub use ai6::directorates::q::safehouse::<<ai6_api::safehouse::*>>
 pub mod ai6::directorates::q::sealing
 pub enum ai6::directorates::q::sealing::EpochStore
 pub ai6::directorates::q::sealing::EpochStore::File(std::path::PathBuf)
@@ -6180,6 +6113,24 @@ impl ai6::directorates::registry::principals::PrincipalStore for ai6::directorat
 pub fn ai6::directorates::registry::store::FileRegistry::note_principal(&self, &ai6::directorates::registry::principals::PrincipalRecord) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::principal(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::principals::PrincipalRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::principals(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::principals::PrincipalRecord>>
+pub trait ai6::directorates::registry::backend::PurgeStore: ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::runs::RunStore
+pub fn ai6::directorates::registry::backend::PurgeStore::delete_mission(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
+pub fn ai6::directorates::registry::backend::PurgeStore::delete_run(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
+pub fn ai6::directorates::registry::backend::PurgeStore::mission_deleted(&self, &str) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::backend::PurgeStore::mission_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+pub fn ai6::directorates::registry::backend::PurgeStore::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+impl ai6::directorates::registry::purge::PurgeStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::delete_mission(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::delete_run(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::mission_deleted(&self, &str) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::mission_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+impl ai6::directorates::registry::purge::PurgeStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::delete_mission(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
+pub fn ai6::directorates::registry::store::FileRegistry::delete_run(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
+pub fn ai6::directorates::registry::store::FileRegistry::mission_deleted(&self, &str) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::mission_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+pub fn ai6::directorates::registry::store::FileRegistry::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
 pub trait ai6::directorates::registry::backend::QuarantineStore
 pub fn ai6::directorates::registry::backend::QuarantineStore::is_quarantined(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::backend::QuarantineStore::quarantine_agent(&self, &ai6::directorates::registry::quarantine::Quarantine) -> core::io::error::Result<ai6::directorates::registry::quarantine::Quarantine>
@@ -6198,8 +6149,8 @@ pub fn ai6::directorates::registry::store::FileRegistry::quarantine_agent(&self,
 pub fn ai6::directorates::registry::store::FileRegistry::quarantines(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::quarantine::Quarantine>>
 pub fn ai6::directorates::registry::store::FileRegistry::record_incident(&self, &str, ai6::directorates::medical::quarantine::Incident) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::directorates::registry::store::FileRegistry::release_quarantine(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
-pub trait ai6::directorates::registry::backend::RegistryBackend: ai6::directorates::registry::backend::Limited + ai6::directorates::registry::accounts::AccountStore + ai6::directorates::registry::agent_records::AgentRecordStore + ai6::directorates::registry::api_keys::ApiKeyStore + ai6::directorates::registry::principals::PrincipalStore + ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::store::StationStore + ai6::directorates::registry::store::AccessTokenStore + ai6::directorates::registry::store::CableStore + ai6::directorates::registry::store::AuditStore + ai6::directorates::registry::store::AgentRoleStore + ai6::directorates::registry::approvals::ApprovalStore + ai6::directorates::registry::assistant_log::AssistantLogStore + ai6::directorates::registry::clearance::ClearanceStore + ai6::directorates::registry::factors::FactorStore + ai6::directorates::registry::controls::ControlStore + ai6::directorates::registry::holds::HoldStore + ai6::directorates::registry::knowledge::KnowledgeStore + ai6::directorates::registry::logbook::LogbookStore + ai6::directorates::registry::mission_issues::MissionIssueStore + ai6::directorates::registry::reviews::MissionReviewStore + ai6::directorates::registry::oo_preferences::OoPreferenceStore + ai6::directorates::registry::quarantine::QuarantineStore + ai6::directorates::registry::reports::ReportStore + ai6::directorates::registry::sealed::SealedStore + ai6::directorates::registry::contexts::RunContextStore + ai6::directorates::registry::ledgers::RunLedgerStore + ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::sleepers::SleeperStore + ai6::directorates::registry::sources::SourceStore + ai6::directorates::registry::timeline::TimelineStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::vetting::VettingStore + ai6::directorates::registry::charges::ChargeStore + core::marker::Send + core::marker::Sync
-impl<T> ai6::directorates::registry::backend::RegistryBackend for T where T: ai6::directorates::registry::backend::Limited + ai6::directorates::registry::accounts::AccountStore + ai6::directorates::registry::agent_records::AgentRecordStore + ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::store::StationStore + ai6::directorates::registry::store::AccessTokenStore + ai6::directorates::registry::store::CableStore + ai6::directorates::registry::store::AuditStore + ai6::directorates::registry::store::AgentRoleStore + ai6::directorates::registry::approvals::ApprovalStore + ai6::directorates::registry::assistant_log::AssistantLogStore + ai6::directorates::registry::clearance::ClearanceStore + ai6::directorates::registry::factors::FactorStore + ai6::directorates::registry::controls::ControlStore + ai6::directorates::registry::holds::HoldStore + ai6::directorates::registry::knowledge::KnowledgeStore + ai6::directorates::registry::api_keys::ApiKeyStore + ai6::directorates::registry::principals::PrincipalStore + ai6::directorates::registry::logbook::LogbookStore + ai6::directorates::registry::mission_issues::MissionIssueStore + ai6::directorates::registry::reviews::MissionReviewStore + ai6::directorates::registry::oo_preferences::OoPreferenceStore + ai6::directorates::registry::quarantine::QuarantineStore + ai6::directorates::registry::reports::ReportStore + ai6::directorates::registry::sealed::SealedStore + ai6::directorates::registry::contexts::RunContextStore + ai6::directorates::registry::ledgers::RunLedgerStore + ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::sleepers::SleeperStore + ai6::directorates::registry::sources::SourceStore + ai6::directorates::registry::timeline::TimelineStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::vetting::VettingStore + ai6::directorates::registry::charges::ChargeStore + core::marker::Send + core::marker::Sync
+pub trait ai6::directorates::registry::backend::RegistryBackend: ai6::directorates::registry::backend::Limited + ai6::directorates::registry::accounts::AccountStore + ai6::directorates::registry::agent_records::AgentRecordStore + ai6::directorates::registry::api_keys::ApiKeyStore + ai6::directorates::registry::principals::PrincipalStore + ai6::directorates::registry::purge::PurgeStore + ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::store::StationStore + ai6::directorates::registry::store::AccessTokenStore + ai6::directorates::registry::store::CableStore + ai6::directorates::registry::store::AuditStore + ai6::directorates::registry::store::AgentRoleStore + ai6::directorates::registry::approvals::ApprovalStore + ai6::directorates::registry::assistant_log::AssistantLogStore + ai6::directorates::registry::clearance::ClearanceStore + ai6::directorates::registry::factors::FactorStore + ai6::directorates::registry::controls::ControlStore + ai6::directorates::registry::holds::HoldStore + ai6::directorates::registry::knowledge::KnowledgeStore + ai6::directorates::registry::logbook::LogbookStore + ai6::directorates::registry::mission_issues::MissionIssueStore + ai6::directorates::registry::reviews::MissionReviewStore + ai6::directorates::registry::oo_preferences::OoPreferenceStore + ai6::directorates::registry::quarantine::QuarantineStore + ai6::directorates::registry::reports::ReportStore + ai6::directorates::registry::sealed::SealedStore + ai6::directorates::registry::contexts::RunContextStore + ai6::directorates::registry::ledgers::RunLedgerStore + ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::sleepers::SleeperStore + ai6::directorates::registry::sources::SourceStore + ai6::directorates::registry::timeline::TimelineStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::vetting::VettingStore + ai6::directorates::registry::charges::ChargeStore + core::marker::Send + core::marker::Sync
+impl<T> ai6::directorates::registry::backend::RegistryBackend for T where T: ai6::directorates::registry::backend::Limited + ai6::directorates::registry::accounts::AccountStore + ai6::directorates::registry::agent_records::AgentRecordStore + ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::store::StationStore + ai6::directorates::registry::store::AccessTokenStore + ai6::directorates::registry::store::CableStore + ai6::directorates::registry::store::AuditStore + ai6::directorates::registry::store::AgentRoleStore + ai6::directorates::registry::approvals::ApprovalStore + ai6::directorates::registry::assistant_log::AssistantLogStore + ai6::directorates::registry::clearance::ClearanceStore + ai6::directorates::registry::factors::FactorStore + ai6::directorates::registry::controls::ControlStore + ai6::directorates::registry::holds::HoldStore + ai6::directorates::registry::knowledge::KnowledgeStore + ai6::directorates::registry::api_keys::ApiKeyStore + ai6::directorates::registry::principals::PrincipalStore + ai6::directorates::registry::purge::PurgeStore + ai6::directorates::registry::logbook::LogbookStore + ai6::directorates::registry::mission_issues::MissionIssueStore + ai6::directorates::registry::reviews::MissionReviewStore + ai6::directorates::registry::oo_preferences::OoPreferenceStore + ai6::directorates::registry::quarantine::QuarantineStore + ai6::directorates::registry::reports::ReportStore + ai6::directorates::registry::sealed::SealedStore + ai6::directorates::registry::contexts::RunContextStore + ai6::directorates::registry::ledgers::RunLedgerStore + ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::sleepers::SleeperStore + ai6::directorates::registry::sources::SourceStore + ai6::directorates::registry::timeline::TimelineStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::vetting::VettingStore + ai6::directorates::registry::charges::ChargeStore + core::marker::Send + core::marker::Sync
 pub trait ai6::directorates::registry::backend::ReportStore
 pub fn ai6::directorates::registry::backend::ReportStore::change_report(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
 pub fn ai6::directorates::registry::backend::ReportStore::change_report_rated(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>, ai6::directorates::registry::reports::SourceRating<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
@@ -6357,24 +6308,24 @@ pub fn ai6::directorates::registry::store::FileRegistry::set_sleeper_disabled(&s
 pub fn ai6::directorates::registry::store::FileRegistry::set_sleeper_fire_request(&self, &str, &str, core::option::Option<&ai6::directorates::registry::sleepers::FireRequest>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::sleeper_authorization(&self, &str, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::sleepers::SleeperAuthorization>>
 pub trait ai6::directorates::registry::backend::SourceStore
-pub fn ai6::directorates::registry::backend::SourceStore::ingest_source_item(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
-pub fn ai6::directorates::registry::backend::SourceStore::ingest_source_item_as(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::directorates::registry::backend::SourceStore::ingest_source_item(&self, &str, &str, &ai6_api::source::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::directorates::registry::backend::SourceStore::ingest_source_item_as(&self, &str, &str, &ai6_api::source::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
 pub fn ai6::directorates::registry::backend::SourceStore::mark_source_reported(&self, &ai6::directorates::registry::sources::FinishedSourceBrief, bool) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::backend::SourceStore::set_source_cursor(&self, &str, &str, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::backend::SourceStore::source_cursor(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::backend::SourceStore::source_cursor_updated(&self, &str, &str) -> core::io::error::Result<core::option::Option<f64>>
 pub fn ai6::directorates::registry::backend::SourceStore::unreported_source_briefs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::sources::FinishedSourceBrief>>
 impl ai6::directorates::registry::sources::SourceStore for ai6::directorates::registry::sql::SqlRegistry
-pub fn ai6::directorates::registry::sql::SqlRegistry::ingest_source_item(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
-pub fn ai6::directorates::registry::sql::SqlRegistry::ingest_source_item_as(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::directorates::registry::sql::SqlRegistry::ingest_source_item(&self, &str, &str, &ai6_api::source::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::directorates::registry::sql::SqlRegistry::ingest_source_item_as(&self, &str, &str, &ai6_api::source::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mark_source_reported(&self, &ai6::directorates::registry::sources::FinishedSourceBrief, bool) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_source_cursor(&self, &str, &str, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::source_cursor(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::source_cursor_updated(&self, &str, &str) -> core::io::error::Result<core::option::Option<f64>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::unreported_source_briefs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::sources::FinishedSourceBrief>>
 impl ai6::directorates::registry::sources::SourceStore for ai6::directorates::registry::store::FileRegistry
-pub fn ai6::directorates::registry::store::FileRegistry::ingest_source_item(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
-pub fn ai6::directorates::registry::store::FileRegistry::ingest_source_item_as(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::directorates::registry::store::FileRegistry::ingest_source_item(&self, &str, &str, &ai6_api::source::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::directorates::registry::store::FileRegistry::ingest_source_item_as(&self, &str, &str, &ai6_api::source::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
 pub fn ai6::directorates::registry::store::FileRegistry::mark_source_reported(&self, &ai6::directorates::registry::sources::FinishedSourceBrief, bool) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::set_source_cursor(&self, &str, &str, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::source_cursor(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
@@ -7894,6 +7845,64 @@ pub mod ai6::directorates::registry::products
 pub const ai6::directorates::registry::products::CUT_MARKER: &str
 pub fn ai6::directorates::registry::products::mission_product(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::registry::store::FiledBrief, ai6::bounds::Limit) -> serde_json::value::Value
 pub fn ai6::directorates::registry::products::mission_status(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::registry::store::FiledBrief) -> serde_json::value::Value
+pub mod ai6::directorates::registry::purge
+pub mod ai6::directorates::registry::purge::kinds
+pub const ai6::directorates::registry::purge::kinds::APPROVALS: &str
+pub const ai6::directorates::registry::purge::kinds::BRIEFS: &str
+pub const ai6::directorates::registry::purge::kinds::CONTEXTS: &str
+pub const ai6::directorates::registry::purge::kinds::FINAL_REPORTS: &str
+pub const ai6::directorates::registry::purge::kinds::ISSUE_LINKS: &str
+pub const ai6::directorates::registry::purge::kinds::ISSUE_PROPOSALS: &str
+pub const ai6::directorates::registry::purge::kinds::ISSUE_QUESTIONS: &str
+pub const ai6::directorates::registry::purge::kinds::ISSUE_REPLIES: &str
+pub const ai6::directorates::registry::purge::kinds::LEASES: &str
+pub const ai6::directorates::registry::purge::kinds::LEDGERS: &str
+pub const ai6::directorates::registry::purge::kinds::LEDGER_LINES: &str
+pub const ai6::directorates::registry::purge::kinds::REVIEWS: &str
+pub const ai6::directorates::registry::purge::kinds::RUNS: &str
+pub const ai6::directorates::registry::purge::kinds::TOMBSTONES: &str
+pub const ai6::directorates::registry::purge::kinds::USAGE: &str
+#[non_exhaustive] pub enum ai6::directorates::registry::purge::PurgeError
+pub ai6::directorates::registry::purge::PurgeError::Changed
+pub ai6::directorates::registry::purge::PurgeError::Changed::revision: u64
+pub ai6::directorates::registry::purge::PurgeError::Io(core::io::error::Error)
+pub ai6::directorates::registry::purge::PurgeError::NotFound
+pub ai6::directorates::registry::purge::PurgeError::Unsettled(alloc::string::String)
+impl core::convert::From<ai6::directorates::registry::purge::PurgeError> for core::io::error::Error
+pub fn core::io::error::Error::from(ai6::directorates::registry::purge::PurgeError) -> Self
+impl core::convert::From<core::io::error::Error> for ai6::directorates::registry::purge::PurgeError
+pub fn ai6::directorates::registry::purge::PurgeError::from(core::io::error::Error) -> Self
+impl core::error::Error for ai6::directorates::registry::purge::PurgeError
+pub fn ai6::directorates::registry::purge::PurgeError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Display for ai6::directorates::registry::purge::PurgeError
+pub fn ai6::directorates::registry::purge::PurgeError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct ai6::directorates::registry::purge::Removed
+pub ai6::directorates::registry::purge::Removed::counts: alloc::collections::btree::map::BTreeMap<alloc::string::String, u64>
+pub ai6::directorates::registry::purge::Removed::handle: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::purge::Removed::operation: core::option::Option<alloc::string::String>
+impl ai6::directorates::registry::purge::Removed
+pub fn ai6::directorates::registry::purge::Removed::count(&self, &str) -> u64
+pub fn ai6::directorates::registry::purge::Removed::total(&self) -> u64
+pub trait ai6::directorates::registry::purge::PurgeStore: ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::runs::RunStore
+pub fn ai6::directorates::registry::purge::PurgeStore::delete_mission(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
+pub fn ai6::directorates::registry::purge::PurgeStore::delete_run(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
+pub fn ai6::directorates::registry::purge::PurgeStore::mission_deleted(&self, &str) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::purge::PurgeStore::mission_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+pub fn ai6::directorates::registry::purge::PurgeStore::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+impl ai6::directorates::registry::purge::PurgeStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::delete_mission(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::delete_run(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::mission_deleted(&self, &str) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::mission_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+impl ai6::directorates::registry::purge::PurgeStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::delete_mission(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
+pub fn ai6::directorates::registry::store::FileRegistry::delete_run(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
+pub fn ai6::directorates::registry::store::FileRegistry::mission_deleted(&self, &str) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::mission_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+pub fn ai6::directorates::registry::store::FileRegistry::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+pub fn ai6::directorates::registry::purge::brief_revision(&str, u32, core::option::Option<&serde_json::value::Value>) -> u64
+pub fn ai6::directorates::registry::purge::run_revision(&ai6::directorates::registry::runs::RunRecord) -> core::io::error::Result<u64>
 pub mod ai6::directorates::registry::quarantine
 #[non_exhaustive] pub struct ai6::directorates::registry::quarantine::Quarantine
 pub ai6::directorates::registry::quarantine::Quarantine::agent: alloc::string::String
@@ -8014,7 +8023,7 @@ pub ai6::directorates::registry::reports::Report::filer: ai6::directorates::regi
 pub ai6::directorates::registry::reports::Report::from: core::option::Option<f64>
 pub ai6::directorates::registry::reports::Report::handling: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::reports::Report::id: alloc::string::String
-pub ai6::directorates::registry::reports::Report::item: core::option::Option<ai6::directorates::registry::sources::SourceItem>
+pub ai6::directorates::registry::reports::Report::item: core::option::Option<ai6_api::source::SourceItem>
 pub ai6::directorates::registry::reports::Report::kind: alloc::string::String
 pub ai6::directorates::registry::reports::Report::links: alloc::vec::Vec<ai6::directorates::registry::reports::ReportLink>
 pub ai6::directorates::registry::reports::Report::priority: core::option::Option<alloc::string::String>
@@ -8040,7 +8049,7 @@ pub fn ai6::directorates::registry::reports::Report::believed(self, u8) -> Self
 pub fn ai6::directorates::registry::reports::Report::classified(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::reports::Report::due(self, f64) -> Self
 pub fn ai6::directorates::registry::reports::Report::exposed_by(self, impl core::iter::traits::collect::IntoIterator<Item = alloc::string::String>) -> Self
-pub fn ai6::directorates::registry::reports::Report::from_item(self, ai6::directorates::registry::sources::SourceItem) -> Self
+pub fn ai6::directorates::registry::reports::Report::from_item(self, ai6_api::source::SourceItem) -> Self
 pub fn ai6::directorates::registry::reports::Report::handled(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::reports::Report::in_compartments(self, alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::reports::Report::information_from(self, f64) -> Self
@@ -8382,7 +8391,7 @@ pub fn ai6::directorates::registry::runs::RunLaunch::with_pool(self, core::optio
 pub fn ai6::directorates::registry::runs::RunLaunch::with_runner(self, impl core::convert::Into<alloc::string::String>) -> Self
 #[non_exhaustive] pub struct ai6::directorates::registry::runs::RunRecord
 pub ai6::directorates::registry::runs::RunRecord::account: core::option::Option<ai6::directorates::registry::accounts::AccountRef>
-pub ai6::directorates::registry::runs::RunRecord::checkpoint: core::option::Option<ai6::directorates::q::safehouse::SafeHouseCheckpoint>
+pub ai6::directorates::registry::runs::RunRecord::checkpoint: core::option::Option<ai6_api::safehouse::SafeHouseCheckpoint>
 pub ai6::directorates::registry::runs::RunRecord::checkpointed_at: core::option::Option<f64>
 pub ai6::directorates::registry::runs::RunRecord::closed_at: core::option::Option<f64>
 pub ai6::directorates::registry::runs::RunRecord::comments_through: core::option::Option<alloc::string::String>
@@ -8441,7 +8450,7 @@ pub fn ai6::directorates::registry::runs::RunStart::new(f64, impl core::convert:
 pub struct ai6::directorates::registry::runs::RunUpdate
 impl ai6::directorates::registry::runs::RunUpdate
 pub fn ai6::directorates::registry::runs::RunUpdate::account(self, ai6::directorates::registry::accounts::AccountRef) -> Self
-pub fn ai6::directorates::registry::runs::RunUpdate::checkpoint(self, ai6::directorates::q::safehouse::SafeHouseCheckpoint, f64) -> Self
+pub fn ai6::directorates::registry::runs::RunUpdate::checkpoint(self, ai6_api::safehouse::SafeHouseCheckpoint, f64) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::deliverables(self, alloc::vec::Vec<ai6::directorates::m::deliverables::Deliverable>) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::evidence(self, alloc::vec::Vec<ai6::directorates::registry::runs::Evidence>) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::exposed(self, alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>) -> Self
@@ -8697,10 +8706,14 @@ pub fn ai6::directorates::registry::source_items::awaiting_queue(&dyn ai6::direc
 pub fn ai6::directorates::registry::source_items::decide_item(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::registry::source_items::ItemDecision<'_>, &ai6::directorates::m::reports::ReportSettings) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
 pub fn ai6::directorates::registry::source_items::is_mission(&ai6::directorates::registry::reports::Report) -> bool
 pub fn ai6::directorates::registry::source_items::item_report(&dyn ai6::directorates::registry::backend::RegistryBackend, &str, &str) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
-pub fn ai6::directorates::registry::source_items::offer(&dyn ai6::directorates::registry::backend::RegistryBackend, &str, &str, &ai6::directorates::registry::sources::SourceItem, f64) -> core::io::error::Result<ai6::directorates::registry::source_items::Offered>
+pub fn ai6::directorates::registry::source_items::offer(&dyn ai6::directorates::registry::backend::RegistryBackend, &str, &str, &ai6_api::source::SourceItem, f64) -> core::io::error::Result<ai6::directorates::registry::source_items::Offered>
 pub fn ai6::directorates::registry::source_items::reopen_due(&dyn ai6::directorates::registry::backend::RegistryBackend, &str, f64) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::reports::Report>>
 pub fn ai6::directorates::registry::source_items::report_id(&str, &str, &str) -> alloc::string::String
 pub mod ai6::directorates::registry::sources
+pub use ai6::directorates::registry::sources::Source
+pub use ai6::directorates::registry::sources::SourceBatch
+pub use ai6::directorates::registry::sources::SourceItem
+pub use ai6::directorates::registry::sources::SourcePoll
 pub enum ai6::directorates::registry::sources::Ingest
 pub ai6::directorates::registry::sources::Ingest::Failed
 pub ai6::directorates::registry::sources::Ingest::Finished
@@ -8717,64 +8730,36 @@ pub ai6::directorates::registry::sources::IntakeRoles::assessed: core::option::O
 pub ai6::directorates::registry::sources::IntakeRoles::default: core::option::Option<&'a str>
 impl<'a> ai6::directorates::registry::sources::IntakeRoles<'a>
 pub fn ai6::directorates::registry::sources::IntakeRoles<'a>::new(core::option::Option<&'a str>, core::option::Option<&'a str>) -> Self
-pub struct ai6::directorates::registry::sources::SourceBatch
-pub ai6::directorates::registry::sources::SourceBatch::cursor: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::sources::SourceBatch::items: alloc::vec::Vec<ai6::directorates::registry::sources::SourceItem>
-pub struct ai6::directorates::registry::sources::SourceItem
-pub ai6::directorates::registry::sources::SourceItem::author: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::sources::SourceItem::body: alloc::string::String
-pub ai6::directorates::registry::sources::SourceItem::code: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::sources::SourceItem::code_tag: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::sources::SourceItem::event: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::sources::SourceItem::id: alloc::string::String
-pub ai6::directorates::registry::sources::SourceItem::labels: alloc::vec::Vec<alloc::string::String>
-pub ai6::directorates::registry::sources::SourceItem::title: alloc::string::String
-pub ai6::directorates::registry::sources::SourceItem::updated: alloc::string::String
-pub ai6::directorates::registry::sources::SourceItem::url: core::option::Option<alloc::string::String>
-pub struct ai6::directorates::registry::sources::SourcePoll
-pub ai6::directorates::registry::sources::SourcePoll::cursor: core::option::Option<alloc::string::String>
 pub const ai6::directorates::registry::sources::SOURCE_BRIEF_PREFIX: &str
-pub trait ai6::directorates::registry::sources::Source: core::marker::Send + core::marker::Sync
-pub fn ai6::directorates::registry::sources::Source::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::registry::sources::Source::issue_templates(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::registry::sources::Source::poll(&self, ai6::directorates::registry::sources::SourcePoll) -> core::result::Result<ai6::directorates::registry::sources::SourceBatch, guatiao::library::kind::ProviderError>
-impl ai6::directorates::registry::sources::Source for guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::sources::Source>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::sources::Source>::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::sources::Source>::issue_templates(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::sources::Source>::poll(&self, ai6::directorates::registry::sources::SourcePoll) -> core::result::Result<ai6::directorates::registry::sources::SourceBatch, guatiao::library::kind::ProviderError>
-impl ai6::directorates::registry::sources::Source for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::sources::Source>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::sources::Source>::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::sources::Source>::issue_templates(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::sources::Source>::poll(&self, ai6::directorates::registry::sources::SourcePoll) -> core::result::Result<ai6::directorates::registry::sources::SourceBatch, guatiao::library::kind::ProviderError>
 pub trait ai6::directorates::registry::sources::SourceStore
-pub fn ai6::directorates::registry::sources::SourceStore::ingest_source_item(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
-pub fn ai6::directorates::registry::sources::SourceStore::ingest_source_item_as(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::directorates::registry::sources::SourceStore::ingest_source_item(&self, &str, &str, &ai6_api::source::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::directorates::registry::sources::SourceStore::ingest_source_item_as(&self, &str, &str, &ai6_api::source::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
 pub fn ai6::directorates::registry::sources::SourceStore::mark_source_reported(&self, &ai6::directorates::registry::sources::FinishedSourceBrief, bool) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sources::SourceStore::set_source_cursor(&self, &str, &str, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sources::SourceStore::source_cursor(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::sources::SourceStore::source_cursor_updated(&self, &str, &str) -> core::io::error::Result<core::option::Option<f64>>
 pub fn ai6::directorates::registry::sources::SourceStore::unreported_source_briefs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::sources::FinishedSourceBrief>>
 impl ai6::directorates::registry::sources::SourceStore for ai6::directorates::registry::sql::SqlRegistry
-pub fn ai6::directorates::registry::sql::SqlRegistry::ingest_source_item(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
-pub fn ai6::directorates::registry::sql::SqlRegistry::ingest_source_item_as(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::directorates::registry::sql::SqlRegistry::ingest_source_item(&self, &str, &str, &ai6_api::source::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::directorates::registry::sql::SqlRegistry::ingest_source_item_as(&self, &str, &str, &ai6_api::source::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mark_source_reported(&self, &ai6::directorates::registry::sources::FinishedSourceBrief, bool) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_source_cursor(&self, &str, &str, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::source_cursor(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::source_cursor_updated(&self, &str, &str) -> core::io::error::Result<core::option::Option<f64>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::unreported_source_briefs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::sources::FinishedSourceBrief>>
 impl ai6::directorates::registry::sources::SourceStore for ai6::directorates::registry::store::FileRegistry
-pub fn ai6::directorates::registry::store::FileRegistry::ingest_source_item(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
-pub fn ai6::directorates::registry::store::FileRegistry::ingest_source_item_as(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::directorates::registry::store::FileRegistry::ingest_source_item(&self, &str, &str, &ai6_api::source::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::directorates::registry::store::FileRegistry::ingest_source_item_as(&self, &str, &str, &ai6_api::source::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
 pub fn ai6::directorates::registry::store::FileRegistry::mark_source_reported(&self, &ai6::directorates::registry::sources::FinishedSourceBrief, bool) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::set_source_cursor(&self, &str, &str, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::source_cursor(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::store::FileRegistry::source_cursor_updated(&self, &str, &str) -> core::io::error::Result<core::option::Option<f64>>
 pub fn ai6::directorates::registry::store::FileRegistry::unreported_source_briefs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::sources::FinishedSourceBrief>>
-pub fn ai6::directorates::registry::sources::reopened_brief((&str, &str), &ai6::directorates::registry::sources::SourceItem, &[ai6::directorates::registry::tracker::Reply], &ai6::directorates::registry::limits::SourceLimits, &str) -> ai6::directorates::registry::store::Brief
+pub fn ai6::directorates::registry::sources::reopened_brief((&str, &str), &ai6_api::source::SourceItem, &[ai6_api::tracker::Reply], &ai6::directorates::registry::limits::SourceLimits, &str) -> ai6::directorates::registry::store::Brief
 pub fn ai6::directorates::registry::sources::reportable(&ai6::directorates::registry::store::Brief, &str) -> bool
 pub fn ai6::directorates::registry::sources::settled_cursor(&str, u64) -> core::option::Option<alloc::string::String>
-pub fn ai6::directorates::registry::sources::source_brief(&str, &str, &ai6::directorates::registry::sources::SourceItem, &ai6::directorates::registry::limits::SourceLimits) -> ai6::directorates::registry::store::Brief
-pub fn ai6::directorates::registry::sources::source_entry(&str, &str, &ai6::directorates::registry::sources::SourceItem) -> ai6::directorates::registry::mission_ids::MissionEntry
+pub fn ai6::directorates::registry::sources::source_brief(&str, &str, &ai6_api::source::SourceItem, &ai6::directorates::registry::limits::SourceLimits) -> ai6::directorates::registry::store::Brief
+pub fn ai6::directorates::registry::sources::source_entry(&str, &str, &ai6_api::source::SourceItem) -> ai6::directorates::registry::mission_ids::MissionEntry
 pub mod ai6::directorates::registry::sql
 pub struct ai6::directorates::registry::sql::SqlOptions
 impl ai6::directorates::registry::sql::SqlOptions
@@ -8934,6 +8919,12 @@ impl ai6::directorates::registry::principals::PrincipalStore for ai6::directorat
 pub fn ai6::directorates::registry::sql::SqlRegistry::note_principal(&self, &ai6::directorates::registry::principals::PrincipalRecord) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::principal(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::principals::PrincipalRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::principals(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::principals::PrincipalRecord>>
+impl ai6::directorates::registry::purge::PurgeStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::delete_mission(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::delete_run(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::mission_deleted(&self, &str) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::mission_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
 impl ai6::directorates::registry::quarantine::QuarantineStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::is_quarantined(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::quarantine_agent(&self, &ai6::directorates::registry::quarantine::Quarantine) -> core::io::error::Result<ai6::directorates::registry::quarantine::Quarantine>
@@ -8990,8 +8981,8 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::set_sleeper_disabled(&self
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_sleeper_fire_request(&self, &str, &str, core::option::Option<&ai6::directorates::registry::sleepers::FireRequest>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::sleeper_authorization(&self, &str, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::sleepers::SleeperAuthorization>>
 impl ai6::directorates::registry::sources::SourceStore for ai6::directorates::registry::sql::SqlRegistry
-pub fn ai6::directorates::registry::sql::SqlRegistry::ingest_source_item(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
-pub fn ai6::directorates::registry::sql::SqlRegistry::ingest_source_item_as(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::directorates::registry::sql::SqlRegistry::ingest_source_item(&self, &str, &str, &ai6_api::source::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::directorates::registry::sql::SqlRegistry::ingest_source_item_as(&self, &str, &str, &ai6_api::source::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mark_source_reported(&self, &ai6::directorates::registry::sources::FinishedSourceBrief, bool) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_source_cursor(&self, &str, &str, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::source_cursor(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
@@ -9281,6 +9272,12 @@ impl ai6::directorates::registry::principals::PrincipalStore for ai6::directorat
 pub fn ai6::directorates::registry::store::FileRegistry::note_principal(&self, &ai6::directorates::registry::principals::PrincipalRecord) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::principal(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::principals::PrincipalRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::principals(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::principals::PrincipalRecord>>
+impl ai6::directorates::registry::purge::PurgeStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::delete_mission(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
+pub fn ai6::directorates::registry::store::FileRegistry::delete_run(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
+pub fn ai6::directorates::registry::store::FileRegistry::mission_deleted(&self, &str) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::mission_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+pub fn ai6::directorates::registry::store::FileRegistry::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
 impl ai6::directorates::registry::quarantine::QuarantineStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::is_quarantined(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::quarantine_agent(&self, &ai6::directorates::registry::quarantine::Quarantine) -> core::io::error::Result<ai6::directorates::registry::quarantine::Quarantine>
@@ -9337,8 +9334,8 @@ pub fn ai6::directorates::registry::store::FileRegistry::set_sleeper_disabled(&s
 pub fn ai6::directorates::registry::store::FileRegistry::set_sleeper_fire_request(&self, &str, &str, core::option::Option<&ai6::directorates::registry::sleepers::FireRequest>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::sleeper_authorization(&self, &str, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::sleepers::SleeperAuthorization>>
 impl ai6::directorates::registry::sources::SourceStore for ai6::directorates::registry::store::FileRegistry
-pub fn ai6::directorates::registry::store::FileRegistry::ingest_source_item(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
-pub fn ai6::directorates::registry::store::FileRegistry::ingest_source_item_as(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::directorates::registry::store::FileRegistry::ingest_source_item(&self, &str, &str, &ai6_api::source::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::directorates::registry::store::FileRegistry::ingest_source_item_as(&self, &str, &str, &ai6_api::source::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
 pub fn ai6::directorates::registry::store::FileRegistry::mark_source_reported(&self, &ai6::directorates::registry::sources::FinishedSourceBrief, bool) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::set_source_cursor(&self, &str, &str, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::source_cursor(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
@@ -9691,145 +9688,7 @@ impl ai6::directorates::registry::timeline::TimelineStore for ai6::directorates:
 pub fn ai6::directorates::registry::store::FileRegistry::record_event(&self, &ai6::directorates::registry::timeline::TimelineEvent) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::timeline_events(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 pub mod ai6::directorates::registry::tracker
-pub struct ai6::directorates::registry::tracker::IssueSpec
-pub ai6::directorates::registry::tracker::IssueSpec::body: alloc::string::String
-pub ai6::directorates::registry::tracker::IssueSpec::issue_type: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::tracker::IssueSpec::labels: alloc::vec::Vec<alloc::string::String>
-pub ai6::directorates::registry::tracker::IssueSpec::parent: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::tracker::IssueSpec::priority: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::tracker::IssueSpec::title: alloc::string::String
-pub struct ai6::directorates::registry::tracker::PostedComment
-pub ai6::directorates::registry::tracker::PostedComment::id: alloc::string::String
-pub ai6::directorates::registry::tracker::PostedComment::url: core::option::Option<alloc::string::String>
-pub struct ai6::directorates::registry::tracker::Reply
-pub ai6::directorates::registry::tracker::Reply::author: alloc::string::String
-pub ai6::directorates::registry::tracker::Reply::author_id: alloc::string::String
-pub ai6::directorates::registry::tracker::Reply::body: alloc::string::String
-pub ai6::directorates::registry::tracker::Reply::created: alloc::string::String
-pub ai6::directorates::registry::tracker::Reply::id: alloc::string::String
-pub ai6::directorates::registry::tracker::Reply::item: alloc::string::String
-pub ai6::directorates::registry::tracker::Reply::own: bool
-pub ai6::directorates::registry::tracker::Reply::permitted: bool
-pub struct ai6::directorates::registry::tracker::ReplyBatch
-pub ai6::directorates::registry::tracker::ReplyBatch::cursor: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::tracker::ReplyBatch::replies: alloc::vec::Vec<ai6::directorates::registry::tracker::Reply>
-pub struct ai6::directorates::registry::tracker::ReplyPoll
-pub ai6::directorates::registry::tracker::ReplyPoll::items: alloc::vec::Vec<alloc::string::String>
-pub ai6::directorates::registry::tracker::ReplyPoll::since: core::option::Option<alloc::string::String>
-pub struct ai6::directorates::registry::tracker::SourceBoard
-pub ai6::directorates::registry::tracker::SourceBoard::provider: alloc::string::String
-pub ai6::directorates::registry::tracker::SourceBoard::tracker: alloc::string::String
-pub ai6::directorates::registry::tracker::SourceBoard::url: alloc::string::String
-pub struct ai6::directorates::registry::tracker::SourceRead
-pub ai6::directorates::registry::tracker::SourceRead::boards: bool
-pub ai6::directorates::registry::tracker::SourceRead::comments: u32
-pub ai6::directorates::registry::tracker::SourceRead::id: alloc::string::String
-pub ai6::directorates::registry::tracker::SourceRead::item: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::tracker::SourceRead::items: u32
-pub ai6::directorates::registry::tracker::SourceRead::operation: alloc::string::String
-pub ai6::directorates::registry::tracker::SourceRead::query: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::tracker::SourceRead::tracker: core::option::Option<alloc::string::String>
-pub struct ai6::directorates::registry::tracker::SourceReadAnswer
-pub ai6::directorates::registry::tracker::SourceReadAnswer::boards: alloc::vec::Vec<ai6::directorates::registry::tracker::SourceBoard>
-pub ai6::directorates::registry::tracker::SourceReadAnswer::comments: alloc::vec::Vec<ai6::directorates::registry::tracker::SourceReadComment>
-pub ai6::directorates::registry::tracker::SourceReadAnswer::error: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::tracker::SourceReadAnswer::item: core::option::Option<ai6::directorates::registry::tracker::SourceReadItem>
-pub ai6::directorates::registry::tracker::SourceReadAnswer::items: alloc::vec::Vec<ai6::directorates::registry::tracker::SourceReadItem>
-pub struct ai6::directorates::registry::tracker::SourceReadComment
-pub ai6::directorates::registry::tracker::SourceReadComment::at: alloc::string::String
-pub ai6::directorates::registry::tracker::SourceReadComment::author: alloc::string::String
-pub ai6::directorates::registry::tracker::SourceReadComment::body: alloc::string::String
-pub ai6::directorates::registry::tracker::SourceReadComment::role: alloc::string::String
-impl ai6::directorates::registry::tracker::SourceReadComment
-pub fn ai6::directorates::registry::tracker::SourceReadComment::of(ai6::directorates::registry::tracker::Reply) -> Self
-pub struct ai6::directorates::registry::tracker::SourceReadItem
-pub ai6::directorates::registry::tracker::SourceReadItem::assignees: alloc::vec::Vec<alloc::string::String>
-pub ai6::directorates::registry::tracker::SourceReadItem::author: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::tracker::SourceReadItem::body: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::tracker::SourceReadItem::id: alloc::string::String
-pub ai6::directorates::registry::tracker::SourceReadItem::labels: alloc::vec::Vec<alloc::string::String>
-pub ai6::directorates::registry::tracker::SourceReadItem::state: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::tracker::SourceReadItem::title: alloc::string::String
-pub ai6::directorates::registry::tracker::SourceReadItem::tracker: alloc::string::String
-pub ai6::directorates::registry::tracker::SourceReadItem::updated: alloc::string::String
-pub ai6::directorates::registry::tracker::SourceReadItem::url: core::option::Option<alloc::string::String>
-pub struct ai6::directorates::registry::tracker::TrackerCapabilities
-pub ai6::directorates::registry::tracker::TrackerCapabilities::assign: bool
-pub ai6::directorates::registry::tracker::TrackerCapabilities::children: alloc::string::String
-pub ai6::directorates::registry::tracker::TrackerCapabilities::close: bool
-pub ai6::directorates::registry::tracker::TrackerCapabilities::comment: bool
-pub ai6::directorates::registry::tracker::TrackerCapabilities::create: bool
-pub ai6::directorates::registry::tracker::TrackerCapabilities::edit_comment: bool
-pub ai6::directorates::registry::tracker::TrackerCapabilities::free_labels: bool
-pub ai6::directorates::registry::tracker::TrackerCapabilities::issue_types: alloc::vec::Vec<alloc::string::String>
-pub ai6::directorates::registry::tracker::TrackerCapabilities::labels: alloc::vec::Vec<alloc::string::String>
-pub ai6::directorates::registry::tracker::TrackerCapabilities::links: alloc::vec::Vec<alloc::string::String>
-pub ai6::directorates::registry::tracker::TrackerCapabilities::markers: bool
-pub ai6::directorates::registry::tracker::TrackerCapabilities::priorities: alloc::vec::Vec<alloc::string::String>
-pub ai6::directorates::registry::tracker::TrackerCapabilities::replies: bool
-pub ai6::directorates::registry::tracker::TrackerCapabilities::transitions: alloc::vec::Vec<alloc::string::String>
-pub ai6::directorates::registry::tracker::TrackerCapabilities::visibility: alloc::string::String
-pub struct ai6::directorates::registry::tracker::TrackerIssue
-pub ai6::directorates::registry::tracker::TrackerIssue::assignees: alloc::vec::Vec<alloc::string::String>
-pub ai6::directorates::registry::tracker::TrackerIssue::author_id: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::tracker::TrackerIssue::body: alloc::string::String
-pub ai6::directorates::registry::tracker::TrackerIssue::code: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::tracker::TrackerIssue::code_tag: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::tracker::TrackerIssue::id: alloc::string::String
-pub ai6::directorates::registry::tracker::TrackerIssue::labels: alloc::vec::Vec<alloc::string::String>
-pub ai6::directorates::registry::tracker::TrackerIssue::native_id: alloc::string::String
-pub ai6::directorates::registry::tracker::TrackerIssue::parent: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::tracker::TrackerIssue::priority: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::tracker::TrackerIssue::state: alloc::string::String
-pub ai6::directorates::registry::tracker::TrackerIssue::title: alloc::string::String
-pub ai6::directorates::registry::tracker::TrackerIssue::updated: alloc::string::String
-pub ai6::directorates::registry::tracker::TrackerIssue::url: core::option::Option<alloc::string::String>
-pub struct ai6::directorates::registry::tracker::TrackerLink
-pub ai6::directorates::registry::tracker::TrackerLink::from: alloc::string::String
-pub ai6::directorates::registry::tracker::TrackerLink::relation: alloc::string::String
-pub ai6::directorates::registry::tracker::TrackerLink::to: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::tracker::TrackerLink::url: core::option::Option<alloc::string::String>
-pub struct ai6::directorates::registry::tracker::TrackerPost
-pub ai6::directorates::registry::tracker::TrackerPost::body: alloc::string::String
-pub ai6::directorates::registry::tracker::TrackerPost::edit: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::tracker::TrackerPost::item: alloc::string::String
-pub ai6::directorates::registry::tracker::TrackerPost::marker: core::option::Option<alloc::string::String>
-pub struct ai6::directorates::registry::tracker::TrackerUpdate
-pub ai6::directorates::registry::tracker::TrackerUpdate::add_assignees: alloc::vec::Vec<alloc::string::String>
-pub ai6::directorates::registry::tracker::TrackerUpdate::add_labels: alloc::vec::Vec<alloc::string::String>
-pub ai6::directorates::registry::tracker::TrackerUpdate::item: alloc::string::String
-pub ai6::directorates::registry::tracker::TrackerUpdate::remove_assignees: alloc::vec::Vec<alloc::string::String>
-pub ai6::directorates::registry::tracker::TrackerUpdate::remove_labels: alloc::vec::Vec<alloc::string::String>
-pub ai6::directorates::registry::tracker::TrackerUpdate::state: core::option::Option<alloc::string::String>
-pub ai6::directorates::registry::tracker::TrackerUpdate::transition: core::option::Option<alloc::string::String>
-pub const ai6::directorates::registry::tracker::REVIEW_REPLY_PREFIX: &str
-pub trait ai6::directorates::registry::tracker::Tracker: core::marker::Send + core::marker::Sync
-pub fn ai6::directorates::registry::tracker::Tracker::capabilities(&self, core::option::Option<alloc::string::String>) -> core::result::Result<ai6::directorates::registry::tracker::TrackerCapabilities, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::registry::tracker::Tracker::create(&self, ai6::directorates::registry::tracker::IssueSpec) -> core::result::Result<ai6::directorates::registry::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::registry::tracker::Tracker::issue(&self, alloc::string::String) -> core::result::Result<ai6::directorates::registry::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::registry::tracker::Tracker::link(&self, ai6::directorates::registry::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::registry::tracker::Tracker::post(&self, ai6::directorates::registry::tracker::TrackerPost) -> core::result::Result<ai6::directorates::registry::tracker::PostedComment, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::registry::tracker::Tracker::pull_for_branch(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::registry::tracker::Tracker::replies(&self, ai6::directorates::registry::tracker::ReplyPoll) -> core::result::Result<ai6::directorates::registry::tracker::ReplyBatch, guatiao::library::kind::ProviderError>
-pub fn ai6::directorates::registry::tracker::Tracker::update(&self, ai6::directorates::registry::tracker::TrackerUpdate) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-impl ai6::directorates::registry::tracker::Tracker for guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::capabilities(&self, core::option::Option<alloc::string::String>) -> core::result::Result<ai6::directorates::registry::tracker::TrackerCapabilities, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::create(&self, ai6::directorates::registry::tracker::IssueSpec) -> core::result::Result<ai6::directorates::registry::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::issue(&self, alloc::string::String) -> core::result::Result<ai6::directorates::registry::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::link(&self, ai6::directorates::registry::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::post(&self, ai6::directorates::registry::tracker::TrackerPost) -> core::result::Result<ai6::directorates::registry::tracker::PostedComment, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::pull_for_branch(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::replies(&self, ai6::directorates::registry::tracker::ReplyPoll) -> core::result::Result<ai6::directorates::registry::tracker::ReplyBatch, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::update(&self, ai6::directorates::registry::tracker::TrackerUpdate) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-impl ai6::directorates::registry::tracker::Tracker for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::capabilities(&self, core::option::Option<alloc::string::String>) -> core::result::Result<ai6::directorates::registry::tracker::TrackerCapabilities, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::create(&self, ai6::directorates::registry::tracker::IssueSpec) -> core::result::Result<ai6::directorates::registry::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::issue(&self, alloc::string::String) -> core::result::Result<ai6::directorates::registry::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::link(&self, ai6::directorates::registry::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::post(&self, ai6::directorates::registry::tracker::TrackerPost) -> core::result::Result<ai6::directorates::registry::tracker::PostedComment, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::pull_for_branch(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::replies(&self, ai6::directorates::registry::tracker::ReplyPoll) -> core::result::Result<ai6::directorates::registry::tracker::ReplyBatch, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::update(&self, ai6::directorates::registry::tracker::TrackerUpdate) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+pub use ai6::directorates::registry::tracker::<<ai6_api::tracker::*>>
 pub fn ai6::directorates::registry::tracker::settings_from_table<T: guatiao::value::convert::FromValue>(toml::table::Table) -> core::result::Result<T, alloc::string::String>
 pub mod ai6::directorates::registry::usage
 pub trait ai6::directorates::registry::usage::UsageStore
@@ -10703,6 +10562,8 @@ pub const ai6::directorates::section_00::session_command::CLEARED_EVENT: &str
 pub const ai6::directorates::section_00::session_command::COMPACTED_EVENT: &str
 pub const ai6::directorates::section_00::session_command::COMPACT_FAILED_EVENT: &str
 pub const ai6::directorates::section_00::session_command::SESSION_COMMAND_PREFIX: &str
+pub mod ai6::kinds
+pub fn ai6::kinds::json() -> alloc::string::String
 pub mod ai6::provider_settings
 pub const ai6::provider_settings::AGENT_SECTION: &str
 pub fn ai6::provider_settings::check_agent_settings(&str, &serde_json::value::Value, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::result::Result<(), alloc::string::String>
@@ -11284,6 +11145,14 @@ pub ai6::station::plugins::PluginBuildError::WrongKind::provider: alloc::string:
 impl core::error::Error for ai6::station::plugins::PluginBuildError
 impl core::fmt::Display for ai6::station::plugins::PluginBuildError
 pub fn ai6::station::plugins::PluginBuildError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ai6::station::plugins::BundleLimits
+pub ai6::station::plugins::BundleLimits::depth: u32
+pub ai6::station::plugins::BundleLimits::files: u32
+pub ai6::station::plugins::BundleLimits::manifest_bytes: u64
+pub ai6::station::plugins::BundleLimits::paths: u32
+pub ai6::station::plugins::BundleLimits::total_bytes: u64
+impl core::default::Default for ai6::station::plugins::BundleLimits
+pub fn ai6::station::plugins::BundleLimits::default() -> Self
 pub struct ai6::station::plugins::LibraryCheck
 pub ai6::station::plugins::LibraryCheck::digest: alloc::string::String
 pub ai6::station::plugins::LibraryCheck::loaded_from: core::option::Option<alloc::string::String>
@@ -11291,11 +11160,13 @@ pub ai6::station::plugins::LibraryCheck::path: alloc::string::String
 pub ai6::station::plugins::LibraryCheck::verdict: alloc::string::String
 pub struct ai6::station::plugins::PluginPolicy
 impl ai6::station::plugins::PluginPolicy
+pub fn ai6::station::plugins::PluginPolicy::bundle_limits(self, ai6::station::plugins::BundleLimits) -> Self
 pub fn ai6::station::plugins::PluginPolicy::keep_verified(&self) -> ai6::directorates::registry::bona_fides::KeepVerified
 pub fn ai6::station::plugins::PluginPolicy::load(core::option::Option<&std::path::Path>, core::option::Option<&std::path::Path>, core::option::Option<ai6::directorates::registry::bona_fides::PluginProfile>, impl core::convert::Into<std::path::PathBuf>) -> core::io::error::Result<Self>
 pub fn ai6::station::plugins::PluginPolicy::new(core::option::Option<ai6::directorates::registry::bona_fides::PinSet>, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn ai6::station::plugins::PluginPolicy::pins(&self) -> &ai6::directorates::registry::bona_fides::PinSet
 pub fn ai6::station::plugins::PluginPolicy::profile(&self) -> ai6::directorates::registry::bona_fides::PluginProfile
+pub fn ai6::station::plugins::PluginPolicy::source_settings(self, impl core::convert::Into<alloc::string::String>, guatiao::value::types::map::Map) -> Self
 pub fn ai6::station::plugins::PluginPolicy::with_keep_verified(self, ai6::directorates::registry::bona_fides::KeepVerified) -> Self
 pub fn ai6::station::plugins::PluginPolicy::with_profile(self, ai6::directorates::registry::bona_fides::PluginProfile) -> Self
 impl core::default::Default for ai6::station::plugins::PluginPolicy
@@ -11305,6 +11176,7 @@ pub ai6::station::plugins::PluginScanSummary::checked: alloc::vec::Vec<ai6::stat
 pub ai6::station::plugins::PluginScanSummary::failed: alloc::vec::Vec<alloc::string::String>
 pub ai6::station::plugins::PluginScanSummary::found: alloc::vec::Vec<ai6::providers::FoundLibrary>
 pub ai6::station::plugins::PluginScanSummary::loaded: alloc::vec::Vec<alloc::string::String>
+pub ai6::station::plugins::PluginScanSummary::notes: alloc::vec::Vec<alloc::string::String>
 pub ai6::station::plugins::PluginScanSummary::profile: alloc::string::String
 pub ai6::station::plugins::PluginScanSummary::refused: alloc::vec::Vec<alloc::string::String>
 pub ai6::station::plugins::PluginScanSummary::skipped: alloc::vec::Vec<alloc::string::String>
@@ -11332,7 +11204,7 @@ pub fn ai6::station::plugins::Plugins::handler(&self, &str, core::option::Option
 pub fn ai6::station::plugins::Plugins::handler_with(&self, &str, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::section_00::agent::AgentHandler>, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::handlers(&self) -> alloc::vec::Vec<ai6::station::plugins::ProviderInfo>
 pub fn ai6::station::plugins::Plugins::has_provider(&self, &str) -> bool
-pub fn ai6::station::plugins::Plugins::safehouse(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::q::safehouse::SafeHouseProvider>, ai6::station::plugins::PluginBuildError>
+pub fn ai6::station::plugins::Plugins::safehouse(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6_api::safehouse::SafeHouseProvider>, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::safehouses(&self) -> alloc::vec::Vec<ai6::station::plugins::ProviderInfo>
 pub fn ai6::station::plugins::Plugins::scan(&[std::path::PathBuf]) -> Self
 pub fn ai6::station::plugins::Plugins::scan_summary(&self) -> &ai6::station::plugins::PluginScanSummary
@@ -11341,8 +11213,8 @@ pub fn ai6::station::plugins::Plugins::secret_provider(&self, &str, core::option
 pub fn ai6::station::plugins::Plugins::secret_providers(&self) -> alloc::vec::Vec<ai6::station::plugins::ProviderInfo>
 pub fn ai6::station::plugins::Plugins::sign_in_policies(&self) -> alloc::vec::Vec<ai6::station::plugins::ProviderInfo>
 pub fn ai6::station::plugins::Plugins::sign_in_policy(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn coqui_access::kind::SignInPolicy>, ai6::station::plugins::PluginBuildError>
-pub fn ai6::station::plugins::Plugins::source(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::registry::sources::Source>, ai6::station::plugins::PluginBuildError>
-pub fn ai6::station::plugins::Plugins::source_with(&self, &str, &toml::table::Table) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::registry::sources::Source>, ai6::station::plugins::PluginBuildError>
+pub fn ai6::station::plugins::Plugins::source(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6_api::source::Source>, ai6::station::plugins::PluginBuildError>
+pub fn ai6::station::plugins::Plugins::source_with(&self, &str, &toml::table::Table) -> core::result::Result<alloc::boxed::Box<dyn ai6_api::source::Source>, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::sources(&self) -> alloc::vec::Vec<ai6::station::plugins::ProviderInfo>
 pub fn ai6::station::plugins::Plugins::terminal(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::q::terminal::Terminal>, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::terminal_offers(&self) -> alloc::vec::Vec<ai6::directorates::q::terminal::TerminalOffer>
@@ -11351,8 +11223,8 @@ pub fn ai6::station::plugins::Plugins::theater_provider(&self, &str, core::optio
 pub fn ai6::station::plugins::Plugins::theater_provider_with(&self, &str, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::q::ephemeral::TheaterProvider>, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::theater_providers(&self) -> alloc::vec::Vec<ai6::station::plugins::ProviderInfo>
 pub fn ai6::station::plugins::Plugins::theater_transport(&self, &str, &ai6::directorates::m::theaters::TheaterAccess) -> core::result::Result<ai6::directorates::q::transport::TransportClient, alloc::string::String>
-pub fn ai6::station::plugins::Plugins::tracker(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::registry::tracker::Tracker>, ai6::station::plugins::PluginBuildError>
-pub fn ai6::station::plugins::Plugins::tracker_with(&self, &str, &toml::table::Table) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::registry::tracker::Tracker>, ai6::station::plugins::PluginBuildError>
+pub fn ai6::station::plugins::Plugins::tracker(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6_api::tracker::Tracker>, ai6::station::plugins::PluginBuildError>
+pub fn ai6::station::plugins::Plugins::tracker_with(&self, &str, &toml::table::Table) -> core::result::Result<alloc::boxed::Box<dyn ai6_api::tracker::Tracker>, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::trackers(&self) -> alloc::vec::Vec<ai6::station::plugins::ProviderInfo>
 pub fn ai6::station::plugins::Plugins::transport_sources(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<ai6::directorates::q::host::Sources, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::transports(&self) -> alloc::vec::Vec<ai6::station::plugins::ProviderInfo>
@@ -11431,17 +11303,17 @@ pub fn ai6::station::runner::spawn_detached(&std::path::Path, &[std::ffi::os_str
 pub mod ai6::station::safehouse
 pub struct ai6::station::safehouse::SafeHouse
 impl ai6::station::safehouse::SafeHouse
-pub fn ai6::station::safehouse::SafeHouse::active_report(&self) -> ai6::directorates::q::safehouse::SafeHouseReport
+pub fn ai6::station::safehouse::SafeHouse::active_report(&self) -> ai6_api::safehouse::SafeHouseReport
 pub fn ai6::station::safehouse::SafeHouse::base(&self) -> core::option::Option<&str>
 pub fn ai6::station::safehouse::SafeHouse::branch(&self) -> core::option::Option<&str>
-pub fn ai6::station::safehouse::SafeHouse::changes(&self) -> core::result::Result<alloc::vec::Vec<ai6::directorates::q::safehouse::Change>, ai6::station::safehouse::SafeHouseError>
-pub fn ai6::station::safehouse::SafeHouse::checkpoint(&self, &ai6::directorates::q::safehouse::CheckpointSpec) -> core::result::Result<ai6::directorates::q::safehouse::SafeHouseCheckpoint, ai6::station::safehouse::SafeHouseError>
-pub fn ai6::station::safehouse::SafeHouse::diff(&self, ai6::bounds::Limit) -> core::result::Result<ai6::directorates::q::safehouse::SafeHouseDiff, ai6::station::safehouse::SafeHouseError>
+pub fn ai6::station::safehouse::SafeHouse::changes(&self) -> core::result::Result<alloc::vec::Vec<ai6_api::safehouse::Change>, ai6::station::safehouse::SafeHouseError>
+pub fn ai6::station::safehouse::SafeHouse::checkpoint(&self, &ai6_api::safehouse::CheckpointSpec) -> core::result::Result<ai6_api::safehouse::SafeHouseCheckpoint, ai6::station::safehouse::SafeHouseError>
+pub fn ai6::station::safehouse::SafeHouse::diff(&self, ai6::bounds::Limit) -> core::result::Result<ai6_api::safehouse::SafeHouseDiff, ai6::station::safehouse::SafeHouseError>
 pub fn ai6::station::safehouse::SafeHouse::discard(&self) -> core::result::Result<(), ai6::station::safehouse::SafeHouseError>
-pub fn ai6::station::safehouse::SafeHouse::exports(&self) -> core::result::Result<core::option::Option<ai6::directorates::q::safehouse::SafeHouseExports>, ai6::station::safehouse::SafeHouseError>
-pub fn ai6::station::safehouse::SafeHouse::finish(&self) -> core::result::Result<ai6::directorates::q::safehouse::SafeHouseReport, ai6::station::safehouse::SafeHouseError>
+pub fn ai6::station::safehouse::SafeHouse::exports(&self) -> core::result::Result<core::option::Option<ai6_api::safehouse::SafeHouseExports>, ai6::station::safehouse::SafeHouseError>
+pub fn ai6::station::safehouse::SafeHouse::finish(&self) -> core::result::Result<ai6_api::safehouse::SafeHouseReport, ai6::station::safehouse::SafeHouseError>
 pub fn ai6::station::safehouse::SafeHouse::is_isolated(&self) -> bool
-pub fn ai6::station::safehouse::SafeHouse::open(&dyn ai6::directorates::q::safehouse::SafeHouseProvider, &ai6::directorates::q::safehouse::SafeHouseSpec) -> core::result::Result<Self, ai6::station::safehouse::SafeHouseError>
+pub fn ai6::station::safehouse::SafeHouse::open(&dyn ai6_api::safehouse::SafeHouseProvider, &ai6_api::safehouse::SafeHouseSpec) -> core::result::Result<Self, ai6::station::safehouse::SafeHouseError>
 pub fn ai6::station::safehouse::SafeHouse::path(&self) -> &std::path::Path
 pub fn ai6::station::safehouse::SafeHouse::supports_history(&self) -> bool
 impl core::fmt::Debug for ai6::station::safehouse::SafeHouse
@@ -13399,13 +13271,6 @@ pub ai6::Capabilities::notes: alloc::vec::Vec<alloc::string::String>
 pub ai6::Capabilities::os: core::option::Option<alloc::string::String>
 pub ai6::Capabilities::run: bool
 pub ai6::Capabilities::terminal: bool
-pub struct ai6::Change
-pub ai6::Change::author: alloc::string::String
-pub ai6::Change::committer: alloc::string::String
-pub ai6::Change::id: alloc::string::String
-pub ai6::Change::message: alloc::string::String
-pub struct ai6::ChangeLog
-pub ai6::ChangeLog::changes: alloc::vec::Vec<ai6::directorates::q::safehouse::Change>
 #[non_exhaustive] pub struct ai6::Charge
 pub ai6::Charge::scope: ai6::directorates::m::charges::ChargeScope
 pub ai6::Charge::settings: ai6::directorates::m::charges::ChargeDefinition
@@ -13449,20 +13314,6 @@ pub fn ai6::directorates::m::charges::ChargeDefinition::new(impl core::convert::
 pub fn ai6::directorates::m::charges::ChargeDefinition::triage(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::m::charges::ChargeDefinition::validate(&self, &ai6::directorates::m::charges::ChargeScope) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::directorates::m::charges::ChargeDefinition::wake_every(self, ai6::bounds::TimeLimit) -> Self
-pub struct ai6::CheckpointFile
-pub ai6::CheckpointFile::base: core::option::Option<alloc::string::String>
-pub ai6::CheckpointFile::path: alloc::string::String
-pub ai6::CheckpointFile::text: core::option::Option<alloc::string::String>
-pub struct ai6::CheckpointSpec
-pub ai6::CheckpointSpec::author_email: core::option::Option<alloc::string::String>
-pub ai6::CheckpointSpec::author_name: core::option::Option<alloc::string::String>
-pub ai6::CheckpointSpec::branch: core::option::Option<alloc::string::String>
-pub ai6::CheckpointSpec::exclude: core::option::Option<alloc::vec::Vec<alloc::string::String>>
-pub ai6::CheckpointSpec::fallback: core::option::Option<alloc::string::String>
-pub ai6::CheckpointSpec::files: core::option::Option<alloc::vec::Vec<ai6::directorates::q::safehouse::CheckpointFile>>
-pub ai6::CheckpointSpec::max_bytes: core::option::Option<u64>
-pub ai6::CheckpointSpec::message: alloc::string::String
-pub ai6::CheckpointSpec::remote: alloc::string::String
 pub struct ai6::ChoiceInfo
 pub ai6::ChoiceInfo::description: core::option::Option<alloc::string::String>
 pub ai6::ChoiceInfo::id: alloc::string::String
@@ -13687,7 +13538,7 @@ pub fn ai6::directorates::registry::controls::ControlRecord::validate(&self) -> 
 #[non_exhaustive] pub struct ai6::Cover
 impl ai6::directorates::m::cover::Cover
 pub fn ai6::directorates::m::cover::Cover::briefing(&self, core::option::Option<&ai6::directorates::m::roster::CoverIdentity>, &str, &str) -> alloc::string::String
-pub fn ai6::directorates::m::cover::Cover::check_commits(&self, &[ai6::directorates::q::safehouse::Change], core::option::Option<&ai6::directorates::m::roster::CoverIdentity>, &str) -> alloc::vec::Vec<ai6::directorates::m::cover::CoverViolation>
+pub fn ai6::directorates::m::cover::Cover::check_commits(&self, &[ai6_api::safehouse::Change], core::option::Option<&ai6::directorates::m::roster::CoverIdentity>, &str) -> alloc::vec::Vec<ai6::directorates::m::cover::CoverViolation>
 pub fn ai6::directorates::m::cover::Cover::checkpoint_message(&self) -> alloc::string::String
 pub fn ai6::directorates::m::cover::Cover::disclosure(&self) -> ai6::directorates::m::cover::Disclosure
 pub fn ai6::directorates::m::cover::Cover::name(&self) -> &str
@@ -13990,6 +13841,12 @@ impl ai6::directorates::registry::principals::PrincipalStore for ai6::directorat
 pub fn ai6::directorates::registry::store::FileRegistry::note_principal(&self, &ai6::directorates::registry::principals::PrincipalRecord) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::principal(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::principals::PrincipalRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::principals(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::principals::PrincipalRecord>>
+impl ai6::directorates::registry::purge::PurgeStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::delete_mission(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
+pub fn ai6::directorates::registry::store::FileRegistry::delete_run(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
+pub fn ai6::directorates::registry::store::FileRegistry::mission_deleted(&self, &str) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::mission_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+pub fn ai6::directorates::registry::store::FileRegistry::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
 impl ai6::directorates::registry::quarantine::QuarantineStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::is_quarantined(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::quarantine_agent(&self, &ai6::directorates::registry::quarantine::Quarantine) -> core::io::error::Result<ai6::directorates::registry::quarantine::Quarantine>
@@ -14046,8 +13903,8 @@ pub fn ai6::directorates::registry::store::FileRegistry::set_sleeper_disabled(&s
 pub fn ai6::directorates::registry::store::FileRegistry::set_sleeper_fire_request(&self, &str, &str, core::option::Option<&ai6::directorates::registry::sleepers::FireRequest>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::sleeper_authorization(&self, &str, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::sleepers::SleeperAuthorization>>
 impl ai6::directorates::registry::sources::SourceStore for ai6::directorates::registry::store::FileRegistry
-pub fn ai6::directorates::registry::store::FileRegistry::ingest_source_item(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
-pub fn ai6::directorates::registry::store::FileRegistry::ingest_source_item_as(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::directorates::registry::store::FileRegistry::ingest_source_item(&self, &str, &str, &ai6_api::source::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::directorates::registry::store::FileRegistry::ingest_source_item_as(&self, &str, &str, &ai6_api::source::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
 pub fn ai6::directorates::registry::store::FileRegistry::mark_source_reported(&self, &ai6::directorates::registry::sources::FinishedSourceBrief, bool) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::set_source_cursor(&self, &str, &str, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::source_cursor(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
@@ -14256,13 +14113,6 @@ pub fn ai6::directorates::registry::sources::IntakeRoles<'a>::new(core::option::
 impl core::error::Error for ai6::directorates::m::identity::InvalidIdentity
 impl core::fmt::Display for ai6::directorates::m::identity::InvalidIdentity
 pub fn ai6::directorates::m::identity::InvalidIdentity::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub struct ai6::IssueSpec
-pub ai6::IssueSpec::body: alloc::string::String
-pub ai6::IssueSpec::issue_type: core::option::Option<alloc::string::String>
-pub ai6::IssueSpec::labels: alloc::vec::Vec<alloc::string::String>
-pub ai6::IssueSpec::parent: core::option::Option<alloc::string::String>
-pub ai6::IssueSpec::priority: core::option::Option<alloc::string::String>
-pub ai6::IssueSpec::title: alloc::string::String
 pub struct ai6::KeyNarrowed
 impl ai6::KeyNarrowed
 pub fn ai6::KeyNarrowed::new(alloc::sync::Arc<dyn coqui_access::kind::Authorizer>) -> Self
@@ -14868,9 +14718,6 @@ pub ai6::PolicyLookup::policies: &'a alloc::collections::btree::map::BTreeMap<al
 pub ai6::PolicyLookup::role: core::option::Option<&'a ai6::directorates::m::review::ReviewChoice>
 impl<'a> ai6::directorates::m::review::PolicyLookup<'a>
 pub fn ai6::directorates::m::review::PolicyLookup<'a>::new(ai6::directorates::m::review::ReviewGate, &'a alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::m::review::ReviewPolicy>) -> Self
-pub struct ai6::PostedComment
-pub ai6::PostedComment::id: alloc::string::String
-pub ai6::PostedComment::url: core::option::Option<alloc::string::String>
 #[non_exhaustive] pub struct ai6::PrincipalLimits
 pub ai6::PrincipalLimits::groups: ai6::bounds::Limit
 pub ai6::PrincipalLimits::principals: ai6::bounds::Limit
@@ -15166,21 +15013,6 @@ pub fn ai6::directorates::m::config::RegistryRecord::weakenings(&self) -> alloc:
 #[non_exhaustive] pub struct ai6::RenewalLease
 pub ai6::RenewalLease::station: alloc::string::String
 pub ai6::RenewalLease::until: f64
-pub struct ai6::Reply
-pub ai6::Reply::author: alloc::string::String
-pub ai6::Reply::author_id: alloc::string::String
-pub ai6::Reply::body: alloc::string::String
-pub ai6::Reply::created: alloc::string::String
-pub ai6::Reply::id: alloc::string::String
-pub ai6::Reply::item: alloc::string::String
-pub ai6::Reply::own: bool
-pub ai6::Reply::permitted: bool
-pub struct ai6::ReplyBatch
-pub ai6::ReplyBatch::cursor: core::option::Option<alloc::string::String>
-pub ai6::ReplyBatch::replies: alloc::vec::Vec<ai6::directorates::registry::tracker::Reply>
-pub struct ai6::ReplyPoll
-pub ai6::ReplyPoll::items: alloc::vec::Vec<alloc::string::String>
-pub ai6::ReplyPoll::since: core::option::Option<alloc::string::String>
 pub struct ai6::RequiredProgram
 impl ai6::directorates::q::provision::RequiredProgram
 pub fn ai6::directorates::q::provision::RequiredProgram::at_least(self, impl core::convert::Into<alloc::string::String>) -> core::result::Result<Self, alloc::string::String>
@@ -15531,7 +15363,7 @@ pub fn ai6::directorates::section_00::agent::RunOverlays::routing(&self, bool) -
 pub fn ai6::directorates::section_00::agent::RunOverlays::with_routing(&self, &[alloc::string::String], bool) -> alloc::vec::Vec<alloc::string::String>
 #[non_exhaustive] pub struct ai6::RunRecord
 pub ai6::RunRecord::account: core::option::Option<ai6::directorates::registry::accounts::AccountRef>
-pub ai6::RunRecord::checkpoint: core::option::Option<ai6::directorates::q::safehouse::SafeHouseCheckpoint>
+pub ai6::RunRecord::checkpoint: core::option::Option<ai6_api::safehouse::SafeHouseCheckpoint>
 pub ai6::RunRecord::checkpointed_at: core::option::Option<f64>
 pub ai6::RunRecord::closed_at: core::option::Option<f64>
 pub ai6::RunRecord::comments_through: core::option::Option<alloc::string::String>
@@ -15610,7 +15442,7 @@ pub fn ai6::directorates::registry::runs::RunStart::new(f64, impl core::convert:
 pub struct ai6::RunUpdate
 impl ai6::directorates::registry::runs::RunUpdate
 pub fn ai6::directorates::registry::runs::RunUpdate::account(self, ai6::directorates::registry::accounts::AccountRef) -> Self
-pub fn ai6::directorates::registry::runs::RunUpdate::checkpoint(self, ai6::directorates::q::safehouse::SafeHouseCheckpoint, f64) -> Self
+pub fn ai6::directorates::registry::runs::RunUpdate::checkpoint(self, ai6_api::safehouse::SafeHouseCheckpoint, f64) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::deliverables(self, alloc::vec::Vec<ai6::directorates::m::deliverables::Deliverable>) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::evidence(self, alloc::vec::Vec<ai6::directorates::registry::runs::Evidence>) -> Self
 pub fn ai6::directorates::registry::runs::RunUpdate::exposed(self, alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>) -> Self
@@ -15635,48 +15467,6 @@ pub fn ai6::directorates::m::theaters::RunnerSettings::with_command(self, impl c
 pub fn ai6::directorates::m::theaters::RunnerSettings::with_plugin_path(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::m::theaters::RunnerSettings::with_state_dir(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::m::theaters::RunnerSettings::with_terminal(self, impl core::convert::Into<alloc::string::String>) -> Self
-pub struct ai6::SafeHouseCheckpoint
-pub ai6::SafeHouseCheckpoint::base: core::option::Option<alloc::string::String>
-pub ai6::SafeHouseCheckpoint::branch: alloc::string::String
-pub ai6::SafeHouseCheckpoint::commit: alloc::string::String
-pub ai6::SafeHouseCheckpoint::remote: alloc::string::String
-pub struct ai6::SafeHouseClone
-pub ai6::SafeHouseClone::create_source: bool
-pub ai6::SafeHouseClone::depth: core::option::Option<u32>
-pub ai6::SafeHouseClone::git_dir: core::option::Option<alloc::string::String>
-pub ai6::SafeHouseClone::max_bytes: core::option::Option<u64>
-pub ai6::SafeHouseClone::path: alloc::string::String
-pub ai6::SafeHouseClone::timeout_secs: core::option::Option<u64>
-pub struct ai6::SafeHouseExports
-pub ai6::SafeHouseExports::dirty: bool
-pub ai6::SafeHouseExports::ignored: alloc::vec::Vec<alloc::string::String>
-pub ai6::SafeHouseExports::unexported: alloc::vec::Vec<alloc::string::String>
-impl ai6::directorates::q::safehouse::SafeHouseExports
-pub fn ai6::directorates::q::safehouse::SafeHouseExports::is_exported(&self, impl core::ops::function::Fn(&str) -> bool) -> bool
-pub struct ai6::SafeHouseInfo
-pub ai6::SafeHouseInfo::base: core::option::Option<alloc::string::String>
-pub ai6::SafeHouseInfo::branch: core::option::Option<alloc::string::String>
-pub ai6::SafeHouseInfo::isolated: bool
-pub ai6::SafeHouseInfo::path: alloc::string::String
-pub ai6::SafeHouseInfo::supports_history: bool
-pub struct ai6::SafeHouseReport
-pub ai6::SafeHouseReport::base: core::option::Option<alloc::string::String>
-pub ai6::SafeHouseReport::branch: core::option::Option<alloc::string::String>
-pub ai6::SafeHouseReport::changes: alloc::vec::Vec<alloc::string::String>
-pub ai6::SafeHouseReport::kept: bool
-pub ai6::SafeHouseReport::path: alloc::string::String
-pub struct ai6::SafeHouseSpec
-pub ai6::SafeHouseSpec::base: alloc::string::String
-pub ai6::SafeHouseSpec::branch: alloc::string::String
-pub ai6::SafeHouseSpec::checkpoint: core::option::Option<ai6::directorates::q::safehouse::SafeHouseCheckpoint>
-pub ai6::SafeHouseSpec::clone: core::option::Option<ai6::directorates::q::safehouse::SafeHouseClone>
-pub ai6::SafeHouseSpec::isolate: bool
-pub ai6::SafeHouseSpec::mission_id: alloc::string::String
-pub ai6::SafeHouseSpec::operation_id: alloc::string::String
-pub ai6::SafeHouseSpec::reopen: core::option::Option<ai6::directorates::q::safehouse::SafeHouseReport>
-pub ai6::SafeHouseSpec::source: alloc::string::String
-pub ai6::SafeHouseSpec::state_root: alloc::string::String
-pub ai6::SafeHouseSpec::title: alloc::string::String
 pub struct ai6::SandboxProfile
 impl ai6::directorates::q::SandboxProfile
 pub fn ai6::directorates::q::SandboxProfile::backend(&self) -> &str
@@ -15939,24 +15729,6 @@ pub ai6::SleeperMark::why: core::option::Option<alloc::string::String>
 pub ai6::SleeperMark::window: i64
 impl ai6::directorates::registry::sleepers::SleeperMark
 pub fn ai6::directorates::registry::sleepers::SleeperMark::new(i64, i64) -> Self
-pub struct ai6::SourceBatch
-pub ai6::SourceBatch::cursor: core::option::Option<alloc::string::String>
-pub ai6::SourceBatch::items: alloc::vec::Vec<ai6::directorates::registry::sources::SourceItem>
-pub struct ai6::SourceBoard
-pub ai6::SourceBoard::provider: alloc::string::String
-pub ai6::SourceBoard::tracker: alloc::string::String
-pub ai6::SourceBoard::url: alloc::string::String
-pub struct ai6::SourceItem
-pub ai6::SourceItem::author: core::option::Option<alloc::string::String>
-pub ai6::SourceItem::body: alloc::string::String
-pub ai6::SourceItem::code: core::option::Option<alloc::string::String>
-pub ai6::SourceItem::code_tag: core::option::Option<alloc::string::String>
-pub ai6::SourceItem::event: core::option::Option<alloc::string::String>
-pub ai6::SourceItem::id: alloc::string::String
-pub ai6::SourceItem::labels: alloc::vec::Vec<alloc::string::String>
-pub ai6::SourceItem::title: alloc::string::String
-pub ai6::SourceItem::updated: alloc::string::String
-pub ai6::SourceItem::url: core::option::Option<alloc::string::String>
 #[non_exhaustive] pub struct ai6::SourceLimits
 pub ai6::SourceLimits::item_text_bytes: ai6::bounds::Limit
 pub ai6::SourceLimits::name_bytes: ai6::bounds::Limit
@@ -15967,41 +15739,6 @@ pub fn ai6::directorates::registry::limits::SourceLimits::default() -> Self
 pub ai6::SourcePage::project: core::option::Option<alloc::string::String>
 pub ai6::SourcePage::provider: alloc::string::String
 pub ai6::SourcePage::web: alloc::string::String
-pub struct ai6::SourcePoll
-pub ai6::SourcePoll::cursor: core::option::Option<alloc::string::String>
-pub struct ai6::SourceRead
-pub ai6::SourceRead::boards: bool
-pub ai6::SourceRead::comments: u32
-pub ai6::SourceRead::id: alloc::string::String
-pub ai6::SourceRead::item: core::option::Option<alloc::string::String>
-pub ai6::SourceRead::items: u32
-pub ai6::SourceRead::operation: alloc::string::String
-pub ai6::SourceRead::query: core::option::Option<alloc::string::String>
-pub ai6::SourceRead::tracker: core::option::Option<alloc::string::String>
-pub struct ai6::SourceReadAnswer
-pub ai6::SourceReadAnswer::boards: alloc::vec::Vec<ai6::directorates::registry::tracker::SourceBoard>
-pub ai6::SourceReadAnswer::comments: alloc::vec::Vec<ai6::directorates::registry::tracker::SourceReadComment>
-pub ai6::SourceReadAnswer::error: core::option::Option<alloc::string::String>
-pub ai6::SourceReadAnswer::item: core::option::Option<ai6::directorates::registry::tracker::SourceReadItem>
-pub ai6::SourceReadAnswer::items: alloc::vec::Vec<ai6::directorates::registry::tracker::SourceReadItem>
-pub struct ai6::SourceReadComment
-pub ai6::SourceReadComment::at: alloc::string::String
-pub ai6::SourceReadComment::author: alloc::string::String
-pub ai6::SourceReadComment::body: alloc::string::String
-pub ai6::SourceReadComment::role: alloc::string::String
-impl ai6::directorates::registry::tracker::SourceReadComment
-pub fn ai6::directorates::registry::tracker::SourceReadComment::of(ai6::directorates::registry::tracker::Reply) -> Self
-pub struct ai6::SourceReadItem
-pub ai6::SourceReadItem::assignees: alloc::vec::Vec<alloc::string::String>
-pub ai6::SourceReadItem::author: core::option::Option<alloc::string::String>
-pub ai6::SourceReadItem::body: core::option::Option<alloc::string::String>
-pub ai6::SourceReadItem::id: alloc::string::String
-pub ai6::SourceReadItem::labels: alloc::vec::Vec<alloc::string::String>
-pub ai6::SourceReadItem::state: core::option::Option<alloc::string::String>
-pub ai6::SourceReadItem::title: alloc::string::String
-pub ai6::SourceReadItem::tracker: alloc::string::String
-pub ai6::SourceReadItem::updated: alloc::string::String
-pub ai6::SourceReadItem::url: core::option::Option<alloc::string::String>
 pub struct ai6::Spec
 pub ai6::Spec::argv: alloc::vec::Vec<alloc::string::String>
 pub ai6::Spec::cols: u16
@@ -16186,6 +15923,12 @@ impl ai6::directorates::registry::principals::PrincipalStore for ai6::directorat
 pub fn ai6::directorates::registry::sql::SqlRegistry::note_principal(&self, &ai6::directorates::registry::principals::PrincipalRecord) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::principal(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::principals::PrincipalRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::principals(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::principals::PrincipalRecord>>
+impl ai6::directorates::registry::purge::PurgeStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::delete_mission(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::delete_run(&self, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::registry::purge::Removed, ai6::directorates::registry::purge::PurgeError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::mission_deleted(&self, &str) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::mission_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
 impl ai6::directorates::registry::quarantine::QuarantineStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::is_quarantined(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::quarantine_agent(&self, &ai6::directorates::registry::quarantine::Quarantine) -> core::io::error::Result<ai6::directorates::registry::quarantine::Quarantine>
@@ -16242,8 +15985,8 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::set_sleeper_disabled(&self
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_sleeper_fire_request(&self, &str, &str, core::option::Option<&ai6::directorates::registry::sleepers::FireRequest>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::sleeper_authorization(&self, &str, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::sleepers::SleeperAuthorization>>
 impl ai6::directorates::registry::sources::SourceStore for ai6::directorates::registry::sql::SqlRegistry
-pub fn ai6::directorates::registry::sql::SqlRegistry::ingest_source_item(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
-pub fn ai6::directorates::registry::sql::SqlRegistry::ingest_source_item_as(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::directorates::registry::sql::SqlRegistry::ingest_source_item(&self, &str, &str, &ai6_api::source::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::directorates::registry::sql::SqlRegistry::ingest_source_item_as(&self, &str, &str, &ai6_api::source::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mark_source_reported(&self, &ai6::directorates::registry::sources::FinishedSourceBrief, bool) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_source_cursor(&self, &str, &str, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::source_cursor(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
@@ -16666,55 +16409,6 @@ pub fn ai6::directorates::registry::limits::TimelineLimits::default() -> Self
 pub ai6::TokenLimits::record_bytes: ai6::bounds::Limit
 impl core::default::Default for ai6::directorates::registry::limits::TokenLimits
 pub fn ai6::directorates::registry::limits::TokenLimits::default() -> Self
-pub struct ai6::TrackerCapabilities
-pub ai6::TrackerCapabilities::assign: bool
-pub ai6::TrackerCapabilities::children: alloc::string::String
-pub ai6::TrackerCapabilities::close: bool
-pub ai6::TrackerCapabilities::comment: bool
-pub ai6::TrackerCapabilities::create: bool
-pub ai6::TrackerCapabilities::edit_comment: bool
-pub ai6::TrackerCapabilities::free_labels: bool
-pub ai6::TrackerCapabilities::issue_types: alloc::vec::Vec<alloc::string::String>
-pub ai6::TrackerCapabilities::labels: alloc::vec::Vec<alloc::string::String>
-pub ai6::TrackerCapabilities::links: alloc::vec::Vec<alloc::string::String>
-pub ai6::TrackerCapabilities::markers: bool
-pub ai6::TrackerCapabilities::priorities: alloc::vec::Vec<alloc::string::String>
-pub ai6::TrackerCapabilities::replies: bool
-pub ai6::TrackerCapabilities::transitions: alloc::vec::Vec<alloc::string::String>
-pub ai6::TrackerCapabilities::visibility: alloc::string::String
-pub struct ai6::TrackerIssue
-pub ai6::TrackerIssue::assignees: alloc::vec::Vec<alloc::string::String>
-pub ai6::TrackerIssue::author_id: core::option::Option<alloc::string::String>
-pub ai6::TrackerIssue::body: alloc::string::String
-pub ai6::TrackerIssue::code: core::option::Option<alloc::string::String>
-pub ai6::TrackerIssue::code_tag: core::option::Option<alloc::string::String>
-pub ai6::TrackerIssue::id: alloc::string::String
-pub ai6::TrackerIssue::labels: alloc::vec::Vec<alloc::string::String>
-pub ai6::TrackerIssue::native_id: alloc::string::String
-pub ai6::TrackerIssue::parent: core::option::Option<alloc::string::String>
-pub ai6::TrackerIssue::priority: core::option::Option<alloc::string::String>
-pub ai6::TrackerIssue::state: alloc::string::String
-pub ai6::TrackerIssue::title: alloc::string::String
-pub ai6::TrackerIssue::updated: alloc::string::String
-pub ai6::TrackerIssue::url: core::option::Option<alloc::string::String>
-pub struct ai6::TrackerLink
-pub ai6::TrackerLink::from: alloc::string::String
-pub ai6::TrackerLink::relation: alloc::string::String
-pub ai6::TrackerLink::to: core::option::Option<alloc::string::String>
-pub ai6::TrackerLink::url: core::option::Option<alloc::string::String>
-pub struct ai6::TrackerPost
-pub ai6::TrackerPost::body: alloc::string::String
-pub ai6::TrackerPost::edit: core::option::Option<alloc::string::String>
-pub ai6::TrackerPost::item: alloc::string::String
-pub ai6::TrackerPost::marker: core::option::Option<alloc::string::String>
-pub struct ai6::TrackerUpdate
-pub ai6::TrackerUpdate::add_assignees: alloc::vec::Vec<alloc::string::String>
-pub ai6::TrackerUpdate::add_labels: alloc::vec::Vec<alloc::string::String>
-pub ai6::TrackerUpdate::item: alloc::string::String
-pub ai6::TrackerUpdate::remove_assignees: alloc::vec::Vec<alloc::string::String>
-pub ai6::TrackerUpdate::remove_labels: alloc::vec::Vec<alloc::string::String>
-pub ai6::TrackerUpdate::state: core::option::Option<alloc::string::String>
-pub ai6::TrackerUpdate::transition: core::option::Option<alloc::string::String>
 #[non_exhaustive] pub struct ai6::TransportAccess
 pub ai6::TransportAccess::config: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
 pub ai6::TransportAccess::provider: alloc::string::String
@@ -17074,7 +16768,7 @@ pub const ai6::KEY_ID_ATTRIBUTE: &str
 pub const ai6::KEY_SCOPES_ATTRIBUTE: &str
 pub const ai6::LOCAL_THEATER: &str
 pub const ai6::MAX_CABLE_FANOUT: usize
-pub const ai6::NOT_DELEGABLE: [&str; 3]
+pub const ai6::NOT_DELEGABLE: [&str; 5]
 pub const ai6::NO_APPROVAL_REASON: &str
 pub const ai6::NO_OPERATION: &str
 pub const ai6::NO_REVIEW: &str
@@ -17090,7 +16784,6 @@ pub const ai6::RESERVED_ROLES: [&str; 4]
 pub const ai6::RESERVED_SERVERS: [&str; 2]
 pub const ai6::REVIEW: &str
 pub const ai6::REVIEW_DATA_KEY: &str
-pub const ai6::REVIEW_REPLY_PREFIX: &str
 pub const ai6::REVIEW_SOURCE: &str
 pub const ai6::SAFE_HOUSE_DELETE: &str
 pub const ai6::SCOPE_KINDS: [&str; 5]
@@ -17666,8 +17359,8 @@ pub fn ai6::directorates::registry::store::FileRegistry::quarantine_agent(&self,
 pub fn ai6::directorates::registry::store::FileRegistry::quarantines(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::quarantine::Quarantine>>
 pub fn ai6::directorates::registry::store::FileRegistry::record_incident(&self, &str, ai6::directorates::medical::quarantine::Incident) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::directorates::registry::store::FileRegistry::release_quarantine(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
-pub trait ai6::RegistryBackend: ai6::directorates::registry::backend::Limited + ai6::directorates::registry::accounts::AccountStore + ai6::directorates::registry::agent_records::AgentRecordStore + ai6::directorates::registry::api_keys::ApiKeyStore + ai6::directorates::registry::principals::PrincipalStore + ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::store::StationStore + ai6::directorates::registry::store::AccessTokenStore + ai6::directorates::registry::store::CableStore + ai6::directorates::registry::store::AuditStore + ai6::directorates::registry::store::AgentRoleStore + ai6::directorates::registry::approvals::ApprovalStore + ai6::directorates::registry::assistant_log::AssistantLogStore + ai6::directorates::registry::clearance::ClearanceStore + ai6::directorates::registry::factors::FactorStore + ai6::directorates::registry::controls::ControlStore + ai6::directorates::registry::holds::HoldStore + ai6::directorates::registry::knowledge::KnowledgeStore + ai6::directorates::registry::logbook::LogbookStore + ai6::directorates::registry::mission_issues::MissionIssueStore + ai6::directorates::registry::reviews::MissionReviewStore + ai6::directorates::registry::oo_preferences::OoPreferenceStore + ai6::directorates::registry::quarantine::QuarantineStore + ai6::directorates::registry::reports::ReportStore + ai6::directorates::registry::sealed::SealedStore + ai6::directorates::registry::contexts::RunContextStore + ai6::directorates::registry::ledgers::RunLedgerStore + ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::sleepers::SleeperStore + ai6::directorates::registry::sources::SourceStore + ai6::directorates::registry::timeline::TimelineStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::vetting::VettingStore + ai6::directorates::registry::charges::ChargeStore + core::marker::Send + core::marker::Sync
-impl<T> ai6::directorates::registry::backend::RegistryBackend for T where T: ai6::directorates::registry::backend::Limited + ai6::directorates::registry::accounts::AccountStore + ai6::directorates::registry::agent_records::AgentRecordStore + ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::store::StationStore + ai6::directorates::registry::store::AccessTokenStore + ai6::directorates::registry::store::CableStore + ai6::directorates::registry::store::AuditStore + ai6::directorates::registry::store::AgentRoleStore + ai6::directorates::registry::approvals::ApprovalStore + ai6::directorates::registry::assistant_log::AssistantLogStore + ai6::directorates::registry::clearance::ClearanceStore + ai6::directorates::registry::factors::FactorStore + ai6::directorates::registry::controls::ControlStore + ai6::directorates::registry::holds::HoldStore + ai6::directorates::registry::knowledge::KnowledgeStore + ai6::directorates::registry::api_keys::ApiKeyStore + ai6::directorates::registry::principals::PrincipalStore + ai6::directorates::registry::logbook::LogbookStore + ai6::directorates::registry::mission_issues::MissionIssueStore + ai6::directorates::registry::reviews::MissionReviewStore + ai6::directorates::registry::oo_preferences::OoPreferenceStore + ai6::directorates::registry::quarantine::QuarantineStore + ai6::directorates::registry::reports::ReportStore + ai6::directorates::registry::sealed::SealedStore + ai6::directorates::registry::contexts::RunContextStore + ai6::directorates::registry::ledgers::RunLedgerStore + ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::sleepers::SleeperStore + ai6::directorates::registry::sources::SourceStore + ai6::directorates::registry::timeline::TimelineStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::vetting::VettingStore + ai6::directorates::registry::charges::ChargeStore + core::marker::Send + core::marker::Sync
+pub trait ai6::RegistryBackend: ai6::directorates::registry::backend::Limited + ai6::directorates::registry::accounts::AccountStore + ai6::directorates::registry::agent_records::AgentRecordStore + ai6::directorates::registry::api_keys::ApiKeyStore + ai6::directorates::registry::principals::PrincipalStore + ai6::directorates::registry::purge::PurgeStore + ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::store::StationStore + ai6::directorates::registry::store::AccessTokenStore + ai6::directorates::registry::store::CableStore + ai6::directorates::registry::store::AuditStore + ai6::directorates::registry::store::AgentRoleStore + ai6::directorates::registry::approvals::ApprovalStore + ai6::directorates::registry::assistant_log::AssistantLogStore + ai6::directorates::registry::clearance::ClearanceStore + ai6::directorates::registry::factors::FactorStore + ai6::directorates::registry::controls::ControlStore + ai6::directorates::registry::holds::HoldStore + ai6::directorates::registry::knowledge::KnowledgeStore + ai6::directorates::registry::logbook::LogbookStore + ai6::directorates::registry::mission_issues::MissionIssueStore + ai6::directorates::registry::reviews::MissionReviewStore + ai6::directorates::registry::oo_preferences::OoPreferenceStore + ai6::directorates::registry::quarantine::QuarantineStore + ai6::directorates::registry::reports::ReportStore + ai6::directorates::registry::sealed::SealedStore + ai6::directorates::registry::contexts::RunContextStore + ai6::directorates::registry::ledgers::RunLedgerStore + ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::sleepers::SleeperStore + ai6::directorates::registry::sources::SourceStore + ai6::directorates::registry::timeline::TimelineStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::vetting::VettingStore + ai6::directorates::registry::charges::ChargeStore + core::marker::Send + core::marker::Sync
+impl<T> ai6::directorates::registry::backend::RegistryBackend for T where T: ai6::directorates::registry::backend::Limited + ai6::directorates::registry::accounts::AccountStore + ai6::directorates::registry::agent_records::AgentRecordStore + ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::store::StationStore + ai6::directorates::registry::store::AccessTokenStore + ai6::directorates::registry::store::CableStore + ai6::directorates::registry::store::AuditStore + ai6::directorates::registry::store::AgentRoleStore + ai6::directorates::registry::approvals::ApprovalStore + ai6::directorates::registry::assistant_log::AssistantLogStore + ai6::directorates::registry::clearance::ClearanceStore + ai6::directorates::registry::factors::FactorStore + ai6::directorates::registry::controls::ControlStore + ai6::directorates::registry::holds::HoldStore + ai6::directorates::registry::knowledge::KnowledgeStore + ai6::directorates::registry::api_keys::ApiKeyStore + ai6::directorates::registry::principals::PrincipalStore + ai6::directorates::registry::purge::PurgeStore + ai6::directorates::registry::logbook::LogbookStore + ai6::directorates::registry::mission_issues::MissionIssueStore + ai6::directorates::registry::reviews::MissionReviewStore + ai6::directorates::registry::oo_preferences::OoPreferenceStore + ai6::directorates::registry::quarantine::QuarantineStore + ai6::directorates::registry::reports::ReportStore + ai6::directorates::registry::sealed::SealedStore + ai6::directorates::registry::contexts::RunContextStore + ai6::directorates::registry::ledgers::RunLedgerStore + ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::sleepers::SleeperStore + ai6::directorates::registry::sources::SourceStore + ai6::directorates::registry::timeline::TimelineStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::vetting::VettingStore + ai6::directorates::registry::charges::ChargeStore + core::marker::Send + core::marker::Sync
 pub trait ai6::RunContextStore
 pub fn ai6::RunContextStore::conversation_contexts(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::contexts::RunContext>>
 pub fn ai6::RunContextStore::file_run_context(&self, &ai6::directorates::registry::contexts::RunContext) -> core::io::error::Result<()>
@@ -17737,42 +17430,6 @@ pub fn ai6::directorates::registry::store::FileRegistry::runs(&self) -> core::io
 pub fn ai6::directorates::registry::store::FileRegistry::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::take_run(&self, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::update_run(&self, &str, &str, u64, ai6::directorates::registry::runs::RunUpdate) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
-pub trait ai6::SafeHouseProvider: core::marker::Send + core::marker::Sync
-pub fn ai6::SafeHouseProvider::open(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::safehouse::SafeHouseRun>, guatiao::library::kind::ProviderError>
-impl ai6::directorates::q::safehouse::SafeHouseProvider for guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::safehouse::SafeHouseProvider>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::safehouse::SafeHouseProvider>::open(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::safehouse::SafeHouseRun>, guatiao::library::kind::ProviderError>
-impl ai6::directorates::q::safehouse::SafeHouseProvider for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseProvider>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseProvider>::open(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6::directorates::q::safehouse::SafeHouseRun>, guatiao::library::kind::ProviderError>
-pub trait ai6::SafeHouseRun: core::marker::Send + core::marker::Sync
-pub fn ai6::SafeHouseRun::changes(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::SafeHouseRun::changes_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::SafeHouseRun::checkpoint(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::SafeHouseRun::checkpoint_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::SafeHouseRun::diff(&self, u64) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::SafeHouseRun::diff_in(&self, u64, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::SafeHouseRun::discard(&self) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-pub fn ai6::SafeHouseRun::exports(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::SafeHouseRun::exports_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::SafeHouseRun::finish(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::SafeHouseRun::finish_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::SafeHouseRun::info(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::SafeHouseRun::info_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn ai6::SafeHouseRun::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6::directorates::q::safehouse::SafeHouseRun> where Self: core::marker::Sized + core::marker::Send + 'static
-impl ai6::directorates::q::safehouse::SafeHouseRun for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::changes(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::changes_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::checkpoint(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::checkpoint_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::diff(&self, u64) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::diff_in(&self, u64, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::discard(&self) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::exports(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::exports_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::finish(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::finish_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::info(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::info_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::safehouse::SafeHouseRun>::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6::directorates::q::safehouse::SafeHouseRun> where Self: core::marker::Sized + core::marker::Send + 'static
 pub trait ai6::SealedStore
 pub fn ai6::SealedStore::publish_sealing_key(&self, &ai6::directorates::registry::sealed::StationSealingKey) -> core::io::error::Result<()>
 pub fn ai6::SealedStore::remove_sealed(&self, &str) -> core::io::error::Result<bool>
@@ -17894,37 +17551,25 @@ pub fn ai6::directorates::registry::store::FileRegistry::revoke_sleeper(&self, &
 pub fn ai6::directorates::registry::store::FileRegistry::set_sleeper_disabled(&self, &str, &str, bool, &str, i64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::set_sleeper_fire_request(&self, &str, &str, core::option::Option<&ai6::directorates::registry::sleepers::FireRequest>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::sleeper_authorization(&self, &str, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::sleepers::SleeperAuthorization>>
-pub trait ai6::Source: core::marker::Send + core::marker::Sync
-pub fn ai6::Source::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn ai6::Source::issue_templates(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn ai6::Source::poll(&self, ai6::directorates::registry::sources::SourcePoll) -> core::result::Result<ai6::directorates::registry::sources::SourceBatch, guatiao::library::kind::ProviderError>
-impl ai6::directorates::registry::sources::Source for guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::sources::Source>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::sources::Source>::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::sources::Source>::issue_templates(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::sources::Source>::poll(&self, ai6::directorates::registry::sources::SourcePoll) -> core::result::Result<ai6::directorates::registry::sources::SourceBatch, guatiao::library::kind::ProviderError>
-impl ai6::directorates::registry::sources::Source for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::sources::Source>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::sources::Source>::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::sources::Source>::issue_templates(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::sources::Source>::poll(&self, ai6::directorates::registry::sources::SourcePoll) -> core::result::Result<ai6::directorates::registry::sources::SourceBatch, guatiao::library::kind::ProviderError>
 pub trait ai6::SourceStore
-pub fn ai6::SourceStore::ingest_source_item(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
-pub fn ai6::SourceStore::ingest_source_item_as(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::SourceStore::ingest_source_item(&self, &str, &str, &ai6_api::source::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::SourceStore::ingest_source_item_as(&self, &str, &str, &ai6_api::source::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
 pub fn ai6::SourceStore::mark_source_reported(&self, &ai6::directorates::registry::sources::FinishedSourceBrief, bool) -> core::io::error::Result<()>
 pub fn ai6::SourceStore::set_source_cursor(&self, &str, &str, &str) -> core::io::error::Result<()>
 pub fn ai6::SourceStore::source_cursor(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::SourceStore::source_cursor_updated(&self, &str, &str) -> core::io::error::Result<core::option::Option<f64>>
 pub fn ai6::SourceStore::unreported_source_briefs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::sources::FinishedSourceBrief>>
 impl ai6::directorates::registry::sources::SourceStore for ai6::directorates::registry::sql::SqlRegistry
-pub fn ai6::directorates::registry::sql::SqlRegistry::ingest_source_item(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
-pub fn ai6::directorates::registry::sql::SqlRegistry::ingest_source_item_as(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::directorates::registry::sql::SqlRegistry::ingest_source_item(&self, &str, &str, &ai6_api::source::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::directorates::registry::sql::SqlRegistry::ingest_source_item_as(&self, &str, &str, &ai6_api::source::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mark_source_reported(&self, &ai6::directorates::registry::sources::FinishedSourceBrief, bool) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_source_cursor(&self, &str, &str, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::source_cursor(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::source_cursor_updated(&self, &str, &str) -> core::io::error::Result<core::option::Option<f64>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::unreported_source_briefs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::sources::FinishedSourceBrief>>
 impl ai6::directorates::registry::sources::SourceStore for ai6::directorates::registry::store::FileRegistry
-pub fn ai6::directorates::registry::store::FileRegistry::ingest_source_item(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
-pub fn ai6::directorates::registry::store::FileRegistry::ingest_source_item_as(&self, &str, &str, &ai6::directorates::registry::sources::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::directorates::registry::store::FileRegistry::ingest_source_item(&self, &str, &str, &ai6_api::source::SourceItem, &str) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
+pub fn ai6::directorates::registry::store::FileRegistry::ingest_source_item_as(&self, &str, &str, &ai6_api::source::SourceItem, &str, ai6::directorates::registry::sources::IntakeRoles<'_>) -> core::io::error::Result<ai6::directorates::registry::sources::Ingest>
 pub fn ai6::directorates::registry::store::FileRegistry::mark_source_reported(&self, &ai6::directorates::registry::sources::FinishedSourceBrief, bool) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::set_source_cursor(&self, &str, &str, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::source_cursor(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
@@ -18011,33 +17656,6 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::timeline_events(&self, &st
 impl ai6::directorates::registry::timeline::TimelineStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::record_event(&self, &ai6::directorates::registry::timeline::TimelineEvent) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::timeline_events(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
-pub trait ai6::Tracker: core::marker::Send + core::marker::Sync
-pub fn ai6::Tracker::capabilities(&self, core::option::Option<alloc::string::String>) -> core::result::Result<ai6::directorates::registry::tracker::TrackerCapabilities, guatiao::library::kind::ProviderError>
-pub fn ai6::Tracker::create(&self, ai6::directorates::registry::tracker::IssueSpec) -> core::result::Result<ai6::directorates::registry::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
-pub fn ai6::Tracker::issue(&self, alloc::string::String) -> core::result::Result<ai6::directorates::registry::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
-pub fn ai6::Tracker::link(&self, ai6::directorates::registry::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-pub fn ai6::Tracker::post(&self, ai6::directorates::registry::tracker::TrackerPost) -> core::result::Result<ai6::directorates::registry::tracker::PostedComment, guatiao::library::kind::ProviderError>
-pub fn ai6::Tracker::pull_for_branch(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn ai6::Tracker::replies(&self, ai6::directorates::registry::tracker::ReplyPoll) -> core::result::Result<ai6::directorates::registry::tracker::ReplyBatch, guatiao::library::kind::ProviderError>
-pub fn ai6::Tracker::update(&self, ai6::directorates::registry::tracker::TrackerUpdate) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-impl ai6::directorates::registry::tracker::Tracker for guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::capabilities(&self, core::option::Option<alloc::string::String>) -> core::result::Result<ai6::directorates::registry::tracker::TrackerCapabilities, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::create(&self, ai6::directorates::registry::tracker::IssueSpec) -> core::result::Result<ai6::directorates::registry::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::issue(&self, alloc::string::String) -> core::result::Result<ai6::directorates::registry::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::link(&self, ai6::directorates::registry::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::post(&self, ai6::directorates::registry::tracker::TrackerPost) -> core::result::Result<ai6::directorates::registry::tracker::PostedComment, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::pull_for_branch(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::replies(&self, ai6::directorates::registry::tracker::ReplyPoll) -> core::result::Result<ai6::directorates::registry::tracker::ReplyBatch, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::registry::tracker::Tracker>::update(&self, ai6::directorates::registry::tracker::TrackerUpdate) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-impl ai6::directorates::registry::tracker::Tracker for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::capabilities(&self, core::option::Option<alloc::string::String>) -> core::result::Result<ai6::directorates::registry::tracker::TrackerCapabilities, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::create(&self, ai6::directorates::registry::tracker::IssueSpec) -> core::result::Result<ai6::directorates::registry::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::issue(&self, alloc::string::String) -> core::result::Result<ai6::directorates::registry::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::link(&self, ai6::directorates::registry::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::post(&self, ai6::directorates::registry::tracker::TrackerPost) -> core::result::Result<ai6::directorates::registry::tracker::PostedComment, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::pull_for_branch(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::replies(&self, ai6::directorates::registry::tracker::ReplyPoll) -> core::result::Result<ai6::directorates::registry::tracker::ReplyBatch, guatiao::library::kind::ProviderError>
-pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::registry::tracker::Tracker>::update(&self, ai6::directorates::registry::tracker::TrackerUpdate) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 pub trait ai6::Transport: core::marker::Send + core::marker::Sync
 pub fn ai6::Transport::capabilities(&self) -> core::result::Result<ai6::directorates::q::transport::Capabilities, guatiao::library::kind::ProviderError>
 pub fn ai6::Transport::environment(&self) -> core::option::Option<alloc::sync::Arc<dyn agentic_host::environment::Environment>>
@@ -18179,7 +17797,7 @@ pub async fn ai6::serve_with_plugins<F>(core::net::socket_addr::SocketAddr, &[st
 pub async fn ai6::serve_with_plugins_and_capacity<F>(core::net::socket_addr::SocketAddr, &[std::path::PathBuf], usize, F) -> core::io::error::Result<()> where F: core::future::future::Future<Output = ()> + core::marker::Send + 'static
 pub fn ai6::settings_from_table<T: guatiao::value::convert::FromValue>(toml::table::Table) -> core::result::Result<T, alloc::string::String>
 pub fn ai6::settled_cursor(&str, u64) -> core::option::Option<alloc::string::String>
-pub fn ai6::source_brief(&str, &str, &ai6::directorates::registry::sources::SourceItem, &ai6::directorates::registry::limits::SourceLimits) -> ai6::directorates::registry::store::Brief
+pub fn ai6::source_brief(&str, &str, &ai6_api::source::SourceItem, &ai6::directorates::registry::limits::SourceLimits) -> ai6::directorates::registry::store::Brief
 pub fn ai6::source_pages(&toml::table::Table) -> alloc::vec::Vec<ai6::directorates::m::issues::SourcePage>
 pub fn ai6::token_cap_refusal(&serde_json::value::Value) -> core::option::Option<alloc::string::String>
 pub fn ai6::tool_source(&str, ai6::bounds::Limit) -> alloc::string::String

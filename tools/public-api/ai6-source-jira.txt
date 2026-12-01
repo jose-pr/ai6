@@ -2,17 +2,17 @@ pub mod ai6_source_jira
 pub struct ai6_source_jira::Jira
 impl ai6_source_jira::Jira
 pub fn ai6_source_jira::Jira::new(ai6_source_jira::Settings) -> core::result::Result<Self, alloc::string::String>
-impl ai6::directorates::registry::sources::Source for ai6_source_jira::Jira
+impl ai6_api::source::Source for ai6_source_jira::Jira
 pub fn ai6_source_jira::Jira::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn ai6_source_jira::Jira::poll(&self, ai6::directorates::registry::sources::SourcePoll) -> core::result::Result<ai6::directorates::registry::sources::SourceBatch, guatiao::library::kind::ProviderError>
-impl ai6::directorates::registry::tracker::Tracker for ai6_source_jira::Jira
-pub fn ai6_source_jira::Jira::capabilities(&self, core::option::Option<alloc::string::String>) -> core::result::Result<ai6::directorates::registry::tracker::TrackerCapabilities, guatiao::library::kind::ProviderError>
-pub fn ai6_source_jira::Jira::create(&self, ai6::directorates::registry::tracker::IssueSpec) -> core::result::Result<ai6::directorates::registry::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
-pub fn ai6_source_jira::Jira::issue(&self, alloc::string::String) -> core::result::Result<ai6::directorates::registry::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
-pub fn ai6_source_jira::Jira::link(&self, ai6::directorates::registry::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-pub fn ai6_source_jira::Jira::post(&self, ai6::directorates::registry::tracker::TrackerPost) -> core::result::Result<ai6::directorates::registry::tracker::PostedComment, guatiao::library::kind::ProviderError>
-pub fn ai6_source_jira::Jira::replies(&self, ai6::directorates::registry::tracker::ReplyPoll) -> core::result::Result<ai6::directorates::registry::tracker::ReplyBatch, guatiao::library::kind::ProviderError>
-pub fn ai6_source_jira::Jira::update(&self, ai6::directorates::registry::tracker::TrackerUpdate) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+pub fn ai6_source_jira::Jira::poll(&self, ai6_api::source::SourcePoll) -> core::result::Result<ai6_api::source::SourceBatch, guatiao::library::kind::ProviderError>
+impl ai6_api::tracker::Tracker for ai6_source_jira::Jira
+pub fn ai6_source_jira::Jira::capabilities(&self, core::option::Option<alloc::string::String>) -> core::result::Result<ai6_api::tracker::TrackerCapabilities, guatiao::library::kind::ProviderError>
+pub fn ai6_source_jira::Jira::create(&self, ai6_api::tracker::IssueSpec) -> core::result::Result<ai6_api::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
+pub fn ai6_source_jira::Jira::issue(&self, alloc::string::String) -> core::result::Result<ai6_api::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
+pub fn ai6_source_jira::Jira::link(&self, ai6_api::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+pub fn ai6_source_jira::Jira::post(&self, ai6_api::tracker::TrackerPost) -> core::result::Result<ai6_api::tracker::PostedComment, guatiao::library::kind::ProviderError>
+pub fn ai6_source_jira::Jira::replies(&self, ai6_api::tracker::ReplyPoll) -> core::result::Result<ai6_api::tracker::ReplyBatch, guatiao::library::kind::ProviderError>
+pub fn ai6_source_jira::Jira::update(&self, ai6_api::tracker::TrackerUpdate) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 impl core::convert::TryFrom<ai6_source_jira::Settings> for ai6_source_jira::Jira
 pub type ai6_source_jira::Jira::Error = guatiao::library::kind::ProviderError
 pub fn ai6_source_jira::Jira::try_from(ai6_source_jira::Settings) -> core::result::Result<Self, Self::Error>

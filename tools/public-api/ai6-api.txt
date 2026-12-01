@@ -1,0 +1,273 @@
+pub mod ai6_api
+pub mod ai6_api::safehouse
+pub struct ai6_api::safehouse::Change
+pub ai6_api::safehouse::Change::author: alloc::string::String
+pub ai6_api::safehouse::Change::committer: alloc::string::String
+pub ai6_api::safehouse::Change::id: alloc::string::String
+pub ai6_api::safehouse::Change::message: alloc::string::String
+pub struct ai6_api::safehouse::ChangeLog
+pub ai6_api::safehouse::ChangeLog::changes: alloc::vec::Vec<ai6_api::safehouse::Change>
+pub struct ai6_api::safehouse::CheckpointFile
+pub ai6_api::safehouse::CheckpointFile::base: core::option::Option<alloc::string::String>
+pub ai6_api::safehouse::CheckpointFile::path: alloc::string::String
+pub ai6_api::safehouse::CheckpointFile::text: core::option::Option<alloc::string::String>
+pub struct ai6_api::safehouse::CheckpointSpec
+pub ai6_api::safehouse::CheckpointSpec::author_email: core::option::Option<alloc::string::String>
+pub ai6_api::safehouse::CheckpointSpec::author_name: core::option::Option<alloc::string::String>
+pub ai6_api::safehouse::CheckpointSpec::branch: core::option::Option<alloc::string::String>
+pub ai6_api::safehouse::CheckpointSpec::exclude: core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub ai6_api::safehouse::CheckpointSpec::fallback: core::option::Option<alloc::string::String>
+pub ai6_api::safehouse::CheckpointSpec::files: core::option::Option<alloc::vec::Vec<ai6_api::safehouse::CheckpointFile>>
+pub ai6_api::safehouse::CheckpointSpec::max_bytes: core::option::Option<u64>
+pub ai6_api::safehouse::CheckpointSpec::message: alloc::string::String
+pub ai6_api::safehouse::CheckpointSpec::remote: alloc::string::String
+pub struct ai6_api::safehouse::SafeHouseCheckpoint
+pub ai6_api::safehouse::SafeHouseCheckpoint::base: core::option::Option<alloc::string::String>
+pub ai6_api::safehouse::SafeHouseCheckpoint::branch: alloc::string::String
+pub ai6_api::safehouse::SafeHouseCheckpoint::commit: alloc::string::String
+pub ai6_api::safehouse::SafeHouseCheckpoint::remote: alloc::string::String
+pub struct ai6_api::safehouse::SafeHouseClone
+pub ai6_api::safehouse::SafeHouseClone::create_source: bool
+pub ai6_api::safehouse::SafeHouseClone::depth: core::option::Option<u32>
+pub ai6_api::safehouse::SafeHouseClone::git_dir: core::option::Option<alloc::string::String>
+pub ai6_api::safehouse::SafeHouseClone::max_bytes: core::option::Option<u64>
+pub ai6_api::safehouse::SafeHouseClone::path: alloc::string::String
+pub ai6_api::safehouse::SafeHouseClone::timeout_secs: core::option::Option<u64>
+pub struct ai6_api::safehouse::SafeHouseDiff
+pub ai6_api::safehouse::SafeHouseDiff::cut: bool
+pub ai6_api::safehouse::SafeHouseDiff::text: alloc::string::String
+pub struct ai6_api::safehouse::SafeHouseExports
+pub ai6_api::safehouse::SafeHouseExports::dirty: bool
+pub ai6_api::safehouse::SafeHouseExports::ignored: alloc::vec::Vec<alloc::string::String>
+pub ai6_api::safehouse::SafeHouseExports::unexported: alloc::vec::Vec<alloc::string::String>
+impl ai6_api::safehouse::SafeHouseExports
+pub fn ai6_api::safehouse::SafeHouseExports::is_exported(&self, impl core::ops::function::Fn(&str) -> bool) -> bool
+pub struct ai6_api::safehouse::SafeHouseInfo
+pub ai6_api::safehouse::SafeHouseInfo::base: core::option::Option<alloc::string::String>
+pub ai6_api::safehouse::SafeHouseInfo::branch: core::option::Option<alloc::string::String>
+pub ai6_api::safehouse::SafeHouseInfo::isolated: bool
+pub ai6_api::safehouse::SafeHouseInfo::path: alloc::string::String
+pub ai6_api::safehouse::SafeHouseInfo::supports_history: bool
+pub struct ai6_api::safehouse::SafeHouseReport
+pub ai6_api::safehouse::SafeHouseReport::base: core::option::Option<alloc::string::String>
+pub ai6_api::safehouse::SafeHouseReport::branch: core::option::Option<alloc::string::String>
+pub ai6_api::safehouse::SafeHouseReport::changes: alloc::vec::Vec<alloc::string::String>
+pub ai6_api::safehouse::SafeHouseReport::kept: bool
+pub ai6_api::safehouse::SafeHouseReport::path: alloc::string::String
+pub struct ai6_api::safehouse::SafeHouseSpec
+pub ai6_api::safehouse::SafeHouseSpec::base: alloc::string::String
+pub ai6_api::safehouse::SafeHouseSpec::branch: alloc::string::String
+pub ai6_api::safehouse::SafeHouseSpec::checkpoint: core::option::Option<ai6_api::safehouse::SafeHouseCheckpoint>
+pub ai6_api::safehouse::SafeHouseSpec::clone: core::option::Option<ai6_api::safehouse::SafeHouseClone>
+pub ai6_api::safehouse::SafeHouseSpec::isolate: bool
+pub ai6_api::safehouse::SafeHouseSpec::mission_id: alloc::string::String
+pub ai6_api::safehouse::SafeHouseSpec::operation_id: alloc::string::String
+pub ai6_api::safehouse::SafeHouseSpec::reopen: core::option::Option<ai6_api::safehouse::SafeHouseReport>
+pub ai6_api::safehouse::SafeHouseSpec::source: alloc::string::String
+pub ai6_api::safehouse::SafeHouseSpec::state_root: alloc::string::String
+pub ai6_api::safehouse::SafeHouseSpec::title: alloc::string::String
+pub trait ai6_api::safehouse::SafeHouseProvider: core::marker::Send + core::marker::Sync
+pub fn ai6_api::safehouse::SafeHouseProvider::open(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::safehouse::SafeHouseRun>, guatiao::library::kind::ProviderError>
+impl ai6_api::safehouse::SafeHouseProvider for guatiao::library::kind::proxy::Instance<dyn ai6_api::safehouse::SafeHouseProvider>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::safehouse::SafeHouseProvider>::open(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::safehouse::SafeHouseRun>, guatiao::library::kind::ProviderError>
+impl ai6_api::safehouse::SafeHouseProvider for guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseProvider>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseProvider>::open(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::safehouse::SafeHouseRun>, guatiao::library::kind::ProviderError>
+pub trait ai6_api::safehouse::SafeHouseRun: core::marker::Send + core::marker::Sync
+pub fn ai6_api::safehouse::SafeHouseRun::changes(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6_api::safehouse::SafeHouseRun::changes_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6_api::safehouse::SafeHouseRun::checkpoint(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6_api::safehouse::SafeHouseRun::checkpoint_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6_api::safehouse::SafeHouseRun::diff(&self, u64) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6_api::safehouse::SafeHouseRun::diff_in(&self, u64, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6_api::safehouse::SafeHouseRun::discard(&self) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+pub fn ai6_api::safehouse::SafeHouseRun::exports(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6_api::safehouse::SafeHouseRun::exports_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6_api::safehouse::SafeHouseRun::finish(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6_api::safehouse::SafeHouseRun::finish_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6_api::safehouse::SafeHouseRun::info(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6_api::safehouse::SafeHouseRun::info_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6_api::safehouse::SafeHouseRun::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6_api::safehouse::SafeHouseRun> where Self: core::marker::Sized + core::marker::Send + 'static
+impl ai6_api::safehouse::SafeHouseRun for guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseRun>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseRun>::changes(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseRun>::changes_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseRun>::checkpoint(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseRun>::checkpoint_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseRun>::diff(&self, u64) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseRun>::diff_in(&self, u64, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseRun>::discard(&self) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseRun>::exports(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseRun>::exports_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseRun>::finish(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseRun>::finish_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseRun>::info(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseRun>::info_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseRun>::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6_api::safehouse::SafeHouseRun> where Self: core::marker::Sized + core::marker::Send + 'static
+pub mod ai6_api::source
+pub struct ai6_api::source::SourceBatch
+pub ai6_api::source::SourceBatch::cursor: core::option::Option<alloc::string::String>
+pub ai6_api::source::SourceBatch::items: alloc::vec::Vec<ai6_api::source::SourceItem>
+pub struct ai6_api::source::SourceItem
+pub ai6_api::source::SourceItem::author: core::option::Option<alloc::string::String>
+pub ai6_api::source::SourceItem::body: alloc::string::String
+pub ai6_api::source::SourceItem::code: core::option::Option<alloc::string::String>
+pub ai6_api::source::SourceItem::code_tag: core::option::Option<alloc::string::String>
+pub ai6_api::source::SourceItem::event: core::option::Option<alloc::string::String>
+pub ai6_api::source::SourceItem::id: alloc::string::String
+pub ai6_api::source::SourceItem::labels: alloc::vec::Vec<alloc::string::String>
+pub ai6_api::source::SourceItem::title: alloc::string::String
+pub ai6_api::source::SourceItem::updated: alloc::string::String
+pub ai6_api::source::SourceItem::url: core::option::Option<alloc::string::String>
+pub struct ai6_api::source::SourcePoll
+pub ai6_api::source::SourcePoll::cursor: core::option::Option<alloc::string::String>
+pub trait ai6_api::source::Source: core::marker::Send + core::marker::Sync
+pub fn ai6_api::source::Source::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn ai6_api::source::Source::issue_templates(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn ai6_api::source::Source::poll(&self, ai6_api::source::SourcePoll) -> core::result::Result<ai6_api::source::SourceBatch, guatiao::library::kind::ProviderError>
+impl ai6_api::source::Source for guatiao::library::kind::proxy::Instance<dyn ai6_api::source::Source>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::source::Source>::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::source::Source>::issue_templates(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::source::Source>::poll(&self, ai6_api::source::SourcePoll) -> core::result::Result<ai6_api::source::SourceBatch, guatiao::library::kind::ProviderError>
+impl ai6_api::source::Source for guatiao::library::kind::proxy::Remote<dyn ai6_api::source::Source>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::source::Source>::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::source::Source>::issue_templates(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::source::Source>::poll(&self, ai6_api::source::SourcePoll) -> core::result::Result<ai6_api::source::SourceBatch, guatiao::library::kind::ProviderError>
+pub mod ai6_api::tracker
+pub struct ai6_api::tracker::IssueSpec
+pub ai6_api::tracker::IssueSpec::body: alloc::string::String
+pub ai6_api::tracker::IssueSpec::issue_type: core::option::Option<alloc::string::String>
+pub ai6_api::tracker::IssueSpec::labels: alloc::vec::Vec<alloc::string::String>
+pub ai6_api::tracker::IssueSpec::parent: core::option::Option<alloc::string::String>
+pub ai6_api::tracker::IssueSpec::priority: core::option::Option<alloc::string::String>
+pub ai6_api::tracker::IssueSpec::title: alloc::string::String
+pub struct ai6_api::tracker::PostedComment
+pub ai6_api::tracker::PostedComment::id: alloc::string::String
+pub ai6_api::tracker::PostedComment::url: core::option::Option<alloc::string::String>
+pub struct ai6_api::tracker::Reply
+pub ai6_api::tracker::Reply::author: alloc::string::String
+pub ai6_api::tracker::Reply::author_id: alloc::string::String
+pub ai6_api::tracker::Reply::body: alloc::string::String
+pub ai6_api::tracker::Reply::created: alloc::string::String
+pub ai6_api::tracker::Reply::id: alloc::string::String
+pub ai6_api::tracker::Reply::item: alloc::string::String
+pub ai6_api::tracker::Reply::own: bool
+pub ai6_api::tracker::Reply::permitted: bool
+pub struct ai6_api::tracker::ReplyBatch
+pub ai6_api::tracker::ReplyBatch::cursor: core::option::Option<alloc::string::String>
+pub ai6_api::tracker::ReplyBatch::replies: alloc::vec::Vec<ai6_api::tracker::Reply>
+pub struct ai6_api::tracker::ReplyPoll
+pub ai6_api::tracker::ReplyPoll::items: alloc::vec::Vec<alloc::string::String>
+pub ai6_api::tracker::ReplyPoll::since: core::option::Option<alloc::string::String>
+pub struct ai6_api::tracker::SourceBoard
+pub ai6_api::tracker::SourceBoard::provider: alloc::string::String
+pub ai6_api::tracker::SourceBoard::tracker: alloc::string::String
+pub ai6_api::tracker::SourceBoard::url: alloc::string::String
+pub struct ai6_api::tracker::SourceRead
+pub ai6_api::tracker::SourceRead::boards: bool
+pub ai6_api::tracker::SourceRead::comments: u32
+pub ai6_api::tracker::SourceRead::id: alloc::string::String
+pub ai6_api::tracker::SourceRead::item: core::option::Option<alloc::string::String>
+pub ai6_api::tracker::SourceRead::items: u32
+pub ai6_api::tracker::SourceRead::operation: alloc::string::String
+pub ai6_api::tracker::SourceRead::query: core::option::Option<alloc::string::String>
+pub ai6_api::tracker::SourceRead::tracker: core::option::Option<alloc::string::String>
+pub struct ai6_api::tracker::SourceReadAnswer
+pub ai6_api::tracker::SourceReadAnswer::boards: alloc::vec::Vec<ai6_api::tracker::SourceBoard>
+pub ai6_api::tracker::SourceReadAnswer::comments: alloc::vec::Vec<ai6_api::tracker::SourceReadComment>
+pub ai6_api::tracker::SourceReadAnswer::error: core::option::Option<alloc::string::String>
+pub ai6_api::tracker::SourceReadAnswer::item: core::option::Option<ai6_api::tracker::SourceReadItem>
+pub ai6_api::tracker::SourceReadAnswer::items: alloc::vec::Vec<ai6_api::tracker::SourceReadItem>
+pub struct ai6_api::tracker::SourceReadComment
+pub ai6_api::tracker::SourceReadComment::at: alloc::string::String
+pub ai6_api::tracker::SourceReadComment::author: alloc::string::String
+pub ai6_api::tracker::SourceReadComment::body: alloc::string::String
+pub ai6_api::tracker::SourceReadComment::role: alloc::string::String
+impl ai6_api::tracker::SourceReadComment
+pub fn ai6_api::tracker::SourceReadComment::of(ai6_api::tracker::Reply) -> Self
+pub struct ai6_api::tracker::SourceReadItem
+pub ai6_api::tracker::SourceReadItem::assignees: alloc::vec::Vec<alloc::string::String>
+pub ai6_api::tracker::SourceReadItem::author: core::option::Option<alloc::string::String>
+pub ai6_api::tracker::SourceReadItem::body: core::option::Option<alloc::string::String>
+pub ai6_api::tracker::SourceReadItem::id: alloc::string::String
+pub ai6_api::tracker::SourceReadItem::labels: alloc::vec::Vec<alloc::string::String>
+pub ai6_api::tracker::SourceReadItem::state: core::option::Option<alloc::string::String>
+pub ai6_api::tracker::SourceReadItem::title: alloc::string::String
+pub ai6_api::tracker::SourceReadItem::tracker: alloc::string::String
+pub ai6_api::tracker::SourceReadItem::updated: alloc::string::String
+pub ai6_api::tracker::SourceReadItem::url: core::option::Option<alloc::string::String>
+pub struct ai6_api::tracker::TrackerCapabilities
+pub ai6_api::tracker::TrackerCapabilities::assign: bool
+pub ai6_api::tracker::TrackerCapabilities::children: alloc::string::String
+pub ai6_api::tracker::TrackerCapabilities::close: bool
+pub ai6_api::tracker::TrackerCapabilities::comment: bool
+pub ai6_api::tracker::TrackerCapabilities::create: bool
+pub ai6_api::tracker::TrackerCapabilities::edit_comment: bool
+pub ai6_api::tracker::TrackerCapabilities::free_labels: bool
+pub ai6_api::tracker::TrackerCapabilities::issue_types: alloc::vec::Vec<alloc::string::String>
+pub ai6_api::tracker::TrackerCapabilities::labels: alloc::vec::Vec<alloc::string::String>
+pub ai6_api::tracker::TrackerCapabilities::links: alloc::vec::Vec<alloc::string::String>
+pub ai6_api::tracker::TrackerCapabilities::markers: bool
+pub ai6_api::tracker::TrackerCapabilities::priorities: alloc::vec::Vec<alloc::string::String>
+pub ai6_api::tracker::TrackerCapabilities::replies: bool
+pub ai6_api::tracker::TrackerCapabilities::transitions: alloc::vec::Vec<alloc::string::String>
+pub ai6_api::tracker::TrackerCapabilities::visibility: alloc::string::String
+pub struct ai6_api::tracker::TrackerIssue
+pub ai6_api::tracker::TrackerIssue::assignees: alloc::vec::Vec<alloc::string::String>
+pub ai6_api::tracker::TrackerIssue::author_id: core::option::Option<alloc::string::String>
+pub ai6_api::tracker::TrackerIssue::body: alloc::string::String
+pub ai6_api::tracker::TrackerIssue::code: core::option::Option<alloc::string::String>
+pub ai6_api::tracker::TrackerIssue::code_tag: core::option::Option<alloc::string::String>
+pub ai6_api::tracker::TrackerIssue::id: alloc::string::String
+pub ai6_api::tracker::TrackerIssue::labels: alloc::vec::Vec<alloc::string::String>
+pub ai6_api::tracker::TrackerIssue::native_id: alloc::string::String
+pub ai6_api::tracker::TrackerIssue::parent: core::option::Option<alloc::string::String>
+pub ai6_api::tracker::TrackerIssue::priority: core::option::Option<alloc::string::String>
+pub ai6_api::tracker::TrackerIssue::state: alloc::string::String
+pub ai6_api::tracker::TrackerIssue::title: alloc::string::String
+pub ai6_api::tracker::TrackerIssue::updated: alloc::string::String
+pub ai6_api::tracker::TrackerIssue::url: core::option::Option<alloc::string::String>
+pub struct ai6_api::tracker::TrackerLink
+pub ai6_api::tracker::TrackerLink::from: alloc::string::String
+pub ai6_api::tracker::TrackerLink::relation: alloc::string::String
+pub ai6_api::tracker::TrackerLink::to: core::option::Option<alloc::string::String>
+pub ai6_api::tracker::TrackerLink::url: core::option::Option<alloc::string::String>
+pub struct ai6_api::tracker::TrackerPost
+pub ai6_api::tracker::TrackerPost::body: alloc::string::String
+pub ai6_api::tracker::TrackerPost::edit: core::option::Option<alloc::string::String>
+pub ai6_api::tracker::TrackerPost::item: alloc::string::String
+pub ai6_api::tracker::TrackerPost::marker: core::option::Option<alloc::string::String>
+pub struct ai6_api::tracker::TrackerUpdate
+pub ai6_api::tracker::TrackerUpdate::add_assignees: alloc::vec::Vec<alloc::string::String>
+pub ai6_api::tracker::TrackerUpdate::add_labels: alloc::vec::Vec<alloc::string::String>
+pub ai6_api::tracker::TrackerUpdate::item: alloc::string::String
+pub ai6_api::tracker::TrackerUpdate::remove_assignees: alloc::vec::Vec<alloc::string::String>
+pub ai6_api::tracker::TrackerUpdate::remove_labels: alloc::vec::Vec<alloc::string::String>
+pub ai6_api::tracker::TrackerUpdate::state: core::option::Option<alloc::string::String>
+pub ai6_api::tracker::TrackerUpdate::transition: core::option::Option<alloc::string::String>
+pub const ai6_api::tracker::REVIEW_REPLY_PREFIX: &str
+pub trait ai6_api::tracker::Tracker: core::marker::Send + core::marker::Sync
+pub fn ai6_api::tracker::Tracker::capabilities(&self, core::option::Option<alloc::string::String>) -> core::result::Result<ai6_api::tracker::TrackerCapabilities, guatiao::library::kind::ProviderError>
+pub fn ai6_api::tracker::Tracker::create(&self, ai6_api::tracker::IssueSpec) -> core::result::Result<ai6_api::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
+pub fn ai6_api::tracker::Tracker::issue(&self, alloc::string::String) -> core::result::Result<ai6_api::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
+pub fn ai6_api::tracker::Tracker::link(&self, ai6_api::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+pub fn ai6_api::tracker::Tracker::post(&self, ai6_api::tracker::TrackerPost) -> core::result::Result<ai6_api::tracker::PostedComment, guatiao::library::kind::ProviderError>
+pub fn ai6_api::tracker::Tracker::pull_for_branch(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn ai6_api::tracker::Tracker::replies(&self, ai6_api::tracker::ReplyPoll) -> core::result::Result<ai6_api::tracker::ReplyBatch, guatiao::library::kind::ProviderError>
+pub fn ai6_api::tracker::Tracker::update(&self, ai6_api::tracker::TrackerUpdate) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+impl ai6_api::tracker::Tracker for guatiao::library::kind::proxy::Instance<dyn ai6_api::tracker::Tracker>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::tracker::Tracker>::capabilities(&self, core::option::Option<alloc::string::String>) -> core::result::Result<ai6_api::tracker::TrackerCapabilities, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::tracker::Tracker>::create(&self, ai6_api::tracker::IssueSpec) -> core::result::Result<ai6_api::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::tracker::Tracker>::issue(&self, alloc::string::String) -> core::result::Result<ai6_api::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::tracker::Tracker>::link(&self, ai6_api::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::tracker::Tracker>::post(&self, ai6_api::tracker::TrackerPost) -> core::result::Result<ai6_api::tracker::PostedComment, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::tracker::Tracker>::pull_for_branch(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::tracker::Tracker>::replies(&self, ai6_api::tracker::ReplyPoll) -> core::result::Result<ai6_api::tracker::ReplyBatch, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::tracker::Tracker>::update(&self, ai6_api::tracker::TrackerUpdate) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+impl ai6_api::tracker::Tracker for guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::capabilities(&self, core::option::Option<alloc::string::String>) -> core::result::Result<ai6_api::tracker::TrackerCapabilities, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::create(&self, ai6_api::tracker::IssueSpec) -> core::result::Result<ai6_api::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::issue(&self, alloc::string::String) -> core::result::Result<ai6_api::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::link(&self, ai6_api::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::post(&self, ai6_api::tracker::TrackerPost) -> core::result::Result<ai6_api::tracker::PostedComment, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::pull_for_branch(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::replies(&self, ai6_api::tracker::ReplyPoll) -> core::result::Result<ai6_api::tracker::ReplyBatch, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::update(&self, ai6_api::tracker::TrackerUpdate) -> core::result::Result<(), guatiao::library::kind::ProviderError>

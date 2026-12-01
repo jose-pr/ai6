@@ -208,6 +208,7 @@ pub universal_exports::BoardMission::history: alloc::vec::Vec<universal_exports:
 pub universal_exports::BoardMission::mission_id: alloc::string::String
 pub universal_exports::BoardMission::operation_id: alloc::string::String
 pub universal_exports::BoardMission::pending: core::option::Option<universal_exports::BoardPending>
+pub universal_exports::BoardMission::revision: core::option::Option<u64>
 pub universal_exports::BoardMission::runs: alloc::vec::Vec<universal_exports::BoardRun>
 pub universal_exports::BoardMission::usage: core::option::Option<ai6::directorates::medical::usage::MissionUsage>
 #[non_exhaustive] pub struct universal_exports::BoardOperation

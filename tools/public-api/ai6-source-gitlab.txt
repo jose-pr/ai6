@@ -2,18 +2,18 @@ pub mod ai6_source_gitlab
 pub struct ai6_source_gitlab::Gitlab
 impl ai6_source_gitlab::Gitlab
 pub fn ai6_source_gitlab::Gitlab::new(ai6_source_gitlab::Settings) -> core::result::Result<Self, alloc::string::String>
-impl ai6::directorates::registry::sources::Source for ai6_source_gitlab::Gitlab
+impl ai6_api::source::Source for ai6_source_gitlab::Gitlab
 pub fn ai6_source_gitlab::Gitlab::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6_source_gitlab::Gitlab::issue_templates(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
-pub fn ai6_source_gitlab::Gitlab::poll(&self, ai6::directorates::registry::sources::SourcePoll) -> core::result::Result<ai6::directorates::registry::sources::SourceBatch, guatiao::library::kind::ProviderError>
-impl ai6::directorates::registry::tracker::Tracker for ai6_source_gitlab::Gitlab
-pub fn ai6_source_gitlab::Gitlab::capabilities(&self, core::option::Option<alloc::string::String>) -> core::result::Result<ai6::directorates::registry::tracker::TrackerCapabilities, guatiao::library::kind::ProviderError>
-pub fn ai6_source_gitlab::Gitlab::create(&self, ai6::directorates::registry::tracker::IssueSpec) -> core::result::Result<ai6::directorates::registry::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
-pub fn ai6_source_gitlab::Gitlab::issue(&self, alloc::string::String) -> core::result::Result<ai6::directorates::registry::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
-pub fn ai6_source_gitlab::Gitlab::link(&self, ai6::directorates::registry::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
-pub fn ai6_source_gitlab::Gitlab::post(&self, ai6::directorates::registry::tracker::TrackerPost) -> core::result::Result<ai6::directorates::registry::tracker::PostedComment, guatiao::library::kind::ProviderError>
-pub fn ai6_source_gitlab::Gitlab::replies(&self, ai6::directorates::registry::tracker::ReplyPoll) -> core::result::Result<ai6::directorates::registry::tracker::ReplyBatch, guatiao::library::kind::ProviderError>
-pub fn ai6_source_gitlab::Gitlab::update(&self, ai6::directorates::registry::tracker::TrackerUpdate) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+pub fn ai6_source_gitlab::Gitlab::poll(&self, ai6_api::source::SourcePoll) -> core::result::Result<ai6_api::source::SourceBatch, guatiao::library::kind::ProviderError>
+impl ai6_api::tracker::Tracker for ai6_source_gitlab::Gitlab
+pub fn ai6_source_gitlab::Gitlab::capabilities(&self, core::option::Option<alloc::string::String>) -> core::result::Result<ai6_api::tracker::TrackerCapabilities, guatiao::library::kind::ProviderError>
+pub fn ai6_source_gitlab::Gitlab::create(&self, ai6_api::tracker::IssueSpec) -> core::result::Result<ai6_api::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
+pub fn ai6_source_gitlab::Gitlab::issue(&self, alloc::string::String) -> core::result::Result<ai6_api::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
+pub fn ai6_source_gitlab::Gitlab::link(&self, ai6_api::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+pub fn ai6_source_gitlab::Gitlab::post(&self, ai6_api::tracker::TrackerPost) -> core::result::Result<ai6_api::tracker::PostedComment, guatiao::library::kind::ProviderError>
+pub fn ai6_source_gitlab::Gitlab::replies(&self, ai6_api::tracker::ReplyPoll) -> core::result::Result<ai6_api::tracker::ReplyBatch, guatiao::library::kind::ProviderError>
+pub fn ai6_source_gitlab::Gitlab::update(&self, ai6_api::tracker::TrackerUpdate) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 impl core::convert::TryFrom<ai6_source_gitlab::Settings> for ai6_source_gitlab::Gitlab
 pub type ai6_source_gitlab::Gitlab::Error = guatiao::library::kind::ProviderError
 pub fn ai6_source_gitlab::Gitlab::try_from(ai6_source_gitlab::Settings) -> core::result::Result<Self, Self::Error>
