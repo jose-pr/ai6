@@ -575,7 +575,7 @@ impl AccountPool {
             }
             if let Some(owner) =
                 harness_accounts::owner(account.kind).map(|harness| harness.handler())
-                && matches!(self.handler.as_str(), "claude" | "codex")
+                && harness_accounts::Harness::named(&self.handler).is_some()
                 && owner != self.handler
             {
                 return Err(at(&format!(
