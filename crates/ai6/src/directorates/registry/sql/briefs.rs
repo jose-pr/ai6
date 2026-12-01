@@ -55,7 +55,7 @@ fn stored_record(tx: &mut Tx<'_>, key: &str) -> io::Result<Option<Brief>> {
 }
 
 /// One row of `SELECT brief, provenance, state, claims, outcome`.
-fn filed_row(row: &Row) -> io::Result<FiledBrief> {
+pub(super) fn filed_row(row: &Row) -> io::Result<FiledBrief> {
     let brief = stored_brief(&row.text(0)?, row.opt_text(1)?)?;
     brief.validate()?;
     Ok(FiledBrief {

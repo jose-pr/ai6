@@ -39,6 +39,7 @@ mod oo_preferences;
 #[cfg(feature = "postgres")]
 mod postgres;
 mod principals;
+mod purge;
 mod records;
 mod reports;
 mod reviews;

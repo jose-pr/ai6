@@ -69,6 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The Registry deletes a settled Mission or Run with everything kept by it (`PurgeStore::delete_mission` and `delete_run`): one transaction in SQL, the Registry lock for files. Only a done or failed Mission with no live Run goes, and a caller that names the revision it read is refused when the record has moved on. The Operation's Mission counter, the audit log and the timeline stay, so a handle is never given again. A Station drops a deleted Mission from its book and check-in at its next check-in, with no restart.
+
 - Universal Exports stores each person's Outer Office preferences in the Registry. Signed-in people can read and save their own settings at `/v1/user/oo-preferences`. Account administrators can name another person explicitly, and saves are audited.  Moneypenny reads a person's own with `oo_preferences` and proposes replacing them with `propose_oo_preferences`: the card shows each changed field before and after, and the person's Confirm saves them as that person.
 
 - `ai6 secret-trust rotate-station` verifies a higher-serial Station certificate with Universal Exports before publishing or installing it. Stations adopt the replacement live and the Registry audits verification, activation and signed revocation. The Station guide includes the serial-1 renewal procedure.

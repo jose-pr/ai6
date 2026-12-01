@@ -1527,6 +1527,53 @@ impl IssueTables for FileTables<'_> {
     }
 }
 
+impl FileRegistry {
+    /// Removes what the Registry keeps of the Mission `mission`'s linked issues, under the lock
+    /// the caller holds: its links, the questions and replies, and the issue proposals it made.
+    pub(super) fn purge_issues_locked(&self, mission: &str) -> io::Result<IssuesPurged> {
+        let tables = FileTables(self);
+        let count = |path: PathBuf| -> io::Result<u64> {
+            let list: Vec<serde_json::Value> = read_list(&path)?;
+            super::store::remove_existing(&path)?;
+            Ok(list.len() as u64)
+        };
+        let links = count(tables.links_path(mission))?;
+        let questions = count(tables.mission_file("issue-questions", mission))?;
+        let replies = count(tables.mission_file("issue-replies", mission))?;
+        let mut proposals = 0;
+        let directory = self.root().join("issue-proposals");
+        let entries = match fs::read_dir(&directory) {
+            Ok(entries) => entries.collect::<Vec<_>>(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        for entry in entries {
+            let path = entry?.path();
+            if let Ok(bytes) = fs::read(&path)
+                && let Ok(proposal) = serde_json::from_slice::<IssueProposal>(&bytes)
+                && proposal.mission_id == mission
+            {
+                proposals += u64::from(super::store::remove_existing(&path)?);
+            }
+        }
+        Ok(IssuesPurged {
+            links,
+            questions,
+            replies,
+            proposals,
+        })
+    }
+}
+
+/// How many records of each kind a purge of a Mission's issue records removed.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct IssuesPurged {
+    pub(super) links: u64,
+    pub(super) questions: u64,
+    pub(super) replies: u64,
+    pub(super) proposals: u64,
+}
+
 impl FileTables<'_> {
     fn mission_file(&self, directory: &str, mission: &str) -> PathBuf {
         self.0

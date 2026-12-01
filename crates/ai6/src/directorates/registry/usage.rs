@@ -23,6 +23,57 @@ impl FileRegistry {
     }
 }
 
+/// Takes a Run's share out of `usage`: its entry and its part of the Mission's totals. What it
+/// cost on each day stays, since that money was spent. Returns whether the Run had a share.
+pub(super) fn without_run(usage: &mut MissionUsage, run: &str) -> bool {
+    let Some(share) = usage.runs.remove(run) else {
+        return false;
+    };
+    let total = &mut usage.total;
+    total.input = total.input.saturating_sub(share.input);
+    total.output = total.output.saturating_sub(share.output);
+    total.cache_read = total.cache_read.saturating_sub(share.cache_read);
+    total.cache_write = total.cache_write.saturating_sub(share.cache_write);
+    total.cost_micro_usd = total.cost_micro_usd.saturating_sub(share.cost_micro_usd);
+    true
+}
+
+impl FileRegistry {
+    /// Removes the usage ledger of `mission`, under the lock the caller holds. Returns whether
+    /// there was one.
+    pub(super) fn purge_usage_locked(
+        &self,
+        operation: Option<&str>,
+        mission: &str,
+    ) -> io::Result<bool> {
+        let mut gone = super::store::remove_existing(&self.usage_path(operation, mission))?;
+        if operation.is_some() {
+            gone |= super::store::remove_existing(&self.usage_path(None, mission))?;
+        }
+        Ok(gone)
+    }
+
+    /// Takes `run` out of its Mission's usage ledger, under the lock the caller holds. Returns
+    /// whether the ledger had a share for it.
+    pub(super) fn purge_run_usage_locked(
+        &self,
+        operation: Option<&str>,
+        mission: &str,
+        run: &str,
+    ) -> io::Result<bool> {
+        let path = self.usage_path(operation, mission);
+        let Some(mut usage) = read_ledger(&path, &self.current_limits().usage)? else {
+            return Ok(false);
+        };
+        if !without_run(&mut usage, run) {
+            return Ok(false);
+        }
+        let bytes = serde_json::to_vec(&usage).map_err(io::Error::other)?;
+        self.write_atomic(&path, &bytes)?;
+        Ok(true)
+    }
+}
+
 /// Usage ledgers per Mission and spending per Operation and day.
 pub trait UsageStore {
     /// Adds `delta` to a Run's totals in its Mission's ledger and returns the Mission's

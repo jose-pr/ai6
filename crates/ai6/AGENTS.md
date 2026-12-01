@@ -2052,7 +2052,7 @@ pub trait Limited { fn limits(&self) -> Arc<RegistryLimits>; fn set_limits(&self
 pub trait RegistryBackend: Limited + AccountStore + AgentRecordStore + BriefStore + StationStore + AccessTokenStore + CableStore
     + AuditStore + AgentRoleStore + ApprovalStore + AssistantLogStore + ClearanceStore + LogbookStore
     + QuarantineStore + ReportStore + KnowledgeStore + RunContextStore + RunLedgerStore + RunStore + SleeperStore + SourceStore + TimelineStore
-    + UsageStore + VettingStore + ChargeStore + Send + Sync {}
+    + UsageStore + VettingStore + ChargeStore + PurgeStore + Send + Sync {}
 impl<T: /* every family */ + Send + Sync> RegistryBackend for T {}
 
 /// `sqlite:PATH` / `sqlite://PATH` / `postgres://…` / `postgresql://…` → SqlRegistry;
@@ -2755,6 +2755,34 @@ impl Quarantine { pub fn new(agent, operation, reason, by, at) -> Self;
 A quarantined sender's Cables are accepted but held (`CableState::Held`) until an
 authorized release, whatever the receiver's inbound mode. `AgentQuery::excluding`
 skips the named Agents; the Station passes the quarantined ones.
+
+## Deleting Missions and Runs (`ai6::directorates::registry::purge`)
+
+```rust
+pub trait PurgeStore: BriefStore + RunStore {   // in RegistryBackend; one transaction in SQL, the Registry lock in files
+    /// Deletes a Mission whose brief is done or failed and none of whose Runs is live, with its Runs, final reports,
+    /// harness contexts, Run ledger, usage, handles, the Mission proposal that made it, issue links, questions, replies
+    /// and issue proposals, reviews and green ink requests. The Operation's Mission counter, the audit log and the
+    /// timeline stay (a handle is never given again). `expected_revision` is what mission_revision answered.
+    fn delete_mission(&self, mission_id: &str, expected_revision: Option<u64>) -> Result<Removed, PurgeError>
+    /// Deletes an ended or lost Run, its final report, context and share of the usage ledger; the Mission, and its
+    /// Run ledger, stay.
+    fn delete_run(&self, run_id: &str, expected_revision: Option<u64>) -> Result<Removed, PurgeError>
+    fn mission_revision(&self, mission_id: &str) -> io::Result<Option<u64>>   // from the brief's state, claims and outcome
+    fn run_revision(&self, run_id: &str) -> io::Result<Option<u64>>           // from the Run record
+}
+// A revision is 53 bits of a hash, so it travels in JSON exactly.
+#[non_exhaustive] pub struct Removed { pub operation: Option<String>, pub handle: Option<String>,
+                                       pub counts: BTreeMap<String, u64> /* by purge::kinds::*, nonzero only */ }
+impl Removed { pub fn count(&self, kind: &str) -> u64; pub fn total(&self) -> u64 }
+#[non_exhaustive] pub enum PurgeError { NotFound, Unsettled(String), Changed { revision: u64 }, Io(io::Error) }
+pub fn brief_revision(state: &str, claims: u32, outcome: Option<&Value>) -> u64
+pub fn run_revision(record: &RunRecord) -> io::Result<u64>
+```
+
+A Station drops a finished Mission (done, failed, blown, abandoned) from its book at its next check-in
+when the Registry no longer has its brief, whichever Station or gateway deleted it; a Mission that came
+from no brief is never dropped.
 
 ## Scorecard (`ai6::directorates::m::scorecard`)
 

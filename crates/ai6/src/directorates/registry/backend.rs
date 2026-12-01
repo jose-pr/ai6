@@ -38,6 +38,7 @@ pub use super::logbook::LogbookStore;
 pub use super::mission_issues::MissionIssueStore;
 pub use super::oo_preferences::OoPreferenceStore;
 pub use super::principals::PrincipalStore;
+pub use super::purge::PurgeStore;
 pub use super::quarantine::QuarantineStore;
 pub use super::reports::ReportStore;
 pub use super::reviews::MissionReviewStore;
@@ -79,6 +80,7 @@ pub trait RegistryBackend:
     + AgentRecordStore
     + ApiKeyStore
     + PrincipalStore
+    + PurgeStore
     + BriefStore
     + StationStore
     + AccessTokenStore
@@ -184,6 +186,7 @@ impl<T> RegistryBackend for T where
         + KnowledgeStore
         + ApiKeyStore
         + PrincipalStore
+        + PurgeStore
         + LogbookStore
         + MissionIssueStore
         + MissionReviewStore

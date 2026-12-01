@@ -1166,6 +1166,31 @@ impl FileRegistry {
         ids.push(request.id.clone());
         self.write_json(&path, &ids)
     }
+
+    /// Removes every green ink request of `mission`, pending or decided, and its index, under
+    /// the lock the caller holds. Returns how many requests there were.
+    pub(super) fn purge_approvals_locked(&self, operation: &str, mission: &str) -> io::Result<u64> {
+        validate_registry_key(operation)?;
+        validate_registry_key(mission)?;
+        let index = self.mission_index(operation, mission);
+        let ids = self.read_json::<Vec<String>>(&index)?.unwrap_or_default();
+        let mut removed = 0;
+        for id in ids {
+            if validate_registry_key(&id).is_err() {
+                continue;
+            }
+            let file = format!("{id}.json");
+            let decided = super::store::remove_existing(
+                &self.approvals_dir("decided", operation).join(&file),
+            )?;
+            let pending = super::store::remove_existing(
+                &self.approvals_dir("pending", operation).join(&file),
+            )?;
+            removed += u64::from(decided || pending);
+        }
+        super::store::remove_existing(&index)?;
+        Ok(removed)
+    }
 }
 
 /// The first open green ink request for a Mission, excluding questions.

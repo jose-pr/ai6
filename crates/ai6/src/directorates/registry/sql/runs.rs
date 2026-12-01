@@ -20,7 +20,11 @@ fn term(tx: &mut Tx<'_>) -> io::Result<u64> {
     Ok(headquarters_in(tx)?.map_or(0, |lease| lease.term()))
 }
 
-fn run_in(tx: &mut Tx<'_>, id: &str, limits: &RunLimits) -> io::Result<Option<RunRecord>> {
+pub(super) fn run_in(
+    tx: &mut Tx<'_>,
+    id: &str,
+    limits: &RunLimits,
+) -> io::Result<Option<RunRecord>> {
     tx.query_opt(
         "SELECT record FROM ai6_runs WHERE run_id = $1",
         &[id.into()],
@@ -52,7 +56,7 @@ fn put_run(
     Ok(())
 }
 
-fn records(
+pub(super) fn records(
     tx: &mut Tx<'_>,
     mission: Option<&str>,
     limits: &RunLimits,

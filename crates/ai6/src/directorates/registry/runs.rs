@@ -957,7 +957,7 @@ pub(super) fn validate_run_id(id: &str, limits: &RunLimits) -> io::Result<()> {
 }
 
 impl FileRegistry {
-    fn run_path(&self, id: &str) -> std::path::PathBuf {
+    pub(super) fn run_path(&self, id: &str) -> std::path::PathBuf {
         self.root.join("runs").join(format!("{id}.json"))
     }
 
@@ -1852,8 +1852,16 @@ impl FileRegistry {
         self.root.join("final-reports").join(format!("{id}.json"))
     }
 
+    /// Removes the Run record `id` and its final report, under the lock the caller holds.
+    /// Returns whether each was there.
+    pub(super) fn purge_run_locked(&self, id: &str) -> io::Result<(bool, bool)> {
+        let report = super::store::remove_existing(&self.final_report_path(id))?;
+        let record = super::store::remove_existing(&self.run_path(id))?;
+        Ok((record, report))
+    }
+
     /// Every Run record, in ID order, under the lock the caller holds.
-    fn runs_locked(&self) -> io::Result<Vec<RunRecord>> {
+    pub(super) fn runs_locked(&self) -> io::Result<Vec<RunRecord>> {
         let mut records = Vec::new();
         let entries = match fs::read_dir(self.root.join("runs")) {
             Ok(entries) => entries,
@@ -1875,7 +1883,10 @@ impl FileRegistry {
     }
 }
 
-fn read_run(path: &std::path::Path, limits: &RunLimits) -> io::Result<Option<RunRecord>> {
+pub(super) fn read_run(
+    path: &std::path::Path,
+    limits: &RunLimits,
+) -> io::Result<Option<RunRecord>> {
     match fs::read(path) {
         Ok(bytes) => parse_run(&bytes, limits).map(Some),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),

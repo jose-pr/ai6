@@ -454,6 +454,33 @@ impl FileRegistry {
     }
 }
 
+impl FileRegistry {
+    /// Removes every gate's review of the Mission `mission_id`, under the lock the caller
+    /// holds. Returns how many there were.
+    pub(super) fn purge_reviews_locked(&self, mission_id: &str) -> io::Result<u64> {
+        let prefix = format!("{}.", safe_component(mission_id));
+        let entries = match fs::read_dir(self.review_dir()) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+            Err(error) => return Err(error),
+        };
+        let mut removed = 0;
+        for entry in entries {
+            let path = entry?.path();
+            let named = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_prefix(prefix.as_str()))
+                .and_then(|rest| rest.strip_suffix(".json"));
+            // What follows the UID is a gate, which holds no dot.
+            if named.is_some_and(|gate| !gate.contains('.')) {
+                removed += u64::from(super::store::remove_existing(&path)?);
+            }
+        }
+        Ok(removed)
+    }
+}
+
 impl MissionReviewStore for FileRegistry {
     fn mission_review(
         &self,

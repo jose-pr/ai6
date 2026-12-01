@@ -34,6 +34,7 @@ pub mod oo_preferences;
 pub mod pins;
 pub mod principals;
 pub mod products;
+pub mod purge;
 pub mod quarantine;
 pub mod reports;
 pub mod reviews;

@@ -267,6 +267,16 @@ fn read_content(record: &Path, limits: &ContextLimits) -> io::Result<String> {
     String::from_utf8(bytes).map_err(|_| invalid_data("a Run context is not UTF-8"))
 }
 
+impl FileRegistry {
+    /// Removes the harness context of `run` with its content, under the lock the caller holds.
+    /// Returns whether one was there.
+    pub(super) fn purge_context_locked(&self, run: &str) -> io::Result<bool> {
+        let record = self.contexts_root().join(format!("{}.json", run_key(run)));
+        let content = super::store::remove_existing(&record.with_extension("log"))?;
+        Ok(super::store::remove_existing(&record)? || content)
+    }
+}
+
 impl RunContextStore for FileRegistry {
     fn file_run_context(&self, context: &RunContext) -> io::Result<()> {
         context.validate()?;

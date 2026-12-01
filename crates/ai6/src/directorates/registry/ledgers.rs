@@ -263,6 +263,20 @@ fn read_lines(path: &std::path::Path) -> io::Result<Vec<String>> {
     }
 }
 
+impl FileRegistry {
+    /// Removes the Run ledger of `mission`, under the lock the caller holds. Returns whether
+    /// one was there and how many lines it held.
+    pub(super) fn purge_ledger_locked(&self, mission: &str) -> io::Result<(bool, u64)> {
+        let record = self
+            .ledgers_root()
+            .join(format!("{}.json", run_key(mission)));
+        let lines_path = record.with_extension("jsonl");
+        let lines = read_lines(&lines_path)?.len() as u64;
+        super::store::remove_existing(&lines_path)?;
+        Ok((super::store::remove_existing(&record)?, lines))
+    }
+}
+
 impl RunLedgerStore for FileRegistry {
     fn append_run_ledger(&self, write: &LedgerWrite<'_>) -> io::Result<()> {
         let limits = self.current_limits().ledgers.clone();

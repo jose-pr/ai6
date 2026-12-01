@@ -32,6 +32,17 @@ const SEPARATOR: char = '\u{1f}';
 /// ref is a file, 255 bytes on every platform here, with room for a branch template's suffix.
 const BRANCH_ROOM: usize = 240;
 
+/// The Operation and proposal ID of an entry name written for a Mission proposal.
+pub(super) fn proposal_of(entry: &str) -> Option<(String, String)> {
+    let mut parts = entry.split(SEPARATOR);
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some("proposal"), Some(operation), Some(id), None) => {
+            Some((operation.to_owned(), id.to_owned()))
+        }
+        _ => None,
+    }
+}
+
 /// A Mission's key and the handle it shows.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

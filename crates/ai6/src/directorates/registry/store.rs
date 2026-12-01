@@ -1103,6 +1103,82 @@ impl FileRegistry {
     }
 }
 
+/// Removes `path` and says whether it was there.
+pub(super) fn remove_existing(path: &Path) -> io::Result<bool> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+impl FileRegistry {
+    /// Removes every file kept for the brief `key`, under the lock the caller holds: its copy
+    /// in each state with the outcome, provenance and transcript beside it, its claim count,
+    /// lease, cancel request and vetting clearance. Returns the briefs and leases removed.
+    pub(super) fn purge_brief_locked(&self, key: &str) -> io::Result<(u64, u64)> {
+        let mut briefs = 0;
+        for state in BRIEF_STATES {
+            for suffix in ["outcome.json", "reported", "provenance", "log", "json"] {
+                let gone = remove_existing(&self.root.join(state).join(format!("{key}.{suffix}")))?;
+                briefs += u64::from(gone && suffix == "json");
+            }
+        }
+        for directory in ["provenance", "claims", "cancels", "vetting"] {
+            remove_existing(&self.root.join(directory).join(format!("{key}.json")))?;
+        }
+        let leases = remove_existing(&self.root.join("leases").join(format!("{key}.json")))?;
+        Ok((briefs, u64::from(leases)))
+    }
+
+    /// Removes every handle and repeatable entry the book holds for the Mission `key`, and the
+    /// Mission proposal an entry names, under the lock the caller holds. The Operation's
+    /// counter stays as it is, so no handle is ever given again. Returns the handles and the
+    /// proposals removed.
+    pub(super) fn purge_handles_locked(&self, key: &str) -> io::Result<(u64, u64)> {
+        let (mut handles, mut proposals) = (0, 0);
+        for directory in ["issued", "entries"] {
+            let directory = self.root.join("mission-ids").join(directory);
+            let entries = match fs::read_dir(&directory) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
+            for entry in entries {
+                let path = entry?.path();
+                let Ok(Some(issued)) = Self::read_issued(&path) else {
+                    continue;
+                };
+                if issued.mission_id != key {
+                    continue;
+                }
+                if let Some((operation, id)) = issued
+                    .entry
+                    .as_deref()
+                    .and_then(mission_ids::proposal_of)
+                    .filter(|(operation, id)| {
+                        validate_registry_key(operation).is_ok()
+                            && validate_registry_key(id).is_ok()
+                    })
+                {
+                    for state in ["pending", "approved", "rejected"] {
+                        let file = self
+                            .root
+                            .join("proposals")
+                            .join(state)
+                            .join(&operation)
+                            .join(format!("{id}.json"));
+                        proposals += u64::from(remove_existing(&file)?);
+                    }
+                }
+                let gone = remove_existing(&path)?;
+                handles += u64::from(gone && directory.ends_with("issued"));
+            }
+        }
+        Ok((handles, proposals))
+    }
+}
+
 /// The state directories a brief can be in, furthest along first: a brief finished without a
 /// claim leaves its queued copy behind.
 const BRIEF_STATES: [&str; 5] = ["done", "failed", "claimed", "held", "new"];
