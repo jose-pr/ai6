@@ -229,6 +229,25 @@ fn keeping(scope: &ChargeScope) -> String {
     }
 }
 
+/// What a standing Run that starts over is given of its past: the charge's own Run ledger,
+/// replayed as context or as the transcript its handler resumes from, and the logbook, which
+/// records what the Station did beside the conversation.
+fn restart_seed(
+    state: &DaemonState,
+    operation: Option<&str>,
+    key: &str,
+    handler: &str,
+    record: &ChargeRecord,
+) -> (
+    Vec<String>,
+    Option<crate::directorates::section_00::agent::StartLedger>,
+) {
+    let seeded = super::super::ledger::new_run_start(state, operation, key, handler, (true, false));
+    let mut context = seeded.context;
+    context.extend(logbook(record));
+    (context, seeded.ledger)
+}
+
 /// The logbook as a fresh Run's context.
 fn logbook(record: &ChargeRecord) -> Option<String> {
     logbook_after(
@@ -480,6 +499,7 @@ fn open(
             Err(error) => format!("Run {run} did not resume: {error}"),
         };
         // The terminal and handler went with the refused resume.
+        let (carried, seeded) = restart_seed(state, operation, &key, &handler, record);
         return start(
             state,
             (&handler, &agent.handler_settings, &provider),
@@ -487,7 +507,7 @@ fn open(
                 mission_id,
                 agent_id: agent.id.clone(),
                 prompt: prompt.to_owned(),
-                initial_context: context.into_iter().chain(logbook(record)).collect(),
+                initial_context: context.into_iter().chain(carried).collect(),
                 working_directory: directory,
                 clearance: agent.clearance.clone(),
                 environment,
@@ -500,7 +520,7 @@ fn open(
                 assistant: None,
                 overlays: Default::default(),
                 loadout: Default::default(),
-                ledger: None,
+                ledger: seeded,
             },
             scope,
             &who,
@@ -511,6 +531,7 @@ fn open(
             (kept, how)
         });
     }
+    let (carried, seeded) = restart_seed(state, operation, &key, &handler, record);
     let run = crate::station::acp::start_deciding(
         built,
         terminal,
@@ -518,7 +539,7 @@ fn open(
             mission_id,
             agent_id: agent.id.clone(),
             prompt: prompt.to_owned(),
-            initial_context: context.into_iter().chain(logbook(record)).collect(),
+            initial_context: context.into_iter().chain(carried).collect(),
             working_directory: directory,
             clearance: agent.clearance.clone(),
             environment,
@@ -531,7 +552,7 @@ fn open(
             assistant: None,
             overlays: Default::default(),
             loadout: Default::default(),
-            ledger: None,
+            ledger: seeded,
         },
         Some(decider(state, scope)),
     )
@@ -596,7 +617,18 @@ struct Read {
 }
 
 /// Reads `run` until its turn ends, interrupting it past `timeout`.
-fn read_turn(harness: &Harnessed, timeout: Option<Duration>, live: &Live, seat: Seat) -> Read {
+fn read_turn(
+    state: &DaemonState,
+    charge: &Charge,
+    harness: &Harnessed,
+    timeout: Option<Duration>,
+    live: &Live,
+    seat: Seat,
+) -> Read {
+    let at = (
+        seat.key(live),
+        charge.scope.operation().unwrap_or("").to_owned(),
+    );
     let run = &harness.run;
     let deadline = timeout.map(|timeout| Instant::now() + timeout);
     let mut interrupted: Option<Instant> = None;
@@ -630,6 +662,7 @@ fn read_turn(harness: &Harnessed, timeout: Option<Duration>, live: &Live, seat: 
         }
         let event = match run.next_event(READ_SLICE_MS) {
             Ok(Some(event)) => {
+                state.ledgers.standing_event(state, (&at.0, &at.1), &event);
                 // What the triage Agent does is not the charge's Run to show.
                 if seat == Seat::Charge {
                     live.room.publish_event(&event);
@@ -797,6 +830,7 @@ pub(super) fn take(
 ) -> Outcome {
     let mut outcome = take_unmasked(state, live, charge, prompt, record, seat);
     let key = seat.key(live);
+    state.ledgers.flush(state, &key, true);
     let mask = |text: &str| credentials::mask(state, &key, text);
     outcome.said = mask(&outcome.said);
     outcome.ended = mask(&outcome.ended);
@@ -886,17 +920,29 @@ fn take_unmasked(
         }
         _ => false,
     };
-    if let Some(kept) = harness.as_ref()
-        && kept
+    let ledger_at = (
+        seat.key(live),
+        charge.scope.operation().unwrap_or("").to_owned(),
+    );
+    if let Some(kept) = harness.as_ref() {
+        if kept
             .run
             .send_message(AgentMessage { text: sent.clone() })
             .is_err()
-    {
-        close_harness(harness.take());
+        {
+            close_harness(harness.take());
+        } else {
+            state
+                .ledgers
+                .standing_prompt(state, (&ledger_at.0, &ledger_at.1), &sent);
+        }
     }
     if harness.is_none() {
         match open(state, live, charge, prompt, record, previous.clone(), seat) {
             Ok((kept, how)) => {
+                state
+                    .ledgers
+                    .standing_prompt(state, (&ledger_at.0, &ledger_at.1), prompt);
                 log.push(match &how {
                     Opened::Started => ChargeLogEntry::new("started", "its Run started", now),
                     Opened::Resumed => ChargeLogEntry::new(
@@ -929,7 +975,7 @@ fn take_unmasked(
     let Some(kept) = harness.as_ref() else {
         return Outcome::refused("no harness".to_owned());
     };
-    let mut read = read_turn(kept, timeout, live, seat);
+    let mut read = read_turn(state, charge, kept, timeout, live, seat);
     // A resumed Run that fails before it answers was not there to resume.
     if matches!(opened, Some(Opened::Resumed)) && read.lost && !read.answered {
         let why = format!("the resumed Run {}", read.ended);
@@ -941,7 +987,7 @@ fn take_unmasked(
                     format!("a fresh Run started with the logbook: {why}"),
                     now,
                 ));
-                read = read_turn(&kept, timeout, live, seat);
+                read = read_turn(state, charge, &kept, timeout, live, seat);
                 *harness = Some(kept);
             }
             Err(reason) => {
@@ -975,7 +1021,7 @@ fn take_unmasked(
                                 ),
                                 now,
                             ));
-                            read = read_turn(kept, timeout, live, seat);
+                            read = read_turn(state, charge, kept, timeout, live, seat);
                             window_compacted = true;
                         }
                         Err(error) => skipped.push(format!("the turn was not sent again: {error}")),
@@ -998,7 +1044,7 @@ fn take_unmasked(
                         ),
                         now,
                     ));
-                    read = read_turn(&kept, timeout, live, seat);
+                    read = read_turn(state, charge, &kept, timeout, live, seat);
                     *harness = Some(kept);
                     window_compacted = true;
                 }

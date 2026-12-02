@@ -1216,6 +1216,40 @@ async fn a_charge_whose_turn_fills_the_context_window_starts_a_fresh_run_and_tak
     charges::close_all(&state).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_charge_whose_run_starts_over_is_given_its_own_ledger() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "w11";
+    let state = station(root.path(), tag, "test", "", "");
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "first");
+    tend_until(&state, "the first turn", || turns(&state, tag) == 1).await;
+
+    WINDOW_ONCE.lock().unwrap().insert(key(tag));
+    control(&state, tag, "second");
+    tend_until(&state, "the second turn", || turns(&state, tag) == 2).await;
+    let all = calls(&key(tag));
+    let hows: Vec<&str> = all.iter().map(|call| call.how).collect();
+    assert_eq!(hows, ["start", "message", "start"], "{all:?}");
+    let first_line = all[0].text.lines().next().unwrap().to_owned();
+    assert!(
+        all[2].context.iter().any(|piece| piece
+            .lines()
+            .any(|line| line.starts_with('|') && line.contains(&first_line))),
+        "the first wake, quoted from the charge's ledger: {:?}",
+        all[2].context
+    );
+    assert!(
+        all[2]
+            .context
+            .iter()
+            .any(|piece| piece.starts_with("The history above is what this Mission's earlier Runs")),
+        "{:?}",
+        all[2].context
+    );
+    charges::close_all(&state).await;
+}
+
 /// A Station whose charge compacts at 1,000 tokens, with `mode` for `[harness] compaction`.
 fn compacting_station(
     root: &Path,

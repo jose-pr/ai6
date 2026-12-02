@@ -1703,6 +1703,12 @@ pub struct LedgerSettings {
     #[schema(title = "Start new Runs from the ledger")]
     #[map(default = LedgerSettings::default().seed_new_runs)]
     pub seed_new_runs: bool,
+    /// Whether a Run started from a ledger larger than `seed_bytes` is asked to compact as its
+    /// first turn, with the harness's own command, before it takes its brief. Off, it starts
+    /// with the newest turns and the brief at once, and its context says the rest was left out.
+    #[schema(title = "Compact a seeded Run first")]
+    #[map(default = LedgerSettings::default().compact_first)]
+    pub compact_first: bool,
 }
 
 impl Default for LedgerSettings {
@@ -1714,6 +1720,7 @@ impl Default for LedgerSettings {
             redact_issued_secrets: true,
             seed_bytes: Limit::at(384 * KIB),
             seed_new_runs: true,
+            compact_first: true,
         }
     }
 }

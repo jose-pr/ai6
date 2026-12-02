@@ -27,6 +27,7 @@ use serde_json::json;
 use super::{DaemonState, unix_now};
 use crate::directorates::registry::ledgers::{LedgerWrite, RunLedgerStore};
 use crate::directorates::registry::timeline::TimelineEvent;
+use crate::directorates::section_00::agent::StartLedger;
 use crate::directorates::section_00::session_command::{COMPACTED_EVENT, SessionChange};
 use crate::station::limits::LedgerSettings;
 
@@ -352,90 +353,118 @@ fn withheld(line: &Line, why: &str) -> Line {
     replacement
 }
 
-/// What a Run that continues Mission `mission` is given of the Mission's ledger, as pieces of
-/// initial context: the history replayed and quoted, and a note of what did not carry. Nothing
-/// when the Station keeps no ledger, `[ledger] seed_new_runs` is off, the ledger is empty or the
-/// handler cannot start from one; what it did is put on the Operation's timeline.
-pub(super) fn new_run_context(
+/// What a Run that continues a Mission starts from, as far as the Mission's ledger gives it.
+#[derive(Default)]
+pub(super) struct NewRun {
+    /// Pieces of initial context: the history replayed and quoted with a note of what did not
+    /// carry, for a handler that cannot resume from a transcript.
+    pub(super) context: Vec<String>,
+    /// The ledger for the handler to write its harness's transcript from and resume.
+    pub(super) ledger: Option<StartLedger>,
+    /// The tokens the seeded history held and the budget it was fitted to, when the Run is to be
+    /// asked to compact as its first turn.
+    pub(super) compact: Option<(u64, u64)>,
+}
+
+/// What a Run of `handler` that continues Mission `mission` is given of the Mission's ledger.
+/// `native` is whether the harness runs on the host its handler runs on, so the handler can
+/// write the transcript where the harness resumes from it; `can_compact` is whether the handler
+/// carries out a compaction command. Nothing when the Station keeps no ledger, `[ledger]
+/// seed_new_runs` is off, the ledger is empty or the handler cannot start from one; what it did
+/// is put on the Operation's timeline.
+pub(super) fn new_run_start(
     state: &DaemonState,
     operation: Option<&str>,
     mission: &str,
     handler: &str,
-) -> Vec<String> {
+    (native, can_compact): (bool, bool),
+) -> NewRun {
     let settings = state.station.limits().ledger.clone();
     if !settings.keep || !settings.seed_new_runs {
-        return Vec::new();
+        return NewRun::default();
     }
     let ledger = match state.intake.run_ledger(mission) {
         Ok(Some(ledger)) if !ledger.lines.is_empty() => ledger,
-        Ok(_) => return Vec::new(),
+        Ok(_) => return NewRun::default(),
         Err(error) => {
             eprintln!("ai6: Mission {mission}: its Run ledger could not be read: {error}");
-            return Vec::new();
+            return NewRun::default();
         }
     };
-    let (context, said) = context_of(&ledger, handler, settings.seed_bytes.get());
+    let window = settings.seed_bytes.get();
+    let (start, said) = seed_of(
+        &ledger,
+        handler,
+        (window, settings.compact_first && can_compact),
+        native,
+    );
     if let Some(operation) = operation {
         let event = TimelineEvent::new("ledger", "seeded", operation, state.clock.now() as f64)
             .mission(mission)
             .detail("detail", said);
         let _ = state.intake.record_event(&event);
     }
-    context
+    start
 }
 
-/// The context a ledger gives a new Run of `handler`, and a sentence for the timeline.
-fn context_of(
+/// What a ledger gives a new Run of `handler`, and a sentence for the timeline. `compact` is
+/// whether a Run that got only part of the history is asked to compact first.
+fn seed_of(
     ledger: &crate::directorates::registry::ledgers::RunLedger,
     handler: &str,
-    window: Option<u64>,
-) -> (Vec<String>, String) {
-    use crate::directorates::section_00::ledger_seed::{ANTIGRAVITY, SeedRequest, Seeding, seed};
+    (window, compact): (Option<u64>, bool),
+    native: bool,
+) -> (NewRun, String) {
+    use crate::directorates::section_00::ledger_seed::{
+        ANTIGRAVITY, CLAUDE, CODEX, SeedRequest, Seeding, seed,
+    };
     let session = derived_uuid(&ledger.mission, "ai6-seed", 0);
-    // The ledger is replayed as context for every handler that can take it: a harness's own
-    // transcript is the handlers' to write, and each reads the quoted history the same way.
-    let target = if handler == ANTIGRAVITY {
-        ANTIGRAVITY
-    } else {
-        "acp"
+    // The harness's own transcript is the handler's to write, so only a handler whose harness
+    // runs beside it takes the ledger itself; every other handler reads the quoted history.
+    let target = match handler {
+        ANTIGRAVITY => ANTIGRAVITY,
+        CLAUDE | CODEX if native => handler,
+        _ => "acp",
     };
     let seeded = match seed(
         ledger,
         &SeedRequest::new(target, "/", &session).window(window),
     ) {
         Ok(seeded) => seeded,
-        Err(error) => return (Vec::new(), format!("the ledger was not used: {error}")),
-    };
-    match &seeded.seeding {
-        Seeding::Context { text } => {
-            let mut pieces = vec![text.clone()];
-            let mut note = String::from(
-                "The history above is what this Mission's earlier Runs were asked and answered.",
+        Err(error) => {
+            return (
+                NewRun::default(),
+                format!("the ledger was not used: {error}"),
             );
-            if seeded.dropped_turns > 0 {
-                note.push_str(&format!(
-                    " It holds only the newest turns: {} older ones did not fit, so compact your \
-                     conversation before you go on.",
-                    seeded.dropped_turns
-                ));
-            }
-            if !seeded.losses.is_empty() {
-                note.push_str(&format!(" Not carried over: {}.", seeded.losses.join("; ")));
-            }
-            pieces.push(note);
-            let said = format!(
-                "started from the ledger ({} turns left out); not carried: {}",
-                seeded.dropped_turns,
-                if seeded.losses.is_empty() {
-                    "nothing reported".to_owned()
-                } else {
-                    seeded.losses.join("; ")
-                }
-            );
-            (pieces, said)
         }
-        Seeding::Refused { reason } => (Vec::new(), format!("the ledger was not used: {reason}")),
-        _ => (Vec::new(), "the ledger was not used".to_owned()),
+    };
+    let said = seeded.timeline_summary();
+    match &seeded.seeding {
+        Seeding::Transcript { .. } => {
+            let compacting = compact && seeded.compact_first();
+            let held: u64 = ledger.lines.iter().map(|line| line.len() as u64).sum();
+            (
+                NewRun {
+                    context: seeded.transcript_note(compacting).into_iter().collect(),
+                    // The handler names the session: each start writes a transcript of its own, and
+                    // one already written is never replaced.
+                    ledger: Some(StartLedger::from_run_ledger(ledger, window)),
+                    compact: compacting.then(|| (held / 4, window.unwrap_or(held) / 4)),
+                },
+                said,
+            )
+        }
+        Seeding::Context { text } => (
+            NewRun {
+                context: vec![text.clone(), seeded.replay_note()],
+                ..NewRun::default()
+            },
+            said,
+        ),
+        Seeding::Refused { reason } => (
+            NewRun::default(),
+            format!("the ledger was not used: {reason}"),
+        ),
     }
 }
 
@@ -452,16 +481,30 @@ impl LedgerBook {
         mission: &str,
         work: impl FnOnce(&mut MissionLedger) -> T,
     ) -> Option<T> {
+        self.with_in(state, mission, None, work)
+    }
+
+    /// [`Self::with`] for a ledger that belongs to `operation` when `mission` is no Mission of
+    /// this Station (a charge's standing Run).
+    fn with_in<T>(
+        &self,
+        state: &DaemonState,
+        mission: &str,
+        operation: Option<&str>,
+        work: impl FnOnce(&mut MissionLedger) -> T,
+    ) -> Option<T> {
         let settings = state.station.limits().ledger.clone();
         if !settings.keep {
             return None;
         }
         let mut missions = self.missions.lock().ok()?;
         if !missions.contains_key(mission) {
-            let operation =
-                state.missions.lock().ok().and_then(|missions| {
+            let operation = match operation {
+                Some(operation) => operation.to_owned(),
+                None => state.missions.lock().ok().and_then(|missions| {
                     missions.get(mission).and_then(|m| m.operation_id.clone())
-                })?;
+                })?,
+            };
             let secrets = state
                 .runs
                 .lock()
@@ -512,6 +555,36 @@ impl LedgerBook {
     ) {
         self.with(state, mission, |ledger| {
             ledger.event(run, event, unix_now());
+            if ledger.due() {
+                ledger.write(state.intake.as_ref(), unix_now());
+            }
+        });
+    }
+
+    /// A prompt sent to the standing Run of the charge `key` of `operation`.
+    pub(super) fn standing_prompt(
+        &self,
+        state: &DaemonState,
+        (key, operation): (&str, &str),
+        text: &str,
+    ) {
+        self.with_in(state, key, Some(operation), |ledger| {
+            ledger.prompt(None, text, unix_now());
+            if ledger.due() {
+                ledger.write(state.intake.as_ref(), unix_now());
+            }
+        });
+    }
+
+    /// An event of the standing Run of the charge `key` of `operation`.
+    pub(super) fn standing_event(
+        &self,
+        state: &DaemonState,
+        (key, operation): (&str, &str),
+        event: &AgentEvent,
+    ) {
+        self.with_in(state, key, Some(operation), |ledger| {
+            ledger.event(None, event, unix_now());
             if ledger.due() {
                 ledger.write(state.intake.as_ref(), unix_now());
             }
@@ -613,7 +686,8 @@ mod tests {
     #[test]
     fn a_new_run_is_given_the_history_quoted_and_what_did_not_carry() {
         let ledger = held([turn("first question", "an answer"), turn("second", "more")].concat());
-        let (pieces, said) = context_of(&ledger, "claude", None);
+        let (start, said) = seed_of(&ledger, "claude", (None, false), false);
+        let pieces = start.context;
         assert_eq!(pieces.len(), 2, "{pieces:?}");
         assert!(
             pieces[0]
@@ -635,7 +709,8 @@ mod tests {
             ]
             .concat(),
         );
-        let (pieces, said) = context_of(&ledger, "codex", Some(1_500));
+        let (start, said) = seed_of(&ledger, "codex", (Some(1_500), false), false);
+        let pieces = start.context;
         assert!(pieces[0].contains("second") && !pieces[0].contains("first question"));
         assert!(
             pieces[1].contains("compact your conversation"),
@@ -648,12 +723,62 @@ mod tests {
     #[test]
     fn antigravity_is_refused_and_a_broken_ledger_is_not_used() {
         let ledger = held(turn("q", "a"));
-        let (pieces, said) = context_of(&ledger, "antigravity", None);
+        let (start, said) = seed_of(&ledger, "antigravity", (None, false), false);
+        let pieces = start.context;
         assert!(pieces.is_empty());
         assert!(said.contains("no writer"), "{said}");
         let broken = held(vec!["not json".into()]);
-        let (pieces, said) = context_of(&broken, "claude", None);
+        let (start, said) = seed_of(&broken, "claude", (None, false), true);
+        let pieces = start.context;
         assert!(pieces.is_empty() && said.contains("not used"), "{said}");
+    }
+
+    #[test]
+    fn a_claude_or_codex_run_beside_its_harness_takes_the_ledger_not_the_text() {
+        let ledger = held([turn("first question", "an answer"), turn("second", "more")].concat());
+        for handler in ["claude", "codex"] {
+            let (start, said) = seed_of(&ledger, handler, (None, true), true);
+            let seed = start.ledger.expect("the handler is given the ledger");
+            assert_eq!(seed.lines.len(), ledger.lines.len());
+            assert!(seed.session.is_none(), "the handler names a fresh session");
+            assert!(start.context.is_empty(), "{:?}", start.context);
+            assert_eq!(start.compact, None);
+            assert!(said.starts_with("started from the ledger"), "{said}");
+            // Where the harness runs away from its handler, the history goes as text instead.
+            let (remote, _) = seed_of(&ledger, handler, (None, true), false);
+            assert!(remote.ledger.is_none() && remote.context.len() == 2);
+        }
+    }
+
+    #[test]
+    fn a_ledger_past_the_window_has_the_new_run_compact_first_when_allowed() {
+        let ledger = held(
+            [
+                turn("first question", &"x".repeat(2_000)),
+                turn("second", "ok"),
+            ]
+            .concat(),
+        );
+        let (compacting, _) = seed_of(&ledger, "codex", (Some(1_500), true), true);
+        assert!(compacting.compact.is_some(), "asked to compact first");
+        assert!(
+            compacting
+                .context
+                .iter()
+                .all(|piece| !piece.contains("compact your conversation")),
+            "{:?}",
+            compacting.context
+        );
+        // Off, or a handler that cannot, the Run is told to compact itself instead.
+        let (told, _) = seed_of(&ledger, "codex", (Some(1_500), false), true);
+        assert_eq!(told.compact, None);
+        assert!(
+            told.context
+                .iter()
+                .any(|piece| piece.contains("compact your conversation")),
+            "{:?}",
+            told.context
+        );
     }
 
     fn stored(registry: &FileRegistry) -> coqui_acp_history::Document {

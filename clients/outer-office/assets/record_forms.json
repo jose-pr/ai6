@@ -13082,6 +13082,12 @@
               "title": "Start new Runs from the ledger",
               "description": "Whether a Run that continues a lost one, moves to another route or is moved by a person starts from the Mission's ledger. Off, it gets the hand-off note alone.",
               "default": true
+            },
+            "compact_first": {
+              "type": "boolean",
+              "title": "Compact a seeded Run first",
+              "description": "Whether a Run started from a ledger larger than `seed_bytes` is asked to compact as its first turn, with the harness's own command, before it takes its brief. Off, it starts with the newest turns and the brief at once, and its context says the rest was left out.",
+              "default": true
             }
           },
           "additionalProperties": false,
@@ -13093,7 +13099,8 @@
             "batch_wait": 2.0,
             "redact_issued_secrets": true,
             "seed_bytes": 393216,
-            "seed_new_runs": true
+            "seed_new_runs": true,
+            "compact_first": true
           }
         },
         "peers": {

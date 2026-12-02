@@ -1054,10 +1054,18 @@ holds the ledger, a Station other than the one that lost the Run seeds it the sa
 that moves to another Agent's route, or that a person moves, is a new run of the same Mission
 and starts the same way. What was done goes on the Operation's timeline (`ledger`, `seeded`).
 `[ledger] seed_new_runs` off leaves the hand-off note alone; the Antigravity CLI has no writer
-for its transcript yet, so its Runs always do. The handler crates `coqui-acp-claude` and
-`coqui-acp-codex` can write a harness's own transcript from the ledger
-(`ai6::directorates::section_00::ledger_seed`); the Station gives every handler the replay for
-now.
+for its transcript yet, so its Runs always do.
+
+A Claude Code or Codex Run whose harness runs beside its handler (this host, or a field runner on
+its Theater) does not get the replay: its handler writes the harness's own transcript from the
+ledger (Claude Code's project transcript, a Codex rollout; earlier tool calls with their input
+and output, by the standard tool table where the target has an equivalent, as a note where it
+has none) and starts by resuming it. The note after it lists what did not carry over. When the
+window left turns out and `[ledger] compact_first` is on (the default), the Run is asked to
+compact as its first turn, with the harness's own command, and takes its brief once that is
+done; off, or for a handler that cannot compact, the note asks the Run to compact itself. A
+harness that runs on a remote Theater away from its handler (no field runner) gets the replay as
+context, as every other handler does.
 
 The work survives only if it was **checkpointed**. With `workspace.settings.checkpoint_remote` set
 (see [Operations](operations.md#workspace)), the Station saves each running Run's safe

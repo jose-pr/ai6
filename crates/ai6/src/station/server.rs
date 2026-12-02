@@ -6074,13 +6074,21 @@ async fn start_mission(
         initial_context.push(recovery::hand_off(lost, work));
     }
     // A Run that continues an earlier one starts from the Mission's ledger as well as the note.
+    let mut seed_ledger = None;
+    let mut seed_compact = None;
     if earlier.is_some() {
-        initial_context.extend(ledger::new_run_context(
+        let can_compact =
+            compaction::declared(&state, &handler_provider, Some(&handler_settings)).compact;
+        let started = ledger::new_run_start(
             &state,
             mission.operation_id.as_deref(),
             mission_id.as_str(),
             &handler_provider,
-        ));
+            (!wrapped, can_compact),
+        );
+        initial_context.extend(started.context);
+        seed_ledger = started.ledger;
+        seed_compact = started.compact;
     }
     initial_context.extend(request.initial_context);
     let configured = credentials::run_environment(
@@ -6498,7 +6506,7 @@ async fn start_mission(
         state.intake.limits().runs.prompt_excerpt_chars.or_max(),
     );
     let resumed_from = resume_from.as_ref().map(|id| id.as_str().to_owned());
-    let start_request = AgentStart {
+    let mut start_request = AgentStart {
         mission_id: mission.mission_id,
         agent_id: agent.id,
         prompt: task,
@@ -6518,11 +6526,17 @@ async fn start_mission(
         assistant: None,
         overlays: issued_overlays,
         loadout: run_loadout,
-        ledger: None,
+        ledger: seed_ledger,
     };
     let resuming = resume_from.is_some();
     let ledger_prompt = start_request.prompt.clone();
+    // A Run seeded from a ledger that did not fit its window starts with no brief and is
+    // compacted first; its brief is sent once the conversation has been shortened.
+    let shorten_first = shorten_first.or(seed_compact.filter(|_| !resuming));
     let window_task = shorten_first.map(|_| start_request.prompt.clone());
+    if seed_compact.is_some() && !resuming {
+        start_request.prompt.clear();
+    }
     let launch = match resume_from {
         Some(run_id) => {
             let mut request = standing::resume_request(start_request, run_id);
