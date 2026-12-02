@@ -14,7 +14,8 @@ use common::{Heard, KINDS as WITH_CREDENTIAL, fake, grant, provider, spawner, st
 use coqui_acp_api::AccountKeeper as _;
 use coqui_acp_api::guatiao::Status;
 use coqui_acp_api::{
-    AccountGrant, AccountModelsQuery, AccountProvider, AccountUsageQuery, RenewRequest, WatchRequest,
+    AccountGrant, AccountModelsQuery, AccountProvider, AccountUsageQuery, RenewRequest,
+    WatchRequest,
 };
 use coqui_acp_claude::{AccountSettings as ClaudeSettings, ClaudeAccounts};
 use coqui_acp_codex::{AccountSettings as CodexSettings, CodexAccounts};
