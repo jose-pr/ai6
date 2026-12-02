@@ -1606,6 +1606,14 @@ pub fn ai6::directorates::m::deliverables::InvalidDeliverable::fmt(&self, &mut c
 pub fn ai6::directorates::m::deliverables::declared(&[alloc::string::String], &ai6::directorates::registry::brief_data::BriefData) -> core::result::Result<alloc::vec::Vec<ai6::directorates::m::deliverables::Deliverable>, ai6::directorates::m::deliverables::InvalidDeliverable>
 pub fn ai6::directorates::m::deliverables::parse_all(&[alloc::string::String]) -> core::result::Result<alloc::vec::Vec<ai6::directorates::m::deliverables::Deliverable>, ai6::directorates::m::deliverables::InvalidDeliverable>
 pub mod ai6::directorates::m::guides
+pub enum ai6::directorates::m::guides::GuideTopics
+pub ai6::directorates::m::guides::GuideTopics::Csv(alloc::string::String)
+pub ai6::directorates::m::guides::GuideTopics::List(alloc::vec::Vec<alloc::string::String>)
+#[non_exhaustive] pub struct ai6::directorates::m::guides::GuideFrontMatter
+pub ai6::directorates::m::guides::GuideFrontMatter::kind: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::guides::GuideFrontMatter::summary: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::guides::GuideFrontMatter::title: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::guides::GuideFrontMatter::topics: core::option::Option<ai6::directorates::m::guides::GuideTopics>
 pub const ai6::directorates::m::guides::ID_PREFIX: &str
 pub fn ai6::directorates::m::guides::body(&str) -> &str
 pub fn ai6::directorates::m::guides::built_in() -> &'static [ai6::directorates::registry::reports::Report]
@@ -1841,6 +1849,17 @@ pub ai6::directorates::m::knowledge::KnowledgeTarget::Existing::revision: u64
 pub ai6::directorates::m::knowledge::KnowledgeTarget::New
 pub ai6::directorates::m::knowledge::KnowledgeTarget::New::kind: alloc::string::String
 pub ai6::directorates::m::knowledge::KnowledgeTarget::New::scope: ai6::directorates::registry::reports::ReportScope
+#[non_exhaustive] pub struct ai6::directorates::m::knowledge::KnowledgeBrief
+pub ai6::directorates::m::knowledge::KnowledgeBrief::exposed: bool
+pub ai6::directorates::m::knowledge::KnowledgeBrief::id: alloc::string::String
+pub ai6::directorates::m::knowledge::KnowledgeBrief::kind: alloc::string::String
+pub ai6::directorates::m::knowledge::KnowledgeBrief::revision: u64
+pub ai6::directorates::m::knowledge::KnowledgeBrief::scope: ai6::directorates::registry::reports::ReportScope
+pub ai6::directorates::m::knowledge::KnowledgeBrief::state: ai6::directorates::registry::reports::ReportState
+pub ai6::directorates::m::knowledge::KnowledgeBrief::summary: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::knowledge::KnowledgeBrief::title: alloc::string::String
+pub ai6::directorates::m::knowledge::KnowledgeBrief::topics: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::m::knowledge::KnowledgeBrief::updated: f64
 #[non_exhaustive] pub struct ai6::directorates::m::knowledge::KnowledgeChange
 pub ai6::directorates::m::knowledge::KnowledgeChange::compartments: core::option::Option<alloc::vec::Vec<alloc::string::String>>
 pub ai6::directorates::m::knowledge::KnowledgeChange::summary: core::option::Option<alloc::string::String>
@@ -1856,6 +1875,36 @@ pub fn ai6::directorates::m::knowledge::KnowledgeChange::with_compartments(self,
 #[non_exhaustive] pub struct ai6::directorates::m::knowledge::KnowledgeSearch
 pub ai6::directorates::m::knowledge::KnowledgeSearch::hits: alloc::vec::Vec<ai6::directorates::registry::reports::Report>
 pub ai6::directorates::m::knowledge::KnowledgeSearch::total: usize
+#[non_exhaustive] pub struct ai6::directorates::m::knowledge::KnowledgeSummaries
+pub ai6::directorates::m::knowledge::KnowledgeSummaries::not_shown: usize
+pub ai6::directorates::m::knowledge::KnowledgeSummaries::reports: alloc::vec::Vec<ai6::directorates::m::knowledge::KnowledgeSummary>
+#[non_exhaustive] pub struct ai6::directorates::m::knowledge::KnowledgeSummary
+pub ai6::directorates::m::knowledge::KnowledgeSummary::exposed: bool
+pub ai6::directorates::m::knowledge::KnowledgeSummary::id: alloc::string::String
+pub ai6::directorates::m::knowledge::KnowledgeSummary::kind: alloc::string::String
+pub ai6::directorates::m::knowledge::KnowledgeSummary::revision: u64
+pub ai6::directorates::m::knowledge::KnowledgeSummary::scope: ai6::directorates::registry::reports::ReportScope
+pub ai6::directorates::m::knowledge::KnowledgeSummary::summary: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::knowledge::KnowledgeSummary::title: alloc::string::String
+#[non_exhaustive] pub struct ai6::directorates::m::knowledge::KnowledgeView
+pub ai6::directorates::m::knowledge::KnowledgeView::compartments: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::m::knowledge::KnowledgeView::created: f64
+pub ai6::directorates::m::knowledge::KnowledgeView::exposed: bool
+pub ai6::directorates::m::knowledge::KnowledgeView::exposures: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::m::knowledge::KnowledgeView::filer: ai6::directorates::registry::reports::ReportFiler
+pub ai6::directorates::m::knowledge::KnowledgeView::id: alloc::string::String
+pub ai6::directorates::m::knowledge::KnowledgeView::kind: alloc::string::String
+pub ai6::directorates::m::knowledge::KnowledgeView::proposes: core::option::Option<ai6::directorates::registry::reports::ReportProposes>
+pub ai6::directorates::m::knowledge::KnowledgeView::revision: u64
+pub ai6::directorates::m::knowledge::KnowledgeView::scope: ai6::directorates::registry::reports::ReportScope
+pub ai6::directorates::m::knowledge::KnowledgeView::state: ai6::directorates::registry::reports::ReportState
+pub ai6::directorates::m::knowledge::KnowledgeView::summary: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::knowledge::KnowledgeView::text: alloc::string::String
+pub ai6::directorates::m::knowledge::KnowledgeView::title: alloc::string::String
+pub ai6::directorates::m::knowledge::KnowledgeView::topics: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::m::knowledge::KnowledgeView::untrusted: bool
+pub ai6::directorates::m::knowledge::KnowledgeView::updated: f64
+pub ai6::directorates::m::knowledge::KnowledgeView::updated_by: core::option::Option<alloc::string::String>
 #[non_exhaustive] pub struct ai6::directorates::m::knowledge::KnowledgeWritten
 pub ai6::directorates::m::knowledge::KnowledgeWritten::before: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::knowledge::KnowledgeWritten::report: ai6::directorates::registry::reports::Report
@@ -1879,17 +1928,17 @@ pub fn ai6::directorates::m::knowledge::KnowledgeCaller::run(&self) -> core::opt
 pub fn ai6::directorates::m::knowledge::KnowledgeCaller::saw_marked(&self, &str)
 pub fn ai6::directorates::m::knowledge::KnowledgeCaller::writes_scope(&self, &ai6::directorates::registry::reports::ReportScope) -> ai6::directorates::m::knowledge::KnowledgeRight
 pub fn ai6::directorates::m::knowledge::bounded(&str, ai6::bounds::Limit) -> alloc::string::String
-pub fn ai6::directorates::m::knowledge::brief_json(&ai6::directorates::registry::reports::Report) -> serde_json::value::Value
 pub fn ai6::directorates::m::knowledge::decide_proposal(&dyn ai6::directorates::registry::backend::RegistryBackend, &dyn ai6::directorates::m::knowledge::KnowledgeCaller, &ai6::directorates::m::reports::ReportRules<'_>, &str, bool, &str) -> core::result::Result<ai6::directorates::registry::reports::Report, ai6::directorates::m::knowledge::KnowledgeRefusal>
-pub fn ai6::directorates::m::knowledge::fenced(&str, &serde_json::value::Value) -> alloc::string::String
+pub fn ai6::directorates::m::knowledge::fenced<T: serde_core::ser::Serialize + ?core::marker::Sized>(&str, &T) -> alloc::string::String
 pub fn ai6::directorates::m::knowledge::forget_report(&dyn ai6::directorates::registry::backend::RegistryBackend, &dyn ai6::directorates::m::knowledge::KnowledgeCaller, &ai6::directorates::m::reports::ReportRules<'_>, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::m::knowledge::KnowledgeForgotten, ai6::directorates::m::knowledge::KnowledgeRefusal>
-pub fn ai6::directorates::m::knowledge::knowledge_json(&ai6::directorates::registry::reports::Report) -> serde_json::value::Value
+pub fn ai6::directorates::m::knowledge::knowledge_brief(&ai6::directorates::registry::reports::Report) -> ai6::directorates::m::knowledge::KnowledgeBrief
+pub fn ai6::directorates::m::knowledge::knowledge_view(&ai6::directorates::registry::reports::Report) -> ai6::directorates::m::knowledge::KnowledgeView
 pub fn ai6::directorates::m::knowledge::list_reports(&dyn ai6::directorates::registry::backend::RegistryBackend, &dyn ai6::directorates::m::knowledge::KnowledgeCaller, &ai6::directorates::m::reports::ReportRules<'_>, &ai6::directorates::registry::reports::ReportScope) -> core::result::Result<alloc::vec::Vec<ai6::directorates::registry::reports::Report>, ai6::directorates::m::knowledge::KnowledgeRefusal>
 pub fn ai6::directorates::m::knowledge::prior_revisions(&dyn ai6::directorates::registry::backend::RegistryBackend, &dyn ai6::directorates::m::knowledge::KnowledgeCaller, &ai6::directorates::m::reports::ReportRules<'_>, &str) -> core::result::Result<alloc::vec::Vec<ai6::directorates::registry::reports::Report>, ai6::directorates::m::knowledge::KnowledgeRefusal>
 pub fn ai6::directorates::m::knowledge::read_report(&dyn ai6::directorates::registry::backend::RegistryBackend, &dyn ai6::directorates::m::knowledge::KnowledgeCaller, &ai6::directorates::m::reports::ReportRules<'_>, &str) -> core::result::Result<ai6::directorates::registry::reports::Report, ai6::directorates::m::knowledge::KnowledgeRefusal>
 pub fn ai6::directorates::m::knowledge::search_reports(&dyn ai6::directorates::registry::backend::RegistryBackend, &dyn ai6::directorates::m::knowledge::KnowledgeCaller, &ai6::directorates::m::reports::ReportRules<'_>, &ai6::directorates::registry::knowledge::ReportQuery, &ai6::directorates::registry::limits::ReportLimits) -> core::result::Result<ai6::directorates::m::knowledge::KnowledgeSearch, ai6::directorates::m::knowledge::KnowledgeRefusal>
 pub fn ai6::directorates::m::knowledge::search_reports_among(&dyn ai6::directorates::registry::backend::RegistryBackend, &dyn ai6::directorates::m::knowledge::KnowledgeCaller, &ai6::directorates::m::reports::ReportRules<'_>, &ai6::directorates::registry::knowledge::ReportQuery, &ai6::directorates::registry::limits::ReportLimits, &[ai6::directorates::registry::reports::Report]) -> core::result::Result<ai6::directorates::m::knowledge::KnowledgeSearch, ai6::directorates::m::knowledge::KnowledgeRefusal>
-pub fn ai6::directorates::m::knowledge::summaries_for_a_model(&[ai6::directorates::registry::reports::Report], ai6::bounds::Limit, impl core::ops::function::Fn(&serde_json::value::Value) -> alloc::string::String) -> core::option::Option<alloc::string::String>
+pub fn ai6::directorates::m::knowledge::summaries_for_a_model(&[ai6::directorates::registry::reports::Report], ai6::bounds::Limit, impl core::ops::function::Fn(&ai6::directorates::m::knowledge::KnowledgeSummaries) -> alloc::string::String) -> core::option::Option<alloc::string::String>
 pub fn ai6::directorates::m::knowledge::write_report(&dyn ai6::directorates::registry::backend::RegistryBackend, &dyn ai6::directorates::m::knowledge::KnowledgeCaller, &ai6::directorates::m::reports::ReportRules<'_>, ai6::directorates::m::knowledge::KnowledgeChange) -> core::result::Result<ai6::directorates::m::knowledge::KnowledgeOutcome, ai6::directorates::m::knowledge::KnowledgeRefusal>
 pub mod ai6::directorates::m::limits
 #[non_exhaustive] pub enum ai6::directorates::m::limits::OnLimit
@@ -2213,17 +2262,90 @@ pub fn ai6::directorates::m::recovery::adopter(&ai6::directorates::m::placement:
 pub fn ai6::directorates::m::recovery::reattach_delay(u32, &ai6::station::limits::RecoveryLimits) -> core::time::Duration
 pub mod ai6::directorates::m::report_document
 pub struct ai6::directorates::m::report_document::ReportDocument
-pub ai6::directorates::m::report_document::ReportDocument::fields: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub ai6::directorates::m::report_document::ReportDocument::fields: ai6::directorates::m::report_document::ReportFrontMatter
 pub ai6::directorates::m::report_document::ReportDocument::text: alloc::string::String
+#[non_exhaustive] pub struct ai6::directorates::m::report_document::ReportFrontMatter
+pub ai6::directorates::m::report_document::ReportFrontMatter::assessment: core::option::Option<ai6::directorates::registry::reports::ReportAssessment>
+pub ai6::directorates::m::report_document::ReportFrontMatter::classification: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::report_document::ReportFrontMatter::compartments: core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub ai6::directorates::m::report_document::ReportFrontMatter::created: core::option::Option<f64>
+pub ai6::directorates::m::report_document::ReportFrontMatter::deadline: core::option::Option<f64>
+pub ai6::directorates::m::report_document::ReportFrontMatter::exposed: core::option::Option<bool>
+pub ai6::directorates::m::report_document::ReportFrontMatter::filer: core::option::Option<ai6::directorates::registry::reports::ReportFiler>
+pub ai6::directorates::m::report_document::ReportFrontMatter::from: core::option::Option<f64>
+pub ai6::directorates::m::report_document::ReportFrontMatter::handling: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::report_document::ReportFrontMatter::id: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::report_document::ReportFrontMatter::kind: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::report_document::ReportFrontMatter::links: core::option::Option<alloc::vec::Vec<ai6::directorates::registry::reports::ReportLink>>
+pub ai6::directorates::m::report_document::ReportFrontMatter::priority: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::report_document::ReportFrontMatter::proposes: core::option::Option<ai6::directorates::registry::reports::ReportProposes>
+pub ai6::directorates::m::report_document::ReportFrontMatter::reliability: core::option::Option<ai6::directorates::registry::reports::Reliability>
+pub ai6::directorates::m::report_document::ReportFrontMatter::resolution: core::option::Option<ai6::directorates::registry::reports::ReportResolution>
+pub ai6::directorates::m::report_document::ReportFrontMatter::revision: core::option::Option<u64>
+pub ai6::directorates::m::report_document::ReportFrontMatter::scope: core::option::Option<ai6::directorates::registry::reports::ReportScope>
+pub ai6::directorates::m::report_document::ReportFrontMatter::severity: core::option::Option<ai6::directorates::registry::logbook::Severity>
+pub ai6::directorates::m::report_document::ReportFrontMatter::sight: core::option::Option<ai6::directorates::m::reports::ReportSight>
+pub ai6::directorates::m::report_document::ReportFrontMatter::source: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::report_document::ReportFrontMatter::state: core::option::Option<ai6::directorates::registry::reports::ReportState>
+pub ai6::directorates::m::report_document::ReportFrontMatter::sub_source: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::report_document::ReportFrontMatter::summary: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::report_document::ReportFrontMatter::tearline: core::option::Option<ai6::directorates::registry::reports::Tearline>
+pub ai6::directorates::m::report_document::ReportFrontMatter::title: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::report_document::ReportFrontMatter::topics: core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub ai6::directorates::m::report_document::ReportFrontMatter::untrusted: core::option::Option<bool>
+pub ai6::directorates::m::report_document::ReportFrontMatter::updated: core::option::Option<f64>
+pub ai6::directorates::m::report_document::ReportFrontMatter::updated_by: core::option::Option<alloc::string::String>
 pub fn ai6::directorates::m::report_document::read(&str) -> core::result::Result<ai6::directorates::m::report_document::ReportDocument, alloc::string::String>
 pub mod ai6::directorates::m::reports
 #[non_exhaustive] pub enum ai6::directorates::m::reports::ReportSight
 pub ai6::directorates::m::reports::ReportSight::Content
 pub ai6::directorates::m::reports::ReportSight::Markings
 pub ai6::directorates::m::reports::ReportSight::Tearline
+#[non_exhaustive] pub enum ai6::directorates::m::reports::ReportView
+pub ai6::directorates::m::reports::ReportView::Content(alloc::boxed::Box<ai6::directorates::m::reports::ReportContentView>)
+pub ai6::directorates::m::reports::ReportView::Markings(ai6::directorates::m::reports::ReportMarkingsView)
+pub ai6::directorates::m::reports::ReportView::Tearline(alloc::boxed::Box<ai6::directorates::m::reports::ReportTearlineView>)
+impl ai6::directorates::m::reports::ReportView
+pub fn ai6::directorates::m::reports::ReportView::content(&self) -> core::option::Option<&ai6::directorates::m::reports::ReportContentView>
+pub fn ai6::directorates::m::reports::ReportView::id(&self) -> &str
+pub fn ai6::directorates::m::reports::ReportView::scope(&self) -> &ai6::directorates::registry::reports::ReportScope
+pub fn ai6::directorates::m::reports::ReportView::sight(&self) -> ai6::directorates::m::reports::ReportSight
+pub fn ai6::directorates::m::reports::ReportView::text(&self) -> core::option::Option<&str>
 pub struct ai6::directorates::m::reports::LinkFiling
 pub ai6::directorates::m::reports::LinkFiling::id: alloc::string::String
 pub ai6::directorates::m::reports::LinkFiling::kind: alloc::string::String
+#[non_exhaustive] pub struct ai6::directorates::m::reports::ReportContentView
+pub ai6::directorates::m::reports::ReportContentView::assessment: core::option::Option<ai6::directorates::registry::reports::ReportAssessment>
+pub ai6::directorates::m::reports::ReportContentView::classification: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::reports::ReportContentView::compartments: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::m::reports::ReportContentView::created: f64
+pub ai6::directorates::m::reports::ReportContentView::credibility: core::option::Option<u8>
+pub ai6::directorates::m::reports::ReportContentView::deadline: core::option::Option<f64>
+pub ai6::directorates::m::reports::ReportContentView::exposed: bool
+pub ai6::directorates::m::reports::ReportContentView::filer: ai6::directorates::registry::reports::ReportFiler
+pub ai6::directorates::m::reports::ReportContentView::from: core::option::Option<f64>
+pub ai6::directorates::m::reports::ReportContentView::handling: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::reports::ReportContentView::id: alloc::string::String
+pub ai6::directorates::m::reports::ReportContentView::kind: alloc::string::String
+pub ai6::directorates::m::reports::ReportContentView::links: alloc::vec::Vec<ai6::directorates::registry::reports::ReportLink>
+pub ai6::directorates::m::reports::ReportContentView::priority: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::reports::ReportContentView::proposes: core::option::Option<ai6::directorates::registry::reports::ReportProposes>
+pub ai6::directorates::m::reports::ReportContentView::reliability: ai6::directorates::registry::reports::Reliability
+pub ai6::directorates::m::reports::ReportContentView::resolution: core::option::Option<ai6::directorates::registry::reports::ReportResolution>
+pub ai6::directorates::m::reports::ReportContentView::revision: u64
+pub ai6::directorates::m::reports::ReportContentView::scope: ai6::directorates::registry::reports::ReportScope
+pub ai6::directorates::m::reports::ReportContentView::severity: ai6::directorates::registry::logbook::Severity
+pub ai6::directorates::m::reports::ReportContentView::source: alloc::string::String
+pub ai6::directorates::m::reports::ReportContentView::state: ai6::directorates::registry::reports::ReportState
+pub ai6::directorates::m::reports::ReportContentView::sub_source: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::reports::ReportContentView::summary: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::reports::ReportContentView::tearline: core::option::Option<ai6::directorates::registry::reports::Tearline>
+pub ai6::directorates::m::reports::ReportContentView::text: alloc::string::String
+pub ai6::directorates::m::reports::ReportContentView::title: alloc::string::String
+pub ai6::directorates::m::reports::ReportContentView::topics: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::m::reports::ReportContentView::untrusted: bool
+pub ai6::directorates::m::reports::ReportContentView::updated: f64
+pub ai6::directorates::m::reports::ReportContentView::updated_by: core::option::Option<alloc::string::String>
 pub struct ai6::directorates::m::reports::ReportFiling
 pub ai6::directorates::m::reports::ReportFiling::classification: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::reports::ReportFiling::compartments: alloc::vec::Vec<alloc::string::String>
@@ -2247,6 +2369,12 @@ pub ai6::directorates::m::reports::ReportMarkings::classification: core::option:
 pub ai6::directorates::m::reports::ReportMarkings::compartments: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::m::reports::ReportMarkings::handling: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::reports::ReportMarkings::tearline: core::option::Option<ai6::directorates::m::reports::TearlineFiling>
+#[non_exhaustive] pub struct ai6::directorates::m::reports::ReportMarkingsView
+pub ai6::directorates::m::reports::ReportMarkingsView::classification: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::reports::ReportMarkingsView::compartments: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::m::reports::ReportMarkingsView::handling: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::reports::ReportMarkingsView::id: alloc::string::String
+pub ai6::directorates::m::reports::ReportMarkingsView::scope: ai6::directorates::registry::reports::ReportScope
 pub struct ai6::directorates::m::reports::ReportRules<'a>
 pub ai6::directorates::m::reports::ReportRules::clearances: &'a [ai6::directorates::registry::reports::ReportClearance]
 pub ai6::directorates::m::reports::ReportRules::settings: &'a ai6::directorates::m::reports::ReportSettings
@@ -2267,6 +2395,22 @@ pub fn ai6::directorates::m::reports::ReportSettings::permits(&self, &ai6::direc
 pub fn ai6::directorates::m::reports::ReportSettings::rank(&self, core::option::Option<&str>) -> core::option::Option<usize>
 impl core::default::Default for ai6::directorates::m::reports::ReportSettings
 pub fn ai6::directorates::m::reports::ReportSettings::default() -> Self
+#[non_exhaustive] pub struct ai6::directorates::m::reports::ReportTearlineView
+pub ai6::directorates::m::reports::ReportTearlineView::classification: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::reports::ReportTearlineView::compartments: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::m::reports::ReportTearlineView::created: f64
+pub ai6::directorates::m::reports::ReportTearlineView::credibility: core::option::Option<u8>
+pub ai6::directorates::m::reports::ReportTearlineView::deadline: core::option::Option<f64>
+pub ai6::directorates::m::reports::ReportTearlineView::handling: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::reports::ReportTearlineView::id: alloc::string::String
+pub ai6::directorates::m::reports::ReportTearlineView::kind: alloc::string::String
+pub ai6::directorates::m::reports::ReportTearlineView::priority: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::reports::ReportTearlineView::scope: ai6::directorates::registry::reports::ReportScope
+pub ai6::directorates::m::reports::ReportTearlineView::severity: ai6::directorates::registry::logbook::Severity
+pub ai6::directorates::m::reports::ReportTearlineView::state: ai6::directorates::registry::reports::ReportState
+pub ai6::directorates::m::reports::ReportTearlineView::text: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::reports::ReportTearlineView::untrusted: bool
+pub ai6::directorates::m::reports::ReportTearlineView::updated: f64
 pub struct ai6::directorates::m::reports::TearlineFiling
 pub ai6::directorates::m::reports::TearlineFiling::classification: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::reports::TearlineFiling::compartments: alloc::vec::Vec<alloc::string::String>
@@ -2280,7 +2424,7 @@ pub fn ai6::directorates::m::reports::ReportReader::reads_scope(&self, &ai6::dir
 pub fn ai6::directorates::m::reports::ReportReader::subjects(&self) -> alloc::vec::Vec<alloc::string::String>
 pub fn ai6::directorates::m::reports::new_report_id() -> alloc::string::String
 pub fn ai6::directorates::m::reports::remark(&dyn ai6::directorates::m::reports::ReportReader, &mut ai6::directorates::registry::reports::Report, ai6::directorates::m::reports::ReportMarkings, &ai6::directorates::m::reports::ReportRules<'_>) -> core::result::Result<(), alloc::string::String>
-pub fn ai6::directorates::m::reports::report_json(&ai6::directorates::registry::reports::Report, ai6::directorates::m::reports::ReportSight, core::option::Option<&ai6::directorates::registry::reports::ReportSource>) -> serde_json::value::Value
+pub fn ai6::directorates::m::reports::report_view(&ai6::directorates::registry::reports::Report, ai6::directorates::m::reports::ReportSight, core::option::Option<&ai6::directorates::registry::reports::ReportSource>) -> ai6::directorates::m::reports::ReportView
 pub fn ai6::directorates::m::reports::settings(&dyn ai6::directorates::m::config::ConfigProvider) -> core::result::Result<ai6::directorates::m::reports::ReportSettings, ai6::directorates::m::roster::RosterError>
 pub fn ai6::directorates::m::reports::sight(&dyn ai6::directorates::m::reports::ReportReader, &ai6::directorates::registry::reports::Report, &ai6::directorates::m::reports::ReportRules<'_>) -> ai6::directorates::m::reports::ReportSight
 pub mod ai6::directorates::m::retention
@@ -10735,13 +10879,12 @@ pub struct ai6::directorates::section_00::agent::SessionList
 pub ai6::directorates::section_00::agent::SessionList::incomplete: core::option::Option<alloc::string::String>
 pub ai6::directorates::section_00::agent::SessionList::sessions: alloc::vec::Vec<ai6::directorates::section_00::agent::SessionInfo>
 pub struct ai6::directorates::section_00::agent::StartLedger
-pub ai6::directorates::section_00::agent::StartLedger::header: alloc::string::String
-pub ai6::directorates::section_00::agent::StartLedger::lines: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::section_00::agent::StartLedger::document: alloc::boxed::Box<coqui_acp_history::document::Document>
 pub ai6::directorates::section_00::agent::StartLedger::session: core::option::Option<alloc::string::String>
 impl ai6::directorates::section_00::agent::StartLedger
-pub fn ai6::directorates::section_00::agent::StartLedger::document(&self) -> core::result::Result<coqui_acp_history::document::Document, alloc::string::String>
-pub fn ai6::directorates::section_00::agent::StartLedger::fitted(&coqui_acp_history::document::Document, core::option::Option<u64>) -> core::result::Result<Self, alloc::string::String>
-pub fn ai6::directorates::section_00::agent::StartLedger::new(impl core::convert::Into<alloc::string::String>, alloc::vec::Vec<alloc::string::String>) -> Self
+pub fn ai6::directorates::section_00::agent::StartLedger::fitted(&coqui_acp_history::document::Document, core::option::Option<u64>) -> Self
+pub fn ai6::directorates::section_00::agent::StartLedger::from_text(&str) -> core::result::Result<Self, alloc::string::String>
+pub fn ai6::directorates::section_00::agent::StartLedger::new(coqui_acp_history::document::Document) -> Self
 pub fn ai6::directorates::section_00::agent::StartLedger::with_session(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub struct ai6::directorates::section_00::agent::StartOptions
 pub ai6::directorates::section_00::agent::StartOptions::config: ai6::directorates::section_00::agent::Answer<alloc::vec::Vec<ai6::directorates::section_00::agent::ConfigInfo>>
@@ -17563,13 +17706,12 @@ pub ai6::Standing::wall_secs: f64
 impl ai6::directorates::m::scorecard::Standing
 pub fn ai6::directorates::m::scorecard::Standing::count(&self, ai6::directorates::m::scorecard::Judgment) -> u64
 pub struct ai6::StartLedger
-pub ai6::StartLedger::header: alloc::string::String
-pub ai6::StartLedger::lines: alloc::vec::Vec<alloc::string::String>
+pub ai6::StartLedger::document: alloc::boxed::Box<coqui_acp_history::document::Document>
 pub ai6::StartLedger::session: core::option::Option<alloc::string::String>
 impl ai6::directorates::section_00::agent::StartLedger
-pub fn ai6::directorates::section_00::agent::StartLedger::document(&self) -> core::result::Result<coqui_acp_history::document::Document, alloc::string::String>
-pub fn ai6::directorates::section_00::agent::StartLedger::fitted(&coqui_acp_history::document::Document, core::option::Option<u64>) -> core::result::Result<Self, alloc::string::String>
-pub fn ai6::directorates::section_00::agent::StartLedger::new(impl core::convert::Into<alloc::string::String>, alloc::vec::Vec<alloc::string::String>) -> Self
+pub fn ai6::directorates::section_00::agent::StartLedger::fitted(&coqui_acp_history::document::Document, core::option::Option<u64>) -> Self
+pub fn ai6::directorates::section_00::agent::StartLedger::from_text(&str) -> core::result::Result<Self, alloc::string::String>
+pub fn ai6::directorates::section_00::agent::StartLedger::new(coqui_acp_history::document::Document) -> Self
 pub fn ai6::directorates::section_00::agent::StartLedger::with_session(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub struct ai6::StartOptions
 pub ai6::StartOptions::config: ai6::directorates::section_00::agent::Answer<alloc::vec::Vec<ai6::directorates::section_00::agent::ConfigInfo>>
