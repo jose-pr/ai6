@@ -1559,17 +1559,6 @@ async fn handle_permission(
         Action::Ask => {}
     }
 
-    // Only so many requests wait for the person at once; the agent's next one is refused.
-    let waiting = assistant
-        .desk()
-        .pending_permissions
-        .keys()
-        .filter(|(conversation, _)| *conversation == conversation_id)
-        .count();
-    if !cfg.own_agent.pending_permissions.allows(waiting + 1) {
-        return select_outcome(reject_opt.as_deref());
-    }
-
     let request_id = format!("perm-{}", Uuid::new_v4().simple());
     let (tx, rx) = oneshot::channel::<Option<bool>>();
     let bounds = cfg.bounds();
@@ -1590,6 +1579,16 @@ async fn handle_permission(
 
     {
         let mut desk = assistant.desk();
+        // Only so many requests wait for the person at once; the agent's next one is refused.
+        // The count and the insert are under one lock, so a burst cannot pass the cap together.
+        let waiting = desk
+            .pending_permissions
+            .keys()
+            .filter(|(conversation, _)| *conversation == conversation_id)
+            .count();
+        if !cfg.own_agent.pending_permissions.allows(waiting + 1) {
+            return select_outcome(reject_opt.as_deref());
+        }
         if let Some(conv) = desk.store.conversations.get_mut(&conversation_id) {
             conv.push(
                 Entry {

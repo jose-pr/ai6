@@ -1764,3 +1764,21 @@ async fn an_agent_with_only_laxer_modes_is_never_moved_to_one_when_the_person_ch
     relay.finished().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_burst_of_permission_requests_on_many_threads_never_leaves_more_than_the_cap_waiting() {
+    let (served, mut relay, link_id) = setup_confirmed_agent(
+        own_agent_config(json!({"permission_timeout": 0.5})),
+        &[("FAKE_ASK", "execute"), ("FAKE_ASK_FLOOD", "24")],
+    )
+    .await;
+    let (mut socket, _) = open_ws_with_hello(&served, own_agent_hello(&served, &link_id)).await;
+    ws_send(&mut socket, json!({"type": "message", "text": "flood"})).await;
+    let frames = collect_until_idle(&mut socket).await;
+    let cards = frames
+        .iter()
+        .filter(|f| f["type"] == "entry" && f["entry"]["role"] == "permission")
+        .count();
+    assert_eq!(cards, 2, "the default cap is two: {frames:?}");
+    relay.finished().await;
+}
+
