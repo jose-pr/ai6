@@ -1192,8 +1192,9 @@ fn offered_modes(assistant: &Assistant, conversation_id: &str) -> Vec<String> {
 }
 
 /// The agent mode that carries `mode`: its own id when offered, else the most restrictive of
-/// the modes the agent offers that Moneypenny knows (plan, manual, auto, full access), so a
-/// stricter choice is never left as a laxer one.
+/// the modes the agent offers that are at least as strict as `mode` (plan, manual, auto, full
+/// access). A choice is never left as a laxer mode: with none strict enough, nothing is sent
+/// and the app shows the agent's own mode.
 fn agent_mode_for(mode: PermissionMode, offered: &[String]) -> Option<String> {
     if let Some(id) = offered.iter().find(|id| id.as_str() == mode.id()) {
         return Some(id.clone());
@@ -1204,7 +1205,8 @@ fn agent_mode_for(mode: PermissionMode, offered: &[String]) -> Option<String> {
         PermissionMode::Auto,
         PermissionMode::FullAccess,
     ];
-    STRICTEST_FIRST
+    let wanted = STRICTEST_FIRST.iter().position(|known| *known == mode)?;
+    STRICTEST_FIRST[..wanted]
         .iter()
         .find_map(|known| offered.iter().find(|id| id.as_str() == known.id()))
         .cloned()

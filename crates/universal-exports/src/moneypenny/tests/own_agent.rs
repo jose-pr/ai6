@@ -1731,3 +1731,36 @@ async fn plan_mode_refuses_a_fetch_as_it_would_send_the_machine_s_data_out() {
     );
     relay.finished().await;
 }
+
+#[tokio::test]
+async fn an_agent_with_only_laxer_modes_is_never_moved_to_one_when_the_person_chose_manual() {
+    // The agent starts in `full_access` and offers only `auto` beside it: both are laxer than
+    // the person's manual, so no `session/set_mode` goes out and the app is shown the agent's own mode.
+    let (served, mut relay, link_id) = setup_confirmed_agent(
+        AssistantConfig::default(),
+        &[
+            ("FAKE_MODE_IDS", "full_access,auto"),
+            ("FAKE_ECHO_SETTINGS", "1"),
+            ("FAKE_MODE_UPDATES", "1"),
+        ],
+    )
+    .await;
+    let (mut socket, _) = open_ws_with_hello(&served, own_agent_hello(&served, &link_id)).await;
+    let options = super::receive_until(&mut socket, |frame| frame["type"] == "agent_options")
+        .await
+        .pop()
+        .unwrap();
+    assert_eq!(options["agent_options"]["current_mode"], "full_access");
+    ws_send(
+        &mut socket,
+        json!({"type": "message", "text": "which mode"}),
+    )
+    .await;
+    let frames = collect_until_idle(&mut socket).await;
+    assert!(
+        joined_moneypenny_text(&frames).contains("mode:full_access"),
+        "{frames:?}"
+    );
+    relay.finished().await;
+}
+
