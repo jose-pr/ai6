@@ -15,13 +15,14 @@ use std::error::Error;
 use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Number;
 
 use self::model::{
     CardKind, Chart, ChartKind, Children, Component, DataModel, Dynamic, Form, Function, Graph,
     GraphEdge, GraphLayout, KeyValue, Kind, Message, MessageBody, Scalar, ScheduleRow,
     ScheduleTime,
 };
+pub(crate) use self::model::{DataObject, DataValue};
 use ai6::directorates::section_00::assistant::valid_identity_within;
 
 use super::checks::short_within;
@@ -230,24 +231,57 @@ impl View {
     }
 }
 
-/// AI6's catalog document as JSON.
-pub(crate) fn catalog_json() -> &'static Value {
-    static CATALOG: LazyLock<Value> = LazyLock::new(|| {
-        serde_json::from_str(AI6_CATALOG_JSON).expect("ai6_views_catalog.json parses as JSON")
+/// A JSON Schema document the gateway embeds: AI6's catalog, the A2UI message schema, the
+/// common types. It is held as the document it is, named by its `$id`, until guatiao's owned
+/// schema type (`SchemaDoc`, newer than the pinned revision) can carry it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SchemaDocument {
+    #[serde(rename = "$id")]
+    id: String,
+    #[serde(flatten)]
+    members: DataObject,
+}
+
+impl SchemaDocument {
+    fn read(name: &str, text: &str) -> Result<Self, String> {
+        serde_json::from_str(text).map_err(|err| format!("{name}: {err}"))
+    }
+}
+
+/// AI6's catalog (`dev.coqui.ai6/views/1.0`): the components and pure functions it allows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct Catalog(SchemaDocument);
+
+impl Catalog {
+    /// The names of the components the catalog declares.
+    fn component_names(&self) -> Vec<&str> {
+        self.0
+            .members
+            .member("components")
+            .and_then(DataValue::object)
+            .map(|components| components.keys().map(String::as_str).collect())
+            .unwrap_or_default()
+    }
+}
+
+/// AI6's catalog document.
+pub(crate) fn catalog() -> &'static Catalog {
+    static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
+        Catalog(
+            SchemaDocument::read("ai6_views_catalog.json", AI6_CATALOG_JSON)
+                .expect("ai6_views_catalog.json is a schema document"),
+        )
     });
     &CATALOG
 }
 
 /// What the `ui_catalog` tool says it reads: the components are those the catalog declares.
 pub(crate) fn catalog_description() -> String {
-    let components: Vec<&str> = catalog_json()["components"]
-        .as_object()
-        .map(|components| components.keys().map(String::as_str).collect())
-        .unwrap_or_default();
     format!(
         "Read AI6's A2UI v1.0 view catalog document ({CATALOG_ID}): all allowed components \
          ({}), their strict JSON schemas, and the pure rendererOnly helper functions.",
-        components.join(", ")
+        catalog().component_names().join(", ")
     )
 }
 
@@ -259,36 +293,30 @@ pub(crate) fn catalog_outcome() -> super::tools::Outcome {
     }
 }
 
+// typed-boundary: free-form the JSON document the jsonschema crate's validator and retriever take
+type SchemaJson = serde_json::Value;
+
 /// In-memory Draft 2020-12 URI retriever that serves only the schemas embedded here, each at
 /// the `$id` it declares, refusing every other URI with no network I/O. The A2UI message schema
 /// names the catalog as the `catalog.json` beside itself; AI6's catalog is served there too.
 struct CatalogRetriever {
-    documents: Vec<(String, Value)>,
+    documents: Vec<(String, SchemaDocument)>,
 }
 
 impl CatalogRetriever {
     fn embedded() -> Result<Self, String> {
-        let schema = |name: &str, text: &str| -> Result<(String, Value), String> {
-            let document: Value =
-                serde_json::from_str(text).map_err(|err| format!("{name}: {err}"))?;
-            let id = document
-                .get("$id")
-                .and_then(Value::as_str)
-                .ok_or_else(|| format!("{name} declares no $id"))?
-                .to_owned();
-            Ok((id, document))
-        };
-        let (message_id, _) = schema("agent_to_renderer.json", AGENT_TO_RENDERER_SCHEMA)?;
-        let (common_id, common_types) = schema("common_types.json", COMMON_TYPES_SCHEMA)?;
-        let (catalog_id, catalog) = schema("ai6_views_catalog.json", AI6_CATALOG_JSON)?;
-        let beside_message = message_id
+        let message = SchemaDocument::read("agent_to_renderer.json", AGENT_TO_RENDERER_SCHEMA)?;
+        let common = SchemaDocument::read("common_types.json", COMMON_TYPES_SCHEMA)?;
+        let catalog = SchemaDocument::read("ai6_views_catalog.json", AI6_CATALOG_JSON)?;
+        let beside_message = message
+            .id
             .rsplit_once('/')
             .map(|(directory, _)| format!("{directory}/catalog.json"))
-            .ok_or_else(|| format!("{message_id} is not a URI with a path"))?;
+            .ok_or_else(|| format!("{} is not a URI with a path", message.id))?;
         Ok(Self {
             documents: vec![
-                (common_id, common_types),
-                (catalog_id, catalog.clone()),
+                (common.id.clone(), common),
+                (catalog.id.clone(), catalog.clone()),
                 (beside_message, catalog),
             ],
         })
@@ -299,19 +327,21 @@ impl jsonschema::Retrieve for CatalogRetriever {
     fn retrieve(
         &self,
         uri: &jsonschema::Uri<String>,
-    ) -> Result<Value, Box<dyn Error + Send + Sync>> {
-        self.documents
+    ) -> Result<SchemaJson, Box<dyn Error + Send + Sync>> {
+        let (_, document) = self
+            .documents
             .iter()
             .find(|(id, _)| id == uri.as_str())
-            .map(|(_, document)| document.clone())
-            .ok_or_else(|| format!("external URI retrieval is refused: {uri}").into())
+            .ok_or_else(|| format!("external URI retrieval is refused: {uri}"))?;
+        Ok(serde_json::to_value(document)?)
     }
 }
 
 static MESSAGE_VALIDATOR: LazyLock<Result<jsonschema::Validator, String>> = LazyLock::new(|| {
-    let schema: Value = serde_json::from_str(AGENT_TO_RENDERER_SCHEMA)
-        .map_err(|err| format!("agent_to_renderer.json: {err}"))?;
+    let schema = SchemaDocument::read("agent_to_renderer.json", AGENT_TO_RENDERER_SCHEMA)?;
     let retriever = CatalogRetriever::embedded()?;
+    let schema =
+        serde_json::to_value(&schema).map_err(|err| format!("agent_to_renderer.json: {err}"))?;
     jsonschema::draft202012::options()
         .with_retriever(retriever)
         .build(&schema)
@@ -337,38 +367,40 @@ const JSON_NESTING: usize = 50;
 /// Reads every object, key and string of `message` once, without recursion: JSON no deeper than
 /// the renderer reads, no hidden bidirectional control character, no catalog but AI6's, and
 /// every data path of a syntax the renderer reads.
-fn scan(what: &str, message: &Value) -> Result<(), String> {
+fn scan(what: &str, message: &DataValue) -> Result<(), String> {
     let mut pending = vec![(message, 0_usize)];
     while let Some((value, depth)) = pending.pop() {
         if depth > JSON_NESTING {
             return Err(format!("{what} nests JSON more than {JSON_NESTING} deep"));
         }
         match value {
-            Value::String(text) => {
+            DataValue::Text(text) => {
                 if has_bidi_control(text) {
                     return Err(format!(
                         "{what} contains forbidden bidirectional control characters"
                     ));
                 }
             }
-            Value::Array(items) => pending.extend(items.iter().map(|item| (item, depth + 1))),
-            Value::Object(map) => {
-                if let Some(Value::String(path)) = map.get("@path") {
+            DataValue::List(items) => {
+                pending.extend(items.iter().map(|item| (item, depth + 1)));
+            }
+            DataValue::Object(map) => {
+                if let Some(DataValue::Text(path)) = map.member("@path") {
                     DataModel::check_pointer(path)?;
                 }
-                if map.get("componentId").is_some_and(Value::is_string)
-                    && let Some(Value::String(path)) = map.get("path")
+                if matches!(map.member("componentId"), Some(DataValue::Text(_)))
+                    && let Some(DataValue::Text(path)) = map.member("path")
                 {
                     DataModel::check_pointer(path)?;
                 }
-                for (key, value) in map {
+                for (key, value) in map.iter() {
                     if has_bidi_control(key) {
                         return Err(format!(
                             "{what} key contains forbidden bidirectional control characters"
                         ));
                     }
                     if matches!(key.as_str(), "catalogId" | "@catalogId")
-                        && let Some(catalog) = value.as_str()
+                        && let Some(catalog) = value.text()
                         && catalog != CATALOG_ID
                     {
                         return Err(format!("{key} must be {CATALOG_ID:?}, not {catalog:?}"));
@@ -408,11 +440,18 @@ fn component_mut(messages: &mut [Message], at: Loc) -> &mut Component {
 }
 
 /// How many components `message` defines, read from the JSON before it is typed.
-fn components_defined(message: &Value) -> usize {
+fn components_defined(message: &DataValue) -> usize {
     ["createSurface", "updateComponents"]
         .iter()
-        .filter_map(|key| message.get(key)?.get("components")?.as_array())
-        .map(Vec::len)
+        .filter_map(|key| {
+            message
+                .object()?
+                .member(key)?
+                .object()?
+                .member("components")?
+                .list()
+        })
+        .map(<[DataValue]>::len)
         .sum()
 }
 
@@ -420,7 +459,7 @@ fn components_defined(message: &Value) -> usize {
 /// checked against `route`; any SVG is sanitized and canonicalized in place. The view it gives
 /// is normalized: the final definition of each component, every one reachable from the root.
 pub(crate) fn parse(
-    input: &Value,
+    input: &DataValue,
     limits: &ViewLimits,
     route: routes::Limits,
 ) -> Result<View, String> {
@@ -431,10 +470,10 @@ pub(crate) fn parse(
         return Err(format!("a view is at most {} bytes", limits.view_bytes));
     }
     let root_obj = input
-        .as_object()
-        .filter(|obj| obj.len() == 1 && obj.contains_key("messages"))
+        .object()
+        .filter(|obj| obj.len() == 1 && obj.contains("messages"))
         .ok_or_else(|| "show takes an A2UI v1.0 payload: {\"messages\": [...]}".to_owned())?;
-    let Some(raw_messages) = root_obj["messages"].as_array() else {
+    let Some(raw_messages) = root_obj.member("messages").and_then(DataValue::list) else {
         return Err("messages must be an array".to_owned());
     };
     if raw_messages.is_empty() {
@@ -461,9 +500,9 @@ pub(crate) fn parse(
 
     for (index, msg) in raw_messages.iter().enumerate() {
         let obj = msg
-            .as_object()
+            .object()
             .ok_or_else(|| format!("message {index}: must be an object"))?;
-        match obj.get("version").and_then(Value::as_str) {
+        match obj.member("version").and_then(DataValue::text) {
             Some(PROTOCOL_VERSION) => {}
             Some(other) => {
                 return Err(format!(
@@ -476,22 +515,23 @@ pub(crate) fn parse(
                 ));
             }
         }
-        if let Some(cs) = obj.get("createSurface").and_then(Value::as_object)
-            && cs.contains_key("theme")
+        if let Some(cs) = obj.member("createSurface").and_then(DataValue::object)
+            && cs.contains("theme")
         {
             return Err(format!(
                 "message {index}: createSurface.theme is a v0.9 field and not allowed in A2UI v1.0"
             ));
         }
-        if obj.contains_key("callRendererFunction")
-            || obj.contains_key("deleteSurface")
-            || obj.contains_key("agentFunctionResponse")
+        if obj.contains("callRendererFunction")
+            || obj.contains("deleteSurface")
+            || obj.contains("agentFunctionResponse")
         {
             return Err(format!(
                 "message {index}: show accepts createSurface, updateComponents and updateDataModel only"
             ));
         }
-        if let Some(error) = validator.iter_errors(msg).next() {
+        let json = serde_json::to_value(msg).map_err(|err| format!("message {index}: {err}"))?;
+        if let Some(error) = validator.iter_errors(&json).next() {
             let path = error.instance_path().to_string();
             return Err(if path.is_empty() {
                 format!("message {index}: does not match A2UI schema: {error}")
@@ -500,8 +540,7 @@ pub(crate) fn parse(
             });
         }
         scan(&format!("message {index}"), msg)?;
-        let message: Message =
-            serde_json::from_value(msg.clone()).map_err(|err| format!("message {index}: {err}"))?;
+        let message = Message::deserialize(msg).map_err(|err| format!("message {index}: {err}"))?;
 
         match &message.body {
             MessageBody::CreateSurface(create) => {
@@ -519,7 +558,11 @@ pub(crate) fn parse(
                         create.catalog_id
                     ));
                 }
-                surface_id = obj["createSurface"]["surfaceId"].as_str();
+                surface_id = obj
+                    .member("createSurface")
+                    .and_then(DataValue::object)
+                    .and_then(|create| create.member("surfaceId"))
+                    .and_then(DataValue::text);
                 data_model = DataModel::new(create.data_model.as_ref());
             }
             MessageBody::UpdateComponents(update) => {
@@ -785,8 +828,8 @@ fn enter<'a>(
             }
             let count = data_model
                 .lookup(&template.path)?
-                .and_then(Value::as_array)
-                .map_or(0, Vec::len);
+                .and_then(DataValue::list)
+                .map_or(0, <[DataValue]>::len);
             // The template defines one prototype component; count instances for the block limit.
             if count > 1 {
                 walk.content_blocks += count - 1;
@@ -982,7 +1025,7 @@ fn validate_component(
                 return Err(format!("a timeline has 1 to {} items", limits.items));
             }
             for item in items.iter() {
-                if let Some(at) = item.at.get(data_model)?.and_then(|at| at.as_f64())
+                if let Some(at) = item.at.get(data_model)?.and_then(|at| seconds(&at))
                     && (!at.is_finite() || at < 0.0)
                 {
                     return Err("at is Unix seconds".to_owned());
@@ -1036,27 +1079,26 @@ fn validate_form(form: &Form, data_model: &DataModel, limits: &ViewLimits) -> Re
     }
     let props = form
         .schema
-        .get("properties")
-        .and_then(Value::as_object)
+        .properties()
         .ok_or_else(|| "a form's schema must declare object properties".to_owned())?;
     if props.is_empty() || props.len() > limits.fields {
         return Err(format!("a form has 1 to {} fields", limits.fields));
     }
     for name in props.keys() {
         limits.identifier("a field name", name)?;
-        if form.fixed.as_ref().is_some_and(|f| f.contains_key(name)) {
+        if form.fixed.as_ref().is_some_and(|f| f.contains(name)) {
             return Err(format!("{name} is both fixed and a field"));
         }
     }
 
-    let g_schema = guatiao_serde::from_serde(Value::Object(form.schema.clone()))
+    let g_schema = guatiao_serde::from_serde(form.schema.document())
         .map_err(|err| format!("form schema is not a guatiao value: {err}"))?;
     let schema_ref = guatiao::schema::read::SchemaRef::new(&g_schema)
         .ok_or_else(|| "form schema is not a valid guatiao-intake schema".to_owned())?;
     let generated = guatiao_intake::for_schema(schema_ref, guatiao::Alloc::rust())
         .map_err(|err| format!("form schema cannot generate an intake form: {err}"))?;
     if let Some(layout) = &form.form {
-        let g_form = guatiao_serde::from_serde(Value::Object(layout.clone()))
+        let g_form = guatiao_serde::from_serde(layout)
             .map_err(|err| format!("form layout is not a guatiao value: {err}"))?;
         let form_ref = guatiao_intake::FormRef::new(&g_form)
             .ok_or_else(|| "form layout is not a valid guatiao-intake form".to_owned())?;
@@ -1067,6 +1109,11 @@ fn validate_form(form: &Form, data_model: &DataModel, limits: &ViewLimits) -> Re
             .map_err(|err| format!("form schema check failed: {err}"))?;
     }
     Ok(())
+}
+
+/// A number as the Unix seconds the renderer reads.
+fn seconds(number: &Number) -> Option<f64> {
+    number.as_f64()
 }
 
 fn chart_bounds(
@@ -1348,10 +1395,7 @@ fn graph_bounds(
 
 /// Builds the input of the `propose_*` tool of a view's one form from its `fixed` values and the
 /// submitted values. The view is normalized, so the form is the one the person is shown.
-pub(crate) fn form_input(
-    view: &View,
-    values: &Map<String, Value>,
-) -> Result<(String, Value), String> {
+pub(crate) fn form_input(view: &View, values: &DataObject) -> Result<(String, DataObject), String> {
     let form = view
         .messages
         .iter()
@@ -1365,26 +1409,28 @@ pub(crate) fn form_input(
     let mut input = form.fixed.clone().unwrap_or_default();
     let props = form
         .schema
-        .get("properties")
-        .and_then(Value::as_object)
+        .properties()
         .ok_or("the form schema has no properties")?;
 
-    for (name, value) in values {
-        if input.contains_key(name) {
+    for (name, value) in values.iter() {
+        if input.contains(name) {
             return Err(format!("{name} is not a field of the form"));
         }
         let prop = props
-            .get(name)
-            .and_then(Value::as_object)
+            .member(name)
+            .and_then(DataValue::object)
             .ok_or_else(|| format!("{name} is not a field of the form"))?;
-        let is_object_or_json = prop.get("type").and_then(Value::as_str) == Some("object")
-            || prop.get("format").and_then(Value::as_str) == Some("json");
+        let names =
+            |key: &str, wanted: &str| prop.member(key).and_then(DataValue::text) == Some(wanted);
+        let is_object_or_json = names("type", "object") || names("format", "json");
         let coerced = match value {
-            Value::String(text) if is_object_or_json => serde_json::from_str::<Value>(text)
-                .map_err(|_| format!("{name} is not valid JSON"))?,
+            DataValue::Text(text) if is_object_or_json => {
+                serde_json::from_str::<DataValue>(text)
+                    .map_err(|_| format!("{name} is not valid JSON"))?
+            }
             _ => value.clone(),
         };
-        if let Some(choices) = prop.get("enum").and_then(Value::as_array)
+        if let Some(choices) = prop.member("enum").and_then(DataValue::list)
             && !choices.contains(&coerced)
         {
             return Err(format!("{name} is not one of its choices"));
@@ -1392,12 +1438,12 @@ pub(crate) fn form_input(
         input.insert(name.clone(), coerced);
     }
 
-    Ok((tool, Value::Object(input)))
+    Ok((tool, input))
 }
 
 /// The `show` tool's input schema for MCP `tools/list`. Agents call `ui_catalog` for the
 /// complete `dev.coqui.ai6/views/1.0` component and pure function definitions.
-pub(crate) fn schema(limits: &ViewLimits) -> Value {
+pub(crate) fn schema(limits: &ViewLimits) -> impl Serialize + use<> {
     let description = format!(
         "Ordered A2UI v1.0 messages targeting catalog {CATALOG_ID:?}. Must start with \
          createSurface (catalogId {CATALOG_ID:?}, no theme field), followed by optional \
@@ -1406,7 +1452,7 @@ pub(crate) fn schema(limits: &ViewLimits) -> Value {
          Schema catalog.",
         limits.blocks, limits.view_bytes,
     );
-    serde_json::to_value(ShowSchema::new(description)).expect("the show schema serializes")
+    ShowSchema::new(description)
 }
 
 /// The `show` input as the tool list declares it: the messages only; the catalog and
@@ -1502,12 +1548,24 @@ impl ShowSchema {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
 
+    fn data(json: &Value) -> DataValue {
+        DataValue::of(json).unwrap()
+    }
+
+    fn values_of(json: &Value) -> DataObject {
+        DataObject::of(json).unwrap()
+    }
+
     fn parse(input: &Value) -> Result<View, String> {
-        super::parse(input, &ViewLimits::default(), routes::Limits::default())
+        super::parse(
+            &data(input),
+            &ViewLimits::default(),
+            routes::Limits::default(),
+        )
     }
 
     pub(crate) fn fixture() -> Value {
@@ -1525,9 +1583,9 @@ mod tests {
             .with_retriever(retriever)
             .build(&def_schema)
             .expect("catalog_definition.json compiles");
-        let catalog = catalog_json();
+        let catalog = serde_json::to_value(catalog()).unwrap();
         let errors: Vec<String> = compiled
-            .iter_errors(catalog)
+            .iter_errors(&catalog)
             .map(|e| format!("{} at {}", e, e.instance_path()))
             .collect();
         assert!(errors.is_empty(), "catalog definition errors: {errors:?}");
@@ -1557,18 +1615,23 @@ mod tests {
             ),
         ] {
             let served = retriever.retrieve(&id.parse().unwrap()).unwrap();
-            let embedded: Value = serde_json::from_str(text).unwrap();
-            assert_eq!(served, embedded, "{id}");
+            let embedded: SchemaDocument = serde_json::from_str(text).unwrap();
+            assert_eq!(served, serde_json::to_value(&embedded).unwrap(), "{id}");
+            let raw: Value = serde_json::from_str(text).unwrap();
+            assert_eq!(
+                served, raw,
+                "{id}: the typed document writes back what is embedded"
+            );
         }
     }
 
     #[test]
     fn ui_catalog_names_every_component_of_the_catalog() {
         let described = catalog_description();
-        let components = catalog_json()["components"].as_object().unwrap();
+        let components = catalog().component_names();
         assert!(components.len() >= 14);
-        for name in components.keys() {
-            assert!(described.contains(name.as_str()), "{name} in {described}");
+        for name in components {
+            assert!(described.contains(name), "{name} in {described}");
         }
     }
 
@@ -1611,9 +1674,11 @@ mod tests {
     fn every_invalid_view_of_the_fixture_is_refused_with_its_reason() {
         let fixture = fixture();
         for case in fixture["invalid"].as_array().unwrap() {
-            let Err(refused) =
-                super::parse(&case["view"], &limits_of(case), routes::Limits::default())
-            else {
+            let Err(refused) = super::parse(
+                &data(&case["view"]),
+                &limits_of(case),
+                routes::Limits::default(),
+            ) else {
                 panic!("{} was shown", case["name"]);
             };
             let reason = case["reason"].as_str().unwrap();
@@ -1626,8 +1691,8 @@ mod tests {
 
     #[test]
     fn a_regex_pattern_beyond_the_catalogs_bound_is_refused() {
-        let pattern =
-            &catalog_json()["functions"]["regex"]["properties"]["args"]["properties"]["pattern"];
+        let pattern = &serde_json::to_value(catalog()).unwrap()["functions"]["regex"]["properties"]
+            ["args"]["properties"]["pattern"];
         let validator = jsonschema::draft202012::options().build(pattern).unwrap();
         assert!(validator.is_valid(&json!("a".repeat(256))));
         assert!(!validator.is_valid(&json!("a".repeat(257))));
@@ -1740,14 +1805,15 @@ mod tests {
         });
         let view = parse(&payload).unwrap();
         let values = json!({"definition": {"priority": 3}});
-        let (tool, input) = form_input(&view, values.as_object().unwrap()).unwrap();
+        let (tool, input) = form_input(&view, &values_of(&values)).unwrap();
+        let input = serde_json::to_value(&input).unwrap();
         assert_eq!(tool, "propose_roster_edit");
         assert_eq!(
             input,
             json!({"kind": "agents", "key": "008", "definition": {"priority": 3}})
         );
         let sneaky = json!({"key": "007"});
-        assert!(form_input(&view, sneaky.as_object().unwrap()).is_err());
+        assert!(form_input(&view, &values_of(&sneaky)).is_err());
     }
 
     /// A view whose `root` holds a chain of `depth` nested Columns ending in one text block.
@@ -1768,6 +1834,7 @@ mod tests {
 
     /// Runs `parse` on a thread with a stack too small for a recursive walk of the chain.
     fn parse_on_a_small_stack(input: Value, limits: ViewLimits) -> Result<View, String> {
+        let input = data(&input);
         std::thread::Builder::new()
             .stack_size(512 * 1024)
             .spawn(move || super::parse(&input, &limits, routes::Limits::default()))
@@ -1864,7 +1931,7 @@ mod tests {
         ]);
         let view = parse(&superseded).unwrap();
         let values = json!({});
-        let refused = form_input(&view, values.as_object().unwrap()).unwrap_err();
+        let refused = form_input(&view, &values_of(&values)).unwrap_err();
         assert!(refused.contains("no form"), "{refused}");
 
         let replaced = view_of(vec![
@@ -1873,7 +1940,8 @@ mod tests {
         ]);
         let view = parse(&replaced).unwrap();
         let values = json!({"definition": {"priority": 3}});
-        let (tool, input) = form_input(&view, values.as_object().unwrap()).unwrap();
+        let (tool, input) = form_input(&view, &values_of(&values)).unwrap();
+        let input = serde_json::to_value(&input).unwrap();
         assert_eq!(tool, "propose_roster_edit");
         assert_eq!(input["key"], "008");
         assert!(

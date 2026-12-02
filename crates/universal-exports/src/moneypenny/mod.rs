@@ -2190,7 +2190,12 @@ impl Assistant {
     /// Shows a view Moneypenny built, when it is exactly the view schema; otherwise tells her
     /// why and shows nothing.
     pub(crate) fn show(&self, granted: &Granted, input: &Value) -> tools::Outcome {
-        let view = match views::parse(input, &self.config().views, self.config().route_limits()) {
+        let parsed = views::DataValue::of(input)
+            .map_err(|err| err.to_string())
+            .and_then(|input| {
+                views::parse(&input, &self.config().views, self.config().route_limits())
+            });
+        let view = match parsed {
             Ok(view) => view,
             Err(reason) => {
                 // What she sent is echoed in the reason, so it is cut as every result is.
@@ -2311,8 +2316,11 @@ impl Assistant {
                 })
                 .ok_or(("not_found", "There is no such view.".to_owned()))?
         };
+        let values =
+            views::DataObject::of(values).map_err(|err| ("bad_request", err.to_string()))?;
         let (tool, input) =
-            views::form_input(&view, values).map_err(|reason| ("bad_request", reason))?;
+            views::form_input(&view, &values).map_err(|reason| ("bad_request", reason))?;
+        let input = serde_json::to_value(&input).map_err(|err| ("bad_request", err.to_string()))?;
         let tool = actions::write_tools()
             .iter()
             .find(|write| write.name == tool)

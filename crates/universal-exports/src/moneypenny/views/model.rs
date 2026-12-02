@@ -7,10 +7,15 @@
 //! vendor extension's payload.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::fmt;
 
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Number, Value};
+use serde::de::value::{MapAccessDeserializer, MapDeserializer, SeqDeserializer};
+use serde::de::{
+    self, DeserializeOwned, Deserializer, IntoDeserializer, MapAccess, SeqAccess, Visitor,
+};
+use serde::{Deserialize, Serialize, Serializer, forward_to_deserialize_any};
+use serde_json::Number;
 
 /// A view: the messages of one surface, in order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -52,7 +57,7 @@ pub(crate) struct CreateSurface {
     pub(crate) components: Option<Vec<Component>>,
     /// The initial data model: any JSON object.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) data_model: Option<Map<String, Value>>,
+    pub(crate) data_model: Option<DataObject>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) metadata: Option<Metadata>,
 }
@@ -73,14 +78,339 @@ pub(crate) struct UpdateDataModel {
     pub(crate) path: Option<String>,
     /// Any JSON; it is the value of the data model at `path`.
     #[serde(default)]
-    pub(crate) value: Value,
+    pub(crate) value: DataValue,
 }
 
 /// Vendor extensions of a surface or a component.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Metadata {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) extensions: Option<Map<String, Value>>,
+    pub(crate) extensions: Option<DataObject>,
+}
+
+/// Any JSON a view carries and AI6 does not own: the data model an agent's surface binds, a
+/// bound value, a form's values and a vendor extension's payload. AI6 bounds it (depth, size,
+/// pointers) and reads it through the accessors here, never as a bare JSON value.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) enum DataValue {
+    #[default]
+    Null,
+    Bool(bool),
+    Number(Number),
+    Text(String),
+    List(Vec<DataValue>),
+    Object(DataObject),
+}
+
+/// A JSON object of [`DataValue`]s, keys in order.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct DataObject(BTreeMap<String, DataValue>);
+
+impl DataValue {
+    /// The data a serializable value is, such as a JSON document a reader parsed.
+    pub(crate) fn of<T: Serialize + ?Sized>(value: &T) -> Result<Self, serde_json::Error> {
+        Self::deserialize(&serde_json::to_value(value)?)
+    }
+
+    pub(crate) fn text(&self) -> Option<&str> {
+        match self {
+            Self::Text(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn object(&self) -> Option<&DataObject> {
+        match self {
+            Self::Object(map) => Some(map),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn list(&self) -> Option<&[DataValue]> {
+        match self {
+            Self::List(items) => Some(items),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_null(&self) -> bool {
+        matches!(self, Self::Null)
+    }
+
+    /// The value as a `T`, when its shape is `T`'s.
+    pub(crate) fn read<T: DeserializeOwned>(&self) -> Result<T, de::value::Error> {
+        T::deserialize(self)
+    }
+}
+
+impl DataObject {
+    /// The members a serializable object is.
+    pub(crate) fn of<T: Serialize + ?Sized>(value: &T) -> Result<Self, serde_json::Error> {
+        Self::deserialize(&serde_json::to_value(value)?)
+    }
+
+    pub(crate) fn member(&self, key: &str) -> Option<&DataValue> {
+        self.0.get(key)
+    }
+
+    pub(crate) fn contains(&self, key: &str) -> bool {
+        self.0.contains_key(key)
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &String> {
+        self.0.keys()
+    }
+
+    pub(crate) fn values(&self) -> impl Iterator<Item = &DataValue> {
+        self.0.values()
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&String, &DataValue)> {
+        self.0.iter()
+    }
+
+    pub(crate) fn insert(&mut self, key: String, value: DataValue) {
+        self.0.insert(key, value);
+    }
+
+    pub(crate) fn remove(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+
+    /// The member at `key`, made `null` first when there is none.
+    fn slot(&mut self, key: &str) -> &mut DataValue {
+        self.0.entry(key.to_owned()).or_default()
+    }
+}
+
+impl Serialize for DataValue {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Null => serializer.serialize_unit(),
+            Self::Bool(value) => serializer.serialize_bool(*value),
+            Self::Number(value) => value.serialize(serializer),
+            Self::Text(value) => serializer.serialize_str(value),
+            Self::List(items) => serializer.collect_seq(items),
+            Self::Object(map) => map.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for DataValue {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Reader;
+
+        impl<'de> Visitor<'de> for Reader {
+            type Value = DataValue;
+
+            fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+                out.write_str("any JSON value")
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<DataValue, E> {
+                Ok(DataValue::Null)
+            }
+
+            fn visit_none<E: de::Error>(self) -> Result<DataValue, E> {
+                Ok(DataValue::Null)
+            }
+
+            fn visit_some<D: Deserializer<'de>>(self, inner: D) -> Result<DataValue, D::Error> {
+                DataValue::deserialize(inner)
+            }
+
+            fn visit_bool<E: de::Error>(self, value: bool) -> Result<DataValue, E> {
+                Ok(DataValue::Bool(value))
+            }
+
+            fn visit_i64<E: de::Error>(self, value: i64) -> Result<DataValue, E> {
+                Ok(DataValue::Number(Number::from(value)))
+            }
+
+            fn visit_u64<E: de::Error>(self, value: u64) -> Result<DataValue, E> {
+                Ok(DataValue::Number(Number::from(value)))
+            }
+
+            fn visit_f64<E: de::Error>(self, value: f64) -> Result<DataValue, E> {
+                Number::from_f64(value)
+                    .map(DataValue::Number)
+                    .ok_or_else(|| E::custom("a number is finite"))
+            }
+
+            fn visit_str<E: de::Error>(self, value: &str) -> Result<DataValue, E> {
+                Ok(DataValue::Text(value.to_owned()))
+            }
+
+            fn visit_string<E: de::Error>(self, value: String) -> Result<DataValue, E> {
+                Ok(DataValue::Text(value))
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<DataValue, A::Error> {
+                let mut items = Vec::new();
+                while let Some(item) = seq.next_element()? {
+                    items.push(item);
+                }
+                Ok(DataValue::List(items))
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<DataValue, A::Error> {
+                let mut members = BTreeMap::new();
+                while let Some((key, value)) = map.next_entry::<String, DataValue>()? {
+                    members.insert(key, value);
+                }
+                Ok(DataValue::Object(DataObject(members)))
+            }
+        }
+
+        deserializer.deserialize_any(Reader)
+    }
+}
+
+/// Reads a `T` out of a value already held, as `serde_json::from_value` does out of JSON.
+impl<'de> Deserializer<'de> for &'de DataValue {
+    type Error = de::value::Error;
+
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        match self {
+            DataValue::Null => visitor.visit_unit(),
+            DataValue::Bool(value) => visitor.visit_bool(*value),
+            DataValue::Number(number) => {
+                if let Some(value) = number.as_u64() {
+                    visitor.visit_u64(value)
+                } else if let Some(value) = number.as_i64() {
+                    visitor.visit_i64(value)
+                } else {
+                    visitor.visit_f64(number.as_f64().unwrap_or_default())
+                }
+            }
+            DataValue::Text(text) => visitor.visit_borrowed_str(text),
+            DataValue::List(items) => {
+                let mut seq = SeqDeserializer::<_, de::value::Error>::new(items.iter());
+                let read = visitor.visit_seq(&mut seq)?;
+                seq.end()?;
+                Ok(read)
+            }
+            DataValue::Object(map) => map.deserialize_any(visitor),
+        }
+    }
+
+    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        match self {
+            DataValue::Null => visitor.visit_none(),
+            _ => visitor.visit_some(self),
+        }
+    }
+
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        visitor.visit_newtype_struct(self)
+    }
+
+    fn deserialize_enum<V: Visitor<'de>>(
+        self,
+        name: &'static str,
+        variants: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        match self {
+            DataValue::Text(text) => visitor.visit_enum(text.as_str().into_deserializer()),
+            DataValue::Object(map) => map.deserialize_enum(name, variants, visitor),
+            _ => Err(de::Error::custom(
+                "a string or a one-member object names a variant",
+            )),
+        }
+    }
+
+    forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf unit
+        unit_struct seq tuple tuple_struct map struct identifier ignored_any
+    }
+}
+
+impl<'de> Deserializer<'de> for &'de DataObject {
+    type Error = de::value::Error;
+
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        let mut map = MapDeserializer::<'_, _, de::value::Error>::new(
+            self.0.iter().map(|(key, value)| (key.as_str(), value)),
+        );
+        let read = visitor.visit_map(&mut map)?;
+        map.end()?;
+        Ok(read)
+    }
+
+    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        visitor.visit_some(self)
+    }
+
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        visitor.visit_newtype_struct(self)
+    }
+
+    fn deserialize_enum<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        _variants: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        if self.0.len() != 1 {
+            return Err(de::Error::custom(
+                "a variant is named by a one-member object",
+            ));
+        }
+        let members = MapDeserializer::<'_, _, de::value::Error>::new(
+            self.0.iter().map(|(key, value)| (key.as_str(), value)),
+        );
+        visitor.visit_enum(MapAccessDeserializer::new(members))
+    }
+
+    forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf unit
+        unit_struct seq tuple tuple_struct map struct identifier ignored_any
+    }
+}
+
+impl<'de> IntoDeserializer<'de, de::value::Error> for &'de DataValue {
+    type Deserializer = Self;
+
+    fn into_deserializer(self) -> Self {
+        self
+    }
+}
+
+/// A form's `schema`: a JSON Schema object of the guatiao-intake kind. It stays a named
+/// document here because guatiao's owned schema type (`SchemaDoc`) is not in the pinned
+/// revision; the properties are read through [`FormSchema::properties`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct FormSchema(DataObject);
+
+impl FormSchema {
+    /// The schema's `properties`, one schema per field.
+    pub(crate) fn properties(&self) -> Option<&DataObject> {
+        self.0.member("properties")?.object()
+    }
+
+    /// The whole document, for guatiao to read.
+    pub(crate) fn document(&self) -> &DataObject {
+        &self.0
+    }
 }
 
 /// A component: what every one carries, and what its kind adds.
@@ -439,13 +769,13 @@ pub(crate) struct Diff {
 pub(crate) struct Form {
     pub(crate) tool: String,
     pub(crate) title: Dynamic<String>,
-    pub(crate) schema: Map<String, Value>,
+    pub(crate) schema: FormSchema,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) form: Option<Map<String, Value>>,
+    pub(crate) form: Option<DataObject>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) value: Option<Map<String, Value>>,
+    pub(crate) value: Option<DataObject>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) fixed: Option<Map<String, Value>>,
+    pub(crate) fixed: Option<DataObject>,
 }
 
 /// A value a field takes: written out, read from the data model at a path, or computed by a
@@ -506,14 +836,12 @@ impl<T: Clone + DeserializeOwned> Dynamic<T> {
             Self::Call(_) => Ok(Resolved::Unknown),
             Self::Path(binding) => match model.lookup(&binding.path)? {
                 None => Ok(Resolved::Unknown),
-                Some(found) => serde_json::from_value::<T>(found.clone())
-                    .map(Resolved::Bound)
-                    .map_err(|_| {
-                        format!(
-                            "the value at {:?} is not what its field takes",
-                            binding.path
-                        )
-                    }),
+                Some(found) => found.read::<T>().map(Resolved::Bound).map_err(|_| {
+                    format!(
+                        "the value at {:?} is not what its field takes",
+                        binding.path
+                    )
+                }),
             },
         }
     }
@@ -568,7 +896,7 @@ pub(crate) enum Function {
 /// The one argument of a function that takes any value.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ValueArg {
-    pub(crate) value: Dynamic<Value>,
+    pub(crate) value: Dynamic<DataValue>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -631,7 +959,7 @@ pub(crate) struct FormatCurrencyArgs {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct FormatDateArgs {
-    pub(crate) value: Dynamic<Value>,
+    pub(crate) value: Dynamic<DataValue>,
     pub(crate) format: Dynamic<String>,
 }
 
@@ -662,14 +990,14 @@ pub(crate) struct IndexArgs {
 /// anything but an object; the renderer follows list indexes by its own rules, so a view that
 /// needs them is refused here instead of read two ways.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct DataModel(Value);
+pub(crate) struct DataModel(DataValue);
 
 /// Keys no pointer may name.
 const FORBIDDEN_KEYS: [&str; 3] = ["__proto__", "constructor", "prototype"];
 
 impl DataModel {
-    pub(crate) fn new(initial: Option<&Map<String, Value>>) -> Self {
-        Self(Value::Object(initial.cloned().unwrap_or_default()))
+    pub(crate) fn new(initial: Option<&DataObject>) -> Self {
+        Self(DataValue::Object(initial.cloned().unwrap_or_default()))
     }
 
     /// Refuses a pointer the renderer would: a `~` not followed by `0` or `1`, or a key that
@@ -706,7 +1034,7 @@ impl DataModel {
 
     /// What `pointer` names, when it names something here. A path without its leading `/`
     /// is relative to a template's item, which is not known here.
-    pub(crate) fn lookup(&self, pointer: &str) -> Result<Option<&Value>, String> {
+    pub(crate) fn lookup(&self, pointer: &str) -> Result<Option<&DataValue>, String> {
         let segments = Self::segments(pointer)?;
         if !pointer.is_empty() && !pointer.starts_with('/') {
             return Ok(None);
@@ -715,12 +1043,12 @@ impl DataModel {
     }
 
     /// What `segments` name from the root.
-    fn at(&self, segments: &[String]) -> Option<&Value> {
+    fn at(&self, segments: &[String]) -> Option<&DataValue> {
         let mut at = &self.0;
         for segment in segments {
             at = match at {
-                Value::Object(map) => map.get(segment)?,
-                Value::Array(list) => list.get(index(segment)?)?,
+                DataValue::Object(map) => map.member(segment)?,
+                DataValue::List(list) => list.get(index(segment)?)?,
                 _ => return None,
             };
         }
@@ -733,7 +1061,7 @@ impl DataModel {
         let segments = Self::segments(path)?;
         if segments.is_empty() {
             return match &update.value {
-                Value::Object(_) => {
+                DataValue::Object(_) => {
                     self.0 = update.value.clone();
                     Ok(())
                 }
@@ -748,22 +1076,22 @@ impl DataModel {
         let mut at = &mut next;
         let (last, parents) = segments.split_last().expect("segments are not empty");
         for (position, segment) in parents.iter().enumerate() {
-            let Value::Object(map) = at else {
+            let DataValue::Object(map) = at else {
                 return Err(in_a_list_or_primitive(at, path));
             };
             let next = &segments[position + 1];
-            let slot = map.entry(segment.clone()).or_insert(Value::Null);
+            let slot = map.slot(segment);
             if slot.is_null() {
                 if index(next).is_some() {
                     return Err(format!(
                         "an update at {path:?} would make a list; send the list as one value"
                     ));
                 }
-                *slot = Value::Object(Map::new());
+                *slot = DataValue::Object(DataObject::default());
             }
             at = slot;
         }
-        let Value::Object(map) = at else {
+        let DataValue::Object(map) = at else {
             return Err(in_a_list_or_primitive(at, path));
         };
         if update.value.is_null() {
@@ -776,8 +1104,8 @@ impl DataModel {
     }
 }
 
-fn in_a_list_or_primitive(at: &Value, path: &str) -> String {
-    if at.is_array() {
+fn in_a_list_or_primitive(at: &DataValue, path: &str) -> String {
+    if matches!(at, DataValue::List(_)) {
         format!("an update at {path:?} would go inside a list; send the list as one value")
     } else {
         format!("an update at {path:?} would go inside a value that is not an object")
@@ -796,20 +1124,24 @@ fn index(segment: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
+
+    fn data_of(json: Value) -> DataValue {
+        DataValue::of(&json).unwrap()
+    }
 
     fn update(path: Option<&str>, value: Value) -> UpdateDataModel {
         UpdateDataModel {
             surface_id: "s".to_owned(),
             path: path.map(str::to_owned),
-            value,
+            value: data_of(value),
         }
     }
 
     fn model(initial: Value) -> DataModel {
-        DataModel::new(initial.as_object())
+        DataModel::new(data_of(initial).object())
     }
 
     #[test]
@@ -820,11 +1152,14 @@ mod tests {
         data.apply(&update(Some("/a/b"), Value::Null)).unwrap();
         data.apply(&update(Some("/missing/deep"), Value::Null))
             .unwrap();
-        assert_eq!(data.0, json!({"a": {"c": "x"}, "n": {"m": 2}}));
+        assert_eq!(data.0, data_of(json!({"a": {"c": "x"}, "n": {"m": 2}})));
         data.apply(&update(Some("/k~1l~0m"), json!(true))).unwrap();
-        assert_eq!(data.lookup("/k~1l~0m").unwrap(), Some(&json!(true)));
+        assert_eq!(
+            data.lookup("/k~1l~0m").unwrap(),
+            Some(&data_of(json!(true)))
+        );
         data.apply(&update(None, json!({"fresh": 1}))).unwrap();
-        assert_eq!(data.0, json!({"fresh": 1}));
+        assert_eq!(data.0, data_of(json!({"fresh": 1})));
     }
 
     #[test]
@@ -845,7 +1180,7 @@ mod tests {
         }
         assert_eq!(
             data.0,
-            json!({"rows": ["a"], "name": "x"}),
+            data_of(json!({"rows": ["a"], "name": "x"})),
             "nothing changed"
         );
     }
@@ -865,6 +1200,6 @@ mod tests {
             assert!(data.lookup(path).is_err(), "{path}");
         }
         assert_eq!(data.lookup("relative/path").unwrap(), None);
-        assert_eq!(data.lookup("/").unwrap(), Some(&json!({})));
+        assert_eq!(data.lookup("/").unwrap(), Some(&data_of(json!({}))));
     }
 }
