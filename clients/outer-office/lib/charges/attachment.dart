@@ -4,14 +4,11 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../routes/browser_link.dart';
 import '../routes/socket_uri.dart';
 
 /// A text channel to Universal Exports' attach socket; tests give a fake one.
-abstract interface class AttachChannel {
-  Stream<String> get incoming;
-  void send(String frame);
-  Future<void> close();
-}
+typedef AttachChannel = LiveTextChannel;
 
 class _SocketChannel implements AttachChannel {
   _SocketChannel(this._socket) {
@@ -42,8 +39,13 @@ class _SocketChannel implements AttachChannel {
 Uri attachSocketUri(Uri apiOrigin) => socketUri(apiOrigin, '/v1/socket/attach');
 
 /// Opens the real socket.
-AttachChannel connectAttach(Uri apiOrigin) =>
-    _SocketChannel(WebSocketChannel.connect(attachSocketUri(apiOrigin)));
+AttachChannel connectAttach(Uri apiOrigin, {BrowserLinks? links}) {
+  AttachChannel plain() =>
+      _SocketChannel(WebSocketChannel.connect(attachSocketUri(apiOrigin)));
+  return links == null
+      ? plain()
+      : openLiveText(links, dipTelProtocol, 'attach', plain);
+}
 
 /// The Run a person attaches to.
 @immutable

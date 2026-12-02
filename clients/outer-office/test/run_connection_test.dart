@@ -224,6 +224,17 @@ void main() {
         socket.add(frames['terminal_value']!);
         await Future<void>.delayed(const Duration(milliseconds: 100));
         await socket.close();
+      } else {
+        // A viewer can subscribe while a restarted gateway is still receiving Station replay.
+        socket.add(frames['terminal_value']!);
+        socket.add(
+          wire.send(2, {
+            'run_id': 'provider-run-3',
+            'sequence': 6,
+            'direction': 'output',
+            'bytes': Uint8List.fromList([7]),
+          }),
+        );
       }
     });
     final board = _board(server);
@@ -236,9 +247,15 @@ void main() {
     );
     board.runs = [run];
     final connection = RunConnection(board: board, run: run);
-    final received = connection.output.first;
+    final shown = <List<int>>[];
+    final updated = Completer<void>();
+    final subscription = connection.output.listen((bytes) {
+      shown.add(bytes);
+      if (bytes.length == 1 && bytes.first == 7) updated.complete();
+    });
     addTearDown(() async {
       connection.dispose();
+      await subscription.cancel();
       board.dispose();
       await server.close(force: true);
     });
@@ -250,12 +267,16 @@ void main() {
       reason:
           'the board has seen 40 events; this terminal has shown none of them',
     );
-    await received.timeout(const Duration(seconds: 60));
     expect(
       await attaches[1].future.timeout(const Duration(seconds: 60)),
       '5',
       reason: 'the last frame this terminal received, whatever the board moved on to',
     );
+    await updated.future.timeout(const Duration(seconds: 60));
+    expect(shown, [
+      [255, 0, 128],
+      [7],
+    ]);
   });
 
   test('A gap the gateway reports is shown once, where it happened', () async {

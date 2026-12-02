@@ -84,7 +84,10 @@ The package's Copied note is a Flutter snack bar, which this app has no scaffold
 - Pages lay out by the width they are given (`LayoutBuilder`), never the window's: a docked
   chat takes part of it. The window width decides only the shell (rail, top bar, chat).
 - The Windows runner starts `FlutterEngine` without a `FlutterViewController` host. `WindowManager` owns all native views, so do not reintroduce the legacy blank host window alongside the Dart-created windows.
-- The live terminal uses Guatiao's Dart wire receiver and `web_socket_channel`. Web builds must run `dart run tool/build_guatiao_wasm.dart` before a non-demo Flutter build; this copies the ignored module from the pinned Guatiao Cargo source into `web/`.
+- The live terminal uses Guatiao's Dart wire receiver. A browser with X25519
+  shares its Noise link with Moneypenny through `BrowserLinks`; the plain
+  routes use `web_socket_channel`. Run `dart run tool/build_guatiao_wasm.dart`
+  before a non-demo web build to stage the Guatiao and browser Noise modules.
 - Attachment credentials remain in memory and one-use cookies stay out of URLs and UI. A browser app and Universal Exports must share an HTTPS origin; desktop connections require a public HTTPS gateway origin.
 
 ## Verification

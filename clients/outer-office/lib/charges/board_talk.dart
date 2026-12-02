@@ -48,7 +48,8 @@ class BoardTalk implements TalkSource {
 
   @override
   AttachChannel Function() get connect =>
-      board.attachChannel ?? () => connectAttach(board.apiOrigin);
+      board.attachChannel ??
+      () => connectAttach(board.apiOrigin, links: board.browserLinks);
 
   @override
   Set<String> get me => attachNames(board.userSession);

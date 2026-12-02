@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'build_browser_link.dart' show prepareBrowserNoise;
+
 Future<void> main() async {
   final packageConfigFile = File('.dart_tool/package_config.json').absolute;
   if (!packageConfigFile.existsSync()) {
@@ -90,4 +92,5 @@ Future<void> main() async {
   if (!webDirectory.existsSync()) await webDirectory.create(recursive: true);
   await wasm.copy('web/ai6_guatiao.wasm');
   stdout.writeln('Prepared the Guatiao WebAssembly protocol module.');
+  await prepareBrowserNoise();
 }

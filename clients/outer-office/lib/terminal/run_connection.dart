@@ -6,6 +6,7 @@ import 'package:guatiao/wire.dart' as wire;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../main.dart' show MissionBoard, RunSummary;
+import '../routes/browser_link.dart';
 import '../routes/socket_uri.dart';
 import 'socket_connector.dart';
 
@@ -45,7 +46,7 @@ class RunConnection extends ChangeNotifier {
     return _error ? 'Disconnected · reconnecting' : 'Connecting · read only';
   }
 
-  WebSocketChannel? _channel;
+  BrowserStream? _channel;
   StreamSubscription<dynamic>? _subscription;
   wire.Receiver? _receiver;
   Timer? _retry;
@@ -86,26 +87,19 @@ class RunConnection extends ChangeNotifier {
     _connected = false;
     if (!_disposed) notifyListeners();
     wire.Receiver? receiver;
-    WebSocketChannel? channel;
+    BrowserStream? channel;
     try {
-      final cookie = await board.prepareRunSocket(run, write: _writeRequested);
-      if (_disposed || generation != _generation) return;
-      channel = connectRunSocket(
-        runSocketUri(board.apiOrigin, run.runId, _cursor),
-        protocols: const ['ai6.guatiao'],
-        origin: board.apiOrigin.origin,
-        cookie: cookie,
+      channel = await board.browserLinks.open(
+        dipTelProtocol,
+        jsonEncode({
+          'run_id': run.runId,
+          'after': _cursor,
+          'write': _writeRequested,
+        }),
       );
-      await channel.ready.timeout(board.limits.terminal.connectTimeout);
-      if (_disposed || generation != _generation) {
-        await channel.sink.close();
-        return;
-      }
-      if (channel.protocol != 'ai6.guatiao') {
-        throw StateError(
-          'The gateway did not negotiate the AI6 wire protocol.',
-        );
-      }
+      channel ??= await _plainSocket(generation);
+      if (channel == null) return;
+      if (_disposed || generation != _generation) return;
       receiver = wire.Receiver();
       _channel = channel;
       _receiver = receiver;
@@ -113,7 +107,7 @@ class RunConnection extends ChangeNotifier {
       _error = false;
       _retryDelay = board.limits.terminal.retryDelay;
       notifyListeners();
-      _subscription = channel.stream.listen(
+      _subscription = channel.incoming.listen(
         (message) => _receive(generation, message),
         onError: (Object _) => _connectionEnded(generation),
         onDone: () => _connectionEnded(generation),
@@ -121,14 +115,40 @@ class RunConnection extends ChangeNotifier {
       );
     } on Object {
       receiver?.close();
-      if (channel != null && !identical(channel, _channel)) {
-        unawaited(channel.sink.close());
-      }
       if (_disposed || generation != _generation) return;
       _connected = false;
       _error = true;
       notifyListeners();
       _scheduleRetry(generation);
+    } finally {
+      if (channel != null && !identical(channel, _channel)) {
+        unawaited(channel.close());
+      }
+    }
+  }
+
+  Future<BrowserStream?> _plainSocket(int generation) async {
+    if (_disposed || generation != _generation) return null;
+    final cookie = await board.prepareRunSocket(run, write: _writeRequested);
+    if (_disposed || generation != _generation) return null;
+    final socket = connectRunSocket(
+      runSocketUri(board.apiOrigin, run.runId, _cursor),
+      protocols: const ['ai6.guatiao'],
+      origin: board.apiOrigin.origin,
+      cookie: cookie,
+    );
+    final channel = _PlainRunSocket(socket);
+    try {
+      await socket.ready.timeout(board.limits.terminal.connectTimeout);
+      if (socket.protocol != 'ai6.guatiao') {
+        throw StateError(
+          'The gateway did not negotiate the AI6 wire protocol.',
+        );
+      }
+      return channel;
+    } on Object {
+      unawaited(channel.close());
+      rethrow;
     }
   }
 
@@ -153,10 +173,8 @@ class RunConnection extends ChangeNotifier {
           return;
         }
         final sequence = frame['sequence'];
-        if (sequence is! int) return;
-        if (sequence > _cursor) {
-          _cursor = sequence;
-        }
+        if (sequence is! int || sequence <= _cursor) return;
+        _cursor = sequence;
         if (event.channel == 1) {
           final state = frame['state'];
           if (state is String) {
@@ -215,7 +233,7 @@ class RunConnection extends ChangeNotifier {
     final socket = _channel;
     if (!_connected || !_writeRequested || socket == null) return;
     try {
-      socket.sink.add(wire.send(channel, value));
+      socket.send(Uint8List.fromList(wire.send(channel, value)));
     } on Object {
       _connectionEnded(_generation);
     }
@@ -228,7 +246,9 @@ class RunConnection extends ChangeNotifier {
     _connected = false;
     _receiver?.close();
     _receiver = null;
+    final channel = _channel;
     _channel = null;
+    if (channel != null) unawaited(channel.close());
     unawaited(_subscription?.cancel());
     _subscription = null;
     notifyListeners();
@@ -259,7 +279,7 @@ class RunConnection extends ChangeNotifier {
     _receiver = null;
     final channel = _channel;
     _channel = null;
-    if (channel != null) await channel.sink.close();
+    if (channel != null) await channel.close();
   }
 
   @override
@@ -270,5 +290,26 @@ class RunConnection extends ChangeNotifier {
     unawaited(_closeCurrent());
     unawaited(_output.close());
     super.dispose();
+  }
+}
+
+class _PlainRunSocket implements BrowserStream {
+  _PlainRunSocket(this._socket);
+  final WebSocketChannel _socket;
+
+  @override
+  Stream<Uint8List> get incoming =>
+      _socket.stream.map((message) => Uint8List.fromList(message as List<int>));
+
+  @override
+  void send(Uint8List bytes) => _socket.sink.add(bytes);
+
+  @override
+  Future<void> close() async {
+    try {
+      await _socket.sink.close();
+    } on Object {
+      // A socket that never opened already reported its failure.
+    }
   }
 }

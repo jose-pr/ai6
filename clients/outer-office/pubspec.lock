@@ -25,6 +25,15 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.1.2"
+  cabuya:
+    dependency: "direct main"
+    description:
+      path: "bindings/dart/cabuya"
+      ref: "5fb2a34cb2b3fb5b289b6958c145a5f124ff5879"
+      resolved-ref: "5fb2a34cb2b3fb5b289b6958c145a5f124ff5879"
+      url: "https://github.com/Boriken-Dev/cabuya.git"
+    source: git
+    version: "0.0.0-alpha.0"
   characters:
     dependency: transitive
     description:
@@ -99,6 +108,15 @@ packages:
       ref: c4babfd9f15347a7d35d0fc25fa28cbe398ac02f
       resolved-ref: c4babfd9f15347a7d35d0fc25fa28cbe398ac02f
       url: "https://github.com/Boriken-Dev/coqui-aos.git"
+    source: git
+    version: "0.0.0-alpha.0"
+  coqui_transport_web:
+    dependency: "direct main"
+    description:
+      path: "bindings/dart/coqui_transport_web"
+      ref: "51ec0f127dbba5100ea709d36724e49c4829c351"
+      resolved-ref: "51ec0f127dbba5100ea709d36724e49c4829c351"
+      url: "https://github.com/Boriken-Dev/coqui-transport-web.git"
     source: git
     version: "0.0.0-alpha.0"
   crypto:

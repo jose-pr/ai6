@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Browsers with X25519 share one Noise link to Universal Exports for Run terminals,
+  Run attachments, and Moneypenny. The link normally runs over WebSocket, with
+  WebTransport available by deployment opt-in. The browser's paired key ends with
+  its sign-in, and browsers without X25519 continue to use the plain routes.
+  Stations replay recent acknowledged output after a gateway restart, and the
+  terminal resumes from its last displayed sequence.
+
 - What a Station sends Universal Exports is declared once, in `ai6_diptel::station`, and the Station and the gateway use the same type: the plain-data keys of the check-in (`CheckIn`, with `PublishedSource`), a Run's registration answer (`RunRegistered`), lifecycle reports (`LifecycleReport`) and control reports (`ControlReport`); a Run's registration (`RunRegistration`, with the Mission's `LaunchManifest`) is `ai6::wire`'s. Each derives guatiao's value and schema, and the JSON is what older peers already read. The gateway's board, Mission and Station shapes moved to `ai6::wire` and carry their schema; `LaunchManifest.mode` is an `ExecutionMode` and its `station_id` is always present.
 - Outer Office's models of the board, Mission and Station routes are generated from those schemas (`clients/outer-office/lib/wire/*.g.dart`) by `cargo run -p ai6 --features cli --example settings_reference`, and its `--check` fails when one differs; `--models` takes only them.
 - Outer Office draws Agent role, access role, rule and account dialogs from the gateway's record

@@ -6,6 +6,8 @@ window.ooConfig = fetch('ai6.cfg', {cache: 'no-cache'}).then(
   () => ({status: 0, text: ''}),
 );
 
+window.ooLoadBrowserNoise = () => import('./coqui_peer_noise.js');
+
 {{flutter_js}}
 {{flutter_build_config}}
 

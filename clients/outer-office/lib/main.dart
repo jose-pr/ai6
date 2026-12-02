@@ -66,6 +66,7 @@ import 'roster/record_editor.dart';
 import 'forms/form_host.dart';
 import 'roster/reported_providers.dart';
 import 'roster/roster_page.dart';
+import 'routes/browser_link.dart';
 import 'routes/oo_filters.dart';
 import 'routes/oo_route.dart';
 import 'routes/oo_record_home.dart';
@@ -556,6 +557,12 @@ class MissionBoard extends ChangeNotifier
   /// Opens the attach socket to a Run; without one, the gateway's. Tests give a fake one.
   final AttachChannel Function()? attachChannel;
   final http.Client _client;
+  late final browserLinks = BrowserLinks.forBoard(
+    apiOrigin,
+    _client,
+    () => accessToken,
+    () => limits.terminal.connectTimeout,
+  );
   Timer? _poll;
 
   /// What the timer reads and when; null with no [pollInterval].
@@ -4913,6 +4920,7 @@ class MissionBoard extends ChangeNotifier
   }
 
   void _clearBoard() {
+    browserLinks.reset();
     pendingSignIn = null;
     pendingMethods = const [];
     pendingEnds = null;
@@ -5727,6 +5735,7 @@ class MissionBoard extends ChangeNotifier
   @override
   void dispose() {
     _poll?.cancel();
+    browserLinks.reset();
     _tokenTimer?.cancel();
     _idleTimer?.cancel();
     renewals.dispose();
@@ -7637,7 +7646,11 @@ MoneypennyChat moneypennyChatFor(
       token: board.demo ? 'demo' : board.accessToken!,
       connect: board.demo
           ? DemoAssistantChannel.new
-          : board.assistantChannel ?? () => connectAssistant(board.apiOrigin),
+          : board.assistantChannel ??
+                () => connectAssistant(
+                  board.apiOrigin,
+                  links: board.browserLinks,
+                ),
       connectTimeout: settings.connectTimeout,
       retryDelay: settings.retryDelay,
       retryMaxDelay: settings.retryMaxDelay,

@@ -5,6 +5,12 @@ with her: ask which Stations are busy, why a Mission stalled, what a held brief 
 a setting works. She answers from AI6's live records, through tools that run as that person,
 and from this guide.
 
+In a browser that supports X25519, Moneypenny opens a `moneypenny/1` stream on
+Outer Office's Noise link, shared with its live Run views. Universal Exports
+checks the sign-in and conversation access when she opens the stream. After a
+disconnect, the app reopens the last conversation. Browsers without X25519
+continue to use her plain WebSocket route.
+
 ## Where she runs
 
 Her model runs on a Station, through the same [AgentHandler providers](agents.md) as every

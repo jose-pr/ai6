@@ -3,6 +3,22 @@
 An AgentHandler runs inside an AI6 terminal Run so the watchdog can observe its output
 and an authorized operator can attach without restarting the Run.
 
+## Live channels in the browser
+
+Outer Office pairs a Noise key from a browser that supports X25519 to the
+person's sign-in. The browser proves possession of the key to Universal Exports
+and pins the gateway's key from the pairing response. Each live terminal opens a
+`diptel/1` stream on the same browser link. Universal Exports checks the
+person's access to the Run and requires a write lease for terminal input.
+Signing out revokes the paired key for that sign-in.
+
+DipTel frames retain their message boundaries. A reconnect asks for the frames
+after the last sequence shown. The Station republishes recent frames at their
+original sequences after a gateway restart. The Station's `[publisher]` replay
+limits bound that history across its live Runs. The terminal marks a gap if
+some output was dropped. Browsers without X25519 and native clients use the
+existing WebSocket routes.
+
 ## The Station chooses the terminal
 
 Which terminal provider a Run gets is decided by the Station, from what the Agent's

@@ -339,15 +339,20 @@ as `/v1/missions` on Missions and nothing on Audit; what only the bell and the s
 every fifteen (`[refresh] slow`); and the person's profile every minute (`[refresh] profile`).
 While the tab or window cannot be seen it reads everything once a minute (`[refresh] hidden`),
 and it catches up as soon as it can be seen again or another page opens. Universal Exports
-filters them by `mission.read` per Operation. A Run view exchanges a
-Run-scoped grant for a one-use HttpOnly cookie, attaches over the WebSocket, decodes
-DipTel frames with Guatiao's Dart receiver and renders them with `xterm2`, resuming from
-its last event after a disconnect.
+filters them by `mission.read` per Operation. A Run view uses a DipTel stream
+on the browser's Noise link when the browser supports X25519. The plain
+WebSocket path exchanges a Run-scoped grant for a one-use HttpOnly cookie.
+Both paths decode DipTel frames with Guatiao's Dart receiver and render them
+with `xterm2`, resuming from the last event after a disconnect.
 
 The web build loads Guatiao's WebAssembly wire runtime from `web/ai6_guatiao.wasm`, which
 is generated and ignored: run `dart run tool/build_guatiao_wasm.dart` after `pub get` and
 before a non-demo web build. It builds `guatiao-intake` at the revision in `pubspec.lock`, and the
-record forms run in the same module.
+record forms run in the same module. This step also stages the pinned browser
+Noise module from the locked SDK mirror for same-origin loading. To stage only
+that module, run `dart run tool/build_browser_link.dart`. Set
+`AI6_BROWSER_NOISE_CHECKOUT` to use a local checkout containing the pinned
+`coqui-peer-noise` revision.
 
 ## No outside requests by default
 

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../routes/browser_link.dart';
 import '../routes/oo_route.dart';
 import '../routes/socket_uri.dart';
 import '../settings/oo_config.dart' show ChatSettings;
@@ -11,11 +12,7 @@ import 'assistant_view.dart' show ViewLimits;
 import 'images.dart' show OutgoingImage;
 
 /// A text channel to Universal Exports' Moneypenny socket; tests give a fake one.
-abstract interface class AssistantChannel {
-  Stream<String> get incoming;
-  void send(String frame);
-  Future<void> close();
-}
+typedef AssistantChannel = LiveTextChannel;
 
 class _SocketChannel implements AssistantChannel {
   _SocketChannel(this._socket) {
@@ -48,8 +45,13 @@ Uri assistantSocketUri(Uri apiOrigin) =>
     socketUri(apiOrigin, '/v1/user/moneypenny');
 
 /// Opens the real socket.
-AssistantChannel connectAssistant(Uri apiOrigin) =>
-    _SocketChannel(WebSocketChannel.connect(assistantSocketUri(apiOrigin)));
+AssistantChannel connectAssistant(Uri apiOrigin, {BrowserLinks? links}) {
+  AssistantChannel plain() =>
+      _SocketChannel(WebSocketChannel.connect(assistantSocketUri(apiOrigin)));
+  return links == null
+      ? plain()
+      : openLiveText(links, moneypennyProtocol, '', plain);
+}
 
 /// One item of the conversation, as Universal Exports sent it.
 @immutable

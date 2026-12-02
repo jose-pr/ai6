@@ -35,6 +35,7 @@ migrate_working_dir/
 .pub/
 /build/
 /web/ai6_guatiao.wasm
+/web/coqui_peer_noise.js
 /coverage/
 
 # Symbolication related
