@@ -13,6 +13,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::middleware;
+use coqui_acp_api::jsonrpc::Carried;
+use coqui_acp_api::mcp::ToolCall;
 use coqui_acp_env::mcp::Access;
 use coqui_acp_env::policy::{Action, Call, CallPolicy};
 use coqui_acp_env::{Env, Limits};
@@ -26,6 +28,7 @@ use rmcp::transport::streamable_http_server::{
     tower::{StreamableHttpServerConfig, StreamableHttpService},
 };
 use rmcp::{ErrorData as McpError, RoleServer, ServerHandler};
+use serde::Deserialize;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
@@ -496,8 +499,7 @@ impl ServerHandler for TheaterTools {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
-        serde_json::from_value(self.access.list())
-            .map_err(|error| McpError::internal_error(error.to_string(), None))
+        carry(&self.access.list())
     }
 
     async fn call_tool(
@@ -505,16 +507,28 @@ impl ServerHandler for TheaterTools {
         request: CallToolRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
-        let name = request.name.to_string();
-        let arguments = serde_json::Value::Object(request.arguments.unwrap_or_default());
+        let call = ToolCall {
+            name: request.name.to_string(),
+            arguments: request
+                .arguments
+                .map(|arguments| Carried::deserialize(serde_json::Value::Object(arguments)))
+                .transpose()
+                .map_err(|error| McpError::invalid_params(error.to_string(), None))?,
+        };
         let access = self.access.clone();
-        let answer = tokio::task::spawn_blocking(move || access.call(&name, &arguments))
+        let answer = tokio::task::spawn_blocking(move || access.answer(&call))
             .await
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
-        serde_json::from_value::<CallToolResult>(answer)
-            .map(Into::into)
-            .map_err(|error| McpError::internal_error(error.to_string(), None))
+        carry::<_, CallToolResult>(&answer).map(Into::into)
     }
+}
+
+/// One of `coqui-acp-api`'s MCP structs as the `rmcp` struct of the same wire shape, which the transport
+/// serves.
+fn carry<F: serde::Serialize, T: serde::de::DeserializeOwned>(from: &F) -> Result<T, McpError> {
+    serde_json::to_value(from)
+        .and_then(serde_json::from_value)
+        .map_err(|error| McpError::internal_error(error.to_string(), None))
 }
 
 #[cfg(test)]
