@@ -222,6 +222,11 @@ pub universal_exports::BoardWindow::observed_at: f64
 pub universal_exports::BoardWindow::resets_at: core::option::Option<f64>
 pub universal_exports::BoardWindow::status: core::option::Option<alloc::string::String>
 pub universal_exports::BoardWindow::used_permille: core::option::Option<u16>
+pub struct universal_exports::BrowserWebTransport
+impl universal_exports::BrowserWebTransport
+pub fn universal_exports::BrowserWebTransport::local_addr(&self) -> core::net::socket_addr::SocketAddr
+impl core::ops::drop::Drop for universal_exports::BrowserWebTransport
+pub fn universal_exports::BrowserWebTransport::drop(&mut self)
 #[non_exhaustive] pub struct universal_exports::ControlStatus
 pub universal_exports::ControlStatus::action: alloc::string::String
 pub universal_exports::ControlStatus::agent: core::option::Option<alloc::string::String>
@@ -323,6 +328,9 @@ impl universal_exports::Gateway
 pub fn universal_exports::Gateway::shared_station_token_accepted(&self) -> bool
 pub fn universal_exports::Gateway::station_auth_weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
 pub fn universal_exports::Gateway::with_station_auth(self, universal_exports::SharedStationToken, usize) -> Self
+impl universal_exports::Gateway
+pub fn universal_exports::Gateway::start_browser_webtransport(&self, core::net::socket_addr::SocketAddr, alloc::sync::Arc<rustls::server::server_conn::ServerConfig>) -> core::io::error::Result<universal_exports::BrowserWebTransport>
+pub fn universal_exports::Gateway::with_browser_links(self, &std::path::Path, bool) -> core::result::Result<Self, cabuya::Error>
 impl core::fmt::Debug for universal_exports::Gateway
 pub fn universal_exports::Gateway::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct universal_exports::GatewayConfig

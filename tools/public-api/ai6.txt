@@ -341,6 +341,7 @@ pub ai6::bootstrap::StationSettings::state_dir: core::option::Option<std::path::
 #[non_exhaustive] pub struct ai6::bootstrap::UnexSettings
 pub ai6::bootstrap::UnexSettings::access: ai6::bootstrap::AccessSettings
 pub ai6::bootstrap::UnexSettings::agent_link_identity: core::option::Option<std::path::PathBuf>
+pub ai6::bootstrap::UnexSettings::browser_link_identity: core::option::Option<std::path::PathBuf>
 pub ai6::bootstrap::UnexSettings::ca_file: core::option::Option<std::path::PathBuf>
 pub ai6::bootstrap::UnexSettings::factor_key: core::option::Option<ai6::bootstrap::SecretRef>
 pub ai6::bootstrap::UnexSettings::factor_key_min_bytes: core::option::Option<u64>
@@ -355,6 +356,8 @@ pub ai6::bootstrap::UnexSettings::state_dir: core::option::Option<std::path::Pat
 pub ai6::bootstrap::UnexSettings::station_token: core::option::Option<ai6::bootstrap::SecretRef>
 pub ai6::bootstrap::UnexSettings::tls: ai6::bootstrap::UnexTlsSettings
 pub ai6::bootstrap::UnexSettings::url: core::option::Option<alloc::string::String>
+pub ai6::bootstrap::UnexSettings::webtransport: bool
+pub ai6::bootstrap::UnexSettings::webtransport_listen: core::option::Option<core::net::socket_addr::SocketAddr>
 #[non_exhaustive] pub struct ai6::bootstrap::UnexTlsSettings
 pub ai6::bootstrap::UnexTlsSettings::certificate: core::option::Option<std::path::PathBuf>
 pub ai6::bootstrap::UnexTlsSettings::key: core::option::Option<std::path::PathBuf>
@@ -1644,6 +1647,7 @@ pub fn ai6::directorates::m::identity::AccessTokenRecord::active_at(&self, f64) 
 pub fn ai6::directorates::m::identity::AccessTokenRecord::digest(&self) -> &str
 pub fn ai6::directorates::m::identity::AccessTokenRecord::expires_at(&self) -> f64
 pub fn ai6::directorates::m::identity::AccessTokenRecord::factors(&self) -> &[ai6::directorates::m::identity::SignInFactor]
+pub fn ai6::directorates::m::identity::AccessTokenRecord::has_browser_key(&self, &str) -> bool
 pub fn ai6::directorates::m::identity::AccessTokenRecord::in_sign_in(self, impl core::convert::Into<alloc::string::String>) -> core::result::Result<Self, ai6::directorates::m::identity::InvalidIdentity>
 pub fn ai6::directorates::m::identity::AccessTokenRecord::into_session_cookie(self) -> Self
 pub fn ai6::directorates::m::identity::AccessTokenRecord::is_session_cookie(&self) -> bool
@@ -1656,6 +1660,9 @@ pub fn ai6::directorates::m::identity::AccessTokenRecord::try_new(impl core::con
 pub fn ai6::directorates::m::identity::AccessTokenRecord::with_factors(self, alloc::vec::Vec<ai6::directorates::m::identity::SignInFactor>) -> Self
 impl core::fmt::Debug for ai6::directorates::m::identity::AccessTokenRecord
 pub fn ai6::directorates::m::identity::AccessTokenRecord::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct ai6::directorates::m::identity::BrowserKeyPairing
+pub ai6::directorates::m::identity::BrowserKeyPairing::added: bool
+pub ai6::directorates::m::identity::BrowserKeyPairing::evicted: alloc::vec::Vec<alloc::string::String>
 #[non_exhaustive] pub struct ai6::directorates::m::identity::InvalidIdentity
 impl core::error::Error for ai6::directorates::m::identity::InvalidIdentity
 impl core::fmt::Display for ai6::directorates::m::identity::InvalidIdentity
@@ -3090,6 +3097,13 @@ pub ai6::directorates::m::unex_limits::UnexGatewayLimits::access_token_max_ttl: 
 pub ai6::directorates::m::unex_limits::UnexGatewayLimits::access_token_ttl: ai6::bounds::Seconds
 pub ai6::directorates::m::unex_limits::UnexGatewayLimits::attach_token_ttl: ai6::bounds::Seconds
 pub ai6::directorates::m::unex_limits::UnexGatewayLimits::board_runs: ai6::bounds::Limit
+pub ai6::directorates::m::unex_limits::UnexGatewayLimits::browser_keys_per_sign_in: ai6::bounds::Limit
+pub ai6::directorates::m::unex_limits::UnexGatewayLimits::browser_links: ai6::bounds::Limit
+pub ai6::directorates::m::unex_limits::UnexGatewayLimits::browser_links_per_sign_in: ai6::bounds::Limit
+pub ai6::directorates::m::unex_limits::UnexGatewayLimits::browser_proof_wait: ai6::bounds::Seconds
+pub ai6::directorates::m::unex_limits::UnexGatewayLimits::browser_streams: ai6::bounds::Limit
+pub ai6::directorates::m::unex_limits::UnexGatewayLimits::browser_unproven_links: ai6::bounds::Limit
+pub ai6::directorates::m::unex_limits::UnexGatewayLimits::browser_unproven_per_address: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::UnexGatewayLimits::buffer_budget_bytes: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::UnexGatewayLimits::client_slots: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::UnexGatewayLimits::clients_per_run: ai6::bounds::Limit
@@ -5742,6 +5756,7 @@ pub fn ai6::directorates::registry::backend::AccessTokenStore::extend_access_tok
 pub fn ai6::directorates::registry::backend::AccessTokenStore::find_access_token(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::backend::AccessTokenStore::find_session_cookie(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::backend::AccessTokenStore::login_by_id(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
+pub fn ai6::directorates::registry::backend::AccessTokenStore::pair_browser_key(&self, &str, &str, usize) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::BrowserKeyPairing>>
 pub fn ai6::directorates::registry::backend::AccessTokenStore::revoke_access_token(&self, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::backend::AccessTokenStore::revoke_person_logins(&self, &str, &[alloc::string::String]) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::backend::AccessTokenStore::store_access_token(&self, &ai6::directorates::m::identity::AccessTokenRecord) -> core::io::error::Result<()>
@@ -5750,6 +5765,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::extend_access_token(&self,
 pub fn ai6::directorates::registry::sql::SqlRegistry::find_access_token(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::find_session_cookie(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::login_by_id(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::pair_browser_key(&self, &str, &str, usize) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::BrowserKeyPairing>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_access_token(&self, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_person_logins(&self, &str, &[alloc::string::String]) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::store_access_token(&self, &ai6::directorates::m::identity::AccessTokenRecord) -> core::io::error::Result<()>
@@ -5758,6 +5774,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::extend_access_token(&se
 pub fn ai6::directorates::registry::store::FileRegistry::find_access_token(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::find_session_cookie(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::login_by_id(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
+pub fn ai6::directorates::registry::store::FileRegistry::pair_browser_key(&self, &str, &str, usize) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::BrowserKeyPairing>>
 pub fn ai6::directorates::registry::store::FileRegistry::revoke_access_token(&self, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::revoke_person_logins(&self, &str, &[alloc::string::String]) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::store_access_token(&self, &ai6::directorates::m::identity::AccessTokenRecord) -> core::io::error::Result<()>
@@ -9295,6 +9312,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::extend_access_token(&self,
 pub fn ai6::directorates::registry::sql::SqlRegistry::find_access_token(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::find_session_cookie(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::login_by_id(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::pair_browser_key(&self, &str, &str, usize) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::BrowserKeyPairing>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_access_token(&self, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_person_logins(&self, &str, &[alloc::string::String]) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::store_access_token(&self, &ai6::directorates::m::identity::AccessTokenRecord) -> core::io::error::Result<()>
@@ -9666,6 +9684,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::extend_access_token(&se
 pub fn ai6::directorates::registry::store::FileRegistry::find_access_token(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::find_session_cookie(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::login_by_id(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
+pub fn ai6::directorates::registry::store::FileRegistry::pair_browser_key(&self, &str, &str, usize) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::BrowserKeyPairing>>
 pub fn ai6::directorates::registry::store::FileRegistry::revoke_access_token(&self, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::revoke_person_logins(&self, &str, &[alloc::string::String]) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::store_access_token(&self, &ai6::directorates::m::identity::AccessTokenRecord) -> core::io::error::Result<()>
@@ -9796,6 +9815,7 @@ pub fn ai6::directorates::registry::store::AccessTokenStore::extend_access_token
 pub fn ai6::directorates::registry::store::AccessTokenStore::find_access_token(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::store::AccessTokenStore::find_session_cookie(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::store::AccessTokenStore::login_by_id(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
+pub fn ai6::directorates::registry::store::AccessTokenStore::pair_browser_key(&self, &str, &str, usize) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::BrowserKeyPairing>>
 pub fn ai6::directorates::registry::store::AccessTokenStore::revoke_access_token(&self, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::AccessTokenStore::revoke_person_logins(&self, &str, &[alloc::string::String]) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::AccessTokenStore::store_access_token(&self, &ai6::directorates::m::identity::AccessTokenRecord) -> core::io::error::Result<()>
@@ -9804,6 +9824,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::extend_access_token(&self,
 pub fn ai6::directorates::registry::sql::SqlRegistry::find_access_token(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::find_session_cookie(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::login_by_id(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::pair_browser_key(&self, &str, &str, usize) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::BrowserKeyPairing>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_access_token(&self, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_person_logins(&self, &str, &[alloc::string::String]) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::store_access_token(&self, &ai6::directorates::m::identity::AccessTokenRecord) -> core::io::error::Result<()>
@@ -9812,6 +9833,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::extend_access_token(&se
 pub fn ai6::directorates::registry::store::FileRegistry::find_access_token(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::find_session_cookie(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::login_by_id(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
+pub fn ai6::directorates::registry::store::FileRegistry::pair_browser_key(&self, &str, &str, usize) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::BrowserKeyPairing>>
 pub fn ai6::directorates::registry::store::FileRegistry::revoke_access_token(&self, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::revoke_person_logins(&self, &str, &[alloc::string::String]) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::store_access_token(&self, &ai6::directorates::m::identity::AccessTokenRecord) -> core::io::error::Result<()>
@@ -11214,6 +11236,10 @@ pub ai6::station::limits::PublisherLimits::pre_bind_terminal_bytes: ai6::bounds:
 pub ai6::station::limits::PublisherLimits::publish_retry_delay: ai6::bounds::Seconds
 pub ai6::station::limits::PublisherLimits::queue: usize
 pub ai6::station::limits::PublisherLimits::refresh_every: ai6::bounds::Seconds
+pub ai6::station::limits::PublisherLimits::replay_bytes: ai6::bounds::Limit
+pub ai6::station::limits::PublisherLimits::replay_bytes_per_run: ai6::bounds::Limit
+pub ai6::station::limits::PublisherLimits::replay_events: ai6::bounds::Limit
+pub ai6::station::limits::PublisherLimits::replay_events_per_run: ai6::bounds::Limit
 pub ai6::station::limits::PublisherLimits::request_timeout: ai6::bounds::Seconds
 pub ai6::station::limits::PublisherLimits::retry_max_delay: ai6::bounds::Seconds
 pub ai6::station::limits::PublisherLimits::terminal_bytes: ai6::bounds::Limit
@@ -12656,6 +12682,7 @@ pub fn ai6::directorates::m::identity::AccessTokenRecord::active_at(&self, f64) 
 pub fn ai6::directorates::m::identity::AccessTokenRecord::digest(&self) -> &str
 pub fn ai6::directorates::m::identity::AccessTokenRecord::expires_at(&self) -> f64
 pub fn ai6::directorates::m::identity::AccessTokenRecord::factors(&self) -> &[ai6::directorates::m::identity::SignInFactor]
+pub fn ai6::directorates::m::identity::AccessTokenRecord::has_browser_key(&self, &str) -> bool
 pub fn ai6::directorates::m::identity::AccessTokenRecord::in_sign_in(self, impl core::convert::Into<alloc::string::String>) -> core::result::Result<Self, ai6::directorates::m::identity::InvalidIdentity>
 pub fn ai6::directorates::m::identity::AccessTokenRecord::into_session_cookie(self) -> Self
 pub fn ai6::directorates::m::identity::AccessTokenRecord::is_session_cookie(&self) -> bool
@@ -13602,6 +13629,9 @@ impl ai6::directorates::registry::store::BriefSearch
 pub fn ai6::directorates::registry::store::BriefSearch::matches(&self, &ai6::directorates::registry::store::FiledBrief, core::option::Option<&str>) -> bool
 impl core::default::Default for ai6::directorates::registry::store::BriefSearch
 pub fn ai6::directorates::registry::store::BriefSearch::default() -> Self
+#[non_exhaustive] pub struct ai6::BrowserKeyPairing
+pub ai6::BrowserKeyPairing::added: bool
+pub ai6::BrowserKeyPairing::evicted: alloc::vec::Vec<alloc::string::String>
 pub struct ai6::Budget
 pub ai6::Budget::mission_cost_micro_usd: core::option::Option<u64>
 pub ai6::Budget::mission_tokens: core::option::Option<u64>
@@ -14502,6 +14532,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::extend_access_token(&se
 pub fn ai6::directorates::registry::store::FileRegistry::find_access_token(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::find_session_cookie(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::login_by_id(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
+pub fn ai6::directorates::registry::store::FileRegistry::pair_browser_key(&self, &str, &str, usize) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::BrowserKeyPairing>>
 pub fn ai6::directorates::registry::store::FileRegistry::revoke_access_token(&self, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::revoke_person_logins(&self, &str, &[alloc::string::String]) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::store_access_token(&self, &ai6::directorates::m::identity::AccessTokenRecord) -> core::io::error::Result<()>
@@ -16627,6 +16658,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::extend_access_token(&self,
 pub fn ai6::directorates::registry::sql::SqlRegistry::find_access_token(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::find_session_cookie(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::login_by_id(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::pair_browser_key(&self, &str, &str, usize) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::BrowserKeyPairing>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_access_token(&self, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_person_logins(&self, &str, &[alloc::string::String]) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::store_access_token(&self, &ai6::directorates::m::identity::AccessTokenRecord) -> core::io::error::Result<()>
@@ -17082,6 +17114,13 @@ pub ai6::UnexGatewayLimits::access_token_max_ttl: ai6::bounds::TimeLimit
 pub ai6::UnexGatewayLimits::access_token_ttl: ai6::bounds::Seconds
 pub ai6::UnexGatewayLimits::attach_token_ttl: ai6::bounds::Seconds
 pub ai6::UnexGatewayLimits::board_runs: ai6::bounds::Limit
+pub ai6::UnexGatewayLimits::browser_keys_per_sign_in: ai6::bounds::Limit
+pub ai6::UnexGatewayLimits::browser_links: ai6::bounds::Limit
+pub ai6::UnexGatewayLimits::browser_links_per_sign_in: ai6::bounds::Limit
+pub ai6::UnexGatewayLimits::browser_proof_wait: ai6::bounds::Seconds
+pub ai6::UnexGatewayLimits::browser_streams: ai6::bounds::Limit
+pub ai6::UnexGatewayLimits::browser_unproven_links: ai6::bounds::Limit
+pub ai6::UnexGatewayLimits::browser_unproven_per_address: ai6::bounds::Limit
 pub ai6::UnexGatewayLimits::buffer_budget_bytes: ai6::bounds::Limit
 pub ai6::UnexGatewayLimits::client_slots: ai6::bounds::Limit
 pub ai6::UnexGatewayLimits::clients_per_run: ai6::bounds::Limit
@@ -17434,6 +17473,7 @@ pub fn ai6::AccessTokenStore::extend_access_token(&self, &str, f64) -> core::io:
 pub fn ai6::AccessTokenStore::find_access_token(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::AccessTokenStore::find_session_cookie(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::AccessTokenStore::login_by_id(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
+pub fn ai6::AccessTokenStore::pair_browser_key(&self, &str, &str, usize) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::BrowserKeyPairing>>
 pub fn ai6::AccessTokenStore::revoke_access_token(&self, &str) -> core::io::error::Result<bool>
 pub fn ai6::AccessTokenStore::revoke_person_logins(&self, &str, &[alloc::string::String]) -> core::io::error::Result<usize>
 pub fn ai6::AccessTokenStore::store_access_token(&self, &ai6::directorates::m::identity::AccessTokenRecord) -> core::io::error::Result<()>
@@ -17442,6 +17482,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::extend_access_token(&self,
 pub fn ai6::directorates::registry::sql::SqlRegistry::find_access_token(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::find_session_cookie(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::login_by_id(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::pair_browser_key(&self, &str, &str, usize) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::BrowserKeyPairing>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_access_token(&self, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::revoke_person_logins(&self, &str, &[alloc::string::String]) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::store_access_token(&self, &ai6::directorates::m::identity::AccessTokenRecord) -> core::io::error::Result<()>
@@ -17450,6 +17491,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::extend_access_token(&se
 pub fn ai6::directorates::registry::store::FileRegistry::find_access_token(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::find_session_cookie(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::login_by_id(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
+pub fn ai6::directorates::registry::store::FileRegistry::pair_browser_key(&self, &str, &str, usize) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::BrowserKeyPairing>>
 pub fn ai6::directorates::registry::store::FileRegistry::revoke_access_token(&self, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::revoke_person_logins(&self, &str, &[alloc::string::String]) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::store_access_token(&self, &ai6::directorates::m::identity::AccessTokenRecord) -> core::io::error::Result<()>
