@@ -1786,6 +1786,27 @@ impl ReportStore for FileRegistry {
 }
 
 #[cfg(test)]
+impl FileRegistry {
+    pub(crate) fn drop_report(&self, report: &Report, raw_json: &str) {
+        let directory = self.reports_root().join(report.scope.directory());
+        fs::create_dir_all(&directory).expect("report directory");
+        self.write_atomic(
+            &directory.join(format!("{}.json", report.id)),
+            raw_json.as_bytes(),
+        )
+        .expect("write raw report");
+    }
+
+    pub(crate) fn raw_report(&self, id: &str, scope: &ReportScope) -> Option<String> {
+        let path = self
+            .reports_root()
+            .join(scope.directory())
+            .join(format!("{id}.json"));
+        fs::read_to_string(path).ok()
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::bounds::{Limit, TimeLimit};
@@ -1802,7 +1823,8 @@ mod tests {
         an_untold_notice_is_kept_with_its_reason_and_cleared,
         an_agents_storm_is_refused_per_run_and_per_scope,
         closed_reports_go_after_their_age_and_the_count_is_bounded,
-        a_clearance_is_kept_per_subject_and_revoked_at_once
+        a_clearance_is_kept_per_subject_and_revoked_at_once,
+        stored_v1_report_reads_and_writes_back_byte_identical
     );
 
     fn agent(run: &str, mission: &str) -> ReportFiler {
@@ -2328,5 +2350,22 @@ mod tests {
                 "{bad:?}"
             );
         }
+    }
+
+    fn stored_v1_report_reads_and_writes_back_byte_identical(store: &dyn Store) {
+        let registry = store.handle();
+        let raw = r#"{"id":"v1-report","scope":"operation:G","kind":"finding","severity":"warning","title":"Disk nearly full","text":"Only 4% free on /var","summary":"low disk","topics":["disk","ops"],"filer":{"type":"agent","agent":"007","run":"run-1","mission":"G-1"},"links":[{"kind":"mission","id":"G-1"}],"sub_source":"df","from":1700000000.0,"credibility":2,"classification":"restricted","handling":"operation","compartments":["KESTREL"],"tearline":{"text":"disk warning","classification":"unclassified","compartments":["KESTREL"]},"priority":"high","deadline":1700003600.0,"state":"open","created":1700000010.0,"updated":1700000020.0,"revision":1,"updated_by":"person:alice","exposures":["tool:Bash"]}"#;
+        let expected: Report = serde_json::from_str(raw).unwrap();
+        registry.drop_report(&expected, raw);
+        let loaded = registry.report("v1-report").unwrap().unwrap();
+        assert_eq!(loaded, expected);
+        let rewritten = registry
+            .change_report("v1-report", &mut |_| Ok(()))
+            .unwrap();
+        assert_eq!(rewritten, expected);
+        let stored = registry
+            .raw_report("v1-report", &operation("G"))
+            .expect("raw stored report");
+        assert_eq!(stored, raw);
     }
 }

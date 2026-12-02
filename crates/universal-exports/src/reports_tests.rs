@@ -2124,3 +2124,276 @@ async fn unassessed_leaves_out_what_the_person_may_not_assess() {
     assert_eq!(ids(&body), vec![open], "{body}");
     assert!(!body.to_string().contains(&held), "not named: {body}");
 }
+
+#[tokio::test]
+async fn fixed_json_report_knowledge_guide_and_document_routes() {
+    let fixture = fixture_with(FILER_KEEPER_ROLES).await;
+    let (operator, viewer) = (
+        fixture.served.operator.clone(),
+        fixture.served.viewer.clone(),
+    );
+
+    // 1. Observation report create + show + list wire shapes.
+    let (status, filed) = fixture
+        .call(
+            &operator,
+            Method::POST,
+            "/v1/reports",
+            Some(json!({
+                "scope": "operation:G",
+                "title": "Fixed wire report",
+                "text": "Body text",
+                "priority": "high",
+                "severity": "warning",
+                "topics": ["ops"],
+                "summary": "Short summary"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{filed}");
+    let report_id = filed["id"].as_str().unwrap().to_owned();
+    let created_ts = filed["created"].as_f64().unwrap();
+    let updated_ts = filed["updated"].as_f64().unwrap();
+    let expected_report = json!({
+        "id": report_id,
+        "scope": "operation:G",
+        "classification": null,
+        "handling": null,
+        "compartments": [],
+        "sight": "content",
+        "kind": "finding",
+        "severity": "warning",
+        "state": "open",
+        "priority": "high",
+        "deadline": null,
+        "credibility": null,
+        "created": created_ts,
+        "updated": updated_ts,
+        "untrusted": false,
+        "title": "Fixed wire report",
+        "text": "Body text",
+        "summary": "Short summary",
+        "topics": ["ops"],
+        "revision": 1,
+        "updated_by": null,
+        "exposed": false,
+        "proposes": null,
+        "filer": {"type": "person", "person": "operator-007"},
+        "source": "person:operator-007",
+        "reliability": "F",
+        "sub_source": null,
+        "from": null,
+        "links": [],
+        "tearline": null,
+        "assessment": null,
+        "resolution": null
+    });
+    assert_eq!(filed, expected_report);
+
+    let (status, fetched) = fixture
+        .call(
+            &viewer,
+            Method::GET,
+            &format!("/v1/reports/{report_id}"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(fetched, expected_report);
+
+    let (status, listed) = fixture
+        .call(&viewer, Method::GET, "/v1/reports?scope=operation:G", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        listed,
+        json!({
+            "reports": [expected_report],
+            "priorities": ["critical", "high", "normal", "low"],
+            "classifications": ["unclassified", "restricted", "confidential"],
+            "handlings": ["operation", "compartments", "peers"]
+        })
+    );
+
+    // 2. Knowledge create + search + guide route wire shapes.
+    let (status, knowledge) = fixture
+        .call(
+            &operator,
+            Method::POST,
+            "/v1/reports",
+            Some(json!({
+                "scope": "operation:G",
+                "kind": "tradecraft",
+                "title": "Fixed guide",
+                "text": "Step one.",
+                "summary": "Guide summary",
+                "topics": ["guide"]
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{knowledge}");
+    let k_id = knowledge["id"].as_str().unwrap().to_owned();
+    let k_created = knowledge["created"].as_f64().unwrap();
+    let k_updated = knowledge["updated"].as_f64().unwrap();
+    let expected_knowledge = json!({
+        "id": k_id,
+        "scope": "operation:G",
+        "kind": "tradecraft",
+        "state": "standing",
+        "title": "Fixed guide",
+        "summary": "Guide summary",
+        "topics": ["guide"],
+        "text": "Step one.",
+        "revision": 1,
+        "created": k_created,
+        "updated": k_updated,
+        "updated_by": "person:operator-007",
+        "filer": {"type": "person", "person": "operator-007"},
+        "exposed": false,
+        "exposures": [],
+        "compartments": [],
+        "proposes": null,
+        "untrusted": false
+    });
+    assert_eq!(knowledge, expected_knowledge);
+
+    let (status, searched) = fixture
+        .call(
+            &viewer,
+            Method::GET,
+            "/v1/reports?words=Fixed&kind=tradecraft&scope=operation:G",
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        searched,
+        json!({
+            "reports": [{
+                "id": k_id,
+                "scope": "operation:G",
+                "kind": "tradecraft",
+                "state": "standing",
+                "title": "Fixed guide",
+                "summary": "Guide summary",
+                "topics": ["guide"],
+                "revision": 1,
+                "updated": k_updated,
+                "exposed": false
+            }],
+            "total": 1
+        })
+    );
+
+    // 3. Built-in guide route + document route + import route wire shapes.
+    let (status, guide) = fixture
+        .call(
+            &viewer,
+            Method::GET,
+            "/v1/reports/built-in.kb.writing_a_brief",
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{guide}");
+    assert_eq!(guide["id"], "built-in.kb.writing_a_brief");
+    assert_eq!(guide["scope"], "global");
+    assert_eq!(guide["kind"], "tradecraft");
+    assert_eq!(guide["filer"], json!({"type": "built_in"}));
+    assert_eq!(guide["untrusted"], false);
+
+    let (status, guide_doc) = fixture
+        .call(
+            &viewer,
+            Method::GET,
+            "/v1/reports/built-in.kb.writing_a_brief/document",
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{guide_doc}");
+    assert!(
+        guide_doc["markdown"]
+            .as_str()
+            .unwrap()
+            .starts_with("---\nid: \"built-in.kb.writing_a_brief\"\n")
+    );
+    assert_eq!(guide_doc["trackers"], json!([]));
+
+    let (status, exported_md) = fixture.document(&operator, &k_id).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, unchanged) = fixture.import(&operator, &exported_md, "").await;
+    assert_eq!(status, StatusCode::OK);
+    let mut expected_unchanged = json!({
+        "change": "unchanged",
+        "id": k_id,
+        "scope": "operation:G",
+        "classification": null,
+        "handling": null,
+        "compartments": [],
+        "sight": "content",
+        "kind": "tradecraft",
+        "severity": "info",
+        "state": "standing",
+        "priority": null,
+        "deadline": null,
+        "credibility": null,
+        "created": k_created,
+        "updated": k_updated,
+        "untrusted": false,
+        "title": "Fixed guide",
+        "text": "Step one.",
+        "summary": "Guide summary",
+        "topics": ["guide"],
+        "revision": 1,
+        "updated_by": "person:operator-007",
+        "exposed": false,
+        "proposes": null,
+        "filer": {"type": "person", "person": "operator-007"},
+        "source": "person:operator-007",
+        "reliability": "F",
+        "sub_source": null,
+        "from": null,
+        "links": [],
+        "tearline": null,
+        "assessment": null,
+        "resolution": null
+    });
+    assert_eq!(unchanged, expected_unchanged);
+
+    let edited_md = exported_md.replace("Step one.", "Step two.");
+    let (status, dry_changed) = fixture.import(&operator, &edited_md, "?dry_run=true").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        dry_changed,
+        json!({
+            "change": "changed",
+            "id": k_id,
+            "fields": ["text"]
+        })
+    );
+
+    let (status, changed) = fixture.import(&operator, &edited_md, "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(changed["change"], "changed");
+    assert_eq!(changed["revision"], 2);
+    assert_eq!(changed["text"], "Step two.");
+    expected_unchanged["change"] = json!("changed");
+    expected_unchanged["revision"] = json!(2);
+    expected_unchanged["text"] = json!("Step two.");
+    expected_unchanged["updated"] = changed["updated"].clone();
+    assert_eq!(changed["id"], expected_unchanged["id"]);
+    assert_eq!(changed["state"], "standing");
+    assert_eq!(
+        changed["filer"],
+        json!({"type": "person", "person": "operator-007"})
+    );
+
+    let (status, conflict) = fixture.import(&operator, &edited_md, "").await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(
+        conflict,
+        json!({
+            "error": "The report has changed since this document was read.",
+            "revision": 2
+        })
+    );
+}

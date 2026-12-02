@@ -92,4 +92,46 @@ mod tests {
         assert!(read("---\ntruncated: true\n---\n\nx").is_err());
         assert!(read("---\nauthor: 3\n---\n\nx").is_err());
     }
+
+    #[test]
+    fn fixed_markdown_report_document_reads_owned_and_settable_fields() {
+        let doc = concat!(
+            "---\n",
+            "id: \"report-1\"\n",
+            "scope: \"operation:G\"\n",
+            "kind: \"tradecraft\"\n",
+            "title: \"Guide\"\n",
+            "summary: \"One line\"\n",
+            "topics: [\"a\", \"b\"]\n",
+            "source: \"person:alice\"\n",
+            "filer: {\"type\":\"person\",\"person\":\"alice\"}\n",
+            "sub_source: \"desk\"\n",
+            "from: 100.5\n",
+            "links: [{\"kind\":\"mission\",\"id\":\"G-1\"}]\n",
+            "severity: \"warning\"\n",
+            "reliability: \"A\"\n",
+            "classification: \"restricted\"\n",
+            "handling: \"operation\"\n",
+            "compartments: [\"KESTREL\"]\n",
+            "tearline: {\"text\":\"safe\",\"classification\":\"unclassified\",\"compartments\":[\"KESTREL\"]}\n",
+            "priority: \"high\"\n",
+            "deadline: 200.0\n",
+            "state: \"standing\"\n",
+            "proposes: {\"target\":\"r0\",\"revision\":1}\n",
+            "revision: 3\n",
+            "updated_by: \"person:alice\"\n",
+            "created: 10.0\n",
+            "updated: 20.0\n",
+            "exposed: false\n",
+            "untrusted: false\n",
+            "sight: \"content\"\n",
+            "---\n\nBody.\n",
+        );
+        let parsed = read(doc).unwrap();
+        assert_eq!(parsed.fields["id"], "report-1");
+        assert_eq!(parsed.fields["scope"], "operation:G");
+        assert_eq!(parsed.fields["revision"], 3);
+        assert_eq!(parsed.fields["topics"], serde_json::json!(["a", "b"]));
+        assert_eq!(parsed.text, "Body.\n");
+    }
 }

@@ -5207,6 +5207,57 @@ mod reopen_tests {
         assert_eq!(queued.len(), 1);
         assert_eq!(queued[0].key(), key);
     }
+
+    #[test]
+    fn fixed_json_source_item_notice_matches_wire_format() {
+        let mut report = Report::new(
+            "report-src-1",
+            crate::directorates::registry::reports::ReportScope::Operation("G".to_owned()),
+            "source-item",
+            crate::Severity::Info,
+            "Fix bug",
+            "Details",
+            crate::directorates::registry::reports::ReportFiler::Source {
+                source: "gh".to_owned(),
+                item: "o/r#42".to_owned(),
+            },
+            10.0,
+        )
+        .from_item(crate::directorates::registry::sources::SourceItem {
+            id: "o/r#42".to_owned(),
+            title: "Fix bug".to_owned(),
+            body: "Details".to_owned(),
+            url: Some("https://example.test/o/r/issues/42".to_owned()),
+            labels: vec!["bug".to_owned(), "ai6".to_owned()],
+            author: Some("alice".to_owned()),
+            updated: "2026-12-01T00:00:00Z".to_owned(),
+            code: None,
+            code_tag: None,
+            event: None,
+        });
+        report.updated = 20.0;
+        let (body, key) = notice_of("gh", "new", &report);
+        let actual: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let expected: serde_json::Value = serde_json::from_str(
+            r#"{
+                "source_item": {
+                    "change": "new",
+                    "report": "report-src-1",
+                    "source": "gh",
+                    "item": "o/r#42",
+                    "url": "https://example.test/o/r/issues/42",
+                    "title": "Fix bug",
+                    "labels": ["bug", "ai6"],
+                    "state": "open",
+                    "previous_decision": null
+                },
+                "next": "read_report shows the item; assess_report decides what it becomes"
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(actual, expected);
+        assert!(key.starts_with("source-item-report-src-1-new-"));
+    }
 }
 
 #[cfg(test)]

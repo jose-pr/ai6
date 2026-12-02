@@ -435,3 +435,24 @@ pub(super) fn known_held(tx: &mut Tx<'_>, scope: &str) -> io::Result<Held> {
     }
     Ok(Held::of(reports.iter()))
 }
+
+#[cfg(test)]
+impl SqlRegistry {
+    pub(crate) fn drop_report(&self, report: &Report, raw_json: &str) {
+        self.write(|tx, revision| put(self, tx, report, raw_json.to_owned(), revision))
+            .expect("write raw report row");
+    }
+
+    pub(crate) fn raw_report(
+        &self,
+        id: &str,
+        _scope: &crate::directorates::registry::reports::ReportScope,
+    ) -> Option<String> {
+        self.read(|tx| {
+            tx.query_opt("SELECT record FROM ai6_reports WHERE id = $1", &[id.into()])?
+                .map(|row| row.text(0))
+                .transpose()
+        })
+        .expect("read raw report row")
+    }
+}

@@ -868,3 +868,96 @@ fn nobody_proposes_into_a_persons_memory() {
     ));
     assert!(registry.reports(&ReportFilter::all()).unwrap().is_empty());
 }
+
+#[test]
+fn fixed_json_knowledge_views_match_wire_format() {
+    let mut report = Report::new(
+        "k-1",
+        ReportScope::Global,
+        "tradecraft",
+        Severity::Info,
+        "Writing a brief",
+        "Keep it focused.",
+        ReportFiler::Person {
+            person: "operator-007".to_owned(),
+        },
+        10.0,
+    )
+    .summarised("How to write a brief")
+    .on_topics(["brief".to_owned(), "ops".to_owned()])
+    .in_compartments(vec!["KESTREL".to_owned()])
+    .exposed_by(["tool:WebFetch".to_owned()])
+    .standing();
+    report.updated = 20.0;
+    report.revision = 2;
+    report.updated_by = Some("person:operator-007".to_owned());
+
+    let expected_view: Value = serde_json::from_str(
+        r#"{
+            "id": "k-1",
+            "scope": "global",
+            "kind": "tradecraft",
+            "state": "standing",
+            "title": "Writing a brief",
+            "summary": "How to write a brief",
+            "topics": ["brief", "ops"],
+            "text": "Keep it focused.",
+            "revision": 2,
+            "created": 10.0,
+            "updated": 20.0,
+            "updated_by": "person:operator-007",
+            "filer": {"type": "person", "person": "operator-007"},
+            "exposed": true,
+            "exposures": ["tool:WebFetch"],
+            "compartments": ["KESTREL"],
+            "proposes": null,
+            "untrusted": false
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(knowledge_json(&report), expected_view);
+
+    let expected_brief: Value = serde_json::from_str(
+        r#"{
+            "id": "k-1",
+            "scope": "global",
+            "kind": "tradecraft",
+            "state": "standing",
+            "title": "Writing a brief",
+            "summary": "How to write a brief",
+            "topics": ["brief", "ops"],
+            "revision": 2,
+            "updated": 20.0,
+            "exposed": true
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(brief_json(&report), expected_brief);
+
+    let summary_text = summaries_for_a_model(&[report], Limit::UNBOUNDED, |value| {
+        fenced("reports", value)
+    })
+    .unwrap();
+    let inner = summary_text
+        .strip_prefix("<ai6-data tool=\"reports\">\n")
+        .unwrap()
+        .strip_suffix("\n</ai6-data>")
+        .unwrap();
+    let parsed: Value = serde_json::from_str(inner).unwrap();
+    let expected_summary: Value = serde_json::from_str(
+        r#"{
+            "reports": [{
+                "id": "k-1",
+                "scope": "global",
+                "kind": "tradecraft",
+                "title": "Writing a brief",
+                "summary": "How to write a brief",
+                "revision": 2,
+                "exposed": true
+            }],
+            "not_shown": 0
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(parsed, expected_summary);
+}

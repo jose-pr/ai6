@@ -823,4 +823,137 @@ mod tests {
         report.priority = Some("now".to_owned());
         read.check(&report).unwrap();
     }
+
+    #[test]
+    fn fixed_json_report_view_and_filing_round_trip() {
+        let mut report = marked();
+        report.summary = Some("one line".to_owned());
+        report.topics = vec!["ops".to_owned()];
+        report.handling = Some("operation".to_owned());
+        report.priority = Some("high".to_owned());
+        report.deadline = Some(50.0);
+        report.from = Some(0.5);
+        report.sub_source = Some("probe".to_owned());
+        report.updated_by = Some("person:alice".to_owned());
+
+        let markings_expected: Value = serde_json::from_str(
+            r#"{
+                "id": "r",
+                "scope": "operation:G",
+                "classification": "confidential",
+                "handling": "operation",
+                "compartments": ["KESTREL"],
+                "sight": "markings"
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            report_json(&report, ReportSight::Markings, None),
+            markings_expected
+        );
+
+        let tearline_expected: Value = serde_json::from_str(
+            r#"{
+                "id": "r",
+                "scope": "operation:G",
+                "classification": "confidential",
+                "handling": "operation",
+                "compartments": ["KESTREL"],
+                "sight": "tearline",
+                "kind": "finding",
+                "severity": "warning",
+                "state": "open",
+                "priority": "high",
+                "deadline": 50.0,
+                "credibility": null,
+                "created": 1.0,
+                "updated": 1.0,
+                "untrusted": true,
+                "text": "released"
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            report_json(&report, ReportSight::Tearline, None),
+            tearline_expected
+        );
+
+        let source = ReportSource::new("watchdog")
+            .rated_at(crate::directorates::registry::reports::Reliability::B, 2.0);
+        let content_expected: Value = serde_json::from_str(
+            r#"{
+                "id": "r",
+                "scope": "operation:G",
+                "classification": "confidential",
+                "handling": "operation",
+                "compartments": ["KESTREL"],
+                "sight": "content",
+                "kind": "finding",
+                "severity": "warning",
+                "state": "open",
+                "priority": "high",
+                "deadline": 50.0,
+                "credibility": null,
+                "created": 1.0,
+                "updated": 1.0,
+                "untrusted": true,
+                "title": "secret title",
+                "text": "secret text",
+                "summary": "one line",
+                "topics": ["ops"],
+                "revision": 1,
+                "updated_by": "person:alice",
+                "exposed": false,
+                "proposes": null,
+                "filer": {"type": "watchdog"},
+                "source": "watchdog",
+                "reliability": "B",
+                "sub_source": "probe",
+                "from": 0.5,
+                "links": [{"kind": "mission", "id": "G-1"}],
+                "tearline": {"text": "released", "classification": "restricted"},
+                "assessment": null,
+                "resolution": null
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            report_json(&report, ReportSight::Content, Some(&source)),
+            content_expected
+        );
+
+        let filing: ReportFiling = serde_json::from_str(
+            r#"{
+                "title": "disk",
+                "text": "full",
+                "summary": "one line",
+                "topics": ["disk"],
+                "kind": "finding",
+                "severity": "warning",
+                "priority": "high",
+                "deadline": 50.0,
+                "information_from": 0.5,
+                "sub_source": "df",
+                "classification": "restricted",
+                "handling": "operation",
+                "compartments": ["KESTREL"],
+                "tearline": {"text": "a disk", "classification": "unclassified", "compartments": ["KESTREL"]},
+                "links": [{"kind": "report", "id": "other"}]
+            }"#,
+        )
+        .unwrap();
+        let filed = filing
+            .into_report(
+                operation(),
+                ReportFiler::Watchdog,
+                [],
+                5.0,
+                &ReportLimits::default(),
+                &ReportSettings::default(),
+            )
+            .unwrap();
+        assert_eq!(filed.title, "disk");
+        assert_eq!(filed.summary.as_deref(), Some("one line"));
+        assert_eq!(filed.from, Some(0.5));
+    }
 }

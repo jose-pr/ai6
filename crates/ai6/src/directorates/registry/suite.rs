@@ -62,6 +62,12 @@ pub(crate) trait TestRegistry: RegistryBackend {
 
     /// Whether records are stored as indented JSON (the file Registry) or compact (SQL).
     fn stores_indented_json(&self) -> bool;
+
+    /// Writes a raw stored `Report` JSON record directly to the backend, bypassing `ReportStore`.
+    fn drop_report(&self, report: &super::reports::Report, raw_json: &str);
+
+    /// Reads the raw stored `Report` JSON record for `id` in `scope`, if present.
+    fn raw_report(&self, id: &str, scope: &super::reports::ReportScope) -> Option<String>;
 }
 
 macro_rules! clocked_runs {
@@ -124,6 +130,14 @@ macro_rules! clocked_runs {
 
             fn stores_indented_json(&self) -> bool {
                 std::any::type_name::<$registry>().ends_with("FileRegistry")
+            }
+
+            fn drop_report(&self, report: &super::reports::Report, raw_json: &str) {
+                <$registry>::drop_report(self, report, raw_json)
+            }
+
+            fn raw_report(&self, id: &str, scope: &super::reports::ReportScope) -> Option<String> {
+                <$registry>::raw_report(self, id, scope)
             }
         }
     };

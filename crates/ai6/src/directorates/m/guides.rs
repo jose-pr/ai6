@@ -239,4 +239,22 @@ mod tests {
             "plain"
         );
     }
+
+    #[test]
+    fn fixed_markdown_guide_reads_front_matter_into_report() {
+        let list_doc = "---\nkind: rule\ntitle: Explicit title\ntopics: [alpha, beta]\nsummary: One line\n---\n\nBody text.\n";
+        let report = report_of("built-in.rules.sample", "rules/sample.md", list_doc).unwrap();
+        assert_eq!(report.kind, "rule");
+        assert_eq!(report.title, "Explicit title");
+        assert_eq!(report.topics, ["alpha", "beta"]);
+        assert_eq!(report.summary.as_deref(), Some("One line"));
+        assert_eq!(report.text, "Body text.\n");
+
+        let csv_doc = "---\ntopics: one, two, \n---\n\n# Heading title\n\nMore.\n";
+        let report = report_of("built-in.kb.sample", "kb/sample.md", csv_doc).unwrap();
+        assert_eq!(report.kind, "tradecraft");
+        assert_eq!(report.title, "Heading title");
+        assert_eq!(report.topics, ["one", "two"]);
+        assert_eq!(report.summary, None);
+    }
 }
