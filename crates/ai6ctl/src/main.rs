@@ -5936,6 +5936,56 @@ mod tests {
     }
 
     #[test]
+    fn a_run_start_reads_as_the_gateway_serves_it_and_shows_its_history_as_data() {
+        let run: ai6::wire::MissionRun = serde_json::from_value(serde_json::json!({
+            "number": 2, "run_id": "r2", "station": "worker", "status": "ended",
+            "starts": [
+                {"at": 1.0, "handler": "claude", "station": "worker",
+                 "history": "fresh",
+                 "prompt": {"excerpt": "go", "chars": 2, "sha256": "sha256:p"}},
+                {"at": 2.0, "handler": "claude", "station": "worker",
+                 "history": {"resumed": {"provider_id": "p\u{1b}[2J"}},
+                 "prompt": {"excerpt": "go", "chars": 2, "sha256": "sha256:p"}},
+                {"at": 3.0, "handler": "claude", "station": "worker",
+                 "history": {"hand_off": {"run": "r1"}},
+                 "prompt": {"excerpt": "go", "chars": 2, "sha256": "sha256:p"}},
+            ],
+        }))
+        .unwrap();
+        let shown: Vec<String> = run
+            .starts
+            .iter()
+            .map(|start| history_column(&start.history))
+            .collect();
+        assert_eq!(
+            shown,
+            ["fresh", "resumed p\u{fffd}[2J", "hand-off r1"],
+            "each history is named, and a provider's text is data"
+        );
+        assert_eq!(route_column(&run), "-", "a run not launched has no route");
+    }
+
+    #[test]
+    fn a_station_board_reads_as_the_gateway_serves_it() {
+        let board: StationBoard = serde_json::from_value(serde_json::json!({
+            "stations": [{
+                "station_id": "worker", "healthy": true, "headquarters": false, "seen": 1.0,
+                "roles": ["execution"], "running": 0, "capacity": 1, "operations": ["G"],
+                "queue": [{"mission_id": "m", "operation_id": "G", "state": "queued"}],
+                "degraded": [{"kind": "source-poll", "subject": "work", "reason": "down"}],
+                "peers_weakened": ["strict off"],
+            }],
+            "headquarters_station": null,
+        }))
+        .unwrap();
+        let station: &BoardStation = &board.stations[0];
+        assert_eq!(station.queue[0].mission_id, "m");
+        assert_eq!(station.queue[0].failures, 0);
+        assert_eq!(station.degraded[0].subject, "work");
+        assert_eq!(station.peers_weakened, ["strict off"]);
+    }
+
+    #[test]
     fn a_mission_shows_its_name_and_issue_as_data_and_its_runs_apart() {
         let mission: BoardMission = serde_json::from_value(serde_json::json!({
             "operation_id": "ai6",
