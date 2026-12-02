@@ -365,7 +365,9 @@ impl Conversation {
     /// harness or her tools). The person's access token and the tool token are taken out of it
     /// first, wherever they appear.
     pub(crate) fn record(&mut self, kind: &str, text: &str, data: Option<&Value>, harness: bool) {
-        if self.log.is_none() || !self.log_row_allowed() {
+        // Only what the agent caused counts against the cap: the person's words, mode and option
+        // changes, a proposal's status and what the gateway says of itself are always kept.
+        if self.log.is_none() || (harness && !self.log_row_allowed()) {
             return;
         }
         let turn = harness.then(|| self.turn());
@@ -416,8 +418,9 @@ impl Conversation {
         .collect()
     }
 
-    /// Whether another row may be logged now: an own agent's conversation writes at most
-    /// `[assistant.own_agent] log_rows_per_minute` of them a minute, however much it says.
+    /// Whether another row the agent caused may be logged now: an own agent's conversation
+    /// writes at most `[assistant.own_agent] log_rows_per_minute` of them a minute, however much
+    /// it says.
     fn log_row_allowed(&mut self) -> bool {
         if !matches!(self.runner, Runner::OwnAgent { .. }) {
             return true;

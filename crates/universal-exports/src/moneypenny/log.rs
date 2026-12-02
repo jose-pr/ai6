@@ -325,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn an_own_agent_conversation_logs_at_most_its_rows_a_minute() {
+    fn an_own_agent_conversation_logs_at_most_the_rows_the_agent_causes_a_minute() {
         use crate::moneypenny::store::Runner;
         let logged = |runner: Runner| {
             let (sender, receiver) = mpsc::channel();
@@ -343,18 +343,51 @@ mod tests {
             });
             conversation.log_cap = ai6::Limit::at(3);
             for index in 0..10 {
-                conversation.record("notice", &format!("row {index}"), None, false);
+                conversation.record("moneypenny", &format!("row {index}"), None, true);
             }
-            receiver.try_iter().count()
+            // After the flood: the person's words, a mode change, a status and a notice.
+            conversation.record("person", "stop that", None, false);
+            conversation.record(META, "", Some(&serde_json::json!({"mode": "plan"})), false);
+            conversation.record(
+                PROPOSAL_STATUS,
+                "",
+                Some(&serde_json::json!({"id": "p"})),
+                false,
+            );
+            conversation.record("notice", "the agent was cut off", None, false);
+            receiver
+                .try_iter()
+                .filter_map(|message| match message {
+                    Message::Entry(entry) => Some(*entry),
+                    Message::Flush(_) => None,
+                })
+                .collect::<Vec<_>>()
         };
-        assert_eq!(
-            logged(Runner::OwnAgent {
-                link_id: "link".to_owned()
-            }),
-            3
+        let rows = logged(Runner::OwnAgent {
+            link_id: "link".to_owned(),
+        });
+        let own: Vec<String> = rows.iter().map(|row| row.kind.clone()).collect();
+        assert_eq!(own.iter().filter(|kind| *kind == "moneypenny").count(), 3);
+        for kept in ["person", META, PROPOSAL_STATUS, "notice"] {
+            assert!(own.iter().any(|kind| kind == kept), "{kept} lost: {own:?}");
+        }
+        let bounds = Bounds {
+            entries: usize::MAX,
+            bytes: usize::MAX,
+        };
+        let rebuilt = rebuild(&rows, "token", bounds, 8).unwrap();
+        assert!(
+            rebuilt
+                .entries
+                .iter()
+                .any(|entry| entry.role == Role::Person && entry.text == "stop that"),
+            "the person's message survives a rebuild"
         );
         assert_eq!(
-            logged(Runner::Pool),
+            logged(Runner::Pool)
+                .iter()
+                .filter(|row| row.kind == "moneypenny")
+                .count(),
             10,
             "only an agent's rows are held to it"
         );
