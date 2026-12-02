@@ -70,11 +70,10 @@ void main() {
     await chat.close();
   });
 
-  test('a failed proof cannot open the plain channel', () async {
-    final reason = StateError('peer key refused');
+  test('a failed upgrade or proof opens the plain channel', () async {
     var openedPlain = false;
     final chat = openLiveText(
-      BrowserLinks(() async => throw reason),
+      BrowserLinks(() async => throw StateError('peer key refused')),
       moneypennyProtocol,
       '',
       () {
@@ -82,9 +81,30 @@ void main() {
         return _Plain();
       },
     );
-    await expectLater(chat.incoming, emitsError(same(reason)));
-    expect(openedPlain, isFalse);
+    expect(await chat.incoming.first, 'plain');
+    expect(openedPlain, isTrue);
     await chat.close();
+  });
+
+  test('a failed link is not dialed again until its pause is over', () async {
+    var clock = DateTime(2026, 12, 2);
+    var dialed = 0;
+    final recovered = _Link();
+    final links = BrowserLinks(
+      () async {
+        if (dialed++ == 0) throw StateError('the gateway answered 429');
+        return recovered;
+      },
+      retryAfter: const Duration(seconds: 30),
+      now: () => clock,
+    );
+    expect(await links.open(dipTelProtocol, 'a'), isNull);
+    expect(await links.open(dipTelProtocol, 'b'), isNull);
+    expect(dialed, 1, reason: 'a refusing gateway is not asked on every open');
+    clock = clock.add(const Duration(seconds: 31));
+    expect(await links.open(dipTelProtocol, 'c'), isNotNull);
+    expect(dialed, 2);
+    expect(recovered.requests.single, [dipTelProtocol, 'c']);
   });
 }
 

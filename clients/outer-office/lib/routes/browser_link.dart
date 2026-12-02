@@ -25,8 +25,17 @@ abstract interface class BrowserLink {
 
 /// A board shares one link across views. Each reconnect opens the application's stream again
 /// with the latest cursor or conversation, which the view owns.
+///
+/// A link that cannot be opened (the gateway refuses to pair, to upgrade or to accept the proof,
+/// is busy, or answers too slowly) is no reason to leave a view without data: `open` answers
+/// null, which every caller takes as "use the plain route", and the link is not tried again
+/// for [retryAfter], so a gateway holding its limits is not asked on every reconnect.
 class BrowserLinks {
-  BrowserLinks(this._dial);
+  BrowserLinks(
+    this._dial, {
+    this.retryAfter = const Duration(seconds: 30),
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now;
 
   factory BrowserLinks.forBoard(
     Uri origin,
@@ -38,15 +47,27 @@ class BrowserLinks {
   );
 
   final Future<BrowserLink?> Function() _dial;
+  final Duration retryAfter;
+  final DateTime Function() _now;
   Future<BrowserLink?>? _pending;
+  DateTime? _failedUntil;
 
   Future<BrowserStream?> open(String protocol, String metadata) async {
+    final failedUntil = _failedUntil;
+    if (failedUntil != null) {
+      if (_now().isBefore(failedUntil)) return null;
+      _failedUntil = null;
+    }
     final pending = _pending ??= _dial();
     BrowserLink? link;
     try {
       link = await pending;
     } on Object {
-      if (identical(_pending, pending)) _pending = null;
+      if (identical(_pending, pending)) {
+        _pending = null;
+        _failedUntil = _now().add(retryAfter);
+        return null;
+      }
       rethrow;
     }
     if (!identical(_pending, pending)) {
@@ -64,6 +85,7 @@ class BrowserLinks {
   void reset() {
     final prior = _pending;
     _pending = null;
+    _failedUntil = null;
     if (prior != null) {
       unawaited(
         prior

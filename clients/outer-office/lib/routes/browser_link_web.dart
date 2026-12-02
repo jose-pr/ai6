@@ -73,7 +73,7 @@ Future<BrowserLink?> dial(
   final identity = await (_identity ??= _loadIdentity(noise));
   final paired = await client
       .post(
-        origin.resolve('/v1/user/link-keys'),
+        origin.resolve('/v1/auth/link-keys'),
         headers: {
           'authorization': 'Bearer $token',
           'content-type': 'application/json',
@@ -82,6 +82,8 @@ Future<BrowserLink?> dial(
       )
       .timeout(timeout);
   if (paired.statusCode == 404 || paired.statusCode == 503) return null;
+  // Any other answer (a full key list's 429, a 401 for a cookie sign-in, a 5xx) throws, and
+  // BrowserLinks turns every failure of the link into the plain route.
   if (paired.statusCode != 200) {
     throw StateError('The gateway refused to pair the browser link.');
   }
