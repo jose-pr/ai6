@@ -6010,6 +6010,18 @@ mod tests {
     }
 
     #[test]
+    fn a_resume_codex_would_run_outside_the_hosts_environment_is_an_unsupported_start_naming_why() {
+        let words = "this thread would run in Codex's own environment, not in the environment \
+                     `theater` it was given: start a new thread";
+        let failed = started_with(CodexError::Refused(words.to_owned()));
+        assert_eq!(failed.status, Status::GUATIAO_ERR_UNSUPPORTED);
+        assert!(
+            failed.to_string().contains("start a new thread"),
+            "{failed}"
+        );
+    }
+
+    #[test]
     fn an_assistant_mode_the_codex_handler_cannot_confine_is_refused() {
         let environment = BTreeMap::from([
             (
