@@ -137,14 +137,16 @@ fn an_account_of_each_kind_lists_the_models_the_built_in_lists() {
                 )
                 .expect("answered")
         };
+        // Whether the stand-in's exit is seen before or after Codex's `initialize` is a race, so a
+        // "refused initialize: " that only one of the two answers carries is no difference.
+        let said = |listing: &dyn core::fmt::Debug| {
+            format!("{listing:?}").replace("refused initialize: ", "")
+        };
         let mine = ask(&new);
         assert!(!mine.known, "{kind}: {mine:?}");
         assert_eq!(
-            format!("{mine:?}"),
-            format!(
-                "{:?}",
-                ask(built_in(kind, "http://endpoint.invalid").as_ref())
-            ),
+            said(&mine),
+            said(&ask(built_in(kind, "http://endpoint.invalid").as_ref())),
             "{kind}"
         );
     }
