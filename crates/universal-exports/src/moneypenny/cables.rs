@@ -235,7 +235,9 @@ fn propose(
             role: Role::Proposal,
             text: summary,
             at: proposal.created_at,
-            data: Some(proposal.shown()),
+            data: Some(super::store::EntryData::Proposal(Box::new(
+                proposal.shown(),
+            ))),
         },
         bounds,
     );

@@ -337,7 +337,7 @@ impl Assistant {
                         role: Role::Page,
                         text: page.title.clone(),
                         at: now(),
-                        data: Some(page.summary()),
+                        data: Some(super::store::EntryData::Page(page.entry())),
                     },
                     max_entries,
                 );

@@ -17,15 +17,14 @@
 //! `assistant.context.read`) before anything is read. A conversation that is not there, and
 //! another person's to someone without the actions, answer the same `404`.
 
-use ai6::{AuditRecord, Person, RunContext};
+use ai6::{AssistantConversation, AssistantLogEntry, AuditRecord, Person, RunContext};
 use ai6_diptel::OperationId;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
@@ -41,11 +40,70 @@ pub(crate) const RUN_CONTEXT: &str = "run.context";
 const AUDIT_READ: &str = "audit.read";
 
 /// A context as the app reads it: its record, and its content as kept.
-fn context_json(context: &RunContext) -> Value {
-    let mut shown = serde_json::to_value(context).unwrap_or_else(|_| json!({}));
-    shown["bytes"] = Value::from(context.content.len());
-    shown["content"] = Value::from(context.content.as_str());
-    shown
+#[derive(Serialize, Deserialize)]
+pub(crate) struct ContextReply {
+    #[serde(flatten)]
+    record: RunContext,
+    bytes: usize,
+    content: String,
+}
+
+impl From<RunContext> for ContextReply {
+    fn from(mut record: RunContext) -> Self {
+        let content = std::mem::take(&mut record.content);
+        Self {
+            record,
+            bytes: content.len(),
+            content,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct LedgerRecord {
+    mission: String,
+    operation: String,
+    updated_at: f64,
+    cut: u64,
+    lines: usize,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum LedgerView {
+    Full {
+        #[serde(flatten)]
+        record: LedgerRecord,
+        bytes: usize,
+        content: String,
+    },
+    Context {
+        #[serde(flatten)]
+        record: LedgerRecord,
+        summary: Option<String>,
+        first_line: u64,
+        mid_turn: bool,
+        content: String,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Conversations {
+    conversations: Vec<AssistantConversation>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct ConversationLog {
+    conversation: String,
+    person: String,
+    entries: Vec<AssistantLogEntry>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct ConversationContexts {
+    conversation: String,
+    person: String,
+    contexts: Vec<ContextReply>,
 }
 
 /// Records `action` by `person` before the read it audits; nothing is read when it cannot be.
@@ -104,7 +162,7 @@ pub(crate) async fn mission_context(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((operation_id, run_id)): Path<(String, String)>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Json<ContextReply>, ApiError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let operation = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
     authorize_operation_action(&gateway, person.clone(), &operation, RUN_CONTEXT).await?;
@@ -129,7 +187,7 @@ pub(crate) async fn mission_context(
         run_id,
     )
     .await?;
-    Ok(Json(context_json(&context)))
+    Ok(Json(context.into()))
 }
 
 #[derive(Deserialize)]
@@ -146,7 +204,7 @@ pub(crate) async fn mission_ledger(
     headers: HeaderMap,
     Path((operation_id, mission_id)): Path<(String, String)>,
     Query(query): Query<LedgerQuery>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Json<LedgerView>, ApiError> {
     let full = match query.view.as_deref() {
         None | Some("context") => false,
         Some("full") => true,
@@ -172,25 +230,31 @@ pub(crate) async fn mission_ledger(
         mission_id.clone(),
     )
     .await?;
-    let mut shown = json!({
-        "mission": ledger.mission,
-        "operation": ledger.operation,
-        "updated_at": ledger.updated_at,
-        "cut": ledger.cut,
-        "lines": ledger.lines.len(),
-    });
-    if full {
+    let record = LedgerRecord {
+        mission: ledger.mission.clone(),
+        operation: ledger.operation.clone(),
+        updated_at: ledger.updated_at,
+        cut: ledger.cut,
+        lines: ledger.lines.len(),
+    };
+    let view = if full {
         let content = ledger.text();
-        shown["bytes"] = Value::from(content.len());
-        shown["content"] = Value::from(content);
+        LedgerView::Full {
+            record,
+            bytes: content.len(),
+            content,
+        }
     } else {
         let context = ledger.context().map_err(|_| ApiError::internal())?;
-        shown["summary"] = json!(context.summary);
-        shown["first_line"] = json!(context.first_line);
-        shown["mid_turn"] = json!(context.mid_turn);
-        shown["content"] = Value::from(context.lines.join("\n"));
-    }
-    Ok(Json(shown))
+        LedgerView::Context {
+            record,
+            summary: context.summary,
+            first_line: context.first_line,
+            mid_turn: context.mid_turn,
+            content: context.lines.join("\n"),
+        }
+    };
+    Ok(Json(view))
 }
 
 #[derive(Deserialize)]
@@ -208,7 +272,7 @@ pub(crate) async fn conversations(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Query(query): Query<ConversationsQuery>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Json<Conversations>, ApiError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let whose = match (query.everyone, query.person) {
         (true, Some(_)) => return Err(ApiError::bad_request()),
@@ -239,7 +303,9 @@ pub(crate) async fn conversations(
             .await
             .map_err(|_| ApiError::internal())?
             .map_err(|_| ApiError::internal())?;
-    Ok(Json(json!({ "conversations": listed })))
+    Ok(Json(Conversations {
+        conversations: listed,
+    }))
 }
 
 /// The person whose conversation `id` is, by its log; `None` when the log has none of it.
@@ -286,7 +352,7 @@ pub(crate) async fn conversation_log(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(id): Path<String>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Json<ConversationLog>, ApiError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let owner = may_read(&gateway, &person, &id, "assistant.log.read").await?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
@@ -295,11 +361,11 @@ pub(crate) async fn conversation_log(
         .await
         .map_err(|_| ApiError::internal())?
         .map_err(|_| ApiError::internal())?;
-    Ok(Json(json!({
-        "conversation": id,
-        "person": owner,
-        "entries": entries,
-    })))
+    Ok(Json(ConversationLog {
+        conversation: id,
+        person: owner,
+        entries,
+    }))
 }
 
 /// `GET /v1/user/assistant/conversations/{id}/context`.
@@ -307,7 +373,7 @@ pub(crate) async fn conversation_context(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(id): Path<String>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Json<ConversationContexts>, ApiError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let owner = may_read(&gateway, &person, &id, "assistant.context.read").await?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
@@ -316,11 +382,11 @@ pub(crate) async fn conversation_context(
         .await
         .map_err(|_| ApiError::internal())?
         .map_err(|_| ApiError::internal())?;
-    Ok(Json(json!({
-        "conversation": id,
-        "person": owner,
-        "contexts": contexts.iter().map(context_json).collect::<Vec<_>>(),
-    })))
+    Ok(Json(ConversationContexts {
+        conversation: id,
+        person: owner,
+        contexts: contexts.into_iter().map(ContextReply::from).collect(),
+    }))
 }
 
 /// `GET /v1/user/assistant/conversations/{id}/transcript`: downloads a conversation's
@@ -431,4 +497,16 @@ fn safe_fence(text: &str) -> String {
         }
     }
     "`".repeat((longest + 1).max(3))
+}
+
+#[cfg(test)]
+#[test]
+fn version_one_ledger_replies_round_trip() {
+    for fixture in [
+        r#"{"mission":"m-1","operation":"G","updated_at":1.0,"cut":0,"lines":1,"bytes":5,"content":"line\n"}"#,
+        r#"{"mission":"m-1","operation":"G","updated_at":1.0,"cut":2,"lines":1,"summary":null,"first_line":2,"mid_turn":false,"content":"line"}"#,
+    ] {
+        let reply: LedgerView = serde_json::from_str(fixture).unwrap();
+        assert_eq!(serde_json::to_string(&reply).unwrap(), fixture);
+    }
 }

@@ -16,21 +16,10 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use ai6::directorates::registry::backend::*;
-use ai6::{AssistantGatewayLimits, AssistantLogEntry, TimeLimit};
-use serde_json::Value;
+use ai6::wire::assistant_events::PermissionStatus;
+use ai6::{AssistantGatewayLimits, AssistantLogEntry, AssistantLogEvent as LogData, TimeLimit};
 
-use super::store::{Bounds, Conversation, Entry, Role};
-
-/// A tool call she made: `text` names the tool, `data` is `{"arguments": ...}`.
-pub(crate) const TOOL_CALL: &str = "tool_call";
-/// The answer to a tool call: `text` names the tool, `data` is `{"bytes", "error", "ms"}`.
-pub(crate) const TOOL_RESULT: &str = "tool_result";
-/// A proposal's new status: `data` is the proposal as the app shows it.
-pub(crate) const PROPOSAL_STATUS: &str = "proposal_status";
-/// An own-agent permission card's new status: `data` is the card as the app shows it.
-pub(crate) const PERMISSION_STATUS: &str = "permission_status";
-/// Conversation runner / permission mode / seed recap metadata, never shown as a chat entry.
-pub(crate) const META: &str = "meta";
+use super::store::{Bounds, Conversation, Entry, EntryData, Role};
 
 /// What a secret is replaced with.
 const REDACTED: &str = "[redacted]";
@@ -137,26 +126,6 @@ pub(crate) fn redact(text: &str, secrets: &[String]) -> String {
     text
 }
 
-/// `value` with [`redact`] applied to every string in it, keys included.
-pub(crate) fn redact_value(value: &Value, secrets: &[String]) -> Value {
-    match value {
-        Value::String(text) => Value::String(redact(text, secrets)),
-        Value::Array(items) => Value::Array(
-            items
-                .iter()
-                .map(|item| redact_value(item, secrets))
-                .collect(),
-        ),
-        Value::Object(fields) => Value::Object(
-            fields
-                .iter()
-                .map(|(key, item)| (redact(key, secrets), redact_value(item, secrets)))
-                .collect(),
-        ),
-        other => other.clone(),
-    }
-}
-
 /// A conversation as its log left it, for a gateway that no longer holds it: what the app
 /// shows, within `bounds`, and the Station, Run and route of its last turn, so
 /// its next message resumes there. A proposal still waiting is shown as expired: the gateway
@@ -191,47 +160,52 @@ pub(crate) fn rebuild(
                 conversation.model.clone_from(&turn.model);
             }
         }
-        if row.kind == META {
-            if let Some(data) = &row.data {
-                if let Some(runner) = data
-                    .get("runner")
-                    .and_then(|value| serde_json::from_value(value.clone()).ok())
-                {
-                    conversation.runner = runner;
+        let (role, data) = match &row.event {
+            LogData::Meta(meta) => {
+                if let Some(meta) = meta {
+                    conversation.runner.clone_from(&meta.runner);
+                    conversation.permission_mode = meta.permission_mode;
+                    if let Some(recap) = &meta.seed_recap {
+                        conversation.seed_recap = Some(recap.clone());
+                    }
                 }
-                if let Some(mode) = data
-                    .get("permission_mode")
-                    .and_then(|value| serde_json::from_value(value.clone()).ok())
-                {
-                    conversation.permission_mode = mode;
-                }
-                if let Some(recap) = data.get("seed_recap").and_then(Value::as_str) {
-                    conversation.seed_recap = Some(recap.to_owned());
-                }
+                continue;
             }
-            continue;
-        }
-        let status_role = match row.kind.as_str() {
-            PROPOSAL_STATUS => Some(Role::Proposal),
-            PERMISSION_STATUS => Some(Role::Permission),
-            _ => None,
-        };
-        if let Some(target_role) = status_role {
-            let id = row.data.as_ref().and_then(|data| data.get("id"));
-            if let Some(entry) = conversation.entries.iter_mut().rev().find(|entry| {
-                entry.role == target_role
-                    && entry.data.as_ref().and_then(|data| data.get("id")) == id
-            }) {
-                entry.data.clone_from(&row.data);
+            LogData::ProposalStatus(Some(card)) => {
+                apply_status(
+                    &mut conversation,
+                    Role::Proposal,
+                    EntryData::Proposal(card.clone()),
+                );
+                continue;
             }
-            continue;
-        }
-        let Ok(role) = serde_json::from_value::<Role>(Value::String(row.kind.clone())) else {
-            continue;
+            LogData::PermissionStatus(Some(card)) => {
+                apply_status(
+                    &mut conversation,
+                    Role::Permission,
+                    EntryData::Permission(card.clone()),
+                );
+                continue;
+            }
+            LogData::Person(data) => (Role::Person, data.clone().map(EntryData::Person)),
+            LogData::Moneypenny => (Role::Moneypenny, None),
+            LogData::Tools => (Role::Tools, None),
+            LogData::Error => (Role::Error, None),
+            LogData::Notice(data) => (Role::Notice, data.clone().map(EntryData::Notice)),
+            LogData::Proposal(card) => (Role::Proposal, card.clone().map(EntryData::Proposal)),
+            LogData::Permission(card) => {
+                (Role::Permission, card.clone().map(EntryData::Permission))
+            }
+            LogData::View(card) => (Role::View, card.clone().map(EntryData::View)),
+            LogData::Navigation(card) => {
+                (Role::Navigation, card.clone().map(EntryData::Navigation))
+            }
+            LogData::Page(card) => (Role::Page, card.clone().map(EntryData::Page)),
+            _ => continue,
         };
         // The log keeps each piece of an answer as it arrived; the app shows one entry, as it
         // did live.
-        if role == Role::Moneypenny && row.data.is_none() && conversation.extend_last(&row.text) {
+        if role == Role::Moneypenny && data.is_none() && conversation.extend_last(&row.text) {
             continue;
         }
         conversation.push(
@@ -239,7 +213,7 @@ pub(crate) fn rebuild(
                 role,
                 text: row.text.clone(),
                 at: row.at,
-                data: row.data.clone(),
+                data,
             },
             bounds,
         );
@@ -261,14 +235,29 @@ pub(crate) fn rebuild(
         );
     }
     for entry in &mut conversation.entries {
-        if matches!(entry.role, Role::Proposal | Role::Permission)
-            && let Some(data) = entry.data.as_mut()
-            && data.get("status").and_then(Value::as_str) == Some("pending")
-        {
-            data["status"] = Value::from("expired");
+        match entry.data.as_mut() {
+            Some(EntryData::Proposal(card)) if card.status == "pending" => {
+                card.status = "expired".to_owned();
+            }
+            Some(EntryData::Permission(card)) if card.status == PermissionStatus::Pending => {
+                card.status = PermissionStatus::Expired;
+            }
+            _ => {}
         }
     }
     Some(conversation)
+}
+
+fn apply_status(conversation: &mut Conversation, role: Role, shown: EntryData) {
+    if let Some(entry) = conversation.entries.iter_mut().rev().find(|entry| {
+        entry.role == role
+            && entry
+                .data
+                .as_ref()
+                .is_some_and(|data| data.id() == shown.id())
+    }) {
+        entry.data = Some(shown);
+    }
 }
 
 #[cfg(test)]
@@ -282,7 +271,7 @@ mod tests {
         let sink = start(registry.clone(), &AssistantGatewayLimits::default());
         for index in 0..200 {
             sink.send(row(
-                "person",
+                LogData::Person(None),
                 &format!("message {index}"),
                 1.0 + f64::from(index),
             ));
@@ -302,7 +291,7 @@ mod tests {
             sender,
             queued: Arc::new(AtomicUsize::new(0)),
         };
-        sink.send(row("person", "lost", 1.0));
+        sink.send(row(LogData::Person(None), "lost", 1.0));
         assert_eq!(
             sink.flush(TimeLimit::secs(1)),
             Err(0),
@@ -318,7 +307,9 @@ mod tests {
             "list": ["0123456789abcdef0123", 7],
             "0123456789abcdef0123": "short words stay",
         });
-        let redacted = redact_value(&value, &secrets).to_string();
+        let mut payload = ai6::wire::OpaqueJson::capture(value).unwrap();
+        payload.rewrite_strings(&|text| redact(text, &secrets));
+        let redacted = serde_json::to_string(&payload).unwrap();
         assert!(!redacted.contains("0123456789abcdef0123"), "{redacted}");
         assert!(redacted.contains("short words stay"));
         assert_eq!(redacted.matches(REDACTED).count(), 3);
@@ -343,18 +334,13 @@ mod tests {
             });
             conversation.log_cap = ai6::Limit::at(3);
             for index in 0..10 {
-                conversation.record("moneypenny", &format!("row {index}"), None, true);
+                conversation.record(LogData::Moneypenny, &format!("row {index}"), true);
             }
             // After the flood: the person's words, a mode change, a status and a notice.
-            conversation.record("person", "stop that", None, false);
-            conversation.record(META, "", Some(&serde_json::json!({"mode": "plan"})), false);
-            conversation.record(
-                PROPOSAL_STATUS,
-                "",
-                Some(&serde_json::json!({"id": "p"})),
-                false,
-            );
-            conversation.record("notice", "the agent was cut off", None, false);
+            conversation.record(LogData::Person(None), "stop that", false);
+            conversation.record_meta();
+            conversation.record(LogData::ProposalStatus(None), "", false);
+            conversation.record(LogData::Notice(None), "the agent was cut off", false);
             receiver
                 .try_iter()
                 .filter_map(|message| match message {
@@ -366,9 +352,9 @@ mod tests {
         let rows = logged(Runner::OwnAgent {
             link_id: "link".to_owned(),
         });
-        let own: Vec<String> = rows.iter().map(|row| row.kind.clone()).collect();
+        let own: Vec<String> = rows.iter().map(|row| row.kind().to_owned()).collect();
         assert_eq!(own.iter().filter(|kind| *kind == "moneypenny").count(), 3);
-        for kept in ["person", META, PROPOSAL_STATUS, "notice"] {
+        for kept in ["person", "meta", "proposal_status", "notice"] {
             assert!(own.iter().any(|kind| kind == kept), "{kept} lost: {own:?}");
         }
         let bounds = Bounds {
@@ -386,15 +372,15 @@ mod tests {
         assert_eq!(
             logged(Runner::Pool)
                 .iter()
-                .filter(|row| row.kind == "moneypenny")
+                .filter(|row| row.kind() == "moneypenny")
                 .count(),
             10,
             "only an agent's rows are held to it"
         );
     }
 
-    fn row(kind: &str, text: &str, at: f64) -> AssistantLogEntry {
-        AssistantLogEntry::new("c-1", "eve", kind, text, at)
+    fn row(event: LogData, text: &str, at: f64) -> AssistantLogEntry {
+        AssistantLogEntry::new("c-1", "eve", event, text, at)
     }
 
     #[test]
@@ -403,16 +389,55 @@ mod tests {
         turn.station = Some("hq".to_owned());
         turn.run = Some("provider-1".to_owned());
         turn.route = Some(ai6::RouteRef::new("acp", None, Some("team".to_owned())));
-        let proposal = serde_json::json!({"id": "proposal-1", "status": "pending"});
+        let proposal = |id, status| {
+            Box::new(ai6::wire::assistant_events::ProposalCard {
+                id,
+                status,
+                tool: "propose_mission".to_owned(),
+                summary: "A Mission".to_owned(),
+                request: ai6::wire::assistant_events::ProposedRequest {
+                    method: "POST".to_owned(),
+                    path: "/missions".to_owned(),
+                    body: None,
+                },
+                needs: ai6::wire::assistant_events::ProposalAuthority::action(
+                    "mission.create".to_owned(),
+                    "operation:G".to_owned(),
+                ),
+                result: None,
+                read: Vec::new(),
+                receipt: None,
+                opens: None,
+            })
+        };
         let rows = vec![
-            row("person", "Hello", 1.0),
-            row(TOOL_CALL, "list_missions", 2.0).with_turn(turn.clone()),
-            row("moneypenny", "Hi.", 3.0).with_turn(turn),
-            row("proposal", "", 4.0).with_data(proposal),
-            row(PROPOSAL_STATUS, "", 5.0)
-                .with_data(serde_json::json!({"id": "proposal-1", "status": "confirming"})),
-            row("proposal", "", 6.0)
-                .with_data(serde_json::json!({"id": "proposal-2", "status": "pending"})),
+            row(LogData::Person(None), "Hello", 1.0),
+            row(LogData::ToolCall(None), "list_missions", 2.0).with_turn(turn.clone()),
+            row(LogData::Moneypenny, "Hi.", 3.0).with_turn(turn),
+            row(
+                LogData::Proposal(Some(proposal(
+                    "proposal-1".to_owned(),
+                    "pending".to_owned(),
+                ))),
+                "",
+                4.0,
+            ),
+            row(
+                LogData::ProposalStatus(Some(proposal(
+                    "proposal-1".to_owned(),
+                    "confirming".to_owned(),
+                ))),
+                "",
+                5.0,
+            ),
+            row(
+                LogData::Proposal(Some(proposal(
+                    "proposal-2".to_owned(),
+                    "pending".to_owned(),
+                ))),
+                "",
+                6.0,
+            ),
         ];
         let bounds = Bounds {
             entries: usize::MAX,
@@ -440,7 +465,10 @@ mod tests {
             .entries
             .iter()
             .skip(2)
-            .map(|entry| entry.data.as_ref().unwrap()["status"].as_str().unwrap())
+            .map(|entry| match entry.data.as_ref().unwrap() {
+                EntryData::Proposal(card) => card.status.as_str(),
+                _ => panic!("not a proposal"),
+            })
             .collect();
         assert_eq!(statuses, ["confirming", "expired"]);
         assert!(rebuild(&[], "token", bounds, 8).is_none());
@@ -449,16 +477,16 @@ mod tests {
     #[test]
     fn the_pieces_of_one_answer_are_one_entry_when_the_log_is_read_back() {
         let rows = vec![
-            row("person", "Hello", 1.0),
-            row("moneypenny", "Hel", 2.0),
-            row(TOOL_CALL, "list_missions", 2.5),
-            row("moneypenny", "lo, ", 3.0),
-            row("moneypenny", "there.", 4.0),
-            row("tools", "list_missions", 5.0),
-            row("moneypenny", "Done.", 6.0),
-            row("person", "Thanks", 7.0),
-            row("moneypenny", "You're ", 8.0),
-            row("moneypenny", "welcome.", 9.0),
+            row(LogData::Person(None), "Hello", 1.0),
+            row(LogData::Moneypenny, "Hel", 2.0),
+            row(LogData::ToolCall(None), "list_missions", 2.5),
+            row(LogData::Moneypenny, "lo, ", 3.0),
+            row(LogData::Moneypenny, "there.", 4.0),
+            row(LogData::Tools, "list_missions", 5.0),
+            row(LogData::Moneypenny, "Done.", 6.0),
+            row(LogData::Person(None), "Thanks", 7.0),
+            row(LogData::Moneypenny, "You're ", 8.0),
+            row(LogData::Moneypenny, "welcome.", 9.0),
         ];
         let bounds = Bounds {
             entries: usize::MAX,

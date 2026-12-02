@@ -12,7 +12,10 @@
 //! attribute leaves out when empty or absent carries `#[map(default)]` (or is an `Option`),
 //! which is what keeps the schema from requiring it.
 
+pub mod assistant_events;
 mod check_in;
+mod opaque_json;
+pub use opaque_json::OpaqueJson;
 
 pub use check_in::{AgentClearance, CheckIn, FailedStart, ModelFound};
 

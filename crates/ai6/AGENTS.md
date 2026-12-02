@@ -4185,10 +4185,11 @@ Files `assistant-log/<conversation>/<micros>-<id>.json`; SQL table `ai6_assistan
     pub agent: Option<String>, pub route: Option<RouteRef>, pub account: Option<AccountRef>,
     pub model: Option<String>, pub tokens: Option<u64> }               // Default
 #[non_exhaustive] pub struct AssistantLogEntry { pub id: String /* UUIDv7 */, pub conversation: String,
-    pub person: String, pub at: f64, pub kind: String /* [a-z_], at most 32 */, pub text: String,
-    pub data: Option<Value>, pub turn: Option<AssistantTurn>, pub cut_from: Option<u64> }
-impl AssistantLogEntry { pub fn new(conversation, person, kind, text, at: f64) -> Self;
-    pub fn with_data(self, Value) -> Self; pub fn with_turn(self, AssistantTurn) -> Self; }
+    pub person: String, pub at: f64, pub event: AssistantLogEvent, pub text: String,
+    pub turn: Option<AssistantTurn>, pub cut_from: Option<u64> }
+impl AssistantLogEntry { pub fn new(conversation, person, event: AssistantLogEvent, text, at: f64) -> Self;
+    pub fn kind(&self) -> &str; pub fn with_turn(self, AssistantTurn) -> Self; }
+    // Version-one rows still spell the event as kind and optional data.
 #[non_exhaustive] pub struct AssistantConversation { pub conversation: String, pub person: String,
     pub first_at: f64, pub last_at: f64, pub entries: u64, pub bytes: u64 }
 AssistantLogStore::log_assistant_entry(&AssistantLogEntry) -> io::Result<()>     // InvalidInput: bad ID, identity, time or kind

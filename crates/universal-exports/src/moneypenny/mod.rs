@@ -77,7 +77,7 @@ use crate::{
     ApiError, Gateway, GatewayError, authorize_resource_action, bearer, resolve_signed_in,
     unix_timestamp,
 };
-use store::{Bounds, Conversation, Entry, Pending, Role, Store};
+use store::{Bounds, Conversation, Entry, EntryData, Event, Pending, Role, Store, Usage};
 
 /// Moneypenny's settings: which Agent she is and how much the gateway keeps.
 #[derive(Debug, Clone, PartialEq)]
@@ -715,9 +715,14 @@ impl Assistant {
     }
 
     /// Keeps a tool call of conversation `conversation_id`, or its answer, in its log.
-    pub(crate) fn log_tool(&self, conversation_id: &str, kind: &str, tool: &str, data: &Value) {
+    pub(crate) fn log_tool(
+        &self,
+        conversation_id: &str,
+        tool: &str,
+        event: ai6::AssistantLogEvent,
+    ) {
         if let Some(conversation) = self.desk().store.conversations.get_mut(conversation_id) {
-            conversation.record(kind, tool, Some(data), true);
+            conversation.record(event, tool, true);
         }
     }
 
@@ -738,7 +743,7 @@ impl Assistant {
         requested: Option<&str>,
         runner: Option<store::Runner>,
         from: Option<&str>,
-    ) -> Result<(String, Value, broadcast::Receiver<Value>), (&'static str, String)> {
+    ) -> Result<(String, Event, broadcast::Receiver<Event>), (&'static str, String)> {
         if let Some(id) = requested
             && let Some(existing) = {
                 let mut desk = self.desk();
@@ -845,12 +850,7 @@ impl Assistant {
         if matches!(conversation.runner, store::Runner::OwnAgent { .. })
             || conversation.seed_recap.is_some()
         {
-            let meta = json!({
-                "runner": conversation.runner,
-                "permission_mode": conversation.permission_mode,
-                "seed_recap": conversation.seed_recap,
-            });
-            conversation.record(log::META, "", Some(&meta), false);
+            conversation.record_meta();
         }
         let is_own = matches!(conversation.runner, store::Runner::OwnAgent { .. });
         let shown = ready(&conversation, &cfg.views, limits);
@@ -1158,7 +1158,7 @@ impl Assistant {
                         role: Role::Person,
                         text: text.to_owned(),
                         at: now,
-                        data: (!kept.is_empty()).then(|| images::KeptImage::data(kept)),
+                        data: (!kept.is_empty()).then(|| images::entry(kept)),
                     },
                     self.config().bounds(),
                 );
@@ -1840,9 +1840,10 @@ impl Assistant {
                 ..
             }) = &outcome
             {
-                let _ = conversation.events.send(serde_json::json!({
-                    "type": "reveal", "proposal": proposal_id, "secret": secret
-                }));
+                let _ = conversation.events.send(Event::Reveal {
+                    proposal: proposal_id.to_owned(),
+                    secret: secret.clone(),
+                });
             }
             if conversation.busy {
                 conversation.notes.push(note.clone());
@@ -2208,17 +2209,23 @@ impl Assistant {
         else {
             return tools::Outcome::error("The conversation is gone.");
         };
-        let mut data = json!({"id": id, "view": view});
-        // What she had read from an exposed Run's writing marks the view she builds from it.
-        if !conversation.memory_marks.is_empty() {
-            data["marks"] = json!(conversation.memory_marks);
-        }
         conversation.push(
             Entry {
                 role: Role::View,
                 text: view.title().unwrap_or_default(),
                 at: now(),
-                data: Some(data),
+                data: Some(EntryData::View(ai6::wire::assistant_events::ViewEntry {
+                    id: id.clone(),
+                    view: match ai6::wire::OpaqueJson::capture(&view) {
+                        Ok(view) => view,
+                        Err(error) => {
+                            return tools::Outcome::error(format!(
+                                "The view could not be kept: {error}"
+                            ));
+                        }
+                    },
+                    marks: conversation.memory_marks.clone(),
+                })),
             },
             max_entries,
         );
@@ -2251,17 +2258,19 @@ impl Assistant {
         else {
             return tools::Outcome::error("The conversation is gone.");
         };
-        let mut data = json!({"id": id, "route": route.to_json(), "label": label});
-        // What she had read from an exposed Run's writing marks what she offers from it.
-        if !conversation.memory_marks.is_empty() {
-            data["marks"] = json!(conversation.memory_marks);
-        }
         conversation.push(
             Entry {
                 role: Role::Navigation,
-                text: label,
+                text: label.clone(),
                 at: now(),
-                data: Some(data),
+                data: Some(EntryData::Navigation(
+                    ai6::wire::assistant_events::NavigationEntry {
+                        id: id.clone(),
+                        route: route.view(),
+                        label,
+                        marks: conversation.memory_marks.clone(),
+                    },
+                )),
             },
             max_entries,
         );
@@ -2291,14 +2300,15 @@ impl Assistant {
                 .store
                 .owned(conversation_id, person_id)
                 .ok_or(("not_found", "The conversation is gone.".to_owned()))?;
-            let id = Value::String(view_id.to_owned());
             conversation
                 .entries
                 .iter()
-                .filter(|entry| entry.role == Role::View)
-                .filter_map(|entry| entry.data.as_ref())
-                .find(|data| data.get("id") == Some(&id))
-                .and_then(|data| serde_json::from_value::<views::View>(data["view"].clone()).ok())
+                .find_map(|entry| match &entry.data {
+                    Some(EntryData::View(card)) if card.id == view_id => {
+                        card.view.clone().decode::<views::View>().ok()
+                    }
+                    _ => None,
+                })
                 .ok_or(("not_found", "There is no such view.".to_owned()))?
         };
         let (tool, input) =
@@ -2487,7 +2497,7 @@ fn record_proposal(
             role: Role::Proposal,
             text: proposal.draft.summary.clone(),
             at: proposal.created_at,
-            data: Some(proposal.shown()),
+            data: Some(EntryData::Proposal(Box::new(proposal.shown()))),
         },
         bounds,
     );
@@ -2595,7 +2605,7 @@ fn ready(
     conversation: &Conversation,
     limits: &views::ViewLimits,
     gateway: &AssistantGatewayLimits,
-) -> Value {
+) -> Event {
     let mut shown = Vec::new();
     let mut bytes = 0;
     for entry in conversation
@@ -2608,24 +2618,23 @@ fn ready(
         if !gateway.ready_bytes.allows(bytes) && !shown.is_empty() {
             break;
         }
-        shown.push(entry);
+        shown.push(entry.clone());
     }
     shown.reverse();
-    json!({
-        "type": "ready",
-        "conversation": conversation.id,
-        "entries": shown,
-        "earlier": conversation.entries.len() - shown.len(),
-        "busy": conversation.busy,
-        "runner": conversation.runner,
-        "permission_mode": conversation.permission_mode,
-        "agent_options": conversation.agent_options,
-        "usage": {
-            "tokens": conversation.spent_tokens,
-            "cost_micro_usd": conversation.spent_micro_usd,
+    Event::Ready {
+        conversation: conversation.id.clone(),
+        earlier: conversation.entries.len() - shown.len(),
+        entries: shown,
+        busy: conversation.busy,
+        runner: conversation.runner.clone(),
+        permission_mode: conversation.permission_mode,
+        agent_options: conversation.agent_options.clone(),
+        usage: Usage {
+            tokens: conversation.spent_tokens,
+            cost_micro_usd: conversation.spent_micro_usd,
         },
-        "view_limits": limits,
-    })
+        view_limits: *limits,
+    }
 }
 
 /// The end of the conversation so far, for a harness that starts without its provider
@@ -2924,12 +2933,19 @@ enum FromApp {
     Interrupt {},
 }
 
-fn frame(value: &Value) -> Message {
-    Message::Text(value.to_string().into())
+fn frame(event: &Event) -> Message {
+    Message::Text(
+        serde_json::to_string(event)
+            .expect("conversation event serializes")
+            .into(),
+    )
 }
 
-fn problem(code: &str, message: &str) -> Value {
-    json!({"type": "error", "code": code, "message": message})
+fn problem(code: &str, message: &str) -> Event {
+    Event::Error {
+        code: code.to_owned(),
+        message: message.to_owned(),
+    }
 }
 
 /// `GET /v1/user/moneypenny`: the app's conversation with Moneypenny. The first frame is
@@ -3077,7 +3093,7 @@ pub(crate) async fn converse(
                         }
                         Ok(FromApp::Interrupt {}) => {
                             let answer = match assistant.interrupt(&conversation_id, &person.id) {
-                                Ok(stopping) => json!({"type": "interrupt", "stopping": stopping}),
+                                Ok(stopping) => Event::Interrupt { stopping },
                                 Err((code, message)) => problem(code, &message),
                             };
                             if sender.send(frame(&answer)).await.is_err() {

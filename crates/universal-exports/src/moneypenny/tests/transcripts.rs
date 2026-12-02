@@ -1,7 +1,7 @@
 //! Her conversation log: each entry kept with the turn that ran it, no secret in it, and a
 //! conversation that outlives the gateway.
 
-use ai6::{AccountRef, AssistantLogEntry, AssistantRun, RouteRef};
+use ai6::{AccountRef, AssistantLogEntry, AssistantLogEvent, AssistantRun, RouteRef};
 
 use super::*;
 
@@ -152,10 +152,10 @@ async fn a_pooled_turn_is_logged_with_its_pool_and_account_and_no_token_reaches_
     .await;
 
     let rows = logged(&served, &conversation, |rows| {
-        rows.iter().any(|row| row.kind == "moneypenny")
+        rows.iter().any(|row| row.kind() == "moneypenny")
     })
     .await;
-    let kinds: Vec<&str> = rows.iter().map(|row| row.kind.as_str()).collect();
+    let kinds: Vec<&str> = rows.iter().map(|row| row.kind()).collect();
     assert_eq!(
         kinds,
         ["person", "tool_call", "tool_result", "moneypenny"],
@@ -180,7 +180,10 @@ async fn a_pooled_turn_is_logged_with_its_pool_and_account_and_no_token_reaches_
     assert_eq!(turn.cost_micro_usd, Some(1_250_000));
     assert!(rows[0].turn.is_none(), "the person's words ran on no turn");
     assert_eq!(rows[1].text, "board");
-    assert!(rows[2].data.as_ref().unwrap()["bytes"].as_u64().is_some());
+    assert!(matches!(
+        &rows[2].event,
+        AssistantLogEvent::ToolResult(Some(_))
+    ));
     let stored = serde_json::to_string(&rows).unwrap();
     assert!(!stored.contains(&job.mcp_token), "{stored}");
     assert!(!stored.contains(&served.operator), "{stored}");
@@ -627,7 +630,7 @@ async fn the_log_is_read_no_further_back_than_the_bound_it_is_given() {
         let row = AssistantLogEntry::new(
             "c-tail",
             "operator-007",
-            "person",
+            AssistantLogEvent::Person(None),
             format!("row {index}"),
             1000.0 + f64::from(index),
         );
@@ -645,4 +648,70 @@ async fn the_log_is_read_no_further_back_than_the_bound_it_is_given() {
         .unwrap();
     assert_eq!(all.len(), 20);
     assert_eq!(all[0].text, "row 0");
+}
+
+#[tokio::test]
+async fn version_one_transcript_replies_keep_their_bytes() {
+    use ai6::directorates::registry::assistant_log::AssistantLogStore;
+
+    let served = served(AssistantConfig::default()).await;
+    let row = r#"{"id":"row-1","conversation":"c-1","person":"operator-007","at":1.0,"kind":"person","text":"Hello"}"#;
+    let entry = serde_json::from_str::<AssistantLogEntry>(row).unwrap();
+    served.registry.log_assistant_entry(&entry).unwrap();
+    served
+        .registry
+        .file_run_context(&ai6::RunContext::new(
+            "run-1",
+            ai6::ContextOwner::Conversation {
+                conversation: "c-1".to_owned(),
+            },
+            "worker",
+            "claude",
+            "claude-code-jsonl",
+            ai6::ContextSource::Harness,
+            2.0,
+            "hello",
+        ))
+        .unwrap();
+
+    for (tail, fixture) in [
+        (
+            "log",
+            concat!(
+                r#"{"conversation":"c-1","person":"operator-007","entries":["#,
+                r#"{"id":"row-1","conversation":"c-1","person":"operator-007","at":1.0,"kind":"person","text":"Hello"}]}"#
+            ),
+        ),
+        (
+            "context",
+            r#"{"conversation":"c-1","person":"operator-007","contexts":[{"run":"run-1","owner":{"kind":"conversation","conversation":"c-1"},"station":"worker","handler":"claude","format":"claude-code-jsonl","source":"harness","filed_at":2.0,"bytes":5,"content":"hello"}]}"#,
+        ),
+        (
+            "",
+            r#"{"conversations":[{"conversation":"c-1","person":"operator-007","first_at":1.0,"last_at":1.0,"entries":1,"bytes":99}]}"#,
+        ),
+    ] {
+        let response = reqwest::Client::new()
+            .get(if tail.is_empty() {
+                format!("{}/v1/user/assistant/conversations", served.base)
+            } else {
+                format!("{}/v1/user/assistant/conversations/c-1/{tail}", served.base)
+            })
+            .bearer_auth(&served.operator)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.text().await.unwrap(), fixture);
+        let reencoded = match tail {
+            "log" => fixture_round_trip::<crate::transcripts::ConversationLog>(fixture),
+            "context" => fixture_round_trip::<crate::transcripts::ConversationContexts>(fixture),
+            _ => fixture_round_trip::<crate::transcripts::Conversations>(fixture),
+        };
+        assert_eq!(reencoded, fixture);
+    }
+}
+
+fn fixture_round_trip<T: serde::de::DeserializeOwned + serde::Serialize>(fixture: &str) -> String {
+    serde_json::to_string(&serde_json::from_str::<T>(fixture).unwrap()).unwrap()
 }

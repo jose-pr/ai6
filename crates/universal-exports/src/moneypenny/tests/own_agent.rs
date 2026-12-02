@@ -1650,7 +1650,7 @@ async fn the_log_keeps_a_permission_card_s_title_and_kind_and_never_the_tool_s_i
     assert!(!kept.contains("SECRET-INPUT-VALUE"), "{kept}");
     assert!(
         rows.iter()
-            .any(|row| row.kind.starts_with("permission") && kept.contains("Use a tool")),
+            .any(|row| row.kind().starts_with("permission") && kept.contains("Use a tool")),
         "{kept}"
     );
     relay.finished().await;

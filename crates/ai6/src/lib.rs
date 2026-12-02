@@ -206,7 +206,7 @@ pub use directorates::registry::approvals::{
     Revocation, Ruling, ThreadEntry, ThreadKind, validate_form_answers, validate_form_schema,
 };
 pub use directorates::registry::assistant_log::{
-    AssistantConversation, AssistantLogEntry, AssistantTurn,
+    AssistantConversation, AssistantLogEntry, AssistantLogEvent, AssistantTurn,
 };
 pub use directorates::registry::backend::{
     AccessTokenStore, AccountStore, AgentRecordStore, AgentRoleStore, ApprovalStore,

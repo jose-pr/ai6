@@ -372,9 +372,10 @@ pub(crate) async fn endpoint(
             let write = actions::write_tools().iter().find(|tool| tool.name == name);
             assistant.log_tool(
                 &granted.conversation_id,
-                super::log::TOOL_CALL,
                 name,
-                &json!({"arguments": &input}),
+                ai6::AssistantLogEvent::ToolCall(Some(ai6::wire::assistant_events::ToolCall {
+                    arguments: ai6::wire::OpaqueJson::capture(&input).unwrap_or_default(),
+                })),
             );
             let started = std::time::Instant::now();
             let outcome = if name == "show" {
@@ -412,13 +413,12 @@ pub(crate) async fn endpoint(
             };
             assistant.log_tool(
                 &granted.conversation_id,
-                super::log::TOOL_RESULT,
                 name,
-                &json!({
-                    "bytes": outcome.text.len(),
-                    "error": outcome.is_error,
-                    "ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-                }),
+                ai6::AssistantLogEvent::ToolResult(Some(ai6::wire::assistant_events::ToolResult {
+                    bytes: outcome.text.len(),
+                    error: outcome.is_error,
+                    ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                })),
             );
             answer(
                 &id,

@@ -9,8 +9,7 @@ use std::time::Duration;
 
 use ai6::directorates::section_00::content::IMAGE_MEDIA_TYPES;
 use base64::Engine as _;
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde::Deserialize;
 
 use super::pages::sha256_hex;
 
@@ -23,19 +22,13 @@ pub(crate) struct AppImage {
     pub(crate) data: String,
 }
 
-/// An image as it is kept: what the log and the job name it by.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct KeptImage {
-    pub(crate) sha256: String,
-    pub(crate) media_type: String,
-    pub(crate) bytes: u64,
-}
+pub(crate) use ai6::wire::assistant_events::KeptImage;
 
-impl KeptImage {
-    /// The images of a message as its log entry's `data` holds them.
-    pub(crate) fn data(images: &[Self]) -> Value {
-        json!({ "images": images })
-    }
+/// The images of a message as its log entry holds them.
+pub(crate) fn entry(images: &[KeptImage]) -> super::store::EntryData {
+    super::store::EntryData::Person(ai6::wire::assistant_events::PersonEntry {
+        images: images.to_owned(),
+    })
 }
 
 /// The format of `bytes` by their signature, when it is one of [`IMAGE_MEDIA_TYPES`].

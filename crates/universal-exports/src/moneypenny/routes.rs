@@ -505,6 +505,21 @@ impl Route {
         Self::checked(page, fields, limits)
     }
 
+    /// The checked route used by conversation entries and receipts.
+    pub(crate) fn view(&self) -> ai6::wire::assistant_events::RouteView {
+        use ai6::wire::assistant_events::{RouteValue, RouteView};
+        RouteView::new(
+            self.page.name(),
+            self.fields.iter().map(|(name, field)| {
+                let field = match field {
+                    Field::Text(text) => RouteValue::Text(text.clone()),
+                    Field::States(items) | Field::List(items) => RouteValue::List(items.clone()),
+                };
+                ((*name).to_owned(), field)
+            }),
+        )
+    }
+
     /// The JSON form.
     pub(crate) fn to_json(&self) -> Value {
         let mut object = serde_json::Map::new();

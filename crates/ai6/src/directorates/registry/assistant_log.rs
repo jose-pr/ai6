@@ -20,6 +20,13 @@ use super::limits::AssistantLogLimits;
 use super::store::{FileRegistry, hex_digest, safe_component};
 use crate::bounds::Limit;
 use crate::directorates::m::roster::RouteRef;
+use crate::wire::{
+    OpaqueJson,
+    assistant_events::{
+        ConversationMeta, NavigationEntry, NoticeEntry, PageEntry, PermissionCard, PersonEntry,
+        ProposalCard, ToolCall, ToolResult, ViewEntry,
+    },
+};
 
 /// The turn a harness's entry came from: where it ran and on what.
 #[non_exhaustive]
@@ -52,10 +59,111 @@ pub struct AssistantTurn {
     pub cost_micro_usd: Option<u64>,
 }
 
+macro_rules! assistant_events {
+    ($($bare:ident = $bare_name:literal),*; $($variant:ident($payload:ty) = $name:literal),* $(,)?) => {
+        /// One event in Moneypenny's durable conversation log.
+        #[derive(Debug, Clone, PartialEq)]
+        pub enum AssistantLogEvent {
+            $($bare,)*
+            // A size-limited Registry row keeps its kind even when the payload is cut.
+            $($variant(Option<$payload>),)*
+            /// Older independently written entries, retained as they were received.
+            Legacy { kind: String, data: Option<OpaqueJson> },
+        }
+
+        #[derive(Serialize)]
+        #[serde(untagged)]
+        enum LogPayload<'a> {
+            $($variant(&'a $payload),)*
+            Legacy(&'a OpaqueJson),
+        }
+
+        impl AssistantLogEvent {
+            /// The kind as it appears in the log.
+            pub fn kind(&self) -> &str {
+                match self {
+                    $(Self::$bare => $bare_name,)*
+                    $(Self::$variant(_) => $name,)*
+                    Self::Legacy { kind, .. } => kind,
+                }
+            }
+
+            fn payload(&self) -> Option<LogPayload<'_>> {
+                match self {
+                    $(Self::$bare => None,)*
+                    $(Self::$variant(data) => data.as_ref().map(LogPayload::$variant),)*
+                    Self::Legacy { data, .. } => data.as_ref().map(LogPayload::Legacy),
+                }
+            }
+
+            fn cut(&mut self) {
+                match self {
+                    $(Self::$bare => {},)*
+                    $(Self::$variant(data) => *data = None,)*
+                    Self::Legacy { data, .. } => *data = None,
+                }
+            }
+
+            fn from_wire(kind: String, data: Option<OpaqueJson>) -> Self {
+                match kind.as_str() {
+                    $($bare_name if data.is_none() => return Self::$bare,)*
+                    $($name => {
+                        if let Ok(payload) = data.clone().map(OpaqueJson::decode).transpose() {
+                            return Self::$variant(payload);
+                        }
+                    },)*
+                    _ => {}
+                }
+                Self::Legacy { kind, data }
+            }
+        }
+    };
+}
+
+assistant_events! {
+    Moneypenny = "moneypenny",
+    Tools = "tools",
+    Error = "error";
+    Person(PersonEntry) = "person",
+    Notice(NoticeEntry) = "notice",
+    Proposal(Box<ProposalCard>) = "proposal",
+    Permission(PermissionCard) = "permission",
+    View(ViewEntry) = "view",
+    Navigation(NavigationEntry) = "navigation",
+    Page(PageEntry) = "page",
+    ProposalStatus(Box<ProposalCard>) = "proposal_status",
+    PermissionStatus(PermissionCard) = "permission_status",
+    Meta(ConversationMeta) = "meta",
+    ToolCall(ToolCall) = "tool_call",
+    ToolResult(ToolResult) = "tool_result",
+}
+
+impl AssistantLogEvent {
+    /// Removes permission input and redacts payload strings before storage.
+    pub fn for_log(mut self, redact: &impl Fn(&str) -> String) -> Self {
+        if let Self::Permission(Some(card)) | Self::PermissionStatus(Some(card)) = &mut self {
+            card.input = None;
+        }
+        if let Some(mut data) = self
+            .payload()
+            .and_then(|data| OpaqueJson::capture(data).ok())
+        {
+            data.rewrite_strings(redact);
+            Self::from_wire(self.kind().to_owned(), Some(data))
+        } else {
+            self
+        }
+    }
+
+    /// Whether a size-limited row still has its payload.
+    pub fn has_data(&self) -> bool {
+        self.payload().is_some()
+    }
+}
+
 /// One entry of a conversation's log.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AssistantLogEntry {
     /// A time-ordered unique ID.
     pub id: String,
@@ -65,32 +173,78 @@ pub struct AssistantLogEntry {
     pub person: String,
     /// When it happened, as Unix seconds.
     pub at: f64,
-    /// What it records: an entry the app shows (`person`, `moneypenny`, `tools`, `error`,
-    /// `proposal`, `view`, `navigation`, `page`, `notice`) or one only the log keeps
-    /// (`tool_call`, `tool_result`).
-    pub kind: String,
+    /// What it records, with the payload for its kind.
+    pub event: AssistantLogEvent,
     /// Its text, as sent.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
-    /// Its data: the app's data for the entry, a tool call's arguments, a result's size and
-    /// status.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub data: Option<serde_json::Value>,
     /// The turn a harness's entry came from.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<AssistantTurn>,
-    /// The size of the entry before it was cut to `[registry.limits.assistant_log]
-    /// entry_bytes`, in bytes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The size of the entry before it was cut, in bytes.
     pub cut_from: Option<u64>,
 }
 
+// Text precedes data in existing records even though the kind and data belong to one event.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LogEntryWire<T: AsRef<str>, D, U> {
+    id: T,
+    conversation: T,
+    person: T,
+    at: f64,
+    kind: T,
+    #[serde(default, skip_serializing_if = "str_is_empty")]
+    text: T,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    data: Option<D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    turn: Option<U>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cut_from: Option<u64>,
+}
+
+fn str_is_empty(text: &impl AsRef<str>) -> bool {
+    text.as_ref().is_empty()
+}
+
+impl Serialize for AssistantLogEntry {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        LogEntryWire {
+            id: self.id.as_str(),
+            conversation: self.conversation.as_str(),
+            person: self.person.as_str(),
+            at: self.at,
+            kind: self.event.kind(),
+            text: self.text.as_str(),
+            data: self.event.payload(),
+            turn: self.turn.as_ref(),
+            cut_from: self.cut_from,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for AssistantLogEntry {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let row = LogEntryWire::<String, OpaqueJson, AssistantTurn>::deserialize(deserializer)?;
+        Ok(Self {
+            id: row.id,
+            conversation: row.conversation,
+            person: row.person,
+            at: row.at,
+            event: AssistantLogEvent::from_wire(row.kind, row.data),
+            text: row.text,
+            turn: row.turn,
+            cut_from: row.cut_from,
+        })
+    }
+}
+
 impl AssistantLogEntry {
-    /// An entry of `kind` with `text`, with a fresh time-ordered ID.
+    /// A new entry with a fresh time-ordered ID.
     pub fn new(
         conversation: impl Into<String>,
         person: impl Into<String>,
-        kind: impl Into<String>,
+        event: AssistantLogEvent,
         text: impl Into<String>,
         at: f64,
     ) -> Self {
@@ -99,19 +253,16 @@ impl AssistantLogEntry {
             conversation: conversation.into(),
             person: person.into(),
             at,
-            kind: kind.into(),
+            event,
             text: text.into(),
-            data: None,
             turn: None,
             cut_from: None,
         }
     }
 
-    /// Adds its data.
-    #[must_use]
-    pub fn with_data(mut self, data: serde_json::Value) -> Self {
-        self.data = Some(data);
-        self
+    /// The kind as it appears in the log.
+    pub fn kind(&self) -> &str {
+        self.event.kind()
     }
 
     /// Names the turn it came from.
@@ -146,10 +297,10 @@ impl AssistantLogEntry {
         if !self.at.is_finite() || self.at <= 0.0 {
             return invalid("time");
         }
-        if self.kind.is_empty()
-            || self.kind.len() > 32
-            || !self
-                .kind
+        let kind = self.kind();
+        if kind.is_empty()
+            || kind.len() > 32
+            || !kind
                 .bytes()
                 .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
         {
@@ -172,7 +323,7 @@ impl AssistantLogEntry {
             return Ok(bytes);
         }
         let mut cut = self.clone();
-        cut.data = None;
+        cut.event.cut();
         let room = limits.entry_bytes.or_max() / 2;
         let mut end = cut.text.len().min(room);
         while !cut.text.is_char_boundary(end) {
@@ -528,18 +679,46 @@ mod tests {
 
     fn a_conversation_s_entries_come_back_in_order_with_their_turn(store: &dyn Store) {
         let registry = store.handle();
-        let asked = AssistantLogEntry::new("c-1", "eve", "person", "What runs?", 10.0);
-        let call = AssistantLogEntry::new("c-1", "eve", "tool_call", "list_missions", 10.5)
-            .with_data(serde_json::json!({"arguments": {"operation": "G"}}))
-            .with_turn(turn());
-        let answer = AssistantLogEntry::new("c-1", "eve", "moneypenny", "Two Missions.", 11.0)
-            .with_turn(turn());
-        let other = AssistantLogEntry::new("c-2", "eve", "person", "Hello", 9.0);
+        let asked = AssistantLogEntry::new(
+            "c-1",
+            "eve",
+            AssistantLogEvent::Person(None),
+            "What runs?",
+            10.0,
+        );
+        let call = AssistantLogEntry::new(
+            "c-1",
+            "eve",
+            AssistantLogEvent::ToolCall(Some(ToolCall {
+                arguments: OpaqueJson::capture(serde_json::json!({"operation": "G"})).unwrap(),
+            })),
+            "list_missions",
+            10.5,
+        )
+        .with_turn(turn());
+        let answer = AssistantLogEntry::new(
+            "c-1",
+            "eve",
+            AssistantLogEvent::Moneypenny,
+            "Two Missions.",
+            11.0,
+        )
+        .with_turn(turn());
+        let other =
+            AssistantLogEntry::new("c-2", "eve", AssistantLogEvent::Person(None), "Hello", 9.0);
         for entry in [&answer, &asked, &other, &call] {
             registry.log_assistant_entry(entry).unwrap();
         }
         let same = (0..5)
-            .map(|index| AssistantLogEntry::new("c-3", "eve", "notice", format!("{index}"), 5.0))
+            .map(|index| {
+                AssistantLogEntry::new(
+                    "c-3",
+                    "eve",
+                    AssistantLogEvent::Notice(None),
+                    format!("{index}"),
+                    5.0,
+                )
+            })
             .collect::<Vec<_>>();
         for entry in &same {
             registry.log_assistant_entry(entry).unwrap();
@@ -565,7 +744,7 @@ mod tests {
             let row = AssistantLogEntry::new(
                 "c-1",
                 "eve",
-                "person",
+                AssistantLogEvent::Person(None),
                 format!("row {index}"),
                 10.0 + f64::from(index),
             );
@@ -608,7 +787,7 @@ mod tests {
                 .log_assistant_entry(&AssistantLogEntry::new(
                     conversation,
                     person,
-                    "person",
+                    AssistantLogEvent::Person(None),
                     "hi",
                     at,
                 ))
@@ -639,7 +818,7 @@ mod tests {
                 .log_assistant_entry(&AssistantLogEntry::new(
                     if at % 2 == 0 { "even" } else { "odd" },
                     "eve",
-                    "person",
+                    AssistantLogEvent::Person(None),
                     "x".repeat(100),
                     f64::from(at) * 100.0,
                 ))
@@ -677,23 +856,63 @@ mod tests {
     fn an_entry_past_the_bound_is_kept_cut_and_a_bad_one_refused(store: &dyn Store) {
         let registry = store.handle();
         let bound = AssistantLogLimits::default().entry_bytes.or_max();
-        let long = AssistantLogEntry::new("c-1", "eve", "moneypenny", "y".repeat(bound + 10), 1.0)
-            .with_data(serde_json::json!({"big": "z".repeat(bound)}));
+        let long = AssistantLogEntry::new(
+            "c-1",
+            "eve",
+            AssistantLogEvent::ToolCall(Some(ToolCall {
+                arguments: OpaqueJson::capture("z".repeat(bound)).unwrap(),
+            })),
+            "y".repeat(bound + 10),
+            1.0,
+        );
         registry.log_assistant_entry(&long).unwrap();
         let kept = &registry.assistant_log("c-1").unwrap()[0];
-        assert!(kept.data.is_none());
+        assert!(!kept.event.has_data());
         assert!(kept.text.len() <= bound / 2);
         assert!(kept.cut_from.is_some_and(|size| size > bound as u64));
         for bad in [
-            AssistantLogEntry::new("", "eve", "person", "x", 1.0),
-            AssistantLogEntry::new("c", "eve", "Person", "x", 1.0),
-            AssistantLogEntry::new("c", "eve\n", "person", "x", 1.0),
-            AssistantLogEntry::new("c", "eve", "person", "x", 0.0),
+            AssistantLogEntry::new("", "eve", AssistantLogEvent::Person(None), "x", 1.0),
+            AssistantLogEntry::new(
+                "c",
+                "eve",
+                AssistantLogEvent::Legacy {
+                    kind: "Person".to_owned(),
+                    data: None,
+                },
+                "x",
+                1.0,
+            ),
+            AssistantLogEntry::new("c", "eve\n", AssistantLogEvent::Person(None), "x", 1.0),
+            AssistantLogEntry::new("c", "eve", AssistantLogEvent::Person(None), "x", 0.0),
         ] {
             assert_eq!(
                 registry.log_assistant_entry(&bad).unwrap_err().kind(),
                 io::ErrorKind::InvalidInput
             );
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn version_one_assistant_log_rows_round_trip_as_stored() {
+    let limits = AssistantLogLimits::default();
+    for fixture in [
+        r#"{"id":"row-1","conversation":"c-1","person":"eve","at":1.0,"kind":"person","text":"Hello"}"#,
+        r#"{"id":"row-2","conversation":"c-1","person":"eve","at":2.0,"kind":"tool_call","text":"list_missions","data":{"arguments":{"operation":"G","filter":[null,true]}},"turn":{"station":"worker","run":"run-1","tokens":7}}"#,
+        r#"{"id":"row-3","conversation":"c-1","person":"eve","at":3.0,"kind":"permission","text":"Read","data":{"id":"perm-1","title":"Read","kind":"read","status":"pending","allow_label":"Allow once","refuse_label":"Refuse"}}"#,
+        r#"{"id":"row-4","conversation":"c-1","person":"eve","at":4.0,"kind":"meta","data":{"runner":{"kind":"own_agent","link_id":"link-1"},"permission_mode":"plan","seed_recap":null}}"#,
+        r#"{"id":"row-5","conversation":"c-1","person":"eve","at":5.0,"kind":"view","text":"Cut","cut_from":100000}"#,
+        r#"{"id":"row-6","conversation":"c-1","person":"eve","at":6.0,"kind":"permission","data":{"id":"perm-2","title":"Read","kind":"read","input":{"path":"brief.md"},"status":"pending","allow_label":"Allow once","refuse_label":"Refuse"}}"#,
+        r#"{"id":"row-7","conversation":"c-1","person":"eve","at":7.0,"kind":"proposal","text":"Create a Mission","data":{"id":"p-1","tool":"propose_mission","summary":"Create a Mission","request":{"method":"POST","path":"/missions","body":{"text":"Hello"}},"needs":{"action":"mission.create","on":"operation:G"},"status":"pending","result":null,"read":[{"tool":"list_missions","ids":{"operation":"G"}}]}}"#,
+        r#"{"id":"row-8","conversation":"c-1","person":"eve","at":8.0,"kind":"navigation","text":"Missions","data":{"id":"nav-1","route":{"page":"missions","operation_id":"G","state":["working"]},"label":"Missions","marks":["report:1"]}}"#,
+        r#"{"id":"row-9","conversation":"c-1","person":"eve","at":9.0,"kind":"page","text":"Report","data":{"id":"page-1","kind":"report","title":"Report","bytes":123,"expires_at":null,"feeds":[],"shares":[],"public":false}}"#,
+        r#"{"id":"row-10","conversation":"c-1","person":"eve","at":10.0,"kind":"tool_result","text":"list_missions","data":{"bytes":51,"error":false,"ms":3}}"#,
+        r#"{"id":"row-11","conversation":"c-1","person":"eve","at":11.0,"kind":"person","text":"See this","data":{"images":[{"sha256":"abcd","media_type":"image/png","bytes":800}]}}"#,
+        r#"{"id":"row-12","conversation":"c-1","person":"eve","at":12.0,"kind":"notice","text":"Memory saved","data":{"diff":"+line"}}"#,
+    ] {
+        let entry = AssistantLogEntry::from_record(fixture.as_bytes(), &limits).unwrap();
+        assert!(!matches!(entry.event, AssistantLogEvent::Legacy { .. }));
+        assert_eq!(entry.to_record(&limits).unwrap(), fixture.as_bytes());
     }
 }

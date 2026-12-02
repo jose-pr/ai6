@@ -13,9 +13,13 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
 use std::time::{Duration, Instant};
 
-use ai6::{AccountRef, AssistantJob, AssistantSharedBase, AssistantTurn};
+use ai6::wire::assistant_events::{
+    ConversationMeta, NavigationEntry, NoticeEntry, PageEntry, PermissionCard, PersonEntry,
+    ProposalCard, ViewEntry,
+};
+pub(crate) use ai6::wire::assistant_events::{PermissionMode, ReadCall, Runner};
+use ai6::{AccountRef, AssistantJob, AssistantLogEvent, AssistantSharedBase, AssistantTurn};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use tokio::sync::broadcast;
 
 use super::actions::{Evidence, Proposal};
@@ -46,40 +50,6 @@ pub(crate) enum Role {
     Permission,
     /// What happened to the conversation itself, such as an answer the person stopped.
     Notice,
-}
-
-/// Where a conversation runs: the Station pool or one of the person's linked agents.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub(crate) enum Runner {
-    #[default]
-    Pool,
-    OwnAgent {
-        link_id: String,
-    },
-}
-
-/// How tool permission requests from an own agent are answered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum PermissionMode {
-    #[default]
-    Manual,
-    Plan,
-    Auto,
-    FullAccess,
-}
-
-impl PermissionMode {
-    /// The wire/ACP identifier for this mode.
-    pub(crate) fn id(self) -> &'static str {
-        match self {
-            Self::Manual => "manual",
-            Self::Plan => "plan",
-            Self::Auto => "auto",
-            Self::FullAccess => "full_access",
-        }
-    }
 }
 
 /// One choice inside an own agent's `configOptions` select entry.
@@ -121,14 +91,121 @@ pub(crate) struct AgentOptions {
 }
 
 /// One item of a conversation as the app shows it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Entry {
     pub(crate) role: Role,
     pub(crate) text: String,
     /// Unix seconds.
     pub(crate) at: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) data: Option<Value>,
+    pub(crate) data: Option<EntryData>,
+}
+
+/// The data of a visible entry. The enclosing role is its wire tag.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum EntryData {
+    Person(PersonEntry),
+    Notice(NoticeEntry),
+    Proposal(Box<ProposalCard>),
+    Permission(PermissionCard),
+    View(ViewEntry),
+    Navigation(NavigationEntry),
+    Page(PageEntry),
+}
+
+impl EntryData {
+    pub(crate) fn id(&self) -> Option<&str> {
+        match self {
+            Self::Person(_) | Self::Notice(_) => None,
+            Self::Proposal(card) => Some(&card.id),
+            Self::Permission(card) => Some(&card.id),
+            Self::View(card) => Some(&card.id),
+            Self::Navigation(card) => Some(&card.id),
+            Self::Page(card) => Some(&card.id),
+        }
+    }
+}
+
+impl Role {
+    fn log_event(self, data: Option<&EntryData>) -> AssistantLogEvent {
+        match data {
+            Some(EntryData::Person(data)) => AssistantLogEvent::Person(Some(data.clone())),
+            Some(EntryData::Notice(data)) => AssistantLogEvent::Notice(Some(data.clone())),
+            Some(EntryData::Proposal(card)) => AssistantLogEvent::Proposal(Some(card.clone())),
+            Some(EntryData::Permission(card)) => AssistantLogEvent::Permission(Some(card.clone())),
+            Some(EntryData::View(card)) => AssistantLogEvent::View(Some(card.clone())),
+            Some(EntryData::Navigation(card)) => AssistantLogEvent::Navigation(Some(card.clone())),
+            Some(EntryData::Page(card)) => AssistantLogEvent::Page(Some(card.clone())),
+            None => match self {
+                Self::Person => AssistantLogEvent::Person(None),
+                Self::Moneypenny => AssistantLogEvent::Moneypenny,
+                Self::Tools => AssistantLogEvent::Tools,
+                Self::Error => AssistantLogEvent::Error,
+                Self::Notice => AssistantLogEvent::Notice(None),
+                Self::Proposal => AssistantLogEvent::Proposal(None),
+                Self::Permission => AssistantLogEvent::Permission(None),
+                Self::View => AssistantLogEvent::View(None),
+                Self::Navigation => AssistantLogEvent::Navigation(None),
+                Self::Page => AssistantLogEvent::Page(None),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Usage {
+    pub(crate) tokens: u64,
+    pub(crate) cost_micro_usd: u64,
+}
+
+/// Messages the gateway sends to the conversation socket.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(crate) enum Event {
+    Ready {
+        conversation: String,
+        entries: Vec<Entry>,
+        earlier: usize,
+        busy: bool,
+        runner: Runner,
+        permission_mode: PermissionMode,
+        agent_options: AgentOptions,
+        usage: Usage,
+        view_limits: super::views::ViewLimits,
+    },
+    Entry {
+        entry: Box<Entry>,
+    },
+    Append {
+        text: String,
+    },
+    Proposal {
+        proposal: Box<ProposalCard>,
+    },
+    Permission {
+        permission: PermissionCard,
+    },
+    Busy {
+        busy: bool,
+    },
+    PermissionMode {
+        permission_mode: PermissionMode,
+    },
+    AgentOptions {
+        agent_options: AgentOptions,
+    },
+    Reveal {
+        proposal: String,
+        secret: String,
+    },
+    Error {
+        code: String,
+        message: String,
+    },
+    Interrupt {
+        stopping: bool,
+    },
 }
 
 /// A message on its way to a Station.
@@ -164,7 +241,7 @@ pub(crate) struct Conversation {
     pub(crate) pending: Option<Pending>,
     /// The person's access token, as last presented; the tools run with it.
     pub(crate) bearer: String,
-    pub(crate) events: broadcast::Sender<Value>,
+    pub(crate) events: broadcast::Sender<Event>,
     /// What Moneypenny is told with the next message (proposals confirmed or cancelled).
     pub(crate) notes: Vec<String>,
     pub(crate) proposals: Vec<Proposal>,
@@ -220,14 +297,6 @@ pub(crate) struct Conversation {
     pub(crate) seed_recap: Option<String>,
     /// True until the opening prompt of the current own-agent ACP session includes guide/recap/memory context.
     pub(crate) session_needs_seed: bool,
-}
-
-/// A read tool she called: its name and the identifier arguments it was given, never free
-/// text.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub(crate) struct ReadCall {
-    pub(crate) tool: String,
-    pub(crate) ids: BTreeMap<String, String>,
 }
 
 /// How much one conversation keeps.
@@ -364,47 +433,39 @@ impl Conversation {
     /// Keeps a `kind` entry in the durable log, with the turn when `harness` (it came from her
     /// harness or her tools). The person's access token and the tool token are taken out of it
     /// first, wherever they appear.
-    pub(crate) fn record(&mut self, kind: &str, text: &str, data: Option<&Value>, harness: bool) {
-        // Only what the agent caused counts against the cap: the person's words, mode and option
-        // changes, a proposal's status and what the gateway says of itself are always kept.
+    pub(crate) fn record(&mut self, event: AssistantLogEvent, text: &str, harness: bool) {
+        // Only what the agent caused counts against the cap.
         if self.log.is_none() || (harness && !self.log_row_allowed()) {
             return;
         }
         let turn = harness.then(|| self.turn());
         let secrets = self.secrets();
-        // What an agent's tool was given stays on the card the person sees; the log keeps its
-        // title and kind.
-        let without_input;
-        let data = match data {
-            Some(card)
-                if matches!(kind, "permission" | super::log::PERMISSION_STATUS)
-                    && card.get("input").is_some() =>
-            {
-                let mut card = card.clone();
-                if let Some(fields) = card.as_object_mut() {
-                    fields.remove("input");
-                }
-                without_input = card;
-                Some(&without_input)
-            }
-            other => other,
-        };
         let mut entry = ai6::AssistantLogEntry::new(
             self.id.as_str(),
             self.person_id.as_str(),
-            kind,
+            event.for_log(&|text| super::log::redact(text, &secrets)),
             super::log::redact(text, &secrets),
             self.updated_at.max(super::now()),
         );
-        if let Some(data) = data {
-            entry = entry.with_data(super::log::redact_value(data, &secrets));
-        }
         if let Some(turn) = turn {
             entry = entry.with_turn(turn);
         }
         if let Some(log) = &self.log {
             log.send(entry);
         }
+    }
+
+    /// Keeps the runner, permission mode and recap for the next gateway.
+    pub(crate) fn record_meta(&mut self) {
+        self.record(
+            AssistantLogEvent::Meta(Some(ConversationMeta {
+                runner: self.runner.clone(),
+                permission_mode: self.permission_mode,
+                seed_recap: self.seed_recap.clone(),
+            })),
+            "",
+            false,
+        );
     }
 
     /// The person's access token and the tool token, which no entry may carry.
@@ -489,18 +550,18 @@ impl Conversation {
     pub(crate) fn push(&mut self, entry: Entry, bounds: Bounds) {
         self.updated_at = entry.at;
         if self.log.is_some() {
-            let kind = serde_json::to_value(entry.role)
-                .ok()
-                .and_then(|kind| kind.as_str().map(str::to_owned))
-                .unwrap_or_default();
             // The person's own words, and what the gateway says of itself, ran on no turn.
             let harness = self.reporting.is_some()
                 || !matches!(entry.role, Role::Person | Role::Error | Role::Notice);
-            self.record(&kind, &entry.text, entry.data.as_ref(), harness);
+            self.record(
+                entry.role.log_event(entry.data.as_ref()),
+                &entry.text,
+                harness,
+            );
         }
-        let _ = self
-            .events
-            .send(serde_json::json!({"type": "entry", "entry": &entry}));
+        let _ = self.events.send(Event::Entry {
+            entry: Box::new(entry.clone()),
+        });
         self.bytes += entry_bytes(&entry);
         self.entries.push_back(entry);
         while self.entries.len() > bounds.entries
@@ -534,58 +595,50 @@ impl Conversation {
         if !self.extend_last(more) {
             return false;
         }
-        self.record("moneypenny", more, None, true);
-        let _ = self
-            .events
-            .send(serde_json::json!({"type": "append", "text": more}));
+        self.record(AssistantLogEvent::Moneypenny, more, true);
+        let _ = self.events.send(Event::Append {
+            text: more.to_owned(),
+        });
         true
     }
 
-    fn update_card(
-        &mut self,
-        role: Role,
-        log_kind: &str,
-        event_type: &str,
-        event_field: &str,
-        shown: Value,
-    ) {
-        let id = shown.get("id").cloned();
-        if let Some(id) = id
-            && let Some(entry) = self.entries.iter_mut().rev().find(|entry| {
-                entry.role == role
-                    && entry.data.as_ref().and_then(|data| data.get("id")) == Some(&id)
-            })
-        {
+    fn update_card(&mut self, role: Role, shown: EntryData) {
+        if let Some(entry) = self.entries.iter_mut().rev().find(|entry| {
+            entry.role == role
+                && entry
+                    .data
+                    .as_ref()
+                    .is_some_and(|data| data.id() == shown.id())
+        }) {
             let before = entry_bytes(entry);
-            entry.data = Some(shown.clone());
+            entry.data = Some(shown);
             self.bytes = (self.bytes + entry_bytes(entry)).saturating_sub(before);
         }
-        self.record(log_kind, "", Some(&shown), false);
-        let _ = self
-            .events
-            .send(serde_json::json!({"type": event_type, event_field: shown}));
     }
 
     /// Shows a proposal's new status in its entry and tells the app.
     pub(crate) fn show_proposal(&mut self, proposal: &Proposal) {
-        self.update_card(
-            Role::Proposal,
-            super::log::PROPOSAL_STATUS,
-            "proposal",
-            "proposal",
-            proposal.shown(),
+        let shown = proposal.shown();
+        self.update_card(Role::Proposal, EntryData::Proposal(Box::new(shown.clone())));
+        self.record(
+            AssistantLogEvent::ProposalStatus(Some(Box::new(shown.clone()))),
+            "",
+            false,
         );
+        let _ = self.events.send(Event::Proposal {
+            proposal: Box::new(shown),
+        });
     }
 
     /// Shows an own-agent permission card's updated status in its entry and tells the app.
-    pub(crate) fn show_permission(&mut self, card: Value) {
-        self.update_card(
-            Role::Permission,
-            super::log::PERMISSION_STATUS,
-            "permission",
-            "permission",
-            card,
+    pub(crate) fn show_permission(&mut self, card: PermissionCard) {
+        self.update_card(Role::Permission, EntryData::Permission(card.clone()));
+        self.record(
+            AssistantLogEvent::PermissionStatus(Some(card.clone())),
+            "",
+            false,
         );
+        let _ = self.events.send(Event::Permission { permission: card });
     }
 
     /// Records whether a message is being answered and tells the app.
@@ -594,9 +647,7 @@ impl Conversation {
         if !busy {
             self.stopping = false;
         }
-        let _ = self
-            .events
-            .send(serde_json::json!({"type": "busy", "busy": busy}));
+        let _ = self.events.send(Event::Busy { busy });
     }
 
     /// Whether the tool token with this digest still serves past its time: it is the one the
@@ -790,7 +841,12 @@ mod tests {
             role: Role::View,
             text: String::new(),
             at,
-            data: Some(serde_json::json!({"id": format!("view-{at}"), "view": "x".repeat(size)})),
+            data: Some(EntryData::View(ViewEntry {
+                id: format!("view-{at}"),
+                view: ai6::wire::OpaqueJson::capture(serde_json::json!({"text": "x".repeat(size)}))
+                    .expect("a view is JSON"),
+                marks: Vec::new(),
+            })),
         }
     }
 
@@ -838,5 +894,41 @@ mod tests {
         assert!(store.conversations["b"].entries[0].data.is_some());
         let total: usize = store.conversations.values().map(|c| c.bytes).sum();
         assert!(total <= 1_500, "{total}");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn version_one_conversation_entries_are_replayed_as_sent() {
+    let fixture = r#"[{"id":"row-1","conversation":"c-1","person":"eve","at":1.0,"kind":"person","text":"Hello"},{"id":"row-2","conversation":"c-1","person":"eve","at":2.0,"kind":"moneypenny","text":"Hi"},{"id":"row-3","conversation":"c-1","person":"eve","at":3.0,"kind":"moneypenny","text":" there"},{"id":"row-4","conversation":"c-1","person":"eve","at":4.0,"kind":"view","text":"Results","data":{"id":"view-1","view":{"version":1,"title":"Results","blocks":[{"kind":"text","markdown":"A result"}]}}}]"#;
+    let rows: Vec<ai6::AssistantLogEntry> = serde_json::from_str(fixture).unwrap();
+    assert_eq!(serde_json::to_string(&rows).unwrap(), fixture);
+    let conversation = super::log::rebuild(
+        &rows,
+        "",
+        Bounds {
+            entries: 8,
+            bytes: 16_384,
+        },
+        8,
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_string(&conversation.entries).unwrap(),
+        r#"[{"role":"person","text":"Hello","at":1.0},{"role":"moneypenny","text":"Hi there","at":2.0},{"role":"view","text":"Results","at":4.0,"data":{"id":"view-1","view":{"version":1,"title":"Results","blocks":[{"kind":"text","markdown":"A result"}]}}}]"#
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn version_one_conversation_stream_frames_keep_their_bytes() {
+    for fixture in [
+        r#"{"type":"entry","entry":{"role":"view","text":"Results","at":1.0,"data":{"id":"v-1","view":{"version":1,"title":"Results","blocks":[{"kind":"table","columns":["Name","Number"],"rows":[["A",9007199254740993],["B",null]]}]}}}}"#,
+        r#"{"type":"append","text":" more"}"#,
+        r#"{"type":"permission","permission":{"id":"p-1","title":"Read","kind":"read","input":null,"status":"allowed","allow_label":"Allow once","refuse_label":"Refuse"}}"#,
+        r#"{"type":"busy","busy":false}"#,
+    ] {
+        let event: Event = serde_json::from_str(fixture).unwrap();
+        assert_eq!(serde_json::to_string(&event).unwrap(), fixture);
     }
 }

@@ -55,36 +55,8 @@ pub(crate) const RESOURCE: &str = "config:assistant";
 /// Where a page's top-level files read its feeds, `data/NAME`: no file of a page is under it.
 pub(crate) const FEEDS_DIR: &str = "data/";
 
-/// What she made.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Kind {
-    /// A page that reads live data through its feeds.
-    Dashboard,
-    /// A snapshot of data she put in the files, made when the person asks for one.
-    Report,
-    /// One file shown by its format.
-    File,
-}
-
-impl Kind {
-    pub(crate) fn parse(word: &str) -> Option<Self> {
-        match word {
-            "dashboard" => Some(Self::Dashboard),
-            "report" => Some(Self::Report),
-            "file" => Some(Self::File),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Dashboard => "dashboard",
-            Self::Report => "report",
-            Self::File => "file",
-        }
-    }
-}
+use ai6::wire::assistant_events::PageEntry;
+pub(crate) use ai6::wire::assistant_events::PageKind as Kind;
 
 /// A live read a dashboard declares: the page asks for `data/{name}` and the gateway runs
 /// the read tool `tool` with the fixed `input` as the page's viewer.
@@ -137,6 +109,20 @@ pub(crate) struct Page {
 }
 
 impl Page {
+    pub(crate) fn entry(&self) -> PageEntry {
+        PageEntry {
+            id: self.id.clone(),
+            kind: self.kind,
+            title: self.title.clone(),
+            bytes: self.bytes,
+            expires_at: self.expires_at,
+            feeds: self.feeds.iter().map(|feed| feed.name.clone()).collect(),
+            marks: self.marks.clone(),
+            shares: self.shares.clone(),
+            public: self.public.is_some(),
+        }
+    }
+
     /// How the app and her `pages` tool list it to its person, with whom it is shared.
     pub(crate) fn summary(&self) -> Value {
         let mut summary = self.common();

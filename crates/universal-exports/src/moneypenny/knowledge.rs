@@ -409,11 +409,16 @@ impl Assistant {
         self.notice(
             granted,
             format!("Moneypenny keeps in her memory: {}", written.report.title),
-            Some(json!({"diff": diff})),
+            Some(ai6::wire::assistant_events::NoticeEntry { diff }),
         );
     }
 
-    fn notice(&self, granted: &Granted, text: String, data: Option<Value>) {
+    fn notice(
+        &self,
+        granted: &Granted,
+        text: String,
+        data: Option<ai6::wire::assistant_events::NoticeEntry>,
+    ) {
         let bounds = self.config().bounds();
         let mut desk = self.desk();
         if let Some(conversation) = desk
@@ -425,7 +430,7 @@ impl Assistant {
                     role: Role::Notice,
                     text,
                     at: now(),
-                    data,
+                    data: data.map(super::store::EntryData::Notice),
                 },
                 bounds,
             );

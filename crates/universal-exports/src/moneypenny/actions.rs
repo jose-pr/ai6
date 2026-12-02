@@ -184,44 +184,52 @@ pub(crate) fn shared_change<'a>(
 impl Proposal {
     /// What the person needs for it: the action on the resource, or, for a change the route
     /// decides, `route_decides` and no action.
-    fn needs(&self) -> Value {
+    fn needs(&self) -> ai6::wire::assistant_events::ProposalAuthority {
+        use ai6::wire::assistant_events::ProposalAuthority;
+        let on = self.draft.scope.resource();
         if self.draft.action == ROUTE_DECIDES {
-            json!({"route_decides": true, "on": self.draft.scope.resource()})
+            ProposalAuthority::route(on)
         } else {
-            json!({"action": self.draft.action, "on": self.draft.scope.resource()})
+            ProposalAuthority::action(self.draft.action.to_owned(), on)
         }
     }
 
-    /// How the app shows it: the exact request, the summary and the status; with what she
-    /// had read (`read`, when she read anything this turn) and `opens`, the link of the page it
-    /// changes.
-    pub(crate) fn shown(&self) -> Value {
-        let mut shown = json!({
-            "id": self.id,
-            "tool": self.tool,
-            "summary": self.draft.summary,
-            "request": {
-                "method": self.draft.call.method.as_str(),
-                "path": self.draft.call.path,
-                "body": self.draft.call.body,
-            },
-            "needs": self.needs(),
-            "status": self.status,
-            "result": self.result,
-        });
-        if !self.evidence.read.is_empty() {
-            shown["read"] = json!(self.evidence.read);
-        }
+    /// The request, status, evidence and destination shown with a proposal.
+    pub(crate) fn shown(&self) -> ai6::wire::assistant_events::ProposalCard {
+        use ai6::wire::{
+            OpaqueJson,
+            assistant_events::{ProposalCard, ProposedRequest},
+        };
         let receipt = self.receipt.as_ref().and_then(|receipt| {
             super::routes::Route::from_json(receipt, super::routes::Limits::default()).ok()
         });
-        if let (Some(receipt), Some(route)) = (&self.receipt, receipt) {
-            shown["receipt"] = receipt.clone();
-            shown["opens"] = Value::from(route.to_uri());
-        } else if let Some(route) = super::routes::opens(self.tool, &self.draft.call) {
-            shown["opens"] = Value::from(route.to_uri());
+        let opens = receipt
+            .as_ref()
+            .map(super::routes::Route::to_uri)
+            .or_else(|| {
+                super::routes::opens(self.tool, &self.draft.call).map(|route| route.to_uri())
+            });
+        ProposalCard {
+            id: self.id.clone(),
+            tool: self.tool.to_owned(),
+            summary: self.draft.summary.clone(),
+            request: ProposedRequest {
+                method: self.draft.call.method.as_str().to_owned(),
+                path: self.draft.call.path.clone(),
+                body: self
+                    .draft
+                    .call
+                    .body
+                    .as_ref()
+                    .and_then(|body| OpaqueJson::capture(body).ok()),
+            },
+            needs: self.needs(),
+            status: self.status.to_owned(),
+            result: self.result.clone(),
+            read: self.evidence.read.clone(),
+            receipt: receipt.map(|route| route.view()),
+            opens,
         }
-        shown
     }
 }
 

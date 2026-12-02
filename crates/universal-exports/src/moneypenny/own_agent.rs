@@ -151,7 +151,7 @@ pub(crate) async fn send_prompt(
                     role: Role::Person,
                     text: text.to_owned(),
                     at: now(),
-                    data: (!kept.is_empty()).then(|| super::images::KeptImage::data(kept)),
+                    data: (!kept.is_empty()).then(|| super::images::entry(kept)),
                 },
                 bounds,
             );
@@ -279,15 +279,12 @@ pub(crate) fn set_mode(
         ));
     };
     conversation.permission_mode = mode;
-    let meta = json!({
-        "runner": conversation.runner,
-        "permission_mode": conversation.permission_mode,
-        "seed_recap": conversation.seed_recap,
-    });
-    conversation.record(super::log::META, "", Some(&meta), false);
+    conversation.record_meta();
     let _ = conversation
         .events
-        .send(json!({"type": "permission_mode", "permission_mode": mode}));
+        .send(super::store::Event::PermissionMode {
+            permission_mode: mode,
+        });
     if let Some(handle) = desk.own_agents.get(conversation_id) {
         let _ = handle.tx.send(Command::SetMode { mode });
     }
@@ -430,7 +427,7 @@ fn record_lost_link(
                 role: Role::Person,
                 text: text.to_owned(),
                 at: now(),
-                data: (!kept.is_empty()).then(|| super::images::KeptImage::data(kept)),
+                data: (!kept.is_empty()).then(|| super::images::entry(kept)),
             },
             bounds,
         );
@@ -877,9 +874,9 @@ async fn drive_session(
             if opts.model.is_some() {
                 conv.model.clone_from(&opts.model);
             }
-            let _ = conv
-                .events
-                .send(json!({"type": "agent_options", "agent_options": conv.agent_options}));
+            let _ = conv.events.send(super::store::Event::AgentOptions {
+                agent_options: conv.agent_options.clone(),
+            });
         }
     }
 
@@ -1254,9 +1251,9 @@ fn note_current_mode(assistant: &Assistant, conversation_id: &str, mode_id: &str
     let mut desk = assistant.desk();
     if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
         conv.agent_options.current_mode = Some(mode_id.to_owned());
-        let _ = conv
-            .events
-            .send(json!({"type": "agent_options", "agent_options": conv.agent_options}));
+        let _ = conv.events.send(super::store::Event::AgentOptions {
+            agent_options: conv.agent_options.clone(),
+        });
     }
 }
 
@@ -1323,9 +1320,9 @@ async fn send_set_config_option(
         if conv.agent_options.model.is_some() {
             conv.model.clone_from(&conv.agent_options.model);
         }
-        let _ = conv
-            .events
-            .send(json!({"type": "agent_options", "agent_options": conv.agent_options}));
+        let _ = conv.events.send(super::store::Event::AgentOptions {
+            agent_options: conv.agent_options.clone(),
+        });
     }
     Ok(())
 }
@@ -1462,9 +1459,9 @@ fn handle_session_update(
                 if conv.agent_options.model.is_some() {
                     conv.model.clone_from(&conv.agent_options.model);
                 }
-                let _ = conv
-                    .events
-                    .send(json!({"type": "agent_options", "agent_options": conv.agent_options}));
+                let _ = conv.events.send(super::store::Event::AgentOptions {
+                    agent_options: conv.agent_options.clone(),
+                });
             }
         }
         "current_mode_update" => {
@@ -1587,19 +1584,28 @@ async fn handle_permission(
     let (tx, rx) = oneshot::channel::<Option<bool>>();
     let bounds = cfg.bounds();
     let timeout = cfg.own_agent.permission_timeout.0;
-    let input = shown_input(&assistant, &conversation_id, &raw_input, card_bytes);
-    let mut card = json!({
-        "id": request_id,
-        "title": title,
-        "kind": kind,
-        "input": input,
-        "status": "pending",
-        "allow_label": if permanent { "Allow permanently" } else { "Allow once" },
-        "refuse_label": "Refuse",
-    });
-    if permanent {
-        card["note"] = json!(PERMANENT_NOTE);
-    }
+    use ai6::wire::assistant_events::{PermissionCard, PermissionInput, PermissionStatus};
+    let card = PermissionCard {
+        id: request_id.clone(),
+        title: title.clone(),
+        kind,
+        input: Some(PermissionInput::from(shown_input(
+            &assistant,
+            &conversation_id,
+            &ai6::wire::OpaqueJson::capture(raw_input).unwrap_or_default(),
+            card_bytes,
+        ))),
+        status: PermissionStatus::Pending,
+        allow_label: if permanent {
+            "Allow permanently"
+        } else {
+            "Allow once"
+        }
+        .to_owned(),
+        refuse_label: "Refuse".to_owned(),
+        note: permanent.then(|| PERMANENT_NOTE.to_owned()),
+        reason: None,
+    };
 
     {
         let mut desk = assistant.desk();
@@ -1619,7 +1625,7 @@ async fn handle_permission(
                     role: Role::Permission,
                     text: title,
                     at: now(),
-                    data: Some(card.clone()),
+                    data: Some(super::store::EntryData::Permission(card.clone())),
                 },
                 bounds,
             );
@@ -1632,23 +1638,33 @@ async fn handle_permission(
 
     let decision = tokio::time::timeout(timeout, rx).await;
     let (status, outcome) = match decision {
-        Ok(Ok(Some(true))) => ("allowed", select_outcome(allow_opt.as_deref())),
-        Ok(Ok(Some(false))) => ("refused", select_outcome(reject_opt.as_deref())),
-        Ok(Ok(None)) | Ok(Err(_)) => ("cancelled", json!({"outcome": {"outcome": "cancelled"}})),
+        Ok(Ok(Some(true))) => (
+            PermissionStatus::Allowed,
+            select_outcome(allow_opt.as_deref()),
+        ),
+        Ok(Ok(Some(false))) => (
+            PermissionStatus::Refused,
+            select_outcome(reject_opt.as_deref()),
+        ),
+        Ok(Ok(None)) | Ok(Err(_)) => (
+            PermissionStatus::Cancelled,
+            json!({"outcome": {"outcome": "cancelled"}}),
+        ),
         Err(_) => {
             assistant
                 .desk()
                 .pending_permissions
                 .remove(&(conversation_id.clone(), request_id.clone()));
-            ("refused", select_outcome(reject_opt.as_deref()))
+            (
+                PermissionStatus::Refused,
+                select_outcome(reject_opt.as_deref()),
+            )
         }
     };
 
     let mut updated = card;
-    updated["status"] = json!(status);
-    if decision.is_err() {
-        updated["reason"] = json!("timed out");
-    }
+    updated.status = status;
+    updated.reason = decision.is_err().then(|| "timed out".to_owned());
     let mut desk = assistant.desk();
     if let Some(conv) = desk.store.conversations.get_mut(&conversation_id) {
         conv.show_permission(updated);
@@ -1681,9 +1697,14 @@ const KIND_BYTES: usize = 32;
 
 /// A tool's input for the card: its JSON as text, with the person's tokens taken out as the log
 /// does, and cut to `limit` bytes.
-fn shown_input(assistant: &Assistant, conversation_id: &str, input: &Value, limit: usize) -> Value {
+fn shown_input(
+    assistant: &Assistant,
+    conversation_id: &str,
+    input: &ai6::wire::OpaqueJson,
+    limit: usize,
+) -> Option<String> {
     if input.is_null() {
-        return Value::Null;
+        return None;
     }
     let secrets = assistant
         .desk()
@@ -1692,9 +1713,9 @@ fn shown_input(assistant: &Assistant, conversation_id: &str, input: &Value, limi
         .get(conversation_id)
         .map(|conv| conv.secrets())
         .unwrap_or_default();
-    let text = super::log::redact(&input.to_string(), &secrets);
+    let text = super::log::redact(&serde_json::to_string(input).ok()?, &secrets);
     let shown = cut(&text, limit);
-    Value::String(if shown.len() < text.len() {
+    Some(if shown.len() < text.len() {
         format!("{shown}...")
     } else {
         shown
