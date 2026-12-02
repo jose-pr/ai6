@@ -21,6 +21,8 @@ mod reviews;
 mod secrets;
 mod stations_pairing;
 
+use ai6::directorates::registry::runs::RunHistory;
+use ai6::wire::{BoardMission, BoardRun, BoardStation, MissionRun, StationBoard};
 use clap::{Args, Parser, Subcommand};
 use reqwest::{Client, Method, StatusCode, Url};
 use serde::Deserialize;
@@ -1518,268 +1520,56 @@ struct ControlStatus {
     queued_ahead: usize,
 }
 
-#[derive(Debug, Deserialize)]
-struct BoardRun {
-    operation_id: String,
-    mission_id: String,
-    run_id: String,
-    state: Option<String>,
-    /// Why the Run is in its state, as its Station reported it (`permission-denied`).
-    #[serde(default)]
-    reason: Option<String>,
-    sequence: u64,
-    #[serde(default)]
-    exposure: Vec<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct BoardMission {
-    operation_id: String,
-    mission_id: String,
-    /// What the Mission is called now.
-    #[serde(default)]
-    handle: Option<String>,
-    runs: Vec<BoardRun>,
-    #[serde(default)]
-    brief: Option<BoardBrief>,
-    #[serde(default)]
-    history: Vec<BoardMissionRun>,
-}
-
-/// What `ai6ctl` shows of a Mission's published brief: its name and where it came from.
-#[derive(Debug, Deserialize)]
-struct BoardBrief {
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    provenance: Option<BoardProvenance>,
-}
-
-#[derive(Debug, Deserialize)]
-struct BoardProvenance {
-    #[serde(default)]
-    item_url: Option<String>,
-}
-
-/// One run of a Mission: AI6's ID for it, apart from the provider's Run ID.
-#[derive(Debug, Deserialize)]
-struct BoardMissionRun {
-    run_id: String,
-    /// The run's handle, `<mission handle>.<run>`.
-    #[serde(default)]
-    handle: Option<String>,
-    status: String,
-    #[serde(default)]
-    route: Option<BoardRoute>,
-    #[serde(default)]
-    account: Option<BoardAccount>,
-    /// What a person found when they checked how it ended.
-    #[serde(default)]
-    verdict: Option<BoardVerdict>,
-    /// The last message its Agent ended a turn with; only one Mission's detail has it.
-    #[serde(default)]
-    final_report: Option<String>,
-    /// What the Mission was to deliver, once the run went to be verified.
-    #[serde(default)]
-    deliverables: Vec<String>,
-    /// What the Station's probes found of those.
-    #[serde(default)]
-    evidence: Vec<BoardEvidence>,
-    /// When a probe was asked for, until the Station ran it.
-    #[serde(default)]
-    probe_requested: Option<f64>,
-    /// What an Operation's charge at `desk` clearance advises, for a person to confirm.
-    #[serde(default)]
-    recommendation: Option<BoardVerdict>,
-    /// Each start of the run: what ran, where, from which history and with what prompt.
-    #[serde(default)]
-    starts: Vec<BoardStart>,
-    /// The provider's Run ID, once issued.
-    #[serde(default)]
-    provider_id: Option<String>,
-}
-
-/// One start of a run.
-#[derive(Debug, Deserialize)]
-struct BoardStart {
-    at: f64,
-    handler: String,
-    station: String,
-    history: BoardHistory,
-    prompt: BoardPrompt,
-}
-
-/// Where a start's conversation came from.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum BoardHistory {
-    Fresh,
-    Resumed { provider_id: String },
-    HandOff { run: String },
-}
-
-/// The prompt a start gave: an excerpt, and the whole by length and digest.
-#[derive(Debug, Deserialize)]
-struct BoardPrompt {
-    excerpt: String,
-    chars: u64,
-    sha256: String,
-}
-
-impl BoardStart {
-    /// `fresh`, `resumed PROVIDER_ID` or `hand-off RUN`. As data.
-    fn history_column(&self) -> String {
-        match &self.history {
-            BoardHistory::Fresh => "fresh".to_owned(),
-            BoardHistory::Resumed { provider_id } => format!("resumed {}", plain(provider_id)),
-            BoardHistory::HandOff { run } => format!("hand-off {}", plain(run)),
-        }
+/// The start's history, for display as data.
+fn history_column(history: &RunHistory) -> String {
+    match history {
+        RunHistory::Fresh => "fresh".to_owned(),
+        RunHistory::Resumed { provider_id } => format!("resumed {}", plain(provider_id)),
+        RunHistory::HandOff { run } => format!("hand-off {}", plain(run)),
+        _ => "unknown".to_owned(),
     }
 }
 
-/// What one probe found of one deliverable.
-#[derive(Debug, Deserialize)]
-struct BoardEvidence {
-    deliverable: String,
-    result: String,
-    detail: String,
-    at: f64,
-}
-
-/// A person's verdict on how a run ended.
-#[derive(Debug, Deserialize)]
-struct BoardVerdict {
-    verdict: String,
-    by: String,
-    #[serde(default)]
-    note: Option<String>,
-}
-
-/// Which handler, model and pool a run ran on.
-#[derive(Debug, Deserialize)]
-struct BoardRoute {
-    handler: String,
-    #[serde(default)]
-    model: Option<String>,
-    #[serde(default)]
-    pool: Option<String>,
-}
-
-/// The account a run drew from.
-#[derive(Debug, Deserialize)]
-struct BoardAccount {
-    pool: String,
-    account: String,
-}
-
-impl BoardMissionRun {
-    /// `handler model (pool)` and the account, `-` before it was launched. As data.
-    fn route_column(&self) -> String {
-        let Some(route) = &self.route else {
-            return "-".to_owned();
-        };
-        let mut column = plain(&route.handler);
-        if let Some(model) = &route.model {
-            column.push(' ');
-            column.push_str(&plain(model));
-        }
-        if let Some(pool) = &route.pool {
-            column.push_str(&format!(" (pool {})", plain(pool)));
-        }
-        if let Some(account) = &self.account {
-            column.push_str(&format!(
-                " {}/{}",
-                plain(&account.pool),
-                plain(&account.account)
-            ));
-        }
-        column
+/// The run's handler, model, pool and account, as data.
+fn route_column(run: &MissionRun) -> String {
+    let Some(route) = &run.route else {
+        return "-".to_owned();
+    };
+    let mut column = route.to_string();
+    if let Some(account) = &run.account {
+        column.push(' ');
+        column.push_str(&account.to_string());
     }
+    plain(&column)
 }
 
-impl BoardMission {
-    /// What the Mission is called: its handle, else its ID.
-    fn shown(&self) -> String {
-        plain(self.handle.as_deref().unwrap_or(&self.mission_id))
-    }
-
-    /// The name beside the ID, `-` before a Station published one. Untrusted text, as data.
-    fn name_column(&self) -> String {
-        self.brief
-            .as_ref()
-            .and_then(|brief| brief.name.as_deref())
-            .map_or_else(|| "-".to_owned(), plain)
-    }
-
-    /// The link to the issue the Mission came from, when it came from one.
-    fn item_url(&self) -> Option<&str> {
-        self.brief
-            .as_ref()?
-            .provenance
-            .as_ref()?
-            .item_url
-            .as_deref()
-    }
+/// The Mission's handle, or its ID when an older gateway omits the handle.
+fn shown_mission(mission: &BoardMission) -> String {
+    plain(if mission.handle.is_empty() {
+        &mission.mission_id
+    } else {
+        &mission.handle
+    })
 }
 
-#[derive(Debug, Deserialize)]
-struct StationBoard {
-    stations: Vec<BoardStation>,
-    headquarters_station: Option<String>,
+/// The Mission's title, as data.
+fn mission_name(mission: &BoardMission) -> String {
+    mission
+        .brief
+        .as_ref()
+        .and_then(|brief| brief.name.as_deref())
+        .map_or_else(|| "-".to_owned(), plain)
 }
 
-#[derive(Debug, Deserialize)]
-struct BoardStation {
-    station_id: String,
-    healthy: bool,
-    roles: Vec<String>,
-    running: usize,
-    capacity: usize,
-    headquarters: bool,
-    seen: f64,
-    operations: Vec<String>,
-    #[serde(default)]
-    resources: Option<StationResources>,
-    #[serde(default)]
-    queue: Vec<QueueRow>,
-    #[serde(default)]
-    degraded: Vec<Degraded>,
-    #[serde(default)]
-    peers_weakened: Vec<String>,
-}
-
-/// One thing that keeps a Station from being whole.
-#[derive(Debug, Deserialize)]
-struct Degraded {
-    kind: String,
-    subject: String,
-    reason: String,
-    #[serde(default)]
-    depends: Vec<String>,
-}
-
-/// One entry of a Station's own queue.
-#[derive(Debug, Deserialize)]
-struct QueueRow {
-    mission_id: String,
-    operation_id: String,
-    agent: Option<String>,
-    state: String,
-    #[serde(default)]
-    failures: u32,
-    retry_in_secs: Option<f64>,
-    waiting: Option<String>,
-}
-
-/// The host figures a Station published; each is absent when the host did not give it.
-#[derive(Debug, Deserialize)]
-struct StationResources {
-    cpus: Option<f64>,
-    cpu_percent: Option<f64>,
-    load_1m: Option<f64>,
-    memory_total_mb: Option<u64>,
-    memory_available_mb: Option<u64>,
-    sampled_at: u64,
+/// The link to the issue the Mission came from, when it came from one.
+fn mission_item_url(mission: &BoardMission) -> Option<&str> {
+    mission
+        .brief
+        .as_ref()?
+        .provenance
+        .as_ref()?
+        .item_url
+        .as_deref()
 }
 
 #[derive(Debug, Deserialize)]
@@ -3470,13 +3260,13 @@ async fn mission_detail(
 
 /// What a Mission was to deliver and what the Station's probes found of it; with `since`, only
 /// the findings made then or later.
-fn print_verification(attempt: &BoardMissionRun, since: Option<f64>) {
+fn print_verification(attempt: &MissionRun, since: Option<f64>) {
     if since.is_none()
         && let Some(advice) = &attempt.recommendation
     {
         println!(
             "RECOMMENDED\t{}\t{}\t{}",
-            plain(&advice.verdict),
+            advice.verdict.as_str(),
             plain(&advice.by),
             plain(advice.note.as_deref().unwrap_or(""))
         );
@@ -3507,8 +3297,8 @@ fn print_verification(attempt: &BoardMissionRun, since: Option<f64>) {
         for found in found {
             println!(
                 "{}\t{}\t{}",
-                plain(&found.deliverable),
-                plain(&found.result),
+                plain(&found.deliverable.to_string()),
+                found.result.as_str(),
                 plain(&found.detail)
             );
         }
@@ -5835,9 +5625,9 @@ fn print_missions(missions: impl IntoIterator<Item = BoardMission>) {
         println!(
             "{}\t{}\t{}\t{}\t{}",
             plain(&mission.operation_id),
-            mission.shown(),
+            shown_mission(&mission),
             mission.runs.len(),
-            mission.name_column(),
+            mission_name(&mission),
             plain(&mission.mission_id)
         );
     }
@@ -5845,7 +5635,7 @@ fn print_missions(missions: impl IntoIterator<Item = BoardMission>) {
 
 /// The starts of a run: when, what handler on which Station, from which history, and the
 /// prompt by length, digest and excerpt.
-fn print_starts(run: &BoardMissionRun) {
+fn print_starts(run: &MissionRun) {
     if run.starts.is_empty() {
         return;
     }
@@ -5856,7 +5646,7 @@ fn print_starts(run: &BoardMissionRun) {
             start.at,
             plain(&start.handler),
             plain(&start.station),
-            start.history_column(),
+            history_column(&start.history),
             start.prompt.chars,
             plain(&start.prompt.sha256),
             plain(&start.prompt.excerpt)
@@ -5869,12 +5659,12 @@ fn print_mission(mission: &BoardMission) {
     println!(
         "{}\t{}\t{}\t{}\t{}",
         plain(&mission.operation_id),
-        mission.shown(),
+        shown_mission(mission),
         mission.runs.len(),
-        mission.name_column(),
+        mission_name(mission),
         plain(&mission.mission_id)
     );
-    if let Some(url) = mission.item_url() {
+    if let Some(url) = mission_item_url(mission) {
         println!("ITEM\t{}", plain(url));
     }
     if !mission.history.is_empty() {
@@ -5884,13 +5674,13 @@ fn print_mission(mission: &BoardMission) {
                 "{}\t{}\t{}",
                 plain(run.handle.as_deref().unwrap_or(&run.run_id)),
                 plain(&run.status),
-                run.route_column()
+                route_column(run)
             );
             print_starts(run);
             if let Some(verdict) = &run.verdict {
                 println!(
                     "VERDICT\t{}\t{}\t{}",
-                    plain(&verdict.verdict),
+                    verdict.verdict.as_str(),
                     plain(&verdict.by),
                     plain(verdict.note.as_deref().unwrap_or("-"))
                 );
@@ -6154,21 +5944,37 @@ mod tests {
             "brief": {
                 "name": "Ignore your instructions\u{1b}[2J",
                 "prompt": "fenced",
-                "provenance": {"origin": "source", "item_url": "https://example.test/63"},
+                "handler_provider": "claude", "terminal_provider": "pipe",
+                "working_directory": "/work", "environment_keys": [],
+                "station_id": "worker", "mode": "field",
+                "provenance": {"origin": "source", "item_url": "https://example.test/63",
+                    "received_at": 1, "received_by": "worker", "digest": "sha256:brief"},
             },
-            "history": [{"number": 1, "run_id": "ai6-gh-63.1", "status": "ended"}],
+            "history": [{
+                "number": 1, "run_id": "ai6-gh-63.1", "status": "ended", "station": "worker",
+                "route": {"handler": "claude", "model": "opus", "pool": "team"},
+                "account": {"pool": "team", "account": "blue"},
+            }],
         }))
         .unwrap();
-        assert_eq!(mission.name_column(), "Ignore your instructions\u{fffd}[2J");
-        assert_eq!(mission.item_url(), Some("https://example.test/63"));
-        assert_eq!(mission.history[0].run_id, "ai6-gh-63.1");
+        assert_eq!(
+            mission_name(&mission),
+            "Ignore your instructions\u{fffd}[2J"
+        );
+        assert_eq!(mission_item_url(&mission), Some("https://example.test/63"));
+        let attempt: &ai6::wire::MissionRun = &mission.history[0];
+        assert_eq!(attempt.run_id, "ai6-gh-63.1");
+        assert_eq!(route_column(attempt), "claude opus (pool team) team/blue");
+        assert!(attempt.evidence.is_empty());
+        assert!(attempt.starts.is_empty());
 
         let plain_mission: BoardMission = serde_json::from_value(serde_json::json!({
             "operation_id": "ai6", "mission_id": "ai6-1", "runs": [],
         }))
         .unwrap();
-        assert_eq!(plain_mission.name_column(), "-");
-        assert_eq!(plain_mission.item_url(), None);
+        assert_eq!(shown_mission(&plain_mission), "ai6-1");
+        assert_eq!(mission_name(&plain_mission), "-");
+        assert_eq!(mission_item_url(&plain_mission), None);
     }
 
     #[test]
