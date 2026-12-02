@@ -1268,6 +1268,13 @@ The kind names are the ids Claude Code's and Codex's account providers give them
 old kind is refused, naming the step `codex-api-key-kind`). What each kind reads, the variables a Run is stripped of and the login that saves a Codex key
 are those providers' (`coqui-acp-claude` and `coqui-acp-codex`), not AI6's.
 
+The three API-key kinds (`anthropic-api-key`, `anthropic-auth-token`, `codex-api-key`) have an account provider of
+their own, `api_key_accounts` (`ai6-account-api-key`, a library beside the Station like the secret providers): the
+Claude Code and Codex account providers stop offering them in a later coqui-acp. It lists them with the ids, settings and
+standards above, so a stored account reads the same, reads a key's rate limits and lists its models, and takes the key
+sealed: it is in no answer, error, log line or argument. A key does not renew, so `renew`, `watch` and `login` answer
+unsupported. For now it runs beside the built-in kinds.
+
 `env = "VAR"` puts the value (or directory) in another variable, which no provider applies; a handler other than
 `claude` or `codex` needs it for `config-dir`. Each account's secret is an ordinary loadout
 secret: it is leased from the same provider, never written to the Registry, the safe house or

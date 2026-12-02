@@ -4876,6 +4876,7 @@ pub enum SecretStoreError { Conflict, NotOffered, Failed(ProviderError) }   // #
 // builtin: FileSecrets (config FileSecretsConfig { dir: Option<PathBuf> }; key a path, relative to
 // dir, one trailing newline dropped), EnvSecrets (key a variable), InlineSecrets (field `value`);
 // none takes another field; builtin::library is their local_providers! entry.
+// Account provider for the API-key kinds (`anthropic-api-key`, `anthropic-auth-token`, `codex-api-key`): `ai6-account-api-key` (`api_key_accounts`), its own API header.
 // Loadable providers beside the Station: `ai6-secret-system` (`system`: Windows Credential Manager, the Linux
 // Secret Service) and `ai6-secret-bitwarden` (`bitwarden`: the `bw` CLI); each has its own API header.
 ```

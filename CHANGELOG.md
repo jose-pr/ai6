@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `ai6` declares the `time` feature (`formatting`) it formats the ledger's timestamps with, so it builds without `universal-exports` in the same build.
 - On Windows, Stations restore access to existing verified plugin files when securing their directory and recreate an inaccessible lock so old copies can be cleared.
 
 - On Unix, discarding a Git safe-house clone changes directory permissions through handles that reject symbolic links, keeping files outside the clone untouched.
@@ -89,6 +90,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 
 - Outer Office adds the **Your agents** page (`own-agent`), opened from Moneypenny's menu (no rail entry), explaining in plain words what AI6 still enforces and cannot enforce for a person's own relay (`ai6 theater dial`). Holders of `assistant.own_agent` can generate a one-time pairing code with a live expiry countdown, copy the piped `printf '%s' ... | ai6 theater dial --url ... --peer ... --code - -- ...` command (without putting the secret on a command line), and confirm pending links after verifying the peer ID; anyone signed in can list and disconnect their own links behind confirmation, polled at `[refresh] slow` (hidden on a 403 for the list). The gateway's `Page::ALL` and `assistant_routes.json` include `own-agent`.
+- `ai6-account-api-key`, an account provider (`api_key_accounts`, Guatiao kind `account_provider`) for the API-key kinds Claude Code's and Codex's account providers stop offering past coqui-acp `c13a92a`: `anthropic-api-key`, `anthropic-auth-token` and `codex-api-key`. It lists them with the same ids, settings schemas and standards, so accounts made earlier read the same; reads a key's rate limits and lists its models; refuses `renew`, `watch`, `login` and `signed_in` as unsupported; and takes the key sealed, never in an answer, error, log line or argument. It runs beside the built-in kinds for now.
 
 - An Operation can keep its settled Missions for a time (`[operation.ID.retention] settled_missions = "30d"`, unset by default: nothing is purged unless asked). The Headquarters Station purges the done and failed Missions older than that through the Registry delete (spend kept, tombstone written), at most `max_per_pass` (default 100, `"none"` lifts it) per Operation and pass, oldest first, with one `retention.purge` audit record per pass naming each Operation's count and a `retention.done` timeline event per Operation. `ai6ctl missions purge --operation OP [--dry-run]` and `POST .../missions/purge` list what a pass would remove; running it by hand needs `mission.delete` and `--yes`.
 
