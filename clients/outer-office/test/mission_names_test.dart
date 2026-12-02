@@ -4,6 +4,7 @@ import 'package:outer_office/main.dart';
 import 'package:outer_office/routes/oo_route.dart';
 import 'package:outer_office/shell/missions_board.dart';
 import 'package:outer_office/shell/oo_shell.dart' show OoPage;
+import 'package:outer_office/wire/mission.g.dart';
 
 import 'work_views_test.dart' show demoBoard;
 
@@ -48,6 +49,8 @@ void main() {
         'terminal_provider': 'pipe',
         'working_directory': '/w',
         'environment_keys': <String>[],
+        'station_id': 'hq',
+        'mode': 'field',
       },
     });
     expect(parsed!.name, 'Fix the build');
@@ -58,6 +61,60 @@ void main() {
       'status': 'active',
     });
     expect(attempt.runId, 'ai6-gh-63.2');
+  });
+
+  test('the Run view adapts a generated Mission history row', () {
+    final wire = WireBoardMissionHistory.fromJson({
+      'number': 2,
+      'run_id': 'm.2',
+      'station': 'hq',
+      'status': 'ended',
+      'verdict': {
+        'verdict': 'confirmed',
+        'by': 'reviewer',
+        'at': 10,
+        'note': 'the artifact is present',
+      },
+      'deliverables': ['file:result.txt'],
+      'evidence': [
+        {
+          'deliverable': 'file:result.txt',
+          'result': 'found',
+          'detail': 'result.txt exists',
+          'at': 9,
+        },
+      ],
+      'starts': [
+        for (final history in [
+          'fresh',
+          {
+            'resumed': {'provider_id': 'provider-1'},
+          },
+          {
+            'hand_off': {'run': 'm.1'},
+          },
+        ])
+          {
+            'handler': 'claude',
+            'station': 'hq',
+            'at': 1,
+            'history': history,
+            'prompt': {'chars': 4, 'excerpt': 'work', 'sha256': 'digest'},
+          },
+      ],
+    });
+    final run = MissionRunSummary.fromWire(wire);
+    expect(
+      run.verdict?.describe(),
+      'Confirmed, by reviewer: the artifact is present',
+    );
+    expect(run.deliverables, ['file:result.txt']);
+    expect(run.evidence.single.detail, 'result.txt exists');
+    expect(run.starts.map((start) => start.history), [
+      'fresh',
+      'resumed provider-1',
+      'hand-off m.1',
+    ]);
   });
 
   test('an attempt says which handler, model and pool it ran on', () {

@@ -66,7 +66,14 @@ MissionBoard gateway(
       }
       if (path == '/v1/operations/G/missions/$uid') {
         return http.Response(
-          jsonEncode({'history': const [], 'revision': at.value}),
+          jsonEncode({
+            'operation_id': 'G',
+            'mission_id': uid,
+            'handle': 'G-1',
+            'runs': const [],
+            'history': const [],
+            'revision': at.value,
+          }),
           200,
           headers: {'content-type': 'application/json'},
         );

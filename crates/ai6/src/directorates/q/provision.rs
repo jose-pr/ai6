@@ -42,6 +42,18 @@ pub struct RequiredProgram {
     minimum: Option<String>,
 }
 
+impl guatiao::Schema for RequiredProgram {
+    fn kind(alloc: guatiao::Alloc) -> guatiao::schema::KindBuilder {
+        guatiao::schema::KindBuilder::string_in(alloc)
+    }
+}
+
+impl guatiao::ToValue for RequiredProgram {
+    fn to_value_in(&self, alloc: guatiao::Alloc) -> Result<guatiao::Value, guatiao::ValueError> {
+        guatiao::ToValue::to_value_in(&self.to_string(), alloc)
+    }
+}
+
 impl RequiredProgram {
     /// Any version of the program `name`, which is also the command run on the Theater.
     pub fn new(name: impl Into<String>) -> Result<Self, String> {
@@ -171,7 +183,7 @@ fn join_numbers(numbers: &[u64]) -> String {
 /// disk_mb = 2048
 /// ```
 #[non_exhaustive]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, guatiao::Schema)]
 #[serde(deny_unknown_fields)]
 pub struct Requirements {
     /// The operating system, as transports report it: `linux`, `macos`, `freebsd`, `windows`.
@@ -180,9 +192,11 @@ pub struct Requirements {
     /// Agent harness CLIs, named after their AgentHandler provider (`claude`, `codex`). A
     /// Theater that lists harnesses runs only those in field mode.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[map(default)]
     pub harnesses: Vec<RequiredProgram>,
     /// Other programs Runs use there (`git`, `cargo`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[map(default)]
     pub tools: Vec<RequiredProgram>,
     /// Free space, in MiB, in the Theater's `workdir` (the transport's default directory when
     /// it has none).
@@ -372,7 +386,9 @@ impl ProvisionSpec {
 
 /// One requirement a Theater does not meet.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, Serialize, Deserialize, guatiao::ToValue, guatiao::Schema,
+)]
 pub struct Unmet {
     /// The program's name, or `os` or `disk`.
     pub name: String,
@@ -391,7 +407,7 @@ impl fmt::Display for Unmet {
 /// What a probe found on a Theater. It names where ambient credentials are, never their
 /// values, so a Station publishes it as it is.
 #[non_exhaustive]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, guatiao::Schema)]
 pub struct ProbeReport {
     /// When it was taken, as Unix seconds.
     pub checked_at: u64,
@@ -400,6 +416,7 @@ pub struct ProbeReport {
     pub os: Option<String>,
     /// Programs found, by name, with the first line each printed for `--version`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[map(default)]
     pub found: BTreeMap<String, String>,
     /// Free MiB in the working directory, when the Theater reported it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -409,10 +426,12 @@ pub struct ProbeReport {
     pub resources: Option<Resources>,
     /// Requirements the Theater does not meet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[map(default)]
     pub unmet: Vec<Unmet>,
     /// Credentials already on the Theater outside AI6's leases (a credential helper, a login,
     /// an agent socket): a weakening, not an error.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[map(default)]
     pub ambient: Vec<String>,
     /// Why the probe could not finish; the other fields are then empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]

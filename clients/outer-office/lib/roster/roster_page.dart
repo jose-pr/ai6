@@ -6,6 +6,7 @@ import '../forms/form_host.dart';
 import 'config_status.dart';
 import 'record_summary.dart';
 import '../main.dart';
+import '../wire/station.g.dart';
 import 'found_libraries.dart';
 import 'secret_values.dart';
 import 'record_editor.dart';
@@ -25,13 +26,11 @@ class StationConfigStatus {
   final List<String> refused;
   final List<String> needsRestart;
 
-  factory StationConfigStatus.fromJson(Map<String, dynamic> json) =>
+  factory StationConfigStatus.fromWire(WireStationBoardStationsConfig wire) =>
       StationConfigStatus(
-        revision: json['revision'] as String?,
-        refused: ((json['refused'] as List<dynamic>?) ?? const [])
-            .cast<String>(),
-        needsRestart: ((json['needs_restart'] as List<dynamic>?) ?? const [])
-            .cast<String>(),
+        revision: wire.revision,
+        refused: wire.refused,
+        needsRestart: wire.needsRestart,
       );
 }
 

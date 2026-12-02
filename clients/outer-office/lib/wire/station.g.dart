@@ -2,6 +2,8 @@
 // fails when it differs. To write it: cargo run -p ai6 --features cli --example settings_reference
 // dart format off
 
+import 'board.g.dart';
+
 /// The `WireStationBoard` shape.
 class WireStationBoard {
   const WireStationBoard({
@@ -179,8 +181,8 @@ class WireStationBoardStationsTheaters {
     this.provider,
     this.labels = const {},
     this.capabilities,
-    required this.agents,
-    required this.egress,
+    this.agents,
+    this.egress,
     this.harnesses = const [],
     this.workdir,
     this.unavailable,
@@ -212,10 +214,10 @@ class WireStationBoardStationsTheaters {
   final WireStationBoardStationsTheatersCapabilities? capabilities;
 
   /// Where the harness may run: `auto`, `local` or `remote-hands`.
-  final String agents;
+  final String? agents;
 
   /// How the Theater reaches the provider's API: `direct`, `proxy`, `station` or `none`.
-  final String egress;
+  final String? egress;
 
   /// Harnesses installed on the Theater, as declared.
   final List<String> harnesses;
@@ -233,10 +235,10 @@ class WireStationBoardStationsTheaters {
   final List<WireStationBoardStationsTheatersSettingsStatus> settingsStatus;
 
   /// What the Theater must have before Runs run there.
-  final Object? requires;
+  final WireStationBoardStationsTheatersRequires? requires;
 
   /// What the Station's last probe found there: versions, free space, unmet requirements.
-  final Object? report;
+  final WireStationBoardStationsTheatersReport? report;
 
   /// The Mission an ephemeral Theater was made for.
   final String? madeFor;
@@ -254,15 +256,15 @@ class WireStationBoardStationsTheaters {
     provider: json['provider'] == null ? null : json['provider'] as String,
     labels: json['labels'] == null ? const {} : {for (final entry in (json['labels'] as Map<String, dynamic>).entries) entry.key: entry.value as String},
     capabilities: json['capabilities'] == null ? null : WireStationBoardStationsTheatersCapabilities.fromJson(json['capabilities'] as Map<String, dynamic>),
-    agents: json['agents'] as String,
-    egress: json['egress'] as String,
+    agents: json['agents'] == null ? null : json['agents'] as String,
+    egress: json['egress'] == null ? null : json['egress'] as String,
     harnesses: json['harnesses'] == null ? const [] : [for (final item0 in json['harnesses'] as List<dynamic>) item0 as String],
     workdir: json['workdir'] == null ? null : json['workdir'] as String,
     unavailable: json['unavailable'] == null ? null : json['unavailable'] as String,
     weakened: json['weakened'] == null ? const [] : [for (final item0 in json['weakened'] as List<dynamic>) item0 as String],
     settingsStatus: json['settings_status'] == null ? const [] : [for (final item0 in json['settings_status'] as List<dynamic>) WireStationBoardStationsTheatersSettingsStatus.fromJson(item0 as Map<String, dynamic>)],
-    requires: json['requires'],
-    report: json['report'],
+    requires: json['requires'] == null ? null : WireStationBoardStationsTheatersRequires.fromJson(json['requires'] as Map<String, dynamic>),
+    report: json['report'] == null ? null : WireStationBoardStationsTheatersReport.fromJson(json['report'] as Map<String, dynamic>),
     madeFor: json['made_for'] == null ? null : json['made_for'] as String,
     resources: json['resources'] == null ? null : WireStationBoardStationsTheatersResources.fromJson(json['resources'] as Map<String, dynamic>),
     runs: json['runs'] == null ? null : (json['runs'] as num).toInt(),
@@ -337,9 +339,87 @@ class WireStationBoardStationsTheatersSettingsStatus {
   );
 }
 
-/// Its CPUs, load and memory as last sampled, with the sample time; absent until a sample succeeds.
-class WireStationBoardStationsTheatersResources {
-  const WireStationBoardStationsTheatersResources({
+/// What the Theater must have before Runs run there.
+class WireStationBoardStationsTheatersRequires {
+  const WireStationBoardStationsTheatersRequires({
+    this.os,
+    this.harnesses = const [],
+    this.tools = const [],
+    this.diskMb,
+  });
+
+  /// The operating system, as transports report it: `linux`, `macos`, `freebsd`, `windows`.
+  final String? os;
+
+  /// Agent harness CLIs, named after their AgentHandler provider (`claude`, `codex`). A Theater that lists harnesses runs only those in field mode.
+  final List<String> harnesses;
+
+  /// Other programs Runs use there (`git`, `cargo`).
+  final List<String> tools;
+
+  /// Free space, in MiB, in the Theater's `workdir` (the transport's default directory when it has none).
+  final int? diskMb;
+
+  factory WireStationBoardStationsTheatersRequires.fromJson(Map<String, dynamic> json) => WireStationBoardStationsTheatersRequires(
+    os: json['os'] == null ? null : json['os'] as String,
+    harnesses: json['harnesses'] == null ? const [] : [for (final item0 in json['harnesses'] as List<dynamic>) item0 as String],
+    tools: json['tools'] == null ? const [] : [for (final item0 in json['tools'] as List<dynamic>) item0 as String],
+    diskMb: json['disk_mb'] == null ? null : (json['disk_mb'] as num).toInt(),
+  );
+}
+
+/// What the Station's last probe found there: versions, free space, unmet requirements.
+class WireStationBoardStationsTheatersReport {
+  const WireStationBoardStationsTheatersReport({
+    required this.checkedAt,
+    this.os,
+    this.found = const {},
+    this.freeMb,
+    this.resources,
+    this.unmet = const [],
+    this.ambient = const [],
+    this.error,
+  });
+
+  /// When it was taken, as Unix seconds.
+  final int checkedAt;
+
+  /// The operating system: what the transport reported, else what `uname` said.
+  final String? os;
+
+  /// Programs found, by name, with the first line each printed for `--version`.
+  final Map<String, String> found;
+
+  /// Free MiB in the working directory, when the Theater reported it.
+  final int? freeMb;
+
+  /// The Theater's CPUs, load and memory, within its container's limits when it is one.
+  final WireStationBoardStationsTheatersReportResources? resources;
+
+  /// Requirements the Theater does not meet.
+  final List<WireStationBoardStationsTheatersReportUnmet> unmet;
+
+  /// Credentials already on the Theater outside AI6's leases (a credential helper, a login, an agent socket): a weakening, not an error.
+  final List<String> ambient;
+
+  /// Why the probe could not finish; the other fields are then empty.
+  final String? error;
+
+  factory WireStationBoardStationsTheatersReport.fromJson(Map<String, dynamic> json) => WireStationBoardStationsTheatersReport(
+    checkedAt: (json['checked_at'] as num).toInt(),
+    os: json['os'] == null ? null : json['os'] as String,
+    found: json['found'] == null ? const {} : {for (final entry in (json['found'] as Map<String, dynamic>).entries) entry.key: entry.value as String},
+    freeMb: json['free_mb'] == null ? null : (json['free_mb'] as num).toInt(),
+    resources: json['resources'] == null ? null : WireStationBoardStationsTheatersReportResources.fromJson(json['resources'] as Map<String, dynamic>),
+    unmet: json['unmet'] == null ? const [] : [for (final item0 in json['unmet'] as List<dynamic>) WireStationBoardStationsTheatersReportUnmet.fromJson(item0 as Map<String, dynamic>)],
+    ambient: json['ambient'] == null ? const [] : [for (final item0 in json['ambient'] as List<dynamic>) item0 as String],
+    error: json['error'] == null ? null : json['error'] as String,
+  );
+}
+
+/// The Theater's CPUs, load and memory, within its container's limits when it is one.
+class WireStationBoardStationsTheatersReportResources {
+  const WireStationBoardStationsTheatersReportResources({
     this.cpus,
     this.cpuPercent,
     this.load1m,
@@ -366,7 +446,7 @@ class WireStationBoardStationsTheatersResources {
   /// When it was sampled, as Unix seconds.
   final int? sampledAt;
 
-  factory WireStationBoardStationsTheatersResources.fromJson(Map<String, dynamic> json) => WireStationBoardStationsTheatersResources(
+  factory WireStationBoardStationsTheatersReportResources.fromJson(Map<String, dynamic> json) => WireStationBoardStationsTheatersReportResources(
     cpus: json['cpus'] == null ? null : (json['cpus'] as num).toDouble(),
     cpuPercent: json['cpu_percent'] == null ? null : (json['cpu_percent'] as num).toDouble(),
     load1m: json['load_1m'] == null ? null : (json['load_1m'] as num).toDouble(),
@@ -376,44 +456,33 @@ class WireStationBoardStationsTheatersResources {
   );
 }
 
-/// The host's CPUs, load and memory as the Station last sampled them, with the sample time; absent from a Station that does not report them.
-class WireStationBoardStationsResources {
-  const WireStationBoardStationsResources({
-    this.cpus,
-    this.cpuPercent,
-    this.load1m,
-    this.memoryTotalMb,
-    this.memoryAvailableMb,
-    this.sampledAt,
+/// The `WireStationBoardStationsTheatersReportUnmet` shape.
+class WireStationBoardStationsTheatersReportUnmet {
+  const WireStationBoardStationsTheatersReportUnmet({
+    required this.name,
+    required this.requirement,
+    required this.reason,
   });
 
-  /// CPUs available: the host's count, or a fraction under a container's CPU quota.
-  final double? cpus;
+  /// The program's name, or `os` or `disk`.
+  final String name;
 
-  /// How busy the CPUs were since the previous sample, 0 to 100.
-  final double? cpuPercent;
+  /// The requirement as written: `claude>=2.1`, `os linux`, `2048 MiB free`.
+  final String requirement;
 
-  /// The one-minute load average; Windows has none.
-  final double? load1m;
+  /// Why it is not met, in words an operator can act on.
+  final String reason;
 
-  /// Memory in MiB: the host's, or a container's memory limit when lower.
-  final int? memoryTotalMb;
-
-  /// Memory in MiB that new work can still use.
-  final int? memoryAvailableMb;
-
-  /// When it was sampled, as Unix seconds.
-  final int? sampledAt;
-
-  factory WireStationBoardStationsResources.fromJson(Map<String, dynamic> json) => WireStationBoardStationsResources(
-    cpus: json['cpus'] == null ? null : (json['cpus'] as num).toDouble(),
-    cpuPercent: json['cpu_percent'] == null ? null : (json['cpu_percent'] as num).toDouble(),
-    load1m: json['load_1m'] == null ? null : (json['load_1m'] as num).toDouble(),
-    memoryTotalMb: json['memory_total_mb'] == null ? null : (json['memory_total_mb'] as num).toInt(),
-    memoryAvailableMb: json['memory_available_mb'] == null ? null : (json['memory_available_mb'] as num).toInt(),
-    sampledAt: json['sampled_at'] == null ? null : (json['sampled_at'] as num).toInt(),
+  factory WireStationBoardStationsTheatersReportUnmet.fromJson(Map<String, dynamic> json) => WireStationBoardStationsTheatersReportUnmet(
+    name: json['name'] as String,
+    requirement: json['requirement'] as String,
+    reason: json['reason'] as String,
   );
 }
+
+typedef WireStationBoardStationsTheatersResources = WireStationBoardStationsTheatersReportResources;
+
+typedef WireStationBoardStationsResources = WireStationBoardStationsTheatersReportResources;
 
 /// The configuration the Station runs: its roster revision, what it refused and which changed files wait for a restart; absent from a Station that does not report it.
 class WireStationBoardStationsConfig {
@@ -502,29 +571,7 @@ class WireStationBoardStationsHeadOfStationFindings {
   );
 }
 
-/// The `WireStationBoardStationsSettingsStatus` shape.
-class WireStationBoardStationsSettingsStatus {
-  const WireStationBoardStationsSettingsStatus({
-    required this.classValue,
-    required this.text,
-    this.operation,
-  });
-
-  /// The reason this notice is shown.
-  final String classValue;
-
-  /// The effective value and default, or a description of the exposure or fallback.
-  final String text;
-
-  /// Operation whose settings this notice describes, when it is scoped to one.
-  final String? operation;
-
-  factory WireStationBoardStationsSettingsStatus.fromJson(Map<String, dynamic> json) => WireStationBoardStationsSettingsStatus(
-    classValue: json['class'] as String,
-    text: json['text'] as String,
-    operation: json['operation'] == null ? null : json['operation'] as String,
-  );
-}
+typedef WireStationBoardStationsSettingsStatus = WireStationBoardStationsTheatersSettingsStatus;
 
 /// The `WireStationBoardStationsDegraded` shape.
 class WireStationBoardStationsDegraded {
@@ -555,123 +602,10 @@ class WireStationBoardStationsDegraded {
   );
 }
 
-/// The `WireStationBoardStationsQueue` shape.
-class WireStationBoardStationsQueue {
-  const WireStationBoardStationsQueue({
-    required this.missionId,
-    required this.operationId,
-    this.agent,
-    required this.state,
-    this.failures,
-    this.retryInSecs,
-    this.waiting,
-  });
+typedef WireStationBoardStationsQueue = WireBoardQueueEntry;
 
-  /// The Mission, as the entry is named to `drop` and `reload` it.
-  final String missionId;
+typedef WireStationBoardGatewayDegraded = WireStationBoardStationsDegraded;
 
-  /// The Operation it belongs to.
-  final String operationId;
+typedef WireStationBoardGatewaySettingsStatus = WireStationBoardStationsSettingsStatus;
 
-  /// The Agent assigned, when there is one.
-  final String? agent;
-
-  /// `queued` (waiting to start) or `recovering` (waiting to be resumed after a restart).
-  final String state;
-
-  /// Start tries that failed in a row.
-  final int? failures;
-
-  /// Seconds until the next try, while it waits out a backoff.
-  final double? retryInSecs;
-
-  /// Why it waits, when the Station knows.
-  final String? waiting;
-
-  factory WireStationBoardStationsQueue.fromJson(Map<String, dynamic> json) => WireStationBoardStationsQueue(
-    missionId: json['mission_id'] as String,
-    operationId: json['operation_id'] as String,
-    agent: json['agent'] == null ? null : json['agent'] as String,
-    state: json['state'] as String,
-    failures: json['failures'] == null ? null : (json['failures'] as num).toInt(),
-    retryInSecs: json['retry_in_secs'] == null ? null : (json['retry_in_secs'] as num).toDouble(),
-    waiting: json['waiting'] == null ? null : json['waiting'] as String,
-  );
-}
-
-/// The `WireStationBoardGatewayDegraded` shape.
-class WireStationBoardGatewayDegraded {
-  const WireStationBoardGatewayDegraded({
-    required this.kind,
-    required this.subject,
-    required this.reason,
-    this.depends = const [],
-  });
-
-  /// What kind of thing it is: `library`, `source-poll`, `source-write`, `charge` or `sessions`.
-  final String kind;
-
-  /// What it names: a library's file, a Source's tracker, a charge's scope or the Station's Runs.
-  final String subject;
-
-  /// Why, in a sentence.
-  final String reason;
-
-  /// What cannot work while it lasts, one line each.
-  final List<String> depends;
-
-  factory WireStationBoardGatewayDegraded.fromJson(Map<String, dynamic> json) => WireStationBoardGatewayDegraded(
-    kind: json['kind'] as String,
-    subject: json['subject'] as String,
-    reason: json['reason'] as String,
-    depends: json['depends'] == null ? const [] : [for (final item0 in json['depends'] as List<dynamic>) item0 as String],
-  );
-}
-
-/// The `WireStationBoardGatewaySettingsStatus` shape.
-class WireStationBoardGatewaySettingsStatus {
-  const WireStationBoardGatewaySettingsStatus({
-    required this.classValue,
-    required this.text,
-    this.operation,
-  });
-
-  /// The reason this notice is shown.
-  final String classValue;
-
-  /// The effective value and default, or a description of the exposure or fallback.
-  final String text;
-
-  /// Operation whose settings this notice describes, when it is scoped to one.
-  final String? operation;
-
-  factory WireStationBoardGatewaySettingsStatus.fromJson(Map<String, dynamic> json) => WireStationBoardGatewaySettingsStatus(
-    classValue: json['class'] as String,
-    text: json['text'] as String,
-    operation: json['operation'] == null ? null : json['operation'] as String,
-  );
-}
-
-/// The `WireStationBoardOperations` shape.
-class WireStationBoardOperations {
-  const WireStationBoardOperations({
-    required this.operationId,
-    this.name,
-    this.parent,
-  });
-
-  /// Operation codename.
-  final String operationId;
-
-  /// What the Operation is called (its project name); omitted when it has none.
-  final String? name;
-
-  /// The nearest Operation above it the person may read; `None` (omitted) for a root or when every ancestor is hidden from them, which are never named.
-  final String? parent;
-
-  factory WireStationBoardOperations.fromJson(Map<String, dynamic> json) => WireStationBoardOperations(
-    operationId: json['operation_id'] as String,
-    name: json['name'] == null ? null : json['name'] as String,
-    parent: json['parent'] == null ? null : json['parent'] as String,
-  );
-}
+typedef WireStationBoardOperations = WireBoardOperation;

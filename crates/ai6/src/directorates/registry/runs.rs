@@ -180,6 +180,32 @@ pub enum RunHistory {
     },
 }
 
+impl guatiao::Schema for RunHistory {
+    fn kind(alloc: guatiao::Alloc) -> guatiao::schema::KindBuilder {
+        use guatiao::schema::{FieldBuilder, KindBuilder};
+
+        // Serde stores a unit variant as a string and a data variant under its name.
+        let variant = |tag, field| {
+            let payload = KindBuilder::map_in(
+                alloc,
+                vec![FieldBuilder::new_in(alloc, field, KindBuilder::string_in(alloc)).required()],
+            );
+            KindBuilder::map_in(
+                alloc,
+                vec![FieldBuilder::new_in(alloc, tag, payload).required()],
+            )
+        };
+        KindBuilder::union_in(
+            alloc,
+            vec![
+                KindBuilder::enumeration_in(alloc, &[("fresh", "")]),
+                variant("resumed", "provider_id"),
+                variant("hand_off", "run"),
+            ],
+        )
+    }
+}
+
 /// The prompt a start gave: a bounded excerpt, and the whole of it by length and digest.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

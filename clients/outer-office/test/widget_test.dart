@@ -164,8 +164,12 @@ const _alphaOnly = StationBoardSummary(
 
 void main() {
   test('a brief origin says who asked for the Mission', () {
-    BriefOrigin origin(Map<String, dynamic> json) =>
-        BriefOrigin.fromJson({'received_by': 'universal-exports', ...json});
+    BriefOrigin origin(Map<String, dynamic> json) => BriefOrigin.fromJson({
+      'received_by': 'universal-exports',
+      'received_at': 1,
+      'digest': 'sha256:brief',
+      ...json,
+    });
     expect(
       origin({'origin': 'operator', 'principal': 'person-m'}).describe(),
       'Operator person-m via universal-exports',
@@ -196,6 +200,8 @@ void main() {
         'terminal_provider': 'pty',
         'working_directory': '/w',
         'environment_keys': <String>[],
+        'station_id': 'hq',
+        'mode': 'field',
       },
     });
     expect(brief!.origin, isNull, reason: 'a Station-started Mission has none');

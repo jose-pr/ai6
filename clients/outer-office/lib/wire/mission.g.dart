@@ -2,12 +2,14 @@
 // fails when it differs. To write it: cargo run -p ai6 --features cli --example settings_reference
 // dart format off
 
+import 'board.g.dart';
+
 /// The `WireBoardMission` shape.
 class WireBoardMission {
   const WireBoardMission({
     required this.operationId,
     required this.missionId,
-    required this.handle,
+    this.handle,
     this.runs = const [],
     this.brief,
     this.usage,
@@ -24,7 +26,7 @@ class WireBoardMission {
   final String missionId;
 
   /// What the Mission is called now; its ID when the Registry names it no other way.
-  final String handle;
+  final String? handle;
 
   /// Runs registered for this Mission.
   final List<WireBoardMissionRuns> runs;
@@ -50,7 +52,7 @@ class WireBoardMission {
   factory WireBoardMission.fromJson(Map<String, dynamic> json) => WireBoardMission(
     operationId: json['operation_id'] as String,
     missionId: json['mission_id'] as String,
-    handle: json['handle'] as String,
+    handle: json['handle'] == null ? null : json['handle'] as String,
     runs: json['runs'] == null ? const [] : [for (final item0 in json['runs'] as List<dynamic>) WireBoardMissionRuns.fromJson(item0 as Map<String, dynamic>)],
     brief: json['brief'] == null ? null : WireBoardMissionBrief.fromJson(json['brief'] as Map<String, dynamic>),
     usage: json['usage'] == null ? null : WireBoardMissionUsage.fromJson(json['usage'] as Map<String, dynamic>),
@@ -61,64 +63,7 @@ class WireBoardMission {
   );
 }
 
-/// The `WireBoardMissionRuns` shape.
-class WireBoardMissionRuns {
-  const WireBoardMissionRuns({
-    required this.operationId,
-    required this.missionId,
-    required this.runId,
-    this.state,
-    this.reason,
-    required this.sequence,
-    this.updatedAt,
-    this.exposure = const [],
-    this.stationId,
-    this.agent,
-  });
-
-  /// Project that owns the Mission.
-  final String operationId;
-
-  /// AI6 Mission ID.
-  final String missionId;
-
-  /// Provider-issued resumable Run ID.
-  final String runId;
-
-  /// Latest Mission state, absent until the first lifecycle event.
-  final String? state;
-
-  /// Why AI6 holds the Run in that state, when it says: `green-ink` while a step waits for a person's approval, `budget` after a spending limit.
-  final String? reason;
-
-  /// Sequence of the latest lifecycle event, or zero before one arrives.
-  final int sequence;
-
-  /// When the latest lifecycle event arrived, as Unix seconds; the most recently updated Run of a Mission carries the Mission's current state.
-  final double? updatedAt;
-
-  /// The untrusted input the Run has read (`brief:source`, `cable:SENDER`, `tool:NAME`, `review`), from its Registry record; empty when it has read none.
-  final List<String> exposure;
-
-  /// The Station that holds, or last held, the Run, from its Registry record; absent without a Registry or before the Station records the Run.
-  final String? stationId;
-
-  /// The Agent the Mission's published brief names; absent before the brief arrives or when it names none. Every Run of a Mission carries the same one.
-  final String? agent;
-
-  factory WireBoardMissionRuns.fromJson(Map<String, dynamic> json) => WireBoardMissionRuns(
-    operationId: json['operation_id'] as String,
-    missionId: json['mission_id'] as String,
-    runId: json['run_id'] as String,
-    state: json['state'] == null ? null : json['state'] as String,
-    reason: json['reason'] == null ? null : json['reason'] as String,
-    sequence: (json['sequence'] as num).toInt(),
-    updatedAt: json['updated_at'] == null ? null : (json['updated_at'] as num).toDouble(),
-    exposure: json['exposure'] == null ? const [] : [for (final item0 in json['exposure'] as List<dynamic>) item0 as String],
-    stationId: json['station_id'] == null ? null : json['station_id'] as String,
-    agent: json['agent'] == null ? null : json['agent'] as String,
-  );
-}
+typedef WireBoardMissionRuns = WireBoardRun;
 
 /// Exact Mission brief and sanitized launch manifest published by AI6, when known.
 class WireBoardMissionBrief {
@@ -301,39 +246,7 @@ class WireBoardMissionUsageTotal {
   );
 }
 
-/// The `WireBoardMissionUsageRuns` shape.
-class WireBoardMissionUsageRuns {
-  const WireBoardMissionUsageRuns({
-    this.input,
-    this.output,
-    this.cacheRead,
-    this.cacheWrite,
-    this.costMicroUsd,
-  });
-
-  /// Prompt tokens that were not served from the cache.
-  final int? input;
-
-  /// Tokens the model generated.
-  final int? output;
-
-  /// Prompt tokens read from the provider's cache.
-  final int? cacheRead;
-
-  /// Prompt tokens written to the provider's cache.
-  final int? cacheWrite;
-
-  /// Cost in millionths of a dollar.
-  final int? costMicroUsd;
-
-  factory WireBoardMissionUsageRuns.fromJson(Map<String, dynamic> json) => WireBoardMissionUsageRuns(
-    input: json['input'] == null ? null : (json['input'] as num).toInt(),
-    output: json['output'] == null ? null : (json['output'] as num).toInt(),
-    cacheRead: json['cache_read'] == null ? null : (json['cache_read'] as num).toInt(),
-    cacheWrite: json['cache_write'] == null ? null : (json['cache_write'] as num).toInt(),
-    costMicroUsd: json['cost_micro_usd'] == null ? null : (json['cost_micro_usd'] as num).toInt(),
-  );
-}
+typedef WireBoardMissionUsageRuns = WireBoardMissionUsageTotal;
 
 /// The `WireBoardMissionHistory` shape.
 class WireBoardMissionHistory {
@@ -555,39 +468,7 @@ class WireBoardMissionHistoryEvidence {
   );
 }
 
-/// What an Operation's charge at `desk` clearance advises for the verifying run, which a person confirms by deciding it the same way.
-class WireBoardMissionHistoryRecommendation {
-  const WireBoardMissionHistoryRecommendation({
-    required this.verdict,
-    this.note,
-    this.amendment,
-    required this.by,
-    required this.at,
-  });
-
-  /// What they found.
-  final String verdict;
-
-  /// Why, in their words.
-  final String? note;
-
-  /// For a redispatch, what the next run is told beyond its brief and the reason.
-  final String? amendment;
-
-  /// The authenticated person.
-  final String by;
-
-  /// When, as Unix seconds.
-  final double at;
-
-  factory WireBoardMissionHistoryRecommendation.fromJson(Map<String, dynamic> json) => WireBoardMissionHistoryRecommendation(
-    verdict: json['verdict'] as String,
-    note: json['note'] == null ? null : json['note'] as String,
-    amendment: json['amendment'] == null ? null : json['amendment'] as String,
-    by: json['by'] as String,
-    at: (json['at'] as num).toDouble(),
-  );
-}
+typedef WireBoardMissionHistoryRecommendation = WireBoardMissionHistoryVerdict;
 
 /// The `WireBoardMissionHistoryStarts` shape.
 class WireBoardMissionHistoryStarts {
@@ -595,7 +476,7 @@ class WireBoardMissionHistoryStarts {
     required this.at,
     required this.handler,
     required this.station,
-    this.history,
+    required this.history,
     required this.prompt,
   });
 
@@ -609,7 +490,7 @@ class WireBoardMissionHistoryStarts {
   final String station;
 
   /// Where its conversation came from.
-  final Object? history;
+  final WireBoardMissionHistoryStartsHistory history;
 
   /// What it was told.
   final WireBoardMissionHistoryStartsPrompt prompt;
@@ -618,8 +499,51 @@ class WireBoardMissionHistoryStarts {
     at: (json['at'] as num).toDouble(),
     handler: json['handler'] as String,
     station: json['station'] as String,
-    history: json['history'],
+    history: WireBoardMissionHistoryStartsHistory.fromJson(switch (json['history']) { final Map<String, dynamic> object => object, _ => const {} }),
     prompt: WireBoardMissionHistoryStartsPrompt.fromJson(json['prompt'] as Map<String, dynamic>),
+  );
+}
+
+/// The `WireBoardMissionHistoryStartsHistory` shape.
+class WireBoardMissionHistoryStartsHistory {
+  const WireBoardMissionHistoryStartsHistory({
+    this.resumed,
+    this.handOff,
+  });
+
+  final WireBoardMissionHistoryStartsHistoryResumed? resumed;
+
+  final WireBoardMissionHistoryStartsHistoryHandOff? handOff;
+
+  factory WireBoardMissionHistoryStartsHistory.fromJson(Map<String, dynamic> json) => WireBoardMissionHistoryStartsHistory(
+    resumed: json['resumed'] == null ? null : WireBoardMissionHistoryStartsHistoryResumed.fromJson(json['resumed'] as Map<String, dynamic>),
+    handOff: json['hand_off'] == null ? null : WireBoardMissionHistoryStartsHistoryHandOff.fromJson(json['hand_off'] as Map<String, dynamic>),
+  );
+}
+
+/// The `WireBoardMissionHistoryStartsHistoryResumed` shape.
+class WireBoardMissionHistoryStartsHistoryResumed {
+  const WireBoardMissionHistoryStartsHistoryResumed({
+    required this.providerId,
+  });
+
+  final String providerId;
+
+  factory WireBoardMissionHistoryStartsHistoryResumed.fromJson(Map<String, dynamic> json) => WireBoardMissionHistoryStartsHistoryResumed(
+    providerId: json['provider_id'] as String,
+  );
+}
+
+/// The `WireBoardMissionHistoryStartsHistoryHandOff` shape.
+class WireBoardMissionHistoryStartsHistoryHandOff {
+  const WireBoardMissionHistoryStartsHistoryHandOff({
+    required this.run,
+  });
+
+  final String run;
+
+  factory WireBoardMissionHistoryStartsHistoryHandOff.fromJson(Map<String, dynamic> json) => WireBoardMissionHistoryStartsHistoryHandOff(
+    run: json['run'] as String,
   );
 }
 

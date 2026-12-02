@@ -10,19 +10,12 @@ class SettingsNotice {
   final SettingsClass kind;
   final String text;
 
-  static List<SettingsNotice> read(Object? value) => [
-    if (value is List)
-      for (final entry in value)
-        if (entry case {'class': final String kind, 'text': final String text})
-          if (kind == 'configured' ||
-              kind == 'risk_status' ||
-              kind == 'fallback')
-            SettingsNotice(switch (kind) {
-              'risk_status' => SettingsClass.riskStatus,
-              'fallback' => SettingsClass.fallback,
-              _ => SettingsClass.configured,
-            }, text),
-  ];
+  static SettingsNotice? classified(String kind, String text) => switch (kind) {
+    'configured' => SettingsNotice(SettingsClass.configured, text),
+    'risk_status' => SettingsNotice(SettingsClass.riskStatus, text),
+    'fallback' => SettingsNotice(SettingsClass.fallback, text),
+    _ => null,
+  };
 
   factory SettingsNotice.legacyConfigured(String line) {
     const delimiter = ' is looser than the default ';

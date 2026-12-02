@@ -4786,40 +4786,36 @@ class MissionBoard extends ChangeNotifier
       }
       if (reads.contains(BoardRead.missions)) {
         settle(BoardSource.missions, responses[1], (body) {
-          final missions = jsonDecode(body) as List<dynamic>;
+          final missions = (jsonDecode(body) as List<dynamic>)
+              .cast<Map<String, dynamic>>()
+              .map(WireBoardMission.fromJson)
+              .toList(growable: false);
           missionBriefs = missions
-              .map(
-                (item) => MissionBriefSummary.fromMissionJson(
-                  item as Map<String, dynamic>,
-                ),
-              )
+              .map(MissionBriefSummary.fromWire)
               .whereType<MissionBriefSummary>()
               .toList(growable: false);
           missionRuns = {
-            for (final item in missions.cast<Map<String, dynamic>>())
-              (item['operation_id'] as String, item['mission_id'] as String): [
-                for (final attempt
-                    in (item['history'] as List<dynamic>? ?? const []))
-                  MissionRunSummary.fromJson(attempt as Map<String, dynamic>),
+            for (final mission in missions)
+              (mission.operationId, mission.missionId): [
+                for (final attempt in mission.history)
+                  MissionRunSummary.fromWire(attempt),
               ],
           };
           missionConversation = {
-            for (final item in missions.cast<Map<String, dynamic>>())
-              if (item['conversation_tokens'] case final num tokens)
-                (item['operation_id'] as String, item['mission_id'] as String):
-                    tokens.toInt(),
+            for (final mission in missions)
+              if (mission.conversationTokens case final int tokens)
+                (mission.operationId, mission.missionId): tokens,
           };
           missionHandles = {
-            for (final item in missions.cast<Map<String, dynamic>>())
-              if (item['handle'] case final String handle)
-                (item['operation_id'] as String, item['mission_id'] as String):
-                    handle,
+            for (final mission in missions)
+              if (mission.handle case final String handle)
+                (mission.operationId, mission.missionId): handle,
           };
           missionPending = {
-            for (final item in missions.cast<Map<String, dynamic>>())
-              if (item['pending'] case final Map<String, dynamic> pending)
-                (item['operation_id'] as String, item['mission_id'] as String):
-                    PendingMission.fromJson(pending),
+            for (final mission in missions)
+              if (mission.pending case final pending?)
+                (mission.operationId, mission.missionId):
+                    PendingMission.fromWire(pending),
           };
         });
       }
@@ -5035,23 +5031,21 @@ class MissionBoard extends ChangeNotifier
         'The Mission could not be read.',
       );
     }
-    final mission = jsonDecode(response!.body) as Map<String, dynamic>;
+    final mission = WireBoardMission.fromJson(
+      jsonDecode(response!.body) as Map<String, dynamic>,
+    );
     return MissionGroup(
-      operationId: mission['operation_id'] as String,
-      missionId: mission['mission_id'] as String,
-      runs: [
-        for (final run in mission['runs'] as List<dynamic>)
-          RunSummary.fromJson(run as Map<String, dynamic>),
-      ],
-      pending: switch (mission['pending']) {
-        final Map<String, dynamic> pending => PendingMission.fromJson(pending),
+      operationId: mission.operationId,
+      missionId: mission.missionId,
+      runs: mission.runs.map(RunSummary.fromWire).toList(growable: false),
+      pending: switch (mission.pending) {
+        final pending? => PendingMission.fromWire(pending),
         _ => null,
       },
-      registryHandle: mission['handle'] as String,
-      registryHistory: [
-        for (final run in mission['history'] as List<dynamic>? ?? const [])
-          MissionRunSummary.fromJson(run as Map<String, dynamic>),
-      ],
+      registryHandle: mission.handle ?? mission.missionId,
+      registryHistory: mission.history
+          .map(MissionRunSummary.fromWire)
+          .toList(growable: false),
     );
   }
 
@@ -5086,8 +5080,9 @@ class MissionBoard extends ChangeNotifier
         'The gateway refused the Mission (HTTP ${response.statusCode}).',
       );
     }
-    final mission = jsonDecode(response.body) as Map<String, dynamic>;
-    return (mission['revision'] as num?)?.toInt();
+    return WireBoardMission.fromJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+    ).revision;
   }
 
   /// Deletes the settled Mission [missionId] of [operationId] with everything kept by it, and
@@ -5219,12 +5214,11 @@ class MissionBoard extends ChangeNotifier
         'The gateway refused the Mission.',
       );
     }
-    final mission = jsonDecode(response.body) as Map<String, dynamic>;
-    return (mission['history'] as List<dynamic>? ?? const [])
-        .map(
-          (attempt) =>
-              MissionRunSummary.fromJson(attempt as Map<String, dynamic>),
-        )
+    final mission = WireBoardMission.fromJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+    );
+    return mission.history
+        .map(MissionRunSummary.fromWire)
         .fold<MissionRunSummary?>(
           null,
           (latest, attempt) => latest == null || attempt.number > latest.number
@@ -5778,17 +5772,17 @@ class StationBoardSummary {
   final List<SettingsNotice> gatewaySettingsStatus;
 
   factory StationBoardSummary.fromJson(Map<String, dynamic> json) =>
+      StationBoardSummary.fromWire(WireStationBoard.fromJson(json));
+
+  factory StationBoardSummary.fromWire(WireStationBoard wire) =>
       StationBoardSummary(
-        headquartersStation: WireStationBoard.fromJson(json)
-            .headquartersStation,
-        gatewaySettingsStatus: SettingsNotice.read(
-          json['gateway_settings_status'],
-        ),
-        stations: (json['stations'] as List<dynamic>)
-            .map(
-              (station) =>
-                  StationSummary.fromJson(station as Map<String, dynamic>),
-            )
+        headquartersStation: wire.headquartersStation,
+        gatewaySettingsStatus: [
+          for (final notice in wire.gatewaySettingsStatus)
+            ?SettingsNotice.classified(notice.classValue, notice.text),
+        ],
+        stations: wire.stations
+            .map(StationSummary.fromWire)
             .toList(growable: false),
       );
 }
@@ -5847,47 +5841,44 @@ class StationSummary {
   final StationLogReport? headOfStation;
 
   factory StationSummary.fromJson(Map<String, dynamic> json) =>
-      StationSummary._read(json, WireStationBoardStations.fromJson(json));
+      StationSummary.fromWire(WireStationBoardStations.fromJson(json));
 
-  /// The Station `wire` says; the parts the app holds as classes of its own are read from `json`.
-  factory StationSummary._read(
-    Map<String, dynamic> json,
-    WireStationBoardStations wire,
-  ) => StationSummary(
-    stationId: wire.stationId,
-    healthy: wire.healthy,
-    headquarters: wire.headquarters,
-    seen: wire.seen,
-    roles: wire.roles,
-    running: wire.running,
-    capacity: wire.capacity,
-    operations: wire.operations,
-    handlers: wire.handlers,
-    theaters: ((json['theaters'] as List<dynamic>?) ?? const [])
-        .map(
-          (theater) => TheaterSummary.fromJson(theater as Map<String, dynamic>),
-        )
-        .toList(growable: false),
-    resources: json['resources'] == null
-        ? null
-        : HostResources.fromJson(json['resources'] as Map<String, dynamic>),
-    config: json['config'] == null
-        ? null
-        : StationConfigStatus.fromJson(json['config'] as Map<String, dynamic>),
-    headOfStation: json['head_of_station'] == null
-        ? null
-        : StationLogReport.fromJson(
-            json['head_of_station'] as Map<String, dynamic>,
-          ),
-    issuesWeakened: wire.issuesWeakened,
-    peersWeakened: wire.peersWeakened,
-    settingsStatus: SettingsNotice.read(json['settings_status']),
-    degraded: ((json['degraded'] as List<dynamic>?) ?? const [])
-        .map(
-          (item) => StationDegradation.fromJson(item as Map<String, dynamic>),
-        )
-        .toList(growable: false),
-  );
+  factory StationSummary.fromWire(WireStationBoardStations wire) =>
+      StationSummary(
+        stationId: wire.stationId,
+        healthy: wire.healthy,
+        headquarters: wire.headquarters,
+        seen: wire.seen,
+        roles: wire.roles,
+        running: wire.running,
+        capacity: wire.capacity,
+        operations: wire.operations,
+        handlers: wire.handlers,
+        theaters: wire.theaters
+            .map(TheaterSummary.fromWire)
+            .toList(growable: false),
+        resources: switch (wire.resources) {
+          final resources? => HostResources.fromWire(resources),
+          _ => null,
+        },
+        config: switch (wire.config) {
+          final config? => StationConfigStatus.fromWire(config),
+          _ => null,
+        },
+        headOfStation: switch (wire.headOfStation) {
+          final report? => StationLogReport.fromWire(report),
+          _ => null,
+        },
+        issuesWeakened: wire.issuesWeakened,
+        peersWeakened: wire.peersWeakened,
+        settingsStatus: [
+          for (final notice in wire.settingsStatus)
+            ?SettingsNotice.classified(notice.classValue, notice.text),
+        ],
+        degraded: wire.degraded
+            .map(StationDegradation.fromWire)
+            .toList(growable: false),
+      );
 }
 
 class StationPairingOptions {
@@ -6078,13 +6069,12 @@ class StationDegradation {
       '$kind $subject: $reason'
       '${depends.isEmpty ? '' : ' (needed by ${depends.join('; ')})'}';
 
-  factory StationDegradation.fromJson(Map<String, dynamic> json) =>
+  factory StationDegradation.fromWire(WireStationBoardStationsDegraded wire) =>
       StationDegradation(
-        kind: json['kind'] as String,
-        subject: json['subject'] as String,
-        reason: json['reason'] as String,
-        depends: ((json['depends'] as List<dynamic>?) ?? const [])
-            .cast<String>(),
+        kind: wire.kind,
+        subject: wire.subject,
+        reason: wire.reason,
+        depends: wire.depends,
       );
 }
 
@@ -6103,12 +6093,13 @@ class StationLogFinding {
   final String severity;
   final String text;
 
-  factory StationLogFinding.fromJson(Map<String, dynamic> json) =>
-      StationLogFinding(
-        kind: json['kind'] as String,
-        severity: json['severity'] as String,
-        text: json['text'] as String,
-      );
+  factory StationLogFinding.fromWire(
+    WireStationBoardStationsHeadOfStationFindings wire,
+  ) => StationLogFinding(
+    kind: wire.kind,
+    severity: wire.severity,
+    text: wire.text,
+  );
 }
 
 /// A report a Station's Chief of Station filed in its logbook.
@@ -6126,18 +6117,16 @@ class StationLogReport {
   final List<StationLogFinding> findings;
   final String? agent;
 
-  factory StationLogReport.fromJson(Map<String, dynamic> json) =>
-      StationLogReport(
-        at: (json['at'] as num).toInt(),
-        summary: json['summary'] as String,
-        findings: ((json['findings'] as List<dynamic>?) ?? const [])
-            .map(
-              (finding) =>
-                  StationLogFinding.fromJson(finding as Map<String, dynamic>),
-            )
-            .toList(growable: false),
-        agent: json['agent'] as String?,
-      );
+  factory StationLogReport.fromWire(
+    WireStationBoardStationsHeadOfStation wire,
+  ) => StationLogReport(
+    at: wire.at,
+    summary: wire.summary,
+    findings: wire.findings
+        .map(StationLogFinding.fromWire)
+        .toList(growable: false),
+    agent: wire.agent,
+  );
 
   /// `Chief of Station 007 · 14:05`, in local time.
   String get heading {
@@ -6178,16 +6167,17 @@ class TheaterCapabilities {
   /// Facts the transport wants an operator to see, such as a host key to pin.
   final List<String> notes;
 
-  factory TheaterCapabilities.fromJson(Map<String, dynamic> json) =>
-      TheaterCapabilities(
-        terminal: json['terminal'] as bool? ?? false,
-        run: json['run'] as bool? ?? false,
-        files: json['files'] as bool? ?? false,
-        forward: json['forward'] as bool? ?? false,
-        os: json['os'] as String?,
-        arch: json['arch'] as String?,
-        notes: ((json['notes'] as List<dynamic>?) ?? const []).cast<String>(),
-      );
+  factory TheaterCapabilities.fromWire(
+    WireStationBoardStationsTheatersCapabilities wire,
+  ) => TheaterCapabilities(
+    terminal: wire.terminal ?? false,
+    run: wire.run ?? false,
+    files: wire.files ?? false,
+    forward: wire.forward ?? false,
+    os: wire.os,
+    arch: wire.arch,
+    notes: wire.notes,
+  );
 
   /// The abilities that are present, then the host's platform.
   String get description {
@@ -6226,14 +6216,15 @@ class HostResources {
   /// When it was sampled, as Unix seconds.
   final int sampledAt;
 
-  factory HostResources.fromJson(Map<String, dynamic> json) => HostResources(
-    cpus: (json['cpus'] as num?)?.toDouble(),
-    cpuPercent: (json['cpu_percent'] as num?)?.toDouble(),
-    load1m: (json['load_1m'] as num?)?.toDouble(),
-    memoryTotalMb: json['memory_total_mb'] as int?,
-    memoryAvailableMb: json['memory_available_mb'] as int?,
-    sampledAt: json['sampled_at'] as int? ?? 0,
-  );
+  factory HostResources.fromWire(WireStationBoardStationsResources wire) =>
+      HostResources(
+        cpus: wire.cpus,
+        cpuPercent: wire.cpuPercent,
+        load1m: wire.load1m,
+        memoryTotalMb: wire.memoryTotalMb,
+        memoryAvailableMb: wire.memoryAvailableMb,
+        sampledAt: wire.sampledAt ?? 0,
+      );
 
   static String _number(double value) => value == value.roundToDouble()
       ? value.toStringAsFixed(0)
@@ -6385,40 +6376,41 @@ class TheaterSummary {
   /// The Theater declares requirements that are unchecked or unmet.
   bool get unfit => requires != null && (report == null || !report!.fit);
 
-  factory TheaterSummary.fromJson(Map<String, dynamic> json) => TheaterSummary(
-    id: json['id'] as String,
-    access: json['access'] as String,
-    host: json['host'] as String?,
-    provider: json['provider'] as String?,
-    labels: ((json['labels'] as Map<String, dynamic>?) ?? const {}).map(
-      (key, value) => MapEntry(key, value as String),
-    ),
-    capabilities: json['capabilities'] == null
-        ? null
-        : TheaterCapabilities.fromJson(
-            json['capabilities'] as Map<String, dynamic>,
-          ),
-    agents: json['agents'] as String? ?? 'auto',
-    egress: json['egress'] as String? ?? 'direct',
-    harnesses: ((json['harnesses'] as List<dynamic>?) ?? const [])
-        .cast<String>(),
-    unavailable: json['unavailable'] as String?,
-    weakened: ((json['weakened'] as List<dynamic>?) ?? const []).cast<String>(),
-    settingsStatus: SettingsNotice.read(json['settings_status']),
-    requires: json['requires'] == null
-        ? null
-        : TheaterRequirements.fromJson(
-            json['requires'] as Map<String, dynamic>,
-          ),
-    report: json['report'] == null
-        ? null
-        : TheaterReport.fromJson(json['report'] as Map<String, dynamic>),
-    madeFor: json['made_for'] as String?,
-    resources: json['resources'] == null
-        ? null
-        : HostResources.fromJson(json['resources'] as Map<String, dynamic>),
-    runs: json['runs'] as int? ?? 0,
-  );
+  factory TheaterSummary.fromWire(WireStationBoardStationsTheaters wire) =>
+      TheaterSummary(
+        id: wire.id,
+        access: wire.access,
+        host: wire.host,
+        provider: wire.provider,
+        labels: wire.labels,
+        capabilities: switch (wire.capabilities) {
+          final capabilities? => TheaterCapabilities.fromWire(capabilities),
+          _ => null,
+        },
+        agents: wire.agents ?? 'auto',
+        egress: wire.egress ?? 'direct',
+        harnesses: wire.harnesses,
+        unavailable: wire.unavailable,
+        weakened: wire.weakened,
+        settingsStatus: [
+          for (final notice in wire.settingsStatus)
+            ?SettingsNotice.classified(notice.classValue, notice.text),
+        ],
+        requires: switch (wire.requires) {
+          final requires? => TheaterRequirements.fromWire(requires),
+          _ => null,
+        },
+        report: switch (wire.report) {
+          final report? => TheaterReport.fromWire(report),
+          _ => null,
+        },
+        madeFor: wire.madeFor,
+        resources: switch (wire.resources) {
+          final resources? => HostResources.fromWire(resources),
+          _ => null,
+        },
+        runs: wire.runs ?? 0,
+      );
 
   String get description {
     final via = provider ?? host;
@@ -6456,14 +6448,14 @@ class TheaterRequirements {
   final List<String> tools;
   final int? diskMb;
 
-  factory TheaterRequirements.fromJson(Map<String, dynamic> json) =>
-      TheaterRequirements(
-        os: json['os'] as String?,
-        harnesses: ((json['harnesses'] as List<dynamic>?) ?? const [])
-            .cast<String>(),
-        tools: ((json['tools'] as List<dynamic>?) ?? const []).cast<String>(),
-        diskMb: json['disk_mb'] as int?,
-      );
+  factory TheaterRequirements.fromWire(
+    WireStationBoardStationsTheatersRequires wire,
+  ) => TheaterRequirements(
+    os: wire.os,
+    harnesses: wire.harnesses,
+    tools: wire.tools,
+    diskMb: wire.diskMb,
+  );
 
   String get description => [
     ?os,
@@ -6494,17 +6486,16 @@ class TheaterReport {
 
   bool get fit => error == null && unmet.isEmpty;
 
-  factory TheaterReport.fromJson(Map<String, dynamic> json) => TheaterReport(
-    found: ((json['found'] as Map<String, dynamic>?) ?? const {}).map(
-      (key, value) => MapEntry(key, value as String),
-    ),
-    freeMb: json['free_mb'] as int?,
-    unmet: ((json['unmet'] as List<dynamic>?) ?? const [])
-        .cast<Map<String, dynamic>>()
-        .map((unmet) => '${unmet['requirement']}: ${unmet['reason']}')
-        .toList(),
-    error: json['error'] as String?,
-  );
+  factory TheaterReport.fromWire(WireStationBoardStationsTheatersReport wire) =>
+      TheaterReport(
+        found: wire.found,
+        freeMb: wire.freeMb,
+        unmet: [
+          for (final unmet in wire.unmet)
+            '${unmet.requirement}: ${unmet.reason}',
+        ],
+        error: wire.error,
+      );
 
   List<String> get lines => [
     if (error != null) 'not checked: $error',
@@ -7037,31 +7028,31 @@ class MissionBriefSummary {
   /// Station and acts on the Theater through its transport.
   final String? mode;
 
-  static MissionBriefSummary? fromMissionJson(Map<String, dynamic> json) {
-    final brief = json['brief'];
-    if (brief is! Map<String, dynamic>) return null;
+  static MissionBriefSummary? fromMissionJson(Map<String, dynamic> json) =>
+      fromWire(WireBoardMission.fromJson(json));
+
+  static MissionBriefSummary? fromWire(WireBoardMission mission) {
+    final brief = mission.brief;
+    if (brief == null) return null;
     return MissionBriefSummary(
-      operationId: json['operation_id'] as String,
-      missionId: json['mission_id'] as String,
-      handle: json['handle'] as String?,
-      prompt: brief['prompt'] as String,
-      name: brief['name'] as String?,
-      agentId: brief['agent_id'] as String?,
-      roleId: brief['role_id'] as String?,
-      handlerProvider: brief['handler_provider'] as String,
-      terminalProvider: brief['terminal_provider'] as String,
-      workingDirectory: brief['working_directory'] as String,
-      model: brief['model'] as String?,
-      effort: brief['effort'] as String?,
-      environmentKeys: (brief['environment_keys'] as List<dynamic>)
-          .cast<String>(),
-      stationId: brief['station_id'] as String?,
-      theaterId: brief['theater_id'] as String?,
-      mode: brief['mode'] as String?,
-      origin: switch (brief['provenance']) {
-        final Map<String, dynamic> provenance => BriefOrigin.fromJson(
-          provenance,
-        ),
+      operationId: mission.operationId,
+      missionId: mission.missionId,
+      handle: mission.handle,
+      prompt: brief.prompt,
+      name: brief.name,
+      agentId: brief.agentId,
+      roleId: brief.roleId,
+      handlerProvider: brief.handlerProvider,
+      terminalProvider: brief.terminalProvider,
+      workingDirectory: brief.workingDirectory,
+      model: brief.model,
+      effort: brief.effort,
+      environmentKeys: brief.environmentKeys,
+      stationId: brief.stationId,
+      theaterId: brief.theaterId,
+      mode: brief.mode,
+      origin: switch (brief.provenance) {
+        final provenance? => BriefOrigin.fromWire(provenance),
         _ => null,
       },
     );
@@ -7094,13 +7085,17 @@ class BriefOrigin {
   /// A brief nobody AI6 authenticated put into the queue.
   bool get isRegistryDrop => origin == 'registry_drop';
 
-  factory BriefOrigin.fromJson(Map<String, dynamic> json) => BriefOrigin(
-    origin: json['origin'] as String,
-    receivedBy: json['received_by'] as String,
-    principal: json['principal'] as String?,
-    reference: json['reference'] as String?,
-    itemUrl: json['item_url'] as String?,
-  );
+  factory BriefOrigin.fromJson(Map<String, dynamic> json) =>
+      BriefOrigin.fromWire(WireBoardMissionBriefProvenance.fromJson(json));
+
+  factory BriefOrigin.fromWire(WireBoardMissionBriefProvenance wire) =>
+      BriefOrigin(
+        origin: wire.origin,
+        receivedBy: wire.receivedBy,
+        principal: wire.principal,
+        reference: wire.reference,
+        itemUrl: wire.itemUrl,
+      );
 
   /// One line for the Mission detail.
   String describe() => switch (origin) {
@@ -7134,12 +7129,8 @@ class RunVerdictSummary {
   final String by;
   final String? note;
 
-  factory RunVerdictSummary.fromJson(Map<String, dynamic> json) =>
-      RunVerdictSummary(
-        verdict: json['verdict'] as String,
-        by: json['by'] as String,
-        note: json['note'] as String?,
-      );
+  factory RunVerdictSummary.fromWire(WireBoardMissionHistoryVerdict wire) =>
+      RunVerdictSummary(verdict: wire.verdict, by: wire.by, note: wire.note);
 
   /// `Disputed, by PERSON: the tag was never pushed`.
   String describe() =>
@@ -7166,21 +7157,20 @@ class RunStartSummary {
   /// The first characters of the prompt, as data.
   final String excerpt;
 
-  factory RunStartSummary.fromJson(Map<String, dynamic> json) {
-    final history = json['history'];
-    final prompt = json['prompt'] as Map<String, dynamic>;
-    return RunStartSummary(
-      handler: json['handler'] as String,
-      station: json['station'] as String,
-      history: switch (history) {
-        {'resumed': {'provider_id': final String id}} => 'resumed $id',
-        {'hand_off': {'run': final String run}} => 'hand-off $run',
-        _ => 'fresh',
-      },
-      promptChars: (prompt['chars'] as num).toInt(),
-      excerpt: prompt['excerpt'] as String,
-    );
-  }
+  factory RunStartSummary.fromWire(WireBoardMissionHistoryStarts wire) =>
+      RunStartSummary(
+        handler: wire.handler,
+        station: wire.station,
+        history: switch (wire.history) {
+          WireBoardMissionHistoryStartsHistory(resumed: final resumed?) =>
+            'resumed ${resumed.providerId}',
+          WireBoardMissionHistoryStartsHistory(handOff: final handOff?) =>
+            'hand-off ${handOff.run}',
+          _ => 'fresh',
+        },
+        promptChars: wire.prompt.chars,
+        excerpt: wire.prompt.excerpt,
+      );
 
   /// `claude on station-alpha, resumed provider-id-7: "carry on" (8 characters)`.
   String describe() =>
@@ -7208,12 +7198,12 @@ class ProbeEvidenceSummary {
   /// When the probe ran, as Unix seconds.
   final double at;
 
-  factory ProbeEvidenceSummary.fromJson(Map<String, dynamic> json) =>
+  factory ProbeEvidenceSummary.fromWire(WireBoardMissionHistoryEvidence wire) =>
       ProbeEvidenceSummary(
-        deliverable: json['deliverable'] as String,
-        result: json['result'] as String,
-        detail: json['detail'] as String? ?? '',
-        at: (json['at'] as num).toDouble(),
+        deliverable: wire.deliverable,
+        result: wire.result,
+        detail: wire.detail,
+        at: wire.at,
       );
 }
 
@@ -7366,53 +7356,45 @@ class MissionRunSummary {
   final List<RunStartSummary> starts;
 
   /// `handler model (pool name)`, from what a Run record says of its route.
-  static String? _routeOf(Map<String, dynamic>? route) {
+  static String? _routeOf(WireBoardMissionHistoryRoute? route) {
     if (route == null) return null;
     return [
-      route['handler'] as String,
-      if (route['model'] case final String model) model,
-      if (route['pool'] case final String pool) '(pool $pool)',
+      route.handler,
+      if (route.model case final String model) model,
+      if (route.pool case final String pool) '(pool $pool)',
     ].join(' ');
   }
 
   factory MissionRunSummary.fromJson(Map<String, dynamic> json) =>
-      MissionRunSummary._read(json, WireBoardMissionHistory.fromJson(json));
+      MissionRunSummary.fromWire(WireBoardMissionHistory.fromJson(json));
 
-  /// The run `wire` says; the parts the app holds as classes of its own are read from `json`.
-  factory MissionRunSummary._read(
-    Map<String, dynamic> json,
-    WireBoardMissionHistory wire,
-  ) => MissionRunSummary(
-    number: wire.number,
-    runId: wire.runId,
-    handle: wire.handle,
-    station: wire.station,
-    status: wire.status,
-    theater: wire.theater,
-    lost: wire.lost,
-    checkpointBranch: wire.checkpointBranch,
-    route: _routeOf(json['route'] as Map<String, dynamic>?),
-    verdict: switch (json['verdict']) {
-      final Map<String, dynamic> verdict => RunVerdictSummary.fromJson(verdict),
-      _ => null,
-    },
-    finalReport: wire.finalReport,
-    state: wire.state,
-    changes: wire.changes,
-    deliverables: [
-      for (final item in json['deliverables'] as List<dynamic>? ?? const [])
-        item as String,
-    ],
-    evidence: [
-      for (final item in json['evidence'] as List<dynamic>? ?? const [])
-        ProbeEvidenceSummary.fromJson(item as Map<String, dynamic>),
-    ],
-    probeRequested: (json['probe_requested'] as num?)?.toDouble(),
-    starts: [
-      for (final item in json['starts'] as List<dynamic>? ?? const [])
-        RunStartSummary.fromJson(item as Map<String, dynamic>),
-    ],
-  );
+  factory MissionRunSummary.fromWire(WireBoardMissionHistory wire) =>
+      MissionRunSummary(
+        number: wire.number,
+        runId: wire.runId,
+        handle: wire.handle,
+        station: wire.station,
+        status: wire.status,
+        theater: wire.theater,
+        lost: wire.lost,
+        checkpointBranch: wire.checkpointBranch,
+        route: _routeOf(wire.route),
+        verdict: switch (wire.verdict) {
+          final verdict? => RunVerdictSummary.fromWire(verdict),
+          _ => null,
+        },
+        finalReport: wire.finalReport,
+        state: wire.state,
+        changes: wire.changes,
+        deliverables: wire.deliverables,
+        evidence: wire.evidence
+            .map(ProbeEvidenceSummary.fromWire)
+            .toList(growable: false),
+        probeRequested: wire.probeRequested,
+        starts: wire.starts
+            .map(RunStartSummary.fromWire)
+            .toList(growable: false),
+      );
 
   /// What the run produced, in words: never "succeeded", and "no result recorded" is not
   /// "no changes made".

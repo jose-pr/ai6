@@ -24,7 +24,7 @@ use crate::{
 };
 
 /// One Run entry returned by the public board API.
-#[derive(Debug, Clone, PartialEq, Serialize, guatiao::Schema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, guatiao::Schema)]
 pub struct BoardRun {
     /// Project that owns the Mission.
     pub operation_id: String,
@@ -44,6 +44,8 @@ pub struct BoardRun {
     pub updated_at: Option<f64>,
     /// The untrusted input the Run has read (`brief:source`, `cable:SENDER`,
     /// `tool:NAME`, `review`), from its Registry record; empty when it has read none.
+    #[serde(default)]
+    #[map(default)]
     pub exposure: Vec<String>,
     /// The Station that holds, or last held, the Run, from its Registry record; absent
     /// without a Registry or before the Station records the Run.
@@ -54,13 +56,15 @@ pub struct BoardRun {
 }
 
 /// One registered Mission with the Runs known to Universal Exports.
-#[derive(Debug, Clone, PartialEq, Serialize, guatiao::Schema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, guatiao::Schema)]
 pub struct BoardMission {
     /// Project that owns the Mission.
     pub operation_id: String,
     /// AI6 Mission ID: the Mission's UID when it came from the Registry.
     pub mission_id: String,
     /// What the Mission is called now; its ID when the Registry names it no other way.
+    #[serde(default)]
+    #[map(default)]
     pub handle: String,
     /// Runs registered for this Mission.
     pub runs: Vec<BoardRun>,
@@ -71,6 +75,7 @@ pub struct BoardMission {
     pub usage: Option<MissionUsage>,
     /// Every run at the Mission, first first, from the shared Run records; empty
     /// when no Run was recorded.
+    #[serde(default)]
     pub history: Vec<MissionRun>,
     /// Tokens the Mission's conversation holds, an estimate: what the Runs that resumed one
     /// provider session took in (input, output, cache writes). The Station starts a fresh
@@ -88,7 +93,7 @@ pub struct BoardMission {
 }
 
 /// One run at a Mission: which Station ran it on which Theater, and how it stands.
-#[derive(Debug, Clone, PartialEq, Serialize, guatiao::Schema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, guatiao::Schema)]
 pub struct MissionRun {
     /// Which try at the Mission this is, starting at 1.
     pub number: u32,
@@ -127,11 +132,11 @@ pub struct MissionRun {
     pub verdict: Option<MissionVerdict>,
     /// What the Mission was to deliver, as `kind` or `kind:target`, once the run ended done
     /// and went to be verified.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[map(default)]
     pub deliverables: Vec<String>,
     /// What the Station's probes found of those, oldest first.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<Evidence>,
     /// When a probe was asked for, as Unix seconds, until the Station has run it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -142,7 +147,7 @@ pub struct MissionRun {
     pub recommendation: Option<MissionVerdict>,
     /// Every start of the run, oldest first: the handler, Station, history and prompt each
     /// was given. The prompt's excerpt is data.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub starts: Vec<RunStart>,
     /// The last message its Agent ended a turn with, as data. Only one Mission's detail has it:
     /// each can be as long as `[registry.limits.runs] final_report_bytes`.
@@ -151,7 +156,7 @@ pub struct MissionRun {
 }
 
 /// AI6 Station overview derived from the shared check-in Registry.
-#[derive(Debug, Clone, PartialEq, Serialize, guatiao::Schema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, guatiao::Schema)]
 pub struct StationBoard {
     /// Registered daemon Stations visible through an authorized Operation.
     pub stations: Vec<BoardStation>,
@@ -167,11 +172,12 @@ pub struct StationBoard {
     pub gateway_settings_status: Vec<SettingsNotice>,
     /// The Operations the person may read, from the Stations and the tree of Operations they
     /// publish, each with its nearest readable ancestor.
+    #[serde(default)]
     pub operations: Vec<BoardOperation>,
 }
 
 /// One Operation on the board and where it sits in the tree as the person sees it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, guatiao::Schema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, guatiao::Schema)]
 pub struct BoardOperation {
     /// Operation codename.
     pub operation_id: String,
@@ -185,11 +191,13 @@ pub struct BoardOperation {
 }
 
 /// One daemon Station and the Operations it hosts for this user.
-#[derive(Debug, Clone, PartialEq, Serialize, guatiao::Schema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, guatiao::Schema)]
 pub struct BoardStation {
     /// Daemon Station identity.
     pub station_id: String,
     /// The Agent handlers it has loaded, as it reported at check-in.
+    #[serde(default)]
+    #[map(default)]
     pub handlers: Vec<String>,
     /// Whether the latest check-in is within the 45-second health window.
     pub healthy: bool,
@@ -206,6 +214,7 @@ pub struct BoardStation {
     /// Operations visible to this user that the Station can host.
     pub operations: Vec<String>,
     /// Theaters the Station reaches; its own host is always the `local` Theater.
+    #[serde(default)]
     pub theaters: Vec<BoardTheater>,
     /// The host's CPUs, load and memory as the Station last sampled them, with the sample
     /// time; absent from a Station that does not report them.
@@ -220,6 +229,8 @@ pub struct BoardStation {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub head_of_station: Option<StationReport>,
     /// Each Operation's issue settings looser than the default, one line each.
+    #[serde(default)]
+    #[map(default)]
     pub issues_weakened: Vec<String>,
     /// Peer-pairing settings looser than the strict defaults, one line each; empty when whole or
     /// when the caller may not read the Station.
@@ -264,6 +275,7 @@ pub struct BoardStation {
     pub degraded: Vec<Degradation>,
     /// The Missions waiting in the Station's own queue, to start or to be resumed, of the
     /// Operations this user may read.
+    #[serde(default)]
     pub queue: Vec<BoardQueueEntry>,
 }
 
@@ -292,7 +304,7 @@ pub struct BoardQueueEntry {
 }
 
 /// One Theater a Station reaches, as the Station published it at check-in.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, guatiao::Schema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, guatiao::Schema)]
 pub struct BoardTheater {
     /// Theater identifier.
     pub id: String,
@@ -312,11 +324,13 @@ pub struct BoardTheater {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub capabilities: Option<Capabilities>,
     /// Where the harness may run: `auto`, `local` or `remote-hands`.
+    #[map(default)]
     pub agents: String,
     /// How the Theater reaches the provider's API: `direct`, `proxy`, `station` or `none`.
+    #[map(default)]
     pub egress: String,
     /// Harnesses installed on the Theater, as declared.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[map(default)]
     pub harnesses: Vec<String>,
     /// The directory a remote-hands Mission works in when its Operation names no path.
@@ -327,7 +341,7 @@ pub struct BoardTheater {
     pub unavailable: Option<String>,
     /// Settings looser than their defaults, and credentials found on the Theater outside
     /// AI6's leases.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[map(default)]
     pub weakened: Vec<String>,
     /// Classified reports for the Theater, including ambient credentials detected by its probe.
@@ -347,7 +361,7 @@ pub struct BoardTheater {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resources: Option<Resources>,
     /// Runs the Station is running there; omitted when none.
-    #[serde(skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     #[map(default)]
     pub runs: usize,
 }
@@ -405,7 +419,7 @@ pub struct LaunchManifest {
 }
 
 /// Where a Mission with no Run stands, as the Registry last said.
-#[derive(Debug, Clone, PartialEq, Serialize, guatiao::Schema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, guatiao::Schema)]
 pub struct BoardPending {
     /// `queued` (waiting for a Station to start it) or `failed` (it failed before a harness
     /// started).
@@ -429,7 +443,7 @@ pub struct BoardPending {
     /// When the Registry last said so, as Unix seconds.
     pub at: Option<f64>,
     /// Whether it failed placement: no Agent could take its brief, so it never became a Mission.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[map(default)]
     pub placement: bool,
 }
@@ -457,24 +471,6 @@ pub struct RunRegistration {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mission: Option<LaunchManifest>,
 }
-
-/// Types whose JSON is their own crate's to define: a schema that accepts any value, so the
-/// generated model holds the decoded JSON as it came.
-macro_rules! open_schema {
-    ($($ty:ty),+ $(,)?) => {$(
-        impl guatiao::Schema for $ty {
-            fn kind(alloc: guatiao::Alloc) -> guatiao::schema::KindBuilder {
-                guatiao::schema::KindBuilder::any_in(alloc)
-            }
-        }
-    )+};
-}
-
-open_schema!(
-    crate::directorates::registry::runs::RunHistory,
-    Requirements,
-    ProbeReport,
-);
 
 /// A deliverable is `kind` or `kind:target`.
 impl guatiao::Schema for crate::directorates::m::deliverables::Deliverable {

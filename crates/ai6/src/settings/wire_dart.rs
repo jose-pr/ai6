@@ -6,7 +6,7 @@
 //! named for the one that holds it and the field. A schema that says nothing of a value's kind
 //! (a type whose JSON is its own crate's to define) is held as the decoded `Object?`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use serde_json::{Map, Value};
@@ -22,26 +22,34 @@ struct File {
     name: &'static str,
     about: &'static str,
     shapes: Vec<(&'static str, Value)>,
+    board_models: bool,
+}
+
+fn board_shapes() -> Vec<(&'static str, Value)> {
+    vec![
+        ("BoardRun", json_of::<BoardRun>()),
+        ("BoardOperation", json_of::<BoardOperation>()),
+        ("BoardQueueEntry", json_of::<BoardQueueEntry>()),
+    ]
 }
 
 fn files() -> Vec<File> {
     vec![
         File {
             name: "board.g.dart",
+            board_models: false,
             about: "the board: Runs, the Operation tree and each Station's queue",
-            shapes: vec![
-                ("BoardRun", json_of::<BoardRun>()),
-                ("BoardOperation", json_of::<BoardOperation>()),
-                ("BoardQueueEntry", json_of::<BoardQueueEntry>()),
-            ],
+            shapes: board_shapes(),
         },
         File {
             name: "mission.g.dart",
+            board_models: true,
             about: "Missions: the brief, each run, usage and where an unstarted Mission stands",
             shapes: vec![("BoardMission", json_of::<BoardMission>())],
         },
         File {
             name: "station.g.dart",
+            board_models: true,
             about: "Stations: the board of Stations, their Theaters, health and settings reports",
             shapes: vec![("StationBoard", json_of::<StationBoard>())],
         },
@@ -63,7 +71,11 @@ pub fn generated() -> Result<Vec<(String, String)>, String> {
                  // dart format off\n",
                 file.about
             );
-            let mut emitted = BTreeSet::new();
+            let mut emitted = BTreeMap::new();
+            if file.board_models {
+                out.push_str("\nimport 'board.g.dart';\n");
+                emitted.extend(board_shapes().into_iter().map(|(name, schema)| (format!("Wire{name}"), schema)));
+            }
             for (name, schema) in &file.shapes {
                 if schema.is_null() {
                     return Err(format!("{name} has no schema"));
@@ -96,7 +108,11 @@ fn strip(node: &Value) -> (bool, Value) {
                 let (inner, core) = strip(only);
                 (nullable || inner, core)
             }
-            _ => (nullable, Value::Object(Map::new())),
+            _ => {
+                let mut core = node.clone();
+                core["anyOf"] = Value::Array(present.into_iter().cloned().collect());
+                (nullable, core)
+            }
         };
     }
     (false, node.clone())
@@ -146,7 +162,7 @@ fn docs(out: &mut String, indent: &str, text: &str) {
 /// JSON value that is not null. An object becomes the class `owner` + `field` names.
 fn decode(
     out: &mut String,
-    emitted: &mut BTreeSet<String>,
+    emitted: &mut BTreeMap<String, Value>,
     core: &Value,
     expr: &str,
     class: &str,
@@ -185,17 +201,67 @@ fn decode(
                 )
             }
         }
-        _ => ("Object?".to_owned(), expr.to_owned()),
+        _ => {
+            if let Some(object) = external_variants(core) {
+                class_of(out, emitted, class, &object)?;
+                (
+                    class.to_owned(),
+                    format!(
+                        "{class}.fromJson(switch ({expr}) {{ final Map<String, dynamic> object => object, _ => const {{}} }})"
+                    ),
+                )
+            } else {
+                ("Object?".to_owned(), expr.to_owned())
+            }
+        }
+    })
+}
+
+/// An externally tagged choice is a string for a unit variant and an object with one
+/// variant key for a payload. Its Dart view has an optional property for each payload.
+fn external_variants(core: &Value) -> Option<Value> {
+    let arms = core.get("anyOf")?.as_array()?;
+    let mut properties = Map::new();
+    for arm in arms {
+        if kind_of(arm) == Some("string") && arm.get("enum").is_some() {
+            continue;
+        }
+        let fields = arm.get("properties")?.as_object()?;
+        if fields.len() != 1 || arm.get("required")?.as_array()?.len() != 1 {
+            return None;
+        }
+        let (key, field) = fields.iter().next()?;
+        if arm["required"][0].as_str() != Some(key)
+            || properties.insert(key.clone(), field.clone()).is_some()
+        {
+            return None;
+        }
+    }
+    (!properties.is_empty()).then(|| {
+        serde_json::json!({
+            "type": "object",
+            "properties": properties,
+        })
     })
 }
 
 fn class_of(
     out: &mut String,
-    emitted: &mut BTreeSet<String>,
+    emitted: &mut BTreeMap<String, Value>,
     name: &str,
     node: &Value,
 ) -> Result<(), String> {
-    if emitted.contains(name) {
+    if emitted.contains_key(name) {
+        return Ok(());
+    }
+    // These are inline schemas without references. Field metadata describes the use of
+    // the object, so compare its properties and required keys to reuse the same model.
+    if let Some((other, _)) = emitted.iter().find(|(_, schema)| {
+        schema.get("properties") == node.get("properties")
+            && schema.get("required") == node.get("required")
+    }) {
+        let _ = writeln!(out, "\ntypedef {name} = {other};");
+        emitted.insert(name.to_owned(), node.clone());
         return Ok(());
     }
     class(out, emitted, name, node)
@@ -204,12 +270,12 @@ fn class_of(
 /// The class of an object's schema, and the classes of the objects inside it.
 fn class(
     out: &mut String,
-    emitted: &mut BTreeSet<String>,
+    emitted: &mut BTreeMap<String, Value>,
     name: &str,
     node: &Value,
 ) -> Result<(), String> {
-    emitted.insert(name.to_owned());
     let (_, node) = strip(node);
+    emitted.insert(name.to_owned(), node.clone());
     let properties = node
         .get("properties")
         .and_then(Value::as_object)
@@ -308,6 +374,22 @@ mod tests {
             station.contains("class WireStationBoardStations {"),
             "{station}"
         );
+    }
+
+    #[test]
+    fn nested_run_history_has_generated_variants() {
+        let mission = dart_of("mission.g.dart");
+        assert!(mission.contains("final WireBoardMissionHistoryStartsHistory history;"));
+        assert!(mission.contains("final String providerId;"));
+    }
+
+    #[test]
+    fn nested_theater_requirements_and_probes_have_generated_types() {
+        let station = dart_of("station.g.dart");
+        assert!(station.contains("final WireStationBoardStationsTheatersRequires? requires;"));
+        assert!(station.contains("final List<String> tools;"));
+        assert!(station.contains("final Map<String, String> found;"));
+        assert!(station.contains("final String requirement;"));
     }
 
     #[test]
