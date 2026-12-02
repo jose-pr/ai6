@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use crate::directorates::m::identity::{MissionId, RunId};
 use crate::directorates::q::terminal::{AgentTerminal, HarnessStdio};
+use crate::directorates::registry::ledgers::RunLedger;
 
 use super::loadout::{LoadoutSupport, RunLoadout};
 use super::session_command::SessionCommands;
@@ -74,6 +75,79 @@ pub struct AgentStart {
     #[map(default)]
     #[serde(default)]
     pub loadout: RunLoadout,
+    /// A Mission's or charge's Run ledger to seed this Run from, when it continues an earlier one.
+    #[serde(default)]
+    pub ledger: Option<StartLedger>,
+}
+
+/// A Mission's or charge's Run ledger carried on [`AgentStart::ledger`] so a handler can start a
+/// Run from it (`coqui-acp-history` format).
+#[derive(ToValue, FromValue, Schema, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[map(crate = ::guatiao)]
+pub struct StartLedger {
+    /// The history header line (one JSON object in `coqui-acp-history` v1 format).
+    pub header: String,
+    /// The history body lines, each one JSON object, none ending in a line feed.
+    pub lines: Vec<String>,
+    /// Bytes of context the target model's window leaves for the history; `None` takes all of the
+    /// current context.
+    #[serde(default)]
+    pub window_bytes: Option<u64>,
+    /// The harness session UUID to write and resume when starting from a transcript; `None`
+    /// chooses a fresh UUID.
+    #[serde(default)]
+    pub session: Option<String>,
+}
+
+impl StartLedger {
+    /// A ledger seed with `header` and `lines`, taking the full current context.
+    #[must_use]
+    pub fn new(header: impl Into<String>, lines: Vec<String>) -> Self {
+        Self {
+            header: header.into(),
+            lines,
+            window_bytes: None,
+            session: None,
+        }
+    }
+
+    /// Limits the seeded context to `bytes`.
+    #[must_use]
+    pub fn with_window(mut self, bytes: Option<u64>) -> Self {
+        self.window_bytes = bytes;
+        self
+    }
+
+    /// Names the harness session UUID to create and resume.
+    #[must_use]
+    pub fn with_session(mut self, session: impl Into<String>) -> Self {
+        self.session = Some(session.into());
+        self
+    }
+
+    /// Builds a [`StartLedger`] from a Registry [`RunLedger`] and a window byte limit.
+    #[must_use]
+    pub fn from_run_ledger(ledger: &RunLedger, window_bytes: Option<u64>) -> Self {
+        Self {
+            header: ledger.header.clone(),
+            lines: ledger.lines.clone(),
+            window_bytes,
+            session: None,
+        }
+    }
+
+    /// Views this seed as a [`RunLedger`] for [`super::ledger_seed`].
+    #[must_use]
+    pub fn to_run_ledger(&self, mission: impl Into<String>) -> RunLedger {
+        RunLedger {
+            mission: mission.into(),
+            operation: String::new(),
+            header: self.header.clone(),
+            lines: self.lines.clone(),
+            cut: 0,
+            updated_at: 0.0,
+        }
+    }
 }
 
 /// A skill of an overlay issued to a Run.

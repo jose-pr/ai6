@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::directorates::m::identity::{MissionId, RunId};
-use crate::directorates::section_00::agent::{AgentResume, AgentStart, AssistantMode, RunOverlays};
+use crate::directorates::section_00::agent::{
+    AgentResume, AgentStart, AssistantMode, RunOverlays, StartLedger,
+};
 use crate::directorates::section_00::loadout::RunLoadout;
 
 /// The handler provider a field runner starts, by id and Guatiao configuration.
@@ -71,6 +73,9 @@ pub struct LaunchMeta {
     /// What the Run's loadout hands the harness.
     #[serde(default)]
     pub loadout: RunLoadout,
+    /// A Mission's or charge's Run ledger to seed the new Run from.
+    #[serde(default)]
+    pub ledger: Option<StartLedger>,
     /// The handler a field runner starts; absent where the façade serves one handler.
     #[serde(default)]
     pub handler: Option<HandlerSpec>,
@@ -104,6 +109,7 @@ impl LaunchMeta {
             assistant: start.assistant.clone(),
             overlays: start.overlays.clone(),
             loadout: start.loadout.clone(),
+            ledger: start.ledger.clone(),
             handler: None,
             terminal: None,
             key: None,
@@ -158,6 +164,7 @@ impl LaunchMeta {
             assistant: self.assistant,
             overlays: self.overlays,
             loadout: self.loadout,
+            ledger: self.ledger,
         }
     }
 
@@ -179,6 +186,10 @@ impl fmt::Debug for LaunchMeta {
             .field("answer_only", &self.answer_only)
             .field("handler", &self.handler.as_ref().map(|handler| &handler.id))
             .field("terminal", &self.terminal)
+            .field(
+                "ledger_lines",
+                &self.ledger.as_ref().map(|ledger| ledger.lines.len()),
+            )
             .finish_non_exhaustive()
     }
 }

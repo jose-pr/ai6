@@ -20,6 +20,7 @@ use ai6::directorates::section_00::agent::{
     RunRecordQuery, StartOptions, clearance_runs_commands,
 };
 use ai6::directorates::section_00::gate::{CABLE_TOKEN_ENV, CABLE_URL_ENV, GATE_PROGRAM_ENV};
+use ai6::directorates::section_00::ledger_seed::{ANTIGRAVITY, SeedRequest, Seeding, seed};
 use ai6::directorates::section_00::loadout::{LoadoutSupport, RunLoadout};
 use ai6::directorates::section_00::records;
 use ai6::guatiao::library::{Object, ProviderError};
@@ -434,6 +435,19 @@ impl AgentHandler for AntigravityHandler {
         request: AgentStart,
         terminal: Object<dyn AgentTerminal>,
     ) -> Result<Object<dyn AgentSession>, ProviderError> {
+        if let Some(ledger) = &request.ledger {
+            let seeded = seed(
+                &ledger.to_run_ledger(request.mission_id.as_str()),
+                &SeedRequest::new(ANTIGRAVITY, &request.working_directory, "")
+                    .window(ledger.window_bytes),
+            )
+            .map_err(|why| refuse(Status::GUATIAO_ERR_BAD_VALUE, why))?;
+            let reason = match seeded.seeding {
+                Seeding::Refused { reason } => reason,
+                _ => "the Antigravity CLI cannot start from a ledger".to_owned(),
+            };
+            return Err(refuse(Status::GUATIAO_ERR_UNSUPPORTED, reason));
+        }
         let launch = Launch {
             working_directory: &request.working_directory,
             clearance: &request.clearance,

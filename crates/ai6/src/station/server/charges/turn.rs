@@ -500,6 +500,7 @@ fn open(
                 assistant: None,
                 overlays: Default::default(),
                 loadout: Default::default(),
+                ledger: None,
             },
             scope,
             &who,
@@ -530,6 +531,7 @@ fn open(
             assistant: None,
             overlays: Default::default(),
             loadout: Default::default(),
+            ledger: None,
         },
         Some(decider(state, scope)),
     )

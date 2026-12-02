@@ -1399,6 +1399,7 @@ impl Desk {
             assistant: Some(mode.clone()),
             overlays: Default::default(),
             loadout: Default::default(),
+            ledger: None,
         };
         let resume = previous
             .and_then(|previous| RunId::try_new(previous).ok())

@@ -20,6 +20,7 @@ use ai6::directorates::section_00::agent::{
     AgentHandler, AgentResume, AgentStart, AssistantMode, clearance_runs_commands,
 };
 use ai6::directorates::section_00::gate::{CABLE_TOKEN_ENV, CABLE_URL_ENV};
+use ai6::directorates::section_00::ledger_seed::{SeedRequest, Seeding, new_session_id, seed};
 use ai6::directorates::section_00::loadout::{LoadoutSupport, RunLoadout};
 use ai6::guatiao::library::{Object, ProviderError};
 use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
@@ -778,6 +779,28 @@ impl AgentHandler for AcpHandler {
         terminal: Object<dyn AgentTerminal>,
     ) -> Result<Object<dyn AgentSession>, ProviderError> {
         let restricted = request.answer_only || request.assistant.is_some();
+        let mut context = request
+            .overlays
+            .with_routing(&request.initial_context, false);
+        if let Some(ledger) = &request.ledger {
+            let session = ledger.session.clone().unwrap_or_else(new_session_id);
+            let seeded = seed(
+                &ledger.to_run_ledger(request.mission_id.as_str()),
+                &SeedRequest::new("acp", &request.working_directory, &session)
+                    .window(ledger.window_bytes),
+            )
+            .map_err(refuse)?;
+            match &seeded.seeding {
+                Seeding::Context { text } => {
+                    context.push(text.clone());
+                    context.push(seeded.replay_note());
+                }
+                Seeding::Refused { reason } => {
+                    return Err(ProviderError::new(Status::GUATIAO_ERR_UNSUPPORTED, reason));
+                }
+                _ => {}
+            }
+        }
         self.run(
             Launch {
                 environment: &request.environment,
@@ -788,13 +811,7 @@ impl AgentHandler for AcpHandler {
                 assistant: request.assistant.as_ref(),
                 desk: !restricted && !clearance_runs_commands(&request.clearance),
                 loadout: &request.loadout,
-                prompt: Some(briefing(
-                    &request
-                        .overlays
-                        .with_routing(&request.initial_context, false),
-                    restricted,
-                    &request.prompt,
-                )),
+                prompt: Some(briefing(&context, restricted, &request.prompt)),
                 resume: None,
             },
             terminal,

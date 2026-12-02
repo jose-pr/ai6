@@ -177,6 +177,7 @@ fn start() -> AgentStart {
         assistant: None,
         overlays: Default::default(),
         loadout: Default::default(),
+        ledger: None,
     }
 }
 

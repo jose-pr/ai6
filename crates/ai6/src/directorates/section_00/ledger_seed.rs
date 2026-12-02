@@ -108,6 +108,69 @@ impl Seeded {
     pub fn compact_first(&self) -> bool {
         self.dropped_turns > 0
     }
+
+    /// A note for the Run's context beneath a quoted replay block, naming what the window left
+    /// out and what did not carry over.
+    #[must_use]
+    pub fn replay_note(&self) -> String {
+        let mut note = String::from(
+            "The history above is what this Mission's earlier Runs were asked and answered.",
+        );
+        if self.dropped_turns > 0 {
+            note.push_str(&format!(
+                " It holds only the newest turns: {} older ones did not fit, so compact your \
+                 conversation before you go on.",
+                self.dropped_turns
+            ));
+        }
+        if !self.losses.is_empty() {
+            note.push_str(&format!(" Not carried over: {}.", self.losses.join("; ")));
+        }
+        note
+    }
+
+    /// A note for the Run's context when it resumes from a written transcript, naming any losses
+    /// or dropped turns (`compacted_first` suppresses the prompt to compact yourself).
+    #[must_use]
+    pub fn transcript_note(&self, compacted_first: bool) -> Option<String> {
+        let mut parts = Vec::new();
+        if self.dropped_turns > 0 && !compacted_first {
+            parts.push(format!(
+                "It holds only the newest turns: {} older ones did not fit, so compact your \
+                 conversation before you go on.",
+                self.dropped_turns
+            ));
+        }
+        if !self.losses.is_empty() {
+            parts.push(format!("Not carried over: {}.", self.losses.join("; ")));
+        }
+        (!parts.is_empty()).then(|| {
+            format!(
+                "This Run starts from a transcript of the earlier Runs. {}",
+                parts.join(" ")
+            )
+        })
+    }
+
+    /// A one-line summary for the Operation's timeline.
+    #[must_use]
+    pub fn timeline_summary(&self) -> String {
+        format!(
+            "started from the ledger ({} turns left out); not carried: {}",
+            self.dropped_turns,
+            if self.losses.is_empty() {
+                "nothing reported".to_owned()
+            } else {
+                self.losses.join("; ")
+            }
+        )
+    }
+}
+
+/// A fresh UUID for a transcript session written by [`write_transcript`].
+#[must_use]
+pub fn new_session_id() -> String {
+    uuid::Uuid::new_v4().to_string()
 }
 
 /// What the ledger gives a Run, fitted to the window.

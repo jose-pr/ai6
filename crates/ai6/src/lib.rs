@@ -276,8 +276,8 @@ pub use directorates::registry::vetting::{Clearance, HeldBrief};
 pub use directorates::section_00::agent::{
     AgentHandler, AgentResume, AgentStart, Answer, AssistantMode, AssistantNetwork, ChoiceInfo,
     ConfigInfo, McpServerRef, ModelInfo, OverlaySkill, READ_CLEARANCE, RunHook, RunOverlays,
-    RunRecordFile, RunRecordQuery, SessionInfo, SessionList, StartOptions, clearance_reads_only,
-    clearance_runs_commands,
+    RunRecordFile, RunRecordQuery, SessionInfo, SessionList, StartLedger, StartOptions,
+    clearance_reads_only, clearance_runs_commands,
 };
 pub use directorates::section_00::agent::{is_token_cap_refusal, token_cap_refusal};
 pub use directorates::section_00::assistant::{

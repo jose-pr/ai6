@@ -338,6 +338,7 @@ fn start_request(wd: &str, clearance: &str) -> AgentStart {
         assistant: None,
         overlays: Default::default(),
         loadout: Default::default(),
+        ledger: None,
     }
 }
 
@@ -1640,4 +1641,23 @@ fn a_sandbox_profile_is_refused_unless_the_loadout_accepts_it_away() {
     ];
     let fake = Fake::with(vec![turn(fixture!("turn_answer.jsonl"))]);
     assert!(handler("").start(request, fake.into_object()).is_ok());
+}
+
+#[test]
+fn a_run_with_a_ledger_is_refused_naming_why() {
+    let (_root, wd) = checkout();
+    let mut request = start_request(&wd, "field");
+    request.ledger = Some(ai6::StartLedger::new(
+        r#"{"format":"coqui-acp-history","version":1,"id":"5f0f6d6e-3f3c-4f1a-8a52-1c1e6f0b9a77","origin":{"harness":"claude"}}"#,
+        vec![
+            r#"{"method":"session/prompt","params":{"prompt":[{"type":"text","text":"hi"}]}}"#
+                .to_owned(),
+            r#"{"method":"history/turn_end","params":{"stopReason":"end_turn"}}"#.to_owned(),
+        ],
+    ));
+    let fake = Fake::with(vec![turn(fixture!("turn_answer.jsonl"))]);
+    let Err(refused) = handler("").start(request, fake.into_object()) else {
+        panic!("antigravity has no transcript writer yet");
+    };
+    assert!(refused.to_string().contains("no writer"), "{refused}");
 }

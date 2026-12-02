@@ -27,6 +27,9 @@ use ai6::directorates::section_00::agent::{
     clearance_runs_commands,
 };
 use ai6::directorates::section_00::gate::{GateClient, GateVerdict, gate};
+use ai6::directorates::section_00::ledger_seed::{
+    CODEX, SeedRequest, new_session_id, write_transcript,
+};
 use ai6::directorates::section_00::listing;
 use ai6::directorates::section_00::loadout::LoadoutSupport;
 use ai6::directorates::section_00::records;
@@ -546,6 +549,26 @@ impl CodexHandler {
             &request.working_directory,
             request.answer_only || request.assistant.is_some() || desk,
         )?;
+        let thread = if let Some(ledger) = &request.ledger {
+            let codex_home = records::configured_dir(&request.environment, "CODEX_HOME", ".codex")
+                .ok_or_else(|| {
+                    refuse(
+                        Status::GUATIAO_ERR_INTERNAL,
+                        "Codex's home directory (`CODEX_HOME` or `HOME`) is not set",
+                    )
+                })?;
+            let session = ledger.session.clone().unwrap_or_else(new_session_id);
+            write_transcript(
+                &ledger.to_run_ledger(request.mission_id.as_str()),
+                &SeedRequest::new(CODEX, &request.working_directory, &session)
+                    .window(ledger.window_bytes),
+                &codex_home,
+            )
+            .map_err(|why| refuse(Status::GUATIAO_ERR_BAD_VALUE, why))?;
+            ThreadStart::Resume(session)
+        } else {
+            ThreadStart::New
+        };
         let run = open(Opening {
             config: &self.config,
             terminal,
@@ -560,7 +583,7 @@ impl CodexHandler {
                 model: request.model.as_deref(),
                 profile: profile.as_ref(),
             },
-            thread: ThreadStart::New,
+            thread,
             model: request.model.clone(),
             effort: request.effort,
             instructions: (!instructions.is_empty()).then(|| instructions.join("\n\n")),
@@ -574,9 +597,11 @@ impl CodexHandler {
             profile: profile.as_ref(),
             loadout: applied,
         })?;
-        run.send_message(AgentMessage {
-            text: request.prompt,
-        })?;
+        if !request.prompt.is_empty() {
+            run.send_message(AgentMessage {
+                text: request.prompt,
+            })?;
+        }
         Ok(run.into_object())
     }
 }
@@ -2946,6 +2971,7 @@ mod tests {
                     assistant: None,
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    ledger: None,
                 },
                 terminal.clone().into_object(),
             )
@@ -3098,6 +3124,7 @@ mod tests {
                     assistant: None,
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    ledger: None,
                 },
                 ProcessTerminal::new().into_object(),
                 approvals_gate(approved.clone()),
@@ -3431,6 +3458,7 @@ mod tests {
                     assistant: None,
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    ledger: None,
                 },
                 terminal.clone().into_object(),
             )
@@ -3715,6 +3743,7 @@ mod tests {
                 assistant: None,
                 overlays: Default::default(),
                 loadout: Default::default(),
+                ledger: None,
             },
             terminal.into_object(),
         )
@@ -4949,6 +4978,7 @@ mod tests {
                     assistant: Some(AssistantMode::moneypenny()),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    ledger: None,
                 },
                 terminal.clone().into_object(),
             )
@@ -5128,6 +5158,7 @@ mod tests {
             assistant: Some(mode),
             overlays: Default::default(),
             loadout: Default::default(),
+            ledger: None,
         }
     }
 
@@ -5384,6 +5415,7 @@ mod tests {
             assistant: None,
             overlays: Default::default(),
             loadout: Default::default(),
+            ledger: None,
         }
     }
 
@@ -6315,5 +6347,98 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn start_with_a_claude_ledger_writes_a_codex_rollout_and_resumes_it() {
+        let codex_home = tempfile::tempdir().unwrap();
+        let session = "7a1f0d3e-0c11-4a55-9d1e-2f6c4b8a9e10";
+        let ledger = ai6::StartLedger::new(
+            r#"{"format":"coqui-acp-history","version":1,"id":"5f0f6d6e-3f3c-4f1a-8a52-1c1e6f0b9a77","origin":{"harness":"claude"}}"#,
+            vec![
+                r#"{"method":"session/prompt","params":{"prompt":[{"type":"text","text":"fix the parser"}]}}"#
+                    .to_owned(),
+                r#"{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"call-1","title":"Read","kind":"read","status":"pending","rawInput":{"file_path":"/work/parser.rs"}}}}"#
+                    .to_owned(),
+                r#"{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"completed","rawOutput":"fn parse() {}"}}}"#
+                    .to_owned(),
+                r#"{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}}}"#
+                    .to_owned(),
+                r#"{"method":"history/turn_end","params":{"stopReason":"end_turn"}}"#.to_owned(),
+            ],
+        )
+        .with_session(session);
+        let terminal = ScriptedTerminal::new(
+            vec![
+                b"{\"id\":1,\"result\":{}}\n".to_vec(),
+                format!("{{\"id\":2,\"result\":{{\"thread\":{{\"id\":\"{session}\"}}}}}}\n")
+                    .into_bytes(),
+                b"{\"id\":3,\"result\":{\"data\":[]}}\n".to_vec(),
+                b"{\"id\":4,\"result\":{\"turn\":{\"id\":\"turn-1\"}}}\n".to_vec(),
+            ],
+            4,
+        );
+        let writes = terminal.writes.clone();
+        let handler = CodexHandler::try_from(CodexConfig {
+            executable: "codex-test".to_owned(),
+            ..CodexConfig::default()
+        })
+        .unwrap();
+        let run = handler
+            .start(
+                AgentStart {
+                    mission_id: "mission-42".parse().unwrap(),
+                    agent_id: "007".to_owned(),
+                    prompt: "continue".to_owned(),
+                    initial_context: Vec::new(),
+                    working_directory: "/work".to_owned(),
+                    clearance: "field".to_owned(),
+                    environment: BTreeMap::from([(
+                        "CODEX_HOME".to_owned(),
+                        codex_home.path().to_string_lossy().into_owned(),
+                    )]),
+                    model: None,
+                    effort: None,
+                    max_cost_micro_usd: None,
+                    project_settings: false,
+                    project_mcp: false,
+                    answer_only: false,
+                    assistant: None,
+                    overlays: Default::default(),
+                    loadout: Default::default(),
+                    ledger: Some(ledger),
+                },
+                terminal.into_object(),
+            )
+            .unwrap();
+        assert_eq!(run.session_id().unwrap().as_deref(), Some(session));
+        let written = String::from_utf8(writes.lock().unwrap().clone()).unwrap();
+        let messages: Vec<Value> = written
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(messages[2]["method"], "thread/resume");
+        assert_eq!(messages[2]["params"]["threadId"], session);
+        assert_eq!(messages[4]["method"], "turn/start");
+        assert_eq!(messages[4]["params"]["input"][0]["text"], "continue");
+
+        let mut rollouts = Vec::new();
+        fn walk(dir: &Path, found: &mut Vec<std::path::PathBuf>) {
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        walk(&path, found);
+                    } else {
+                        found.push(path);
+                    }
+                }
+            }
+        }
+        walk(&codex_home.path().join("sessions"), &mut rollouts);
+        assert_eq!(rollouts.len(), 1, "{rollouts:?}");
+        let body = std::fs::read_to_string(&rollouts[0]).unwrap();
+        assert!(body.contains("/work/parser.rs"), "{body}");
+        assert!(body.contains("fn parse() {}"), "{body}");
     }
 }

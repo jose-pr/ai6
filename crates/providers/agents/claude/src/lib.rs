@@ -25,6 +25,9 @@ use ai6::directorates::section_00::agent::{
 use ai6::directorates::section_00::assistant::{SCRIPT_ENVIRONMENT, credential_dir_var};
 use ai6::directorates::section_00::denied::DenyList;
 use ai6::directorates::section_00::gate::{GATE_PROGRAM_ENV, WEB_GATE_ARGS};
+use ai6::directorates::section_00::ledger_seed::{
+    CLAUDE, SeedRequest, new_session_id, write_transcript,
+};
 use ai6::directorates::section_00::listing;
 use ai6::directorates::section_00::loadout::LoadoutSupport;
 use ai6::directorates::section_00::programs;
@@ -475,6 +478,32 @@ impl AgentHandler for ClaudeHandler {
                 || request.assistant.is_some()
                 || clearance_reads_only(&request.clearance),
         )?;
+        let (session, expected_run_id) = if let Some(ledger) = &request.ledger {
+            let config_dir = records::configured_dir(
+                &request.environment,
+                "CLAUDE_CONFIG_DIR",
+                ".claude",
+            )
+            .ok_or_else(|| {
+                refuse(
+                    Status::GUATIAO_ERR_INTERNAL,
+                    "Claude Code's configuration directory (`CLAUDE_CONFIG_DIR` or `HOME`) is not set",
+                )
+            })?;
+            let session = ledger.session.clone().unwrap_or_else(new_session_id);
+            let expected = RunId::try_new(session.clone())
+                .map_err(|error| refuse(Status::GUATIAO_ERR_BAD_VALUE, error.to_string()))?;
+            write_transcript(
+                &ledger.to_run_ledger(request.mission_id.as_str()),
+                &SeedRequest::new(CLAUDE, &request.working_directory, &session)
+                    .window(ledger.window_bytes),
+                &config_dir,
+            )
+            .map_err(|why| refuse(Status::GUATIAO_ERR_BAD_VALUE, why))?;
+            (SessionStart::Resume(session), Some(expected))
+        } else {
+            (SessionStart::Chosen, None)
+        };
         let operation = open(Opening {
             config: &self.config,
             terminal,
@@ -485,8 +514,8 @@ impl AgentHandler for ClaudeHandler {
                 request.answer_only || request.assistant.is_some(),
                 request.assistant.as_ref(),
             ),
-            session: SessionStart::Chosen,
-            expected_run_id: None,
+            session,
+            expected_run_id,
             restricted: restriction(request.answer_only, request.assistant.as_ref()),
             private,
             minimum_version,
@@ -3148,6 +3177,7 @@ mod tests {
                     assistant: None,
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    ledger: None,
                 },
                 terminal.clone().into_object(),
             )
@@ -3639,6 +3669,7 @@ mod tests {
             assistant: None,
             overlays: Default::default(),
             loadout: Default::default(),
+            ledger: None,
         }
     }
 
@@ -4143,6 +4174,7 @@ mod tests {
                     assistant: None,
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    ledger: None,
                 },
                 terminal.into_object(),
             )
@@ -4792,6 +4824,7 @@ mod tests {
                     assistant: None,
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    ledger: None,
                 },
                 terminal.into_object(),
             )
@@ -5108,6 +5141,7 @@ mod tests {
                     assistant: None,
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    ledger: None,
                 },
                 terminal.clone().into_object(),
             )
@@ -5281,6 +5315,7 @@ denied_tools = [\"Bash(rm *)\"]
                     assistant: None,
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    ledger: None,
                 },
                 terminal.clone().into_object(),
             )
@@ -5770,6 +5805,7 @@ denied_tools = [\"Bash(rm *)\"]
                     assistant: None,
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    ledger: None,
                 },
                 terminal.clone().into_object(),
             )
@@ -5848,6 +5884,7 @@ denied_tools = [\"Bash(rm *)\"]
             assistant: None,
             overlays: Default::default(),
             loadout: Default::default(),
+            ledger: None,
         };
         for mode in [
             (false, false, false),
@@ -6037,6 +6074,7 @@ denied_tools = [\"Bash(rm *)\"]
                     assistant: Some(AssistantMode::moneypenny()),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    ledger: None,
                 },
                 terminal.clone().into_object(),
             )
@@ -6184,6 +6222,7 @@ denied_tools = [\"Bash(rm *)\"]
                     assistant: Some(mode.clone()),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    ledger: None,
                 },
                 terminal.clone().into_object(),
             )
@@ -6570,6 +6609,7 @@ denied_tools = [\"Bash(rm *)\"]
                     assistant: Some(mode),
                     overlays: Default::default(),
                     loadout: Default::default(),
+                    ledger: None,
                 },
                 terminal.clone().into_object(),
             )
@@ -7606,5 +7646,74 @@ denied_tools = [\"Bash(rm *)\"]
             ..ai6::RunLoadout::default()
         };
         assert!(launched_with(loadout, ai6::READ_CLEARANCE, BTreeMap::new()).is_err());
+    }
+
+    #[test]
+    fn start_with_a_codex_ledger_writes_a_claude_transcript_and_resumes_it() {
+        let config_dir = tempfile::tempdir().unwrap();
+        let session = "7a1f0d3e-0c11-4a55-9d1e-2f6c4b8a9e10";
+        let ledger = ai6::StartLedger::new(
+            r#"{"format":"coqui-acp-history","version":1,"id":"5f0f6d6e-3f3c-4f1a-8a52-1c1e6f0b9a77","origin":{"harness":"codex"}}"#,
+            vec![
+                r#"{"method":"session/prompt","params":{"prompt":[{"type":"text","text":"fix the parser"}]}}"#
+                    .to_owned(),
+                r#"{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"call-1","title":"Read","kind":"read","status":"pending","rawInput":{"file_path":"/work/parser.rs"}}}}"#
+                    .to_owned(),
+                r#"{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"completed","rawOutput":"fn parse() {}"}}}"#
+                    .to_owned(),
+                r#"{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}}}"#
+                    .to_owned(),
+                r#"{"method":"history/turn_end","params":{"stopReason":"end_turn"}}"#.to_owned(),
+            ],
+        )
+        .with_session(session);
+        let spec = Arc::new(Mutex::new(None));
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let hold = Arc::new(AtomicBool::new(false));
+        let terminal = HeldTerminal {
+            spec: spec.clone(),
+            input: format!(
+                "{{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"{session}\"}}\n"
+            )
+            .into_bytes(),
+            writes: writes.clone(),
+            hold,
+        };
+        let handler = ClaudeHandler::try_from(ClaudeConfig {
+            executable: "claude-test".to_owned(),
+            ..ClaudeConfig::default()
+        })
+        .unwrap();
+        let mut request = start_request("continue", None);
+        request.working_directory = "/work".to_owned();
+        request.environment.insert(
+            "CLAUDE_CONFIG_DIR".to_owned(),
+            config_dir.path().to_string_lossy().into_owned(),
+        );
+        request.ledger = Some(ledger);
+        let run = handler.start(request, terminal.into_object()).unwrap();
+
+        let spec = spec.lock().unwrap().clone().unwrap();
+        assert!(
+            spec.argv
+                .iter()
+                .any(|arg| arg == &format!("--resume={session}")),
+            "{:?}",
+            spec.argv
+        );
+        let event = run.next_event(2_000).unwrap().unwrap();
+        assert_eq!(event.kind, "system");
+        assert_eq!(run.session_id().unwrap().as_deref(), Some(session));
+
+        let mut transcripts = Vec::new();
+        for entry in std::fs::read_dir(config_dir.path().join("projects")).unwrap() {
+            for file in std::fs::read_dir(entry.unwrap().path()).unwrap() {
+                transcripts.push(file.unwrap().path());
+            }
+        }
+        assert_eq!(transcripts.len(), 1, "{transcripts:?}");
+        let body = std::fs::read_to_string(&transcripts[0]).unwrap();
+        assert!(body.contains("/work/parser.rs"), "{body}");
+        assert!(body.contains("fn parse() {}"), "{body}");
     }
 }

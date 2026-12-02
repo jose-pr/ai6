@@ -6518,6 +6518,7 @@ async fn start_mission(
         assistant: None,
         overlays: issued_overlays,
         loadout: run_loadout,
+        ledger: None,
     };
     let resuming = resume_from.is_some();
     let ledger_prompt = start_request.prompt.clone();
