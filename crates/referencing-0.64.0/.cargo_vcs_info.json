@@ -1,6 +1,0 @@
-{
-  "git": {
-    "sha1": "b37f7c0a67ee2730bd2f2888d90503ffae7fa719"
-  },
-  "path_in_vcs": "crates/jsonschema-referencing"
-}
