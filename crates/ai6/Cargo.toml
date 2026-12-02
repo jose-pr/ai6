@@ -125,7 +125,7 @@ base64 = { workspace = true, optional = true }
 coqui-peer-tls = { workspace = true, optional = true, features = ["pin"] }
 coqui-builder = { workspace = true, optional = true }
 crypto_box = { workspace = true, optional = true }
-time = { workspace = true }
+time = { workspace = true, features = ["formatting"] }
 rustls = { workspace = true, optional = true }
 globset.workspace = true
 lru.workspace = true
