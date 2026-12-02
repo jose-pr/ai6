@@ -1322,7 +1322,7 @@ fn mission_ended(
         let lost = filed
             .outcome
             .as_ref()
-            .is_some_and(|outcome| outcome["state"] == "lost");
+            .is_some_and(super::outcome::MissionOutcome::is_lost);
         match (filed.state.as_str(), lost) {
             ("done", _) => last = Some(("mission_done", format!("Mission {uid} settled done"))),
             ("failed", false) => {

@@ -49,7 +49,11 @@ async fn mission_backfill_requires_mission_control_in_the_requested_operation() 
         .registry
         .finish(
             &claim,
-            &json!({"agent": "007", "final_report": "Finished."}),
+            &ai6::MissionOutcome::Done(ai6::Ended {
+                agent: Some(Some("007".to_owned())),
+                final_report: Some("Finished.".to_owned()),
+                ..ai6::Ended::default()
+            }),
             true,
             None,
             None,
@@ -164,7 +168,10 @@ fn seed(served: &Served) -> (Brief, Brief, Brief) {
     registry
         .finish(
             &claimed,
-            &json!({"summary": "Pinned the toolchain."}),
+            &ai6::MissionOutcome::Done(ai6::Ended {
+                summary: Some("Pinned the toolchain.".to_owned()),
+                ..ai6::Ended::default()
+            }),
             true,
             None,
             None,

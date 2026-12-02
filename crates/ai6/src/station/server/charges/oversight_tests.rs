@@ -55,7 +55,10 @@ fn filed(
             .intake
             .finish(
                 &claimed,
-                &json!({"state": "done", "summary": summary}),
+                &crate::MissionOutcome::Done(crate::Ended {
+                    summary: Some(summary.to_owned()),
+                    ..crate::Ended::default()
+                }),
                 true,
                 None,
                 None,

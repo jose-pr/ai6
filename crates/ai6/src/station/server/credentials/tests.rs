@@ -438,11 +438,14 @@ fn a_failed_mission_s_filed_outcome_masks_the_values_its_run_was_given() {
     mission.state = MissionState::Failed;
     mission.failure = Some(format!("could not start: {PLANTED} was refused"));
     let filed = crate::station::server::terminal_outcome(&state, "mission-p15", &mission);
-    assert_eq!(filed["reason"], "could not start: [redacted] was refused");
+    assert_eq!(
+        filed.reason(),
+        Some("could not start: [redacted] was refused")
+    );
     // What the harness said of its own failure is filed masked too.
     mission.failure = None;
     mission.reported_failure = Some(format!("auth failed with {PLANTED}"));
     let filed = crate::station::server::terminal_outcome(&state, "mission-p15", &mission);
-    assert_eq!(filed["reason"], "auth failed with [redacted]");
+    assert_eq!(filed.reason(), Some("auth failed with [redacted]"));
     assert!(!filed.to_string().contains(PLANTED), "{filed}");
 }

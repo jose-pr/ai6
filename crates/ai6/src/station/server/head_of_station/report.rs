@@ -164,13 +164,7 @@ pub(in super::super) fn station_state(
             .unwrap_or_default()
             .into_iter()
             .filter(|lease| lease.station() == state.station_id)
-            .filter_map(|lease| {
-                lease
-                    .meta()
-                    .get("mission_id")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_owned)
-            })
+            .filter_map(|lease| lease.meta().mission_id.as_deref().map(str::to_owned))
             .filter(|mission| !runs.contains(mission))
             .collect(),
         unclaimed: state.intake.list_new().map_or(0, |briefs| briefs.len()),

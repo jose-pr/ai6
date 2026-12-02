@@ -143,10 +143,9 @@ pub struct Trial {
 impl Trial {
     /// Reads a trial marker. An unreadable marker refuses the brief.
     pub fn of(brief: &Brief) -> io::Result<Option<Self>> {
-        let Some(value) = brief.data.get(TRIAL) else {
+        let Some(trial) = brief.data.trial.clone() else {
             return Ok(None);
         };
-        let trial: Self = serde_json::from_value(value.clone()).map_err(io::Error::other)?;
         if let Some(suite) = &trial.suite {
             validate_registry_key(suite)?;
         }
@@ -171,7 +170,7 @@ pub fn marked(
 ) -> io::Result<bool> {
     Ok(registry
         .filed_brief(mission)?
-        .is_some_and(|filed| filed.brief.data.contains_key(TRIAL)))
+        .is_some_and(|filed| filed.brief.data.trial.is_some()))
 }
 
 /// Immutable trial suites scoped to their Operation.
@@ -262,10 +261,7 @@ pub(crate) fn example_trial() -> Trial {
 
 #[cfg(test)]
 pub(crate) fn mark_example(brief: &mut Brief) {
-    brief.data.insert(
-        TRIAL.to_owned(),
-        serde_json::to_value(example_trial()).unwrap(),
-    );
+    brief.data.trial = Some(example_trial());
 }
 
 #[cfg(test)]

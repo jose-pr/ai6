@@ -8,15 +8,12 @@ use crate::TimelineDetailKey;
 use crate::directorates::m::mission::{Mission, MissionState};
 use crate::directorates::m::vetting::sleeper_of;
 use crate::directorates::registry::bona_fides::Origin;
+use crate::directorates::registry::outcome::MissionOutcome;
 use crate::directorates::registry::runs::{RunRecord, RunResult, RunStatus, RunUpdate};
 use crate::directorates::registry::sleepers::{window_label, window_of};
 use crate::directorates::registry::store::{AuditRecord, Brief};
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::{AgentResume, AgentStart, RunId};
-
-/// The key a run's outcome sets when its `reason` is what its harness said, which may quote
-/// anything and stays off the timeline.
-pub(super) const HARNESS_SAID: &str = "reason_from_harness";
 
 /// The reason the board gets with a Sleeper's failed run.
 #[cfg(feature = "publisher")]
@@ -38,14 +35,13 @@ pub(super) struct WindowRun {
 pub(super) fn of(state: &DaemonState, mission_id: &str) -> Option<WindowRun> {
     let brief = state.intake.read_claimed(mission_id).ok()??;
     sleeper_of(&brief)?;
-    let origin = brief.data.get("sleeper")?;
-    let flag = |key: &str| origin.get(key).and_then(serde_json::Value::as_bool) == Some(true);
-    if !flag("standing") {
+    let origin = brief.data.sleeper.as_ref()?;
+    if !origin.standing {
         return None;
     }
     Some(WindowRun {
         window: window_of(&brief)?.to_owned(),
-        resume: flag("resume"),
+        resume: origin.resume,
     })
 }
 
@@ -414,19 +410,21 @@ pub(super) fn resume_refused(state: &DaemonState, mission_id: &str, why: &str) {
 
 /// Puts a failed run of a Sleeper on the timeline, needing no one's approval: the order stands
 /// and its next window fires, so nothing else would tell of it. A cancel is an operator's own doing.
-pub(super) fn attempt_failed(state: &DaemonState, brief: &Brief, outcome: &serde_json::Value) {
-    if outcome["state"] == "abandoned" {
+pub(super) fn attempt_failed(state: &DaemonState, brief: &Brief, outcome: &MissionOutcome) {
+    if matches!(outcome, MissionOutcome::Abandoned(_)) {
         return;
     }
     let (Some((operation, name)), Some(window)) = (sleeper_of(brief), window_of(brief)) else {
         return;
     };
-    let reason = if outcome[HARNESS_SAID] == true {
+    // The reason a harness gave may quote anything, so it stays off the timeline.
+    let reason = if outcome
+        .as_ended()
+        .is_some_and(|ended| ended.reason_from_harness == Some(true))
+    {
         "its harness reported a failure; its words are in the run's outcome"
     } else {
-        outcome["reason"]
-            .as_str()
-            .unwrap_or("no reason was recorded")
+        outcome.reason().unwrap_or("no reason was recorded")
     };
     let limit = state.intake.limits().timeline.text_bytes.or_max();
     let mut kept = String::new();
@@ -470,10 +468,8 @@ pub(super) fn recovered_failed(state: &DaemonState, key: &str) {
 
 /// Gives the Runs of a Mission the Registry filed failed the results that say so: the latest
 /// `failed` with the outcome's reason, the earlier ones `abandoned`.
-fn settle_failed_runs(state: &DaemonState, mission_id: &str, outcome: Option<&serde_json::Value>) {
-    let reason = outcome
-        .and_then(|outcome| outcome["reason"].as_str())
-        .map(str::to_owned);
+fn settle_failed_runs(state: &DaemonState, mission_id: &str, outcome: Option<&MissionOutcome>) {
+    let reason = outcome.and_then(MissionOutcome::reason).map(str::to_owned);
     fail_runs(state, mission_id, reason);
 }
 
@@ -1174,7 +1170,7 @@ mod tests {
         let filed = state.intake.filed_brief(&mission).unwrap().unwrap();
         assert_eq!(filed.state, "failed");
         let outcome = filed.outcome.unwrap();
-        assert_eq!(outcome["reason"], "the model refused the turn");
+        assert_eq!(outcome.reason(), Some("the model refused the turn"));
 
         #[cfg(feature = "publisher")]
         {
@@ -1234,7 +1230,10 @@ mod tests {
         attempt_failed(
             &state,
             &brief,
-            &serde_json::json!({"state": "abandoned", "reason": "cancelled"}),
+            &crate::MissionOutcome::Abandoned(crate::Ended {
+                reason: Some("cancelled".to_owned()),
+                ..crate::Ended::default()
+            }),
         );
         assert!(told(&state, "attempt-failed").is_empty());
     }
@@ -1493,8 +1492,8 @@ mod tests {
         schedule_intake_once(&state);
         let filed = state.intake.filed_brief(&mission).unwrap().unwrap();
         assert_eq!(
-            filed.outcome.unwrap()["reason"],
-            "no conversation found",
+            filed.outcome.unwrap().reason(),
+            Some("no conversation found"),
             "the run's outcome carries the reason"
         );
 
@@ -1545,7 +1544,7 @@ mod tests {
         schedule_intake_once(&state);
         let filed = state.intake.filed_brief(&mission).unwrap().unwrap();
         assert_eq!(filed.state, "failed");
-        assert_eq!(filed.outcome.unwrap()["reason"], reason.as_str());
+        assert_eq!(filed.outcome.unwrap().reason(), Some(reason.as_str()));
         assert!(
             state
                 .intake

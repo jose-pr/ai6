@@ -46,6 +46,22 @@ pub(crate) trait TestRegistry: RegistryBackend {
     /// Puts `record` into the queue under `key` the way an integration with write access
     /// does: a file in `new/`, or a row, without going through the Registry's API.
     fn drop_brief(&self, key: &str, record: &str);
+
+    /// Files `brief` and `outcome` as stored texts in `state` (`done` or `failed`), as an older
+    /// Station left them.
+    fn drop_filed(&self, key: &str, state: &str, brief: &str, outcome: &str);
+
+    /// The stored text of the outcome filed under `key`.
+    fn stored_outcome(&self, key: &str) -> Option<String>;
+
+    /// The stored text of the brief under `key`, in whatever state it is.
+    fn stored_brief(&self, key: &str) -> Option<String>;
+
+    /// The stored text of the lease metadata of `key`.
+    fn stored_lease_meta(&self, key: &str) -> Option<String>;
+
+    /// Whether records are stored as indented JSON (the file Registry) or compact (SQL).
+    fn stores_indented_json(&self) -> bool;
 }
 
 macro_rules! clocked_runs {
@@ -88,6 +104,26 @@ macro_rules! clocked_runs {
 
             fn drop_brief(&self, key: &str, record: &str) {
                 <$registry>::drop_brief(self, key, record)
+            }
+
+            fn drop_filed(&self, key: &str, state: &str, brief: &str, outcome: &str) {
+                <$registry>::drop_filed(self, key, state, brief, outcome)
+            }
+
+            fn stored_outcome(&self, key: &str) -> Option<String> {
+                <$registry>::stored_outcome(self, key)
+            }
+
+            fn stored_brief(&self, key: &str) -> Option<String> {
+                <$registry>::stored_brief(self, key)
+            }
+
+            fn stored_lease_meta(&self, key: &str) -> Option<String> {
+                <$registry>::stored_lease_meta(self, key)
+            }
+
+            fn stores_indented_json(&self) -> bool {
+                std::any::type_name::<$registry>().ends_with("FileRegistry")
             }
         }
     };

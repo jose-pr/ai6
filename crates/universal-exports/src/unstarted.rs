@@ -244,22 +244,23 @@ pub(crate) async fn filed_mission(
         let Some(filed) = filed else {
             return Ok(None);
         };
-        let outcome = filed.outcome.unwrap_or_default();
+        let outcome = filed.outcome;
         let state = match filed.state.as_str() {
             "new" => "queued",
             "claimed" => "working",
             state => state,
         };
         let placement = outcome
-            .get("placement")
-            .and_then(serde_json::Value::as_bool)
+            .as_ref()
+            .and_then(ai6::MissionOutcome::as_ended)
+            .and_then(|ended| ended.placement)
             .unwrap_or(false);
         let pending = BoardPending {
             state: state.to_owned(),
             kind: if placement { "failed" } else { "filed" }.to_owned(),
             reason: outcome
-                .get("reason")
-                .and_then(serde_json::Value::as_str)
+                .as_ref()
+                .and_then(ai6::MissionOutcome::reason)
                 .map(str::to_owned),
             failures: 0,
             retry_at: None,

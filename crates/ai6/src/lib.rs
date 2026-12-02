@@ -218,6 +218,9 @@ pub use directorates::registry::bona_fides::{
     KeepVerified, LibraryPin, Origin, PinCheck, PinSet, PluginProfile, Provenance, PublisherKey,
     Require, SignatureCheck, library_pin, record_digest,
 };
+pub use directorates::registry::brief_data::{
+    BriefData, FollowUp, LeaseMeta, Opaque, OriginEvent, OriginManual, SleeperOrigin, SourceOrigin,
+};
 pub use directorates::registry::cables::{
     Cable, CableAction, CableAuditRecord, CableConfig, CableDelivery, CableDraft, CableEndpoint,
     CableError, CableGrant, CableHeldDelivery, CableHeldRecipient, CableInboundMode, CablePolicy,
@@ -243,6 +246,9 @@ pub use directorates::registry::logbook::{
 };
 pub use directorates::registry::mission_ids::{
     MissionEntry, MissionHandle, is_uid, new_uid, run_handle, valid_handle,
+};
+pub use directorates::registry::outcome::{
+    Ended, Kept, Lost, MissionOutcome, Refused, TrialResult, Withdrawn,
 };
 pub use directorates::registry::pins::{AccountPins, PinChange, PinMatch, PinStore};
 pub use directorates::registry::principals::{PrincipalRecord, PrincipalStore};

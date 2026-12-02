@@ -142,7 +142,7 @@ async fn a_verdict_of_done_settles_a_mission_filed_lost_while_its_station_was_aw
     assert_eq!(
         (
             filed.state.as_str(),
-            filed.outcome.unwrap()["state"].as_str()
+            filed.outcome.as_ref().map(crate::MissionOutcome::state)
         ),
         ("failed", Some("lost"))
     );
@@ -154,8 +154,13 @@ async fn a_verdict_of_done_settles_a_mission_filed_lost_while_its_station_was_aw
     let filed = state.intake.filed_brief(&mission_id).unwrap().unwrap();
     assert_eq!(filed.state, "done");
     let outcome = filed.outcome.unwrap();
-    assert_eq!(outcome["state"], "done", "{outcome}");
-    assert_eq!(outcome["verdict"]["verdict"], "confirmed", "{outcome}");
+    assert_eq!(outcome.state(), "done", "{outcome}");
+    let verdict = outcome.as_ended().and_then(|ended| ended.verdict.as_ref());
+    assert_eq!(
+        verdict.map(|verdict| verdict.verdict),
+        Some(crate::directorates::registry::runs::OutcomeVerdict::Confirmed),
+        "{outcome}"
+    );
     state
         .stopping
         .store(true, std::sync::atomic::Ordering::Release);

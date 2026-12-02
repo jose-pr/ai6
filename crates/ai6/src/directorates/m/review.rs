@@ -18,8 +18,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::bounds::Limit;
 use crate::directorates::m::roster::Agent;
-use crate::directorates::medical::exposure::{BRIEF_EXPOSURE_KEY, BRIEF_SOURCE};
+use crate::directorates::medical::exposure::BRIEF_SOURCE;
 use crate::directorates::registry::bona_fides::{Origin, Provenance};
+use crate::directorates::registry::brief_data::BriefData;
 use crate::directorates::registry::mission_ids::MissionEntry;
 use crate::directorates::registry::reviews::MissionReview;
 use crate::directorates::registry::store::Brief;
@@ -420,8 +421,8 @@ impl BriefNaming {
 }
 
 /// Reads what a brief's `data` names, without judging it: `{ "plan": .., "output": .. }`.
-pub fn choice_in_data(data: &BTreeMap<String, serde_json::Value>) -> Option<ReviewChoice> {
-    let choice: ReviewChoice = serde_json::from_value(data.get(BRIEF_REVIEW_KEY)?.clone()).ok()?;
+pub fn choice_in_data(data: &BriefData) -> Option<ReviewChoice> {
+    let choice = data.review.clone()?;
     (choice.plan.is_some() || choice.output.is_some()).then_some(choice)
 }
 
@@ -1287,7 +1288,7 @@ pub fn panel_target(brief: &Brief) -> Option<PanelTarget> {
     if !is_panel_review(brief) {
         return None;
     }
-    serde_json::from_value(brief.data.get(PANEL_DATA_KEY)?.clone()).ok()
+    brief.data.panel.clone()
 }
 
 /// A marker longer than any run of `=` in `parts`, so none of their lines can open or close what
@@ -1389,15 +1390,11 @@ pub fn panel_brief(
              {fence} BEGIN OTHER REVIEWERS\n{others}{fence} END OTHER REVIEWERS\n"
         ));
     }
-    let mut data = BTreeMap::new();
-    data.insert(
-        PANEL_DATA_KEY.to_owned(),
-        serde_json::to_value(target).unwrap_or_default(),
-    );
-    data.insert(
-        BRIEF_EXPOSURE_KEY.to_owned(),
-        serde_json::json!([BRIEF_SOURCE]),
-    );
+    let data = BriefData {
+        panel: Some(target.clone()),
+        exposure: Some(vec![BRIEF_SOURCE.to_owned()]),
+        ..BriefData::default()
+    };
     let id = target.review_id();
     let mut brief = Brief {
         title: format!(

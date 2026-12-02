@@ -3427,27 +3427,18 @@ async fn create_user_mission(
         .await
         .map_err(|_| ApiError::internal())??;
     }
-    let mut data = request
-        .review
-        .as_ref()
-        .map(|review| {
-            BTreeMap::from([(
-                ai6::directorates::m::review::BRIEF_REVIEW_KEY.to_owned(),
-                serde_json::to_value(review).unwrap_or_default(),
-            )])
-        })
-        .unwrap_or_default();
+    let mut data = ai6::BriefData {
+        review: request.review.clone(),
+        ..ai6::BriefData::default()
+    };
     if !request.deliverables.is_empty() {
-        data.insert(
-            ai6::directorates::m::deliverables::BRIEF_DELIVERABLES_KEY.to_owned(),
-            serde_json::json!(request.deliverables),
-        );
+        data.deliverables = Some(request.deliverables.clone());
     }
     if let Some(issue) = &request.issue {
-        data.insert(
-            "follow_up".to_owned(),
-            serde_json::json!({ "tracker": issue.tracker, "item": issue.item }),
-        );
+        data.follow_up = Some(ai6::FollowUp {
+            item: issue.item.clone(),
+            tracker: issue.tracker.clone(),
+        });
     }
     let mut brief = Brief {
         title: request.title,
@@ -9724,7 +9715,7 @@ mod tests {
                     stations: Vec::new(),
                     priority: 1,
                     url: None,
-                    data: BTreeMap::new(),
+                    data: ai6::BriefData::default(),
                     created: String::new(),
                     version: 1,
                     provenance: None,

@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::limits::{HeldLimits, RegistryLimits};
+use super::outcome::{MissionOutcome, Refused, Withdrawn};
 use super::store::{Brief, FileRegistry, finish_locked, invalid_data, validate_registry_key};
 use crate::bounds::Limit;
 use crate::directorates::m::vetting::{FindingKind, Vetting, content_digest};
@@ -83,41 +84,29 @@ impl Clearance {
 }
 
 /// The outcome filed for a held brief an operator refused.
-pub(super) fn refused_outcome(
-    held: &HeldBrief,
-    by: &str,
-    reason: &str,
-    at: f64,
-) -> serde_json::Value {
-    serde_json::json!({
-        "state": "refused",
-        "mission_id": held.brief.key(),
-        "reason": reason,
-        "refused_by": by,
-        "refused_at": at,
-        "vetting": held.vetting,
+pub(super) fn refused_outcome(held: &HeldBrief, by: &str, reason: &str, at: f64) -> MissionOutcome {
+    MissionOutcome::Refused(Refused {
+        mission_id: held.brief.key(),
+        reason: reason.to_owned(),
+        refused_at: Some(at),
+        refused_by: Some(by.to_owned()),
+        vetting: held.vetting.clone(),
     })
 }
 
 /// The outcome filed for a brief an operator withdrew before any Station took it.
-pub(super) fn withdrawn_outcome(brief: &Brief, by: &str, note: &str, at: f64) -> serde_json::Value {
+pub(super) fn withdrawn_outcome(brief: &Brief, by: &str, note: &str, at: f64) -> MissionOutcome {
     let reason = if note.trim().is_empty() {
         format!("withdrawn by {by}")
     } else {
         format!("withdrawn by {by}: {}", note.trim())
     };
-    serde_json::json!({
-        "state": "withdrawn",
-        "mission_id": brief.key(),
-        "reason": reason,
-        "withdrawn_by": by,
-        "withdrawn_at": at,
+    MissionOutcome::Withdrawn(Withdrawn {
+        mission_id: brief.key(),
+        reason,
+        withdrawn_at: at,
+        withdrawn_by: by.to_owned(),
     })
-}
-
-/// Whether an outcome is a withdrawal's.
-pub(super) fn is_withdrawn(outcome: &serde_json::Value) -> bool {
-    outcome["state"] == "withdrawn"
 }
 
 pub(super) fn not_queued() -> io::Error {
@@ -528,8 +517,8 @@ impl VettingStore for FileRegistry {
                 let path = self.root.join("failed");
                 let withdrawn = fs::read(path.join(format!("{key}.outcome.json")))
                     .ok()
-                    .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-                    .is_some_and(|outcome| is_withdrawn(&outcome));
+                    .and_then(|bytes| MissionOutcome::from_text(&bytes).ok())
+                    .is_some_and(|outcome| outcome.is_withdrawn());
                 let brief = read_brief(&path.join(format!("{key}.json")))?
                     .filter(|brief| withdrawn && brief.operation.as_deref() == Some(operation));
                 return brief.ok_or_else(already_decided);
@@ -644,8 +633,8 @@ impl VettingStore for FileRegistry {
 fn refused(root: &Path, key: &str) -> bool {
     fs::read(root.join("failed").join(format!("{key}.outcome.json")))
         .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .is_some_and(|outcome| outcome["state"] == "refused")
+        .and_then(|bytes| MissionOutcome::from_text(&bytes).ok())
+        .is_some_and(|outcome| outcome.is_refused())
 }
 
 fn read_brief(path: &Path) -> io::Result<Option<Brief>> {
@@ -761,10 +750,11 @@ mod tests {
         assert!(registry.list_new().unwrap().is_empty());
         let filed = registry.filed_brief(&queued.key()).unwrap().unwrap();
         assert_eq!(filed.state, "failed");
-        let outcome = filed.outcome.unwrap();
-        assert_eq!(outcome["state"], "withdrawn");
-        assert_eq!(outcome["reason"], "withdrawn by ops: a duplicate of G-3");
-        assert_eq!(outcome["withdrawn_by"], "ops");
+        let MissionOutcome::Withdrawn(outcome) = filed.outcome.unwrap() else {
+            panic!("a withdrawal files a withdrawn outcome");
+        };
+        assert_eq!(outcome.reason, "withdrawn by ops: a duplicate of G-3");
+        assert_eq!(outcome.withdrawn_by, "ops");
         assert_eq!(
             registry
                 .withdraw_brief("G", &queued.key(), "ops", "", 6.0)
@@ -790,7 +780,7 @@ mod tests {
             .unwrap()
             .outcome
             .unwrap();
-        assert_eq!(outcome["reason"], "withdrawn by ops");
+        assert_eq!(outcome.reason(), Some("withdrawn by ops"));
 
         let claimed = of_g("w-claimed");
         registry.submit_brief(&claimed).unwrap();

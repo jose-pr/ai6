@@ -211,7 +211,7 @@ async fn a_brief_that_failed_placement_is_readable_by_handle_with_its_reason() {
             Some(&brief.key()),
             "worker",
             std::time::Duration::from_secs(60),
-            BTreeMap::new(),
+            ai6::LeaseMeta::default(),
         )
         .unwrap()
         .unwrap();
@@ -221,7 +221,11 @@ async fn a_brief_that_failed_placement_is_readable_by_handle_with_its_reason() {
         .registry
         .finish(
             &claimed,
-            &json!({"state": "failed", "reason": reason, "placement": true}),
+            &ai6::MissionOutcome::Failed(ai6::Ended {
+                reason: Some(reason.to_owned()),
+                placement: Some(true),
+                ..ai6::Ended::default()
+            }),
             false,
             None,
             Some("worker"),

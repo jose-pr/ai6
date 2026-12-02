@@ -168,8 +168,12 @@ pub(crate) async fn list_sleepers(
                     .iter()
                     .filter(|filed| {
                         filed.brief.source == ai6::SLEEPER_BRIEF_SOURCE
-                            && filed.brief.data.get("sleeper").and_then(|o| o.get("name"))
-                                == Some(&serde_json::json!(name))
+                            && filed
+                                .brief
+                                .data
+                                .sleeper
+                                .as_ref()
+                                .is_some_and(|origin| origin.name == *name)
                     })
                     .max_by_key(|filed| {
                         filed.brief.provenance.as_ref().map_or(0, |p| p.received_at)
@@ -183,8 +187,7 @@ pub(crate) async fn list_sleepers(
                         reason: filed
                             .outcome
                             .as_ref()
-                            .and_then(|outcome| outcome.get("reason"))
-                            .and_then(serde_json::Value::as_str)
+                            .and_then(ai6::MissionOutcome::reason)
                             .map(str::to_owned),
                     });
                 let mark = approval.as_ref().and_then(|a| a.mark.as_ref());

@@ -100,7 +100,14 @@ async fn follow_ups_are_numbered_by_their_ticket_and_linked_to_it() {
             .into_iter()
             .find(|brief| brief.key() == mission)
             .expect("the follow-up is queued");
-        assert_eq!(queued.data["follow_up"]["item"], "o/r#31");
+        assert_eq!(
+            queued
+                .data
+                .follow_up
+                .as_ref()
+                .map(|follow| follow.item.as_str()),
+            Some("o/r#31")
+        );
         assert_eq!(
             queued.provenance.unwrap().origin,
             Origin::Operator,

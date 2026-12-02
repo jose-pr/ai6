@@ -1,7 +1,6 @@
 //! Assessing Reports, with a stand-in charge: it calls the same functions the charge's tool and
 //! the gateway call, under its own name.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -101,7 +100,12 @@ fn mission(store: &dyn RegistryBackend, n: u32) -> String {
         .ingest_source_item("G", "github", &item, "station-a")
         .unwrap();
     let lease = store
-        .claim_with_lease(None, "station-a", DEFAULT_LEASE, BTreeMap::new())
+        .claim_with_lease(
+            None,
+            "station-a",
+            DEFAULT_LEASE,
+            crate::LeaseMeta::default(),
+        )
         .unwrap()
         .unwrap();
     lease.key().to_owned()
@@ -110,7 +114,7 @@ fn mission(store: &dyn RegistryBackend, n: u32) -> String {
 /// Settles the claimed Mission `uid`.
 fn settle(store: &dyn RegistryBackend, uid: &str, ok: bool) {
     let brief = store.read_claimed(uid).unwrap().unwrap();
-    let outcome = serde_json::json!({ "state": if ok { "done" } else { "failed" } });
+    let outcome = crate::MissionOutcome::bare(ok);
     assert!(
         store
             .finish(&brief, &outcome, ok, None, Some("station-a"))

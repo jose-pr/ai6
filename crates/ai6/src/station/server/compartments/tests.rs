@@ -9,7 +9,7 @@ use super::super::{ResumeMission, finalize_mission_resources, resume_mission};
 use super::*;
 use crate::directorates::m::config::{ConfigProvider, FileProvider};
 use crate::directorates::m::mission::MissionState;
-use crate::directorates::medical::exposure::{BRIEF_COMPARTMENT, BRIEF_EXPOSURE_KEY};
+use crate::directorates::medical::exposure::BRIEF_COMPARTMENT;
 use crate::directorates::registry::mission_issues::{
     IssueLink, LinkRelation, LinkState, OutboxEntry, OutboxKind,
 };
@@ -80,14 +80,14 @@ fn filed(state: &DaemonState, id: &str, operation: &str, finished: bool) -> Brie
             .intake
             .finish(
                 &queued,
-                &json!({
-                    "state": "done",
-                    "mission_id": id,
-                    "run_ids": ["provider-secret-run"],
-                    "agent": "008",
-                    "branch": "ai6/work",
-                    "summary": "the product text",
-                    "recovered_by": "station-secret",
+                &crate::MissionOutcome::Done(crate::Ended {
+                    agent: Some(Some("008".to_owned())),
+                    branch: Some(Some("ai6/work".to_owned())),
+                    mission_id: Some(id.to_owned()),
+                    run_ids: Some(vec![crate::RunId::try_new("provider-secret-run").unwrap()]),
+                    station: Some("station-secret".to_owned()),
+                    summary: Some("the product text".to_owned()),
+                    ..crate::Ended::default()
                 }),
                 true,
                 None,
@@ -521,7 +521,10 @@ fn a_text_past_the_compartment_s_bound_is_cut_with_a_marker() {
         .intake
         .finish(
             &queued,
-            &json!({"state": "done", "summary": "é".repeat(40)}),
+            &crate::MissionOutcome::Done(crate::Ended {
+                summary: Some("é".repeat(40)),
+                ..crate::Ended::default()
+            }),
             true,
             None,
             None,
@@ -772,11 +775,11 @@ mod over_mcp {
         assert_eq!(filed[0].operation_id, "B");
         assert_eq!(filed[0].proposer_agent_id, "licensed");
         assert_eq!(filed[0].parent_role, None);
-        assert_eq!(filed[0].brief.data["from_operation"], "G");
-        assert_eq!(filed[0].brief.data["compartment"], "KESTREL");
+        assert_eq!(filed[0].brief.data.from_operation.as_deref(), Some("G"));
+        assert_eq!(filed[0].brief.data.compartment.as_deref(), Some("KESTREL"));
         assert_eq!(
-            filed[0].brief.data[BRIEF_EXPOSURE_KEY],
-            json!([BRIEF_COMPARTMENT])
+            filed[0].brief.data.exposure,
+            Some(vec![BRIEF_COMPARTMENT.to_owned()])
         );
         assert!(
             state.intake.list_new().unwrap().is_empty(),

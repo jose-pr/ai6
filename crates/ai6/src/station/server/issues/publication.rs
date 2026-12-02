@@ -126,9 +126,7 @@ fn advance(desk: &IssueDesk, entry: &OutboxEntry) -> Result<(), String> {
     let mut brief = brief(entry, &request, id);
     brief.body = credentials::mask_tracker(state, &brief.body);
     // Distinguish a retry from the just-ended brief, without making another Mission.
-    brief
-        .data
-        .insert("asked_at".to_owned(), serde_json::json!(state.clock.now()));
+    brief.data.asked_at = Some(state.clock.now());
     brief.provenance = Some(
         Provenance::new(Origin::Review, &brief, &state.station_id, state.clock.now())
             .with_reference(format!("{REFERENCE}{}", brief.id)),
@@ -215,8 +213,8 @@ fn decision(filed: &FiledBrief) -> Option<(&str, Decision)> {
         return None;
     }
     let outcome = filed.outcome.as_ref()?;
-    let agent = outcome["agent"].as_str()?;
-    let report = unwrap_json_fence(outcome["final_report"].as_str()?);
+    let agent = outcome.agent()?;
+    let report = unwrap_json_fence(outcome.final_report()?);
     let decision = serde_json::from_str(report).ok()?;
     match &decision {
         Decision::Publish { text } if !text.trim().is_empty() => Some((agent, decision)),

@@ -6,10 +6,11 @@
 //! owe (`deliverables = [...]`) and a brief adds its own. The Station reads them back with the
 //! probes in `station::probes`; it never judges whether they are enough.
 
-use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::directorates::registry::brief_data::BriefData;
 
 /// The key of a brief's `data` that lists its deliverables, an array of strings.
 pub const BRIEF_DELIVERABLES_KEY: &str = "deliverables";
@@ -171,24 +172,10 @@ pub fn parse_all(texts: &[String]) -> Result<Vec<Deliverable>, InvalidDeliverabl
 /// # Errors
 ///
 /// The first one that is not a deliverable, in the brief's `data` or the role.
-pub fn declared(
-    role: &[String],
-    data: &BTreeMap<String, serde_json::Value>,
-) -> Result<Vec<Deliverable>, InvalidDeliverable> {
+pub fn declared(role: &[String], data: &BriefData) -> Result<Vec<Deliverable>, InvalidDeliverable> {
     let mut all = parse_all(role)?;
-    if let Some(value) = data.get(BRIEF_DELIVERABLES_KEY) {
-        let texts = value
-            .as_array()
-            .and_then(|items| {
-                items
-                    .iter()
-                    .map(|item| item.as_str().map(str::to_owned))
-                    .collect::<Option<Vec<_>>>()
-            })
-            .ok_or_else(|| {
-                InvalidDeliverable("a brief's deliverables are a list of text".to_owned())
-            })?;
-        all.extend(parse_all(&texts)?);
+    if let Some(texts) = &data.deliverables {
+        all.extend(parse_all(texts)?);
     }
     let mut seen = Vec::new();
     all.retain(|deliverable| {
@@ -245,17 +232,22 @@ mod tests {
 
     #[test]
     fn the_role_and_the_brief_both_declare_and_a_repeat_counts_once() {
-        let data = BTreeMap::from([(
-            BRIEF_DELIVERABLES_KEY.to_owned(),
-            serde_json::json!(["branch", "file:out.txt"]),
-        )]);
+        let data = BriefData {
+            deliverables: Some(vec!["branch".to_owned(), "file:out.txt".to_owned()]),
+            ..BriefData::default()
+        };
         let all = declared(&["branch".to_owned(), "approval".to_owned()], &data).unwrap();
         assert_eq!(
             all.iter().map(ToString::to_string).collect::<Vec<_>>(),
             ["branch", "approval", "file:out.txt"]
         );
-        let bad = BTreeMap::from([(BRIEF_DELIVERABLES_KEY.to_owned(), serde_json::json!("x"))]);
+        let bad = BriefData {
+            deliverables: Some(vec!["nope".to_owned()]),
+            ..BriefData::default()
+        };
         assert!(declared(&[], &bad).is_err());
+        // A brief whose deliverables are not a list of text does not decode at all.
+        assert!(serde_json::from_str::<BriefData>(r#"{"deliverables": "x"}"#).is_err());
     }
 
     #[test]

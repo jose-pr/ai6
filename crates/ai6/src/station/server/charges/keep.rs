@@ -18,6 +18,8 @@ use crate::directorates::m::compartments::{
 };
 use crate::directorates::m::knowledge::fenced;
 use crate::directorates::m::reports::ReportFiling;
+use crate::directorates::registry::brief_data::LeaseMeta;
+use crate::directorates::registry::outcome::{Ended, MissionOutcome};
 use crate::directorates::registry::reports::{ReportFiler, ReportScope};
 use crate::directorates::registry::runs::{RunError, RunRecord, RunResult, RunStatus};
 use crate::directorates::registry::store::{AuditRecord, LeaseRecovery};
@@ -457,10 +459,10 @@ impl AreaDesk {
     fn file_failed(&self, mission: &str, reason: &str) -> Result<&'static str, String> {
         let state = &self.state;
         let station = state.station_id.as_str();
-        let outcome = json!({
-            "state": "failed",
-            "reason": reason,
-            "settled_by": self.actor(),
+        let outcome = MissionOutcome::Failed(Ended {
+            reason: Some(reason.to_owned()),
+            settled_by: Some(self.actor()),
+            ..Ended::default()
         });
         let Some(filed) = state
             .intake
@@ -478,8 +480,7 @@ impl AreaDesk {
                 Ok("already filed failed")
             }
             "new" => {
-                let meta =
-                    std::collections::BTreeMap::from([("mission_id".to_owned(), json!(mission))]);
+                let meta = LeaseMeta::mission(mission);
                 let lease = state
                     .intake
                     .claim_with_lease(Some(mission), station, state.mission_lease(), meta)

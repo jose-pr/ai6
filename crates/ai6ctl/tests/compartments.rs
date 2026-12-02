@@ -145,7 +145,11 @@ async fn start() -> (String, String, oneshot::Sender<()>, tempfile::TempDir) {
     registry
         .finish(
             &brief,
-            &json!({"state": "done", "summary": "shipped", "branch": "ai6/work"}),
+            &ai6::MissionOutcome::Done(ai6::Ended {
+                branch: Some(Some("ai6/work".to_owned())),
+                summary: Some("shipped".to_owned()),
+                ..ai6::Ended::default()
+            }),
             true,
             None,
             None,

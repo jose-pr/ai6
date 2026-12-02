@@ -37,7 +37,7 @@ fn failed_start(held: &DaemonState, id: &str) -> String {
             Some(&key),
             &held.station_id,
             Duration::from_secs(60),
-            BTreeMap::new(),
+            crate::LeaseMeta::default(),
         )
         .unwrap()
         .unwrap();
@@ -45,7 +45,7 @@ fn failed_start(held: &DaemonState, id: &str) -> String {
     held.intake
         .finish(
             &claimed,
-            &serde_json::json!({"state": "failed"}),
+            &crate::MissionOutcome::bare(false),
             false,
             None,
             Some(&held.station_id),

@@ -272,7 +272,6 @@ fn station_scope(state: &DaemonState) -> String {
 
 #[cfg(all(test, feature = "cables-mcp"))]
 pub(super) mod tests {
-    use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
@@ -332,11 +331,12 @@ pub(super) mod tests {
         }))
         .unwrap();
         state.intake.submit_brief(&brief).unwrap();
-        let meta = BTreeMap::from([
-            ("mission_id".to_owned(), serde_json::json!(mission_id)),
-            ("operation".to_owned(), serde_json::json!(operation)),
-            ("agent".to_owned(), serde_json::json!("M")),
-        ]);
+        let meta = crate::LeaseMeta {
+            mission_id: Some((mission_id).to_string()),
+            operation: Some((operation).to_string()),
+            agent: Some(("M").to_string()),
+            ..crate::LeaseMeta::default()
+        };
         state
             .intake
             .claim_with_lease(Some(&brief.key()), &state.station_id, DEFAULT_LEASE, meta)

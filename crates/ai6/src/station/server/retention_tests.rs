@@ -52,7 +52,12 @@ fn settled(registry: &dyn TestRegistry, tag: &str, ago: i64, state: Option<&str>
         .unwrap()
         .key();
     registry
-        .claim_with_lease(Some(&uid), "station-a", DEFAULT_LEASE, BTreeMap::new())
+        .claim_with_lease(
+            Some(&uid),
+            "station-a",
+            DEFAULT_LEASE,
+            crate::LeaseMeta::default(),
+        )
         .unwrap()
         .unwrap();
     let at = (NOW - ago) as f64;
@@ -81,7 +86,7 @@ fn settled(registry: &dyn TestRegistry, tag: &str, ago: i64, state: Option<&str>
         registry
             .finish(
                 &claimed,
-                &serde_json::json!({"state": state}),
+                &crate::MissionOutcome::bare(state == "done"),
                 state == "done",
                 None,
                 Some("station-a"),

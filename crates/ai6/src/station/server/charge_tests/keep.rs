@@ -366,10 +366,11 @@ pub(super) fn seed_dark(state: &DaemonState, operation: &str, id: &str) -> Strin
     .unwrap();
     state.intake.submit_brief(&brief).unwrap();
     let key = brief.key();
-    let meta = std::collections::BTreeMap::from([
-        ("mission_id".to_owned(), json!(key)),
-        ("operation".to_owned(), json!(operation)),
-    ]);
+    let meta = crate::LeaseMeta {
+        mission_id: Some((key).to_string()),
+        operation: Some((operation).to_string()),
+        ..crate::LeaseMeta::default()
+    };
     state
         .intake
         .claim_with_lease(Some(&key), "elsewhere", Duration::from_millis(1), meta)
@@ -437,7 +438,7 @@ async fn m_settles_lost_missions_of_any_operation_and_the_board_shows_them_settl
     for key in [&ours, &other] {
         let filed = state.intake.filed_brief(key).unwrap().unwrap();
         assert_eq!(filed.state, "failed", "{key}");
-        assert_eq!(filed.outcome.as_ref().unwrap()["state"], "lost");
+        assert_eq!(filed.outcome.as_ref().unwrap().state(), "lost");
         let run = state.intake.latest_run(key).unwrap().unwrap();
         assert_eq!(run.result.unwrap().state, "failed", "{key}");
     }
@@ -732,10 +733,11 @@ fn seed_live_claim(state: &DaemonState, operation: &str, id: &str) -> String {
     .unwrap();
     state.intake.submit_brief(&brief).unwrap();
     let key = brief.key();
-    let meta = std::collections::BTreeMap::from([
-        ("mission_id".to_owned(), json!(key)),
-        ("operation".to_owned(), json!(operation)),
-    ]);
+    let meta = crate::LeaseMeta {
+        mission_id: Some((key).to_string()),
+        operation: Some((operation).to_string()),
+        ..crate::LeaseMeta::default()
+    };
     state
         .intake
         .claim_with_lease(Some(&key), "elsewhere", Duration::from_secs(600), meta)

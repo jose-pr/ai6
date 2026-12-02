@@ -125,12 +125,14 @@ use crate::directorates::q::safehouse::{SafeHouseCheckpoint, SafeHouseReport, Sa
 use crate::directorates::q::terminal::{DEFAULT_TERMINAL, HarnessStdio, Terminal, TerminalBridge};
 use crate::directorates::q::transport::TransportClient;
 use crate::directorates::registry::backend::*;
+use crate::directorates::registry::brief_data::LeaseMeta;
 use crate::directorates::registry::cables::{
     CableDelivery, CableEndpoint, CableHeldDelivery, CablePrincipal, CableRelay, CableRelayError,
     CableRelease, CableScope, CableSendRequest, CableTarget, CrossOperation,
 };
 use crate::directorates::registry::contexts::ContextOwner;
 use crate::directorates::registry::mission_ids::new_uid;
+use crate::directorates::registry::outcome::{Ended, MissionOutcome, TrialResult};
 use crate::directorates::registry::runs::{
     NewRun, PromptRecord, RunError, RunHistory, RunRecord, RunResult, RunStart, RunStatus,
     RunUpdate,
@@ -2226,19 +2228,10 @@ fn schedule_intake_once(state: &DaemonState) -> bool {
             continue;
         }
         if let Err(error) = ensure_leased_mission(state, lease) {
-            let _ = finish_intake_claim(
-                state,
-                lease,
-                &serde_json::json!({"state":"failed", "reason":error}),
-                false,
-            );
+            let _ = finish_intake_claim(state, lease, &MissionOutcome::failed(error), false);
             continue;
         }
-        let held = lease
-            .meta()
-            .get("mission_id")
-            .and_then(|id| id.as_str())
-            .unwrap_or(lease.key());
+        let held = lease.meta().mission_id.as_deref().unwrap_or(lease.key());
         if orphans.contains(held) {
             // Nothing runs for this claim, so renewing it would keep the brief from being placed.
             if lease.expires() <= unix_now() {
@@ -2291,10 +2284,7 @@ fn schedule_intake_once(state: &DaemonState) -> bool {
         let (operation_id, named_agent, role_id) = match resolve_brief_assignment(state, &brief) {
             Ok(assignment) => assignment,
             Err(error) => {
-                let meta = BTreeMap::from([(
-                    "mission_id".to_owned(),
-                    serde_json::json!(mission_id.as_str()),
-                )]);
+                let meta = LeaseMeta::mission(mission_id.as_str());
                 let claimed = state.intake.claim_with_lease(
                     Some(&brief.key()),
                     station,
@@ -2308,7 +2298,11 @@ fn schedule_intake_once(state: &DaemonState) -> bool {
                     let _ = finish_intake_claim(
                         state,
                         &lease,
-                        &serde_json::json!({"state":"failed", "reason":error, "placement": true}),
+                        &MissionOutcome::Failed(Ended {
+                            reason: Some(error),
+                            placement: Some(true),
+                            ..Ended::default()
+                        }),
                         false,
                     );
                 }
@@ -2337,14 +2331,13 @@ fn schedule_intake_once(state: &DaemonState) -> bool {
         if waits.is_some() {
             continue;
         }
-        let mut meta = BTreeMap::new();
-        meta.insert(
-            "mission_id".to_owned(),
-            serde_json::json!(mission_id.as_str()),
-        );
-        meta.insert("operation".to_owned(), serde_json::json!(operation_id));
-        meta.insert("agent".to_owned(), serde_json::json!(agent_id));
-        meta.insert("role".to_owned(), serde_json::json!(role_id));
+        let meta = LeaseMeta {
+            adopt: None,
+            agent: Some(agent_id.clone()),
+            mission_id: Some(mission_id.as_str().to_owned()),
+            operation: Some(operation_id.clone()),
+            role: Some(role_id.clone()),
+        };
         let lease = match state.intake.claim_with_lease(
             Some(&brief.key()),
             &execution_station,
@@ -2369,12 +2362,7 @@ fn schedule_intake_once(state: &DaemonState) -> bool {
                 (operation_id, agent_id, role_id),
             )
         {
-            let _ = finish_intake_claim(
-                state,
-                &lease,
-                &serde_json::json!({"state":"failed", "reason":error}),
-                false,
-            );
+            let _ = finish_intake_claim(state, &lease, &MissionOutcome::failed(error), false);
         }
         leases.push(lease);
     }
@@ -3792,26 +3780,20 @@ fn has_assignment_capacity(state: &DaemonState, operation_id: &str, agent_id: &s
         .filter(|lease| {
             !lease
                 .meta()
-                .get("mission_id")
-                .and_then(serde_json::Value::as_str)
+                .mission_id
+                .as_deref()
                 .is_some_and(|mission_id| waiting.contains(mission_id))
         })
         .collect();
     let station_leases = leases
         .iter()
-        .filter(|lease| {
-            lease
-                .meta()
-                .get("operation")
-                .and_then(serde_json::Value::as_str)
-                == Some(operation_id)
-        })
+        .filter(|lease| lease.meta().operation.as_deref() == Some(operation_id))
         .filter(|lease| {
             lease.station() != state.station_id
                 || !lease
                     .meta()
-                    .get("mission_id")
-                    .and_then(serde_json::Value::as_str)
+                    .mission_id
+                    .as_deref()
                     .is_some_and(|mission_id| active_mission_ids.contains(mission_id))
         })
         .count();
@@ -3827,19 +3809,13 @@ fn has_assignment_capacity(state: &DaemonState, operation_id: &str, agent_id: &s
     }
     let agent_leases = leases
         .iter()
-        .filter(|lease| {
-            lease
-                .meta()
-                .get("agent")
-                .and_then(serde_json::Value::as_str)
-                == Some(agent_id)
-        })
+        .filter(|lease| lease.meta().agent.as_deref() == Some(agent_id))
         .filter(|lease| {
             lease.station() != state.station_id
                 || !lease
                     .meta()
-                    .get("mission_id")
-                    .and_then(serde_json::Value::as_str)
+                    .mission_id
+                    .as_deref()
                     .is_some_and(|mission_id| active_mission_ids.contains(mission_id))
         })
         .count();
@@ -3969,8 +3945,8 @@ fn station_load(state: &DaemonState, leases: &[Lease], record: &StationRecord) -
         .filter(|lease| {
             lease
                 .meta()
-                .get("mission_id")
-                .and_then(serde_json::Value::as_str)
+                .mission_id
+                .as_deref()
                 .is_none_or(|mission_id| !waiting.contains(mission_id))
         })
         .count()
@@ -4409,8 +4385,8 @@ fn create_intake_mission(
 fn ensure_leased_mission(state: &DaemonState, lease: &Lease) -> Result<(), String> {
     let mission_id = lease
         .meta()
-        .get("mission_id")
-        .and_then(serde_json::Value::as_str)
+        .mission_id
+        .as_deref()
         .ok_or_else(|| "lease has no durable Mission ID".to_owned())?;
     let mission_id = MissionId::try_new(mission_id.to_owned())
         .map_err(|error| format!("lease has an invalid Mission ID: {error}"))?;
@@ -4440,15 +4416,9 @@ fn ensure_leased_mission(state: &DaemonState, lease: &Lease) -> Result<(), Strin
         }
     }
     let assignment = match (
-        lease
-            .meta()
-            .get("operation")
-            .and_then(serde_json::Value::as_str),
-        lease
-            .meta()
-            .get("agent")
-            .and_then(serde_json::Value::as_str),
-        lease.meta().get("role").and_then(serde_json::Value::as_str),
+        lease.meta().operation.as_deref(),
+        lease.meta().agent.as_deref(),
+        lease.meta().role(),
     ) {
         (Some(operation), Some(agent), role) => {
             let operation = state
@@ -4483,7 +4453,7 @@ fn ensure_leased_mission(state: &DaemonState, lease: &Lease) -> Result<(), Strin
 }
 
 fn finish_terminal_intake_claim(state: &DaemonState, lease: &Lease) -> Option<()> {
-    let mission_id = lease.meta().get("mission_id")?.as_str()?;
+    let mission_id = lease.meta().mission_id.as_deref()?;
     let mission = state.missions.lock().ok()?.get(mission_id).cloned()?;
     if !is_terminal_state(mission.state) {
         return None;
@@ -4495,50 +4465,61 @@ fn finish_terminal_intake_claim(state: &DaemonState, lease: &Lease) -> Option<()
 }
 
 /// The outcome filed for a Mission that ended.
-fn terminal_outcome(state: &DaemonState, mission_id: &str, mission: &Mission) -> serde_json::Value {
-    let mut outcome = serde_json::json!({
-        "state": format!("{:?}", mission.state).to_lowercase(),
-        "mission_id": mission.mission_id.as_str(),
-        "run_ids": mission.run_ids,
-        "agent": mission.agent_id,
-        "branch": mission.safe_house.as_ref().map(|safe_house| safe_house.branch.clone()),
-        "starting_commit": mission.safe_house.as_ref().and_then(|house| house.base.as_deref()),
-        "denials": mission.denials,
-    });
+fn terminal_outcome(state: &DaemonState, mission_id: &str, mission: &Mission) -> MissionOutcome {
+    let mut ended = Ended {
+        agent: Some(mission.agent_id.clone()),
+        branch: Some(
+            mission
+                .safe_house
+                .as_ref()
+                .and_then(|safe_house| safe_house.branch.clone()),
+        ),
+        denials: Some(mission.denials.clone()),
+        mission_id: Some(mission.mission_id.as_str().to_owned()),
+        run_ids: Some(mission.run_ids.clone()),
+        starting_commit: Some(
+            mission
+                .safe_house
+                .as_ref()
+                .and_then(|house| house.base.clone()),
+        ),
+        ..Ended::default()
+    };
     if let Some(trial) = &mission.trial {
-        outcome["trial"] = serde_json::json!({
-            "passed": mission.trial_passed,
-            "baseline": trial.commit.as_deref().unwrap_or("starting commit unavailable"),
+        ended.trial = Some(TrialResult {
+            baseline: trial
+                .commit
+                .clone()
+                .unwrap_or_else(|| "starting commit unavailable".to_owned()),
+            passed: mission.trial_passed,
         });
     }
     match (&mission.failure, &mission.reported_failure) {
         (Some(reason), _) => {
-            outcome["reason"] = serde_json::json!(credentials::mask(state, mission_id, reason));
+            ended.reason = Some(credentials::mask(state, mission_id, reason));
         }
         (None, Some(said)) => {
-            outcome["reason"] = serde_json::json!(credentials::mask(state, mission_id, said));
-            outcome[standing::HARNESS_SAID] = serde_json::json!(true);
+            ended.reason = Some(credentials::mask(state, mission_id, said));
+            ended.reason_from_harness = Some(true);
         }
         (None, None) if mission.state == MissionState::Failed => {
-            outcome["reason"] =
-                serde_json::json!("its harness reported a failure and said no more");
+            ended.reason = Some("its harness reported a failure and said no more".to_owned());
         }
         (None, None) => {}
     }
     if let Some(hold) = run_hold(state, mission_id) {
         if let Ok(Some(report)) = state.intake.final_report(&hold.id) {
-            outcome["final_report"] =
-                serde_json::json!(credentials::mask(state, mission_id, &report.text));
+            ended.final_report = Some(credentials::mask(state, mission_id, &report.text));
         }
         if let Ok(Some(verdict)) = state
             .intake
             .run(&hold.id)
             .map(|record| record.and_then(|record| record.verdict))
         {
-            outcome["verdict"] = serde_json::json!(verdict);
+            ended.verdict = Some(verdict);
         }
     }
-    outcome
+    MissionOutcome::ended(mission.state, ended)
 }
 
 /// Makes the Registry's brief agree with a Mission that ended here after the Registry had let go
@@ -4572,7 +4553,7 @@ fn file_settled_brief(state: &DaemonState, mission_id: &str) -> std::io::Result<
             refiled
         }
         "new" => {
-            let meta = BTreeMap::from([("mission_id".to_owned(), serde_json::json!(mission_id))]);
+            let meta = LeaseMeta::mission(mission_id);
             let Some(lease) = state.intake.claim_with_lease(
                 Some(mission_id),
                 &state.station_id,
@@ -4603,7 +4584,7 @@ fn file_settled_brief(state: &DaemonState, mission_id: &str) -> std::io::Result<
 fn finish_intake_claim(
     state: &DaemonState,
     lease: &Lease,
-    outcome: &serde_json::Value,
+    outcome: &MissionOutcome,
     ok: bool,
 ) -> Option<()> {
     let brief = state.intake.read_claimed(lease.key()).ok()??;
@@ -12186,11 +12167,12 @@ queue = 1
         let root = tempfile::tempdir().unwrap();
         let state = capacity_test_state(root.path(), 1, 1);
         let key = queue_brief(&state, "mission-1", Some("007"));
-        let meta = BTreeMap::from([
-            ("mission_id".to_owned(), serde_json::json!("mission-1")),
-            ("operation".to_owned(), serde_json::json!("G")),
-            ("agent".to_owned(), serde_json::json!("007")),
-        ]);
+        let meta = crate::LeaseMeta {
+            mission_id: Some(("mission-1").to_string()),
+            operation: Some(("G").to_string()),
+            agent: Some(("007").to_string()),
+            ..crate::LeaseMeta::default()
+        };
         state
             .intake
             .claim_with_lease(Some(&key), "test", state.mission_lease(), meta)
@@ -13165,9 +13147,9 @@ queue = 1
             "test"
         );
         let lease = state.intake.lease("manual--brief-1").unwrap().unwrap();
-        assert_eq!(lease.meta()["operation"], "G");
-        assert_eq!(lease.meta()["agent"], "007");
-        assert!(lease.meta().get("operation_id").is_none());
+        assert_eq!(lease.meta().operation.as_deref(), Some("G"));
+        assert_eq!(lease.meta().agent.as_deref(), Some("007"));
+
         assert_eq!(
             state
                 .missions
@@ -13220,15 +13202,20 @@ queue = 1
         schedule_intake_once(&state);
         let done = dir.join("registry").join("done");
         assert!(done.join("manual--brief-1.json").is_file());
-        let outcome: serde_json::Value =
-            serde_json::from_slice(&fs::read(done.join("manual--brief-1.outcome.json")).unwrap())
-                .unwrap();
-        assert_eq!(outcome["state"], "done");
-        assert_eq!(outcome["mission_id"], mission_id);
-        assert_eq!(outcome["agent"], "007");
+        let outcome = MissionOutcome::from_text(
+            &fs::read(done.join("manual--brief-1.outcome.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(outcome.state(), "done");
+        assert_eq!(outcome.mission_id(), Some(mission_id));
+        assert_eq!(outcome.agent(), Some("007"));
         assert_eq!(
-            outcome["denials"],
-            serde_json::json!([{"tool": "Write", "target": "/w/a.txt", "policy": "rules"}])
+            outcome.as_ended().and_then(|ended| ended.denials.clone()),
+            Some(vec![Denial::named(
+                "Write",
+                Some("/w/a.txt".to_owned()),
+                "rules"
+            )])
         );
         assert!(!claimed.exists());
 
@@ -13307,7 +13294,7 @@ queue = 1
         schedule_intake_once(&state);
         let mission_id = brief.key();
         let lease = state.intake.lease(&mission_id).unwrap().unwrap();
-        assert_eq!(lease.meta()["agent"], "007");
+        assert_eq!(lease.meta().agent.as_deref(), Some("007"));
         schedule_queued_once(&state).await;
         wait_for_state(&state, &mission_id, MissionState::Blocked).await;
         let run = state.intake.latest_run(&mission_id).unwrap().unwrap();
@@ -13405,11 +13392,12 @@ queue = 1
                 Some("manual--busy"),
                 "worker-a",
                 DEFAULT_LEASE,
-                BTreeMap::from([
-                    ("mission_id".to_owned(), serde_json::json!("manual--busy")),
-                    ("operation".to_owned(), serde_json::json!("G")),
-                    ("agent".to_owned(), serde_json::json!("007")),
-                ]),
+                crate::LeaseMeta {
+                    mission_id: Some(("manual--busy").to_string()),
+                    operation: Some(("G").to_string()),
+                    agent: Some(("007").to_string()),
+                    ..crate::LeaseMeta::default()
+                },
             )
             .unwrap()
             .unwrap();
@@ -13451,8 +13439,8 @@ queue = 1
 
         let target = state.intake.lease("manual--target").unwrap().unwrap();
         assert_eq!(target.station(), "worker-b");
-        assert_eq!(target.meta()["operation"], "G");
-        assert_eq!(target.meta()["agent"], "007");
+        assert_eq!(target.meta().operation.as_deref(), Some("G"));
+        assert_eq!(target.meta().agent.as_deref(), Some("007"));
         let second_target = state.intake.lease("manual--target-2").unwrap().unwrap();
         assert_eq!(
             second_target.station(),
@@ -13565,7 +13553,7 @@ queue = 1
             .unwrap()
             .expect("the brief is placed rather than failed for want of a local handler");
         assert_eq!(lease.station(), "worker-b");
-        assert_eq!(lease.meta()["agent"], "007");
+        assert_eq!(lease.meta().agent.as_deref(), Some("007"));
     }
 
     #[cfg(feature = "sqlite")]
@@ -15608,16 +15596,13 @@ handler = \"mock-agent\"
             stations: Vec::new(),
             priority: 0,
             url: None,
-            data: BTreeMap::new(),
+            data: crate::BriefData::default(),
             created: String::new(),
             version: 1,
             provenance: None,
         };
         assert!(medical::brief_exposure(&brief, &Default::default()).is_empty());
-        brief.data.insert(
-            "exposure".to_owned(),
-            serde_json::json!(["brief:source", "cable:008"]),
-        );
+        brief.data.exposure = Some(vec!["brief:source".to_owned(), "cable:008".to_owned()]);
         assert_eq!(
             medical::brief_exposure(&brief, &Default::default()),
             ["brief:source", "cable:008"]
@@ -15642,7 +15627,7 @@ handler = \"mock-agent\"
             stations: Vec::new(),
             priority: 0,
             url: None,
-            data: BTreeMap::new(),
+            data: crate::BriefData::default(),
             created: String::new(),
             version: 1,
             provenance: None,

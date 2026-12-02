@@ -8,8 +8,10 @@ use uuid::Uuid;
 
 use super::backend::RegistryBackend;
 use super::logbook::Severity;
+use super::outcome::MissionOutcome;
 use super::reports::{Report, ReportFiler, ReportFilter, ReportLink, ReportScope, ReportState};
 use super::store::{AuditRecord, FiledBrief, hex_digest};
+use crate::directorates::m::identity::RunId;
 
 /// The changes made in one Operation, and the records that could not be filled.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -165,23 +167,19 @@ fn file_outcome(
     // mask credentials there, and earlier archived outcomes are copied as filed.
     let outcome = filed.outcome.as_ref();
     let text = outcome
-        .and_then(|outcome| outcome["final_report"].as_str())
+        .and_then(MissionOutcome::final_report)
         .filter(|text| !text.trim().is_empty())
         .ok_or("the filed outcome has no final report")?;
     let agent = outcome
-        .and_then(|outcome| outcome["agent"].as_str())
+        .and_then(MissionOutcome::agent)
         .or(filed.brief.agent.as_deref())
         .filter(|agent| !agent.trim().is_empty())
         .ok_or("the filed outcome and brief name no Agent")?;
     let run = outcome
-        .and_then(|outcome| {
-            outcome
-                .get("run_ids")
-                .or_else(|| outcome.get("session_ids"))
-        })
-        .and_then(serde_json::Value::as_array)
+        .and_then(MissionOutcome::as_ended)
+        .and_then(|ended| ended.run_ids.as_ref())
         .and_then(|ids| ids.last())
-        .and_then(serde_json::Value::as_str)
+        .map(RunId::as_str)
         .filter(|run| !run.trim().is_empty())
         .unwrap_or(mission);
     let mut report = Report::new(
@@ -218,7 +216,7 @@ fn file_outcome(
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use crate::directorates::registry::outcome::Ended;
 
     use super::*;
     use crate::bounds::{Limit, TimeLimit};
@@ -235,7 +233,7 @@ mod tests {
         store: &dyn RegistryBackend,
         operation: &str,
         id: &str,
-        outcome: serde_json::Value,
+        outcome: MissionOutcome,
     ) -> String {
         let mut source = brief(id);
         source.operation = Some(operation.to_owned());
@@ -259,7 +257,11 @@ mod tests {
             ..RegistryLimits::default()
         });
         let store = registry.as_ref();
-        let outcome = json!({"agent": "007", "final_report": "Done."});
+        let outcome = MissionOutcome::Done(Ended {
+            agent: Some(Some("007".to_owned())),
+            final_report: Some("Done.".to_owned()),
+            ..Ended::default()
+        });
         let missions: Vec<String> = ["one", "two", "three"]
             .into_iter()
             .map(|id| finish(store, "G", id, outcome.clone()))
@@ -289,12 +291,14 @@ mod tests {
             ..RegistryLimits::default()
         });
         let store = registry.as_ref();
-        let outcome = json!({
-            "agent": "007", "session_ids": ["old-run"],
-            "final_report": "The recovered message."
+        let outcome = MissionOutcome::Done(Ended {
+            agent: Some(Some("007".to_owned())),
+            run_ids: Some(vec![RunId::try_new("old-run").unwrap()]),
+            final_report: Some("The recovered message.".to_owned()),
+            ..Ended::default()
         });
         let mission = finish(store, "G", "finished", outcome.clone());
-        let missing = finish(store, "G", "unrecorded", json!({}));
+        let missing = finish(store, "G", "unrecorded", MissionOutcome::bare(true));
         let outside = finish(store, "L", "outside", outcome);
         let old_handle = store
             .filed_brief(&mission)

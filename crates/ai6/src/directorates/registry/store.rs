@@ -28,6 +28,7 @@ use crate::directorates::registry::limits::{
     LiveLimits, ProposalLimits, RegistryLimits, StationLimits,
 };
 use crate::directorates::registry::mission_ids::{self, MissionBook, MissionEntry, MissionHandle};
+use crate::directorates::registry::outcome::{MissionOutcome, read_outcome};
 use crate::directorates::registry::sources::{SOURCE_BRIEF_PREFIX, settle_report};
 use crate::directorates::registry::timeline::{TimelineEvent, record_event_locked};
 
@@ -84,7 +85,7 @@ pub struct Brief {
     pub url: Option<String>,
     /// Source-specific metadata.
     #[serde(default)]
-    pub data: BTreeMap<String, serde_json::Value>,
+    pub data: super::brief_data::BriefData,
     /// ISO 8601 creation time used for stable intake ordering.
     #[serde(default)]
     pub created: String,
@@ -437,7 +438,7 @@ pub struct Lease {
     pub(super) station: String,
     pub(super) expires: f64,
     pub(super) number: u32,
-    pub(super) meta: BTreeMap<String, serde_json::Value>,
+    pub(super) meta: super::brief_data::LeaseMeta,
 }
 
 impl PartialEq for Lease {
@@ -471,7 +472,7 @@ impl Lease {
     }
 
     /// Returns the assignment metadata shared with other Registry users.
-    pub fn meta(&self) -> &BTreeMap<String, serde_json::Value> {
+    pub fn meta(&self) -> &super::brief_data::LeaseMeta {
         &self.meta
     }
 }
@@ -649,7 +650,7 @@ struct LeaseRecord {
     expires: f64,
     number: u32,
     #[serde(default)]
-    meta: BTreeMap<String, serde_json::Value>,
+    meta: super::brief_data::LeaseMeta,
 }
 
 impl LeaseRecord {
@@ -742,6 +743,40 @@ impl FileRegistry {
         let queue = self.root.join("new");
         fs::create_dir_all(&queue).unwrap();
         fs::write(queue.join(format!("{key}.json")), record).unwrap();
+    }
+
+    /// Files `brief` and `outcome` as stored texts in `state` (`done` or `failed`), as an older
+    /// Station left them.
+    #[cfg(test)]
+    pub(crate) fn drop_filed(&self, key: &str, state: &str, brief: &str, outcome: &str) {
+        let directory = self.root.join(state);
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join(format!("{key}.json")), brief).unwrap();
+        fs::write(directory.join(format!("{key}.outcome.json")), outcome).unwrap();
+    }
+
+    /// The stored text of the outcome filed under `key`.
+    #[cfg(test)]
+    pub(crate) fn stored_outcome(&self, key: &str) -> Option<String> {
+        ["done", "failed"].iter().find_map(|state| {
+            fs::read_to_string(self.root.join(state).join(format!("{key}.outcome.json"))).ok()
+        })
+    }
+
+    /// The stored text of the brief under `key`, in whatever state it is.
+    #[cfg(test)]
+    pub(crate) fn stored_brief(&self, key: &str) -> Option<String> {
+        BRIEF_STATES.iter().find_map(|state| {
+            fs::read_to_string(self.root.join(state).join(format!("{key}.json"))).ok()
+        })
+    }
+
+    /// The stored text of the lease metadata of `key`.
+    #[cfg(test)]
+    pub(crate) fn stored_lease_meta(&self, key: &str) -> Option<String> {
+        let bytes = fs::read(self.root.join("leases").join(format!("{key}.json"))).ok()?;
+        let record: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+        Some(record["meta"].to_string())
     }
 
     /// Allots under the Registry lock the caller holds.
@@ -1186,7 +1221,7 @@ pub struct FiledBrief {
     /// How many times it was claimed.
     pub runs: u32,
     /// The outcome filed for it, once it finished.
-    pub outcome: Option<serde_json::Value>,
+    pub outcome: Option<MissionOutcome>,
 }
 
 /// What a search of the Mission briefs asks. Every field that is set must match; none set
@@ -1251,12 +1286,7 @@ impl BriefSearch {
         }
         if let Some(wanted) = &self.ticket {
             let wanted = wanted.trim_start_matches('#').to_lowercase();
-            let source_item = brief
-                .data
-                .get("source")
-                .or_else(|| brief.data.get("follow_up"))
-                .and_then(|source| source.get("item"))
-                .and_then(serde_json::Value::as_str);
+            let source_item = brief.data.item();
             let found = [Some(brief.id.as_str()), source_item]
                 .into_iter()
                 .flatten()
@@ -1276,7 +1306,7 @@ impl BriefSearch {
                 brief.body
             );
             if let Some(outcome) = &filed.outcome {
-                push_texts(outcome, &mut haystack);
+                outcome.push_texts(&mut haystack);
             }
             let haystack = haystack.to_lowercase();
             if !words
@@ -1290,30 +1320,15 @@ impl BriefSearch {
     }
 }
 
-/// Appends every string in `value` to `into`, one to a line.
-fn push_texts(value: &serde_json::Value, into: &mut String) {
-    match value {
-        serde_json::Value::String(text) => {
-            into.push('\n');
-            into.push_str(text);
-        }
-        serde_json::Value::Array(items) => items.iter().for_each(|item| push_texts(item, into)),
-        serde_json::Value::Object(fields) => {
-            fields.values().for_each(|item| push_texts(item, into));
-        }
-        _ => {}
-    }
-}
-
 /// What [`BriefStore::reenter_brief`] did.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reentry {
     /// Queued again as its Mission's next run; the brief as queued.
-    Queued(Brief),
+    Queued(Box<Brief>),
     /// The Mission's brief as filed, left as it was: queued, held or claimed, or finished and
     /// not to be replaced.
-    Unchanged(FiledBrief),
+    Unchanged(Box<FiledBrief>),
     /// The entry names no Mission, or its Mission has no brief.
     Unknown,
 }
@@ -1470,7 +1485,7 @@ pub trait BriefStore {
         key: Option<&str>,
         station: &str,
         duration: Duration,
-        meta: BTreeMap<String, serde_json::Value>,
+        meta: super::brief_data::LeaseMeta,
     ) -> io::Result<Option<Lease>>;
 
     /// Reads a brief's lease, if the Registry has one.
@@ -1537,22 +1552,22 @@ pub trait BriefStore {
         lease: &Lease,
         station: &str,
         duration: Duration,
-        meta: BTreeMap<String, serde_json::Value>,
+        meta: super::brief_data::LeaseMeta,
     ) -> io::Result<Option<Lease>>;
 
     /// Files an outcome for a brief, refusing to finish a claim held by another station.
     ///
-    /// The outcome must be a JSON object. When `station` is provided, a missing or differently
+    /// When `station` is provided, a missing or differently
     /// owned lease returns `false`; otherwise the brief and outcome are filed as done or
     /// failed, with an optional transcript, and `true` is returned.
     ///
     /// # Errors
     ///
-    /// Returns an error for a non-object outcome or Registry I/O and serialization failures.
+    /// Returns an error for Registry I/O and serialization failures.
     fn finish(
         &self,
         brief: &Brief,
-        outcome: &serde_json::Value,
+        outcome: &MissionOutcome,
         ok: bool,
         transcript: Option<&[u8]>,
         station: Option<&str>,
@@ -1571,8 +1586,8 @@ pub trait BriefStore {
     ///
     /// # Errors
     ///
-    /// Returns an error for an invalid key or outcome, or Registry I/O failures.
-    fn refile_lost(&self, key: &str, outcome: &serde_json::Value, ok: bool) -> io::Result<bool>;
+    /// Returns an error for an invalid key or Registry I/O failures.
+    fn refile_lost(&self, key: &str, outcome: &MissionOutcome, ok: bool) -> io::Result<bool>;
 
     /// The briefs of `operation`, newest first, at most `limit` of them. Every brief is read to
     /// find them, up to `[registry.limits.briefs] records` per state.
@@ -1668,8 +1683,9 @@ impl FileRegistry {
             self.attach_spent_provenance(state, &mut brief);
         }
         let outcome = match fs::read(self.root.join(state).join(format!("{key}.outcome.json"))) {
-            Ok(bytes) => serde_json::from_slice(&bytes).ok(),
-            Err(_) => None,
+            Ok(bytes) => Some(read_outcome(&bytes, "filed outcome")?),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
         };
         Ok(Some(FiledBrief {
             brief,
@@ -1691,19 +1707,13 @@ impl BriefStore for FileRegistry {
         Ok(None)
     }
 
-    fn refile_lost(&self, key: &str, outcome: &serde_json::Value, ok: bool) -> io::Result<bool> {
+    fn refile_lost(&self, key: &str, outcome: &MissionOutcome, ok: bool) -> io::Result<bool> {
         validate_registry_key(key)?;
-        if !outcome.is_object() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Registry outcomes must be JSON objects",
-            ));
-        }
         let _registry_lock = self.lock()?;
         let Some(filed) = self.filed_in("failed", key)? else {
             return Ok(false);
         };
-        if !is_lost(filed.outcome.as_ref()) {
+        if !filed.outcome.as_ref().is_some_and(MissionOutcome::is_lost) {
             return Ok(false);
         }
         let failed = self.root.join("failed");
@@ -2215,7 +2225,7 @@ impl BriefStore for FileRegistry {
             return Ok(Reentry::Unknown);
         };
         if !matches!(filed.state.as_str(), "done" | "failed") || !again(&filed.brief) {
-            return Ok(Reentry::Unchanged(filed));
+            return Ok(Reentry::Unchanged(Box::new(filed)));
         }
         // Queued first: a crash before the old record goes leaves it finished and queued, as a
         // brief finished without a claim is, never neither.
@@ -2233,7 +2243,7 @@ impl BriefStore for FileRegistry {
                 Err(error) => return Err(error),
             }
         }
-        Ok(Reentry::Queued(entered))
+        Ok(Reentry::Queued(Box::new(entered)))
     }
 
     fn retarget_queued_brief(&self, brief: &Brief, entry: &MissionEntry) -> io::Result<bool> {
@@ -2288,7 +2298,7 @@ impl BriefStore for FileRegistry {
         key: Option<&str>,
         station: &str,
         duration: Duration,
-        meta: BTreeMap<String, serde_json::Value>,
+        meta: super::brief_data::LeaseMeta,
     ) -> io::Result<Option<Lease>> {
         if station.trim().is_empty() || duration.is_zero() {
             return Err(io::Error::new(
@@ -2511,7 +2521,7 @@ impl BriefStore for FileRegistry {
         lease: &Lease,
         station: &str,
         duration: Duration,
-        meta: BTreeMap<String, serde_json::Value>,
+        meta: super::brief_data::LeaseMeta,
     ) -> io::Result<Option<Lease>> {
         validate_registry_key(lease.key())?;
         if station.trim().is_empty() || duration.is_zero() {
@@ -2535,7 +2545,7 @@ impl BriefStore for FileRegistry {
         let mut handed = lease.clone();
         handed.station = station.to_owned();
         handed.expires = now + duration.as_secs_f64();
-        handed.meta.extend(meta);
+        handed.meta = handed.meta.merged(meta);
         let bytes =
             serde_json::to_vec(&LeaseRecord::from_lease(&handed)).map_err(io::Error::other)?;
         self.write_atomic(
@@ -2551,17 +2561,11 @@ impl BriefStore for FileRegistry {
     fn finish(
         &self,
         brief: &Brief,
-        outcome: &serde_json::Value,
+        outcome: &MissionOutcome,
         ok: bool,
         transcript: Option<&[u8]>,
         station: Option<&str>,
     ) -> io::Result<bool> {
-        if !outcome.is_object() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Registry outcomes must be JSON objects",
-            ));
-        }
         let _registry_lock = self.lock()?;
         if let Some(station) = station {
             let key = brief.key();
@@ -3723,18 +3727,16 @@ fn validate_audit_action(action: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether `outcome` is the one [`lost_outcome`] files.
-pub(super) fn is_lost(outcome: Option<&serde_json::Value>) -> bool {
-    outcome.is_some_and(|outcome| outcome["state"] == "lost")
-}
-
 /// The outcome filed for a brief whose last allowed run was lost with its Station.
-pub(super) fn lost_outcome(lease: &Lease, by: &str) -> serde_json::Value {
-    serde_json::json!({
-        "state": "lost",
-        "reason": format!("station {} went dark; {} attempts spent", lease.station(), lease.number()),
-        "recovered_by": by,
-    })
+pub(super) fn lost_outcome(lease: &Lease, by: &str) -> MissionOutcome {
+    MissionOutcome::lost(
+        format!(
+            "station {} went dark; {} attempts spent",
+            lease.station(),
+            lease.number()
+        ),
+        by,
+    )
 }
 
 /// The stored form of a check-in: `info` without its reserved keys, stamped with the
@@ -4042,7 +4044,7 @@ fn persist_within(
 pub(super) fn finish_locked(
     registry: &FileRegistry,
     brief: &Brief,
-    outcome: &serde_json::Value,
+    outcome: &MissionOutcome,
     ok: bool,
     transcript: Option<&[u8]>,
 ) -> io::Result<()> {
@@ -4058,7 +4060,7 @@ pub(super) fn finish_locked(
     let outcome_path = root.join(state).join(format!("{key}.outcome.json"));
     registry.write_atomic(
         &outcome_path,
-        &serde_json::to_vec_pretty(outcome).map_err(io::Error::other)?,
+        &outcome.to_pretty().map_err(io::Error::other)?,
     )?;
     if let Some(transcript) = transcript {
         registry.write_atomic(&root.join(state).join(format!("{key}.log")), transcript)?;
@@ -4363,12 +4365,21 @@ mod tests {
     }
 
     use super::*;
+    use crate::directorates::registry::brief_data::LeaseMeta;
     use crate::directorates::registry::cables::{
         CableDraft, CableRecipient, CableScope, CableTarget,
     };
+    use crate::directorates::registry::outcome::Ended;
     use crate::directorates::registry::sources::SourceItem;
     use crate::directorates::registry::suite::{Store, backend_tests, brief, lapse};
     use std::fs;
+
+    fn done_outcome(mission: &str) -> MissionOutcome {
+        MissionOutcome::Done(Ended {
+            mission_id: Some(mission.to_owned()),
+            ..Ended::default()
+        })
+    }
 
     fn test_cable(id: &str, key: &str, body: &str, run_id: &str) -> Cable {
         Cable::try_new(
@@ -4425,7 +4436,7 @@ mod tests {
                 stations: Vec::new(),
                 priority: 0,
                 url: None,
-                data: BTreeMap::new(),
+                data: crate::BriefData::default(),
                 created: String::new(),
                 version: 1,
                 provenance: None,
@@ -4902,7 +4913,7 @@ mod tests {
             stations: Vec::new(),
             priority: 0,
             url: None,
-            data: BTreeMap::new(),
+            data: crate::BriefData::default(),
             created: String::new(),
             version: 1,
             provenance: None,
@@ -4977,8 +4988,10 @@ mod tests {
     fn a_leased_claim_is_listed_and_renewed_only_by_its_holder(store: &dyn Store) {
         let registry = store.handle();
         registry.submit_brief(&brief("brief-1")).unwrap();
-        let mut meta = BTreeMap::new();
-        meta.insert("operation".to_owned(), serde_json::json!("operation-01"));
+        let meta = LeaseMeta {
+            operation: Some("operation-01".to_owned()),
+            ..LeaseMeta::default()
+        };
 
         let lease = registry
             .claim_with_lease(None, "operation-01", DEFAULT_LEASE, meta.clone())
@@ -5042,7 +5055,7 @@ mod tests {
                 Some(&worked.key()),
                 "station-a",
                 Duration::from_secs(60),
-                BTreeMap::new(),
+                crate::LeaseMeta::default(),
             )
             .unwrap()
             .unwrap();
@@ -5051,7 +5064,10 @@ mod tests {
         registry
             .finish(
                 &claimed.brief,
-                &serde_json::json!({"state": "done", "branch": "work"}),
+                &crate::MissionOutcome::Done(crate::Ended {
+                    branch: Some(Some("work".to_owned())),
+                    ..crate::Ended::default()
+                }),
                 true,
                 None,
                 Some("station-a"),
@@ -5059,7 +5075,7 @@ mod tests {
             .unwrap();
         let done = registry.filed_brief(&worked.key()).unwrap().unwrap();
         assert_eq!((done.state.as_str(), done.runs), ("done", 1));
-        assert_eq!(done.outcome.unwrap()["branch"], "work");
+        assert_eq!(done.outcome.unwrap().branch(), Some("work"));
 
         let elsewhere = of("elsewhere", "C");
         registry.submit_brief(&elsewhere).unwrap();
@@ -5088,7 +5104,12 @@ mod tests {
         );
         assert!(registry.cancel_requests().unwrap().is_empty());
         registry
-            .claim_with_lease(Some(&key), "worker", DEFAULT_LEASE, BTreeMap::new())
+            .claim_with_lease(
+                Some(&key),
+                "worker",
+                DEFAULT_LEASE,
+                crate::LeaseMeta::default(),
+            )
             .unwrap()
             .unwrap();
         assert!(registry.request_cancel(&key, 10.0).unwrap());
@@ -5107,7 +5128,7 @@ mod tests {
             registry
                 .finish(
                     &claimed,
-                    &serde_json::json!({"state": "failed"}),
+                    &crate::MissionOutcome::bare(false),
                     false,
                     None,
                     Some("worker")
@@ -5129,12 +5150,12 @@ mod tests {
                 Some(&brief.key()),
                 "operation-01",
                 DEFAULT_LEASE,
-                BTreeMap::new(),
+                crate::LeaseMeta::default(),
             )
             .unwrap()
             .unwrap();
 
-        let outcome = serde_json::json!({"state": "done", "mission_id": "mission-1"});
+        let outcome = done_outcome("mission-1");
         assert!(
             !registry
                 .finish(
@@ -5164,13 +5185,6 @@ mod tests {
         let finished = store.handle().unreported_source_briefs().unwrap();
         assert_eq!(finished.len(), 1);
         assert_eq!((finished[0].ok, &finished[0].outcome), (true, &outcome));
-        assert_eq!(
-            registry
-                .finish(&brief, &serde_json::json!("done"), true, None, None)
-                .unwrap_err()
-                .kind(),
-            io::ErrorKind::InvalidInput
-        );
     }
 
     fn a_brief_filed_lost_is_refiled_only_as_lost(store: &dyn Store) {
@@ -5179,11 +5193,16 @@ mod tests {
             .ingest_source_item("G", "github", &source_item("o/r#lost"), "station-a")
             .unwrap();
         let lease = registry
-            .claim_with_lease(None, "operation-01", DEFAULT_LEASE, BTreeMap::new())
+            .claim_with_lease(
+                None,
+                "operation-01",
+                DEFAULT_LEASE,
+                crate::LeaseMeta::default(),
+            )
             .unwrap()
             .unwrap();
         let key = lease.key().to_owned();
-        let done = serde_json::json!({"state": "done"});
+        let done = MissionOutcome::bare(true);
         assert!(
             !registry.refile_lost(&key, &done, true).unwrap(),
             "a claimed brief is not filed lost"
@@ -5206,13 +5225,6 @@ mod tests {
             !registry.refile_lost(&key, &done, false).unwrap(),
             "a brief that was settled stays settled"
         );
-        assert_eq!(
-            registry
-                .refile_lost(&key, &serde_json::json!("done"), true)
-                .unwrap_err()
-                .kind(),
-            io::ErrorKind::InvalidInput
-        );
     }
 
     fn expired_leases_requeue_or_fail_at_the_run_limit(store: &dyn Store) {
@@ -5225,7 +5237,12 @@ mod tests {
                 .ingest_source_item("G", "github", &source_item(id), "station-a")
                 .unwrap();
             let lease = registry
-                .claim_with_lease(None, "operation-01", DEFAULT_LEASE, BTreeMap::new())
+                .claim_with_lease(
+                    None,
+                    "operation-01",
+                    DEFAULT_LEASE,
+                    crate::LeaseMeta::default(),
+                )
                 .unwrap()
                 .unwrap();
             let key = lease.key().to_owned();
@@ -5257,14 +5274,19 @@ mod tests {
                 LeaseRecovery::Requeued => {
                     assert_eq!(registry.list_new().unwrap()[0].key(), key);
                     let again = registry
-                        .claim_with_lease(None, "operation-02", DEFAULT_LEASE, BTreeMap::new())
+                        .claim_with_lease(
+                            None,
+                            "operation-02",
+                            DEFAULT_LEASE,
+                            crate::LeaseMeta::default(),
+                        )
                         .unwrap()
                         .unwrap();
                     assert_eq!(again.number(), 2);
                     registry
                         .finish(
                             &registry.read_claimed(&key).unwrap().unwrap(),
-                            &serde_json::json!({"state": "done"}),
+                            &crate::MissionOutcome::bare(true),
                             true,
                             None,
                             Some("operation-02"),
@@ -5280,8 +5302,10 @@ mod tests {
                         .find(|finished| finished.brief.key() == key)
                         .unwrap();
                     assert!(!failed.ok);
-                    assert_eq!(failed.outcome["state"], "lost");
-                    assert_eq!(failed.outcome["recovered_by"], "operation-02");
+                    let MissionOutcome::Lost(lost) = &failed.outcome else {
+                        panic!("a lapsed claim is filed lost");
+                    };
+                    assert_eq!(lost.recovered_by, "operation-02");
                 }
             }
         }
@@ -5290,12 +5314,15 @@ mod tests {
     fn an_expired_lease_is_handed_over_once_with_its_claim_and_run(store: &dyn Store) {
         let registry = store.handle();
         registry.submit_brief(&brief("hand-over")).unwrap();
-        let meta = BTreeMap::from([("mission_id".to_owned(), serde_json::json!("m-1"))]);
+        let meta = LeaseMeta::mission("m-1");
         let lease = registry
             .claim_with_lease(None, "station-a", DEFAULT_LEASE, meta)
             .unwrap()
             .unwrap();
-        let extra = BTreeMap::from([("adopt".to_owned(), serde_json::json!("s-1"))]);
+        let extra = LeaseMeta {
+            adopt: Some("s-1".to_owned()),
+            ..LeaseMeta::default()
+        };
 
         // A live lease stays with its holder.
         assert_eq!(
@@ -5314,8 +5341,8 @@ mod tests {
             .unwrap();
         assert_eq!(handed.station(), "station-b");
         assert_eq!(handed.number(), lease.number());
-        assert_eq!(handed.meta()["mission_id"], "m-1");
-        assert_eq!(handed.meta()["adopt"], "s-1");
+        assert_eq!(handed.meta().mission_id.as_deref(), Some("m-1"));
+        assert_eq!(handed.meta().adopt.as_deref(), Some("s-1"));
         let stored = registry.lease(lease.key()).unwrap().unwrap();
         assert_eq!(
             (stored.station(), stored.number(), stored.meta()),
@@ -5347,10 +5374,10 @@ mod tests {
         let first = store.handle();
         let second = store.handle();
         let first_thread = std::thread::spawn(move || {
-            first.claim_with_lease(None, "one", DEFAULT_LEASE, BTreeMap::new())
+            first.claim_with_lease(None, "one", DEFAULT_LEASE, crate::LeaseMeta::default())
         });
         let second_thread = std::thread::spawn(move || {
-            second.claim_with_lease(None, "two", DEFAULT_LEASE, BTreeMap::new())
+            second.claim_with_lease(None, "two", DEFAULT_LEASE, crate::LeaseMeta::default())
         });
         let claims = [
             first_thread.join().unwrap().unwrap(),
@@ -5362,7 +5389,7 @@ mod tests {
         assert!(registry.read_claimed("../outside").is_err());
         assert_eq!(
             registry
-                .claim_with_lease(None, " ", DEFAULT_LEASE, BTreeMap::new())
+                .claim_with_lease(None, " ", DEFAULT_LEASE, crate::LeaseMeta::default())
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::InvalidInput
@@ -5997,8 +6024,10 @@ mod tests {
         )
         .unwrap();
         let registry = FileRegistry::open(root.path());
-        let mut meta = BTreeMap::new();
-        meta.insert("operation".to_owned(), serde_json::json!("operation-01"));
+        let meta = LeaseMeta {
+            operation: Some("operation-01".to_owned()),
+            ..LeaseMeta::default()
+        };
 
         registry
             .claim_with_lease(None, "operation-01", DEFAULT_LEASE, meta)
@@ -6026,7 +6055,7 @@ mod tests {
         let registry = FileRegistry::open(root.path());
         registry.submit_brief(&brief("brief-1")).unwrap();
         let claimed = registry.claim_new(None).unwrap().unwrap();
-        let outcome = serde_json::json!({"state": "done", "mission_id": "mission-1"});
+        let outcome = done_outcome("mission-1");
         assert!(
             registry
                 .finish(&claimed, &outcome, true, Some(b"output"), None)
@@ -6036,11 +6065,8 @@ mod tests {
         assert!(target.is_file());
         assert_eq!(fs::read(target.with_extension("log")).unwrap(), b"output");
         assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(
-                &fs::read(target.with_file_name("manual--brief-1.outcome.json")).unwrap()
-            )
-            .unwrap(),
-            outcome
+            fs::read(target.with_file_name("manual--brief-1.outcome.json")).unwrap(),
+            outcome.to_pretty().unwrap()
         );
     }
 

@@ -16,6 +16,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::directorates::registry::bona_fides::{Origin, Provenance, record_digest};
+use crate::directorates::registry::brief_data::BriefData;
 use crate::directorates::registry::mission_ids::MissionEntry;
 use crate::directorates::registry::sleepers::SLEEPER_BRIEF_SOURCE;
 use crate::directorates::registry::sources::SOURCE_BRIEF_PREFIX;
@@ -548,9 +549,7 @@ impl KnownWork {
             title: work_title(brief),
             url: brief.url.clone(),
             sleeper: sleeper_of(brief),
-            trial: brief
-                .data
-                .contains_key(crate::directorates::registry::trials::TRIAL),
+            trial: brief.data.trial.is_some(),
         }
     }
 }
@@ -563,9 +562,8 @@ pub fn sleeper_of(brief: &Brief) -> Option<(String, String)> {
     if brief.source != SLEEPER_BRIEF_SOURCE || provenance.origin != Origin::Sleeper {
         return None;
     }
-    let origin = brief.data.get("sleeper")?;
-    let field = |key: &str| origin.get(key)?.as_str().map(str::to_owned);
-    let (operation, name) = (field("operation")?, field("name")?);
+    let origin = brief.data.sleeper.as_ref()?;
+    let (operation, name) = (origin.operation.clone(), origin.name.clone());
     (provenance.principal.as_deref() == Some(name.as_str())
         && brief.operation.as_deref() == Some(operation.as_str()))
     .then_some((operation, name))
@@ -762,7 +760,7 @@ pub fn review_target(brief: &Brief) -> Option<ReviewTarget> {
     if !is_review(brief) {
         return None;
     }
-    serde_json::from_value(brief.data.get(REVIEW_DATA_KEY)?.clone()).ok()
+    brief.data.vetting_review.clone()
 }
 
 /// The brief a Chief of Staff Agent works from to review `reviewed` for Operation
@@ -824,15 +822,13 @@ pub fn review_brief(
          {fence} BEGIN BRIEF\n{quoted}\n{fence} END BRIEF\n\n\
          {fence} BEGIN OTHER WORK\n{others}{fence} END OTHER WORK"
     );
-    let mut data = std::collections::BTreeMap::new();
-    data.insert(
-        REVIEW_DATA_KEY.to_owned(),
-        serde_json::to_value(target).unwrap_or_default(),
-    );
-    data.insert(
-        crate::directorates::medical::exposure::BRIEF_EXPOSURE_KEY.to_owned(),
-        serde_json::json!([crate::directorates::medical::exposure::BRIEF_SOURCE]),
-    );
+    let data = BriefData {
+        vetting_review: Some(target.clone()),
+        exposure: Some(vec![
+            crate::directorates::medical::exposure::BRIEF_SOURCE.to_owned(),
+        ]),
+        ..BriefData::default()
+    };
     let mut review = Brief {
         title: format!("Review a brief for Operation {operation}"),
         body,
@@ -990,10 +986,7 @@ fn malformed(brief: &Brief, policy: &VettingPolicy) -> Vec<Finding> {
 /// The first of `work` that `brief` repeats, by URL or title. A Sleeper's windows share its title
 /// and are never duplicates of each other.
 fn duplicate(brief: &Brief, work: &[KnownWork]) -> Option<Finding> {
-    if brief
-        .data
-        .contains_key(crate::directorates::registry::trials::TRIAL)
-    {
+    if brief.data.trial.is_some() {
         return None;
     }
     let url = brief.url.as_deref().map(normalize_url).unwrap_or_default();
@@ -1989,10 +1982,7 @@ mod tests {
         );
         assert!(review.body.contains("- Fix saving (mission-1)"));
         assert!(review.body.contains("The Operation's purpose: The editor"));
-        assert_eq!(
-            review.data[crate::directorates::medical::exposure::BRIEF_EXPOSURE_KEY],
-            serde_json::json!(["brief:source"])
-        );
+        assert_eq!(review.data.exposure, Some(vec!["brief:source".to_owned()]));
     }
 
     #[test]

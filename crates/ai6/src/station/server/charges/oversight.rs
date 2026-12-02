@@ -65,7 +65,8 @@ impl DecisionDesk {
     }
 
     fn row(&self, filed: &FiledBrief) -> Value {
-        let mut row = mission_status(self.state.intake.as_ref(), filed);
+        let mut row = serde_json::to_value(mission_status(self.state.intake.as_ref(), filed))
+            .unwrap_or_default();
         row["handle"] = json!(filed.brief.shown_handle());
         row["title_untrusted"] = json!(filed.brief.display_name(256));
         row

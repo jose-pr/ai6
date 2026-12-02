@@ -773,7 +773,7 @@ pub(crate) async fn mission_products(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(mission): Path<String>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Json<ai6::directorates::registry::products::MissionProduct>, ApiError> {
     let mission = crate::mission_key(&gateway, &mission).await?;
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;

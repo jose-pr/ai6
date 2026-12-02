@@ -76,7 +76,12 @@ fn kept(registry: &dyn TestRegistry, tag: &str, finish: bool) -> Kept {
         .unwrap();
     let (uid, handle) = (promoted.key(), promoted.handle.clone().unwrap());
     registry
-        .claim_with_lease(Some(&uid), "station-a", DEFAULT_LEASE, BTreeMap::new())
+        .claim_with_lease(
+            Some(&uid),
+            "station-a",
+            DEFAULT_LEASE,
+            crate::LeaseMeta::default(),
+        )
         .unwrap()
         .unwrap();
     let runs = [format!("{tag}-run-1"), format!("{tag}-run-2")];
@@ -242,7 +247,7 @@ fn kept(registry: &dyn TestRegistry, tag: &str, finish: bool) -> Kept {
             registry
                 .finish(
                     &claimed,
-                    &json!({"state": "done"}),
+                    &crate::MissionOutcome::bare(true),
                     true,
                     Some(b"log"),
                     Some("station-a")
@@ -563,14 +568,19 @@ fn a_deleted_mission_is_not_entered_again_by_what_entered_it(store: &dyn Store) 
         .unwrap()
         .expect("the item has a Mission");
     registry
-        .claim_with_lease(Some(&uid), "station-a", DEFAULT_LEASE, BTreeMap::new())
+        .claim_with_lease(
+            Some(&uid),
+            "station-a",
+            DEFAULT_LEASE,
+            crate::LeaseMeta::default(),
+        )
         .unwrap()
         .unwrap();
     let claimed = registry.read_claimed(&uid).unwrap().unwrap();
     registry
         .finish(
             &claimed,
-            &json!({"state": "failed"}),
+            &crate::MissionOutcome::bare(false),
             false,
             None,
             Some("station-a"),
@@ -594,14 +604,19 @@ fn a_deleted_mission_is_not_entered_again_by_what_entered_it(store: &dyn Store) 
     let first = registry.enter_brief(&brief("window"), &sleeper).unwrap();
     let key = first.key();
     registry
-        .claim_with_lease(Some(&key), "station-a", DEFAULT_LEASE, BTreeMap::new())
+        .claim_with_lease(
+            Some(&key),
+            "station-a",
+            DEFAULT_LEASE,
+            crate::LeaseMeta::default(),
+        )
         .unwrap()
         .unwrap();
     let claimed = registry.read_claimed(&key).unwrap().unwrap();
     registry
         .finish(
             &claimed,
-            &json!({"state": "done"}),
+            &crate::MissionOutcome::bare(true),
             true,
             None,
             Some("station-a"),
@@ -631,7 +646,12 @@ fn settled_at(
         .unwrap()
         .key();
     registry
-        .claim_with_lease(Some(&uid), "station-a", DEFAULT_LEASE, BTreeMap::new())
+        .claim_with_lease(
+            Some(&uid),
+            "station-a",
+            DEFAULT_LEASE,
+            crate::LeaseMeta::default(),
+        )
         .unwrap()
         .unwrap();
     let run = format!("{tag}-run");
@@ -661,7 +681,7 @@ fn settled_at(
         registry
             .finish(
                 &claimed,
-                &json!({"state": state}),
+                &crate::MissionOutcome::bare(state == "done"),
                 state == "done",
                 None,
                 Some("station-a"),
@@ -739,14 +759,19 @@ fn a_mission_with_no_run_settled_when_its_brief_was_made(store: &dyn Store) {
             .unwrap()
             .key();
         registry
-            .claim_with_lease(Some(&uid), "station-a", DEFAULT_LEASE, BTreeMap::new())
+            .claim_with_lease(
+                Some(&uid),
+                "station-a",
+                DEFAULT_LEASE,
+                crate::LeaseMeta::default(),
+            )
             .unwrap()
             .unwrap();
         let claimed = registry.read_claimed(&uid).unwrap().unwrap();
         registry
             .finish(
                 &claimed,
-                &json!({"state": "failed"}),
+                &crate::MissionOutcome::bare(false),
                 false,
                 None,
                 Some("station-a"),

@@ -77,7 +77,7 @@ async fn settled(served: &Served, title: &str, operation: &str, ok: bool) -> Set
             Some(&uid),
             "worker",
             Duration::from_secs(60),
-            BTreeMap::new(),
+            ai6::LeaseMeta::default(),
         )
         .unwrap()
         .unwrap();
@@ -116,7 +116,7 @@ async fn settled(served: &Served, title: &str, operation: &str, ok: bool) -> Set
         .registry
         .finish(
             &claimed,
-            &json!({"state": if ok { "done" } else { "failed" }}),
+            &ai6::MissionOutcome::bare(ok),
             ok,
             None,
             Some("worker"),
@@ -255,7 +255,7 @@ async fn a_working_mission_is_refused_but_the_attempt_is_audited_first() {
             Some(&uid),
             "worker",
             Duration::from_secs(60),
-            BTreeMap::new(),
+            ai6::LeaseMeta::default(),
         )
         .unwrap()
         .unwrap();

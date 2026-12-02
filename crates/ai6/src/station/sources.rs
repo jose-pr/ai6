@@ -23,6 +23,7 @@ use crate::directorates::registry::cables::{CablePrincipal, CableRelay};
 use crate::directorates::registry::mission_issues::{
     IssueLink, IssueSnapshot, LinkRelation, LinkState,
 };
+use crate::directorates::registry::outcome::MissionOutcome;
 use crate::directorates::registry::reports::{Report, ReportFiler, ReportLink};
 use crate::directorates::registry::sleepers::{
     Fire, FireRequest, Sleeper, SleeperAuthorization, SleeperEvent, SleeperMark,
@@ -58,9 +59,6 @@ pub(crate) type SourceBuilder<'a> =
 pub(crate) fn instance_comments(operation: &Operation, name: &str) -> Option<StatusComments> {
     operation.sources.get(name)?.keys.comments
 }
-
-/// The brief datum that counts the retakes a Mission has had.
-const RETAKES_KEY: &str = "retakes";
 
 impl StatusWords {
     /// The word for a phase: `working`, `waiting`, `paused`, `done`; any other is `failed`.
@@ -1053,7 +1051,7 @@ fn retake_failed(
         .filed_brief(&probe.key())
         .ok()
         .flatten()
-        .and_then(|filed| filed.brief.data.get(RETAKES_KEY)?.as_u64())
+        .and_then(|filed| filed.brief.data.retakes)
         .unwrap_or(0);
     if had >= reopening.retakes {
         let first = SAID
@@ -1128,14 +1126,12 @@ fn reopen_with(
         station,
     );
     if let Some(retakes) = retakes {
-        brief
-            .data
-            .insert(RETAKES_KEY.to_owned(), serde_json::json!(retakes));
+        brief.data.retakes = Some(retakes);
     }
     // Only the item's own brief: a person's Mission created with the issue stays theirs.
     let queued = match registry.reenter_brief(&brief, &entry, &|filed| filed.source == brief.source)
     {
-        Ok(Reentry::Queued(queued)) => queued,
+        Ok(Reentry::Queued(queued)) => *queued,
         Ok(_) => return false,
         Err(error) => {
             eprintln!(
@@ -1367,29 +1363,24 @@ fn link_parent_of_created(
 
 /// Words the report for the Operation's cover policy.
 pub(crate) fn compose_report(disclosure: Disclosure, finished: &FinishedSourceBrief) -> CxReport {
-    let outcome_text = |key: &str| {
-        finished
-            .outcome
-            .get(key)
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned)
-    };
-    let outcome = outcome_text("state")
-        .unwrap_or_else(|| if finished.ok { "done" } else { "failed" }.to_owned());
+    let outcome = finished.outcome.state();
     // A brief that was never placed ended without a Mission.
-    let mission_id = outcome_text("mission_id").filter(|id| !id.is_empty());
+    let mission_id = finished
+        .outcome
+        .mission_id()
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned);
     // The tracker reads the handle the Mission has when the report is written.
     let shown = mission_id
         .as_ref()
         .map(|id| finished.brief.handle.clone().unwrap_or_else(|| id.clone()));
-    let branch = outcome_text("branch");
+    let branch = finished.outcome.branch();
     let item_id = finished
         .brief
         .data
-        .get("source")
-        .and_then(|source| source.get("item"))
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or(&finished.brief.id)
+        .source
+        .as_ref()
+        .map_or(finished.brief.id.as_str(), |source| source.item.as_str())
         .to_owned();
 
     let mut lines = Vec::new();
@@ -1425,19 +1416,14 @@ pub(crate) fn compose_report(disclosure: Disclosure, finished: &FinishedSourceBr
     }
     let denials: Vec<String> = finished
         .outcome
-        .get("denials")
-        .and_then(serde_json::Value::as_array)
+        .as_ended()
+        .and_then(|ended| ended.denials.as_ref())
         .map(|calls| {
             calls
                 .iter()
-                .filter_map(|call| {
-                    let tool = call.get("tool")?.as_str()?;
-                    Some(
-                        match call.get("target").and_then(serde_json::Value::as_str) {
-                            Some(target) => format!("{tool} `{target}`"),
-                            None => tool.to_owned(),
-                        },
-                    )
+                .map(|call| match &call.target {
+                    Some(target) => format!("{} `{target}`", call.tool),
+                    None => call.tool.clone(),
                 })
                 .collect()
         })
@@ -1456,16 +1442,16 @@ pub(crate) fn compose_report(disclosure: Disclosure, finished: &FinishedSourceBr
         ));
     }
     if disclosure == Disclosure::Full
-        && let Some(agent) = outcome_text("agent")
+        && let Some(agent) = finished.outcome.agent()
     {
         lines.push(format!("Agent: {agent}"));
     }
     CxReport {
         item_id,
         mission_id: mission_id.unwrap_or_default(),
-        outcome,
+        outcome: outcome.to_owned(),
         body: lines.join("\n"),
-        branch,
+        branch: branch.map(str::to_owned),
     }
 }
 
@@ -1513,7 +1499,7 @@ pub(crate) fn report_rerun(
     roster: &Roster,
     limits: &SourceLimits,
     mission_id: &str,
-    outcome: serde_json::Value,
+    outcome: MissionOutcome,
     ok: bool,
     now: f64,
 ) -> Result<(), String> {
@@ -1543,11 +1529,7 @@ fn queue_one(
     entry: &FinishedSourceBrief,
     now: f64,
 ) -> Result<(), String> {
-    if entry
-        .brief
-        .data
-        .contains_key(crate::directorates::registry::trials::TRIAL)
-    {
+    if entry.brief.data.trial.is_some() {
         return Ok(());
     }
     let instance = entry
@@ -2008,12 +1990,7 @@ fn standing_brief(
 
 /// The fingerprint of the definition a standing brief was made from, when it carries one.
 fn fingerprint_of(brief: &crate::directorates::registry::store::Brief) -> Option<String> {
-    brief
-        .data
-        .get("sleeper")?
-        .get("definition")?
-        .as_str()
-        .map(str::to_owned)
+    brief.data.sleeper.as_ref()?.definition.clone()
 }
 
 fn unix_seconds() -> i64 {
@@ -2515,6 +2492,7 @@ mod tests {
     use guatiao::{Provider, Status};
 
     use super::*;
+    use crate::directorates::m::mission::{Denial, MissionState};
     use crate::directorates::registry::mission_issues::{
         OutboxEntry, OutboxKind, OutboxSettle, OutboxState, ReplyState,
     };
@@ -2729,7 +2707,7 @@ mod tests {
         (dir, roster)
     }
 
-    fn finish_all(registry: &dyn RegistryBackend, ok: bool, outcome: serde_json::Value) {
+    fn finish_all(registry: &dyn RegistryBackend, ok: bool, outcome: crate::MissionOutcome) {
         while let Some(brief) = registry.claim_new(None).unwrap() {
             registry.finish(&brief, &outcome, ok, None, None).unwrap();
         }
@@ -2751,7 +2729,7 @@ mod tests {
         assert!(!reportable(&brief, "fake"));
         let finished = FinishedSourceBrief {
             brief,
-            outcome: serde_json::json!({"state": "done"}),
+            outcome: crate::MissionOutcome::bare(true),
             ok: true,
         };
         queue_one(&registry, &roster, &SourceLimits::default(), &finished, 1.0).unwrap();
@@ -2916,7 +2894,13 @@ mod tests {
         assert!(registry.list_new().unwrap().is_empty());
 
         registry
-            .finish(&running, &serde_json::json!({}), true, None, None)
+            .finish(
+                &running,
+                &crate::MissionOutcome::bare(true),
+                true,
+                None,
+                None,
+            )
             .unwrap();
         let finished = poll();
         assert_eq!((finished.queued, finished.skipped), (0, 1));
@@ -2971,12 +2955,12 @@ mod tests {
         finish_all(
             &registry,
             true,
-            serde_json::json!({
-                "state": "done",
-                "mission_id": "G-fake-report-me",
-                "run_ids": ["sess-1"],
-                "agent": "007",
-                "branch": "agent/fix",
+            crate::MissionOutcome::Done(crate::Ended {
+                agent: Some(Some("007".to_owned())),
+                branch: Some(Some("agent/fix".to_owned())),
+                mission_id: Some("G-fake-report-me".to_owned()),
+                run_ids: Some(vec![crate::RunId::try_new("sess-1").unwrap()]),
+                ..crate::Ended::default()
             }),
         );
         desk.due.lock().unwrap().clear();
@@ -3018,7 +3002,10 @@ mod tests {
         finish_all(
             &registry,
             true,
-            serde_json::json!({ "state": "done", "mission_id": "m" }),
+            crate::MissionOutcome::Done(crate::Ended {
+                mission_id: Some("m".to_owned()),
+                ..crate::Ended::default()
+            }),
         );
         desk.due.lock().unwrap().clear();
         *desk.next_report.lock().unwrap() = Instant::now();
@@ -3164,13 +3151,7 @@ title = \"Update dependencies\"
         let first = registry.claim_new(None).unwrap().unwrap();
         assert_eq!(first.body, "Update the lockfile.");
         registry
-            .finish(
-                &first,
-                &serde_json::json!({"state": "done"}),
-                true,
-                None,
-                None,
-            )
+            .finish(&first, &crate::MissionOutcome::bare(true), true, None, None)
             .unwrap();
 
         let roster = write("Update the lockfile and the toolchain.");
@@ -3249,7 +3230,7 @@ title = \"Update dependencies\"
             registry
                 .finish(
                     &claimed,
-                    &serde_json::json!({"state": "failed"}),
+                    &crate::MissionOutcome::bare(false),
                     false,
                     None,
                     None,
@@ -3347,7 +3328,7 @@ title = \"Update dependencies\"
         registry
             .finish(
                 &first,
-                &serde_json::json!({"state": "failed", "reason": "no placement"}),
+                &crate::MissionOutcome::failed("no placement"),
                 false,
                 None,
                 None,
@@ -3368,7 +3349,7 @@ title = \"Update dependencies\"
         registry
             .finish(
                 &second,
-                &serde_json::json!({"state": "done"}),
+                &crate::MissionOutcome::bare(true),
                 true,
                 None,
                 None,
@@ -3916,15 +3897,30 @@ title = \"Update dependencies\"
         };
         FinishedSourceBrief {
             brief: crate::source_brief("G", "github", &item, &Default::default()),
-            outcome: serde_json::json!({
-                "state": if ok { "done" } else { "failed" },
-                "mission_id": "m-9",
-                "run_ids": ["sess-9"],
-                "agent": "007",
-                "branch": "agent/x",
-            }),
+            outcome: crate::MissionOutcome::ended(
+                if ok {
+                    MissionState::Done
+                } else {
+                    MissionState::Failed
+                },
+                crate::Ended {
+                    agent: Some(Some("007".to_owned())),
+                    branch: Some(Some("agent/x".to_owned())),
+                    mission_id: Some("m-9".to_owned()),
+                    run_ids: Some(vec![crate::RunId::try_new("sess-9").unwrap()]),
+                    ..crate::Ended::default()
+                },
+            ),
             ok,
         }
+    }
+
+    fn denied(entry: &mut FinishedSourceBrief, denials: Vec<Denial>) {
+        entry
+            .outcome
+            .as_ended_mut()
+            .expect("a Mission that ran")
+            .denials = Some(denials);
     }
 
     /// A brief no Mission ran for has no Mission to name.
@@ -3948,10 +3944,7 @@ title = \"Update dependencies\"
                 },
                 &Default::default(),
             ),
-            outcome: serde_json::json!({
-                "state": "failed",
-                "error": "no available Agent matches role \"any role\"",
-            }),
+            outcome: crate::MissionOutcome::failed("no available Agent matches role \"any role\""),
             ok: false,
         };
         for disclosure in [Disclosure::Hidden, Disclosure::Assisted, Disclosure::Full] {
@@ -3966,10 +3959,13 @@ title = \"Update dependencies\"
     #[test]
     fn a_report_says_what_the_harness_refused_unless_the_cover_is_hidden() {
         let mut entry = finished(true);
-        entry.outcome["denials"] = serde_json::json!([
-            {"tool": "Write", "target": "/w/a.txt", "policy": "rules"},
-            {"tool": "Bash", "policy": "rules"},
-        ]);
+        denied(
+            &mut entry,
+            vec![
+                Denial::named("Write", Some("/w/a.txt".to_owned()), "rules"),
+                Denial::named("Bash", None, "rules"),
+            ],
+        );
         let line = "2 tool calls denied by its permission rules: Write `/w/a.txt`, Bash";
         for disclosure in [Disclosure::Assisted, Disclosure::Full] {
             let body = compose_report(disclosure, &entry).body;
@@ -3978,7 +3974,7 @@ title = \"Update dependencies\"
         let hidden = compose_report(Disclosure::Hidden, &entry).body;
         assert!(!hidden.contains("Write"), "{hidden}");
         let mut failed = finished(false);
-        failed.outcome["denials"] = serde_json::json!([{"tool": "Bash", "policy": "rules"}]);
+        denied(&mut failed, vec![Denial::named("Bash", None, "rules")]);
         let body = compose_report(Disclosure::Full, &failed).body;
         assert!(body.contains("1 tool call denied"), "{body}");
         assert!(body.contains("(permission denied)"), "{body}");
@@ -3987,7 +3983,7 @@ title = \"Update dependencies\"
                 .body
                 .contains("(permission denied)")
         );
-        entry.outcome["denials"] = serde_json::json!([]);
+        denied(&mut entry, Vec::new());
         let none = compose_report(Disclosure::Full, &entry).body;
         assert!(!none.contains("denied"), "{none}");
     }
@@ -4254,11 +4250,13 @@ Branch: `agent/br-1`"
             finish_all(
                 &registry,
                 true,
-                serde_json::json!({
-                    "state": "done",
-                    "mission_id": format!("G-fake-so-{choice}"),
-                    "agent": "technical-officer",
-                    "run_ids": ["provider-session-0042"],
+                crate::MissionOutcome::Done(crate::Ended {
+                    agent: Some(Some("technical-officer".to_owned())),
+                    mission_id: Some(format!("G-fake-so-{choice}")),
+                    run_ids: Some(vec![
+                        crate::RunId::try_new("provider-session-0042").unwrap(),
+                    ]),
+                    ..crate::Ended::default()
                 }),
             );
             *desk.next_report.lock().unwrap() = Instant::now();
@@ -4298,7 +4296,10 @@ Branch: `agent/br-1`"
         finish_all(
             &registry,
             true,
-            serde_json::json!({ "state": "done", "mission_id": "G-fake-rr-1" }),
+            crate::MissionOutcome::Done(crate::Ended {
+                mission_id: Some("G-fake-rr-1".to_owned()),
+                ..crate::Ended::default()
+            }),
         );
         *desk.next_report.lock().unwrap() = Instant::now();
         report_finished(&registry, &roster, &SourceLimits::default(), 5.0);
@@ -4329,7 +4330,10 @@ Branch: `agent/br-1`"
             &roster,
             &SourceLimits::default(),
             &mission,
-            serde_json::json!({ "state": "done", "mission_id": "G-fake-rr-1" }),
+            crate::MissionOutcome::Done(crate::Ended {
+                mission_id: Some("G-fake-rr-1".to_owned()),
+                ..crate::Ended::default()
+            }),
             true,
             9.0,
         )
@@ -4393,7 +4397,10 @@ Branch: `agent/br-1`"
         finish_all(
             &registry,
             true,
-            serde_json::json!({ "state": "done", "mission_id": "G-fake-fo-1" }),
+            crate::MissionOutcome::Done(crate::Ended {
+                mission_id: Some("G-fake-fo-1".to_owned()),
+                ..crate::Ended::default()
+            }),
         );
         // The old Headquarters Station queued the report, began sending it, and its comment
         // reached the issue; it died before it recorded that.
@@ -4763,7 +4770,6 @@ Branch: `agent/br-1`"
 /// Reopening settled items, on every Registry backend.
 #[cfg(test)]
 mod reopen_tests {
-    use std::collections::BTreeMap;
     use std::sync::{Arc, Mutex};
 
     use guatiao::library::ProviderError;
@@ -4911,20 +4917,19 @@ mod reopen_tests {
     /// Claims the item's brief, finishes it and writes its report's phase, as a run does.
     fn settle(registry: &dyn RegistryBackend, attempt: u32) -> String {
         let lease = registry
-            .claim_with_lease(None, "station-a", crate::DEFAULT_LEASE, BTreeMap::new())
+            .claim_with_lease(
+                None,
+                "station-a",
+                crate::DEFAULT_LEASE,
+                crate::LeaseMeta::default(),
+            )
             .unwrap()
             .expect("the item's brief is queued");
         assert_eq!(lease.number(), attempt);
         let brief = registry.read_claimed(lease.key()).unwrap().unwrap();
         assert_eq!(brief.handle.as_deref(), Some("G-gh-7"));
         registry
-            .finish(
-                &brief,
-                &serde_json::json!({"state": "done"}),
-                true,
-                None,
-                None,
-            )
+            .finish(&brief, &crate::MissionOutcome::bare(true), true, None, None)
             .unwrap();
         registry
             .set_issue_status(lease.key(), "gh", "o/r#7", None, Some("done"))
@@ -5167,7 +5172,12 @@ mod reopen_tests {
         assert_eq!(poll(registry, &issue, &setup).queued, 1);
 
         let lease = registry
-            .claim_with_lease(None, "station-a", crate::DEFAULT_LEASE, BTreeMap::new())
+            .claim_with_lease(
+                None,
+                "station-a",
+                crate::DEFAULT_LEASE,
+                crate::LeaseMeta::default(),
+            )
             .unwrap()
             .unwrap();
         let key = lease.key().to_owned();
@@ -5177,7 +5187,7 @@ mod reopen_tests {
         registry
             .finish(
                 &brief,
-                &serde_json::json!({"state": "failed"}),
+                &crate::MissionOutcome::bare(false),
                 false,
                 None,
                 None,

@@ -320,7 +320,11 @@ fn fnv(bytes: &[u8]) -> u64 {
 }
 
 /// The revision of a brief filed in `state`, claimed `claims` times, with `outcome`.
-pub fn brief_revision(state: &str, claims: u32, outcome: Option<&serde_json::Value>) -> u64 {
+pub fn brief_revision(
+    state: &str,
+    claims: u32,
+    outcome: Option<&super::outcome::MissionOutcome>,
+) -> u64 {
     let outcome = outcome.map(ToString::to_string).unwrap_or_default();
     fnv(format!("{state}\n{claims}\n{outcome}").as_bytes())
 }

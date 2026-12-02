@@ -190,7 +190,7 @@ async fn mission_backfill_prints_counts_and_unfilled_missions() {
         .unwrap();
     let claim = registry.claim_new(Some(&brief.key())).unwrap().unwrap();
     registry
-        .finish(&claim, &serde_json::json!({}), true, None, None)
+        .finish(&claim, &ai6::MissionOutcome::bare(true), true, None, None)
         .unwrap();
     let output = ai6ctl(
         server,
@@ -2239,7 +2239,7 @@ async fn a_queued_mission_is_withdrawn_with_a_note_and_a_placed_one_is_told_to_c
             Some(&placed.key()),
             "station-01",
             Duration::from_secs(60),
-            BTreeMap::new(),
+            ai6::LeaseMeta::default(),
         )
         .unwrap()
         .unwrap();

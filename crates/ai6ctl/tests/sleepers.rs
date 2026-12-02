@@ -201,7 +201,13 @@ async fn sleepers_are_listed_authorized_run_now_and_revoked() {
         .list_new()
         .unwrap()
         .into_iter()
-        .find(|brief| brief.data["sleeper"]["name"] == "tidy")
+        .find(|brief| {
+            brief
+                .data
+                .sleeper
+                .as_ref()
+                .is_some_and(|origin| origin.name == "tidy")
+        })
         .unwrap()
         .key();
     registry
@@ -209,7 +215,7 @@ async fn sleepers_are_listed_authorized_run_now_and_revoked() {
             Some(&key),
             "station-01",
             Duration::from_secs(60),
-            BTreeMap::new(),
+            ai6::LeaseMeta::default(),
         )
         .unwrap()
         .unwrap();

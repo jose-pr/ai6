@@ -508,7 +508,7 @@ mod tests {
         Brief, DEFAULT_LEASE, FileRegistry, LeaseRecovery, MissionProposal, Reentry,
     };
     use crate::directorates::registry::suite::{Store, backend_tests, brief};
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeSet;
 
     backend_tests!(
         concurrent_people_get_distinct_consecutive_numbers,
@@ -544,7 +544,7 @@ mod tests {
         attempt: u32,
     ) -> LeaseRecovery {
         let lease = registry
-            .claim_with_lease(None, "hq", DEFAULT_LEASE, BTreeMap::new())
+            .claim_with_lease(None, "hq", DEFAULT_LEASE, crate::LeaseMeta::default())
             .unwrap()
             .expect("a brief is queued");
         assert_eq!(lease.number(), attempt);
@@ -563,13 +563,19 @@ mod tests {
             .unwrap();
         assert_eq!(lapse_claim(registry.as_ref(), 1), LeaseRecovery::Requeued);
         let lease = registry
-            .claim_with_lease(None, "hq", DEFAULT_LEASE, BTreeMap::new())
+            .claim_with_lease(None, "hq", DEFAULT_LEASE, crate::LeaseMeta::default())
             .unwrap()
             .unwrap();
         assert_eq!(lease.number(), 2, "the first run spent its count");
         let claimed = registry.read_claimed(lease.key()).unwrap().unwrap();
         registry
-            .finish(&claimed, &serde_json::json!({}), true, None, Some("hq"))
+            .finish(
+                &claimed,
+                &crate::MissionOutcome::bare(true),
+                true,
+                None,
+                Some("hq"),
+            )
             .unwrap();
 
         let reopened = crate::directorates::registry::sources::reopened_brief(
@@ -803,7 +809,13 @@ mod tests {
         assert_eq!(handle_of(&entered), "G-3");
         let claimed = registry.claim_new(Some(&entered.key())).unwrap().unwrap();
         registry
-            .finish(&claimed, &serde_json::json!({}), true, None, None)
+            .finish(
+                &claimed,
+                &crate::MissionOutcome::bare(true),
+                true,
+                None,
+                None,
+            )
             .unwrap();
         assert_eq!(person(registry.as_ref(), Some("G")), "G-4");
     }
@@ -829,7 +841,12 @@ mod tests {
         assert_eq!(registry.list_new().unwrap()[0].key(), key);
 
         let lease = registry
-            .claim_with_lease(None, "station-a", DEFAULT_LEASE, BTreeMap::new())
+            .claim_with_lease(
+                None,
+                "station-a",
+                DEFAULT_LEASE,
+                crate::LeaseMeta::default(),
+            )
             .unwrap()
             .unwrap();
         assert_eq!(lease.key(), key);
@@ -838,7 +855,7 @@ mod tests {
         registry
             .finish(
                 &claimed,
-                &serde_json::json!({}),
+                &crate::MissionOutcome::bare(true),
                 true,
                 None,
                 Some("station-a"),
@@ -872,7 +889,12 @@ mod tests {
         ));
         assert_eq!(ingest(&changed), Ingest::Unchanged);
         let again = registry
-            .claim_with_lease(None, "station-a", DEFAULT_LEASE, BTreeMap::new())
+            .claim_with_lease(
+                None,
+                "station-a",
+                DEFAULT_LEASE,
+                crate::LeaseMeta::default(),
+            )
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -887,7 +909,7 @@ mod tests {
         registry
             .finish(
                 &claimed,
-                &serde_json::json!({}),
+                &crate::MissionOutcome::bare(true),
                 true,
                 None,
                 Some("station-a"),
@@ -1116,7 +1138,12 @@ mod tests {
         assert_eq!(registry.list_new().unwrap()[0].key(), key);
 
         let lease = registry
-            .claim_with_lease(Some(&key), "dead", DEFAULT_LEASE, BTreeMap::new())
+            .claim_with_lease(
+                Some(&key),
+                "dead",
+                DEFAULT_LEASE,
+                crate::LeaseMeta::default(),
+            )
             .unwrap()
             .unwrap();
         let lapsed =
@@ -1127,7 +1154,7 @@ mod tests {
         assert_eq!(queued[0].key(), key);
         assert_eq!(handle_of(&queued[0]), "G-1");
         let again = registry
-            .claim_with_lease(Some(&key), "hq", DEFAULT_LEASE, BTreeMap::new())
+            .claim_with_lease(Some(&key), "hq", DEFAULT_LEASE, crate::LeaseMeta::default())
             .unwrap()
             .unwrap();
         assert_eq!(again.number(), 2);
@@ -1195,7 +1222,7 @@ mod tests {
             .unwrap();
         for brief in registry.list_new().unwrap() {
             registry
-                .finish(&brief, &serde_json::json!({}), true, None, None)
+                .finish(&brief, &crate::MissionOutcome::bare(true), true, None, None)
                 .unwrap();
         }
         let listed: Vec<String> = registry
@@ -1280,7 +1307,7 @@ mod tests {
         );
 
         let lease = registry
-            .claim_with_lease(Some(&key), "hq", DEFAULT_LEASE, BTreeMap::new())
+            .claim_with_lease(Some(&key), "hq", DEFAULT_LEASE, crate::LeaseMeta::default())
             .unwrap()
             .unwrap();
         registry.rename_mission(&key, "G-claimed").unwrap();
@@ -1288,7 +1315,13 @@ mod tests {
         assert_eq!(handle_of(&claimed), "G-claimed");
         assert!(claimed.provenance.is_some());
         registry
-            .finish(&claimed, &serde_json::json!({}), true, None, Some("hq"))
+            .finish(
+                &claimed,
+                &crate::MissionOutcome::bare(true),
+                true,
+                None,
+                Some("hq"),
+            )
             .unwrap();
         registry.rename_mission(&key, "G-done").unwrap();
         let filed = registry.filed_brief(&key).unwrap().unwrap();
@@ -1421,7 +1454,10 @@ mod tests {
         registry
             .finish(
                 &claimed,
-                &serde_json::json!({"report": {"summary": "Pinned the Linker version."}}),
+                &crate::MissionOutcome::Done(crate::Ended {
+                    summary: Some("Pinned the Linker version.".to_owned()),
+                    ..crate::Ended::default()
+                }),
                 true,
                 None,
                 None,
@@ -1677,7 +1713,13 @@ mod tests {
         assert_eq!(handle_of(&entered), "G-1");
         let claimed = registry.claim_new(Some(&entered.key())).unwrap().unwrap();
         registry
-            .finish(&claimed, &serde_json::json!({}), true, None, None)
+            .finish(
+                &claimed,
+                &crate::MissionOutcome::bare(true),
+                true,
+                None,
+                None,
+            )
             .unwrap();
         std::fs::remove_dir_all(root.path().join("done")).unwrap();
         assert_eq!(person(&registry, Some("G")), "G-2");
@@ -1723,7 +1765,13 @@ mod tests {
                 .enter_brief(&brief("asked"), &MissionEntry::person(Some("A")))
                 .unwrap();
             registry
-                .finish(&entered, &serde_json::json!({}), true, None, None)
+                .finish(
+                    &entered,
+                    &crate::MissionOutcome::bare(true),
+                    true,
+                    None,
+                    None,
+                )
                 .unwrap();
         }
         registry
@@ -1731,7 +1779,13 @@ mod tests {
             .unwrap();
         let queued = registry.list_new().unwrap();
         registry
-            .finish(&queued[0], &serde_json::json!({}), true, None, None)
+            .finish(
+                &queued[0],
+                &crate::MissionOutcome::bare(true),
+                true,
+                None,
+                None,
+            )
             .unwrap();
         let listed = registry.unreported_source_briefs().unwrap();
         assert_eq!(listed.len(), 1);

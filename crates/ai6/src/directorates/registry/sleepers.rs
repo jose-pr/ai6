@@ -8,7 +8,6 @@
 //! revision of it the Source saw, so it fires once per event in the same way.
 
 use crate::TimelineDetailKey;
-use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -18,6 +17,7 @@ use sha2::{Digest, Sha256};
 
 use super::approvals::{ApprovalStore, decision_pause};
 use super::bona_fides::{Origin, Provenance, now_secs};
+use super::brief_data::{BriefData, OriginEvent, OriginManual, SleeperOrigin};
 use super::limits::SleeperLimits;
 use super::mission_ids::MissionEntry;
 use super::store::{
@@ -578,11 +578,19 @@ fn labelled_brief(
     started: Started<'_>,
 ) -> Brief {
     let label = label.to_owned();
-    let mut data = BTreeMap::new();
-    let mut origin = serde_json::json!({ "operation": operation, "name": name, "window": label });
+    let mut origin = SleeperOrigin {
+        definition: None,
+        event: None,
+        manual: None,
+        name: name.to_owned(),
+        operation: operation.to_owned(),
+        resume: sleeper.resume,
+        standing: sleeper.standing,
+        window: label.clone(),
+    };
     let mut body = sleeper.prompt.clone();
     if let Started::Manual(by) = started {
-        origin["manual"] = serde_json::json!({ "by": by });
+        origin.manual = Some(OriginManual { by: by.to_owned() });
     }
     if let Started::Event(event) = started {
         let one_line = |text: &str| -> String {
@@ -590,10 +598,10 @@ fn labelled_brief(
                 .map(|c| if c.is_control() { ' ' } else { c })
                 .collect()
         };
-        origin["event"] = serde_json::json!({
-            "source": event.instance,
-            "event": event.event,
-            "item": event.item,
+        origin.event = Some(OriginEvent {
+            event: event.event.clone(),
+            item: event.item.clone(),
+            source: event.instance.clone(),
         });
         body.push_str(&format!(
             "\n\nThis run was started by the event {} that source {} reported for {}.",
@@ -607,13 +615,10 @@ fn labelled_brief(
         safe_component(operation),
         safe_component(name)
     );
-    if sleeper.standing {
-        origin["standing"] = serde_json::json!(true);
-    }
-    if sleeper.resume {
-        origin["resume"] = serde_json::json!(true);
-    }
-    data.insert("sleeper".to_owned(), origin);
+    let data = BriefData {
+        sleeper: Some(origin),
+        ..BriefData::default()
+    };
     Brief {
         title: sleeper.title.clone(),
         body,
@@ -888,7 +893,11 @@ pub fn run_sleeper_now<R: ApprovalStore + BriefStore + SleeperStore + ?Sized>(
 
 /// The window a Sleeper's brief was queued for.
 pub fn window_of(brief: &Brief) -> Option<&str> {
-    brief.data.get("sleeper")?.get("window")?.as_str()
+    brief
+        .data
+        .sleeper
+        .as_ref()
+        .map(|origin| origin.window.as_str())
 }
 
 /// Queues one window of a sleeper in `registry`, as [`SleeperStore::fire_sleeper`] says.
@@ -965,8 +974,8 @@ fn retarget_queued<R: BriefStore + ?Sized>(
     queued.role.clone_from(&brief.role);
     queued.stations.clone_from(&brief.stations);
     queued.priority = brief.priority;
-    if let Some(origin) = queued.data.get_mut("sleeper") {
-        origin["definition"] = serde_json::json!(sleeper.fingerprint());
+    if let Some(origin) = queued.data.sleeper.as_mut() {
+        origin.definition = Some(sleeper.fingerprint());
     }
     queued.provenance = Some(
         Provenance::new(Origin::Sleeper, &queued, received_by, now_secs())
@@ -1038,8 +1047,8 @@ pub(super) fn fired_brief(
     received_by: &str,
 ) -> Brief {
     let mut brief = labelled_brief(operation, name, sleeper, label, started);
-    if let Some(origin) = brief.data.get_mut("sleeper") {
-        origin["definition"] = serde_json::json!(sleeper.fingerprint());
+    if let Some(origin) = brief.data.sleeper.as_mut() {
+        origin.definition = Some(sleeper.fingerprint());
     }
     brief.provenance = Some(
         Provenance::new(Origin::Sleeper, &brief, received_by, now_secs())
@@ -1264,8 +1273,13 @@ pub(super) mod tests {
             .expect("the event stands where a window would");
         assert_eq!(first.source, SLEEPER_BRIEF_SOURCE);
         assert_eq!(
-            first.data["sleeper"]["event"]["item"],
-            serde_json::json!("o/r#5")
+            first
+                .data
+                .sleeper
+                .as_ref()
+                .and_then(|origin| origin.event.as_ref())
+                .map(|event| event.item.as_str()),
+            Some("o/r#5")
         );
         assert_eq!(
             first.provenance.as_ref().unwrap().principal.as_deref(),
@@ -1320,7 +1334,15 @@ pub(super) mod tests {
         let queued = registry.list_new().unwrap();
         assert_eq!(queued.len(), 1);
         assert_eq!(window_of(&queued[0]), Some("manual-20261025T100000Z"));
-        assert_eq!(queued[0].data["sleeper"]["manual"]["by"], "ana");
+        assert_eq!(
+            queued[0]
+                .data
+                .sleeper
+                .as_ref()
+                .and_then(|origin| origin.manual.as_ref())
+                .map(|manual| manual.by.as_str()),
+            Some("ana")
+        );
         // The next scheduled window still fires, as its own Mission.
         let window = at("2026-10-26") + 3 * 3600;
         assert_eq!(
@@ -1369,7 +1391,12 @@ pub(super) mod tests {
 
         let key = registry.list_new().unwrap().remove(0).key();
         registry
-            .claim_with_lease(Some(&key), "hq", crate::DEFAULT_LEASE, BTreeMap::new())
+            .claim_with_lease(
+                Some(&key),
+                "hq",
+                crate::DEFAULT_LEASE,
+                crate::LeaseMeta::default(),
+            )
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -1458,7 +1485,12 @@ pub(super) mod tests {
 
         for attempt in 1..=3 {
             let lease = headquarters
-                .claim_with_lease(None, "hq", crate::DEFAULT_LEASE, BTreeMap::new())
+                .claim_with_lease(
+                    None,
+                    "hq",
+                    crate::DEFAULT_LEASE,
+                    crate::LeaseMeta::default(),
+                )
                 .unwrap()
                 .unwrap();
             assert_eq!((lease.key(), lease.number()), (key.as_str(), 1));
@@ -1475,7 +1507,7 @@ pub(super) mod tests {
             headquarters
                 .finish(
                     &claimed,
-                    &serde_json::json!({"state": "done"}),
+                    &crate::MissionOutcome::bare(true),
                     true,
                     None,
                     None,
@@ -1532,7 +1564,12 @@ pub(super) mod tests {
 
         // A claimed run keeps its pin; the next run has the new one.
         let lease = registry
-            .claim_with_lease(None, "hq", crate::DEFAULT_LEASE, BTreeMap::new())
+            .claim_with_lease(
+                None,
+                "hq",
+                crate::DEFAULT_LEASE,
+                crate::LeaseMeta::default(),
+            )
             .unwrap()
             .unwrap();
         assert_eq!(fire(&pinned("009"), 1), Fire::InFlight);
@@ -1541,7 +1578,7 @@ pub(super) mod tests {
         registry
             .finish(
                 &claimed,
-                &serde_json::json!({"state": "done"}),
+                &crate::MissionOutcome::bare(true),
                 true,
                 None,
                 None,
@@ -1573,7 +1610,12 @@ pub(super) mod tests {
         for (day, reason) in [(0, "no Agent could be placed"), (1, "cancelled")] {
             assert_eq!(fire(&pinned("007"), day), Fire::Queued);
             let lease = registry
-                .claim_with_lease(None, "hq", crate::DEFAULT_LEASE, BTreeMap::new())
+                .claim_with_lease(
+                    None,
+                    "hq",
+                    crate::DEFAULT_LEASE,
+                    crate::LeaseMeta::default(),
+                )
                 .unwrap()
                 .unwrap();
             let claimed = registry.read_claimed(lease.key()).unwrap().unwrap();
@@ -1583,7 +1625,7 @@ pub(super) mod tests {
             registry
                 .finish(
                     &claimed,
-                    &serde_json::json!({"state": "failed", "reason": reason}),
+                    &crate::MissionOutcome::failed(reason),
                     false,
                     None,
                     None,
@@ -1619,14 +1661,19 @@ pub(super) mod tests {
         };
         assert_eq!(fire(0), Fire::Queued);
         let lease = registry
-            .claim_with_lease(None, "hq", crate::DEFAULT_LEASE, BTreeMap::new())
+            .claim_with_lease(
+                None,
+                "hq",
+                crate::DEFAULT_LEASE,
+                crate::LeaseMeta::default(),
+            )
             .unwrap()
             .unwrap();
         let claimed = registry.read_claimed(lease.key()).unwrap().unwrap();
         registry
             .finish(
                 &claimed,
-                &serde_json::json!({"state": "failed", "reason": "cancelled"}),
+                &crate::MissionOutcome::failed("cancelled"),
                 false,
                 None,
                 None,
@@ -1667,7 +1714,12 @@ pub(super) mod tests {
         };
         let claim = || {
             registry
-                .claim_with_lease(None, "hq", crate::DEFAULT_LEASE, BTreeMap::new())
+                .claim_with_lease(
+                    None,
+                    "hq",
+                    crate::DEFAULT_LEASE,
+                    crate::LeaseMeta::default(),
+                )
                 .unwrap()
                 .expect("the window's attempt is queued")
         };
@@ -1679,7 +1731,7 @@ pub(super) mod tests {
             registry
                 .finish(
                     &claimed,
-                    &serde_json::json!({"state": "done"}),
+                    &crate::MissionOutcome::bare(true),
                     true,
                     None,
                     None,
@@ -1730,8 +1782,9 @@ pub(super) mod tests {
         };
         assert!(both.validate().is_ok());
         let brief = sleeper_brief("G", "deps", &both, NOW);
-        assert_eq!(brief.data["sleeper"]["standing"], true);
-        assert_eq!(brief.data["sleeper"]["resume"], true);
+        let origin = brief.data.sleeper.as_ref().unwrap();
+        assert!(origin.standing);
+        assert!(origin.resume);
     }
 
     fn at(day: &str) -> i64 {
@@ -1929,13 +1982,7 @@ pub(super) mod tests {
             Fire::AlreadyFired
         );
         first_hq
-            .finish(
-                &brief,
-                &serde_json::json!({"state": "done"}),
-                true,
-                None,
-                None,
-            )
+            .finish(&brief, &crate::MissionOutcome::bare(true), true, None, None)
             .unwrap();
         assert_eq!(
             second_hq

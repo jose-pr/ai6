@@ -34,8 +34,10 @@ use crate::directorates::m::vetting::{
 use crate::directorates::medical::exposure::Restriction;
 use crate::directorates::registry::approvals::{ApprovalRequest, ApprovalStatus, Decision};
 use crate::directorates::registry::bona_fides::Origin;
+use crate::directorates::registry::brief_data::LeaseMeta;
 use crate::directorates::registry::logbook::Severity;
 use crate::directorates::registry::mission_ids::MissionEntry;
+use crate::directorates::registry::outcome::{MissionOutcome, Refused};
 use crate::directorates::registry::reports::ReportFiler;
 use crate::directorates::registry::store::{AuditRecord, Brief, Lease, MissionProposal};
 use crate::directorates::registry::timeline::TimelineEvent;
@@ -202,10 +204,7 @@ impl<'a> Round<'a> {
         if operation.vetting.review.applies(is_untrusted(brief))
             && review_configured(state, operation)
         {
-            if brief
-                .data
-                .contains_key(crate::directorates::registry::trials::TRIAL)
-            {
+            if brief.data.trial.is_some() {
                 return match reviewed(state, brief) {
                     Some(true) => Admission::Place,
                     None => Admission::Wait,
@@ -534,9 +533,9 @@ impl<'a> Round<'a> {
                 };
                 let reference = lease
                     .meta()
-                    .get("mission_id")
-                    .and_then(serde_json::Value::as_str)
-                    .map_or_else(|| lease.key().to_owned(), str::to_owned);
+                    .mission_id
+                    .clone()
+                    .unwrap_or_else(|| lease.key().to_owned());
                 claimed.push((owner, KnownWork::of(&brief, reference)));
             }
             self.claimed = Some(claimed);
@@ -1401,7 +1400,7 @@ fn record_proposal_review(state: &DaemonState, operation: &Operation, proposal: 
 fn refuse(state: &DaemonState, brief: &Brief, mission_id: &str, vetting: &Vetting) {
     let key = brief.key();
     eprintln!("ai6: brief {key:?} refused: {}", vetting.summary());
-    let meta = BTreeMap::from([("mission_id".to_owned(), serde_json::json!(mission_id))]);
+    let meta = LeaseMeta::mission(mission_id);
     if let Ok(Some(lease)) =
         state
             .intake
@@ -1413,11 +1412,12 @@ fn refuse(state: &DaemonState, brief: &Brief, mission_id: &str, vetting: &Vettin
             .map(|finding| finding.detail.as_str())
             .collect::<Vec<_>>()
             .join("; ");
-        let outcome = serde_json::json!({
-            "state": "refused",
-            "mission_id": mission_id,
-            "reason": format!("refused by vetting: {reason}"),
-            "vetting": vetting,
+        let outcome = MissionOutcome::Refused(Refused {
+            mission_id: mission_id.to_owned(),
+            reason: format!("refused by vetting: {reason}"),
+            refused_at: None,
+            refused_by: None,
+            vetting: vetting.clone(),
         });
         let _ = finish_intake_claim(state, &lease, &outcome, false);
     }
@@ -1796,7 +1796,7 @@ mod tests {
         assert_eq!(held[0].vetting.findings[0].kind, FindingKind::Duplicate);
         assert_eq!(
             held[0].vetting.findings[0].related.as_deref(),
-            placed.meta()["mission_id"].as_str()
+            placed.meta().mission_id.as_deref()
         );
         assert_eq!(intake_actions(&state), ["passed", "held"]);
 
@@ -1965,7 +1965,7 @@ mod tests {
             "a refused Source brief still gets its report"
         );
         assert_eq!(finished[0].brief.key(), long);
-        assert_eq!(finished[0].outcome["state"], "refused");
+        assert_eq!(finished[0].outcome.state(), "refused");
         assert!(!finished[0].ok);
     }
 
@@ -2161,7 +2161,7 @@ mod tests {
             .lease(&review)
             .unwrap()
             .expect("the review is placed");
-        assert_eq!(lease.meta()["agent"], "tanner");
+        assert_eq!(lease.meta().agent.as_deref(), Some("tanner"));
         schedule_queued_once(state).await;
         let started = testing::STARTED
             .lock()
@@ -2222,7 +2222,7 @@ mod tests {
             .lease(&key)
             .unwrap()
             .expect("placed after review");
-        assert_eq!(lease.meta()["agent"], "007");
+        assert_eq!(lease.meta().agent.as_deref(), Some("007"));
         assert!(intake_actions(&state).contains(&"cleared".to_owned()));
         until(|| {
             schedule_intake_once(&state);
@@ -2367,14 +2367,19 @@ mod tests {
         // Its Mission failed before any answer was applied.
         state
             .intake
-            .claim_with_lease(Some(&review_key), "hq", DEFAULT_LEASE, BTreeMap::new())
+            .claim_with_lease(
+                Some(&review_key),
+                "hq",
+                DEFAULT_LEASE,
+                crate::LeaseMeta::default(),
+            )
             .unwrap()
             .unwrap();
         state
             .intake
             .finish(
                 &review,
-                &serde_json::json!({"state": "failed", "reason": "no handler"}),
+                &crate::MissionOutcome::failed("no handler"),
                 false,
                 None,
                 Some("hq"),
@@ -2407,10 +2412,7 @@ mod tests {
         }))
         .unwrap();
         if exposed {
-            brief.data.insert(
-                crate::directorates::medical::exposure::BRIEF_EXPOSURE_KEY.to_owned(),
-                serde_json::json!(["tool:WebFetch"]),
-            );
+            brief.data.exposure = Some(vec!["tool:WebFetch".to_owned()]);
         }
         let proposal = MissionProposal::try_new(
             "G",

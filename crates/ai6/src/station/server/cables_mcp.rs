@@ -51,10 +51,11 @@ use crate::bounds::{Limit, TimeLimit};
 use crate::directorates::m::assistant::AssistantDeskLimits;
 use crate::directorates::m::identity::{MissionId, RunId};
 use crate::directorates::medical::exposure::{
-    BRIEF_COMPARTMENT, BRIEF_EXPOSURE_KEY, ExposureGate, Restriction, cable_source,
+    BRIEF_COMPARTMENT, ExposureGate, Restriction, cable_source,
 };
 use crate::directorates::registry::approvals::{ApprovalLink, ApprovalOption};
 use crate::directorates::registry::backend::*;
+use crate::directorates::registry::brief_data::BriefData;
 use crate::directorates::registry::cables::{
     Cable, CableEndpoint, CablePrincipal, CableRelay, CableRelayError, CableScope,
     CableSendRequest, CableTarget,
@@ -2568,7 +2569,7 @@ impl CableTools {
             }
         };
         let target = elsewhere.unwrap_or(principal.operation()).to_owned();
-        let mut data = BTreeMap::new();
+        let mut data = BriefData::default();
         let mut sources: Vec<String> = Vec::new();
         if self.exposure.restricts(Restriction::Proposals) || compartment.is_some() {
             // The proposal inherits the proposer's exposure and is never auto-promoted.
@@ -2582,14 +2583,11 @@ impl CableTools {
         if let Some(through) = &compartment {
             // Another Operation's Agent wrote it: untrusted intake there, exposed from the start.
             sources.insert(0, BRIEF_COMPARTMENT.to_owned());
-            data.insert(
-                "from_operation".to_owned(),
-                serde_json::json!(principal.operation()),
-            );
-            data.insert("compartment".to_owned(), serde_json::json!(through));
+            data.from_operation = Some(principal.operation().to_owned());
+            data.compartment = Some(through.clone());
         }
         if self.exposure.restricts(Restriction::Proposals) || compartment.is_some() {
-            data.insert(BRIEF_EXPOSURE_KEY.to_owned(), serde_json::json!(sources));
+            data.exposure = Some(sources);
         }
         let brief = Brief {
             title: args.title,

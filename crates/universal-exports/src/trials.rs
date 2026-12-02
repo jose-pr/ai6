@@ -195,13 +195,13 @@ fn queue_one(
                 .filter(|filed| {
                     filed.brief.operation.as_deref() == Some(operation)
                         && matches!(filed.state.as_str(), "done" | "failed")
-                        && !filed.brief.data.contains_key(TRIAL)
+                        && filed.brief.data.trial.is_none()
                 })
                 .ok_or_else(ApiError::not_found)?;
             let commit = filed
                 .outcome
                 .as_ref()
-                .and_then(|outcome| outcome["starting_commit"].as_str())
+                .and_then(ai6::MissionOutcome::starting_commit)
                 .filter(|commit| !commit.is_empty())
                 .map(str::to_owned);
             let commit = match commit {
@@ -354,7 +354,9 @@ mod tests {
                 "id": name, "operation": "G", "title": "External work",
                 "body": "Read the quoted Source brief.", "source": "source:tracker",
                 "url": "https://tracker.example.test/example",
-                "data": {"source": {"item": name}}
+                "data": {"source": {
+                    "fingerprint": "f", "item": name, "operation": "G", "provider": "tracker"
+                }}
             }))
             .unwrap();
             registry.submit_brief(&past).unwrap();
@@ -362,7 +364,10 @@ mod tests {
             registry
                 .finish(
                     &claimed,
-                    &serde_json::json!({"starting_commit": commit}),
+                    &ai6::MissionOutcome::Done(ai6::Ended {
+                        starting_commit: Some(commit.map(str::to_owned)),
+                        ..ai6::Ended::default()
+                    }),
                     true,
                     None,
                     None,
@@ -394,9 +399,9 @@ mod tests {
                 .unwrap()
                 .brief;
             assert_eq!(replay.body, past.body);
-            assert!(replay.data.contains_key(TRIAL));
+            assert!(replay.data.trial.is_some());
             assert!(replay.url.is_none());
-            assert!(!replay.data.contains_key("source"));
+            assert!(replay.data.source.is_none());
             assert!(registry.issue_links(&queued.mission_id).unwrap().is_empty());
         }
     }

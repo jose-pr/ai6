@@ -636,7 +636,11 @@ fn finished(fixture: &Fixture, id: &str, operation: &str) {
         .registry
         .finish(
             &brief,
-            &json!({"state": "done", "summary": "é".repeat(10), "run_ids": ["secret-run"]}),
+            &ai6::MissionOutcome::Done(ai6::Ended {
+                summary: Some("é".repeat(10)),
+                run_ids: Some(vec![ai6::RunId::try_new("secret-run").unwrap()]),
+                ..ai6::Ended::default()
+            }),
             true,
             None,
             None,
@@ -685,6 +689,20 @@ async fn products_are_read_through_product_read_and_anything_else_is_not_found()
         .await
         .unwrap();
     assert_eq!(product["outcome_untrusted"]["summary"], "éé… [cut]");
+    // The body is the JSON the route has always answered with, key for key.
+    assert_eq!(
+        product,
+        json!({
+            "agent": null,
+            "attempts": 0,
+            "created": "",
+            "mission": "L-1",
+            "operation": "L",
+            "outcome_untrusted": {"state": "done", "summary": "éé… [cut]"},
+            "role": null,
+            "state": "done"
+        })
+    );
     assert!(!product.to_string().contains("secret-run"), "{product}");
     assert!(
         fixture

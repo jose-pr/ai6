@@ -269,12 +269,12 @@ mod tests {
         mission_id
     }
 
-    fn outcome_of(root: &Path, directory: &str, key: &str) -> serde_json::Value {
+    fn outcome_of(root: &Path, directory: &str, key: &str) -> crate::MissionOutcome {
         let path = root
             .join("registry")
             .join(directory)
             .join(format!("{key}.outcome.json"));
-        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+        crate::MissionOutcome::from_text(&std::fs::read(path).unwrap()).unwrap()
     }
 
     fn stop(state: &DaemonState) {
@@ -310,14 +310,19 @@ mod tests {
         wait_for_done(&state, &mission_id).await;
         super::super::schedule_intake_once(&state);
         let outcome = outcome_of(root.path(), "done", &brief.key());
-        assert_eq!(outcome["state"], "done");
+        assert_eq!(outcome.state(), "done");
         assert!(
-            outcome["final_report"]
-                .as_str()
+            outcome
+                .final_report()
                 .is_some_and(|report| report.starts_with("All good.")),
             "{outcome}"
         );
-        assert_eq!(outcome["verdict"]["verdict"], "confirmed", "{outcome}");
+        let verdict = outcome.as_ended().and_then(|ended| ended.verdict.as_ref());
+        assert_eq!(
+            verdict.map(|verdict| verdict.verdict),
+            Some(crate::directorates::registry::runs::OutcomeVerdict::Confirmed),
+            "{outcome}"
+        );
         stop(&state);
     }
 

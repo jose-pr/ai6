@@ -944,9 +944,7 @@ mod tests {
             ..asked.clone()
         };
         edited.operation = Some("H".to_owned());
-        edited
-            .data
-            .insert("exposure".to_owned(), serde_json::json!([]));
+        edited.data.exposure = Some(Vec::new());
         registry.drop_brief(&asked.key(), &serde_json::to_string(&edited).unwrap());
         let queued = registry.list_new().unwrap();
         assert_eq!(queued.len(), 1);
@@ -964,7 +962,7 @@ mod tests {
         registry
             .finish(
                 &claimed,
-                &serde_json::json!({"state": "done"}),
+                &crate::MissionOutcome::bare(true),
                 true,
                 None,
                 None,
@@ -996,9 +994,7 @@ mod tests {
             |brief: &mut Brief| brief.stations = vec!["s".to_owned()],
             |brief: &mut Brief| brief.url = Some("https://example.invalid".to_owned()),
             |brief: &mut Brief| {
-                brief
-                    .data
-                    .insert("exposure".to_owned(), serde_json::json!([]));
+                brief.data.exposure = Some(Vec::new());
             },
             |brief: &mut Brief| brief.title.push('!'),
         ] {
@@ -1007,9 +1003,10 @@ mod tests {
             assert_ne!(record_digest(&edited), digest);
         }
         let mut with_data = base.clone();
-        with_data
-            .data
-            .insert("x".to_owned(), serde_json::json!({"b": 1, "a": 2}));
+        with_data.data.extras.insert(
+            "x".to_owned(),
+            serde_json::from_str::<crate::Opaque>(r#"{"b": 1, "a": 2}"#).unwrap(),
+        );
         let reordered: Brief = serde_json::from_str(
             &serde_json::to_string(&with_data)
                 .unwrap()

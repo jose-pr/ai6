@@ -454,7 +454,7 @@ where
             let passed = filed
                 .outcome
                 .as_ref()
-                .and_then(|outcome| outcome["trial"]["passed"].as_bool());
+                .and_then(crate::MissionOutcome::trial_passed);
             marked.insert(mission, (trial, passed));
         }
     }
@@ -599,7 +599,13 @@ mod tests {
         registry
             .finish(
                 &claimed,
-                &serde_json::json!({"trial": {"passed": true}}),
+                &crate::MissionOutcome::Done(crate::Ended {
+                    trial: Some(crate::TrialResult {
+                        baseline: "c".to_owned(),
+                        passed: Some(true),
+                    }),
+                    ..crate::Ended::default()
+                }),
                 true,
                 None,
                 None,

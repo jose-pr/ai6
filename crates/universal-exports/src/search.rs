@@ -90,13 +90,7 @@ fn filter(value: Option<&String>, longest: usize) -> Result<Option<String>, ApiE
 
 fn found_of(filed: &FiledBrief, runs: usize) -> Found {
     let brief = &filed.brief;
-    let ticket = brief
-        .data
-        .get("source")
-        .or_else(|| brief.data.get("follow_up"))
-        .and_then(|source| source.get("item"))
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned);
+    let ticket = brief.data.item().map(str::to_owned);
     Found {
         mission_id: brief.key(),
         handle: brief.shown_handle(),

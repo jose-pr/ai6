@@ -24,6 +24,7 @@ use crate::directorates::m::recovery::{DEFAULT_LOST_AFTER_SECS, adopter, reattac
 use crate::directorates::m::roster::OnLost;
 use crate::directorates::m::theaters::TheaterAccess;
 use crate::directorates::q::safehouse::{CheckpointSpec, SafeHouseCheckpoint};
+use crate::directorates::registry::brief_data::LeaseMeta;
 use crate::directorates::registry::limits::RunLimits;
 use crate::directorates::registry::runs::{RunError, RunLaunch, RunRecord, RunStatus, RunUpdate};
 use crate::directorates::registry::store::{Lease, LeaseRecovery};
@@ -34,10 +35,6 @@ use coqui_acp_provider::{AgentEvent, AgentSession};
 /// How long a lease this Station gives up is renewed for: it lapses at once, so the
 /// Registry treats the Run or brief like one whose Station stopped renewing it.
 const LAPSE: Duration = Duration::from_nanos(1);
-
-/// The brief-lease metadata key that hands a Station a Run to adopt; its value is the
-/// Run record's ID.
-pub(super) const ADOPT_KEY: &str = "adopt";
 
 /// What the Headquarters does with an expired brief lease of another Station.
 pub(super) enum Extraction {
@@ -82,7 +79,7 @@ fn waits_for_verdict(record: &RunRecord) -> bool {
 /// Decides what happens to the Mission behind an expired brief lease whose Station stopped
 /// renewing it: hand it to a Station that adopts its Run, or mark the Run lost.
 pub(super) fn extract(state: &DaemonState, lease: &Lease) -> Extraction {
-    let Some(mission_id) = meta_str(lease, "mission_id") else {
+    let Some(mission_id) = lease.meta().mission_id.as_deref() else {
         return Extraction::Requeue;
     };
     let record = match state.intake.latest_run(mission_id) {
@@ -107,7 +104,11 @@ pub(super) fn extract(state: &DaemonState, lease: &Lease) -> Extraction {
     }
     let why = match adoption_choice(state, lease, &record) {
         Ok(station) => {
-            let meta = BTreeMap::from([(ADOPT_KEY.to_owned(), serde_json::json!(record.id))]);
+            // Names the Run record's ID: the Run the adopting Station takes over.
+            let meta = LeaseMeta {
+                adopt: Some(record.id.to_string()),
+                ..LeaseMeta::default()
+            };
             match state
                 .intake
                 .hand_over(lease, &station, state.mission_lease(), meta)
@@ -149,7 +150,10 @@ pub(super) fn extract(state: &DaemonState, lease: &Lease) -> Extraction {
 
 /// The `on_lost` of the Operation a brief lease names.
 fn operation_on_lost(state: &DaemonState, lease: &Lease) -> OnLost {
-    meta_str(lease, "operation")
+    lease
+        .meta()
+        .operation
+        .as_deref()
         .and_then(|operation| state.roster.operation(operation).ok())
         .map_or(OnLost::default(), |operation| operation.on_lost)
 }
@@ -311,7 +315,7 @@ fn hand_back(state: &DaemonState, mission_id: &str) -> MissionState {
     let ours = || {
         state.intake.leases().ok().and_then(|leases| {
             leases.into_iter().find(|lease| {
-                lease.station() == station && meta_str(lease, "mission_id") == Some(mission_id)
+                lease.station() == station && lease.meta().mission_id.as_deref() == Some(mission_id)
             })
         })
     };
@@ -497,7 +501,11 @@ fn adoption_choice(
     lease: &Lease,
     record: &RunRecord,
 ) -> Result<String, String> {
-    let operation = meta_str(lease, "operation").ok_or("its brief names no Operation")?;
+    let operation = lease
+        .meta()
+        .operation
+        .as_deref()
+        .ok_or("its brief names no Operation")?;
     let policy =
         OperationPolicy::from_roster(&state.roster, operation).map_err(|e| e.to_string())?;
     let stations = state
@@ -526,7 +534,7 @@ fn adoption_choice(
             .flatten()
             .map(|brief| brief.stations)
             .unwrap_or_default(),
-        agent: meta_str(lease, "agent").map(str::to_owned),
+        agent: lease.meta().agent.as_deref().map(str::to_owned),
         deciding_station: Some(state.station_id.clone()),
         ..PlacementRequest::default()
     };
@@ -547,9 +555,10 @@ pub(super) enum Adoption {
 /// Mission as its last Station launched it, and queues the re-attach. A Run that ended
 /// in the meantime is not adopted, so the Mission starts as a new run instead.
 pub(super) fn adopt(state: &DaemonState, lease: &Lease) -> Adoption {
-    let (Some(run_id), Some(mission_id)) =
-        (meta_str(lease, ADOPT_KEY), meta_str(lease, "mission_id"))
-    else {
+    let (Some(run_id), Some(mission_id)) = (
+        lease.meta().adopt.as_deref(),
+        lease.meta().mission_id.as_deref(),
+    ) else {
         return Adoption::NotAsked;
     };
     let here = state
@@ -959,10 +968,6 @@ fn save_checkpoint(state: &DaemonState, hold: &RunHold, checkpoint: SafeHouseChe
     }
 }
 
-fn meta_str<'a>(lease: &'a Lease, key: &str) -> Option<&'a str> {
-    lease.meta().get(key).and_then(serde_json::Value::as_str)
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -1287,7 +1292,7 @@ mod tests {
         assert!(schedule_intake_once(&b));
         let lease = b.intake.leases().unwrap().pop().unwrap();
         assert_eq!(lease.station(), "station-b");
-        assert_eq!(lease.meta()[ADOPT_KEY], first.id.as_str());
+        assert_eq!(lease.meta().adopt.as_deref(), Some(first.id.as_str()));
         let adopted = run_hold(&b, &mission_id).expect("station-b holds the Run");
         assert_eq!(
             (adopted.id.as_str(), adopted.number),
@@ -1415,7 +1420,7 @@ mod tests {
         );
         let lease = b.intake.leases().unwrap().pop().unwrap();
         assert_eq!((lease.station(), lease.number()), ("station-b", 2));
-        assert!(!lease.meta().contains_key(ADOPT_KEY));
+        assert!(lease.meta().adopt.is_none());
 
         schedule_queued_once(&b).await;
         wait_for_state(&b, &mission_id, MissionState::Blocked).await;
@@ -1732,7 +1737,7 @@ mod tests {
             a.intake
                 .finish(
                     &brief,
-                    &serde_json::json!({ "state": "failed" }),
+                    &crate::MissionOutcome::bare(false),
                     false,
                     None,
                     Some(lease.station()),

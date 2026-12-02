@@ -6,9 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use super::{DaemonState, queue_event, run_hold, sync_run_record};
 use crate::directorates::m::mission::{Mission, MissionState};
-use crate::directorates::medical::exposure::{
-    BRIEF_EXPOSURE_KEY, BRIEF_SOURCE, Exposure, ExposureGate, tool_source,
-};
+use crate::directorates::medical::exposure::{BRIEF_SOURCE, Exposure, ExposureGate, tool_source};
 use crate::directorates::medical::quarantine::{Incident, IncidentKind};
 use crate::directorates::medical::usage::{
     Budget, BudgetBreach, BudgetLevel, BudgetScope, MissionUsage, UsageTotals, UsageTracker,
@@ -285,19 +283,14 @@ pub(super) fn brief_exposure(brief: &Brief, limits: &RunLimits) -> Vec<String> {
     {
         sources.push(BRIEF_SOURCE.to_owned());
     }
-    if let Some(inherited) = brief
-        .data
-        .get(BRIEF_EXPOSURE_KEY)
-        .and_then(serde_json::Value::as_array)
-    {
+    if let Some(inherited) = &brief.data.exposure {
         sources.extend(
             inherited
                 .iter()
-                .filter_map(serde_json::Value::as_str)
                 .filter(|source| {
                     !source.is_empty() && limits.exposure_source_bytes.allows(source.len())
                 })
-                .map(str::to_owned),
+                .cloned(),
         );
     }
     sources.truncate(limits.exposure_sources.or_max());

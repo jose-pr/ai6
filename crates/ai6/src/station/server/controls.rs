@@ -24,6 +24,7 @@ use crate::bounds::Limit;
 use crate::directorates::m::issues::OnSecret;
 use crate::directorates::m::mission::{Mission, MissionState};
 use crate::directorates::q::outbound::{self, LinkRule, SecretSet};
+use crate::directorates::registry::outcome::{Ended, MissionOutcome};
 use crate::directorates::registry::runs::{RunStatus, RunUpdate};
 use crate::station::publisher::{ControlDelivery, ControlOutcome};
 
@@ -490,8 +491,8 @@ pub(super) fn settle_unconfirmed_cancels(state: &DaemonState) {
         };
         let mission_id = lease
             .meta()
-            .get("mission_id")
-            .and_then(serde_json::Value::as_str)
+            .mission_id
+            .as_deref()
             .unwrap_or(&key)
             .to_owned();
         let run = state
@@ -500,13 +501,13 @@ pub(super) fn settle_unconfirmed_cancels(state: &DaemonState) {
             .ok()
             .flatten()
             .and_then(|record| record.provider_id);
-        let outcome = serde_json::json!({
-            "state": "failed",
-            "mission_id": mission_id,
-            "reason": CANCEL_UNCONFIRMED,
-            "station": lease.station(),
-            "run_id": run,
-            "cancel_requested_at": asked,
+        let outcome = MissionOutcome::Failed(Ended {
+            cancel_requested_at: Some(asked),
+            mission_id: Some(mission_id.to_owned()),
+            reason: Some(CANCEL_UNCONFIRMED.to_owned()),
+            run_id: Some(run),
+            station: Some(lease.station().to_owned()),
+            ..Ended::default()
         });
         if state
             .intake
@@ -566,10 +567,10 @@ pub(super) async fn stop_settled(state: &DaemonState) {
             .filter_map(|id| {
                 let filed = reading.intake.filed_brief(&id).ok().flatten()?;
                 let outcome = filed.outcome?;
+                let ended = outcome.as_ended()?;
                 (filed.state == "failed"
-                    && (outcome["reason"] == CANCEL_UNCONFIRMED
-                        || outcome.get("settled_by").is_some()))
-                .then(|| (id, outcome["run_id"].as_str().map(str::to_owned)))
+                    && (outcome.reason() == Some(CANCEL_UNCONFIRMED) || ended.settled_by.is_some()))
+                .then(|| (id, ended.run_id.clone().flatten()))
             })
             .collect::<Vec<_>>()
     })
@@ -806,7 +807,7 @@ mod tests {
             .intake
             .finish(
                 &claimed,
-                &serde_json::json!({"state": "failed", "reason": "no"}),
+                &crate::MissionOutcome::failed("no"),
                 false,
                 None,
                 None,

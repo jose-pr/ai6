@@ -303,7 +303,8 @@ impl CompartmentDesk {
         )?;
         let operation = filed.brief.operation.clone().unwrap_or_default();
         Self::mark_exposed(&state, reader, &operation);
-        let mut answer = mission_status(state.intake.as_ref(), &filed);
+        let mut answer =
+            serde_json::to_value(mission_status(state.intake.as_ref(), &filed)).unwrap_or_default();
         answer["title_untrusted"] = json!(filed.brief.title);
         answer["brief_untrusted"] = json!(filed.brief.body);
         answer["note"] = json!(OUTSIDE_TEXT);
@@ -325,9 +326,9 @@ impl CompartmentDesk {
             |compartment| compartment.limits.max_product_bytes,
         );
         Self::mark_exposed(&state, reader, &operation);
-        let mut answer = mission_product(state.intake.as_ref(), &filed, limit);
-        answer["note"] = json!(OUTSIDE_TEXT);
-        Ok(answer)
+        let mut product = mission_product(state.intake.as_ref(), &filed, limit);
+        product.note = Some(OUTSIDE_TEXT.to_owned());
+        Ok(json!(product))
     }
 }
 

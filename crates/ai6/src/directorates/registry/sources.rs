@@ -6,7 +6,6 @@
 //! item again updates the queued brief and never creates a second Mission for work already
 //! claimed or finished.
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -15,8 +14,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::bona_fides::{Origin, Provenance, now_secs};
+use super::brief_data::{BriefData, SourceOrigin};
 use super::limits::SourceLimits;
 use super::mission_ids::MissionEntry;
+use super::outcome::{MissionOutcome, read_outcome};
 use super::store::{
     Brief, FileRegistry, hex_digest, invalid_data, one_line_within, safe_component,
 };
@@ -48,8 +49,8 @@ pub enum Ingest {
 pub struct FinishedSourceBrief {
     /// The brief as it ran.
     pub brief: Brief,
-    /// The outcome JSON filed with `finish`.
-    pub outcome: serde_json::Value,
+    /// The outcome filed with `finish`.
+    pub outcome: MissionOutcome,
     /// Whether the Mission finished successfully.
     pub ok: bool,
 }
@@ -107,23 +108,17 @@ fn item_brief(
         serde_json::to_vec(&(&item.title, &item.body, &item.labels, &item.updated))
             .unwrap_or_default(),
     ));
-    let mut data = BTreeMap::new();
     // Text from outside: what it names is judged where it is applied, and can only strengthen.
-    if let Some(choice) = crate::directorates::m::review::choice_in_labels(&item.labels) {
-        data.insert(
-            crate::directorates::m::review::BRIEF_REVIEW_KEY.to_owned(),
-            serde_json::to_value(choice).unwrap_or_default(),
-        );
-    }
-    data.insert(
-        "source".to_owned(),
-        serde_json::json!({
-            "provider": provider,
-            "item": item.id,
-            "operation": operation,
-            "fingerprint": fingerprint,
+    let data = BriefData {
+        review: crate::directorates::m::review::choice_in_labels(&item.labels),
+        source: Some(SourceOrigin {
+            fingerprint,
+            item: item.id.clone(),
+            operation: operation.to_owned(),
+            provider: provider.to_owned(),
         }),
-    );
+        ..BriefData::default()
+    };
     Brief {
         title: format!("Resolve {provider} item {}", one_line(&item.id)),
         body: quoted_material(provider, item, comments, limits),
@@ -178,17 +173,12 @@ pub(super) fn source_provenance(
 /// the data's Operation is the brief's. A brief dropped into the queue with a `source:` name
 /// has none, so nothing is posted on its behalf.
 pub fn reportable(brief: &Brief, provider: &str) -> bool {
-    if brief.data.contains_key(super::trials::TRIAL) {
+    if brief.data.trial.is_some() {
         return false;
     }
-    let source = brief.data.get("source");
-    let field = |key: &str| {
-        source
-            .and_then(|source| source.get(key))
-            .and_then(serde_json::Value::as_str)
-    };
-    let item = field("item").unwrap_or(&brief.id);
-    field("operation").is_some_and(|operation| brief.operation.as_deref() == Some(operation))
+    let source = brief.data.source.as_ref();
+    let item = source.map_or(brief.id.as_str(), |source| source.item.as_str());
+    source.is_some_and(|source| brief.operation.as_deref() == Some(source.operation.as_str()))
         && brief.provenance.as_ref().is_some_and(|provenance| {
             provenance.origin == Origin::Source
                 && provenance.matches(brief)
@@ -266,7 +256,11 @@ fn truncate(text: &str, max: usize) -> &str {
 }
 
 fn fingerprint_of(brief: &Brief) -> Option<&str> {
-    brief.data.get("source")?.get("fingerprint")?.as_str()
+    brief
+        .data
+        .source
+        .as_ref()
+        .map(|source| source.fingerprint.as_str())
 }
 
 /// Compares an item's fresh brief with the one already queued for it. An unchanged item is
@@ -585,10 +579,13 @@ impl SourceStore for FileRegistry {
                     continue;
                 }
                 self.attach_spent_provenance(state, &mut brief);
-                let outcome = fs::read(directory.join(format!("{key}.outcome.json")))
-                    .ok()
-                    .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-                    .unwrap_or_else(|| serde_json::json!({}));
+                let outcome = match fs::read(directory.join(format!("{key}.outcome.json"))) {
+                    Ok(bytes) => read_outcome(&bytes, "filed outcome")?,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        MissionOutcome::bare(ok)
+                    }
+                    Err(error) => return Err(error),
+                };
                 finished.push(FinishedSourceBrief { brief, outcome, ok });
             }
         }
@@ -815,13 +812,7 @@ mod tests {
             Ingest::InFlight
         );
         registry
-            .finish(
-                &brief,
-                &serde_json::json!({"state": "done"}),
-                true,
-                None,
-                None,
-            )
+            .finish(&brief, &crate::MissionOutcome::bare(true), true, None, None)
             .unwrap();
         assert_eq!(
             registry
@@ -928,7 +919,7 @@ mod tests {
             stations: Vec::new(),
             priority: 0,
             url: None,
-            data: BTreeMap::new(),
+            data: crate::BriefData::default(),
             created: String::new(),
             version: 1,
             provenance: None,
@@ -936,13 +927,7 @@ mod tests {
         registry.submit_brief(&manual).unwrap();
         while let Some(brief) = registry.claim_new(None).unwrap() {
             registry
-                .finish(
-                    &brief,
-                    &serde_json::json!({"state": "done"}),
-                    true,
-                    None,
-                    None,
-                )
+                .finish(&brief, &crate::MissionOutcome::bare(true), true, None, None)
                 .unwrap();
         }
         let listed = registry.unreported_source_briefs().unwrap();
@@ -961,7 +946,7 @@ mod tests {
         registry
             .finish(
                 &brief,
-                &serde_json::json!({"state": "failed"}),
+                &crate::MissionOutcome::bare(false),
                 false,
                 None,
                 None,

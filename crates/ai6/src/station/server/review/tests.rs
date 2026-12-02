@@ -623,9 +623,10 @@ async fn a_label_cannot_turn_a_review_off_and_a_person_can_with_an_audit() {
     );
     // What a tracker's label makes of it: `data` naming none, with no person behind the brief.
     let mut outside = brief("rv-label", "the goals");
-    outside
-        .data
-        .insert("review".to_owned(), serde_json::json!({ "output": "none" }));
+    outside.data.review = Some(crate::directorates::m::review::ReviewChoice {
+        output: Some("none".to_owned()),
+        ..Default::default()
+    });
     state.intake.submit_brief(&outside).unwrap();
     done(&state, "rv-label").await;
     assert_eq!(
@@ -636,9 +637,10 @@ async fn a_label_cannot_turn_a_review_off_and_a_person_can_with_an_audit() {
     assert!(actions(&state).iter().any(|action| action == "ignored"));
 
     let mut person = brief("rv-person", "the goals");
-    person
-        .data
-        .insert("review".to_owned(), serde_json::json!({ "output": "none" }));
+    person.data.review = Some(crate::directorates::m::review::ReviewChoice {
+        output: Some("none".to_owned()),
+        ..Default::default()
+    });
     let provenance = Provenance::new(Origin::Operator, &person, "universal-exports", 1)
         .with_principal("operator-1");
     person.provenance = Some(provenance);

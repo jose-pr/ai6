@@ -9,20 +9,21 @@ use super::db::{Row, Tx};
 use super::{SqlRegistry, bounded_json, from_json, row_limit, to_json};
 use crate::directorates::m::vetting::{FindingKind, Vetting, content_digest};
 use crate::directorates::registry::bona_fides::{self, Provenance, proposal_provenance};
+use crate::directorates::registry::brief_data::LeaseMeta;
 use crate::directorates::registry::limits::BriefLimits;
 use crate::directorates::registry::mission_ids::{self, MissionBook, MissionEntry, MissionHandle};
+use crate::directorates::registry::outcome::MissionOutcome;
 use crate::directorates::registry::sources::{
     FinishedSourceBrief, Ingest, IntakeRoles, SOURCE_BRIEF_PREFIX, SourceItem, SourceStore,
     refresh_queued, source_brief, source_entry, source_provenance,
 };
 use crate::directorates::registry::store::{
     Brief, BriefSearch, BriefStore, FiledBrief, Lease, LeaseRecovery, MissionProposal, Reentry,
-    current_handle, invalid_data, is_lost, lost_outcome, newest_first, unix_time,
-    validate_registry_key,
+    current_handle, invalid_data, lost_outcome, newest_first, unix_time, validate_registry_key,
 };
 use crate::directorates::registry::vetting::{
-    Clearance, HeldBrief, VettingStore, already_decided, check_actor, check_limit, is_withdrawn,
-    merge_clearance, not_queued, refused_outcome, too_many_held, withdrawn_outcome,
+    Clearance, HeldBrief, VettingStore, already_decided, check_actor, check_limit, merge_clearance,
+    not_queued, refused_outcome, too_many_held, withdrawn_outcome,
 };
 
 /// The brief record, without its provenance.
@@ -64,7 +65,8 @@ pub(super) fn filed_row(row: &Row) -> io::Result<FiledBrief> {
         runs: u32::try_from(row.int(3)?).unwrap_or(u32::MAX),
         outcome: row
             .opt_text(4)?
-            .and_then(|text| serde_json::from_str(&text).ok()),
+            .map(|text| from_json(&text, "filed outcome"))
+            .transpose()?,
     })
 }
 
@@ -294,7 +296,7 @@ fn check_lease_request(station: &str, duration: Duration) -> io::Result<()> {
 fn finish_in(
     tx: &mut Tx<'_>,
     brief: &Brief,
-    outcome: &serde_json::Value,
+    outcome: &MissionOutcome,
     ok: bool,
     transcript: Option<&[u8]>,
     revision: i64,
@@ -398,6 +400,53 @@ impl SqlRegistry {
             .map(drop)
         })
         .unwrap();
+    }
+
+    /// Files `brief` and `outcome` as stored texts in `state` (`done` or `failed`), as an older
+    /// Station left them.
+    pub(crate) fn drop_filed(&self, key: &str, state: &str, brief: &str, outcome: &str) {
+        self.write(|tx, revision| {
+            tx.execute(
+                "INSERT INTO ai6_briefs (key, state, brief, outcome, revision) \
+                 VALUES ($1, $2, $3, $4, $5) \
+                 ON CONFLICT (key) DO UPDATE SET state = excluded.state, \
+                 brief = excluded.brief, outcome = excluded.outcome",
+                &[
+                    key.into(),
+                    state.into(),
+                    brief.into(),
+                    outcome.into(),
+                    revision.into(),
+                ],
+            )
+            .map(drop)
+        })
+        .unwrap();
+    }
+
+    /// The stored text of the outcome filed under `key`.
+    pub(crate) fn stored_outcome(&self, key: &str) -> Option<String> {
+        self.stored_text("SELECT outcome FROM ai6_briefs WHERE key = $1", key)
+    }
+
+    /// The stored text of the brief under `key`, in whatever state it is.
+    pub(crate) fn stored_brief(&self, key: &str) -> Option<String> {
+        self.stored_text("SELECT brief FROM ai6_briefs WHERE key = $1", key)
+    }
+
+    /// The stored text of the lease metadata of `key`.
+    pub(crate) fn stored_lease_meta(&self, key: &str) -> Option<String> {
+        self.stored_text("SELECT meta FROM ai6_brief_leases WHERE key = $1", key)
+    }
+
+    fn stored_text(&self, query: &str, key: &str) -> Option<String> {
+        self.read(|tx| {
+            tx.query_opt(query, &[key.into()])?
+                .map(|row| row.opt_text(0))
+                .transpose()
+                .map(Option::flatten)
+        })
+        .unwrap()
     }
 }
 
@@ -786,7 +835,7 @@ impl BriefStore for SqlRegistry {
             };
             let filed = filed_row(&row)?;
             if !matches!(filed.state.as_str(), "done" | "failed") || !again(&filed.brief) {
-                return Ok(Reentry::Unchanged(filed));
+                return Ok(Reentry::Unchanged(Box::new(filed)));
             }
             tx.execute(
                 "UPDATE ai6_briefs SET state = 'new', brief = $2, provenance = $3, outcome = NULL, \
@@ -801,7 +850,7 @@ impl BriefStore for SqlRegistry {
                     revision.into(),
                 ],
             )?;
-            Ok(Reentry::Queued(entered))
+            Ok(Reentry::Queued(Box::new(entered)))
         })
     }
 
@@ -866,7 +915,7 @@ impl BriefStore for SqlRegistry {
         key: Option<&str>,
         station: &str,
         duration: Duration,
-        meta: BTreeMap<String, serde_json::Value>,
+        meta: LeaseMeta,
     ) -> io::Result<Option<Lease>> {
         check_lease_request(station, duration)?;
         self.write(|tx, revision| {
@@ -917,14 +966,8 @@ impl BriefStore for SqlRegistry {
         })
     }
 
-    fn refile_lost(&self, key: &str, outcome: &serde_json::Value, ok: bool) -> io::Result<bool> {
+    fn refile_lost(&self, key: &str, outcome: &MissionOutcome, ok: bool) -> io::Result<bool> {
         validate_registry_key(key)?;
-        if !outcome.is_object() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Registry outcomes must be JSON objects",
-            ));
-        }
         self.write(|tx, revision| {
             let Some(row) = tx.query_opt(
                 "SELECT brief, provenance, state, claims, outcome FROM ai6_briefs WHERE key = $1",
@@ -934,7 +977,9 @@ impl BriefStore for SqlRegistry {
                 return Ok(false);
             };
             let filed = filed_row(&row)?;
-            if filed.state != "failed" || !is_lost(filed.outcome.as_ref()) {
+            if filed.state != "failed"
+                || !filed.outcome.as_ref().is_some_and(MissionOutcome::is_lost)
+            {
                 return Ok(false);
             }
             tx.execute(
@@ -1087,7 +1132,7 @@ impl BriefStore for SqlRegistry {
         lease: &Lease,
         station: &str,
         duration: Duration,
-        meta: BTreeMap<String, serde_json::Value>,
+        meta: LeaseMeta,
     ) -> io::Result<Option<Lease>> {
         validate_registry_key(lease.key())?;
         check_lease_request(station, duration)?;
@@ -1102,7 +1147,7 @@ impl BriefStore for SqlRegistry {
             let mut handed = lease.clone();
             handed.station = station.to_owned();
             handed.expires = now + duration.as_secs_f64();
-            handed.meta.extend(meta);
+            handed.meta = handed.meta.merged(meta);
             put_lease(tx, &handed, revision)?;
             Ok(Some(handed))
         })
@@ -1111,17 +1156,11 @@ impl BriefStore for SqlRegistry {
     fn finish(
         &self,
         brief: &Brief,
-        outcome: &serde_json::Value,
+        outcome: &MissionOutcome,
         ok: bool,
         transcript: Option<&[u8]>,
         station: Option<&str>,
     ) -> io::Result<bool> {
-        if !outcome.is_object() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Registry outcomes must be JSON objects",
-            ));
-        }
         self.write(|tx, revision| {
             if let Some(station) = station {
                 let key = brief.key();
@@ -1295,15 +1334,12 @@ impl SourceStore for SqlRegistry {
                 if !brief.source.starts_with(SOURCE_BRIEF_PREFIX) {
                     continue;
                 }
-                let outcome = row
-                    .opt_text(3)?
-                    .and_then(|text| serde_json::from_str(&text).ok())
-                    .unwrap_or_else(|| serde_json::json!({}));
-                finished.push(FinishedSourceBrief {
-                    brief,
-                    outcome,
-                    ok: row.text(1)? == "done",
-                });
+                let ok = row.text(1)? == "done";
+                let outcome = match row.opt_text(3)? {
+                    Some(text) => from_json(&text, "filed outcome")?,
+                    None => MissionOutcome::bare(ok),
+                };
+                finished.push(FinishedSourceBrief { brief, outcome, ok });
             }
             finished.sort_by_key(|entry| entry.brief.key());
             Ok(finished)
@@ -1335,7 +1371,7 @@ struct VettedRow {
     state: String,
     brief: Brief,
     held: Option<HeldBrief>,
-    outcome: Option<serde_json::Value>,
+    outcome: Option<MissionOutcome>,
 }
 
 fn vetted_row(tx: &mut Tx<'_>, key: &str) -> io::Result<Option<VettedRow>> {
@@ -1355,7 +1391,8 @@ fn vetted_row(tx: &mut Tx<'_>, key: &str) -> io::Result<Option<VettedRow>> {
             .transpose()?,
         outcome: row
             .opt_text(3)?
-            .and_then(|text| serde_json::from_str(&text).ok()),
+            .map(|text| from_json(&text, "filed outcome"))
+            .transpose()?,
     }))
 }
 
@@ -1530,12 +1567,7 @@ impl VettingStore for SqlRegistry {
                     )?;
                     Ok(held.brief.clone())
                 }
-                "failed"
-                    if row
-                        .outcome
-                        .as_ref()
-                        .is_some_and(|outcome| outcome["state"] == "refused") =>
-                {
+                "failed" if row.outcome.as_ref().is_some_and(MissionOutcome::is_refused) => {
                     Ok(row.brief)
                 }
                 "new" => Err(not_held()),
@@ -1564,7 +1596,13 @@ impl VettingStore for SqlRegistry {
                     .ok_or_else(not_queued)?
                     .brief
                     .clone(),
-                "failed" if ours && row.outcome.as_ref().is_some_and(is_withdrawn) => {
+                "failed"
+                    if ours
+                        && row
+                            .outcome
+                            .as_ref()
+                            .is_some_and(MissionOutcome::is_withdrawn) =>
+                {
                     return Ok(row.brief);
                 }
                 "new" => return Err(not_queued()),

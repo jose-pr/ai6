@@ -524,20 +524,13 @@ fn control_target(
         }
         Err(error) => return Err(error),
     };
-    let leased = registry.leases()?.into_iter().find(|lease| {
-        lease
-            .meta()
-            .get("mission_id")
-            .and_then(serde_json::Value::as_str)
-            == Some(mission_id)
-    });
-    let leased_for = leased.as_ref().and_then(|lease| {
-        lease
-            .meta()
-            .get("operation")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned)
-    });
+    let leased = registry
+        .leases()?
+        .into_iter()
+        .find(|lease| lease.meta().mission_id.as_deref() == Some(mission_id));
+    let leased_for = leased
+        .as_ref()
+        .and_then(|lease| lease.meta().operation.as_deref().map(str::to_owned));
     // A brief's key is its Mission ID; one a Mission ID cannot name has none.
     let filed = registry.filed_brief(mission_id).ok().flatten();
     let named: Vec<&str> = records
@@ -600,13 +593,10 @@ fn control_target(
 /// Records a cancel of the claimed brief whose lease names `mission`; a Mission no lease names
 /// has nothing to settle.
 fn note_cancel(registry: &dyn RegistryBackend, mission: &str, at: f64) -> std::io::Result<()> {
-    let leased = registry.leases()?.into_iter().find(|lease| {
-        lease
-            .meta()
-            .get("mission_id")
-            .and_then(serde_json::Value::as_str)
-            == Some(mission)
-    });
+    let leased = registry
+        .leases()?
+        .into_iter()
+        .find(|lease| lease.meta().mission_id.as_deref() == Some(mission));
     if let Some(lease) = leased {
         registry.request_cancel(lease.key(), at)?;
     }
@@ -1959,7 +1949,7 @@ pub(crate) mod tests {
             stations: Vec::new(),
             priority: 0,
             url: None,
-            data: BTreeMap::new(),
+            data: ai6::BriefData::default(),
             created: String::new(),
             version: 1,
             provenance: None,

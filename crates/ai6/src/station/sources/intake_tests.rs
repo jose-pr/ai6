@@ -543,12 +543,17 @@ fn a_poll_that_cannot_deliver_an_item_fails_at_deliver_and_keeps_its_cursor() {
 /// brief's state is then `done` or `failed`.
 fn run_to_the_end(registry: &FileRegistry, ok: bool) {
     let lease = registry
-        .claim_with_lease(None, "station-a", crate::DEFAULT_LEASE, BTreeMap::new())
+        .claim_with_lease(
+            None,
+            "station-a",
+            crate::DEFAULT_LEASE,
+            crate::LeaseMeta::default(),
+        )
         .unwrap()
         .expect("the item's brief is queued");
     let brief = registry.read_claimed(lease.key()).unwrap().unwrap();
     registry
-        .finish(&brief, &serde_json::json!({}), ok, None, None)
+        .finish(&brief, &crate::MissionOutcome::bare(ok), ok, None, None)
         .unwrap();
 }
 

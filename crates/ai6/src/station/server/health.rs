@@ -301,8 +301,7 @@ pub(super) fn surrender_stuck(state: &DaemonState) -> Vec<String> {
             let Some(key) = state.intake.leases().ok().and_then(|leases| {
                 leases.into_iter().find_map(|lease| {
                     (lease.station() == state.station_id
-                        && lease.meta().get("mission_id").and_then(|id| id.as_str())
-                            == Some(mission_id.as_str()))
+                        && lease.meta().mission_id.as_deref() == Some(mission_id.as_str()))
                     .then(|| lease.key().to_owned())
                 })
             }) else {

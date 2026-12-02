@@ -1991,7 +1991,7 @@ async fn a_delete_proposal_removes_nothing_until_the_person_confirms_it() {
             Some(&uid),
             "worker",
             Duration::from_secs(60),
-            BTreeMap::new(),
+            ai6::LeaseMeta::default(),
         )
         .unwrap()
         .unwrap();
@@ -2000,7 +2000,7 @@ async fn a_delete_proposal_removes_nothing_until_the_person_confirms_it() {
         .registry
         .finish(
             &claimed,
-            &json!({"state": "failed"}),
+            &ai6::MissionOutcome::bare(false),
             false,
             None,
             Some("worker"),

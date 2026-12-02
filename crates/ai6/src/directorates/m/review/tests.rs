@@ -1153,17 +1153,17 @@ fn a_label_saying_none_is_outside_text_like_any_other() {
 }
 
 #[test]
-fn a_brief_names_a_policy_in_its_data_and_a_bad_shape_names_none() {
-    let data = |value: serde_json::Value| BTreeMap::from([(BRIEF_REVIEW_KEY.to_owned(), value)]);
+fn a_brief_names_a_policy_in_its_data_and_a_bad_shape_is_refused() {
+    let data = |value: serde_json::Value| {
+        serde_json::from_value::<BriefData>(serde_json::json!({ (BRIEF_REVIEW_KEY): value }))
+    };
     assert_eq!(
-        choice_in_data(&data(serde_json::json!({ "output": "two" }))),
+        choice_in_data(&data(serde_json::json!({ "output": "two" })).unwrap()),
         Some(choice("two"))
     );
-    assert_eq!(choice_in_data(&BTreeMap::new()), None);
-    assert_eq!(choice_in_data(&data(serde_json::json!({}))), None);
-    assert_eq!(choice_in_data(&data(serde_json::json!("two"))), None);
-    assert_eq!(
-        choice_in_data(&data(serde_json::json!({ "output": 7 }))),
-        None
-    );
+    assert_eq!(choice_in_data(&BriefData::default()), None);
+    assert_eq!(choice_in_data(&data(serde_json::json!({})).unwrap()), None);
+    // A brief whose policy is not a policy does not decode, so no Registry holds one.
+    assert!(data(serde_json::json!("two")).is_err());
+    assert!(data(serde_json::json!({ "output": 7 })).is_err());
 }

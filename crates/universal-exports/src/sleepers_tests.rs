@@ -1,6 +1,5 @@
 //! Sleepers through the gateway: the list, authorize, revoke and run now.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -286,7 +285,7 @@ async fn run_now_on_a_standing_sleeper_with_a_run_in_flight_is_refused_unless_it
             Some(&mission),
             "worker",
             Duration::from_secs(60),
-            BTreeMap::new(),
+            ai6::LeaseMeta::default(),
         )
         .unwrap()
         .unwrap();

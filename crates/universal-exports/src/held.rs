@@ -366,7 +366,7 @@ pub(crate) async fn withdraw_queued(
         .map_err(|_| ApiError::internal())?
         .map_err(registry_error)?
         .and_then(|filed| filed.outcome)
-        .and_then(|outcome| outcome["reason"].as_str().map(str::to_owned))
+        .and_then(|outcome| outcome.reason().map(str::to_owned))
         .unwrap_or_else(|| format!("withdrawn by {}", person.id));
     let audit = AuditRecord {
         id: Uuid::new_v4().to_string(),
@@ -539,7 +539,7 @@ mod tests {
                 Some(&released),
                 "hq",
                 std::time::Duration::from_secs(60),
-                std::collections::BTreeMap::new(),
+                ai6::LeaseMeta::default(),
             )
             .unwrap()
             .unwrap();
@@ -566,8 +566,11 @@ mod tests {
         assert_eq!(response.status(), 200);
         assert!(served.registry.held_briefs("G", 10).unwrap().is_empty());
         let finished = served.registry.unreported_source_briefs().unwrap();
-        assert_eq!(finished[0].outcome["state"], "refused");
-        assert_eq!(finished[0].outcome["refused_by"], "operator-007");
+        assert_eq!(finished[0].outcome.state(), "refused");
+        let ai6::MissionOutcome::Refused(outcome) = &finished[0].outcome else {
+            panic!("a refusal files a refused outcome");
+        };
+        assert_eq!(outcome.refused_by.as_deref(), Some("operator-007"));
 
         let audit = served.registry.audit_records().unwrap();
         for (action, key) in [
@@ -696,7 +699,7 @@ mod tests {
                 Some(&placed),
                 "worker",
                 std::time::Duration::from_secs(60),
-                std::collections::BTreeMap::new(),
+                ai6::LeaseMeta::default(),
             )
             .unwrap()
             .unwrap();
@@ -786,7 +789,7 @@ mod tests {
             .registry
             .finish(
                 &claimed,
-                &serde_json::json!({"state": "failed", "reason": "no"}),
+                &ai6::MissionOutcome::failed("no"),
                 false,
                 None,
                 None,
@@ -831,10 +834,11 @@ mod tests {
                 Some(&placed),
                 "worker",
                 std::time::Duration::from_secs(60),
-                std::collections::BTreeMap::from([
-                    ("mission_id".to_owned(), serde_json::json!(placed)),
-                    ("operation".to_owned(), serde_json::json!("G")),
-                ]),
+                ai6::LeaseMeta {
+                    mission_id: Some((placed).to_string()),
+                    operation: Some(("G").to_string()),
+                    ..ai6::LeaseMeta::default()
+                },
             )
             .unwrap()
             .unwrap();

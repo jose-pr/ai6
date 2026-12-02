@@ -218,13 +218,13 @@ fn settle_claim(
     let run = registry
         .latest_run(key)?
         .and_then(|record| record.provider_id);
-    let outcome = serde_json::json!({
-        "state": "failed",
-        "run_id": run,
-        "mission_id": key,
-        "reason": reason,
-        "station": lease.station(),
-        "settled_by": by,
+    let outcome = ai6::MissionOutcome::Failed(ai6::Ended {
+        mission_id: Some(key.to_owned()),
+        reason: Some(reason.to_owned()),
+        run_id: Some(run),
+        settled_by: Some(by.to_owned()),
+        station: Some(lease.station().to_owned()),
+        ..ai6::Ended::default()
     });
     if !finish_claimed(registry, &lease, false, &outcome)? {
         return Ok(Err(refused("the Mission has no claim")));
@@ -263,7 +263,7 @@ pub(crate) fn finish_claimed(
     registry: &dyn RegistryBackend,
     lease: &ai6::Lease,
     ok: bool,
-    outcome: &serde_json::Value,
+    outcome: &ai6::MissionOutcome,
 ) -> std::io::Result<bool> {
     let Some(brief) = registry.read_claimed(lease.key())? else {
         return Ok(false);
@@ -329,7 +329,7 @@ mod tests {
                 Some(&key),
                 station,
                 Duration::from_secs(60),
-                BTreeMap::new(),
+                ai6::LeaseMeta::default(),
             )
             .unwrap()
             .unwrap();
@@ -369,7 +369,7 @@ mod tests {
         assert_eq!(settled.status(), 200);
         let filed = served.registry.filed_brief(&dark).unwrap().unwrap();
         assert_eq!(filed.state, "failed");
-        assert_eq!(filed.outcome.unwrap()["reason"], "poisoned entry");
+        assert_eq!(filed.outcome.unwrap().reason(), Some("poisoned entry"));
         let audited = served.registry.audit_records().unwrap();
         assert!(
             audited
@@ -415,7 +415,7 @@ mod tests {
         assert_eq!(settle().await.status(), 200);
         let filed = served.registry.filed_brief(&orphan).unwrap().unwrap();
         assert_eq!(filed.state, "failed");
-        assert_eq!(filed.outcome.unwrap()["reason"], "no Run behind it");
+        assert_eq!(filed.outcome.unwrap().reason(), Some("no Run behind it"));
     }
 
     #[tokio::test]

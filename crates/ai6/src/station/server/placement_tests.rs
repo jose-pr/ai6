@@ -194,10 +194,7 @@ fn another_stations_waiting_missions_do_not_take_its_place() {
     for id in ["verifying", "running"] {
         let brief = pinned_brief(id, &[worker]);
         state.intake.submit_brief(&brief).unwrap();
-        let meta = BTreeMap::from([(
-            "mission_id".to_owned(),
-            serde_json::json!(format!("manual--{id}")),
-        )]);
+        let meta = crate::LeaseMeta::mission(format!("manual--{id}"));
         state
             .intake
             .claim_with_lease(Some(&brief.key()), worker, DEFAULT_LEASE, meta)
@@ -430,8 +427,10 @@ async fn a_settled_brief_stops_retrying_and_its_mission_is_dropped_across_a_rest
     let filed = state.intake.filed_brief(&key).unwrap().unwrap();
     assert_eq!(filed.state, "failed");
     assert!(
-        filed.outcome.unwrap()["reason"]
-            .as_str()
+        filed
+            .outcome
+            .unwrap()
+            .reason()
             .unwrap()
             .contains("not posted"),
     );
@@ -477,7 +476,7 @@ async fn an_agent_not_posted_to_the_operation_fails_the_brief_once_naming_it() {
     assert!(schedule_intake_once(&state));
     let filed = state.intake.filed_brief(&key).unwrap().unwrap();
     assert_eq!(filed.state, "failed");
-    assert_eq!(filed.outcome.unwrap()["reason"], reason.as_str());
+    assert_eq!(filed.outcome.unwrap().reason(), Some(reason.as_str()));
 
     // Nothing is left to try.
     schedule_queued_once(&state).await;
@@ -639,8 +638,8 @@ async fn an_agent_with_no_path_fails_its_brief_after_one_run_and_says_why() {
     assert_eq!(filed.state, "failed");
     assert_eq!(filed.runs, 1);
     let outcome = filed.outcome.unwrap();
-    assert_eq!(outcome["state"], "failed");
-    assert_eq!(outcome["reason"], reason.as_str());
+    assert_eq!(outcome.state(), "failed");
+    assert_eq!(outcome.reason(), Some(reason.as_str()));
 }
 
 #[tokio::test]
@@ -880,8 +879,13 @@ async fn a_cancel_its_station_never_confirms_settles_the_brief_after_the_setting
     let filed = state.intake.filed_brief(&key).unwrap().unwrap();
     assert_eq!(filed.state, "failed");
     let outcome = filed.outcome.unwrap();
-    assert_eq!(outcome["reason"], controls::CANCEL_UNCONFIRMED);
-    assert_eq!(outcome["station"], "test");
+    assert_eq!(outcome.reason(), Some(controls::CANCEL_UNCONFIRMED));
+    assert_eq!(
+        outcome
+            .as_ended()
+            .and_then(|ended| ended.station.as_deref()),
+        Some("test")
+    );
     assert!(
         state.intake.lease(&key).unwrap().is_none(),
         "the lease is released"
@@ -1170,7 +1174,7 @@ async fn a_restart_does_not_resume_a_settled_brief() {
         .intake
         .finish(
             &brief,
-            &serde_json::json!({"state": "failed", "reason": "settled by an operator"}),
+            &crate::MissionOutcome::failed("settled by an operator"),
             false,
             None,
             None,

@@ -99,13 +99,18 @@ fn settle_dark_claim(
         return Ok(());
     }
     let done = verdict.verdict == OutcomeVerdict::Confirmed;
-    let outcome = serde_json::json!({
-        "state": if done { "done" } else { "failed" },
-        "run_id": record.provider_id,
-        "mission_id": key,
-        "verdict": verdict,
-        "station": lease.station(),
-    });
+    let ended = ai6::Ended {
+        mission_id: Some(key.to_owned()),
+        verdict: Some(verdict.clone()),
+        station: Some(lease.station().to_owned()),
+        run_id: Some(record.provider_id.clone()),
+        ..ai6::Ended::default()
+    };
+    let outcome = if done {
+        ai6::MissionOutcome::Done(ended)
+    } else {
+        ai6::MissionOutcome::Failed(ended)
+    };
     crate::orders::finish_claimed(registry, &lease, done, &outcome)?;
     Ok(())
 }

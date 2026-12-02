@@ -1,10 +1,11 @@
 //! What another Operation may read of a Mission, as the Registry holds it: its status, with no
 //! text, and its product: the filed outcome, the CX report and the refs.
 
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
 
 use super::backend::RegistryBackend;
 use super::mission_issues::OutboxKind;
+use super::outcome::{Kept, MissionOutcome, kept};
 use super::runs::{RunRecord, RunStatus};
 use super::store::{FiledBrief, Lease};
 use crate::bounds::Limit;
@@ -12,49 +13,126 @@ use crate::bounds::Limit;
 /// Marks a text cut at a compartment's `max_product_bytes`.
 pub const CUT_MARKER: &str = "… [cut]";
 
-/// The keys of a filed outcome another Operation may read. An outcome also holds Run IDs and
-/// where the work ran, which are not part of a product.
-const OUTCOME_KEYS: [&str; 4] = ["state", "reason", "branch", "summary"];
-
-/// What any holder of `mission.status` sees of `filed`: its ID, Operation, state, role, Agent
+/// What any holder of `mission.status` sees of a Mission: its ID, Operation, state, role, Agent
 /// codename, runs, creation time and why it is blocked. Never a brief, a Run ID, a
 /// Station, a Theater, a safe house, a launch manifest, usage or cost.
-pub fn mission_status(registry: &dyn RegistryBackend, filed: &FiledBrief) -> Value {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MissionStatus {
+    /// The Mission's ID.
+    pub mission: String,
+    /// The Operation it belongs to.
+    pub operation: Option<String>,
+    /// `new`, `held`, `claimed`, `done` or `failed`.
+    pub state: String,
+    /// The role of its Agent.
+    pub role: Option<String>,
+    /// The Agent codename: the one holding the claim, else the one the outcome names, else the
+    /// brief's.
+    pub agent: Option<String>,
+    /// How many times it was claimed, or the claim's attempt number while claimed.
+    pub attempts: u32,
+    /// When the brief was created.
+    pub created: String,
+    /// Why it is not moving: `held`, `parked` or `lost`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<String>,
+}
+
+/// The keys of a filed outcome another Operation may read, cut. An outcome also holds Run IDs
+/// and where the work ran, which are not part of a product.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutcomeProduct {
+    /// How it ended.
+    pub state: String,
+    /// The branch the work is on; `null` when the outcome says there is none.
+    #[serde(
+        default,
+        deserialize_with = "kept",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub branch: Kept<String>,
+    /// Why it did not end well.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// What the work did, in a line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+}
+
+/// The branch and commit a Mission's work is on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProductRefs {
+    /// The branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// The commit of its last checkpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+}
+
+/// A Mission's status and what it produced, each text within the reader's limit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MissionProduct {
+    /// See [`MissionStatus::mission`].
+    pub mission: String,
+    /// See [`MissionStatus::operation`].
+    pub operation: Option<String>,
+    /// See [`MissionStatus::state`].
+    pub state: String,
+    /// See [`MissionStatus::role`].
+    pub role: Option<String>,
+    /// See [`MissionStatus::agent`].
+    pub agent: Option<String>,
+    /// See [`MissionStatus::attempts`].
+    pub attempts: u32,
+    /// See [`MissionStatus::created`].
+    pub created: String,
+    /// See [`MissionStatus::blocked`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<String>,
+    /// The filed outcome's readable keys, cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome_untrusted: Option<OutcomeProduct>,
+    /// The CX report the Mission filed last, cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cx_report_untrusted: Option<String>,
+    /// Its branch, and the branch and commit of its last checkpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refs: Option<ProductRefs>,
+    /// What every answer holding another Operation's text says of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// What any holder of `mission.status` sees of `filed`.
+pub fn mission_status(registry: &dyn RegistryBackend, filed: &FiledBrief) -> MissionStatus {
     let key = filed.brief.key();
     let lease = (filed.state == "claimed")
         .then(|| registry.lease(&key).ok().flatten())
         .flatten();
-    let held = |name: &str| {
-        lease
-            .as_ref()
-            .and_then(|lease| lease.meta().get(name))
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-    };
-    let agent = held("agent")
+    let held = lease.as_ref().map(Lease::meta);
+    let agent = held
+        .and_then(|meta| meta.agent.clone())
         .or_else(|| {
             filed
                 .outcome
                 .as_ref()
-                .and_then(|outcome| outcome.get("agent"))
-                .and_then(Value::as_str)
+                .and_then(MissionOutcome::agent)
                 .map(str::to_owned)
         })
         .or_else(|| filed.brief.agent.clone());
-    let attempts = lease.as_ref().map_or(filed.runs, Lease::number);
-    let mut answer = json!({
-        "mission": key,
-        "operation": filed.brief.operation,
-        "state": filed.state,
-        "role": held("role").or_else(|| filed.brief.role.clone()),
-        "agent": agent,
-        "attempts": attempts,
-        "created": filed.brief.created,
-    });
-    if let Some(reason) = blocked_reason(registry, filed) {
-        answer["blocked"] = json!(reason);
+    MissionStatus {
+        agent,
+        attempts: lease.as_ref().map_or(filed.runs, Lease::number),
+        blocked: blocked_reason(registry, filed).map(str::to_owned),
+        created: filed.brief.created.clone(),
+        mission: key,
+        operation: filed.brief.operation.clone(),
+        role: held
+            .and_then(|meta| meta.role().map(str::to_owned))
+            .or_else(|| filed.brief.role.clone()),
+        state: filed.state.clone(),
     }
-    answer
 }
 
 /// The latest Run of Mission `key`.
@@ -85,42 +163,60 @@ fn blocked_reason(registry: &dyn RegistryBackend, filed: &FiledBrief) -> Option<
 /// `filed`'s status and what it produced, each text within `limit` bytes: `outcome_untrusted`,
 /// `cx_report_untrusted` and `refs` (its branch, and the branch and commit of its last
 /// checkpoint). A field the Registry does not hold is left out.
-pub fn mission_product(registry: &dyn RegistryBackend, filed: &FiledBrief, limit: Limit) -> Value {
+pub fn mission_product(
+    registry: &dyn RegistryBackend,
+    filed: &FiledBrief,
+    limit: Limit,
+) -> MissionProduct {
     let key = filed.brief.key();
-    let mut answer = mission_status(registry, filed);
-    if let Some(outcome) = filed.outcome.as_ref().and_then(Value::as_object) {
-        let kept: serde_json::Map<String, Value> = outcome
-            .iter()
-            .filter(|(key, _)| OUTCOME_KEYS.contains(&key.as_str()))
-            .map(|(key, value)| (key.clone(), cut_value(value, limit)))
-            .collect();
-        answer["outcome_untrusted"] = Value::Object(kept);
-    }
+    let status = mission_status(registry, filed);
+    let outcome_untrusted = filed.outcome.as_ref().map(|outcome| {
+        let ended = outcome.as_ended();
+        OutcomeProduct {
+            branch: ended.and_then(|ended| {
+                ended
+                    .branch
+                    .as_ref()
+                    .map(|branch| branch.as_deref().map(|branch| cut(branch, limit)))
+            }),
+            reason: outcome.reason().map(|reason| cut(reason, limit)),
+            state: cut(outcome.state(), limit),
+            summary: ended
+                .and_then(|ended| ended.summary.as_deref())
+                .map(|summary| cut(summary, limit)),
+        }
+    });
     let report = registry
         .outbox_entries(Some(&key))
         .unwrap_or_default()
         .into_iter()
         .rfind(|entry| entry.kind == OutboxKind::Report);
-    if let Some(report) = report {
-        answer["cx_report_untrusted"] = json!(cut(&report.body, limit));
-    }
-    let mut refs = serde_json::Map::new();
-    if let Some(branch) = filed
-        .outcome
-        .as_ref()
-        .and_then(|outcome| outcome.get("branch"))
-        .and_then(Value::as_str)
-    {
-        refs.insert("branch".to_owned(), json!(branch));
-    }
+    let mut refs = ProductRefs {
+        branch: filed
+            .outcome
+            .as_ref()
+            .and_then(MissionOutcome::branch)
+            .map(str::to_owned),
+        commit: None,
+    };
     if let Some(checkpoint) = latest_run(registry, &key).and_then(|run| run.checkpoint) {
-        refs.insert("branch".to_owned(), json!(checkpoint.branch));
-        refs.insert("commit".to_owned(), json!(checkpoint.commit));
+        refs.branch = Some(checkpoint.branch);
+        refs.commit = Some(checkpoint.commit);
     }
-    if !refs.is_empty() {
-        answer["refs"] = Value::Object(refs);
+    MissionProduct {
+        agent: status.agent,
+        attempts: status.attempts,
+        blocked: status.blocked,
+        created: status.created,
+        cx_report_untrusted: report.map(|report| cut(&report.body, limit)),
+        mission: status.mission,
+        note: None,
+        operation: status.operation,
+        outcome_untrusted,
+        refs: (refs.branch.is_some() || refs.commit.is_some()).then_some(refs),
+        role: status.role,
+        state: status.state,
     }
-    answer
 }
 
 /// `text` within `limit` bytes, marked when cut.
@@ -133,21 +229,4 @@ fn cut(text: &str, limit: Limit) -> String {
         end -= 1;
     }
     format!("{}{CUT_MARKER}", &text[..end])
-}
-
-/// `value` with each string in it within `limit` bytes.
-fn cut_value(value: &Value, limit: Limit) -> Value {
-    match value {
-        Value::String(text) => Value::String(cut(text, limit)),
-        Value::Array(items) => {
-            Value::Array(items.iter().map(|item| cut_value(item, limit)).collect())
-        }
-        Value::Object(entries) => Value::Object(
-            entries
-                .iter()
-                .map(|(key, item)| (key.clone(), cut_value(item, limit)))
-                .collect(),
-        ),
-        other => other.clone(),
-    }
 }
