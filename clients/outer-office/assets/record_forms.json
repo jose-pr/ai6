@@ -9952,6 +9952,47 @@
               "description": "Bytes of published terminal output kept across all live Runs for a gateway restart.",
               "default": 8388608
             },
+            "replay_events_per_run": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Published events kept for replay per Run",
+              "description": "Recently published events kept for one Run, so a busy Run cannot push another's history out of the replay.",
+              "default": 32
+            },
+            "replay_bytes_per_run": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Published output kept for replay per Run",
+              "description": "Bytes of published terminal output kept for one Run.",
+              "default": 2097152
+            },
             "publish_retry_delay": {
               "type": "number",
               "minimum": 0,
@@ -10027,6 +10068,8 @@
             "pre_bind_terminal_bytes": 1048576,
             "replay_events": 128,
             "replay_bytes": 8388608,
+            "replay_events_per_run": 32,
+            "replay_bytes_per_run": 2097152,
             "publish_retry_delay": 0.5,
             "retry_max_delay": 30.0,
             "refresh_every": 15.0,

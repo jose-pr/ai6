@@ -1531,6 +1531,46 @@ impl Worker {
 
     fn prune_replay(&mut self) {
         let limits = self.config.limits.get();
+        // A Run over its own share loses its own oldest events first, so a busy Run never
+        // pushes another's history out of the total.
+        let mut held: BTreeMap<&RunId, (usize, usize)> = BTreeMap::new();
+        for entry in &self.replay {
+            let held = held.entry(&entry.run).or_default();
+            held.0 += 1;
+            held.1 += entry.event.terminal_bytes();
+        }
+        let over: Vec<RunId> = held
+            .into_iter()
+            .filter(|(_, (events, bytes))| {
+                !limits.replay_events_per_run.allows(*events)
+                    || !limits.replay_bytes_per_run.allows(*bytes)
+            })
+            .map(|(run, _)| run.clone())
+            .collect();
+        for run in over {
+            let mut events = self.replay.iter().filter(|entry| entry.run == run).count();
+            let mut bytes: usize = self
+                .replay
+                .iter()
+                .filter(|entry| entry.run == run)
+                .map(|entry| entry.event.terminal_bytes())
+                .sum();
+            let mut dropped = 0;
+            self.replay.retain(|entry| {
+                if entry.run != run
+                    || (limits.replay_events_per_run.allows(events)
+                        && limits.replay_bytes_per_run.allows(bytes))
+                {
+                    return true;
+                }
+                events -= 1;
+                let size = entry.event.terminal_bytes();
+                bytes -= size;
+                dropped += size;
+                false
+            });
+            self.replay_bytes -= dropped;
+        }
         while !limits.replay_events.allows(self.replay.len())
             || !limits.replay_bytes.allows(self.replay_bytes)
         {
@@ -2377,6 +2417,48 @@ mod tests {
         telemetry.publish_terminal(b" and after");
         until("publishing goes on", || {
             gateway.output("run-a") == b"before while away and after"
+        });
+    }
+
+    #[test]
+    fn a_busy_run_does_not_push_another_runs_history_out_of_the_replay() {
+        let mut gateway = Restartable::start();
+        let limits = PublisherLimits {
+            replay_events: crate::bounds::Limit::at(24),
+            replay_events_per_run: crate::bounds::Limit::at(8),
+            ..quick()
+        };
+        let publisher = Publisher::start(
+            Config::try_new(&gateway.origin(), "t")
+                .unwrap()
+                .with_limits(limits),
+        )
+        .unwrap();
+        let quiet = telemetry_of(&publisher, "mission-a");
+        quiet.bind(RunId::try_new("run-a").unwrap());
+        let busy = telemetry_of(&publisher, "mission-b");
+        busy.bind(RunId::try_new("run-b").unwrap());
+        for part in [b"one ", b"two ", b"end."] {
+            quiet.publish_terminal(part);
+        }
+        until("the quiet Run is published", || {
+            gateway.output("run-a") == b"one two end."
+        });
+        // One at a time, so each is its own event rather than part of a batch.
+        for sent in 1..=60 {
+            busy.publish_terminal(b"x");
+            until("the busy Run's event is published", || {
+                gateway.output("run-b").len() == sent
+            });
+        }
+
+        gateway.go_away();
+        until("the Station notices the gateway is away", || {
+            !publisher.health().healthy
+        });
+        gateway.come_back();
+        until("the quiet Run's whole history is replayed", || {
+            gateway.output("run-a") == b"one two end."
         });
     }
 

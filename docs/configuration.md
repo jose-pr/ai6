@@ -1339,6 +1339,8 @@ provider applied before it was a key; the provider's API header lists them with 
 | `pre_bind_terminal_bytes` | 1 MiB | **Terminal output kept before a Mission binds.** Bytes of terminal output kept for a Run not yet bound to its Mission; past it the oldest goes. |
 | `replay_events` | 128 | **Published events kept for replay.** Recently published events kept across all live Runs for a gateway restart. |
 | `replay_bytes` | 8 MiB | **Published output kept for replay.** Bytes of published terminal output kept across all live Runs for a gateway restart. |
+| `replay_events_per_run` | 32 | **Published events kept for replay per Run.** Recently published events kept for one Run, so a busy Run cannot push another's history out of the replay. |
+| `replay_bytes_per_run` | 2 MiB | **Published output kept for replay per Run.** Bytes of published terminal output kept for one Run. |
 | `publish_retry_delay` | 0.5 | **Retry a failed publication after.** Seconds before a failed publication is tried again; each try doubles it, up to `retry_max_delay`. |
 | `retry_max_delay` | 30 | **Longest pause between tries.** The longest pause between tries, of a publication or of an input or control poll. |
 | `refresh_every` | 15 | **Register live Runs again every.** Seconds between registering every live Run again, which is how a gateway restarted during a quiet spell learns of them. |

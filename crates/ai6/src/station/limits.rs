@@ -349,6 +349,15 @@ pub struct PublisherLimits {
     #[schema(title = "Published output kept for replay", format = "bytes")]
     #[map(default = PublisherLimits::default().replay_bytes)]
     pub replay_bytes: Limit,
+    /// Recently published events kept for one Run, so a busy Run cannot push another's history
+    /// out of the replay.
+    #[schema(title = "Published events kept for replay per Run")]
+    #[map(default = PublisherLimits::default().replay_events_per_run)]
+    pub replay_events_per_run: Limit,
+    /// Bytes of published terminal output kept for one Run.
+    #[schema(title = "Published output kept for replay per Run", format = "bytes")]
+    #[map(default = PublisherLimits::default().replay_bytes_per_run)]
+    pub replay_bytes_per_run: Limit,
     /// Seconds before a failed publication is tried again; each try doubles it, up to
     /// `retry_max_delay`.
     #[schema(title = "Retry a failed publication after")]
@@ -396,6 +405,8 @@ impl Default for PublisherLimits {
             pre_bind_terminal_bytes: Limit::at(MIB),
             replay_events: Limit::at(128),
             replay_bytes: Limit::at(8 * MIB),
+            replay_events_per_run: Limit::at(32),
+            replay_bytes_per_run: Limit::at(2 * MIB),
             publish_retry_delay: Seconds(std::time::Duration::from_millis(500)),
             retry_max_delay: Seconds::new(30),
             refresh_every: Seconds::new(15),
