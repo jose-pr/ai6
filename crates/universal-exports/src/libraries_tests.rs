@@ -326,6 +326,39 @@ async fn a_library_a_station_found_is_approved_by_whoever_holds_plugin_manage_an
         approved[0].target
     );
 
+    // The record's reach is in the preview: approving a new digest for it is approving that.
+    source
+        .put(
+            ConfigRecord::Plugin,
+            &station(),
+            "ai6_plain.dll",
+            &json!({"pin": old_digest, "reach": ["ai6_source", "ai6_secret"]}),
+        )
+        .unwrap();
+    let held: serde_json::Value = approve(served.operator.clone(), plain(false, None))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        held["changes"].as_array().unwrap().iter().any(|line| {
+            let line = line.as_str().unwrap();
+            line.contains("reach") && line.contains("ai6_secret, ai6_source")
+        }),
+        "{held}"
+    );
+    let revision = held["record_revision"].as_str().unwrap();
+    let done = approve(served.operator.clone(), plain(true, Some(revision))).await;
+    assert_eq!(done.status(), StatusCode::OK);
+    assert_eq!(
+        stored("ai6_plain.dll"),
+        Some(json!({"pin": plain_digest, "reach": ["ai6_source", "ai6_secret"]})),
+        "the reach is kept"
+    );
+    source
+        .remove(ConfigRecord::Plugin, &station(), "ai6_plain.dll")
+        .unwrap();
+
     // A digest or file the Station did not report is refused and audited.
     for body in [
         json!({"file": "ai6_plain.dll", "digest": old_digest, "trust": "pin", "confirm": false}),

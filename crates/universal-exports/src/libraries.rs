@@ -403,9 +403,38 @@ pub(crate) async fn approve(
             "replacing {field} {replaced} of the record for {key}"
         ));
     }
+    // What the record lets the library's code reach is shown here, whether or not it changes with this approval: a
+    // new digest keeps the record's reach, so approving one is approving that.
+    // The record as the Station reads it, so the reach is its typed field and not a guess at a key.
+    let kept_reach = |record: &serde_json::Value| -> Vec<String> {
+        let mut entry = record.clone();
+        if let Some(table) = entry.as_object_mut() {
+            table.insert("file".to_owned(), key.clone().into());
+        }
+        let mut reach = serde_json::from_value::<ai6::LibraryPin>(entry)
+            .map(|pin| pin.reach)
+            .unwrap_or_default();
+        reach.sort();
+        reach.dedup();
+        reach
+    };
+    let reach = kept_reach(&definition);
+    if !reach.is_empty() {
+        changes.push(format!(
+            "the record for {key} lets its code reach the providers of {} through its host",
+            reach.join(", ")
+        ));
+    }
     if own.is_none()
         && let Some(global) = &records.global
     {
+        let dropped = kept_reach(global);
+        if !dropped.is_empty() {
+            changes.push(format!(
+                "the global record's reach ({}) does not carry over: {key} reaches no other provider on {host} until the record names one",
+                dropped.join(", ")
+            ));
+        }
         changes.push(format!(
             "{host} has no record of its own for {key}: this one replaces the global record \
              ({global}) on {host}, which it then stops using"

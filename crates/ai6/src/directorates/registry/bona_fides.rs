@@ -715,8 +715,9 @@ impl PinSet {
         self.libraries.iter().try_for_each(LibraryPin::validate)
     }
 
-    /// Every way this set is weaker than a SHA-256 pin on each library: SHA-1 pins, and one line
-    /// for each publisher whose signature alone is enough. Such an entry admits any file that
+    /// Every way this set is weaker than a SHA-256 pin on each library: SHA-1 pins, one line
+    /// for each publisher whose signature alone is enough, and one for each script library
+    /// allowed to reach other providers. Such an entry admits any file that
     /// key signed for its name, an older vulnerable build included, for as long as the entry
     /// stands, and also with a pin beside it unless it says `require = "both"`.
     pub fn weakenings(&self) -> Vec<String> {
@@ -735,6 +736,23 @@ impl PinSet {
                 *alone.entry(publisher.to_string()).or_insert(0_usize) += 1;
             }
         }
+        weakened.extend(self.libraries.iter().filter_map(|library| {
+            let mut reach: Vec<&str> = library.reach.iter().map(String::as_str).collect();
+            reach.sort_unstable();
+            reach.dedup();
+            (!reach.is_empty()).then(|| {
+                let secrets = if reach.contains(&"ai6_secret") {
+                    ", secrets among them"
+                } else {
+                    ""
+                };
+                format!(
+                    "library {} may reach the providers of {} through its host{secrets}",
+                    library.file,
+                    reach.join(", ")
+                )
+            })
+        }));
         weakened.extend(alone.into_iter().map(|(publisher, count)| {
             let libraries = if count == 1 { "library" } else { "libraries" };
             format!(
@@ -1031,6 +1049,46 @@ mod tests {
         assert_eq!(
             library_pin(bytes).to_string(),
             format!("sha256:{}", hex_digest(&Sha256::digest(bytes)))
+        );
+    }
+
+    #[test]
+    fn a_script_library_allowed_to_reach_other_providers_is_a_weakening() {
+        let pins = PinSet::from_toml(&format!(
+            "[[library]]
+file = \"plain.guatiao\"
+pin = \"sha256:{}\"
+             [[library]]
+file = \"reads.guatiao\"
+pin = \"sha256:{}\"
+reach = [\"ai6_source\"]
+             [[library]]
+file = \"keeps.guatiao\"
+pin = \"sha256:{}\"
+reach = [\"ai6_secret\", \"ai6_source\"]
+",
+            "0".repeat(64),
+            "1".repeat(64),
+            "2".repeat(64),
+        ))
+        .unwrap();
+        let lines = pins.weakenings();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines.iter().any(|line| line.contains("reads.guatiao")
+                && line.contains("ai6_source")
+                && !line.contains("secrets")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("keeps.guatiao")
+                && line.contains("ai6_secret")
+                && line.contains("secrets among them")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().all(|line| !line.contains("plain.guatiao")),
+            "a library with no reach weakens nothing"
         );
     }
 

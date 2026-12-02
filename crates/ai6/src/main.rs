@@ -1624,7 +1624,8 @@ fn import_pins(
 }
 
 /// What a pin-set entry accepts, in words: `pin sha256:..`, `publisher ed25519:..`, or both
-/// joined by `or`, or by `and` under `require = "both"`.
+/// joined by `or`, or by `and` under `require = "both"`; then, for a script library, the
+/// provider kinds it may reach (`reach KIND, KIND`), so a change of reach is a change.
 fn pin_terms(library: &ai6::LibraryPin) -> String {
     let terms: Vec<String> = [
         library.pin.map(|pin| format!("pin {pin}")),
@@ -1638,7 +1639,14 @@ fn pin_terms(library: &ai6::LibraryPin) -> String {
     } else {
         " or "
     };
-    terms.join(joiner)
+    let mut reach: Vec<&str> = library.reach.iter().map(String::as_str).collect();
+    reach.sort_unstable();
+    reach.dedup();
+    let mut terms = terms.join(joiner);
+    if !reach.is_empty() {
+        terms.push_str(&format!(" reach {}", reach.join(", ")));
+    }
+    terms
 }
 
 /// The publisher `--publisher` names: `ed25519:HEX`, else the public half of the key in that file.
@@ -3242,11 +3250,36 @@ mod tests {
 
     use ai6::bootstrap::StartRetry;
 
-    use super::{Cli, OpenFailure, retrying};
+    use super::{Cli, OpenFailure, pin_terms, retrying};
 
     #[test]
     fn cli_definition_is_consistent() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn a_pins_reach_is_part_of_what_it_says_so_narrowing_it_is_a_change() {
+        let digest =
+            ai6::LibraryPin::digest("lib.guatiao", coqui_peer::PeerId::from_bytes([7; 32]));
+        let wide = digest
+            .clone()
+            .with_reach(["ai6_source", "ai6_secret", "ai6_secret"]);
+        assert_ne!(pin_terms(&wide), pin_terms(&digest), "narrowing to none");
+        assert_ne!(
+            pin_terms(&wide),
+            pin_terms(&digest.clone().with_reach(["ai6_source"])),
+            "narrowing to less"
+        );
+        assert!(
+            pin_terms(&wide).ends_with("reach ai6_secret, ai6_source"),
+            "{}",
+            pin_terms(&wide)
+        );
+        assert_eq!(
+            pin_terms(&wide),
+            pin_terms(&digest.with_reach(["ai6_secret", "ai6_source"])),
+            "the order and repeats of a list say nothing"
+        );
     }
 
     fn quick(keep_trying_for: Option<Duration>) -> StartRetry {
