@@ -1603,8 +1603,7 @@ pub struct ai6::directorates::m::deliverables::InvalidDeliverable(_)
 impl core::error::Error for ai6::directorates::m::deliverables::InvalidDeliverable
 impl core::fmt::Display for ai6::directorates::m::deliverables::InvalidDeliverable
 pub fn ai6::directorates::m::deliverables::InvalidDeliverable::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub const ai6::directorates::m::deliverables::BRIEF_DELIVERABLES_KEY: &str
-pub fn ai6::directorates::m::deliverables::declared(&[alloc::string::String], &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::result::Result<alloc::vec::Vec<ai6::directorates::m::deliverables::Deliverable>, ai6::directorates::m::deliverables::InvalidDeliverable>
+pub fn ai6::directorates::m::deliverables::declared(&[alloc::string::String], &ai6::directorates::registry::brief_data::BriefData) -> core::result::Result<alloc::vec::Vec<ai6::directorates::m::deliverables::Deliverable>, ai6::directorates::m::deliverables::InvalidDeliverable>
 pub fn ai6::directorates::m::deliverables::parse_all(&[alloc::string::String]) -> core::result::Result<alloc::vec::Vec<ai6::directorates::m::deliverables::Deliverable>, ai6::directorates::m::deliverables::InvalidDeliverable>
 pub mod ai6::directorates::m::guides
 pub const ai6::directorates::m::guides::ID_PREFIX: &str
@@ -2447,16 +2446,14 @@ pub ai6::directorates::m::review::Reviewer::weight: u32
 #[non_exhaustive] pub struct ai6::directorates::m::review::VoteAnswer
 pub ai6::directorates::m::review::VoteAnswer::reasons: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::m::review::VoteAnswer::vote: ai6::directorates::m::review::Vote
-pub const ai6::directorates::m::review::BRIEF_REVIEW_KEY: &str
 pub const ai6::directorates::m::review::DEFAULT_REVIEWER_TIMEOUT_SECS: u64
 pub const ai6::directorates::m::review::NO_REVIEW: &str
 pub const ai6::directorates::m::review::OUTPUT_REASON: &str
-pub const ai6::directorates::m::review::PANEL_DATA_KEY: &str
 pub const ai6::directorates::m::review::PANEL_SOURCE: &str
 pub const ai6::directorates::m::review::PLAN_REASON: &str
 pub const ai6::directorates::m::review::REDO_REASON: &str
 pub fn ai6::directorates::m::review::applicable(&ai6::directorates::m::review::PolicyLookup<'_>) -> core::result::Result<ai6::directorates::m::review::AppliedPolicy, ai6::directorates::m::review::ReviewRefusal>
-pub fn ai6::directorates::m::review::choice_in_data(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::option::Option<ai6::directorates::m::review::ReviewChoice>
+pub fn ai6::directorates::m::review::choice_in_data(&ai6::directorates::registry::brief_data::BriefData) -> core::option::Option<ai6::directorates::m::review::ReviewChoice>
 pub fn ai6::directorates::m::review::choice_in_labels(&[alloc::string::String]) -> core::option::Option<ai6::directorates::m::review::ReviewChoice>
 pub fn ai6::directorates::m::review::choose_panel(&ai6::directorates::m::review::ReviewPolicy, &ai6::directorates::m::review::PanelCandidate, &[ai6::directorates::m::review::PanelCandidate]) -> core::result::Result<alloc::vec::Vec<ai6::directorates::m::review::Reviewer>, ai6::directorates::m::review::PanelRefusal>
 pub fn ai6::directorates::m::review::decide(&ai6::directorates::m::review::ReviewPolicy, usize, &[ai6::directorates::m::review::Ballot], u32) -> ai6::directorates::m::review::Decision
@@ -3259,7 +3256,6 @@ pub const ai6::directorates::m::vetting::DEFAULT_MAX_PROPOSAL_REVIEWS_PER_HOUR: 
 pub const ai6::directorates::m::vetting::DEFAULT_MAX_PROPOSAL_REVIEWS_PER_RUN_PER_HOUR: u32
 pub const ai6::directorates::m::vetting::DEFAULT_RATE_HOLD_HOURS: u64
 pub const ai6::directorates::m::vetting::PROPOSAL_SOURCE: &str
-pub const ai6::directorates::m::vetting::REVIEW_DATA_KEY: &str
 pub const ai6::directorates::m::vetting::REVIEW_SOURCE: &str
 pub fn ai6::directorates::m::vetting::content_digest(&ai6::directorates::registry::store::Brief) -> alloc::string::String
 pub fn ai6::directorates::m::vetting::is_invisible(char) -> bool
@@ -3311,7 +3307,6 @@ pub fn ai6::directorates::medical::exposure::ExposurePolicy::tools(&self) -> &[a
 impl core::default::Default for ai6::directorates::medical::exposure::ExposurePolicy
 pub fn ai6::directorates::medical::exposure::ExposurePolicy::default() -> Self
 pub const ai6::directorates::medical::exposure::BRIEF_COMPARTMENT: &str
-pub const ai6::directorates::medical::exposure::BRIEF_EXPOSURE_KEY: &str
 pub const ai6::directorates::medical::exposure::BRIEF_REGISTRY_DROP: &str
 pub const ai6::directorates::medical::exposure::BRIEF_SOURCE: &str
 pub const ai6::directorates::medical::exposure::DEFAULT_EXPOSING_TOOLS: [&str; 2]
@@ -6033,14 +6028,14 @@ pub trait ai6::directorates::registry::backend::BriefStore
 pub fn ai6::directorates::registry::backend::BriefStore::allot_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::backend::BriefStore::cancel_requests(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>>
 pub fn ai6::directorates::registry::backend::BriefStore::claim_new(&self, core::option::Option<&str>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
-pub fn ai6::directorates::registry::backend::BriefStore::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::directorates::registry::backend::BriefStore::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::backend::BriefStore::enter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::store::Brief>
 pub fn ai6::directorates::registry::backend::BriefStore::entered_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::backend::BriefStore::expired(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::backend::BriefStore::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::backend::BriefStore::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
-pub fn ai6::directorates::registry::backend::BriefStore::finish(&self, &ai6::directorates::registry::store::Brief, &serde_json::value::Value, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
-pub fn ai6::directorates::registry::backend::BriefStore::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::directorates::registry::backend::BriefStore::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::backend::BriefStore::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::backend::BriefStore::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::backend::BriefStore::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::backend::BriefStore::list_mission_proposals(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::MissionProposal>>
@@ -6049,7 +6044,7 @@ pub fn ai6::directorates::registry::backend::BriefStore::promote_mission_proposa
 pub fn ai6::directorates::registry::backend::BriefStore::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::directorates::registry::backend::BriefStore::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::directorates::registry::backend::BriefStore::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::directorates::registry::backend::BriefStore::refile_lost(&self, &str, &serde_json::value::Value, bool) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::backend::BriefStore::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::backend::BriefStore::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::backend::BriefStore::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::backend::BriefStore::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -6064,14 +6059,14 @@ impl ai6::directorates::registry::store::BriefStore for ai6::directorates::regis
 pub fn ai6::directorates::registry::sql::SqlRegistry::allot_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::sql::SqlRegistry::cancel_requests(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::claim_new(&self, core::option::Option<&str>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::enter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::store::Brief>
 pub fn ai6::directorates::registry::sql::SqlRegistry::entered_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::expired(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &serde_json::value::Value, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
-pub fn ai6::directorates::registry::sql::SqlRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::list_mission_proposals(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::MissionProposal>>
@@ -6080,7 +6075,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::promote_mission_proposal(&
 pub fn ai6::directorates::registry::sql::SqlRegistry::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::directorates::registry::sql::SqlRegistry::refile_lost(&self, &str, &serde_json::value::Value, bool) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::sql::SqlRegistry::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -6095,14 +6090,14 @@ impl ai6::directorates::registry::store::BriefStore for ai6::directorates::regis
 pub fn ai6::directorates::registry::store::FileRegistry::allot_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::store::FileRegistry::cancel_requests(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>>
 pub fn ai6::directorates::registry::store::FileRegistry::claim_new(&self, core::option::Option<&str>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
-pub fn ai6::directorates::registry::store::FileRegistry::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::directorates::registry::store::FileRegistry::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::enter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::store::Brief>
 pub fn ai6::directorates::registry::store::FileRegistry::entered_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::store::FileRegistry::expired(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::store::FileRegistry::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
-pub fn ai6::directorates::registry::store::FileRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &serde_json::value::Value, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
-pub fn ai6::directorates::registry::store::FileRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::directorates::registry::store::FileRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::list_mission_proposals(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::MissionProposal>>
@@ -6111,7 +6106,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::promote_mission_proposa
 pub fn ai6::directorates::registry::store::FileRegistry::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::directorates::registry::store::FileRegistry::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::directorates::registry::store::FileRegistry::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::directorates::registry::store::FileRegistry::refile_lost(&self, &str, &serde_json::value::Value, bool) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::store::FileRegistry::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::store::FileRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -6837,6 +6832,62 @@ pub fn ai6::directorates::registry::bona_fides::library_pin(&[u8]) -> coqui_peer
 pub fn ai6::directorates::registry::bona_fides::publisher_message(&str, &[u8; 32]) -> alloc::vec::Vec<u8>
 pub fn ai6::directorates::registry::bona_fides::record_digest(&ai6::directorates::registry::store::Brief) -> alloc::string::String
 pub type ai6::directorates::registry::bona_fides::SignatureCheck<'a> = (dyn core::ops::function::Fn(&ai6::directorates::registry::bona_fides::PublisherKey, &[u8], &[u8]) -> bool + 'a)
+pub mod ai6::directorates::registry::brief_data
+pub struct ai6::directorates::registry::brief_data::BriefData
+pub ai6::directorates::registry::brief_data::BriefData::asked_at: core::option::Option<i64>
+pub ai6::directorates::registry::brief_data::BriefData::compartment: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::brief_data::BriefData::deliverables: core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub ai6::directorates::registry::brief_data::BriefData::exposure: core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub ai6::directorates::registry::brief_data::BriefData::extras: alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::registry::brief_data::Opaque>
+pub ai6::directorates::registry::brief_data::BriefData::follow_up: core::option::Option<ai6::directorates::registry::brief_data::FollowUp>
+pub ai6::directorates::registry::brief_data::BriefData::from_operation: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::brief_data::BriefData::panel: core::option::Option<ai6::directorates::m::review::PanelTarget>
+pub ai6::directorates::registry::brief_data::BriefData::retakes: core::option::Option<u64>
+pub ai6::directorates::registry::brief_data::BriefData::review: core::option::Option<ai6::directorates::m::review::ReviewChoice>
+pub ai6::directorates::registry::brief_data::BriefData::sleeper: core::option::Option<ai6::directorates::registry::brief_data::SleeperOrigin>
+pub ai6::directorates::registry::brief_data::BriefData::source: core::option::Option<ai6::directorates::registry::brief_data::SourceOrigin>
+pub ai6::directorates::registry::brief_data::BriefData::trial: core::option::Option<ai6::directorates::registry::trials::Trial>
+pub ai6::directorates::registry::brief_data::BriefData::vetting_review: core::option::Option<ai6::directorates::m::vetting::ReviewTarget>
+impl ai6::directorates::registry::brief_data::BriefData
+pub fn ai6::directorates::registry::brief_data::BriefData::is_empty(&self) -> bool
+pub fn ai6::directorates::registry::brief_data::BriefData::item(&self) -> core::option::Option<&str>
+impl core::cmp::Eq for ai6::directorates::registry::brief_data::BriefData
+impl serde_core::ser::Serialize for ai6::directorates::registry::brief_data::BriefData
+pub fn ai6::directorates::registry::brief_data::BriefData::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
+pub struct ai6::directorates::registry::brief_data::FollowUp
+pub ai6::directorates::registry::brief_data::FollowUp::item: alloc::string::String
+pub ai6::directorates::registry::brief_data::FollowUp::tracker: alloc::string::String
+pub struct ai6::directorates::registry::brief_data::LeaseMeta
+pub ai6::directorates::registry::brief_data::LeaseMeta::adopt: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::brief_data::LeaseMeta::agent: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::brief_data::LeaseMeta::mission_id: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::brief_data::LeaseMeta::operation: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::brief_data::LeaseMeta::role: ai6::directorates::registry::outcome::Kept<alloc::string::String>
+impl ai6::directorates::registry::brief_data::LeaseMeta
+pub fn ai6::directorates::registry::brief_data::LeaseMeta::merged(self, Self) -> Self
+pub fn ai6::directorates::registry::brief_data::LeaseMeta::mission(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::brief_data::LeaseMeta::role(&self) -> core::option::Option<&str>
+pub struct ai6::directorates::registry::brief_data::Opaque(_)
+pub struct ai6::directorates::registry::brief_data::OriginEvent
+pub ai6::directorates::registry::brief_data::OriginEvent::event: alloc::string::String
+pub ai6::directorates::registry::brief_data::OriginEvent::item: alloc::string::String
+pub ai6::directorates::registry::brief_data::OriginEvent::source: alloc::string::String
+pub struct ai6::directorates::registry::brief_data::OriginManual
+pub ai6::directorates::registry::brief_data::OriginManual::by: alloc::string::String
+pub struct ai6::directorates::registry::brief_data::SleeperOrigin
+pub ai6::directorates::registry::brief_data::SleeperOrigin::definition: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::brief_data::SleeperOrigin::event: core::option::Option<ai6::directorates::registry::brief_data::OriginEvent>
+pub ai6::directorates::registry::brief_data::SleeperOrigin::manual: core::option::Option<ai6::directorates::registry::brief_data::OriginManual>
+pub ai6::directorates::registry::brief_data::SleeperOrigin::name: alloc::string::String
+pub ai6::directorates::registry::brief_data::SleeperOrigin::operation: alloc::string::String
+pub ai6::directorates::registry::brief_data::SleeperOrigin::resume: bool
+pub ai6::directorates::registry::brief_data::SleeperOrigin::standing: bool
+pub ai6::directorates::registry::brief_data::SleeperOrigin::window: alloc::string::String
+pub struct ai6::directorates::registry::brief_data::SourceOrigin
+pub ai6::directorates::registry::brief_data::SourceOrigin::fingerprint: alloc::string::String
+pub ai6::directorates::registry::brief_data::SourceOrigin::item: alloc::string::String
+pub ai6::directorates::registry::brief_data::SourceOrigin::operation: alloc::string::String
+pub ai6::directorates::registry::brief_data::SourceOrigin::provider: alloc::string::String
 pub mod ai6::directorates::registry::cables
 #[non_exhaustive] pub enum ai6::directorates::registry::cables::CableAction
 pub ai6::directorates::registry::cables::CableAction::Discover
@@ -8120,6 +8171,75 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::put_oo_preferences(&self, 
 impl ai6::directorates::registry::oo_preferences::OoPreferenceStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::oo_preferences(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::oo_preferences::OoPreferences>>
 pub fn ai6::directorates::registry::store::FileRegistry::put_oo_preferences(&self, &str, &ai6::directorates::registry::oo_preferences::OoPreferences) -> core::io::error::Result<()>
+pub mod ai6::directorates::registry::outcome
+pub enum ai6::directorates::registry::outcome::MissionOutcome
+pub ai6::directorates::registry::outcome::MissionOutcome::Abandoned(ai6::directorates::registry::outcome::Ended)
+pub ai6::directorates::registry::outcome::MissionOutcome::Blown(ai6::directorates::registry::outcome::Ended)
+pub ai6::directorates::registry::outcome::MissionOutcome::Done(ai6::directorates::registry::outcome::Ended)
+pub ai6::directorates::registry::outcome::MissionOutcome::Failed(ai6::directorates::registry::outcome::Ended)
+pub ai6::directorates::registry::outcome::MissionOutcome::Lost(ai6::directorates::registry::outcome::Lost)
+pub ai6::directorates::registry::outcome::MissionOutcome::Refused(ai6::directorates::registry::outcome::Refused)
+pub ai6::directorates::registry::outcome::MissionOutcome::Withdrawn(ai6::directorates::registry::outcome::Withdrawn)
+impl ai6::directorates::registry::outcome::MissionOutcome
+pub fn ai6::directorates::registry::outcome::MissionOutcome::agent(&self) -> core::option::Option<&str>
+pub fn ai6::directorates::registry::outcome::MissionOutcome::as_ended(&self) -> core::option::Option<&ai6::directorates::registry::outcome::Ended>
+pub fn ai6::directorates::registry::outcome::MissionOutcome::as_ended_mut(&mut self) -> core::option::Option<&mut ai6::directorates::registry::outcome::Ended>
+pub fn ai6::directorates::registry::outcome::MissionOutcome::bare(bool) -> Self
+pub fn ai6::directorates::registry::outcome::MissionOutcome::branch(&self) -> core::option::Option<&str>
+pub fn ai6::directorates::registry::outcome::MissionOutcome::ended(ai6::directorates::m::mission::MissionState, ai6::directorates::registry::outcome::Ended) -> Self
+pub fn ai6::directorates::registry::outcome::MissionOutcome::failed(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::outcome::MissionOutcome::final_report(&self) -> core::option::Option<&str>
+pub fn ai6::directorates::registry::outcome::MissionOutcome::from_text(&[u8]) -> serde_json::error::Result<Self>
+pub fn ai6::directorates::registry::outcome::MissionOutcome::is_lost(&self) -> bool
+pub fn ai6::directorates::registry::outcome::MissionOutcome::is_refused(&self) -> bool
+pub fn ai6::directorates::registry::outcome::MissionOutcome::is_withdrawn(&self) -> bool
+pub fn ai6::directorates::registry::outcome::MissionOutcome::lost(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::outcome::MissionOutcome::mission_id(&self) -> core::option::Option<&str>
+pub fn ai6::directorates::registry::outcome::MissionOutcome::push_texts(&self, &mut alloc::string::String)
+pub fn ai6::directorates::registry::outcome::MissionOutcome::reason(&self) -> core::option::Option<&str>
+pub fn ai6::directorates::registry::outcome::MissionOutcome::starting_commit(&self) -> core::option::Option<&str>
+pub fn ai6::directorates::registry::outcome::MissionOutcome::state(&self) -> &'static str
+pub fn ai6::directorates::registry::outcome::MissionOutcome::to_pretty(&self) -> serde_json::error::Result<alloc::vec::Vec<u8>>
+pub fn ai6::directorates::registry::outcome::MissionOutcome::to_text(&self) -> alloc::string::String
+pub fn ai6::directorates::registry::outcome::MissionOutcome::trial_passed(&self) -> core::option::Option<bool>
+impl core::fmt::Display for ai6::directorates::registry::outcome::MissionOutcome
+pub fn ai6::directorates::registry::outcome::MissionOutcome::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ai6::directorates::registry::outcome::Ended
+pub ai6::directorates::registry::outcome::Ended::agent: ai6::directorates::registry::outcome::Kept<alloc::string::String>
+pub ai6::directorates::registry::outcome::Ended::branch: ai6::directorates::registry::outcome::Kept<alloc::string::String>
+pub ai6::directorates::registry::outcome::Ended::cancel_requested_at: core::option::Option<f64>
+pub ai6::directorates::registry::outcome::Ended::denials: core::option::Option<alloc::vec::Vec<ai6::directorates::m::mission::Denial>>
+pub ai6::directorates::registry::outcome::Ended::final_report: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::outcome::Ended::mission_id: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::outcome::Ended::placement: core::option::Option<bool>
+pub ai6::directorates::registry::outcome::Ended::reason: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::outcome::Ended::reason_from_harness: core::option::Option<bool>
+pub ai6::directorates::registry::outcome::Ended::run_id: ai6::directorates::registry::outcome::Kept<alloc::string::String>
+pub ai6::directorates::registry::outcome::Ended::run_ids: core::option::Option<alloc::vec::Vec<ai6::directorates::m::identity::RunId>>
+pub ai6::directorates::registry::outcome::Ended::settled_by: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::outcome::Ended::starting_commit: ai6::directorates::registry::outcome::Kept<alloc::string::String>
+pub ai6::directorates::registry::outcome::Ended::station: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::outcome::Ended::summary: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::outcome::Ended::trial: core::option::Option<ai6::directorates::registry::outcome::TrialResult>
+pub ai6::directorates::registry::outcome::Ended::verdict: core::option::Option<ai6::directorates::registry::runs::MissionVerdict>
+pub struct ai6::directorates::registry::outcome::Lost
+pub ai6::directorates::registry::outcome::Lost::reason: alloc::string::String
+pub ai6::directorates::registry::outcome::Lost::recovered_by: alloc::string::String
+pub struct ai6::directorates::registry::outcome::Refused
+pub ai6::directorates::registry::outcome::Refused::mission_id: alloc::string::String
+pub ai6::directorates::registry::outcome::Refused::reason: alloc::string::String
+pub ai6::directorates::registry::outcome::Refused::refused_at: core::option::Option<f64>
+pub ai6::directorates::registry::outcome::Refused::refused_by: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::outcome::Refused::vetting: ai6::directorates::m::vetting::Vetting
+pub struct ai6::directorates::registry::outcome::TrialResult
+pub ai6::directorates::registry::outcome::TrialResult::baseline: alloc::string::String
+pub ai6::directorates::registry::outcome::TrialResult::passed: core::option::Option<bool>
+pub struct ai6::directorates::registry::outcome::Withdrawn
+pub ai6::directorates::registry::outcome::Withdrawn::mission_id: alloc::string::String
+pub ai6::directorates::registry::outcome::Withdrawn::reason: alloc::string::String
+pub ai6::directorates::registry::outcome::Withdrawn::withdrawn_at: f64
+pub ai6::directorates::registry::outcome::Withdrawn::withdrawn_by: alloc::string::String
+pub type ai6::directorates::registry::outcome::Kept<T> = core::option::Option<core::option::Option<T>>
 pub mod ai6::directorates::registry::pins
 pub struct ai6::directorates::registry::pins::AccountPins
 pub ai6::directorates::registry::pins::AccountPins::matches: alloc::vec::Vec<ai6::directorates::registry::pins::PinMatch>
@@ -8171,9 +8291,39 @@ pub fn ai6::directorates::registry::store::FileRegistry::note_principal(&self, &
 pub fn ai6::directorates::registry::store::FileRegistry::principal(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::principals::PrincipalRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::principals(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::principals::PrincipalRecord>>
 pub mod ai6::directorates::registry::products
+pub struct ai6::directorates::registry::products::MissionProduct
+pub ai6::directorates::registry::products::MissionProduct::agent: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::products::MissionProduct::attempts: u32
+pub ai6::directorates::registry::products::MissionProduct::blocked: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::products::MissionProduct::created: alloc::string::String
+pub ai6::directorates::registry::products::MissionProduct::cx_report_untrusted: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::products::MissionProduct::mission: alloc::string::String
+pub ai6::directorates::registry::products::MissionProduct::note: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::products::MissionProduct::operation: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::products::MissionProduct::outcome_untrusted: core::option::Option<ai6::directorates::registry::products::OutcomeProduct>
+pub ai6::directorates::registry::products::MissionProduct::refs: core::option::Option<ai6::directorates::registry::products::ProductRefs>
+pub ai6::directorates::registry::products::MissionProduct::role: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::products::MissionProduct::state: alloc::string::String
+pub struct ai6::directorates::registry::products::MissionStatus
+pub ai6::directorates::registry::products::MissionStatus::agent: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::products::MissionStatus::attempts: u32
+pub ai6::directorates::registry::products::MissionStatus::blocked: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::products::MissionStatus::created: alloc::string::String
+pub ai6::directorates::registry::products::MissionStatus::mission: alloc::string::String
+pub ai6::directorates::registry::products::MissionStatus::operation: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::products::MissionStatus::role: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::products::MissionStatus::state: alloc::string::String
+pub struct ai6::directorates::registry::products::OutcomeProduct
+pub ai6::directorates::registry::products::OutcomeProduct::branch: ai6::directorates::registry::outcome::Kept<alloc::string::String>
+pub ai6::directorates::registry::products::OutcomeProduct::reason: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::products::OutcomeProduct::state: alloc::string::String
+pub ai6::directorates::registry::products::OutcomeProduct::summary: core::option::Option<alloc::string::String>
+pub struct ai6::directorates::registry::products::ProductRefs
+pub ai6::directorates::registry::products::ProductRefs::branch: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::products::ProductRefs::commit: core::option::Option<alloc::string::String>
 pub const ai6::directorates::registry::products::CUT_MARKER: &str
-pub fn ai6::directorates::registry::products::mission_product(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::registry::store::FiledBrief, ai6::bounds::Limit) -> serde_json::value::Value
-pub fn ai6::directorates::registry::products::mission_status(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::registry::store::FiledBrief) -> serde_json::value::Value
+pub fn ai6::directorates::registry::products::mission_product(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::registry::store::FiledBrief, ai6::bounds::Limit) -> ai6::directorates::registry::products::MissionProduct
+pub fn ai6::directorates::registry::products::mission_status(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::registry::store::FiledBrief) -> ai6::directorates::registry::products::MissionStatus
 pub mod ai6::directorates::registry::purge
 pub mod ai6::directorates::registry::purge::kinds
 pub const ai6::directorates::registry::purge::kinds::APPROVALS: &str
@@ -8237,7 +8387,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::mission_deleted(&self, 
 pub fn ai6::directorates::registry::store::FileRegistry::mission_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
 pub fn ai6::directorates::registry::store::FileRegistry::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
 pub fn ai6::directorates::registry::store::FileRegistry::settled_before(&self, &str, f64, ai6::bounds::Limit) -> core::io::error::Result<(alloc::vec::Vec<ai6::directorates::registry::purge::Due>, bool)>
-pub fn ai6::directorates::registry::purge::brief_revision(&str, u32, core::option::Option<&serde_json::value::Value>) -> u64
+pub fn ai6::directorates::registry::purge::brief_revision(&str, u32, core::option::Option<&ai6::directorates::registry::outcome::MissionOutcome>) -> u64
 pub fn ai6::directorates::registry::purge::run_revision(&ai6::directorates::registry::runs::RunRecord) -> core::io::error::Result<u64>
 pub mod ai6::directorates::registry::quarantine
 #[non_exhaustive] pub struct ai6::directorates::registry::quarantine::Quarantine
@@ -9063,7 +9213,7 @@ pub ai6::directorates::registry::sources::Ingest::Updated
 pub struct ai6::directorates::registry::sources::FinishedSourceBrief
 pub ai6::directorates::registry::sources::FinishedSourceBrief::brief: ai6::directorates::registry::store::Brief
 pub ai6::directorates::registry::sources::FinishedSourceBrief::ok: bool
-pub ai6::directorates::registry::sources::FinishedSourceBrief::outcome: serde_json::value::Value
+pub ai6::directorates::registry::sources::FinishedSourceBrief::outcome: ai6::directorates::registry::outcome::MissionOutcome
 #[non_exhaustive] pub struct ai6::directorates::registry::sources::IntakeRoles<'a>
 pub ai6::directorates::registry::sources::IntakeRoles::assessed: core::option::Option<&'a str>
 pub ai6::directorates::registry::sources::IntakeRoles::default: core::option::Option<&'a str>
@@ -9363,14 +9513,14 @@ impl ai6::directorates::registry::store::BriefStore for ai6::directorates::regis
 pub fn ai6::directorates::registry::sql::SqlRegistry::allot_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::sql::SqlRegistry::cancel_requests(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::claim_new(&self, core::option::Option<&str>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::enter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::store::Brief>
 pub fn ai6::directorates::registry::sql::SqlRegistry::entered_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::expired(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &serde_json::value::Value, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
-pub fn ai6::directorates::registry::sql::SqlRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::list_mission_proposals(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::MissionProposal>>
@@ -9379,7 +9529,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::promote_mission_proposal(&
 pub fn ai6::directorates::registry::sql::SqlRegistry::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::directorates::registry::sql::SqlRegistry::refile_lost(&self, &str, &serde_json::value::Value, bool) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::sql::SqlRegistry::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -9434,8 +9584,8 @@ pub mod ai6::directorates::registry::store
 pub ai6::directorates::registry::store::LeaseRecovery::Failed
 pub ai6::directorates::registry::store::LeaseRecovery::Requeued
 #[non_exhaustive] pub enum ai6::directorates::registry::store::Reentry
-pub ai6::directorates::registry::store::Reentry::Queued(ai6::directorates::registry::store::Brief)
-pub ai6::directorates::registry::store::Reentry::Unchanged(ai6::directorates::registry::store::FiledBrief)
+pub ai6::directorates::registry::store::Reentry::Queued(alloc::boxed::Box<ai6::directorates::registry::store::Brief>)
+pub ai6::directorates::registry::store::Reentry::Unchanged(alloc::boxed::Box<ai6::directorates::registry::store::FiledBrief>)
 pub ai6::directorates::registry::store::Reentry::Unknown
 pub struct ai6::directorates::registry::store::AuditRecord
 pub ai6::directorates::registry::store::AuditRecord::action: alloc::string::String
@@ -9449,7 +9599,7 @@ pub struct ai6::directorates::registry::store::Brief
 pub ai6::directorates::registry::store::Brief::agent: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::store::Brief::body: alloc::string::String
 pub ai6::directorates::registry::store::Brief::created: alloc::string::String
-pub ai6::directorates::registry::store::Brief::data: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
+pub ai6::directorates::registry::store::Brief::data: ai6::directorates::registry::brief_data::BriefData
 pub ai6::directorates::registry::store::Brief::handle: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::store::Brief::id: alloc::string::String
 pub ai6::directorates::registry::store::Brief::mission_id: core::option::Option<alloc::string::String>
@@ -9735,14 +9885,14 @@ impl ai6::directorates::registry::store::BriefStore for ai6::directorates::regis
 pub fn ai6::directorates::registry::store::FileRegistry::allot_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::store::FileRegistry::cancel_requests(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>>
 pub fn ai6::directorates::registry::store::FileRegistry::claim_new(&self, core::option::Option<&str>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
-pub fn ai6::directorates::registry::store::FileRegistry::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::directorates::registry::store::FileRegistry::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::enter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::store::Brief>
 pub fn ai6::directorates::registry::store::FileRegistry::entered_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::store::FileRegistry::expired(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::store::FileRegistry::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
-pub fn ai6::directorates::registry::store::FileRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &serde_json::value::Value, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
-pub fn ai6::directorates::registry::store::FileRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::directorates::registry::store::FileRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::list_mission_proposals(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::MissionProposal>>
@@ -9751,7 +9901,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::promote_mission_proposa
 pub fn ai6::directorates::registry::store::FileRegistry::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::directorates::registry::store::FileRegistry::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::directorates::registry::store::FileRegistry::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::directorates::registry::store::FileRegistry::refile_lost(&self, &str, &serde_json::value::Value, bool) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::store::FileRegistry::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::store::FileRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -9801,7 +9951,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::requeue_held(&self, &st
 pub fn ai6::directorates::registry::store::FileRegistry::withdraw_brief(&self, &str, &str, &str, &str, f64) -> core::io::error::Result<ai6::directorates::registry::store::Brief>
 #[non_exhaustive] pub struct ai6::directorates::registry::store::FiledBrief
 pub ai6::directorates::registry::store::FiledBrief::brief: ai6::directorates::registry::store::Brief
-pub ai6::directorates::registry::store::FiledBrief::outcome: core::option::Option<serde_json::value::Value>
+pub ai6::directorates::registry::store::FiledBrief::outcome: core::option::Option<ai6::directorates::registry::outcome::MissionOutcome>
 pub ai6::directorates::registry::store::FiledBrief::runs: u32
 pub ai6::directorates::registry::store::FiledBrief::state: alloc::string::String
 #[non_exhaustive] pub struct ai6::directorates::registry::store::HeadquartersLease
@@ -9813,7 +9963,7 @@ pub fn ai6::directorates::registry::store::HeadquartersLease::term(&self) -> u64
 impl ai6::directorates::registry::store::Lease
 pub fn ai6::directorates::registry::store::Lease::expires(&self) -> f64
 pub fn ai6::directorates::registry::store::Lease::key(&self) -> &str
-pub fn ai6::directorates::registry::store::Lease::meta(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
+pub fn ai6::directorates::registry::store::Lease::meta(&self) -> &ai6::directorates::registry::brief_data::LeaseMeta
 pub fn ai6::directorates::registry::store::Lease::number(&self) -> u32
 pub fn ai6::directorates::registry::store::Lease::station(&self) -> &str
 impl core::cmp::PartialEq for ai6::directorates::registry::store::Lease
@@ -9902,14 +10052,14 @@ pub trait ai6::directorates::registry::store::BriefStore
 pub fn ai6::directorates::registry::store::BriefStore::allot_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::store::BriefStore::cancel_requests(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>>
 pub fn ai6::directorates::registry::store::BriefStore::claim_new(&self, core::option::Option<&str>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
-pub fn ai6::directorates::registry::store::BriefStore::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::directorates::registry::store::BriefStore::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::BriefStore::enter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::store::Brief>
 pub fn ai6::directorates::registry::store::BriefStore::entered_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::store::BriefStore::expired(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::BriefStore::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::store::BriefStore::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
-pub fn ai6::directorates::registry::store::BriefStore::finish(&self, &ai6::directorates::registry::store::Brief, &serde_json::value::Value, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
-pub fn ai6::directorates::registry::store::BriefStore::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::directorates::registry::store::BriefStore::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::BriefStore::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::BriefStore::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::BriefStore::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::BriefStore::list_mission_proposals(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::MissionProposal>>
@@ -9918,7 +10068,7 @@ pub fn ai6::directorates::registry::store::BriefStore::promote_mission_proposal(
 pub fn ai6::directorates::registry::store::BriefStore::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::directorates::registry::store::BriefStore::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::directorates::registry::store::BriefStore::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::directorates::registry::store::BriefStore::refile_lost(&self, &str, &serde_json::value::Value, bool) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::BriefStore::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::BriefStore::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::store::BriefStore::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::store::BriefStore::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -9933,14 +10083,14 @@ impl ai6::directorates::registry::store::BriefStore for ai6::directorates::regis
 pub fn ai6::directorates::registry::sql::SqlRegistry::allot_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::sql::SqlRegistry::cancel_requests(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::claim_new(&self, core::option::Option<&str>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::enter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::store::Brief>
 pub fn ai6::directorates::registry::sql::SqlRegistry::entered_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::expired(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &serde_json::value::Value, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
-pub fn ai6::directorates::registry::sql::SqlRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::list_mission_proposals(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::MissionProposal>>
@@ -9949,7 +10099,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::promote_mission_proposal(&
 pub fn ai6::directorates::registry::sql::SqlRegistry::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::directorates::registry::sql::SqlRegistry::refile_lost(&self, &str, &serde_json::value::Value, bool) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::sql::SqlRegistry::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -9964,14 +10114,14 @@ impl ai6::directorates::registry::store::BriefStore for ai6::directorates::regis
 pub fn ai6::directorates::registry::store::FileRegistry::allot_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::store::FileRegistry::cancel_requests(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>>
 pub fn ai6::directorates::registry::store::FileRegistry::claim_new(&self, core::option::Option<&str>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
-pub fn ai6::directorates::registry::store::FileRegistry::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::directorates::registry::store::FileRegistry::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::enter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::store::Brief>
 pub fn ai6::directorates::registry::store::FileRegistry::entered_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::store::FileRegistry::expired(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::store::FileRegistry::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
-pub fn ai6::directorates::registry::store::FileRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &serde_json::value::Value, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
-pub fn ai6::directorates::registry::store::FileRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::directorates::registry::store::FileRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::list_mission_proposals(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::MissionProposal>>
@@ -9980,7 +10130,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::promote_mission_proposa
 pub fn ai6::directorates::registry::store::FileRegistry::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::directorates::registry::store::FileRegistry::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::directorates::registry::store::FileRegistry::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::directorates::registry::store::FileRegistry::refile_lost(&self, &str, &serde_json::value::Value, bool) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::store::FileRegistry::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::store::FileRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -12713,6 +12863,38 @@ pub ai6::LoginRequestAction::AddStation::station: alloc::string::String
 pub ai6::LoginRequestAction::RemoveStation
 pub ai6::LoginRequestAction::RemoveStation::station: alloc::string::String
 pub ai6::LoginRequestAction::SignOutAndForget
+pub enum ai6::MissionOutcome
+pub ai6::MissionOutcome::Abandoned(ai6::directorates::registry::outcome::Ended)
+pub ai6::MissionOutcome::Blown(ai6::directorates::registry::outcome::Ended)
+pub ai6::MissionOutcome::Done(ai6::directorates::registry::outcome::Ended)
+pub ai6::MissionOutcome::Failed(ai6::directorates::registry::outcome::Ended)
+pub ai6::MissionOutcome::Lost(ai6::directorates::registry::outcome::Lost)
+pub ai6::MissionOutcome::Refused(ai6::directorates::registry::outcome::Refused)
+pub ai6::MissionOutcome::Withdrawn(ai6::directorates::registry::outcome::Withdrawn)
+impl ai6::directorates::registry::outcome::MissionOutcome
+pub fn ai6::directorates::registry::outcome::MissionOutcome::agent(&self) -> core::option::Option<&str>
+pub fn ai6::directorates::registry::outcome::MissionOutcome::as_ended(&self) -> core::option::Option<&ai6::directorates::registry::outcome::Ended>
+pub fn ai6::directorates::registry::outcome::MissionOutcome::as_ended_mut(&mut self) -> core::option::Option<&mut ai6::directorates::registry::outcome::Ended>
+pub fn ai6::directorates::registry::outcome::MissionOutcome::bare(bool) -> Self
+pub fn ai6::directorates::registry::outcome::MissionOutcome::branch(&self) -> core::option::Option<&str>
+pub fn ai6::directorates::registry::outcome::MissionOutcome::ended(ai6::directorates::m::mission::MissionState, ai6::directorates::registry::outcome::Ended) -> Self
+pub fn ai6::directorates::registry::outcome::MissionOutcome::failed(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::outcome::MissionOutcome::final_report(&self) -> core::option::Option<&str>
+pub fn ai6::directorates::registry::outcome::MissionOutcome::from_text(&[u8]) -> serde_json::error::Result<Self>
+pub fn ai6::directorates::registry::outcome::MissionOutcome::is_lost(&self) -> bool
+pub fn ai6::directorates::registry::outcome::MissionOutcome::is_refused(&self) -> bool
+pub fn ai6::directorates::registry::outcome::MissionOutcome::is_withdrawn(&self) -> bool
+pub fn ai6::directorates::registry::outcome::MissionOutcome::lost(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::outcome::MissionOutcome::mission_id(&self) -> core::option::Option<&str>
+pub fn ai6::directorates::registry::outcome::MissionOutcome::push_texts(&self, &mut alloc::string::String)
+pub fn ai6::directorates::registry::outcome::MissionOutcome::reason(&self) -> core::option::Option<&str>
+pub fn ai6::directorates::registry::outcome::MissionOutcome::starting_commit(&self) -> core::option::Option<&str>
+pub fn ai6::directorates::registry::outcome::MissionOutcome::state(&self) -> &'static str
+pub fn ai6::directorates::registry::outcome::MissionOutcome::to_pretty(&self) -> serde_json::error::Result<alloc::vec::Vec<u8>>
+pub fn ai6::directorates::registry::outcome::MissionOutcome::to_text(&self) -> alloc::string::String
+pub fn ai6::directorates::registry::outcome::MissionOutcome::trial_passed(&self) -> core::option::Option<bool>
+impl core::fmt::Display for ai6::directorates::registry::outcome::MissionOutcome
+pub fn ai6::directorates::registry::outcome::MissionOutcome::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub enum ai6::NetworkPolicy
 pub ai6::NetworkPolicy::Denied
 pub ai6::NetworkPolicy::Limited
@@ -12855,8 +13037,8 @@ pub fn ai6::directorates::m::compartments::ReadInSubject::parse(&str) -> core::o
 impl core::fmt::Display for ai6::directorates::m::compartments::ReadInSubject
 pub fn ai6::directorates::m::compartments::ReadInSubject::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub enum ai6::Reentry
-pub ai6::Reentry::Queued(ai6::directorates::registry::store::Brief)
-pub ai6::Reentry::Unchanged(ai6::directorates::registry::store::FiledBrief)
+pub ai6::Reentry::Queued(alloc::boxed::Box<ai6::directorates::registry::store::Brief>)
+pub ai6::Reentry::Unchanged(alloc::boxed::Box<ai6::directorates::registry::store::FiledBrief>)
 pub ai6::Reentry::Unknown
 #[non_exhaustive] pub enum ai6::RepoKind
 pub ai6::RepoKind::Local
@@ -14109,7 +14291,7 @@ pub struct ai6::Brief
 pub ai6::Brief::agent: core::option::Option<alloc::string::String>
 pub ai6::Brief::body: alloc::string::String
 pub ai6::Brief::created: alloc::string::String
-pub ai6::Brief::data: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
+pub ai6::Brief::data: ai6::directorates::registry::brief_data::BriefData
 pub ai6::Brief::handle: core::option::Option<alloc::string::String>
 pub ai6::Brief::id: alloc::string::String
 pub ai6::Brief::mission_id: core::option::Option<alloc::string::String>
@@ -14130,6 +14312,27 @@ pub fn ai6::directorates::registry::store::Brief::key(&self) -> alloc::string::S
 pub fn ai6::directorates::registry::store::Brief::mission_handle(&self) -> ai6::directorates::registry::mission_ids::MissionHandle
 pub fn ai6::directorates::registry::store::Brief::prompt(&self) -> alloc::string::String
 pub fn ai6::directorates::registry::store::Brief::shown_handle(&self) -> alloc::string::String
+pub struct ai6::BriefData
+pub ai6::BriefData::asked_at: core::option::Option<i64>
+pub ai6::BriefData::compartment: core::option::Option<alloc::string::String>
+pub ai6::BriefData::deliverables: core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub ai6::BriefData::exposure: core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub ai6::BriefData::extras: alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::registry::brief_data::Opaque>
+pub ai6::BriefData::follow_up: core::option::Option<ai6::directorates::registry::brief_data::FollowUp>
+pub ai6::BriefData::from_operation: core::option::Option<alloc::string::String>
+pub ai6::BriefData::panel: core::option::Option<ai6::directorates::m::review::PanelTarget>
+pub ai6::BriefData::retakes: core::option::Option<u64>
+pub ai6::BriefData::review: core::option::Option<ai6::directorates::m::review::ReviewChoice>
+pub ai6::BriefData::sleeper: core::option::Option<ai6::directorates::registry::brief_data::SleeperOrigin>
+pub ai6::BriefData::source: core::option::Option<ai6::directorates::registry::brief_data::SourceOrigin>
+pub ai6::BriefData::trial: core::option::Option<ai6::directorates::registry::trials::Trial>
+pub ai6::BriefData::vetting_review: core::option::Option<ai6::directorates::m::vetting::ReviewTarget>
+impl ai6::directorates::registry::brief_data::BriefData
+pub fn ai6::directorates::registry::brief_data::BriefData::is_empty(&self) -> bool
+pub fn ai6::directorates::registry::brief_data::BriefData::item(&self) -> core::option::Option<&str>
+impl core::cmp::Eq for ai6::directorates::registry::brief_data::BriefData
+impl serde_core::ser::Serialize for ai6::directorates::registry::brief_data::BriefData
+pub fn ai6::directorates::registry::brief_data::BriefData::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
 #[non_exhaustive] pub struct ai6::BriefLimits
 pub ai6::BriefLimits::cancel_settle_after: ai6::bounds::Seconds
 pub ai6::BriefLimits::handle_bytes: ai6::bounds::Limit
@@ -14734,6 +14937,24 @@ impl coqui_access::kind::Authorizer for ai6::EffectiveAccess
 pub fn ai6::EffectiveAccess::authorize(&self, coqui_access::model::AuthorizationRequest) -> core::result::Result<coqui_access::model::AuthorizationDecision, guatiao::library::kind::ProviderError>
 impl core::fmt::Debug for ai6::EffectiveAccess
 pub fn ai6::EffectiveAccess::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ai6::Ended
+pub ai6::Ended::agent: ai6::directorates::registry::outcome::Kept<alloc::string::String>
+pub ai6::Ended::branch: ai6::directorates::registry::outcome::Kept<alloc::string::String>
+pub ai6::Ended::cancel_requested_at: core::option::Option<f64>
+pub ai6::Ended::denials: core::option::Option<alloc::vec::Vec<ai6::directorates::m::mission::Denial>>
+pub ai6::Ended::final_report: core::option::Option<alloc::string::String>
+pub ai6::Ended::mission_id: core::option::Option<alloc::string::String>
+pub ai6::Ended::placement: core::option::Option<bool>
+pub ai6::Ended::reason: core::option::Option<alloc::string::String>
+pub ai6::Ended::reason_from_harness: core::option::Option<bool>
+pub ai6::Ended::run_id: ai6::directorates::registry::outcome::Kept<alloc::string::String>
+pub ai6::Ended::run_ids: core::option::Option<alloc::vec::Vec<ai6::directorates::m::identity::RunId>>
+pub ai6::Ended::settled_by: core::option::Option<alloc::string::String>
+pub ai6::Ended::starting_commit: ai6::directorates::registry::outcome::Kept<alloc::string::String>
+pub ai6::Ended::station: core::option::Option<alloc::string::String>
+pub ai6::Ended::summary: core::option::Option<alloc::string::String>
+pub ai6::Ended::trial: core::option::Option<ai6::directorates::registry::outcome::TrialResult>
+pub ai6::Ended::verdict: core::option::Option<ai6::directorates::registry::runs::MissionVerdict>
 #[non_exhaustive] pub struct ai6::EphemeralAccess
 pub ai6::EphemeralAccess::config: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
 pub ai6::EphemeralAccess::keep_failed: core::option::Option<usize>
@@ -15075,14 +15296,14 @@ impl ai6::directorates::registry::store::BriefStore for ai6::directorates::regis
 pub fn ai6::directorates::registry::store::FileRegistry::allot_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::store::FileRegistry::cancel_requests(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>>
 pub fn ai6::directorates::registry::store::FileRegistry::claim_new(&self, core::option::Option<&str>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
-pub fn ai6::directorates::registry::store::FileRegistry::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::directorates::registry::store::FileRegistry::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::enter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::store::Brief>
 pub fn ai6::directorates::registry::store::FileRegistry::entered_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::store::FileRegistry::expired(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::store::FileRegistry::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
-pub fn ai6::directorates::registry::store::FileRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &serde_json::value::Value, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
-pub fn ai6::directorates::registry::store::FileRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::directorates::registry::store::FileRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::list_mission_proposals(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::MissionProposal>>
@@ -15091,7 +15312,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::promote_mission_proposa
 pub fn ai6::directorates::registry::store::FileRegistry::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::directorates::registry::store::FileRegistry::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::directorates::registry::store::FileRegistry::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::directorates::registry::store::FileRegistry::refile_lost(&self, &str, &serde_json::value::Value, bool) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::store::FileRegistry::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::store::FileRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -15141,7 +15362,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::requeue_held(&self, &st
 pub fn ai6::directorates::registry::store::FileRegistry::withdraw_brief(&self, &str, &str, &str, &str, f64) -> core::io::error::Result<ai6::directorates::registry::store::Brief>
 #[non_exhaustive] pub struct ai6::FiledBrief
 pub ai6::FiledBrief::brief: ai6::directorates::registry::store::Brief
-pub ai6::FiledBrief::outcome: core::option::Option<serde_json::value::Value>
+pub ai6::FiledBrief::outcome: core::option::Option<ai6::directorates::registry::outcome::MissionOutcome>
 pub ai6::FiledBrief::runs: u32
 pub ai6::FiledBrief::state: alloc::string::String
 #[non_exhaustive] pub struct ai6::FinalReport
@@ -15161,12 +15382,15 @@ pub fn ai6::directorates::m::vetting::Finding::related(self, impl core::convert:
 pub struct ai6::FinishedSourceBrief
 pub ai6::FinishedSourceBrief::brief: ai6::directorates::registry::store::Brief
 pub ai6::FinishedSourceBrief::ok: bool
-pub ai6::FinishedSourceBrief::outcome: serde_json::value::Value
+pub ai6::FinishedSourceBrief::outcome: ai6::directorates::registry::outcome::MissionOutcome
 pub struct ai6::FireRequest
 pub ai6::FireRequest::at: i64
 pub ai6::FireRequest::by: alloc::string::String
 pub ai6::FireRequest::label: alloc::string::String
 pub ai6::FireRequest::supersede: bool
+pub struct ai6::FollowUp
+pub ai6::FollowUp::item: alloc::string::String
+pub ai6::FollowUp::tracker: alloc::string::String
 pub struct ai6::Forward
 impl ai6::directorates::q::transport::Forward
 pub fn ai6::directorates::q::transport::Forward::close(&self) -> core::result::Result<(), guatiao::library::kind::ProviderError>
@@ -15292,11 +15516,21 @@ pub fn ai6::directorates::m::vetting::KnownWork::of(&ai6::directorates::registry
 impl ai6::directorates::registry::store::Lease
 pub fn ai6::directorates::registry::store::Lease::expires(&self) -> f64
 pub fn ai6::directorates::registry::store::Lease::key(&self) -> &str
-pub fn ai6::directorates::registry::store::Lease::meta(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
+pub fn ai6::directorates::registry::store::Lease::meta(&self) -> &ai6::directorates::registry::brief_data::LeaseMeta
 pub fn ai6::directorates::registry::store::Lease::number(&self) -> u32
 pub fn ai6::directorates::registry::store::Lease::station(&self) -> &str
 impl core::cmp::PartialEq for ai6::directorates::registry::store::Lease
 pub fn ai6::directorates::registry::store::Lease::eq(&self, &Self) -> bool
+pub struct ai6::LeaseMeta
+pub ai6::LeaseMeta::adopt: core::option::Option<alloc::string::String>
+pub ai6::LeaseMeta::agent: core::option::Option<alloc::string::String>
+pub ai6::LeaseMeta::mission_id: core::option::Option<alloc::string::String>
+pub ai6::LeaseMeta::operation: core::option::Option<alloc::string::String>
+pub ai6::LeaseMeta::role: ai6::directorates::registry::outcome::Kept<alloc::string::String>
+impl ai6::directorates::registry::brief_data::LeaseMeta
+pub fn ai6::directorates::registry::brief_data::LeaseMeta::merged(self, Self) -> Self
+pub fn ai6::directorates::registry::brief_data::LeaseMeta::mission(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::brief_data::LeaseMeta::role(&self) -> core::option::Option<&str>
 #[non_exhaustive] pub struct ai6::LedgerContext
 pub ai6::LedgerContext::first_line: u64
 pub ai6::LedgerContext::lines: alloc::vec::Vec<alloc::string::String>
@@ -15465,6 +15699,9 @@ pub ai6::LoginTable::pending_seconds: ai6::bounds::Seconds
 pub ai6::LoginTable::pending_tries: u64
 impl core::default::Default for ai6::directorates::m::unex_limits::LoginTable
 pub fn ai6::directorates::m::unex_limits::LoginTable::default() -> Self
+pub struct ai6::Lost
+pub ai6::Lost::reason: alloc::string::String
+pub ai6::Lost::recovered_by: alloc::string::String
 pub struct ai6::MadeTheater
 pub ai6::MadeTheater::created_at: u64
 pub ai6::MadeTheater::mission: alloc::string::String
@@ -15630,6 +15867,7 @@ pub fn ai6::directorates::registry::runs::NewRun::with_provider_id(self, impl co
 pub fn ai6::directorates::registry::runs::NewRun::with_start(self, ai6::directorates::registry::runs::RunStart) -> Self
 pub fn ai6::directorates::registry::runs::NewRun::with_theater(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::runs::NewRun::with_window(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub struct ai6::Opaque(_)
 #[non_exhaustive] pub struct ai6::Operation
 pub ai6::Operation::budget: ai6::directorates::medical::usage::Budget
 pub ai6::Operation::clearance: alloc::string::String
@@ -15709,6 +15947,12 @@ pub ai6::OperationRecord::model_history: alloc::vec::Vec<ai6::directorates::regi
 pub ai6::OperationRecord::tally: ai6::directorates::registry::agent_records::AgentTally
 impl ai6::directorates::registry::agent_records::OperationRecord
 pub fn ai6::directorates::registry::agent_records::OperationRecord::tally_of_model(&self, core::option::Option<&str>) -> ai6::directorates::registry::agent_records::AgentTally
+pub struct ai6::OriginEvent
+pub ai6::OriginEvent::event: alloc::string::String
+pub ai6::OriginEvent::item: alloc::string::String
+pub ai6::OriginEvent::source: alloc::string::String
+pub struct ai6::OriginManual
+pub ai6::OriginManual::by: alloc::string::String
 pub struct ai6::Orphan
 pub ai6::Orphan::item: alloc::string::String
 pub ai6::Orphan::reason: alloc::string::String
@@ -16118,6 +16362,12 @@ pub ai6::Refusal::reason: alloc::string::String
 impl core::error::Error for ai6::Refusal
 impl core::fmt::Display for ai6::Refusal
 pub fn ai6::Refusal::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ai6::Refused
+pub ai6::Refused::mission_id: alloc::string::String
+pub ai6::Refused::reason: alloc::string::String
+pub ai6::Refused::refused_at: core::option::Option<f64>
+pub ai6::Refused::refused_by: core::option::Option<alloc::string::String>
+pub ai6::Refused::vetting: ai6::directorates::m::vetting::Vetting
 pub struct ai6::RefusedRecord
 pub ai6::RefusedRecord::family: alloc::string::String
 pub ai6::RefusedRecord::key: alloc::string::String
@@ -16902,12 +17152,26 @@ pub ai6::SleeperMark::why: core::option::Option<alloc::string::String>
 pub ai6::SleeperMark::window: i64
 impl ai6::directorates::registry::sleepers::SleeperMark
 pub fn ai6::directorates::registry::sleepers::SleeperMark::new(i64, i64) -> Self
+pub struct ai6::SleeperOrigin
+pub ai6::SleeperOrigin::definition: core::option::Option<alloc::string::String>
+pub ai6::SleeperOrigin::event: core::option::Option<ai6::directorates::registry::brief_data::OriginEvent>
+pub ai6::SleeperOrigin::manual: core::option::Option<ai6::directorates::registry::brief_data::OriginManual>
+pub ai6::SleeperOrigin::name: alloc::string::String
+pub ai6::SleeperOrigin::operation: alloc::string::String
+pub ai6::SleeperOrigin::resume: bool
+pub ai6::SleeperOrigin::standing: bool
+pub ai6::SleeperOrigin::window: alloc::string::String
 #[non_exhaustive] pub struct ai6::SourceLimits
 pub ai6::SourceLimits::item_text_bytes: ai6::bounds::Limit
 pub ai6::SourceLimits::name_bytes: ai6::bounds::Limit
 pub ai6::SourceLimits::report_attempts: ai6::bounds::Limit
 impl core::default::Default for ai6::directorates::registry::limits::SourceLimits
 pub fn ai6::directorates::registry::limits::SourceLimits::default() -> Self
+pub struct ai6::SourceOrigin
+pub ai6::SourceOrigin::fingerprint: alloc::string::String
+pub ai6::SourceOrigin::item: alloc::string::String
+pub ai6::SourceOrigin::operation: alloc::string::String
+pub ai6::SourceOrigin::provider: alloc::string::String
 #[non_exhaustive] pub struct ai6::SourcePage
 pub ai6::SourcePage::project: core::option::Option<alloc::string::String>
 pub ai6::SourcePage::provider: alloc::string::String
@@ -17203,14 +17467,14 @@ impl ai6::directorates::registry::store::BriefStore for ai6::directorates::regis
 pub fn ai6::directorates::registry::sql::SqlRegistry::allot_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::sql::SqlRegistry::cancel_requests(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::claim_new(&self, core::option::Option<&str>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::enter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::store::Brief>
 pub fn ai6::directorates::registry::sql::SqlRegistry::entered_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::expired(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &serde_json::value::Value, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
-pub fn ai6::directorates::registry::sql::SqlRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::list_mission_proposals(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::MissionProposal>>
@@ -17219,7 +17483,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::promote_mission_proposal(&
 pub fn ai6::directorates::registry::sql::SqlRegistry::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::directorates::registry::sql::SqlRegistry::refile_lost(&self, &str, &serde_json::value::Value, bool) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::sql::SqlRegistry::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -17642,6 +17906,9 @@ pub fn ai6::directorates::q::transport::TransportClient::probe(&self) -> core::r
 pub fn ai6::directorates::q::transport::TransportClient::read_file(&self, &ai6::directorates::q::transport::ReadSpec) -> core::result::Result<ai6::directorates::q::transport::FileData, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::transport::TransportClient::run(&self, &ai6::directorates::q::transport::RunSpec) -> core::result::Result<ai6::directorates::q::transport::Output, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::transport::TransportClient::write_file(&self, &ai6::directorates::q::transport::WriteSpec) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+pub struct ai6::TrialResult
+pub ai6::TrialResult::baseline: alloc::string::String
+pub ai6::TrialResult::passed: core::option::Option<bool>
 #[non_exhaustive] pub struct ai6::UnexAttachLimits
 pub ai6::UnexAttachLimits::backlog: ai6::bounds::Limit
 pub ai6::UnexAttachLimits::clients: ai6::bounds::Limit
@@ -17883,6 +18150,11 @@ pub ai6::WatchdogOverrides::normalize_digits: core::option::Option<bool>
 pub ai6::WatchdogOverrides::stall_timeout: core::option::Option<ai6::bounds::Seconds>
 impl ai6::directorates::medical::watchdog::WatchdogOverrides
 pub fn ai6::directorates::medical::watchdog::WatchdogOverrides::apply_to(&self, &ai6::directorates::medical::watchdog::WatchdogConfig) -> ai6::directorates::medical::watchdog::WatchdogConfig
+pub struct ai6::Withdrawn
+pub ai6::Withdrawn::mission_id: alloc::string::String
+pub ai6::Withdrawn::reason: alloc::string::String
+pub ai6::Withdrawn::withdrawn_at: f64
+pub ai6::Withdrawn::withdrawn_by: alloc::string::String
 #[non_exhaustive] pub struct ai6::Workspace
 pub ai6::Workspace::base: alloc::string::String
 pub ai6::Workspace::branch: alloc::string::String
@@ -17914,7 +18186,6 @@ pub const ai6::ASSISTANT_MCP_URL_ENV: &str
 pub const ai6::ASSISTANT_PUBLISH_PAGE_TOOL: &str
 pub const ai6::ASSISTANT_SHARED_CHANGE_TOOL: &str
 pub const ai6::AUTOMATIC_HOLD: &str
-pub const ai6::BRIEF_EXPOSURE_KEY: &str
 pub const ai6::BRIEF_REGISTRY_DROP: &str
 pub const ai6::BRIEF_SOURCE: &str
 pub const ai6::BUILTIN_KINDS: [&str; 9]
@@ -18005,7 +18276,6 @@ pub const ai6::READ_TIMED_OUT: i64
 pub const ai6::RESERVED_ROLES: [&str; 4]
 pub const ai6::RESERVED_SERVERS: [&str; 2]
 pub const ai6::REVIEW: &str
-pub const ai6::REVIEW_DATA_KEY: &str
 pub const ai6::REVIEW_SOURCE: &str
 pub const ai6::SAFE_HOUSE_DELETE: &str
 pub const ai6::SCOPE_KINDS: [&str; 5]
@@ -18339,14 +18609,14 @@ pub trait ai6::BriefStore
 pub fn ai6::BriefStore::allot_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::BriefStore::cancel_requests(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>>
 pub fn ai6::BriefStore::claim_new(&self, core::option::Option<&str>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
-pub fn ai6::BriefStore::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::BriefStore::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::BriefStore::enter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::store::Brief>
 pub fn ai6::BriefStore::entered_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::BriefStore::expired(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::BriefStore::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::BriefStore::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
-pub fn ai6::BriefStore::finish(&self, &ai6::directorates::registry::store::Brief, &serde_json::value::Value, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
-pub fn ai6::BriefStore::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::BriefStore::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::BriefStore::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::BriefStore::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::BriefStore::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::BriefStore::list_mission_proposals(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::MissionProposal>>
@@ -18355,7 +18625,7 @@ pub fn ai6::BriefStore::promote_mission_proposal(&self, &str, &str, &str) -> cor
 pub fn ai6::BriefStore::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::BriefStore::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::BriefStore::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::BriefStore::refile_lost(&self, &str, &serde_json::value::Value, bool) -> core::io::error::Result<bool>
+pub fn ai6::BriefStore::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
 pub fn ai6::BriefStore::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::BriefStore::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::BriefStore::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -18370,14 +18640,14 @@ impl ai6::directorates::registry::store::BriefStore for ai6::directorates::regis
 pub fn ai6::directorates::registry::sql::SqlRegistry::allot_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::sql::SqlRegistry::cancel_requests(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::claim_new(&self, core::option::Option<&str>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::enter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::store::Brief>
 pub fn ai6::directorates::registry::sql::SqlRegistry::entered_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::expired(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &serde_json::value::Value, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
-pub fn ai6::directorates::registry::sql::SqlRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::list_mission_proposals(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::MissionProposal>>
@@ -18386,7 +18656,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::promote_mission_proposal(&
 pub fn ai6::directorates::registry::sql::SqlRegistry::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::directorates::registry::sql::SqlRegistry::refile_lost(&self, &str, &serde_json::value::Value, bool) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::sql::SqlRegistry::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -18401,14 +18671,14 @@ impl ai6::directorates::registry::store::BriefStore for ai6::directorates::regis
 pub fn ai6::directorates::registry::store::FileRegistry::allot_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::store::FileRegistry::cancel_requests(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>>
 pub fn ai6::directorates::registry::store::FileRegistry::claim_new(&self, core::option::Option<&str>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
-pub fn ai6::directorates::registry::store::FileRegistry::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::directorates::registry::store::FileRegistry::claim_with_lease(&self, core::option::Option<&str>, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::enter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<ai6::directorates::registry::store::Brief>
 pub fn ai6::directorates::registry::store::FileRegistry::entered_mission_id(&self, &ai6::directorates::registry::mission_ids::MissionEntry) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::store::FileRegistry::expired(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::filed_brief(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::FiledBrief>>
 pub fn ai6::directorates::registry::store::FileRegistry::filed_briefs(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::FiledBrief>>
-pub fn ai6::directorates::registry::store::FileRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &serde_json::value::Value, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
-pub fn ai6::directorates::registry::store::FileRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
+pub fn ai6::directorates::registry::store::FileRegistry::finish(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&[u8]>, core::option::Option<&str>) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::hand_over(&self, &ai6::directorates::registry::store::Lease, &str, core::time::Duration, ai6::directorates::registry::brief_data::LeaseMeta) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::lease(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::leases(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::Lease>>
 pub fn ai6::directorates::registry::store::FileRegistry::list_mission_proposals(&self, &str, usize) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::MissionProposal>>
@@ -18417,7 +18687,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::promote_mission_proposa
 pub fn ai6::directorates::registry::store::FileRegistry::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::directorates::registry::store::FileRegistry::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::directorates::registry::store::FileRegistry::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::directorates::registry::store::FileRegistry::refile_lost(&self, &str, &serde_json::value::Value, bool) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::store::FileRegistry::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::store::FileRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -19079,5 +19349,6 @@ pub fn ai6::window_label(i64) -> alloc::string::String
 pub fn ai6::window_of(&ai6::directorates::registry::store::Brief) -> core::option::Option<&str>
 pub fn ai6::work_title(&ai6::directorates::registry::store::Brief) -> alloc::string::String
 pub type ai6::GrantReads = alloc::collections::btree::map::BTreeMap<(alloc::string::String, alloc::string::String), core::io::error::Result<ai6::directorates::registry::clearance::ClearanceGrant>>
+pub type ai6::Kept<T> = core::option::Option<core::option::Option<T>>
 pub type ai6::ProviderConfig = guatiao_serde::adapt::Serde<serde_json::map::Map<alloc::string::String, serde_json::value::Value>, guatiao::value::types::map::Map>
 pub type ai6::SignatureCheck<'a> = (dyn core::ops::function::Fn(&ai6::directorates::registry::bona_fides::PublisherKey, &[u8], &[u8]) -> bool + 'a)
