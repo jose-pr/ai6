@@ -1,0 +1,45 @@
+pub mod ai6_account_api_key
+pub struct ai6_account_api_key::ApiKeyAccounts
+impl ai6_account_api_key::ApiKeyAccounts
+pub fn ai6_account_api_key::ApiKeyAccounts::new(ai6_account_api_key::ApiKeySettings) -> Self
+impl coqui_acp_api::account_provider::AccountProvider for ai6_account_api_key::ApiKeyAccounts
+pub fn ai6_account_api_key::ApiKeyAccounts::describe(&self) -> core::result::Result<coqui_acp_api::account_provider::AccountProviderInfo, guatiao::library::kind::ProviderError>
+pub fn ai6_account_api_key::ApiKeyAccounts::login(&self, coqui_acp_api::account::LoginRequest, guatiao::library::kind::object::Object<dyn agentic_host::spawner::ProcessSpawner>, guatiao::library::kind::object::Object<dyn coqui_acp_api::account::LoginPrompter>) -> core::result::Result<coqui_acp_api::account::LoginOutcome, guatiao::library::kind::ProviderError>
+pub fn ai6_account_api_key::ApiKeyAccounts::models(&self, coqui_acp_api::account_provider::AccountModelsQuery, guatiao::library::kind::object::Object<dyn agentic_host::spawner::ProcessSpawner>, guatiao::library::kind::object::Object<dyn coqui_acp_api::account::AccountKeeper>) -> core::result::Result<coqui_acp_api::models::ModelListing, guatiao::library::kind::ProviderError>
+pub fn ai6_account_api_key::ApiKeyAccounts::offers(&self) -> core::result::Result<coqui_acp_api::account_provider::AccountOffer, guatiao::library::kind::ProviderError>
+pub fn ai6_account_api_key::ApiKeyAccounts::provides(&self, coqui_acp_api::account::AccountRef) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn ai6_account_api_key::ApiKeyAccounts::renew(&self, coqui_acp_api::account::RenewRequest, guatiao::library::kind::object::Object<dyn agentic_host::spawner::ProcessSpawner>) -> core::result::Result<coqui_acp_api::account::RenewReport, guatiao::library::kind::ProviderError>
+pub fn ai6_account_api_key::ApiKeyAccounts::signed_in(&self, coqui_acp_api::account_provider::SignedInQuery) -> core::result::Result<coqui_acp_api::account_provider::SignedInCheck, guatiao::library::kind::ProviderError>
+pub fn ai6_account_api_key::ApiKeyAccounts::usage(&self, coqui_acp_api::account_provider::AccountUsageQuery, guatiao::library::kind::object::Object<dyn agentic_host::spawner::ProcessSpawner>, guatiao::library::kind::object::Object<dyn coqui_acp_api::account::AccountKeeper>) -> core::result::Result<coqui_acp_api::account_provider::AccountUsage, guatiao::library::kind::ProviderError>
+pub fn ai6_account_api_key::ApiKeyAccounts::watch(&self, coqui_acp_api::account_provider::WatchRequest, guatiao::library::kind::object::Object<dyn agentic_host::spawner::ProcessSpawner>, guatiao::library::kind::object::Object<dyn coqui_acp_api::account::AccountKeeper>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_api::account_provider::AccountWatch>, guatiao::library::kind::ProviderError>
+impl core::convert::From<ai6_account_api_key::ApiKeySettings> for ai6_account_api_key::ApiKeyAccounts
+pub fn ai6_account_api_key::ApiKeyAccounts::from(ai6_account_api_key::ApiKeySettings) -> Self
+impl guatiao::library::kind::parts::ProviderDecl for ai6_account_api_key::ApiKeyAccounts
+pub const ai6_account_api_key::ApiKeyAccounts::KINDS: &'static [&'static str]
+pub fn ai6_account_api_key::ApiKeyAccounts::provider(guatiao::library::raw::host::Host, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::library::kind::parts::ProviderParts, guatiao::value::error::ValueError>
+pub struct ai6_account_api_key::ApiKeySettings
+pub ai6_account_api_key::ApiKeySettings::claude: ai6_account_api_key::ClaudeSide
+pub ai6_account_api_key::ApiKeySettings::codex: ai6_account_api_key::CodexSide
+pub ai6_account_api_key::ApiKeySettings::command_timeout_ms: u64
+pub ai6_account_api_key::ApiKeySettings::usage_timeout_ms: u64
+impl core::convert::From<ai6_account_api_key::ApiKeySettings> for ai6_account_api_key::ApiKeyAccounts
+pub fn ai6_account_api_key::ApiKeyAccounts::from(ai6_account_api_key::ApiKeySettings) -> Self
+impl core::default::Default for ai6_account_api_key::ApiKeySettings
+pub fn ai6_account_api_key::ApiKeySettings::default() -> Self
+pub struct ai6_account_api_key::ClaudeSide
+pub ai6_account_api_key::ClaudeSide::executable: alloc::string::String
+pub ai6_account_api_key::ClaudeSide::session: coqui_acp_claude::session_settings::SessionSettings
+pub ai6_account_api_key::ClaudeSide::usage_endpoint: core::option::Option<alloc::string::String>
+impl core::default::Default for ai6_account_api_key::ClaudeSide
+pub fn ai6_account_api_key::ClaudeSide::default() -> Self
+pub struct ai6_account_api_key::CodexSide
+pub ai6_account_api_key::CodexSide::executable: alloc::string::String
+pub ai6_account_api_key::CodexSide::session: coqui_acp_codex::session_settings::SessionSettings
+pub ai6_account_api_key::CodexSide::usage_endpoint: core::option::Option<alloc::string::String>
+impl core::default::Default for ai6_account_api_key::CodexSide
+pub fn ai6_account_api_key::CodexSide::default() -> Self
+pub const ai6_account_api_key::KINDS: [&str; 3]
+pub const ai6_account_api_key::PROVIDER_ID: &str
+#[no_mangle] pub static ai6_account_api_key::guatiao_declares: [u8; 23]
+#[no_mangle] pub unsafe c fn ai6_account_api_key::guatiao_library_entry(*const guatiao::library::desc::HostInfo<'static>) -> *const guatiao::library::desc::LibraryInfo<'static>
+pub fn ai6_account_api_key::offer() -> coqui_acp_api::account_provider::AccountOffer

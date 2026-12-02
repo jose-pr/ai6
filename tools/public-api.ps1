@@ -18,6 +18,7 @@ $packages = @(
     'ai6-agent-antigravity',
     'ai6-agent-claude',
     'ai6-agent-codex',
+    'ai6-account-api-key',
     'ai6-terminal-pty',
     'ai6-terminal-pipe',
     'ai6-theater-container',

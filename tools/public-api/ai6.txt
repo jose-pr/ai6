@@ -815,17 +815,22 @@ pub fn ai6::directorates::m::assistant::AssistantNarrowing::with_network(self, a
 pub fn ai6::directorates::m::assistant::AssistantNarrowing::with_skills(self, alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn ai6::directorates::m::assistant::AssistantNarrowing::with_unsandboxed_scripts(self, bool) -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::assistant::AssistantOwnAgentLimits
+pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::card_input_bytes: ai6::bounds::Limit
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::code_ttl: ai6::bounds::Seconds
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::connections_per_person: ai6::bounds::Limit
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::frame_bytes: ai6::bounds::Limit
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::hello_timeout: ai6::bounds::Seconds
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::idle_ping: ai6::bounds::Seconds
+pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::idle_release: ai6::bounds::Seconds
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::links_per_person: ai6::bounds::Limit
+pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::log_rows_per_minute: ai6::bounds::Limit
+pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::pending_permissions: ai6::bounds::Limit
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::permission_timeout: ai6::bounds::Seconds
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::proof_timeout: ai6::bounds::Seconds
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::refusal_window: ai6::bounds::Seconds
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::sockets: ai6::bounds::Limit
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::sockets_per_address: ai6::bounds::Limit
+pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::token_ttl: ai6::bounds::Seconds
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::unlinked: ai6::bounds::Limit
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::unlinked_per_address: ai6::bounds::Limit
 impl ai6::AssistantOwnAgentLimits
@@ -5706,16 +5711,19 @@ pub ai6::directorates::registry::assistant_log::AssistantTurn::tokens: core::opt
 pub trait ai6::directorates::registry::assistant_log::AssistantLogStore
 pub fn ai6::directorates::registry::assistant_log::AssistantLogStore::assistant_conversations(&self, core::option::Option<&str>) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantConversation>>
 pub fn ai6::directorates::registry::assistant_log::AssistantLogStore::assistant_log(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
+pub fn ai6::directorates::registry::assistant_log::AssistantLogStore::assistant_log_tail(&self, &str, ai6::bounds::Limit) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
 pub fn ai6::directorates::registry::assistant_log::AssistantLogStore::log_assistant_entry(&self, &ai6::directorates::registry::assistant_log::AssistantLogEntry) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::assistant_log::AssistantLogStore::prune_assistant_log(&self, core::option::Option<f64>, ai6::bounds::Limit) -> core::io::error::Result<u64>
 impl ai6::directorates::registry::assistant_log::AssistantLogStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::assistant_conversations(&self, core::option::Option<&str>) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantConversation>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::assistant_log(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::assistant_log_tail(&self, &str, ai6::bounds::Limit) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::log_assistant_entry(&self, &ai6::directorates::registry::assistant_log::AssistantLogEntry) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::prune_assistant_log(&self, core::option::Option<f64>, ai6::bounds::Limit) -> core::io::error::Result<u64>
 impl ai6::directorates::registry::assistant_log::AssistantLogStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::assistant_conversations(&self, core::option::Option<&str>) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantConversation>>
 pub fn ai6::directorates::registry::store::FileRegistry::assistant_log(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
+pub fn ai6::directorates::registry::store::FileRegistry::assistant_log_tail(&self, &str, ai6::bounds::Limit) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
 pub fn ai6::directorates::registry::store::FileRegistry::log_assistant_entry(&self, &ai6::directorates::registry::assistant_log::AssistantLogEntry) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::prune_assistant_log(&self, core::option::Option<f64>, ai6::bounds::Limit) -> core::io::error::Result<u64>
 pub mod ai6::directorates::registry::backend
@@ -5945,16 +5953,19 @@ pub fn ai6::directorates::registry::store::FileRegistry::step_requests(&self, &s
 pub trait ai6::directorates::registry::backend::AssistantLogStore
 pub fn ai6::directorates::registry::backend::AssistantLogStore::assistant_conversations(&self, core::option::Option<&str>) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantConversation>>
 pub fn ai6::directorates::registry::backend::AssistantLogStore::assistant_log(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
+pub fn ai6::directorates::registry::backend::AssistantLogStore::assistant_log_tail(&self, &str, ai6::bounds::Limit) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
 pub fn ai6::directorates::registry::backend::AssistantLogStore::log_assistant_entry(&self, &ai6::directorates::registry::assistant_log::AssistantLogEntry) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::backend::AssistantLogStore::prune_assistant_log(&self, core::option::Option<f64>, ai6::bounds::Limit) -> core::io::error::Result<u64>
 impl ai6::directorates::registry::assistant_log::AssistantLogStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::assistant_conversations(&self, core::option::Option<&str>) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantConversation>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::assistant_log(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::assistant_log_tail(&self, &str, ai6::bounds::Limit) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::log_assistant_entry(&self, &ai6::directorates::registry::assistant_log::AssistantLogEntry) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::prune_assistant_log(&self, core::option::Option<f64>, ai6::bounds::Limit) -> core::io::error::Result<u64>
 impl ai6::directorates::registry::assistant_log::AssistantLogStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::assistant_conversations(&self, core::option::Option<&str>) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantConversation>>
 pub fn ai6::directorates::registry::store::FileRegistry::assistant_log(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
+pub fn ai6::directorates::registry::store::FileRegistry::assistant_log_tail(&self, &str, ai6::bounds::Limit) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
 pub fn ai6::directorates::registry::store::FileRegistry::log_assistant_entry(&self, &ai6::directorates::registry::assistant_log::AssistantLogEntry) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::prune_assistant_log(&self, core::option::Option<f64>, ai6::bounds::Limit) -> core::io::error::Result<u64>
 pub trait ai6::directorates::registry::backend::AuditStore
@@ -9114,6 +9125,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::step_requests(&self, &str,
 impl ai6::directorates::registry::assistant_log::AssistantLogStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::assistant_conversations(&self, core::option::Option<&str>) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantConversation>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::assistant_log(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::assistant_log_tail(&self, &str, ai6::bounds::Limit) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::log_assistant_entry(&self, &ai6::directorates::registry::assistant_log::AssistantLogEntry) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::prune_assistant_log(&self, core::option::Option<f64>, ai6::bounds::Limit) -> core::io::error::Result<u64>
 impl ai6::directorates::registry::backend::Limited for ai6::directorates::registry::sql::SqlRegistry
@@ -9484,6 +9496,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::step_requests(&self, &s
 impl ai6::directorates::registry::assistant_log::AssistantLogStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::assistant_conversations(&self, core::option::Option<&str>) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantConversation>>
 pub fn ai6::directorates::registry::store::FileRegistry::assistant_log(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
+pub fn ai6::directorates::registry::store::FileRegistry::assistant_log_tail(&self, &str, ai6::bounds::Limit) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
 pub fn ai6::directorates::registry::store::FileRegistry::log_assistant_entry(&self, &ai6::directorates::registry::assistant_log::AssistantLogEntry) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::prune_assistant_log(&self, core::option::Option<f64>, ai6::bounds::Limit) -> core::io::error::Result<u64>
 impl ai6::directorates::registry::backend::Limited for ai6::directorates::registry::store::FileRegistry
@@ -13339,17 +13352,22 @@ pub fn ai6::directorates::section_00::agent::AssistantNetwork::reaches_nothing(&
 impl core::default::Default for ai6::directorates::section_00::agent::AssistantNetwork
 pub fn ai6::directorates::section_00::agent::AssistantNetwork::default() -> Self
 #[non_exhaustive] pub struct ai6::AssistantOwnAgentLimits
+pub ai6::AssistantOwnAgentLimits::card_input_bytes: ai6::bounds::Limit
 pub ai6::AssistantOwnAgentLimits::code_ttl: ai6::bounds::Seconds
 pub ai6::AssistantOwnAgentLimits::connections_per_person: ai6::bounds::Limit
 pub ai6::AssistantOwnAgentLimits::frame_bytes: ai6::bounds::Limit
 pub ai6::AssistantOwnAgentLimits::hello_timeout: ai6::bounds::Seconds
 pub ai6::AssistantOwnAgentLimits::idle_ping: ai6::bounds::Seconds
+pub ai6::AssistantOwnAgentLimits::idle_release: ai6::bounds::Seconds
 pub ai6::AssistantOwnAgentLimits::links_per_person: ai6::bounds::Limit
+pub ai6::AssistantOwnAgentLimits::log_rows_per_minute: ai6::bounds::Limit
+pub ai6::AssistantOwnAgentLimits::pending_permissions: ai6::bounds::Limit
 pub ai6::AssistantOwnAgentLimits::permission_timeout: ai6::bounds::Seconds
 pub ai6::AssistantOwnAgentLimits::proof_timeout: ai6::bounds::Seconds
 pub ai6::AssistantOwnAgentLimits::refusal_window: ai6::bounds::Seconds
 pub ai6::AssistantOwnAgentLimits::sockets: ai6::bounds::Limit
 pub ai6::AssistantOwnAgentLimits::sockets_per_address: ai6::bounds::Limit
+pub ai6::AssistantOwnAgentLimits::token_ttl: ai6::bounds::Seconds
 pub ai6::AssistantOwnAgentLimits::unlinked: ai6::bounds::Limit
 pub ai6::AssistantOwnAgentLimits::unlinked_per_address: ai6::bounds::Limit
 impl ai6::AssistantOwnAgentLimits
@@ -14314,6 +14332,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::step_requests(&self, &s
 impl ai6::directorates::registry::assistant_log::AssistantLogStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::assistant_conversations(&self, core::option::Option<&str>) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantConversation>>
 pub fn ai6::directorates::registry::store::FileRegistry::assistant_log(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
+pub fn ai6::directorates::registry::store::FileRegistry::assistant_log_tail(&self, &str, ai6::bounds::Limit) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
 pub fn ai6::directorates::registry::store::FileRegistry::log_assistant_entry(&self, &ai6::directorates::registry::assistant_log::AssistantLogEntry) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::prune_assistant_log(&self, core::option::Option<f64>, ai6::bounds::Limit) -> core::io::error::Result<u64>
 impl ai6::directorates::registry::backend::Limited for ai6::directorates::registry::store::FileRegistry
@@ -16438,6 +16457,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::step_requests(&self, &str,
 impl ai6::directorates::registry::assistant_log::AssistantLogStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::assistant_conversations(&self, core::option::Option<&str>) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantConversation>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::assistant_log(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::assistant_log_tail(&self, &str, ai6::bounds::Limit) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::log_assistant_entry(&self, &ai6::directorates::registry::assistant_log::AssistantLogEntry) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::prune_assistant_log(&self, core::option::Option<f64>, ai6::bounds::Limit) -> core::io::error::Result<u64>
 impl ai6::directorates::registry::backend::Limited for ai6::directorates::registry::sql::SqlRegistry
@@ -17699,16 +17719,19 @@ pub fn ai6::directorates::registry::store::FileRegistry::step_requests(&self, &s
 pub trait ai6::AssistantLogStore
 pub fn ai6::AssistantLogStore::assistant_conversations(&self, core::option::Option<&str>) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantConversation>>
 pub fn ai6::AssistantLogStore::assistant_log(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
+pub fn ai6::AssistantLogStore::assistant_log_tail(&self, &str, ai6::bounds::Limit) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
 pub fn ai6::AssistantLogStore::log_assistant_entry(&self, &ai6::directorates::registry::assistant_log::AssistantLogEntry) -> core::io::error::Result<()>
 pub fn ai6::AssistantLogStore::prune_assistant_log(&self, core::option::Option<f64>, ai6::bounds::Limit) -> core::io::error::Result<u64>
 impl ai6::directorates::registry::assistant_log::AssistantLogStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::assistant_conversations(&self, core::option::Option<&str>) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantConversation>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::assistant_log(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::assistant_log_tail(&self, &str, ai6::bounds::Limit) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::log_assistant_entry(&self, &ai6::directorates::registry::assistant_log::AssistantLogEntry) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::prune_assistant_log(&self, core::option::Option<f64>, ai6::bounds::Limit) -> core::io::error::Result<u64>
 impl ai6::directorates::registry::assistant_log::AssistantLogStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::assistant_conversations(&self, core::option::Option<&str>) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantConversation>>
 pub fn ai6::directorates::registry::store::FileRegistry::assistant_log(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
+pub fn ai6::directorates::registry::store::FileRegistry::assistant_log_tail(&self, &str, ai6::bounds::Limit) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::assistant_log::AssistantLogEntry>>
 pub fn ai6::directorates::registry::store::FileRegistry::log_assistant_entry(&self, &ai6::directorates::registry::assistant_log::AssistantLogEntry) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::prune_assistant_log(&self, core::option::Option<f64>, ai6::bounds::Limit) -> core::io::error::Result<u64>
 pub trait ai6::AuditStore
