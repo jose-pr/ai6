@@ -588,6 +588,8 @@ impl Publisher {
             healthy: healthy.clone(),
             error: error.clone(),
             runs: BTreeMap::new(),
+            replay: VecDeque::new(),
+            replay_bytes: 0,
             pause: first.publish_retry_delay.0,
             away: false,
             next_refresh: Instant::now() + first.refresh_every.0,
@@ -1310,6 +1312,26 @@ struct Published {
     terminal_bytes: Option<usize>,
 }
 
+enum PublishedEvent {
+    Lifecycle(LifecycleReport),
+    Terminal(Vec<u8>),
+}
+
+impl PublishedEvent {
+    fn terminal_bytes(&self) -> usize {
+        match self {
+            Self::Terminal(bytes) => bytes.len(),
+            Self::Lifecycle(_) => 0,
+        }
+    }
+}
+
+struct Replay {
+    run: RunId,
+    sequence: u64,
+    event: PublishedEvent,
+}
+
 /// Publishes one command at a time, holding it until the gateway has it or refuses it.
 struct Worker {
     config: Config,
@@ -1319,6 +1341,8 @@ struct Worker {
     healthy: Arc<AtomicBool>,
     error: Arc<Mutex<Option<&'static str>>>,
     runs: BTreeMap<RunId, Published>,
+    replay: VecDeque<Replay>,
+    replay_bytes: usize,
     /// The pause before the next try.
     pause: Duration,
     /// Whether the last try found the gateway away.
@@ -1395,6 +1419,14 @@ impl Worker {
                     run.holders = run.holders.saturating_sub(1);
                     if run.holders == 0 {
                         self.runs.remove(run_id);
+                        self.replay.retain(|entry| {
+                            if &entry.run == run_id {
+                                self.replay_bytes -= entry.event.terminal_bytes();
+                                false
+                            } else {
+                                true
+                            }
+                        });
                     }
                 }
             }
@@ -1461,8 +1493,8 @@ impl Worker {
     }
 
     /// Registers the Run, with its Mission's brief when `brief`. A gateway naming an earlier
-    /// sequence than the worker's own has forgotten the Run: the worker's sequence goes on, so
-    /// a viewer's cursor stays good, and the gateway is told its state and brief again.
+    /// sequence than the worker's own has forgotten the Run. Replay the bounded history with its
+    /// original sequences so a viewer's cursor stays good, then publish whatever is new.
     fn register(&mut self, run_id: &RunId, brief: bool) -> Result<(), Failure> {
         let run = self
             .runs
@@ -1476,21 +1508,79 @@ impl Worker {
             run_id,
             brief.then_some(run.mission.as_deref()).flatten(),
         )?;
+        let forgotten = next < run.next_sequence;
+        if forgotten && let Some(run) = self.runs.get_mut(run_id) {
+            run.registered = false;
+        }
+        if forgotten && !brief {
+            return self.register(run_id, true);
+        }
+        let replayed_state = forgotten && self.replay(run_id, next)?;
         let run = self
             .runs
             .get_mut(run_id)
             .ok_or(Failure::Refused("Run was not registered"))?;
-        let forgotten = next < run.next_sequence;
         run.terminal_bytes = stated;
         run.next_sequence = run.next_sequence.max(next);
         run.registered = true;
         if forgotten {
-            run.lifecycle_due = run.lifecycle.is_some();
-            if !brief {
-                self.register(run_id, true)?;
-            }
+            run.lifecycle_due |= run.lifecycle.is_some() && !replayed_state;
         }
         Ok(())
+    }
+
+    fn prune_replay(&mut self) {
+        let limits = self.config.limits.get();
+        while !limits.replay_events.allows(self.replay.len())
+            || !limits.replay_bytes.allows(self.replay_bytes)
+        {
+            let Some(entry) = self.replay.pop_front() else {
+                break;
+            };
+            self.replay_bytes -= entry.event.terminal_bytes();
+        }
+    }
+
+    fn remember(&mut self, run: &RunId, sequence: u64, event: PublishedEvent) {
+        self.replay_bytes += event.terminal_bytes();
+        self.replay.push_back(Replay {
+            run: run.clone(),
+            sequence,
+            event,
+        });
+        self.prune_replay();
+    }
+
+    fn replay(&mut self, run: &RunId, next: u64) -> Result<bool, Failure> {
+        self.prune_replay();
+        let agent = self.agent();
+        let mut lifecycle = false;
+        for entry in self
+            .replay
+            .iter()
+            .filter(|entry| &entry.run == run && entry.sequence >= next)
+        {
+            let result = match &entry.event {
+                PublishedEvent::Lifecycle(report) => {
+                    publish_lifecycle(&agent, &self.config, run, entry.sequence, report.clone())
+                }
+                PublishedEvent::Terminal(bytes) => {
+                    publish_terminal(&agent, &self.config, run, entry.sequence, bytes)
+                }
+            };
+            match result {
+                Ok(()) | Err(Publish::Conflict) => {
+                    lifecycle |= matches!(entry.event, PublishedEvent::Lifecycle(_));
+                }
+                // A smaller gateway limit can leave holes in old terminal history.
+                Err(Publish::TooLarge) => {}
+                Err(Publish::Unknown) => {
+                    return Err(Failure::Away("gateway no longer holds the Run"));
+                }
+                Err(Publish::Failed(error)) => return Err(error),
+            }
+        }
+        Ok(lifecycle)
     }
 
     /// The sequence of the Run's next event, past any hole.
@@ -1533,19 +1623,22 @@ impl Worker {
             .get(run_id)
             .map(|run| (run.operation_id.clone(), run.mission_id.clone()))
             .ok_or(Failure::Refused("Run was not registered"))?;
+        let report = LifecycleReport::new(
+            operation_id.as_str(),
+            mission_id.as_str(),
+            state,
+            reason.map(str::to_owned),
+        );
         let sent = publish_lifecycle(
             &self.agent(),
             &self.config,
             run_id,
             sequence,
-            LifecycleReport::new(
-                operation_id.as_str(),
-                mission_id.as_str(),
-                state,
-                reason.map(str::to_owned),
-            ),
+            report.clone(),
         );
-        self.settle(run_id, sequence, sent)
+        self.settle(run_id, sequence, sent)?;
+        self.remember(run_id, sequence, PublishedEvent::Lifecycle(report));
+        Ok(())
     }
 
     /// Sends what is left of `bytes`, within what this Station and the gateway allow in one event.
@@ -1574,6 +1667,7 @@ impl Worker {
                 continue;
             }
             self.settle(run_id, sequence, sent)?;
+            self.remember(run_id, sequence, PublishedEvent::Terminal(chunk.to_vec()));
             self.sent += chunk.len();
         }
         Ok(())
@@ -2261,23 +2355,28 @@ mod tests {
             gateway.lifecycle("run-a") == Some(("blocked".to_owned(), Some("green-ink".to_owned())))
         });
         until("what was held while it was away arrives", || {
-            gateway.output("run-a") == b"while away"
+            gateway.output("run-a") == b"before while away"
         });
         assert!(
             gateway.has_brief("run-a"),
             "the Mission's brief is sent again"
         );
         let sequences = gateway.sequences("run-a");
-        assert!(
-            sequences[0] > last_seen,
-            "a viewer's cursor stays good across the restart: {sequences:?} after {last_seen}"
+        let first_unseen = sequences
+            .iter()
+            .copied()
+            .find(|sequence| *sequence > last_seen);
+        assert_eq!(
+            first_unseen,
+            Some(last_seen + 1),
+            "a viewer's cursor stays good after restart: {sequences:?}"
         );
         until("the Station reports it publishes again", || {
             publisher.health().healthy
         });
         telemetry.publish_terminal(b" and after");
         until("publishing goes on", || {
-            gateway.output("run-a") == b"while away and after"
+            gateway.output("run-a") == b"before while away and after"
         });
     }
 

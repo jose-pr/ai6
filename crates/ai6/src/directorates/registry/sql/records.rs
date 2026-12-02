@@ -31,6 +31,35 @@ use crate::directorates::registry::timeline::{TimelineEvent, TimelineStore};
 use crate::directorates::registry::usage::{UsageStore, add_usage, cost_on_day, parse_ledger};
 
 impl AccessTokenStore for SqlRegistry {
+    fn pair_browser_key(&self, sign_in: &str, peer: &str, limit: usize) -> io::Result<bool> {
+        validate_token_id(sign_in)?;
+        let bytes = self.current_limits().tokens.record_bytes;
+        self.write(|tx, revision| {
+            let Some(mut record) = token_by_id(tx, sign_in, bytes)? else {
+                return Ok(false);
+            };
+            if record.sign_in().is_some() || !record.active_at(unix_time()?) {
+                return Ok(false);
+            }
+            if record.has_browser_key(peer) {
+                return Ok(true);
+            }
+            record.pair_browser_key(peer, limit)?;
+            let text = to_json(&record)?;
+            if !bytes.allows(text.len()) {
+                return Err(io::Error::new(
+                    io::ErrorKind::StorageFull,
+                    "access token record exceeds the size limit",
+                ));
+            }
+            tx.execute(
+                "UPDATE ai6_access_tokens SET record = $2, revision = $3 WHERE token_id = $1",
+                &[sign_in.into(), text.into(), revision.into()],
+            )?;
+            Ok(true)
+        })
+    }
+
     fn revoke_person_logins(&self, person_id: &str, keep: &[String]) -> io::Result<usize> {
         let limit = self.current_limits().tokens.record_bytes;
         self.write(|tx, revision| {

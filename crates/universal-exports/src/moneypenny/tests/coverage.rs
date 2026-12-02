@@ -38,7 +38,7 @@ const EXEMPT_PREFIXES: &[(&str, &str)] = &[
     ),
     (
         "/v1/socket/",
-        "terminal and event sockets: a stream, not a request and an answer; input to a Run goes as a Mission control proposal",
+        "browser links, terminal and event streams; input to a Run goes as a Mission control proposal",
     ),
     (
         "/v1/moneypenny/",
@@ -394,6 +394,11 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         Cover::Propose("propose_key_revoke"),
     ),
     ("GET", "/v1/user/models", Cover::Tool("models")),
+    (
+        "POST",
+        "/v1/user/link-keys",
+        Cover::Exempt("pairs the browser's private link identity to its own sign-in"),
+    ),
     (
         "GET",
         "/v1/user/moneypenny",

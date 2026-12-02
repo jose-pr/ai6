@@ -12,6 +12,7 @@ mod attention;
 mod attention_tests;
 #[cfg(test)]
 mod board_tests;
+mod browser_link;
 mod charges;
 mod compartments;
 mod config_secrets;
@@ -35,6 +36,7 @@ mod mcp_tools;
 #[cfg(test)]
 mod mcp_tools_tests;
 mod models;
+pub use browser_link::BrowserWebTransport;
 mod moneypenny;
 mod oo_preferences;
 #[cfg(test)]
@@ -116,7 +118,7 @@ use ai6_diptel::{
 };
 use axum::Extension;
 use axum::body::{Body, Bytes};
-use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{CloseFrame, Message, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, Path, Query, State};
 use axum::http::header::{AUTHORIZATION, COOKIE, ORIGIN, RETRY_AFTER, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
@@ -870,6 +872,7 @@ pub struct Gateway {
     /// The key, codes and live connections of the links to people's own agents; without it
     /// those routes answer 503.
     agent_links: Option<Arc<moneypenny::links::Links>>,
+    browser_links: Option<Arc<browser_link::BrowserLinks>>,
     /// The providers this gateway process has loaded, reported beside each Station's.
     own_providers: Arc<Vec<ai6::providers::ProviderEntry>>,
     /// What keeps this gateway from being whole while it serves: the stored records it left out
@@ -1040,6 +1043,7 @@ impl Gateway {
             images: None,
             liaison: None,
             agent_links: None,
+            browser_links: None,
             own_providers: Arc::default(),
             degraded: Arc::default(),
             sightings: Arc::default(),
@@ -1759,6 +1763,16 @@ impl Gateway {
         if &timed.grant.run_id != run_id {
             return Err(GatewayError::Forbidden);
         }
+        self.activate_attachment(&mut inner, timed, after_sequence)
+    }
+
+    fn activate_attachment(
+        &self,
+        inner: &mut Inner,
+        timed: TimedGrant,
+        after_sequence: u64,
+    ) -> Result<Attachment, GatewayError> {
+        let run_id = &timed.grant.run_id;
         let run = inner.runs.get_mut(run_id).ok_or(GatewayError::NotFound)?;
         if run.operation_id != timed.grant.operation_id || run.mission_id != timed.grant.mission_id
         {
@@ -2604,6 +2618,8 @@ impl Gateway {
             )
             .route("/v1/user/attach-grants", post(issue_user_attach_token))
             .route("/v1/user/moneypenny", get(moneypenny::socket))
+            .route("/v1/user/link-keys", post(browser_link::pair))
+            .route("/v1/socket/browser/link", get(browser_link::socket))
             .route("/v1/user/moneypenny/commands", get(moneypenny::commands::list))
             .route(
                 "/v1/user/assistant/agent-links",
@@ -5310,6 +5326,17 @@ async fn issue_user_attach_token(
         run_id: RunId::new(request.run_id).map_err(|_| ApiError::bad_request())?,
         mode,
     };
+    authorize_attachment(&gateway, person, &grant).await?;
+    Ok(Json(TokenResponse {
+        token: gateway.store_attach_token(grant).await?,
+    }))
+}
+
+async fn authorize_attachment(
+    gateway: &Gateway,
+    person: Person,
+    grant: &AttachGrant,
+) -> Result<(), ApiError> {
     let run = gateway
         .inner
         .lock()
@@ -5330,7 +5357,7 @@ async fn issue_user_attach_token(
         person,
         action,
         grant.operation_id.as_str(),
-        &operation_tree(&gateway).await?,
+        &operation_tree(gateway).await?,
     );
     let decision = tokio::task::spawn_blocking(move || providers.authorizer.authorize(request))
         .await
@@ -5339,9 +5366,7 @@ async fn issue_user_attach_token(
     if !decision.allowed {
         return Err(ApiError::forbidden());
     }
-    Ok(Json(TokenResponse {
-        token: gateway.store_attach_token(grant).await?,
-    }))
+    Ok(())
 }
 
 async fn access_session(
@@ -6785,7 +6810,6 @@ async fn websocket_attach(
     let attachment = gateway
         .attach(&run_id, cookie, after.after.unwrap_or(0))
         .await?;
-    let socket_origin = gateway.public_origin().to_owned();
     let max_write_buffer = gateway
         .config
         .limits
@@ -6797,15 +6821,21 @@ async fn websocket_attach(
         .max_frame_size(gateway.config.limits.max_frame_bytes)
         .max_write_buffer_size(max_write_buffer)
         .protocols(["ai6.guatiao"])
-        .on_upgrade(move |socket| serve_socket(socket, gateway, attachment, run_id, socket_origin)))
+        .on_upgrade(move |socket| {
+            serve_socket(
+                browser_link::AppSocket::websocket(socket),
+                gateway,
+                attachment,
+                run_id,
+            )
+        }))
 }
 
 async fn serve_socket(
-    socket: WebSocket,
+    socket: browser_link::AppSocket,
     gateway: Gateway,
     attachment: Attachment,
     run_id: RunId,
-    _expected_origin: String,
 ) {
     let Attachment {
         mode,
@@ -6815,7 +6845,10 @@ async fn serve_socket(
         expires,
         ..
     } = attachment;
-    let (mut sender, mut receiver) = socket.split();
+    let browser_link::AppSocket {
+        mut sender,
+        mut receiver,
+    } = socket;
     for frame in replay {
         if sender.send(Message::Binary(frame.into())).await.is_err() {
             gateway.disconnect_connection(&run_id, &connection_id).await;
@@ -7278,7 +7311,7 @@ mod tests {
     use guatiao::library::ProviderError;
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
-    fn test_limits() -> GatewayLimits {
+    pub(super) fn test_limits() -> GatewayLimits {
         GatewayLimits {
             max_runs: 4,
             max_clients_per_run: 3,
@@ -8296,8 +8329,8 @@ mod tests {
     }
 
     /// Alice, until `gone` is set: the directory answers for her no longer.
-    struct Leaving {
-        gone: Arc<std::sync::atomic::AtomicBool>,
+    pub(super) struct Leaving {
+        pub(super) gone: Arc<std::sync::atomic::AtomicBool>,
     }
 
     impl Authenticator for Leaving {

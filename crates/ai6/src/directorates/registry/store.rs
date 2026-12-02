@@ -2875,6 +2875,10 @@ pub trait AccessTokenStore {
     /// cookie, or an active bearer token whose sign-in, when it has one, stands too.
     fn login_by_id(&self, token_id: &str) -> io::Result<Option<crate::AccessTokenRecord>>;
 
+    /// Pairs a Noise peer to an active sign-in. Returns false if the sign-in has ended.
+    /// The change shares the sign-in's record and lock with renewal and revocation.
+    fn pair_browser_key(&self, sign_in: &str, peer: &str, limit: usize) -> io::Result<bool>;
+
     /// Revokes a token or session cookie by its public UUID, returning false when unknown or
     /// already revoked. A token of a sign-in takes that sign-in with it, and so every other
     /// token of it, including one issued a moment later.
@@ -2897,6 +2901,36 @@ pub trait AccessTokenStore {
 }
 
 impl AccessTokenStore for FileRegistry {
+    fn pair_browser_key(&self, sign_in: &str, peer: &str, limit: usize) -> io::Result<bool> {
+        validate_token_id(sign_in)?;
+        let _registry_lock = self.lock()?;
+        let path = self.access_token_path(sign_in);
+        let Some(mut record) = self.stored_access_token(&path, sign_in)? else {
+            return Ok(false);
+        };
+        if record.sign_in().is_some() || !record.active_at(unix_time()?) {
+            return Ok(false);
+        }
+        if record.has_browser_key(peer) {
+            return Ok(true);
+        }
+        record.pair_browser_key(peer, limit)?;
+        let bytes = serde_json::to_vec(&record).map_err(io::Error::other)?;
+        if !self
+            .current_limits()
+            .tokens
+            .record_bytes
+            .allows(bytes.len())
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::StorageFull,
+                "access token record exceeds the size limit",
+            ));
+        }
+        self.write_atomic(&path, &bytes)?;
+        Ok(true)
+    }
+
     fn revoke_person_logins(&self, person_id: &str, keep: &[String]) -> io::Result<usize> {
         self.revoke_logins_of(person_id, keep)
     }

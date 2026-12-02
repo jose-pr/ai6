@@ -10,7 +10,7 @@
 //! the SHA-256 of a code until it is used or lapses, so every gateway on that Registry serves a
 //! code and sees a revoke within a second.
 
-mod socket;
+pub(crate) mod socket;
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};

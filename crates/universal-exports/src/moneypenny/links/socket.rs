@@ -35,7 +35,7 @@ enum Out {
 /// A WebSocket of binary messages as a [`Channel`]. The socket is read and written by two tasks
 /// on the runtime that accepted it; the channel's own methods block, so the link code that uses
 /// it runs on a blocking thread.
-pub(super) struct SocketChannel {
+pub(crate) struct SocketChannel {
     inbox: Mutex<Receiver<Vec<u8>>>,
     outbox: async_mpsc::Sender<Out>,
     stop: watch::Sender<bool>,
@@ -52,7 +52,7 @@ impl SocketChannel {
     /// Takes over `socket` and starts its two tasks. At most `read_ahead_bytes` of what the peer
     /// sent wait unread, and at most `READ_AHEAD` messages; past either the socket is not read
     /// until the link code catches up. Must run inside the runtime.
-    pub(super) fn new(socket: WebSocket, read_ahead_bytes: usize) -> Self {
+    pub(crate) fn new(socket: WebSocket, read_ahead_bytes: usize) -> Self {
         let (sink, stream) = socket.split();
         let (in_tx, in_rx) = mpsc::sync_channel(READ_AHEAD);
         let (out_tx, out_rx) = async_mpsc::channel(WRITE_BEHIND);
@@ -81,11 +81,14 @@ impl SocketChannel {
 
     /// Waits up to `within` for the peer to send something, or for the socket to end; true when
     /// there is something to read. Costs no thread while it waits.
-    pub(super) async fn first_message(&self, within: Duration) -> bool {
-        tokio::time::timeout(within, self.arrived.notified())
-            .await
-            .is_ok()
-            && !self.finished_empty()
+    pub(crate) async fn first_message(&self, within: Duration) -> bool {
+        let arrived = self.arrived.notified();
+        tokio::pin!(arrived);
+        arrived.as_mut().enable();
+        if self.queued.load(Ordering::SeqCst) > 0 {
+            return true;
+        }
+        tokio::time::timeout(within, arrived).await.is_ok() && !self.finished_empty()
     }
 
     fn finished_empty(&self) -> bool {

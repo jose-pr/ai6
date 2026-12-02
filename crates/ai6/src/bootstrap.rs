@@ -656,6 +656,18 @@ pub struct UnexSettings {
     /// the gateway's state directory.
     #[schema(title = "The gateway's key for agent links")]
     pub agent_link_identity: Option<PathBuf>,
+    /// The Noise key used on browser links. Default: `browser-link-identity` in the gateway's
+    /// state directory. Replicas behind one origin share this key.
+    #[schema(title = "The gateway's key for browser links")]
+    pub browser_link_identity: Option<PathBuf>,
+    /// Offer WebTransport for browser links. Default: false, with links on WebSocket.
+    /// Requires the gateway's TLS certificate and UDP forwarding from the public HTTPS origin.
+    #[schema(title = "Offer WebTransport to browsers")]
+    #[map(default)]
+    pub webtransport: bool,
+    /// UDP address for WebTransport. Default: the gateway listener's address and port.
+    #[schema(title = "WebTransport listener")]
+    pub webtransport_listen: Option<SocketAddr>,
     /// `[unex.plugins]`.
     #[schema(title = "Provider libraries")]
     #[map(default)]
@@ -876,6 +888,9 @@ impl Located<Bootstrap> {
     /// `[provider]` limit looser than its default.
     pub fn unex_weakenings(&self) -> Vec<String> {
         let mut weakened = Vec::new();
+        if self.value.unex.webtransport {
+            weakened.push("[unex] webtransport is on (default off): the gateway accepts browser links over UDP".to_owned());
+        }
         for (what, secret) in [
             ("Station token", self.value.unex.station_token.as_ref()),
             (
@@ -1464,6 +1479,10 @@ impl Bootstrap {
             .agent_link_identity
             .take()
             .map(|identity| beside(dir, &identity));
+        unex.browser_link_identity = unex
+            .browser_link_identity
+            .take()
+            .map(|identity| beside(dir, &identity));
         unex.pages.dir = unex.pages.dir.take().map(|pages| beside(dir, &pages));
         unex.plugins.resolve(dir);
         for (what, secret) in [
@@ -1737,6 +1756,21 @@ mod tests {
         let path = dir.path().join(FILE_NAME);
         std::fs::write(&path, text).unwrap();
         Bootstrap::find(Some(&path)).unwrap()
+    }
+
+    #[test]
+    fn browser_webtransport_is_an_explicit_reported_opt_in() {
+        let default = located("[unex]");
+        assert!(!default.value.unex.webtransport);
+        assert!(default.unex_weakenings().is_empty());
+        let enabled = located("[unex]\nwebtransport = true");
+        assert!(enabled.value.unex.webtransport);
+        assert!(
+            enabled
+                .unex_weakenings()
+                .iter()
+                .any(|line| line.contains("webtransport is on"))
+        );
     }
 
     #[test]
@@ -2110,6 +2144,18 @@ mod tests {
         (
             ".unex.agent_link_identity",
             "the key the gateway proves itself with to relays, read when it starts",
+        ),
+        (
+            ".unex.browser_link_identity",
+            "the key the gateway proves itself with to browsers, read when it starts",
+        ),
+        (
+            ".unex.webtransport",
+            "decides whether the UDP listener is bound at start",
+        ),
+        (
+            ".unex.webtransport_listen",
+            "a bound listener has one address",
         ),
         (
             ".unex.plugins",

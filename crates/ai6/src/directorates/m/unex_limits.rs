@@ -138,6 +138,22 @@ pub struct UnexGatewayLimits {
     #[schema(title = "Smallest socket write buffer", format = "bytes")]
     #[map(default = UnexGatewayLimits::default().socket_buffer_bytes)]
     pub socket_buffer_bytes: Limit,
+    /// Browser Noise keys one sign-in may pair.
+    #[schema(title = "Browser keys per sign-in")]
+    #[map(default = UnexGatewayLimits::default().browser_keys_per_sign_in)]
+    pub browser_keys_per_sign_in: Limit,
+    /// Browser links served at once, including links proving their keys.
+    #[schema(title = "Browser links at once")]
+    #[map(default = UnexGatewayLimits::default().browser_links)]
+    pub browser_links: Limit,
+    /// Streams one browser link can open at once.
+    #[schema(title = "Streams per browser link")]
+    #[map(default = UnexGatewayLimits::default().browser_streams)]
+    pub browser_streams: Limit,
+    /// Bytes of one application message on a browser link, before fragmentation.
+    #[schema(title = "Largest browser-link message", format = "bytes")]
+    #[map(default = UnexGatewayLimits::default().browser_message_bytes)]
+    pub browser_message_bytes: Limit,
 }
 
 impl Default for UnexGatewayLimits {
@@ -164,6 +180,10 @@ impl Default for UnexGatewayLimits {
             session_cookie: true,
             compartment_audit: Seconds::new(60),
             socket_buffer_bytes: Limit::at(256 * KIB),
+            browser_keys_per_sign_in: Limit::at(16),
+            browser_links: Limit::at(64),
+            browser_streams: Limit::at(8),
+            browser_message_bytes: Limit::at(32 * MIB),
         }
     }
 }
@@ -604,6 +624,7 @@ impl UnexLimits {
                 ("scrollback_events", gateway.scrollback_events),
                 ("frame_bytes", gateway.frame_bytes),
                 ("input_frames_per_second", gateway.input_frames_per_second),
+                ("browser_message_bytes", gateway.browser_message_bytes),
             ],
         )?;
         for (key, value) in [

@@ -1098,6 +1098,17 @@ Unlike the tables below it applies as soon as the record changes, and a route ed
 
 ### Universal Exports limits
 
+Outer Office browser links use the HTTPS front door's existing WebSocket
+upgrade by default. To offer WebTransport, set `webtransport = true` under
+`[unex]`, provide a browser-trusted certificate and key under `[unex.tls]`,
+and forward UDP from the public HTTPS origin to the WebTransport listener.
+`webtransport_listen` can override the UDP bind address. The gateway reports
+the opt-in at startup. A browser falls back to the link over WebSocket when the
+WebTransport path is unavailable.
+
+Replicas behind a single origin use the same protected `browser_link_identity`
+file and share the Registry so that pairing survives reconnects.
+
 The `unex` record's tables bound and pace the gateway; those [named above](#what-stays-restart-only) apply at restart, the rest at the next poll. They follow the
 [Limits](#limits) rules: a count or size is a whole number and `null` or `"none"` takes the
 bound away, seconds may be fractional, a value looser than its default is reported at start,
@@ -1138,6 +1149,10 @@ pending_per_station = 8
 | `session_cookie` | `true` | **Keep a browser's sign-in in a cookie.** Whether a browser's sign-in also gets an HttpOnly cookie, so a reload signs it back in up to `session_max` after signing in; with `false`, or `session_max` at `0`, a sign-in lives in the app's memory alone. |
 | `compartment_audit` | 60 | **Between audit records of a compartment read.** Seconds between audit records of one person's reads of one resource allowed only by one compartment; the app polls, so `0` writes one for every read. |
 | `socket_buffer_bytes` | 256 KiB | **Smallest socket write buffer.** Bytes the write buffer of a browser's socket holds at least, whatever `frame_bytes` (it holds twice that when that is more). |
+| `browser_keys_per_sign_in` | 16 | **Browser keys per sign-in.** Browser Noise keys one sign-in may pair. |
+| `browser_links` | 64 | **Browser links at once.** Browser links served at once, including links proving their keys. |
+| `browser_streams` | 8 | **Streams per browser link.** Streams one browser link can open at once. |
+| `browser_message_bytes` | 32 MiB | **Largest browser-link message.** Bytes of one application message on a browser link, before fragmentation. |
 <!-- schema:record.unex.gateway:end -->
 
 `[controls]`
@@ -1322,6 +1337,8 @@ provider applied before it was a key; the provider's API header lists them with 
 | `queue` | 64 | **Events waiting to publish.** Events waiting for Universal Exports; past it output gives way, oldest first, and a Run's latest state is kept. |
 | `terminal_bytes` | 192 KiB | **Terminal output in one frame.** Bytes of terminal output in one published frame. Longer output goes as several, and what Universal Exports states at registration lowers it. With room for its header, the default is the gateway's default `frame_bytes`. |
 | `pre_bind_terminal_bytes` | 1 MiB | **Terminal output kept before a Mission binds.** Bytes of terminal output kept for a Run not yet bound to its Mission; past it the oldest goes. |
+| `replay_events` | 128 | **Published events kept for replay.** Recently published events kept across all live Runs for a gateway restart. |
+| `replay_bytes` | 8 MiB | **Published output kept for replay.** Bytes of published terminal output kept across all live Runs for a gateway restart. |
 | `publish_retry_delay` | 0.5 | **Retry a failed publication after.** Seconds before a failed publication is tried again; each try doubles it, up to `retry_max_delay`. |
 | `retry_max_delay` | 30 | **Longest pause between tries.** The longest pause between tries, of a publication or of an input or control poll. |
 | `refresh_every` | 15 | **Register live Runs again every.** Seconds between registering every live Run again, which is how a gateway restarted during a quiet spell learns of them. |

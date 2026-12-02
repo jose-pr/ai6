@@ -113,6 +113,9 @@ pub struct AccessTokenRecord {
     /// The steps the sign-in passed; empty for a token no sign-in made.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     factors: Vec<SignInFactor>,
+    /// Noise peer IDs paired to this sign-in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    browser_keys: Vec<String>,
 }
 
 impl AccessTokenRecord {
@@ -154,6 +157,7 @@ impl AccessTokenRecord {
             sign_in: None,
             session_cookie: false,
             factors: Vec::new(),
+            browser_keys: Vec::new(),
         })
     }
 
@@ -167,6 +171,34 @@ impl AccessTokenRecord {
     /// The steps the sign-in passed; empty when no sign-in made this token.
     pub fn factors(&self) -> &[SignInFactor] {
         &self.factors
+    }
+
+    /// Whether this sign-in has paired the browser's Noise key.
+    pub fn has_browser_key(&self, peer: &str) -> bool {
+        self.browser_keys.iter().any(|key| key == peer)
+    }
+
+    pub(crate) fn pair_browser_key(&mut self, peer: &str, limit: usize) -> std::io::Result<()> {
+        if !peer.starts_with("sha256:")
+            || !peer
+                .parse::<coqui_peer::PeerId>()
+                .is_ok_and(|id| id.to_string() == peer)
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid Noise peer ID",
+            ));
+        }
+        if !self.has_browser_key(peer) {
+            if self.browser_keys.len() >= limit {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::StorageFull,
+                    "sign-in has too many browser keys",
+                ));
+            }
+            self.browser_keys.push(peer.to_owned());
+        }
+        Ok(())
     }
 
     /// The same record as a sign-in's session cookie. [`find_access_token`] never answers with
@@ -213,7 +245,8 @@ impl AccessTokenRecord {
             Some(sign_in) => record.in_sign_in(sign_in)?,
             None => record,
         };
-        let record = record.with_factors(self.factors.clone());
+        let mut record = record.with_factors(self.factors.clone());
+        record.browser_keys.clone_from(&self.browser_keys);
         Ok(if self.session_cookie {
             record.into_session_cookie()
         } else {

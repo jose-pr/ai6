@@ -1035,8 +1035,11 @@ mod tests {
         assert_eq!(refused.outcome, "rejected");
         assert_eq!(refused.state, Some("blocked"));
         wait_for_publication(&requests, registered).expect("the resume binds the Run again");
-        let lifecycle = wait_for_publication(&requests, |path, _| path.contains("/lifecycle/"))
-            .expect("the Mission's state is published after that");
+        // The gateway may be told the Run's earlier states again, in order, before the current one.
+        let lifecycle = wait_for_publication(&requests, |path, body| {
+            path.contains("/lifecycle/") && body["state"] == "blocked"
+        })
+        .expect("the Mission's state is published after that");
         assert_eq!(lifecycle["state"], "blocked");
         stop(&state);
     }

@@ -456,6 +456,38 @@ async fn run(cli: Cli) -> Result<(), String> {
         Some(listen) => Some(start_liaison(&settings, &gateway, listen, tls.clone())?),
         None => None,
     };
+    let browser = &settings.located.value.unex;
+    let identity = match &browser.browser_link_identity {
+        Some(path) => path.clone(),
+        None => settings
+            .located
+            .unex_state_dir()
+            .map_err(|error| error.to_string())?
+            .join("browser-link-identity"),
+    };
+    if let Some(parent) = identity
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("browser link key directory: {error}"))?;
+    }
+    gateway = gateway
+        .with_browser_links(&identity, browser.webtransport)
+        .map_err(|error| format!("browser link key: {error}"))?;
+    let _browser_webtransport = if browser.webtransport {
+        let tls = tls.clone().ok_or("[unex] webtransport needs [unex.tls]")?;
+        let listener = gateway
+            .start_browser_webtransport(browser.webtransport_listen.unwrap_or(listen), tls)
+            .map_err(|error| format!("browser WebTransport: {error}"))?;
+        eprintln!(
+            "universal-exports: browser WebTransport listens on {}",
+            listener.local_addr()
+        );
+        Some(listener)
+    } else {
+        None
+    };
     let poll = settings.located.value.provider.poll();
     if !poll.is_zero() {
         tokio::spawn(follow_policy(

@@ -1205,6 +1205,7 @@ pub struct LiaisonPeerSettings { id: Option<String>, principal: Option<String>, 
 pub struct UnexSettings { url: Option<String>, ca_file: Option<PathBuf>, station_token: Option<SecretRef>,
     listen: Option<SocketAddr>, public_origin: Option<String>, proxy_secret: Option<SecretRef>,
     proxy_secret_min_bytes: Option<u64>, state_dir: Option<PathBuf>, plugins: PluginSettings,
+    browser_link_identity: Option<PathBuf>, webtransport: bool, webtransport_listen: Option<SocketAddr>,
     access: AccessSettings, pages: PagesSettings, tls: UnexTlsSettings, liaison: LiaisonSettings }  // a Station publishes with url and station_token; paths resolved beside the file
 pub struct Bootstrap { provider: ProviderSettings, registry: RegistrySettings, unex: UnexSettings,
     station: StationSettings, oo: serde_json::Map<String, serde_json::Value> }  // oo: unread here
@@ -4628,7 +4629,7 @@ marks a record as a sign-in's session cookie (`is_session_cookie()`) and `in_sig
 bearer token as belonging to that sign-in (`sign_in()`). `with_factors(Vec<SignInFactor>)` and `factors()` keep the
 steps a sign-in passed (`SignInFactor`: `try_new(method, provider?, person?)`, `method()`, `provider()`, `person()`),
 so a renewal is decided again by them; a token no sign-in made has none.
-`AccessTokenStore` (`store_access_token`; `find_access_token`, which never answers with a run
+`AccessTokenStore` (`store_access_token`; `find_access_token`, which never answers with a session
 cookie, nor with a token whose sign-in was revoked; `find_session_cookie`, the converse;
 `login_by_id`, an active session cookie or bearer record (whose sign-in stands) by its ID;
 `revoke_access_token`, where a token of a sign-in takes the sign-in with it;
@@ -4636,6 +4637,9 @@ cookie, nor with a token whose sign-in was revoked; `find_session_cookie`, the c
 `FileRegistry` stores and validates records in the `access-tokens/` and `access-token-digests/`
 directories, returns only active records, and serializes revocation and extension under the
 shared Registry lock.
+Browser keys are paired to an active sign-in by `AccessTokenStore::pair_browser_key`.
+`AccessTokenRecord::has_browser_key` checks the key ID. The keys share the sign-in's
+renewal and revocation.
 
 ## Q Branch loadouts (`ai6::directorates::q`)
 

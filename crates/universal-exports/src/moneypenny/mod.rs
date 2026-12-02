@@ -62,7 +62,7 @@ use ai6::{
     EVENT_REJECTED, EVENT_TEXT, EVENT_TOOL, Limit, Seconds,
 };
 use axum::Json;
-use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{CloseFrame, Message, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -2937,6 +2937,18 @@ pub(crate) async fn socket(State(gateway): State<Gateway>, upgrade: WebSocketUpg
     if gateway.assistant().is_none() {
         return ApiError::unavailable().into_response();
     }
+    upgrade
+        .max_message_size(socket_limit(&gateway))
+        .on_upgrade(move |socket| {
+            converse(
+                crate::browser_link::AppSocket::websocket(socket),
+                gateway,
+                None,
+            )
+        })
+}
+
+pub(crate) fn socket_limit(gateway: &Gateway) -> usize {
     // A message frame carries its images as base64, four characters for three bytes.
     let images = gateway.assistant().as_ref().map_or(0, |assistant| {
         let limits = &assistant.config().limits;
@@ -2945,20 +2957,24 @@ pub(crate) async fn socket(State(gateway): State<Gateway>, upgrade: WebSocketUpg
             .or_max()
             .saturating_mul(limits.image_bytes.or_max().div_ceil(3).saturating_mul(4))
     });
-    let most = gateway_limits(&gateway)
+    gateway_limits(gateway)
         .socket_message_bytes
         .or_max()
-        .saturating_add(images);
-    upgrade
-        .max_message_size(most)
-        .on_upgrade(move |socket| converse(socket, gateway))
+        .saturating_add(images)
 }
 
-async fn converse(socket: WebSocket, gateway: Gateway) {
+pub(crate) async fn converse(
+    socket: crate::browser_link::AppSocket,
+    gateway: Gateway,
+    binding: Option<&crate::browser_link::Binding>,
+) {
     let Some(assistant) = gateway.assistant() else {
         return;
     };
-    let (mut sender, mut receiver) = socket.split();
+    let crate::browser_link::AppSocket {
+        mut sender,
+        mut receiver,
+    } = socket;
     let hello =
         tokio::time::timeout(assistant.config().gateway.hello_timeout.0, receiver.next()).await;
     let Ok(Some(Ok(Message::Text(hello)))) = hello else {
@@ -2975,7 +2991,11 @@ async fn converse(socket: WebSocket, gateway: Gateway) {
         let _ = sender.send(close(1008, "say hello first")).await;
         return;
     };
-    let Ok(person) = resolve_signed_in(&gateway, &token).await else {
+    let person = match binding {
+        Some(binding) => binding.resolve(&gateway, &token).await,
+        None => resolve_signed_in(&gateway, &token).await,
+    };
+    let Ok(person) = person else {
         let _ = sender
             .send(frame(&problem(
                 "unauthorized",

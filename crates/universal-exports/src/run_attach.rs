@@ -25,7 +25,7 @@ use ai6::directorates::m::charges::ChargeScope;
 use ai6::directorates::section_00::hub::{HubCommand, HubDelivery, HubFrame, HubOp, RunTarget};
 use ai6::{AuditRecord, Limit, Person, UnexAttachLimits};
 use axum::Json;
-use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{CloseFrame, Message, WebSocketUpgrade};
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -460,14 +460,16 @@ fn frame_limit(limits: &UnexAttachLimits) -> usize {
 /// `GET /v1/socket/attach`: a person's attachment to a Run, as described in this module.
 pub(crate) async fn socket(State(gateway): State<Gateway>, upgrade: WebSocketUpgrade) -> Response {
     let most = gateway.config.unex().attach.socket_bytes.or_max();
-    upgrade
-        .max_message_size(most)
-        .on_upgrade(move |socket| attached(socket, gateway))
+    upgrade.max_message_size(most).on_upgrade(move |socket| {
+        attached(
+            crate::browser_link::AppSocket::websocket(socket),
+            gateway,
+            None,
+        )
+    })
 }
 
-type Out = futures_util::stream::SplitSink<WebSocket, Message>;
-
-async fn refuse(sender: &mut Out, code: &str, message: &str) {
+async fn refuse(sender: &mut crate::browser_link::AppSender, code: &str, message: &str) {
     let _ = sender.send(frame(&problem(code, message))).await;
     let _ = sender.send(close(1008, "refused")).await;
 }
@@ -514,9 +516,16 @@ async fn next_check(gateway: &Gateway, token: &str) -> tokio::time::Instant {
     tokio::time::Instant::now() + wait
 }
 
-async fn attached(socket: WebSocket, gateway: Gateway) {
+pub(crate) async fn attached(
+    socket: crate::browser_link::AppSocket,
+    gateway: Gateway,
+    binding: Option<&crate::browser_link::Binding>,
+) {
     let limits = gateway.config.unex().attach.clone();
-    let (mut sender, mut receiver) = socket.split();
+    let crate::browser_link::AppSocket {
+        mut sender,
+        mut receiver,
+    } = socket;
     let hello = tokio::time::timeout(limits.hello_timeout.0, receiver.next()).await;
     let Ok(Some(Ok(Message::Text(hello)))) = hello else {
         let _ = sender.send(close(1008, "say hello first")).await;
@@ -532,7 +541,11 @@ async fn attached(socket: WebSocket, gateway: Gateway) {
         let _ = sender.send(close(1008, "say hello first")).await;
         return;
     };
-    let Ok(person) = resolve_user(&gateway, &token).await else {
+    let person = match binding {
+        Some(binding) => binding.resolve(&gateway, &token).await,
+        None => resolve_user(&gateway, &token).await,
+    };
+    let Ok(person) = person else {
         refuse(&mut sender, "unauthorized", "Sign in again to attach.").await;
         return;
     };

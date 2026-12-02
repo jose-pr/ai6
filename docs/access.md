@@ -669,10 +669,11 @@ seconds, and is spent by the time the log is read.
 
 ### Behind a reverse proxy
 
-Four paths under `/v1/` are WebSockets, so the proxy must pass the upgrade: `/v1/socket/{run_id}`
+Five paths under `/v1/` use WebSocket upgrades. They are `/v1/socket/{run_id}`
 (a Run's terminal, subprotocol `ai6.guatiao`), `/v1/socket/attach` (a person attached to a charge's
-or a Mission's Run), `/v1/user/moneypenny` (her chat) and `/v1/assistant/agent-link` (the link a
-person's [own agent](assistant.md#your-own-agent) dials). The first three send no ping, so the proxy's idle
+or a Mission's Run), `/v1/user/moneypenny` (her chat),
+`/v1/socket/browser/link` (the browser's Noise link), and `/v1/assistant/agent-link` (the link a
+person's [own agent](assistant.md#your-own-agent) dials). The first four send no ping, so the proxy's idle
 timeout closes a quiet one; give them a long one, as one location for `/v1/socket/` and one for
 `/v1/user/moneypenny`. The agent link carries its own heartbeat (`[assistant.own_agent] idle_ping`,
 30 seconds), so its proxy timeout need only be longer than that. It is proved in-band by a key, not
@@ -680,7 +681,8 @@ by a bearer or a cookie, so it holds through a proxy that ends TLS. For
 every request under `/v1/` the proxy must:
 
 - set `X-Forwarded-Proto: https`, replacing what the client sent, and pass `Origin` unchanged:
-  `POST /v1/auth/login`, `POST /v1/auth/renew`, `POST /v1/auth/resume`, `POST /v1/attach` and
+  `POST /v1/auth/login`, `POST /v1/auth/renew`, `POST /v1/auth/resume`, `POST /v1/attach`,
+  `POST /v1/user/link-keys` and
   `/v1/socket/` answer `403` otherwise, and an app whose renewals are refused that way is signed out
   when its token ends;
 - pass `Cookie` and `Set-Cookie` as they are, which proxies do unless told otherwise;
@@ -720,8 +722,7 @@ server {
 
     add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'" always;
 
-    # The WebSockets: a Run's terminal, attaching to a Run, Moneypenny's chat and a person's
-    # own agent's link.
+    # The WebSockets for browser links, plain Run and chat sockets, and a person's own agent.
     location ~ ^/v1/(socket/|user/moneypenny$|assistant/agent-link$) {
         proxy_pass http://127.0.0.1:7082;
         proxy_http_version 1.1;

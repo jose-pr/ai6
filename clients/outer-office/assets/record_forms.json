@@ -8337,6 +8337,87 @@
               "title": "Smallest socket write buffer",
               "description": "Bytes the write buffer of a browser's socket holds at least, whatever `frame_bytes` (it holds twice that when that is more).",
               "default": 262144
+            },
+            "browser_keys_per_sign_in": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Browser keys per sign-in",
+              "description": "Browser Noise keys one sign-in may pair.",
+              "default": 16
+            },
+            "browser_links": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Browser links at once",
+              "description": "Browser links served at once, including links proving their keys.",
+              "default": 64
+            },
+            "browser_streams": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Streams per browser link",
+              "description": "Streams one browser link can open at once.",
+              "default": 8
+            },
+            "browser_message_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Largest browser-link message",
+              "description": "Bytes of one application message on a browser link, before fragmentation.",
+              "default": 33554432
             }
           },
           "additionalProperties": false,
@@ -8363,7 +8444,11 @@
             "session_max": "none",
             "session_cookie": true,
             "compartment_audit": 60.0,
-            "socket_buffer_bytes": 262144
+            "socket_buffer_bytes": 262144,
+            "browser_keys_per_sign_in": 16,
+            "browser_links": 64,
+            "browser_streams": 8,
+            "browser_message_bytes": 33554432
           }
         },
         "controls": {
@@ -9826,6 +9911,47 @@
               "description": "Bytes of terminal output kept for a Run not yet bound to its Mission; past it the oldest goes.",
               "default": 1048576
             },
+            "replay_events": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Published events kept for replay",
+              "description": "Recently published events kept across all live Runs for a gateway restart.",
+              "default": 128
+            },
+            "replay_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Published output kept for replay",
+              "description": "Bytes of published terminal output kept across all live Runs for a gateway restart.",
+              "default": 8388608
+            },
             "publish_retry_delay": {
               "type": "number",
               "minimum": 0,
@@ -9899,6 +10025,8 @@
             "queue": 64,
             "terminal_bytes": 196608,
             "pre_bind_terminal_bytes": 1048576,
+            "replay_events": 128,
+            "replay_bytes": 8388608,
             "publish_retry_delay": 0.5,
             "retry_max_delay": 30.0,
             "refresh_every": 15.0,
