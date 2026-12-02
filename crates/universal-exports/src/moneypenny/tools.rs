@@ -1058,6 +1058,16 @@ pub(crate) fn check(schema: &Value, value: &Value, at: &str) -> Result<(), Strin
     }
 }
 
+/// `text` within `chars` characters; past them it is cut, and says so.
+pub(crate) fn cut_chars(text: &str, chars: ai6::Limit) -> String {
+    if chars.allows(text.chars().count()) {
+        return text.to_owned();
+    }
+    let mut cut: String = text.chars().take(chars.or_max()).collect();
+    cut.push_str("... (cut)");
+    cut
+}
+
 /// Wraps a route's answer as data for Moneypenny. `<` is escaped inside the JSON so nothing
 /// in a record can close the element. Past `chars` characters it is cut, and says so.
 pub(crate) fn wrap(tool: &str, value: &Value, chars: ai6::Limit) -> String {

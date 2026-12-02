@@ -2192,6 +2192,8 @@ impl Assistant {
         let view = match views::parse(input, &self.config().views, self.config().route_limits()) {
             Ok(view) => view,
             Err(reason) => {
+                // What she sent is echoed in the reason, so it is cut as every result is.
+                let reason = tools::cut_chars(&reason, self.config().gateway.result_chars);
                 return tools::Outcome::error(format!(
                     "View refused: {reason}. Nothing was shown; fix the view and call show again."
                 ));

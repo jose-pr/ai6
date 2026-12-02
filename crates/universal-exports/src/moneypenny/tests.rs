@@ -1807,6 +1807,36 @@ async fn views_are_shown_only_when_they_fit_the_schema_and_forms_become_proposal
     assert_eq!(proposal["request"]["body"], json!({"priority": 3}));
 }
 
+#[tokio::test]
+async fn a_refusal_of_a_view_echoes_at_most_result_chars_of_what_she_sent() {
+    let mut gateway = ai6::AssistantGatewayLimits::default();
+    gateway.result_chars = ai6::Limit::at(256);
+    let config = AssistantConfig::default()
+        .with_gateway_limits(gateway)
+        .unwrap()
+        .with_view_limits(crate::ViewLimits {
+            view_bytes: 1 << 20,
+            ..Default::default()
+        });
+    let served = served(config).await;
+    let (_app, job) = accepted(&served, &served.operator, "Show me the Stations.").await;
+    let huge = "x y ".repeat(25_000);
+    assert_eq!(huge.len(), 100_000);
+    let view = json!({"messages": [{"version": "1.0", "createSurface": {
+        "surfaceId": "s", "catalogId": "dev.coqui.ai6/views/1.0",
+        "components": [{"id": huge, "component": "Ai6View", "children": []}]
+    }}]});
+    let refused = call_tool(&served, &job.mcp_token, "show", view).await;
+    assert_eq!(refused["isError"], true);
+    let reason = refused["content"][0]["text"].as_str().unwrap();
+    assert!(reason.starts_with("View refused"), "{reason}");
+    assert!(
+        reason.chars().count() < 256 + 200,
+        "{} chars echoed",
+        reason.chars().count()
+    );
+}
+
 /// The names of a JSON object's fields, in order of name.
 fn keys(value: &Value) -> Vec<&str> {
     let mut keys: Vec<&str> = value
