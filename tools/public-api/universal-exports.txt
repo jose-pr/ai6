@@ -502,11 +502,16 @@ pub universal_exports::TimelinePage::operation_id: alloc::string::String
 pub struct universal_exports::ViewLimits
 pub universal_exports::ViewLimits::blocks: usize
 pub universal_exports::ViewLimits::columns: usize
+pub universal_exports::ViewLimits::components: usize
+pub universal_exports::ViewLimits::depth: usize
 pub universal_exports::ViewLimits::diff_bytes: usize
 pub universal_exports::ViewLimits::fields: usize
 pub universal_exports::ViewLimits::graph_edges: usize
 pub universal_exports::ViewLimits::graph_nodes: usize
+pub universal_exports::ViewLimits::identifier_bytes: usize
 pub universal_exports::ViewLimits::items: usize
+pub universal_exports::ViewLimits::layouts: usize
+pub universal_exports::ViewLimits::messages: usize
 pub universal_exports::ViewLimits::navigate_label_bytes: usize
 pub universal_exports::ViewLimits::pie_slices: usize
 pub universal_exports::ViewLimits::points: usize

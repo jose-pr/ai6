@@ -927,11 +927,16 @@ pub fn ai6::directorates::m::assistant::AssistantSettings::default() -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::assistant::AssistantViewLimits
 pub ai6::directorates::m::assistant::AssistantViewLimits::blocks: core::option::Option<u64>
 pub ai6::directorates::m::assistant::AssistantViewLimits::columns: core::option::Option<u64>
+pub ai6::directorates::m::assistant::AssistantViewLimits::components: core::option::Option<u64>
+pub ai6::directorates::m::assistant::AssistantViewLimits::depth: core::option::Option<u64>
 pub ai6::directorates::m::assistant::AssistantViewLimits::diff_bytes: core::option::Option<u64>
 pub ai6::directorates::m::assistant::AssistantViewLimits::fields: core::option::Option<u64>
 pub ai6::directorates::m::assistant::AssistantViewLimits::graph_edges: core::option::Option<u64>
 pub ai6::directorates::m::assistant::AssistantViewLimits::graph_nodes: core::option::Option<u64>
+pub ai6::directorates::m::assistant::AssistantViewLimits::identifier_bytes: core::option::Option<u64>
 pub ai6::directorates::m::assistant::AssistantViewLimits::items: core::option::Option<u64>
+pub ai6::directorates::m::assistant::AssistantViewLimits::layouts: core::option::Option<u64>
+pub ai6::directorates::m::assistant::AssistantViewLimits::messages: core::option::Option<u64>
 pub ai6::directorates::m::assistant::AssistantViewLimits::navigate_label_bytes: core::option::Option<u64>
 pub ai6::directorates::m::assistant::AssistantViewLimits::pie_slices: core::option::Option<u64>
 pub ai6::directorates::m::assistant::AssistantViewLimits::points: core::option::Option<u64>
@@ -10667,6 +10672,7 @@ pub const ai6::directorates::section_00::assistant::EVENT_NOTICE: &str
 pub const ai6::directorates::section_00::assistant::EVENT_REJECTED: &str
 pub const ai6::directorates::section_00::assistant::EVENT_TEXT: &str
 pub const ai6::directorates::section_00::assistant::EVENT_TOOL: &str
+pub const ai6::directorates::section_00::assistant::IDENTITY_BYTES: usize
 pub const ai6::directorates::section_00::assistant::SCRIPT_ENVIRONMENT: [&str; 14]
 pub fn ai6::directorates::section_00::assistant::credential_dir_var(&str) -> bool
 pub fn ai6::directorates::section_00::assistant::host_pattern(&str) -> bool
@@ -10674,6 +10680,7 @@ pub fn ai6::directorates::section_00::assistant::interpreter_name(&str) -> bool
 pub fn ai6::directorates::section_00::assistant::page_call_digest(&str) -> alloc::string::String
 pub fn ai6::directorates::section_00::assistant::repository_path(&str) -> bool
 pub fn ai6::directorates::section_00::assistant::valid_identity(&str) -> bool
+pub fn ai6::directorates::section_00::assistant::valid_identity_within(&str, usize) -> bool
 pub mod ai6::directorates::section_00::content
 pub struct ai6::directorates::section_00::content::MessageContent
 pub ai6::directorates::section_00::content::MessageContent::images: alloc::vec::Vec<ai6::directorates::section_00::content::MessageImage>
@@ -13587,11 +13594,16 @@ pub ai6::AssistantTurn::tokens: core::option::Option<u64>
 #[non_exhaustive] pub struct ai6::AssistantViewLimits
 pub ai6::AssistantViewLimits::blocks: core::option::Option<u64>
 pub ai6::AssistantViewLimits::columns: core::option::Option<u64>
+pub ai6::AssistantViewLimits::components: core::option::Option<u64>
+pub ai6::AssistantViewLimits::depth: core::option::Option<u64>
 pub ai6::AssistantViewLimits::diff_bytes: core::option::Option<u64>
 pub ai6::AssistantViewLimits::fields: core::option::Option<u64>
 pub ai6::AssistantViewLimits::graph_edges: core::option::Option<u64>
 pub ai6::AssistantViewLimits::graph_nodes: core::option::Option<u64>
+pub ai6::AssistantViewLimits::identifier_bytes: core::option::Option<u64>
 pub ai6::AssistantViewLimits::items: core::option::Option<u64>
+pub ai6::AssistantViewLimits::layouts: core::option::Option<u64>
+pub ai6::AssistantViewLimits::messages: core::option::Option<u64>
 pub ai6::AssistantViewLimits::navigate_label_bytes: core::option::Option<u64>
 pub ai6::AssistantViewLimits::pie_slices: core::option::Option<u64>
 pub ai6::AssistantViewLimits::points: core::option::Option<u64>
