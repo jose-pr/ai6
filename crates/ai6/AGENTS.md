@@ -904,9 +904,9 @@ pub struct AssistantPageLimits { pub max_file_bytes, max_page_bytes, max_page_fi
 impl AssistantSettings { pub fn pages(&self) -> &AssistantPageLimits;
                          pub fn with_pages(self, pages: AssistantPageLimits) -> Self; }
 pub struct AssistantOwnAgentLimits { pub code_ttl, hello_timeout, permission_timeout, idle_ping,
-    proof_timeout, refusal_window, token_ttl: Seconds, pub links_per_person, frame_bytes, unlinked, unlinked_per_address,
+    idle_release, proof_timeout, refusal_window, token_ttl: Seconds, pub links_per_person, frame_bytes, unlinked, unlinked_per_address,
     sockets_per_address, sockets, connections_per_person, pending_permissions, log_rows_per_minute,
-    card_input_bytes: Limit }   // [assistant.own_agent]: 300 s, 30 s, 120 s, 30 s, 5 s, 60 s, 900 s;
+    card_input_bytes: Limit }   // [assistant.own_agent]: 300 s, 30 s, 120 s, 30 s, 600 s, 5 s, 60 s, 900 s;
     // 4, 1 MiB, 8, 2, 32 (256 in all), 4, 2, 120, 2048; validate() refuses a zero (card_input_bytes may be 0);
     // weakenings() reports every raised bound but idle_ping and refusal_window (pace)
 impl AssistantSettings { pub fn own_agent(&self) -> &AssistantOwnAgentLimits;

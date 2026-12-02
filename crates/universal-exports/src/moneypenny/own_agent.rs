@@ -9,6 +9,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use agent_client_protocol::{
     Client, ConnectionTo, Responder, UntypedMessage, on_receive_notification, on_receive_request,
@@ -882,7 +883,15 @@ async fn drive_session(
         }
     }
 
-    while let Some(cmd) = rx.recv().await {
+    // A conversation with no turn for `idle_release` lets go of the link; its next message opens
+    // the session again.
+    let idle = assistant.config().own_agent.idle_release.0;
+    let mut last_turn = Instant::now();
+    loop {
+        let wait = idle.saturating_sub(last_turn.elapsed());
+        let Ok(Some(cmd)) = tokio::time::timeout(wait, rx.recv()).await else {
+            break;
+        };
         match cmd {
             Command::SetMode { mode } => {
                 let offered = offered_modes(assistant, conversation_id);
@@ -1105,10 +1114,25 @@ async fn drive_session(
                         }
                     }
                 }
+                last_turn = Instant::now();
             }
         }
     }
     Ok(())
+}
+
+/// Lets go of the link a conversation holds when its last socket has closed and no turn is
+/// running, so another conversation can use it; its next message opens the session again.
+pub(crate) fn release_unwatched(assistant: &Assistant, conversation_id: &str) {
+    let mut desk = assistant.desk();
+    let idle = desk
+        .store
+        .conversations
+        .get(conversation_id)
+        .is_some_and(|conv| !conv.busy && conv.events.receiver_count() == 0);
+    if idle {
+        desk.own_agents.remove(conversation_id);
+    }
 }
 
 /// Whether `params` name the session this worker opened (any while it is still opening one).

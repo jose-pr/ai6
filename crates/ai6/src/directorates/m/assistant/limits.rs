@@ -763,6 +763,11 @@ pub struct AssistantOwnAgentLimits {
     #[schema(title = "Check a quiet link every")]
     #[map(default = AssistantOwnAgentLimits::default().idle_ping)]
     pub idle_ping: Seconds,
+    /// Seconds an agent's conversation may sit with no turn before it lets go of the link, so
+    /// another conversation can use it; the next message opens the session again.
+    #[schema(title = "A quiet conversation keeps the link for")]
+    #[map(default = AssistantOwnAgentLimits::default().idle_release)]
+    pub idle_release: Seconds,
     /// Connections held at once that are not yet a person's link: proving, or presenting a code.
     #[schema(title = "Connections not yet linked")]
     #[map(default = AssistantOwnAgentLimits::default().unlinked)]
@@ -831,6 +836,7 @@ impl Default for AssistantOwnAgentLimits {
             hello_timeout: Seconds::new(30),
             permission_timeout: Seconds::new(120),
             idle_ping: Seconds::new(30),
+            idle_release: Seconds::new(600),
             unlinked: Limit::at(8),
             pending_permissions: Limit::at(2),
             log_rows_per_minute: Limit::at(120),
@@ -859,6 +865,7 @@ impl AssistantOwnAgentLimits {
             ("hello_timeout", self.hello_timeout),
             ("permission_timeout", self.permission_timeout),
             ("idle_ping", self.idle_ping),
+            ("idle_release", self.idle_release),
             ("proof_timeout", self.proof_timeout),
             ("refusal_window", self.refusal_window),
             ("token_ttl", self.token_ttl),
@@ -1148,6 +1155,7 @@ default_ttl = 3600",
         assert_eq!(strict.hello_timeout, Seconds::new(30));
         assert_eq!(strict.permission_timeout, Seconds::new(120));
         assert_eq!(strict.idle_ping, Seconds::new(30));
+        assert_eq!(strict.idle_release, Seconds::new(600));
         assert_eq!(strict.unlinked.get(), Some(8));
         assert_eq!(strict.pending_permissions.get(), Some(2));
         assert_eq!(strict.log_rows_per_minute.get(), Some(120));
@@ -1178,6 +1186,7 @@ default_ttl = 3600",
             "hello_timeout",
             "permission_timeout",
             "idle_ping",
+            "idle_release",
             "unlinked",
             "unlinked_per_address",
             "sockets_per_address",

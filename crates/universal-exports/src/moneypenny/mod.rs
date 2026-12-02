@@ -3132,6 +3132,8 @@ async fn converse(socket: WebSocket, gateway: Gateway) {
             },
         }
     }
+    drop(events);
+    own_agent::release_unwatched(&assistant, &conversation_id);
 }
 
 fn close(code: u16, reason: &'static str) -> Message {

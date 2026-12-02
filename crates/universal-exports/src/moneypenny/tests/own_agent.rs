@@ -1782,3 +1782,52 @@ async fn a_burst_of_permission_requests_on_many_threads_never_leaves_more_than_t
     relay.finished().await;
 }
 
+/// Whether no worker holds a link.
+fn no_worker(served: &Served) -> bool {
+    served
+        .gateway
+        .assistant()
+        .unwrap()
+        .desk()
+        .own_agents
+        .is_empty()
+}
+
+async fn answered_without_refusal(served: &Served, link_id: &str) {
+    let (mut b, _) = open_ws_with_hello(served, own_agent_hello(served, link_id)).await;
+    ws_send(&mut b, json!({"type": "message", "text": "from b"})).await;
+    let frames = collect_until_idle(&mut b).await;
+    assert!(
+        !frames
+            .iter()
+            .any(|frame| frame["type"] == "entry" && frame["entry"]["role"] == "error"),
+        "{frames:?}"
+    );
+}
+
+#[tokio::test]
+async fn closing_a_conversation_s_socket_lets_another_conversation_use_the_link() {
+    let (served, mut relay, link_id) = setup_confirmed_agent(AssistantConfig::default(), &[]).await;
+    let (mut a, _) = open_ws_with_hello(&served, own_agent_hello(&served, &link_id)).await;
+    super::receive_until(&mut a, |frame| frame["type"] == "agent_options").await;
+    assert!(!no_worker(&served));
+    a.close(None).await.unwrap();
+    drop(a);
+    until("A to let go of the link", || no_worker(&served)).await;
+    answered_without_refusal(&served, &link_id).await;
+    relay.finished().await;
+}
+
+#[tokio::test]
+async fn a_conversation_with_no_turn_lets_go_of_the_link_after_idle_release() {
+    let (served, mut relay, link_id) =
+        setup_confirmed_agent(own_agent_config(json!({"idle_release": 1})), &[]).await;
+    // A stays connected and says nothing.
+    let (mut a, _) = open_ws_with_hello(&served, own_agent_hello(&served, &link_id)).await;
+    super::receive_until(&mut a, |frame| frame["type"] == "agent_options").await;
+    until("the quiet conversation to let go", || no_worker(&served)).await;
+    answered_without_refusal(&served, &link_id).await;
+    drop(a);
+    relay.finished().await;
+}
+

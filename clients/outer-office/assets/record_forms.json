@@ -5396,6 +5396,14 @@
               "description": "Seconds between two checks that a quiet link is still there; a link that stays silent for three of them is closed.",
               "default": 30.0
             },
+            "idle_release": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A quiet conversation keeps the link for",
+              "description": "Seconds an agent's conversation may sit with no turn before it lets go of the link, so another conversation can use it; the next message opens the session again.",
+              "default": 600.0
+            },
             "unlinked": {
               "anyOf": [
                 {
@@ -5594,6 +5602,7 @@
             "hello_timeout": 30.0,
             "permission_timeout": 120.0,
             "idle_ping": 30.0,
+            "idle_release": 600.0,
             "unlinked": 8,
             "pending_permissions": 2,
             "log_rows_per_minute": 120,

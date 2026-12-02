@@ -1388,6 +1388,7 @@ another's.
 | Refused codes of an address are audited as one record per | 60 seconds | `refusal_window` |
 | A permission request their agent forwards waits | 120 seconds, then it is refused | `permission_timeout` (read by the conversation that runs on the link) |
 | A quiet link is checked every | 30 seconds; three silent ones close it | `idle_ping` |
+| A conversation with no turn keeps the link for | 600 seconds, or until its last socket closes; its next message opens the session again | `idle_release` |
 | Permission requests of one conversation waiting for the person | 2; the next is refused | `pending_permissions` |
 | Log rows one conversation on a link writes in a minute | 120; the rest of the minute is shown, not logged | `log_rows_per_minute` |
 | Seconds the tool token of an agent on a link is accepted; each message of the person renews it | 900 | `token_ttl` |
