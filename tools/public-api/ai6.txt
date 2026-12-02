@@ -10244,6 +10244,7 @@ pub ai6::directorates::section_00::acp::LaunchMeta::environment: alloc::collecti
 pub ai6::directorates::section_00::acp::LaunchMeta::handler: core::option::Option<ai6::directorates::section_00::acp::HandlerSpec>
 pub ai6::directorates::section_00::acp::LaunchMeta::initial_context: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::section_00::acp::LaunchMeta::key: core::option::Option<alloc::string::String>
+pub ai6::directorates::section_00::acp::LaunchMeta::ledger: core::option::Option<ai6::directorates::section_00::agent::StartLedger>
 pub ai6::directorates::section_00::acp::LaunchMeta::loadout: ai6::directorates::section_00::loadout::RunLoadout
 pub ai6::directorates::section_00::acp::LaunchMeta::max_cost_micro_usd: core::option::Option<u64>
 pub ai6::directorates::section_00::acp::LaunchMeta::mission_id: ai6::directorates::m::identity::MissionId
@@ -10361,6 +10362,7 @@ pub ai6::directorates::section_00::agent::AgentStart::clearance: alloc::string::
 pub ai6::directorates::section_00::agent::AgentStart::effort: core::option::Option<alloc::string::String>
 pub ai6::directorates::section_00::agent::AgentStart::environment: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub ai6::directorates::section_00::agent::AgentStart::initial_context: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::section_00::agent::AgentStart::ledger: core::option::Option<ai6::directorates::section_00::agent::StartLedger>
 pub ai6::directorates::section_00::agent::AgentStart::loadout: ai6::directorates::section_00::loadout::RunLoadout
 pub ai6::directorates::section_00::agent::AgentStart::max_cost_micro_usd: core::option::Option<u64>
 pub ai6::directorates::section_00::agent::AgentStart::mission_id: ai6::directorates::m::identity::MissionId
@@ -10456,6 +10458,15 @@ pub ai6::directorates::section_00::agent::SessionInfo::updated_at: core::option:
 pub struct ai6::directorates::section_00::agent::SessionList
 pub ai6::directorates::section_00::agent::SessionList::incomplete: core::option::Option<alloc::string::String>
 pub ai6::directorates::section_00::agent::SessionList::sessions: alloc::vec::Vec<ai6::directorates::section_00::agent::SessionInfo>
+pub struct ai6::directorates::section_00::agent::StartLedger
+pub ai6::directorates::section_00::agent::StartLedger::header: alloc::string::String
+pub ai6::directorates::section_00::agent::StartLedger::lines: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::section_00::agent::StartLedger::session: core::option::Option<alloc::string::String>
+impl ai6::directorates::section_00::agent::StartLedger
+pub fn ai6::directorates::section_00::agent::StartLedger::document(&self) -> core::result::Result<coqui_acp_history::document::Document, alloc::string::String>
+pub fn ai6::directorates::section_00::agent::StartLedger::fitted(&coqui_acp_history::document::Document, core::option::Option<u64>) -> core::result::Result<Self, alloc::string::String>
+pub fn ai6::directorates::section_00::agent::StartLedger::new(impl core::convert::Into<alloc::string::String>, alloc::vec::Vec<alloc::string::String>) -> Self
+pub fn ai6::directorates::section_00::agent::StartLedger::with_session(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub struct ai6::directorates::section_00::agent::StartOptions
 pub ai6::directorates::section_00::agent::StartOptions::config: ai6::directorates::section_00::agent::Answer<alloc::vec::Vec<ai6::directorates::section_00::agent::ConfigInfo>>
 pub ai6::directorates::section_00::agent::StartOptions::efforts: ai6::directorates::section_00::agent::Answer<alloc::vec::Vec<ai6::directorates::section_00::agent::ChoiceInfo>>
@@ -10854,11 +10865,16 @@ pub ai6::directorates::section_00::ledger_seed::Seeded::losses: alloc::vec::Vec<
 pub ai6::directorates::section_00::ledger_seed::Seeded::seeding: ai6::directorates::section_00::ledger_seed::Seeding
 impl ai6::directorates::section_00::ledger_seed::Seeded
 pub fn ai6::directorates::section_00::ledger_seed::Seeded::compact_first(&self) -> bool
+pub fn ai6::directorates::section_00::ledger_seed::Seeded::replay_note(&self) -> alloc::string::String
+pub fn ai6::directorates::section_00::ledger_seed::Seeded::timeline_summary(&self) -> alloc::string::String
+pub fn ai6::directorates::section_00::ledger_seed::Seeded::transcript_note(&self, bool) -> core::option::Option<alloc::string::String>
 pub const ai6::directorates::section_00::ledger_seed::ANTIGRAVITY: &str
 pub const ai6::directorates::section_00::ledger_seed::CLAUDE: &str
 pub const ai6::directorates::section_00::ledger_seed::CODEX: &str
-pub fn ai6::directorates::section_00::ledger_seed::seed(&ai6::directorates::registry::ledgers::RunLedger, &ai6::directorates::section_00::ledger_seed::SeedRequest<'_>) -> core::result::Result<ai6::directorates::section_00::ledger_seed::Seeded, alloc::string::String>
-pub fn ai6::directorates::section_00::ledger_seed::write_transcript(&ai6::directorates::registry::ledgers::RunLedger, &ai6::directorates::section_00::ledger_seed::SeedRequest<'_>, &std::path::Path) -> core::result::Result<ai6::directorates::section_00::ledger_seed::Seeded, alloc::string::String>
+pub fn ai6::directorates::section_00::ledger_seed::discard_transcript(&str, &str, &std::path::Path)
+pub fn ai6::directorates::section_00::ledger_seed::new_session_id() -> alloc::string::String
+pub fn ai6::directorates::section_00::ledger_seed::seed(&coqui_acp_history::document::Document, &ai6::directorates::section_00::ledger_seed::SeedRequest<'_>) -> core::result::Result<ai6::directorates::section_00::ledger_seed::Seeded, alloc::string::String>
+pub fn ai6::directorates::section_00::ledger_seed::write_transcript(&coqui_acp_history::document::Document, &ai6::directorates::section_00::ledger_seed::SeedRequest<'_>, &std::path::Path) -> core::result::Result<ai6::directorates::section_00::ledger_seed::Seeded, alloc::string::String>
 pub mod ai6::directorates::section_00::listing
 pub struct ai6::directorates::section_00::listing::Harness
 impl ai6::directorates::section_00::listing::Harness
@@ -11158,6 +11174,8 @@ pub fn ai6::station::limits::HeadOfStationLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::station::limits::LedgerSettings
 pub ai6::station::limits::LedgerSettings::batch_lines: u32
 pub ai6::station::limits::LedgerSettings::batch_wait: ai6::bounds::Seconds
+pub ai6::station::limits::LedgerSettings::bytes_per_token: u32
+pub ai6::station::limits::LedgerSettings::compact_first: bool
 pub ai6::station::limits::LedgerSettings::keep: bool
 pub ai6::station::limits::LedgerSettings::redact_issued_secrets: bool
 pub ai6::station::limits::LedgerSettings::seed_bytes: ai6::bounds::Limit
@@ -13072,6 +13090,7 @@ pub ai6::AgentStart::clearance: alloc::string::String
 pub ai6::AgentStart::effort: core::option::Option<alloc::string::String>
 pub ai6::AgentStart::environment: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub ai6::AgentStart::initial_context: alloc::vec::Vec<alloc::string::String>
+pub ai6::AgentStart::ledger: core::option::Option<ai6::directorates::section_00::agent::StartLedger>
 pub ai6::AgentStart::loadout: ai6::directorates::section_00::loadout::RunLoadout
 pub ai6::AgentStart::max_cost_micro_usd: core::option::Option<u64>
 pub ai6::AgentStart::mission_id: ai6::directorates::m::identity::MissionId
@@ -16841,6 +16860,15 @@ pub ai6::Standing::usage: ai6::directorates::medical::usage::UsageTotals
 pub ai6::Standing::wall_secs: f64
 impl ai6::directorates::m::scorecard::Standing
 pub fn ai6::directorates::m::scorecard::Standing::count(&self, ai6::directorates::m::scorecard::Judgment) -> u64
+pub struct ai6::StartLedger
+pub ai6::StartLedger::header: alloc::string::String
+pub ai6::StartLedger::lines: alloc::vec::Vec<alloc::string::String>
+pub ai6::StartLedger::session: core::option::Option<alloc::string::String>
+impl ai6::directorates::section_00::agent::StartLedger
+pub fn ai6::directorates::section_00::agent::StartLedger::document(&self) -> core::result::Result<coqui_acp_history::document::Document, alloc::string::String>
+pub fn ai6::directorates::section_00::agent::StartLedger::fitted(&coqui_acp_history::document::Document, core::option::Option<u64>) -> core::result::Result<Self, alloc::string::String>
+pub fn ai6::directorates::section_00::agent::StartLedger::new(impl core::convert::Into<alloc::string::String>, alloc::vec::Vec<alloc::string::String>) -> Self
+pub fn ai6::directorates::section_00::agent::StartLedger::with_session(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub struct ai6::StartOptions
 pub ai6::StartOptions::config: ai6::directorates::section_00::agent::Answer<alloc::vec::Vec<ai6::directorates::section_00::agent::ConfigInfo>>
 pub ai6::StartOptions::efforts: ai6::directorates::section_00::agent::Answer<alloc::vec::Vec<ai6::directorates::section_00::agent::ChoiceInfo>>
