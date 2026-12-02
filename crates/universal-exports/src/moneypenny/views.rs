@@ -43,7 +43,8 @@ const CATALOG_DEFINITION_SCHEMA: &str = include_str!("a2ui/catalog_definition.js
 
 /// The bounds a view is held to; each is at least 1. The app is sent them with a
 /// conversation and checks views against the same values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ViewLimits {
     /// Content blocks in one view (default 24).
     pub blocks: usize,
@@ -85,6 +86,16 @@ pub struct ViewLimits {
     pub navigate_label_bytes: usize,
     /// Bytes of an `id` in an SVG drawing (default 64).
     pub svg_id_bytes: usize,
+    /// Components a view defines across its messages (default 256).
+    pub components: usize,
+    /// Messages in one view (default 32).
+    pub messages: usize,
+    /// How deep components nest from the root; the root is at depth 0 (default 16).
+    pub depth: usize,
+    /// Layout components (Column and Row) in one view (default 48).
+    pub layouts: usize,
+    /// Bytes of an identifier: a graph node's, a form's field name, an entity ID (default 256).
+    pub identifier_bytes: usize,
 }
 
 impl Default for ViewLimits {
@@ -117,6 +128,11 @@ impl Default for ViewLimits {
             svg_depth: bound(declared.svg_depth),
             navigate_label_bytes: bound(declared.navigate_label_bytes),
             svg_id_bytes: bound(declared.svg_id_bytes),
+            components: bound(declared.components),
+            messages: bound(declared.messages),
+            depth: bound(declared.depth),
+            layouts: bound(declared.layouts),
+            identifier_bytes: bound(declared.identifier_bytes),
         }
     }
 }
@@ -146,6 +162,11 @@ impl ViewLimits {
             &mut self.svg_depth,
             &mut self.navigate_label_bytes,
             &mut self.svg_id_bytes,
+            &mut self.components,
+            &mut self.messages,
+            &mut self.depth,
+            &mut self.layouts,
+            &mut self.identifier_bytes,
         ] {
             *limit = (*limit).max(1);
         }
@@ -429,6 +450,11 @@ pub(crate) fn parse(
     route: routes::Limits,
 ) -> Result<View, String> {
     let limits = limits.at_least_one();
+    // Before anything walks or validates the view: its size, its messages, its components.
+    let size = serde_json::to_vec(input).map_or(usize::MAX, |bytes| bytes.len());
+    if size > limits.view_bytes {
+        return Err(format!("a view is at most {} bytes", limits.view_bytes));
+    }
     let root_obj = input
         .as_object()
         .filter(|obj| obj.len() == 1 && obj.contains_key("messages"))
@@ -438,6 +464,16 @@ pub(crate) fn parse(
     };
     if raw_messages.is_empty() {
         return Err("messages must contain at least one A2UI message".to_owned());
+    }
+    if raw_messages.len() > limits.messages {
+        return Err(format!("a view has at most {} messages", limits.messages));
+    }
+    let defined: usize = raw_messages.iter().map(components_defined).sum();
+    if defined > limits.components {
+        return Err(format!(
+            "a view defines at most {} components",
+            limits.components
+        ));
     }
 
     let validator = MESSAGE_VALIDATOR
@@ -605,21 +641,11 @@ pub(crate) fn parse(
         ));
     }
 
-    let mut content_blocks = 0usize;
-    let mut forms = 0usize;
-    let mut visited = HashSet::new();
-    let mut stack = HashSet::new();
-    let mut reachable_ids = Vec::new();
-    walk_graph(
-        "root",
-        &comp_snapshot,
-        &data_model,
-        &mut visited,
-        &mut stack,
-        &mut reachable_ids,
-        &mut content_blocks,
-        &mut forms,
-    )?;
+    let Walk {
+        order: reachable_ids,
+        content_blocks,
+        forms,
+    } = walk_graph("root", &comp_snapshot, &data_model, limits.depth)?;
 
     if content_blocks == 0 || content_blocks > limits.blocks {
         return Err(format!("a view has 1 to {} blocks", limits.blocks));
@@ -639,12 +665,22 @@ pub(crate) fn parse(
             .map_err(|reason| format!("component {id:?}: {reason}"))?;
     }
 
+    // Canonical SVG may differ in size from what she sent.
     let size = serde_json::to_vec(&payload).map_or(usize::MAX, |bytes| bytes.len());
     if size > limits.view_bytes {
         return Err(format!("a view is at most {} bytes", limits.view_bytes));
     }
 
     Ok(View(payload))
+}
+
+/// How many components `message` defines.
+fn components_defined(message: &Value) -> usize {
+    ["createSurface", "updateComponents"]
+        .iter()
+        .filter_map(|key| message.get(key)?.get("components")?.as_array())
+        .map(Vec::len)
+        .sum()
 }
 
 fn get_component_ref(messages: &[Value], m_idx: usize, is_create: bool, c_idx: usize) -> &Value {
@@ -668,92 +704,122 @@ fn get_component_mut(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// What the walk from the root found.
+struct Walk {
+    /// Every reachable component, in the order the walk first reached it.
+    order: Vec<String>,
+    content_blocks: usize,
+    forms: usize,
+}
+
+/// One component the walk is inside of, and the children it has yet to visit.
+struct Frame {
+    id: String,
+    children: Vec<String>,
+    next: usize,
+}
+
+/// Walks the component graph from `root` without recursion, so a long chain cannot overflow the
+/// stack, and refuses a chain deeper than `max_depth` (the root is at depth 0).
 fn walk_graph(
+    root: &str,
+    comps: &HashMap<String, Value>,
+    data_model: &Value,
+    max_depth: usize,
+) -> Result<Walk, String> {
+    let mut walk = Walk {
+        order: Vec::new(),
+        content_blocks: 0,
+        forms: 0,
+    };
+    let mut visited: HashSet<String> = HashSet::new();
+    let mut on_path: HashSet<String> = HashSet::new();
+    let mut frames: Vec<Frame> = Vec::new();
+    visited.insert(root.to_owned());
+    on_path.insert(root.to_owned());
+    frames.push(enter(root, comps, data_model, &mut walk)?);
+    while let Some(frame) = frames.last_mut() {
+        let Some(child) = frame.children.get(frame.next).cloned() else {
+            on_path.remove(&frame.id);
+            frames.pop();
+            continue;
+        };
+        frame.next += 1;
+        if on_path.contains(&child) {
+            return Err(format!("component graph contains a cycle at {child:?}"));
+        }
+        if !visited.insert(child.clone()) {
+            continue;
+        }
+        if frames.len() > max_depth {
+            return Err(format!("components nest at most {max_depth} deep"));
+        }
+        on_path.insert(child.clone());
+        let entered = enter(&child, comps, data_model, &mut walk)?;
+        frames.push(entered);
+    }
+    Ok(walk)
+}
+
+/// Counts the component `id` and lists the components it names as children.
+fn enter(
     id: &str,
     comps: &HashMap<String, Value>,
     data_model: &Value,
-    visited: &mut HashSet<String>,
-    stack: &mut HashSet<String>,
-    order: &mut Vec<String>,
-    content_blocks: &mut usize,
-    forms: &mut usize,
-) -> Result<(), String> {
-    if !stack.insert(id.to_owned()) {
-        return Err(format!("component graph contains a cycle at {id:?}"));
+    walk: &mut Walk,
+) -> Result<Frame, String> {
+    walk.order.push(id.to_owned());
+    let comp = comps
+        .get(id)
+        .ok_or_else(|| format!("missing referenced component {id:?}"))?;
+    let kind = comp["component"].as_str().unwrap_or_default();
+    if !matches!(kind, "Ai6View" | "Column" | "Row") {
+        walk.content_blocks += 1;
     }
-    if visited.insert(id.to_owned()) {
-        order.push(id.to_owned());
-        let comp = comps
-            .get(id)
-            .ok_or_else(|| format!("missing referenced component {id:?}"))?;
-        let kind = comp["component"].as_str().unwrap_or_default();
-        if !matches!(kind, "Ai6View" | "Column" | "Row") {
-            *content_blocks += 1;
-        }
-        if kind == "Ai6Form" {
-            *forms += 1;
-        }
-        if let Some(children) = comp.get("children") {
-            match children {
-                Value::Array(ids) => {
-                    for child in ids {
-                        let cid = child.as_str().unwrap_or_default();
-                        let child_comp = comps.get(cid).ok_or_else(|| {
-                            format!("component {id:?} references missing child {cid:?}")
-                        })?;
-                        let child_kind = child_comp["component"].as_str().unwrap_or_default();
-                        if child_kind == "Ai6View" {
-                            return Err("Ai6View may only appear as root".to_owned());
-                        }
-                        walk_graph(
-                            cid,
-                            comps,
-                            data_model,
-                            visited,
-                            stack,
-                            order,
-                            content_blocks,
-                            forms,
-                        )?;
-                    }
+    if kind == "Ai6Form" {
+        walk.forms += 1;
+    }
+    let mut children = Vec::new();
+    match comp.get("children") {
+        Some(Value::Array(ids)) => {
+            for child in ids {
+                let cid = child.as_str().unwrap_or_default();
+                let child_comp = comps
+                    .get(cid)
+                    .ok_or_else(|| format!("component {id:?} references missing child {cid:?}"))?;
+                if child_comp["component"].as_str() == Some("Ai6View") {
+                    return Err("Ai6View may only appear as root".to_owned());
                 }
-                Value::Object(tpl) => {
-                    let cid = tpl["componentId"].as_str().unwrap_or_default();
-                    let child_comp = comps.get(cid).ok_or_else(|| {
-                        format!("template in {id:?} references missing component {cid:?}")
-                    })?;
-                    let child_kind = child_comp["component"].as_str().unwrap_or_default();
-                    if child_kind == "Ai6View" {
-                        return Err("Ai6View may only appear as root".to_owned());
-                    }
-                    let count = tpl
-                        .get("path")
-                        .and_then(Value::as_str)
-                        .and_then(|p| pointer_lookup(data_model, p))
-                        .and_then(Value::as_array)
-                        .map_or(0, Vec::len);
-                    // Template defines one prototype component; count instances for block limit.
-                    if count > 1 {
-                        *content_blocks += count - 1;
-                    }
-                    walk_graph(
-                        cid,
-                        comps,
-                        data_model,
-                        visited,
-                        stack,
-                        order,
-                        content_blocks,
-                        forms,
-                    )?;
-                }
-                _ => {}
+                children.push(cid.to_owned());
             }
         }
+        Some(Value::Object(tpl)) => {
+            let cid = tpl["componentId"].as_str().unwrap_or_default();
+            let child_comp = comps.get(cid).ok_or_else(|| {
+                format!("template in {id:?} references missing component {cid:?}")
+            })?;
+            if child_comp["component"].as_str() == Some("Ai6View") {
+                return Err("Ai6View may only appear as root".to_owned());
+            }
+            let count = tpl
+                .get("path")
+                .and_then(Value::as_str)
+                .and_then(|p| pointer_lookup(data_model, p))
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            // The template defines one prototype component; count instances for the block limit.
+            if count > 1 {
+                walk.content_blocks += count - 1;
+            }
+            children.push(cid.to_owned());
+        }
+        _ => {}
     }
-    stack.remove(id);
-    Ok(())
+    Ok(Frame {
+        id: id.to_owned(),
+        children,
+        next: 0,
+    })
 }
 
 /// Checks Markdown text, resolving static values or validating `formatString` template literals
@@ -1638,11 +1704,24 @@ mod tests {
         }
     }
 
+    /// The limits a fixture case sets over the defaults (`limits`, by the names the app is sent).
+    fn limits_of(case: &Value) -> ViewLimits {
+        let mut limits = serde_json::to_value(ViewLimits::default()).unwrap();
+        if let Some(set) = case.get("limits").and_then(Value::as_object) {
+            limits.as_object_mut().unwrap().extend(set.clone());
+        }
+        serde_json::from_value(limits).unwrap()
+    }
+
     #[test]
     fn every_invalid_view_of_the_fixture_is_refused_with_its_reason() {
         let fixture = fixture();
         for case in fixture["invalid"].as_array().unwrap() {
-            let refused = parse(&case["view"]).unwrap_err();
+            let Err(refused) =
+                super::parse(&case["view"], &limits_of(case), routes::Limits::default())
+            else {
+                panic!("{} was shown", case["name"]);
+            };
             let reason = case["reason"].as_str().unwrap();
             assert!(
                 refused.contains(reason),
@@ -1771,5 +1850,60 @@ mod tests {
         );
         let sneaky = json!({"key": "007"});
         assert!(form_input(&view, sneaky.as_object().unwrap()).is_err());
+    }
+
+    /// A view whose `root` holds a chain of `depth` nested Columns ending in one text block.
+    fn deep_chain(depth: usize) -> Value {
+        let mut components =
+            vec![json!({"id": "root", "component": "Ai6View", "children": ["c0"]})];
+        for level in 0..depth {
+            components.push(json!({
+                "id": format!("c{level}"), "component": "Column", "children": [format!("c{}", level + 1)]
+            }));
+        }
+        components
+            .push(json!({"id": format!("c{depth}"), "component": "Ai6Text", "markdown": "end"}));
+        json!({"messages": [{"version": "1.0", "createSurface": {
+            "surfaceId": "deep", "catalogId": CATALOG_ID, "components": components
+        }}]})
+    }
+
+    /// Runs `parse` on a thread with a stack too small for a recursive walk of the chain.
+    fn parse_on_a_small_stack(input: Value, limits: ViewLimits) -> Result<View, String> {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(move || super::parse(&input, &limits, routes::Limits::default()))
+            .unwrap()
+            .join()
+            .expect("the walk never overflows its stack")
+    }
+
+    #[test]
+    fn a_chain_of_forty_thousand_components_is_refused_without_a_crash() {
+        let refused =
+            parse_on_a_small_stack(deep_chain(40_000), ViewLimits::default()).unwrap_err();
+        assert!(refused.contains("a view is at most"), "{refused}");
+    }
+
+    #[test]
+    fn a_chain_past_the_depth_limit_is_refused_by_a_walk_that_does_not_recurse() {
+        let raised = ViewLimits {
+            view_bytes: usize::MAX,
+            components: usize::MAX,
+            ..ViewLimits::default()
+        };
+        let refused = parse_on_a_small_stack(deep_chain(5_000), raised).unwrap_err();
+        assert!(
+            refused.contains("components nest at most 16 deep"),
+            "{refused}"
+        );
+        // With the depth limit out of the way the walk goes the whole chain and ends in the next
+        // limit, on the same small stack.
+        let unbounded = ViewLimits {
+            depth: usize::MAX,
+            ..raised
+        };
+        let refused = parse_on_a_small_stack(deep_chain(5_000), unbounded).unwrap_err();
+        assert!(refused.contains("layout components"), "{refused}");
     }
 }

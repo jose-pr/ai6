@@ -836,6 +836,15 @@ fn view_limits(record: &ai6::AssistantViewLimits) -> Result<ViewLimits, String> 
             record.svg_id_bytes,
             &mut limits.svg_id_bytes,
         ),
+        ("components", record.components, &mut limits.components),
+        ("messages", record.messages, &mut limits.messages),
+        ("depth", record.depth, &mut limits.depth),
+        ("layouts", record.layouts, &mut limits.layouts),
+        (
+            "identifier_bytes",
+            record.identifier_bytes,
+            &mut limits.identifier_bytes,
+        ),
     ] {
         if let Some(value) = value {
             *limit = usize::try_from(value)
@@ -1690,7 +1699,8 @@ assistant_agent = \"second\"
             ViewLimits::default()
         );
         let tuned = record(serde_json::json!({"views": {
-            "svg_bytes": 65536, "graph_nodes": 100, "svg_id_bytes": 16, "navigate_label_bytes": 200
+            "svg_bytes": 65536, "graph_nodes": 100, "svg_id_bytes": 16, "navigate_label_bytes": 200,
+            "components": 500, "messages": 8, "depth": 6, "identifier_bytes": 64, "layouts": 5
         }}));
         let tuned = view_limits(tuned.views()).unwrap();
         assert_eq!(
@@ -1698,9 +1708,14 @@ assistant_agent = \"second\"
                 tuned.svg_bytes,
                 tuned.graph_nodes,
                 tuned.svg_id_bytes,
-                tuned.navigate_label_bytes
+                tuned.navigate_label_bytes,
+                tuned.components,
+                tuned.messages,
+                tuned.depth,
+                tuned.identifier_bytes,
+                tuned.layouts
             ),
-            (65536, 100, 16, 200)
+            (65536, 100, 16, 200, 500, 8, 6, 64, 5)
         );
         assert_eq!(ViewLimits::default().navigate_label_bytes, 120);
         assert_eq!(tuned.blocks, ViewLimits::default().blocks);

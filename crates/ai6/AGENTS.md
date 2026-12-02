@@ -872,7 +872,8 @@ pub struct AssistantSettings;   // keys: personal_repo, shared.<group> {repo, wr
 #[non_exhaustive] #[derive(Default, Serialize, Deserialize)]
 pub struct AssistantViewLimits { pub blocks, view_bytes, text_bytes, short_bytes, columns,
     rows, items, series, points, pie_slices, diff_bytes, fields, schedule_rows, graph_nodes,
-    graph_edges, svg_bytes, svg_elements, svg_depth, svg_id_bytes, navigate_label_bytes: Option<u64> }
+    graph_edges, svg_bytes, svg_elements, svg_depth, svg_id_bytes, navigate_label_bytes, components,
+    messages, depth, layouts, identifier_bytes: Option<u64> }
 impl AssistantViewLimits {
     pub fn defaults() -> Self;                         // each bound when the record sets none
     pub fn set(&self) -> Vec<(&'static str, u64)>;     // the ones given

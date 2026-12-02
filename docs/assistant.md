@@ -1007,6 +1007,11 @@ form records a proposal of its tool, which the person still confirms. Every char
 graph has **Show as table**, which shows the same values in a table, and a summary for screen
 readers.
 
+A view is bounded before anything reads it: its size (`view_bytes`), its messages (`messages`) and the
+components it defines (`components`) are checked first, then the component graph is walked without
+recursion and refused at `depth` levels below the root. A long chain of Columns is refused with its
+reason, as the app refuses it, and cannot crash the gateway however large a frame the gateway takes.
+
 An SVG drawing holds drawing elements (`svg`, `g`, `defs`, `title`, `desc`, `path`, `rect`,
 `circle`, `ellipse`, `line`, `polyline`, `polygon`, `text`, `tspan`, `linearGradient`,
 `radialGradient`, `stop`, `clipPath`), their geometry and presentation attributes and `id`,
@@ -1049,6 +1054,11 @@ the `assistant` record), each at least 1; Universal Exports applies a change at 
 | `svg_depth` | 16 | **Nesting of a drawing.** How deep an SVG drawing nests its elements. |
 | `navigate_label_bytes` | 120 | **Size of a page link's label.** Bytes of the label of a page she offers with `navigate`. |
 | `svg_id_bytes` | 64 | **Size of an id in a drawing.** Bytes of an `id` in an SVG drawing. |
+| `components` | 256 | **Components in one view.** Components a view defines across its messages. |
+| `messages` | 32 | Messages in one view. |
+| `depth` | 16 | **Nesting of components.** How deep components nest from the view's root. |
+| `layouts` | 48 | **Layout components in one view.** Layout components (Column and Row) in one view. |
+| `identifier_bytes` | 256 | **Size of an identifier.** Bytes of a component's or a graph node's identifier, of a field name and of an entity ID. |
 <!-- schema:record.assistant.views:end -->
 
 ```toml

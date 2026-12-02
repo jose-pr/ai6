@@ -3455,6 +3455,62 @@
               "title": "Size of an id in a drawing",
               "description": "Bytes of an `id` in an SVG drawing.",
               "default": 64
+            },
+            "components": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "title": "Components in one view",
+              "description": "Components a view defines across its messages.",
+              "default": 256
+            },
+            "messages": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "title": "Messages in one view",
+              "description": "Messages in one view.",
+              "default": 32
+            },
+            "depth": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "title": "Nesting of components",
+              "description": "How deep components nest from the view's root.",
+              "default": 16
+            },
+            "layouts": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "title": "Layout components in one view",
+              "description": "Layout components (Column and Row) in one view.",
+              "default": 48
+            },
+            "identifier_bytes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "format": "bytes",
+              "title": "Size of an identifier",
+              "description": "Bytes of a component's or a graph node's identifier, of a field name and of an entity ID.",
+              "default": 256
             }
           },
           "additionalProperties": false,

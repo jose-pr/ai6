@@ -1936,6 +1936,152 @@
         ]
       },
       "gateway_only": true
+    },
+    {
+      "name": "components nest deeper than the depth limit",
+      "reason": "nest at most 2 deep",
+      "app_reason": "recursion limit",
+      "limits": {
+        "depth": 2
+      },
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "c0"
+                  ]
+                },
+                {
+                  "id": "c0",
+                  "component": "Column",
+                  "children": [
+                    "c1"
+                  ]
+                },
+                {
+                  "id": "c1",
+                  "component": "Column",
+                  "children": [
+                    "c2"
+                  ]
+                },
+                {
+                  "id": "c2",
+                  "component": "Column",
+                  "children": [
+                    "t"
+                  ]
+                },
+                {
+                  "id": "t",
+                  "component": "Ai6Text",
+                  "markdown": "x"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "more components than the components limit",
+      "reason": "at most 3 components",
+      "limits": {
+        "components": 3
+      },
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "a",
+                    "b",
+                    "c"
+                  ]
+                },
+                {
+                  "id": "a",
+                  "component": "Ai6Text",
+                  "markdown": "x"
+                },
+                {
+                  "id": "b",
+                  "component": "Ai6Text",
+                  "markdown": "x"
+                },
+                {
+                  "id": "c",
+                  "component": "Ai6Text",
+                  "markdown": "x"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "more messages than the messages limit",
+      "reason": "at most 2 messages",
+      "limits": {
+        "messages": 2
+      },
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "t"
+                  ]
+                },
+                {
+                  "id": "t",
+                  "component": "Ai6Text",
+                  "markdown": "x"
+                }
+              ]
+            }
+          },
+          {
+            "version": "1.0",
+            "updateDataModel": {
+              "surfaceId": "s",
+              "path": "/a",
+              "value": 1
+            }
+          },
+          {
+            "version": "1.0",
+            "updateDataModel": {
+              "surfaceId": "s",
+              "path": "/b",
+              "value": 2
+            }
+          }
+        ]
+      }
     }
   ]
 }

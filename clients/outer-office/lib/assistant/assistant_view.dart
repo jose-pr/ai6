@@ -38,6 +38,9 @@ class ViewLimits {
     this.svgBytes = 32768,
     this.svgElements = 2000,
     this.svgDepth = 16,
+    this.components = 256,
+    this.messages = 32,
+    this.depth = 16,
   });
 
   /// The `view_limits` Universal Exports sent; a missing or unusable one keeps its default.
@@ -66,6 +69,9 @@ class ViewLimits {
       svgBytes: read('svg_bytes', 32768),
       svgElements: read('svg_elements', 2000),
       svgDepth: read('svg_depth', 16),
+      components: read('components', 256),
+      messages: read('messages', 32),
+      depth: read('depth', 16),
     );
   }
 
@@ -87,6 +93,15 @@ class ViewLimits {
   final int svgBytes;
   final int svgElements;
   final int svgDepth;
+
+  /// Components a view defines across its messages.
+  final int components;
+
+  /// Messages in one view.
+  final int messages;
+
+  /// How deep components nest from the root; the root is at depth 0.
+  final int depth;
 }
 
 /// The limits of the view currently being validated; [_compile] sets and restores it.
@@ -166,6 +181,24 @@ AssistantView _compileInternal(Object? raw, CatalogImplementation catalog) {
   if (messages is! List || messages.isEmpty) {
     throw const FormatException('messages must be a non-empty list');
   }
+  if (messages.length > _limits.messages) {
+    throw FormatException('a view has at most ${_limits.messages} messages');
+  }
+  var defined = 0;
+  for (final msg in messages) {
+    if (msg is! Map) continue;
+    for (final key in const ['createSurface', 'updateComponents']) {
+      final body = msg[key];
+      if (body is Map && body['components'] is List) {
+        defined += (body['components'] as List).length;
+      }
+    }
+  }
+  if (defined > _limits.components) {
+    throw FormatException(
+      'a view defines at most ${_limits.components} components',
+    );
+  }
 
   String? surfaceId;
   var seenCreate = false;
@@ -239,7 +272,7 @@ AssistantView _compileInternal(Object? raw, CatalogImplementation catalog) {
   final processor = MessageProcessor<ComponentImplementation>(
     catalogs: [catalog],
     defaultVersion: A2uiProtocolVersion.v1_0,
-    validationConfig: ValidationConfig.strict,
+    validationConfig: ValidationConfig(maxDepth: _limits.depth),
   );
   try {
     processor.processMessages(payload.messages);

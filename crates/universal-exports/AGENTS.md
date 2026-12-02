@@ -510,7 +510,7 @@ impl AssistantConfig {
     /// The command reads them from `[assistant.views]` at start
     pub fn with_view_limits(self, limits: ViewLimits) -> Self;
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewLimits {   // Default: the value in each comment
     pub blocks: usize /* 24 */, pub view_bytes: usize /* 64 KiB */,
     pub text_bytes: usize /* 8 KiB */, pub short_bytes: usize /* 512 */,
@@ -522,6 +522,9 @@ pub struct ViewLimits {   // Default: the value in each comment
     pub svg_elements: usize /* 2000 */, pub svg_depth: usize /* 16 */,
     pub navigate_label_bytes: usize /* 120 */,
     pub svg_id_bytes: usize /* 64 */,
+    pub components: usize /* 256 */, pub messages: usize /* 32 */,
+    pub depth: usize /* 16 */, pub layouts: usize /* 48 */,
+    pub identifier_bytes: usize /* 256 */,
 }
 impl Gateway { pub fn with_assistant(self, config: AssistantConfig) -> Self; }
 ```

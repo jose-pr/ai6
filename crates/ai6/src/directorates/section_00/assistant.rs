@@ -1150,9 +1150,18 @@ fn hex_digest(digest: &str) -> bool {
     digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// Whether `value` is 1 to 256 bytes without control characters.
+/// The most bytes an identity has.
+pub const IDENTITY_BYTES: usize = 256;
+
+/// Whether `value` is 1 to [`IDENTITY_BYTES`] bytes without control characters.
 pub fn valid_identity(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
+    valid_identity_within(value, IDENTITY_BYTES)
+}
+
+/// Whether `value` is 1 to `max` bytes without control characters (those of Unicode's `Cc`,
+/// the C0 and C1 ranges and DEL).
+pub fn valid_identity_within(value: &str, max: usize) -> bool {
+    !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
 }
 
 fn cut(mut text: String, limit: usize) -> String {

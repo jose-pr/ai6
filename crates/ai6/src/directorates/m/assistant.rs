@@ -51,7 +51,7 @@ use sha2::{Digest, Sha256};
 use crate::directorates::m::records;
 use crate::directorates::section_00::agent::AssistantNetwork;
 use crate::directorates::section_00::assistant::{
-    AssistantReach, host_pattern, interpreter_name, valid_identity,
+    AssistantReach, IDENTITY_BYTES, host_pattern, interpreter_name, valid_identity,
 };
 use crate::directorates::section_00::denied::DenyList;
 
@@ -290,6 +290,21 @@ pub struct AssistantViewLimits {
     /// Bytes of an `id` in an SVG drawing.
     #[schema(title = "Size of an id in a drawing", format = "bytes", default = AssistantViewLimits::defaults().svg_id_bytes)]
     pub svg_id_bytes: Option<u64>,
+    /// Components a view defines across its messages.
+    #[schema(title = "Components in one view", default = AssistantViewLimits::defaults().components)]
+    pub components: Option<u64>,
+    /// Messages in one view.
+    #[schema(title = "Messages in one view", default = AssistantViewLimits::defaults().messages)]
+    pub messages: Option<u64>,
+    /// How deep components nest from the view's root.
+    #[schema(title = "Nesting of components", default = AssistantViewLimits::defaults().depth)]
+    pub depth: Option<u64>,
+    /// Layout components (Column and Row) in one view.
+    #[schema(title = "Layout components in one view", default = AssistantViewLimits::defaults().layouts)]
+    pub layouts: Option<u64>,
+    /// Bytes of a component's or a graph node's identifier, of a field name and of an entity ID.
+    #[schema(title = "Size of an identifier", format = "bytes", default = AssistantViewLimits::defaults().identifier_bytes)]
+    pub identifier_bytes: Option<u64>,
 }
 
 impl AssistantViewLimits {
@@ -316,6 +331,11 @@ impl AssistantViewLimits {
             svg_depth: Some(16),
             navigate_label_bytes: Some(120),
             svg_id_bytes: Some(64),
+            components: Some(256),
+            messages: Some(32),
+            depth: Some(16),
+            layouts: Some(48),
+            identifier_bytes: Some(IDENTITY_BYTES as u64),
         }
     }
 
@@ -346,6 +366,11 @@ impl AssistantViewLimits {
             ("svg_depth", self.svg_depth),
             ("navigate_label_bytes", self.navigate_label_bytes),
             ("svg_id_bytes", self.svg_id_bytes),
+            ("components", self.components),
+            ("messages", self.messages),
+            ("depth", self.depth),
+            ("layouts", self.layouts),
+            ("identifier_bytes", self.identifier_bytes),
         ]
         .into_iter()
         .filter_map(|(key, value)| value.map(|value| (key, value)))

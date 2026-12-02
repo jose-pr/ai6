@@ -36,6 +36,7 @@ Future<void> showView(
   void Function(String link)? onOpen,
   void Function(Map<String, Object?> values)? onSubmit,
   bool marked = false,
+  ViewLimits limits = const ViewLimits(),
 }) async {
   tester.view.physicalSize = const Size(900, 1600);
   tester.view.devicePixelRatio = 1;
@@ -51,6 +52,7 @@ Future<void> showView(
             onOpen: onOpen,
             onSubmit: onSubmit,
             marked: marked,
+            limits: limits,
           ),
         ),
       ),
@@ -340,10 +342,17 @@ void main() {
         final testCase = (item as Map).cast<String, Object?>();
         // What an SVG may hold is checked once, by Universal Exports.
         if (testCase['gateway_only'] == true) continue;
-        await showView(tester, testCase['view']);
+        await showView(
+          tester,
+          testCase['view'],
+          limits: ViewLimits.fromJson(testCase['limits']),
+        );
         expect(find.text('View refused'), findsOneWidget, reason: '$testCase');
+        // `app_reason` is the words the app's own checks use when they are not the gateway's.
         expect(
-          find.textContaining(testCase['reason'] as String),
+          find.textContaining(
+            (testCase['app_reason'] ?? testCase['reason']) as String,
+          ),
           findsOneWidget,
           reason: '$testCase',
         );
