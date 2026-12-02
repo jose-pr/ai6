@@ -16,7 +16,11 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use codex::ApplyOptions;
-use coqui_acp_api::{AccountCatalog, AccountGrant, Credentials, ProcessSpawner, UsageReport};
+use coqui_acp_api::guatiao::library::ProviderError;
+use coqui_acp_api::{
+    AccountCatalog, AccountGrant, AccountKeeper, AccountLoss, AccountProvider, AccountRenewal,
+    AccountUsage, AccountUsageQuery, Credentials, ProcessSpawner, UsageReport,
+};
 use coqui_acp_claude::{ClaudeLaunch, account_usage as claude_usage, accounts as claude};
 use coqui_acp_codex::{CodexLaunch, account_usage as codex_usage, accounts as codex};
 use coqui_acp_harness::LocalSpawner;
@@ -377,6 +381,83 @@ pub(crate) fn read_limits(
         }
     };
     Some(read.map_err(|error| error.message().to_owned()))
+}
+
+/// The id the API-key account provider is loaded under.
+pub(crate) const KEY_ACCOUNTS: &str = "api_key_accounts";
+
+/// Whether the API-key account provider keeps accounts of `kind`: the Anthropic key and bearer token and the Codex
+/// key, which the harnesses' own providers no longer list.
+pub(crate) fn kept_by_key_accounts(kind: AccountKind) -> bool {
+    matches!(
+        kind,
+        AccountKind::AnthropicApiKey | AccountKind::AnthropicAuthToken | AccountKind::CodexApiKey
+    )
+}
+
+/// The plan limits of an account of one of the API-key kinds, read by `provider` (the API-key account provider the
+/// Station loaded) with the credential `environment` holds as `hand_over` left it.
+///
+/// `None` for an account the provider cannot be asked from here: another kind, a handler that is not the kind's
+/// harness, or a Codex key saved to a home the harness keeps, which holds no variable to hand over. The message of
+/// an error names no credential.
+pub(crate) fn read_limits_through(
+    provider: &dyn AccountProvider,
+    handler: &str,
+    pool: &str,
+    account: &str,
+    kind: AccountKind,
+    environment: &BTreeMap<String, String>,
+) -> Option<Result<UsageReport, String>> {
+    if !kept_by_key_accounts(kind) || !reads_limits(handler, kind) {
+        return None;
+    }
+    let (_, slot) = slot_of(kind)?;
+    let variable = slot.variable.as_deref()?;
+    let secret = environment
+        .iter()
+        .find(|(name, _)| same_name(name, variable))
+        .map(|(_, value)| value.as_str())?;
+    let credentials: Credentials = [(slot.credential.as_str(), secret)].into_iter().collect();
+    let grant =
+        AccountGrant::new(id_of(pool, account), provider_id(kind)?).credentials(credentials);
+    let read = provider.usage(
+        AccountUsageQuery::new(grant),
+        LocalSpawner::new().into_object(),
+        NoKeeper.into_object(),
+    );
+    Some(
+        read.map(into_report)
+            .map_err(|error| error.message().to_owned()),
+    )
+}
+
+/// A keeper for a read: a key keeps no file that a program renews, so nothing is ever told to it.
+struct NoKeeper;
+
+impl AccountKeeper for NoKeeper {
+    fn renewed(&self, renewal: AccountRenewal) -> Result<(), ProviderError> {
+        drop(renewal);
+        Ok(())
+    }
+
+    fn lost(&self, loss: AccountLoss) -> Result<(), ProviderError> {
+        drop(loss);
+        Ok(())
+    }
+}
+
+/// The report a provider's answer is, field for field.
+fn into_report(usage: AccountUsage) -> UsageReport {
+    let mut report = UsageReport::new();
+    report.supported = usage.supported;
+    report.unsupported_because = usage.unsupported_because;
+    report.sources = usage.sources;
+    report.account = usage.account;
+    report.revision = usage.revision;
+    report.observed_at = usage.observed_at;
+    report.buckets = usage.buckets;
+    report
 }
 
 /// Whether the account provider of `handler`'s harness may read an account of `kind`: the pool is served by Claude

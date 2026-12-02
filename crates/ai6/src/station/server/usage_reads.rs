@@ -35,9 +35,10 @@ use serde_json::{Value, json};
 use super::{DaemonState, accounts, credentials, models, park_mission};
 use crate::directorates::m::limits::parked_until;
 use crate::directorates::m::mission::MissionState;
-use crate::directorates::q::{AccountPool, harness_accounts, usage_standing};
+use crate::directorates::q::{AccountKind, AccountPool, harness_accounts, usage_standing};
 use crate::directorates::registry::accounts::{AccountRef, AccountState};
 use crate::directorates::section_00::agent::AgentHandler;
+use crate::station::plugins::Plugins;
 
 /// What starts a reading, for the Station's log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -398,6 +399,33 @@ fn from_report(answer: Result<UsageReport, String>) -> Read {
     }
 }
 
+/// The plan limits of an account of one of the API-key kinds, read by the API-key account provider this Station
+/// loaded. `None` when the kind is not one of them, or when no such provider is loaded: the harness's own reader then
+/// answers, as it did before the provider existed.
+fn read_through_key_accounts(
+    plugins: &Plugins,
+    handler: &str,
+    pool: &str,
+    account: &str,
+    kind: AccountKind,
+    environment: &BTreeMap<String, String>,
+) -> Option<Result<UsageReport, String>> {
+    if !harness_accounts::kept_by_key_accounts(kind) {
+        return None;
+    }
+    let provider = plugins
+        .account_provider(harness_accounts::KEY_ACCOUNTS, None)
+        .ok()?;
+    harness_accounts::read_limits_through(
+        provider.as_ref(),
+        handler,
+        pool,
+        account,
+        kind,
+        environment,
+    )
+}
+
 /// Reads `account` through its pool's handler, with its credential leased for the read alone.
 fn read_account(state: &DaemonState, account: &AccountState) -> Read {
     let Some(profile) = account.profile() else {
@@ -438,14 +466,24 @@ fn read_account(state: &DaemonState, account: &AccountState) -> Read {
     match models::with_account(state, &broker, pool, member, &holder, |environment| {
         let mut provider = None;
         if by_provider
-            && let Some(answer) = harness_accounts::read_limits(
+            && let Some(answer) = read_through_key_accounts(
+                &state.plugins,
                 &profile.handler,
                 pool.id(),
                 member.name(),
                 member.kind(),
                 &environment,
-                None,
             )
+            .or_else(|| {
+                harness_accounts::read_limits(
+                    &profile.handler,
+                    pool.id(),
+                    member.name(),
+                    member.kind(),
+                    &environment,
+                    None,
+                )
+            })
         {
             match from_report(answer) {
                 found @ Read::Report(_) => return found,
@@ -1335,5 +1373,238 @@ mod tests {
             Read::Report(_)
         ));
         assert_eq!(handler.reads.load(Ordering::SeqCst), 1);
+    }
+
+    /// An API-key account provider that answers one bucket and says what it was asked.
+    mod key_accounts {
+        use std::sync::Mutex;
+
+        use coqui_acp_api::{
+            AccountKeeper, AccountModelsQuery, AccountOffer, AccountProvider, AccountProviderInfo,
+            AccountRef, AccountUsage, AccountUsageQuery, AccountWatch, LoginOutcome, LoginPrompter,
+            LoginRequest, ModelListing, ProcessSpawner, RenewReport, RenewRequest, SignedInCheck,
+            SignedInQuery, WatchRequest,
+        };
+        use guatiao::library::{Object, ProviderError};
+        use guatiao::{FromValue, Schema, Status, ToValue};
+
+        /// The kind and credential of each read the provider was asked.
+        pub(super) static ASKED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+        #[derive(ToValue, FromValue, Schema, Debug, Clone, Default)]
+        #[map(crate = ::guatiao)]
+        pub(super) struct Config {}
+
+        #[derive(guatiao::Provider, Debug, Default)]
+        #[provider(
+            AccountProvider,
+            id = "api_key_accounts",
+            name = "Stand-in key accounts",
+            crate = ::guatiao,
+            config = Config
+        )]
+        pub(super) struct Keys;
+
+        impl From<Config> for Keys {
+            fn from(_: Config) -> Self {
+                Self
+            }
+        }
+
+        fn nothing() -> ProviderError {
+            ProviderError::new(Status::GUATIAO_ERR_UNSUPPORTED, "a stand-in")
+        }
+
+        impl AccountProvider for Keys {
+            fn describe(&self) -> Result<AccountProviderInfo, ProviderError> {
+                Ok(AccountProviderInfo::new("Stand-in key accounts"))
+            }
+            fn offers(&self) -> Result<AccountOffer, ProviderError> {
+                Ok(AccountOffer::new())
+            }
+            fn provides(&self, _: AccountRef) -> Result<Vec<String>, ProviderError> {
+                Err(nothing())
+            }
+            fn login(
+                &self,
+                _: LoginRequest,
+                _: Object<dyn ProcessSpawner>,
+                _: Object<dyn LoginPrompter>,
+            ) -> Result<LoginOutcome, ProviderError> {
+                Err(nothing())
+            }
+            fn renew(
+                &self,
+                _: RenewRequest,
+                _: Object<dyn ProcessSpawner>,
+            ) -> Result<RenewReport, ProviderError> {
+                Err(nothing())
+            }
+            fn watch(
+                &self,
+                _: WatchRequest,
+                _: Object<dyn ProcessSpawner>,
+                _: Object<dyn AccountKeeper>,
+            ) -> Result<Object<dyn AccountWatch>, ProviderError> {
+                Err(nothing())
+            }
+            fn usage(
+                &self,
+                query: AccountUsageQuery,
+                _: Object<dyn ProcessSpawner>,
+                _: Object<dyn AccountKeeper>,
+            ) -> Result<AccountUsage, ProviderError> {
+                let key = query
+                    .account
+                    .credentials
+                    .expose()
+                    .iter()
+                    .map(|(_, value)| value.clone())
+                    .next()
+                    .unwrap_or_default();
+                ASKED
+                    .lock()
+                    .unwrap()
+                    .push((query.account.kind.clone(), key));
+                let mut usage = AccountUsage::new();
+                usage.account = Some(query.account.id.clone());
+                usage.buckets = vec![super::bucket(
+                    "from-the-provider",
+                    10,
+                    super::STATED_RESET,
+                    super::Coverage::All,
+                )];
+                Ok(usage)
+            }
+            fn models(
+                &self,
+                _: AccountModelsQuery,
+                _: Object<dyn ProcessSpawner>,
+                _: Object<dyn AccountKeeper>,
+            ) -> Result<ModelListing, ProviderError> {
+                Err(nothing())
+            }
+            fn signed_in(&self, _: SignedInQuery) -> Result<SignedInCheck, ProviderError> {
+                Err(nothing())
+            }
+        }
+
+        guatiao::local_providers!(
+            id = "ai6-stand-in-key-accounts",
+            version = "0.0.0",
+            providers = [Keys]
+        );
+    }
+
+    fn with_key_accounts() -> Plugins {
+        let mut registry = guatiao::library::Registry::new("ai6-key-accounts", "0.0.0");
+        registry
+            .register_local("ai6-stand-in-key-accounts", key_accounts::library)
+            .expect("the stand-in registers");
+        Plugins::from_registry(registry)
+    }
+
+    fn env(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn an_anthropic_key_and_a_bearer_token_are_read_by_the_api_key_account_provider_the_station_loaded()
+     {
+        let plugins = with_key_accounts();
+        for (kind, variable) in [
+            (AccountKind::AnthropicApiKey, "ANTHROPIC_API_KEY"),
+            (AccountKind::AnthropicAuthToken, "ANTHROPIC_AUTH_TOKEN"),
+        ] {
+            let read = read_through_key_accounts(
+                &plugins,
+                "claude",
+                "team",
+                "alice",
+                kind,
+                &env(&[(variable, "key-canary-3319")]),
+            )
+            .expect("the provider is asked")
+            .expect("and answers");
+            assert_eq!(read.account.as_deref(), Some("team/alice"));
+            assert!(read.buckets.iter().any(|b| b.id == "from-the-provider"));
+            assert!(
+                !format!("{read:?}").contains("key-canary-3319"),
+                "no credential in the report"
+            );
+        }
+        let asked = key_accounts::ASKED.lock().unwrap();
+        assert!(
+            asked.contains(&("anthropic-api-key".to_owned(), "key-canary-3319".to_owned())),
+            "{asked:?}"
+        );
+        assert!(
+            asked.contains(&(
+                "anthropic-auth-token".to_owned(),
+                "key-canary-3319".to_owned()
+            )),
+            "{asked:?}"
+        );
+    }
+
+    #[test]
+    fn the_api_key_provider_is_asked_for_nothing_but_its_kinds_and_the_harness_that_owns_them() {
+        let plugins = with_key_accounts();
+        let token = env(&[("CLAUDE_CODE_OAUTH_TOKEN", "t"), ("ANTHROPIC_API_KEY", "k")]);
+        assert!(
+            read_through_key_accounts(
+                &plugins,
+                "claude",
+                "team",
+                "a",
+                AccountKind::ClaudeOauthToken,
+                &token
+            )
+            .is_none(),
+            "a Claude Code token is the harness's own"
+        );
+        assert!(
+            read_through_key_accounts(
+                &plugins,
+                "codex",
+                "team",
+                "a",
+                AccountKind::AnthropicApiKey,
+                &token
+            )
+            .is_none(),
+            "a key is read only for the harness it belongs to"
+        );
+        assert!(
+            read_through_key_accounts(
+                &plugins,
+                "claude",
+                "team",
+                "a",
+                AccountKind::AnthropicApiKey,
+                &env(&[])
+            )
+            .is_none(),
+            "no credential in the environment, nothing to hand over"
+        );
+    }
+
+    #[test]
+    fn a_station_with_no_api_key_provider_leaves_the_read_to_the_harness() {
+        let plugins = Plugins::scan(&[]);
+        assert!(
+            read_through_key_accounts(
+                &plugins,
+                "claude",
+                "team",
+                "a",
+                AccountKind::AnthropicApiKey,
+                &env(&[("ANTHROPIC_API_KEY", "k")])
+            )
+            .is_none()
+        );
     }
 }

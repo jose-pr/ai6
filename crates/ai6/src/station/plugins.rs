@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use coqui_access_kit::{CacheOptions, Cached};
+use coqui_acp_api::AccountProvider;
 use coqui_peer::PeerId;
 use guatiao::library::{
     Declared, Instance, Kind, KindMismatch, Order, Registry, SearchPath, bundle_binary, probe,
@@ -647,6 +648,24 @@ impl Plugins {
         self.build::<dyn SecretProvider>(provider, config)
     }
 
+    /// Returns the account providers (`account_provider`) and their reported availability.
+    pub fn account_providers(&self) -> Vec<ProviderInfo> {
+        providers(&self.registry, <dyn AccountProvider>::NAME)
+    }
+
+    /// Constructs an account provider from its ID and optional Guatiao config.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginBuildError::NotFound`] when no loaded library offers `provider`.
+    pub fn account_provider(
+        &self,
+        provider: &str,
+        config: Option<&Value>,
+    ) -> Result<Box<dyn AccountProvider>, PluginBuildError> {
+        self.build::<dyn AccountProvider>(provider, config)
+    }
+
     /// Whether a provider of any kind has the ID `id`.
     pub fn has_provider(&self, id: &str) -> bool {
         self.registry.providers_of(id).next().is_some()
@@ -1220,6 +1239,7 @@ fn is_ai6_kind(kind: &str) -> bool {
                 | "ai6_source"
                 | "ai6_tracker"
                 | "ai6_secret"
+                | "account_provider"
         )
 }
 

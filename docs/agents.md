@@ -1273,7 +1273,9 @@ their own, `api_key_accounts` (`ai6-account-api-key`, a library beside the Stati
 Claude Code and Codex account providers stop offering them in a later coqui-acp. It lists them with the ids, settings and
 standards above, so a stored account reads the same, reads a key's rate limits and lists its models, and takes the key
 sealed: it is in no answer, error, log line or argument. A key does not renew, so `renew`, `watch` and `login` answer
-unsupported. For now it runs beside the built-in kinds.
+unsupported. A Station that loads it reads an `anthropic-api-key` or `anthropic-auth-token` account's rate limits through
+it (a Codex key is saved to a home the harness keeps, so the Codex handler reads that one); a Station without it reads them
+as before.
 
 `env = "VAR"` puts the value (or directory) in another variable, which no provider applies; a handler other than
 `claude` or `codex` needs it for `config-dir`. Each account's secret is an ordinary loadout
