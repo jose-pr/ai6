@@ -50,6 +50,8 @@ pub mod sources;
 pub mod sql;
 pub mod store;
 #[cfg(test)]
+mod stored_rows;
+#[cfg(test)]
 pub(crate) mod suite;
 pub mod timeline;
 pub mod tracker;
