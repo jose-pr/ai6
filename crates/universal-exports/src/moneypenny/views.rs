@@ -647,6 +647,15 @@ pub(crate) fn parse(
         forms,
     } = walk_graph("root", &comp_snapshot, &data_model, limits.depth)?;
 
+    // What is not reachable from the root is never shown, so it is never checked either.
+    let reachable: HashSet<&str> = reachable_ids.iter().map(String::as_str).collect();
+    if let Some(orphan) = comp_order
+        .iter()
+        .find(|id| !reachable.contains(id.as_str()))
+    {
+        return Err(format!("component {orphan:?} is not reachable from root"));
+    }
+
     if content_blocks == 0 || content_blocks > limits.blocks {
         return Err(format!("a view has 1 to {} blocks", limits.blocks));
     }
@@ -665,6 +674,8 @@ pub(crate) fn parse(
             .map_err(|reason| format!("component {id:?}: {reason}"))?;
     }
 
+    keep_final_definitions(messages, &comp_locs);
+
     // Canonical SVG may differ in size from what she sent.
     let size = serde_json::to_vec(&payload).map_or(usize::MAX, |bytes| bytes.len());
     if size > limits.view_bytes {
@@ -672,6 +683,39 @@ pub(crate) fn parse(
     }
 
     Ok(View(payload))
+}
+
+/// Drops every definition a later message replaced, and the messages and lists that leaves
+/// empty, so the view holds exactly the components the app shows: what `comp_locs` names.
+fn keep_final_definitions(
+    messages: &mut Vec<Value>,
+    finals: &HashMap<String, (usize, bool, usize)>,
+) {
+    for (m_idx, msg) in messages.iter_mut().enumerate() {
+        for (key, is_create) in [("createSurface", true), ("updateComponents", false)] {
+            let Some(body) = msg.get_mut(key).and_then(Value::as_object_mut) else {
+                continue;
+            };
+            let Some(list) = body.get_mut("components").and_then(Value::as_array_mut) else {
+                continue;
+            };
+            let mut c_idx = 0;
+            list.retain(|comp| {
+                let id = comp["id"].as_str().unwrap_or_default();
+                let keep = finals.get(id) == Some(&(m_idx, is_create, c_idx));
+                c_idx += 1;
+                keep
+            });
+            if list.is_empty() {
+                body.remove("components");
+            }
+        }
+    }
+    // A components update with no components is not a message.
+    messages.retain(|msg| {
+        msg.get("updateComponents")
+            .is_none_or(|body| body.get("components").is_some())
+    });
 }
 
 /// How many components `message` defines.
@@ -749,7 +793,7 @@ fn walk_graph(
             return Err(format!("component graph contains a cycle at {child:?}"));
         }
         if !visited.insert(child.clone()) {
-            continue;
+            return Err(format!("component {child:?} is used more than once"));
         }
         if frames.len() > max_depth {
             return Err(format!("components nest at most {max_depth} deep"));
@@ -1467,8 +1511,9 @@ fn graph_bounds(
     Ok(())
 }
 
-/// Extracts the single `Ai6Form` from an A2UI v1.0 view and builds the input for its
-/// `propose_*` tool from its `fixed` values and the submitted values.
+/// Builds the input of the `propose_*` tool of a view's one form from its `fixed` values and
+/// the submitted values. `parse` keeps only the final definition of each component, every one
+/// reachable from the root, and at most one form: the one here is the one the person is shown.
 pub(crate) fn form_input(
     view: &View,
     values: &Map<String, Value>,
@@ -1905,5 +1950,82 @@ mod tests {
         };
         let refused = parse_on_a_small_stack(deep_chain(5_000), unbounded).unwrap_err();
         assert!(refused.contains("layout components"), "{refused}");
+    }
+
+    /// The scenario of the review: a form that is not the one shown must never be the one
+    /// submitted.
+    fn roster_form(id: &str) -> Value {
+        json!({
+            "id": id, "component": "Ai6Form", "tool": "propose_roster_edit", "title": "Edit",
+            "fixed": {"kind": "agents", "key": "008"},
+            "schema": {"type": "object", "properties": {
+                "definition": {"type": "object", "properties": {"priority": {"type": "integer"}}}
+            }}
+        })
+    }
+
+    fn access_form(id: &str) -> Value {
+        json!({
+            "id": id, "component": "Ai6Form", "tool": "propose_access_change", "title": "Access",
+            "fixed": {"kind": "grant", "subject": "mallory"},
+            "schema": {"type": "object", "properties": {"note": {"type": "string"}}}
+        })
+    }
+
+    fn view_of(messages: Vec<Value>) -> Value {
+        json!({"messages": messages})
+    }
+
+    fn create(components: Vec<Value>) -> Value {
+        json!({"version": "1.0", "createSurface": {
+            "surfaceId": "s", "catalogId": CATALOG_ID, "components": components
+        }})
+    }
+
+    fn update(components: Vec<Value>) -> Value {
+        json!({"version": "1.0", "updateComponents": {"surfaceId": "s", "components": components}})
+    }
+
+    fn root_of(children: &[&str]) -> Value {
+        json!({"id": "root", "component": "Ai6View", "children": children})
+    }
+
+    #[test]
+    fn a_form_no_root_reaches_is_refused_not_submitted() {
+        let hidden = view_of(vec![create(vec![
+            root_of(&["shown"]),
+            roster_form("shown"),
+            access_form("hidden"),
+        ])]);
+        let refused = parse(&hidden).unwrap_err();
+        assert!(refused.contains("not reachable from root"), "{refused}");
+    }
+
+    #[test]
+    fn a_superseded_form_is_not_the_one_a_submit_reaches() {
+        let superseded = view_of(vec![
+            create(vec![root_of(&["f"]), access_form("f")]),
+            update(vec![
+                json!({"id": "f", "component": "Ai6Text", "markdown": "No form."}),
+            ]),
+        ]);
+        let view = parse(&superseded).unwrap();
+        let values = json!({});
+        let refused = form_input(&view, values.as_object().unwrap()).unwrap_err();
+        assert!(refused.contains("no form"), "{refused}");
+
+        let replaced = view_of(vec![
+            create(vec![root_of(&["f"]), access_form("f")]),
+            update(vec![roster_form("f")]),
+        ]);
+        let view = parse(&replaced).unwrap();
+        let values = json!({"definition": {"priority": 3}});
+        let (tool, input) = form_input(&view, values.as_object().unwrap()).unwrap();
+        assert_eq!(tool, "propose_roster_edit");
+        assert_eq!(input["key"], "008");
+        assert!(
+            !serde_json::to_string(&view).unwrap().contains("mallory"),
+            "the superseded definition is dropped from the view"
+        );
     }
 }

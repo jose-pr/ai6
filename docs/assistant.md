@@ -1012,6 +1012,11 @@ components it defines (`components`) are checked first, then the component graph
 recursion and refused at `depth` levels below the root. A long chain of Columns is refused with its
 reason, as the app refuses it, and cannot crash the gateway however large a frame the gateway takes.
 
+Every component a view defines must be reachable from its root and have one parent. A later
+message that defines a component again replaces it, and the view that is kept, shown and submitted
+holds only the final definition of each component, so a form the person is not shown can never be
+the one they submit.
+
 An SVG drawing holds drawing elements (`svg`, `g`, `defs`, `title`, `desc`, `path`, `rect`,
 `circle`, `ellipse`, `line`, `polyline`, `polygon`, `text`, `tspan`, `linearGradient`,
 `radialGradient`, `stop`, `clipPath`), their geometry and presentation attributes and `id`,

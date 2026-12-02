@@ -2082,6 +2082,72 @@
           }
         ]
       }
+    },
+    {
+      "name": "a component no path from the root reaches",
+      "reason": "is not reachable from root",
+      "app_reason": "is not reachable from 'root'",
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "t"
+                  ]
+                },
+                {
+                  "id": "t",
+                  "component": "Ai6Text",
+                  "markdown": "x"
+                },
+                {
+                  "id": "orphan",
+                  "component": "Ai6Text",
+                  "markdown": "x"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a component two parents share",
+      "reason": "is used more than once",
+      "gateway_only": true,
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "t",
+                    "t"
+                  ]
+                },
+                {
+                  "id": "t",
+                  "component": "Ai6Text",
+                  "markdown": "x"
+                }
+              ]
+            }
+          }
+        ]
+      }
     }
   ]
 }
