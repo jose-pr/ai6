@@ -278,7 +278,7 @@ pub fn is_review_reason(reason: &str) -> bool;
 pub fn policies_from_records(records) -> Result<BTreeMap<String, ReviewPolicy>, String>;
 #[non_exhaustive] pub enum BriefAuthority { Person, ZeroZero(String), Outside }
 #[non_exhaustive] pub struct BriefNaming { pub choice: ReviewChoice, pub authority: BriefAuthority } // new
-pub fn choice_in_data(data: &BTreeMap<String, Value>) -> Option<ReviewChoice>;
+pub fn choice_in_data(data: &BriefData) -> Option<ReviewChoice>;
 pub fn choice_in_labels(labels: &[String]) -> Option<ReviewChoice>; // review:<name>, review-plan:<name>
 #[non_exhaustive] pub struct PolicyLookup<'a> { pub gate, pub brief: Option<&BriefNaming>, pub role: Option<&ReviewChoice>,
     pub operation: Option<&ReviewChoice>, pub author: Option<&str>, pub policies: &BTreeMap<..> } // new
@@ -415,9 +415,10 @@ exist, past `RosterSettings::max_compartment_rules` (10 000 pairs per compartmen
 bound) is refused. A cover or read-in of an Operation reaches down the tree unless `propagate =
 false`; nothing reaches upward. Union across compartments; first match inside one is any match.
 
-`directorates::registry::products`: `mission_status(&dyn RegistryBackend, &FiledBrief) -> Value`, the fields
-any holder of `mission.status` sees and nothing else, and `mission_product(.., limit)`, with the outcome's
-`state`, `reason`, `branch` and `summary`, the CX report and the refs, each text cut with `CUT_MARKER`. An
+`directorates::registry::products`: `mission_status(&dyn RegistryBackend, &FiledBrief) -> MissionStatus`, the fields
+any holder of `mission.status` sees and nothing else, and `mission_product(.., limit) -> MissionProduct`, with the
+outcome's `state`, `reason`, `branch` and `summary` (`OutcomeProduct`), the CX report and the refs (`ProductRefs`),
+each text cut with `CUT_MARKER`. Both serialize to the JSON they always answered with, keys in order. An
 outcome's other keys (Run IDs, who recovered it) are not part of a product.
 
 ## Settings (`ai6::settings`)
@@ -2028,8 +2029,35 @@ Exports can run on any store. `RegistryBackend` is all of them together, impleme
 every type that implements each family (a blanket impl: nothing to write for it).
 
 ```rust
-pub trait BriefStore;        // proposals, queued briefs, claims, leases, outcomes (store.rs);
-                             // filed_brief(key), filed_briefs(operation, limit) -> FiledBrief { brief, state, runs, outcome }
+// What a brief and its claim carry, and how it ended (registry::{brief_data, outcome}), stored as JSON objects
+// with their keys in order and written back byte for byte:
+pub struct BriefData { pub trial: Option<Trial> /* "ai6_trial" */, pub asked_at: Option<i64>, pub compartment: Option<String>,
+    pub deliverables: Option<Vec<String>>, pub exposure: Option<Vec<String>>, pub follow_up: Option<FollowUp>,
+    pub from_operation: Option<String>, pub panel: Option<PanelTarget> /* "mission_review" */, pub retakes: Option<u64>,
+    pub review: Option<ReviewChoice>, pub sleeper: Option<SleeperOrigin>, pub source: Option<SourceOrigin>,
+    pub vetting_review: Option<ReviewTarget>, pub extras: BTreeMap<String, Opaque> /* keys of a brief dropped in by hand, never read */ }
+                             // Default; is_empty(); item() -> Option<&str>: the tracker item (its Source's, else the one it follows up)
+pub struct FollowUp { pub item: String, pub tracker: String }
+pub struct SourceOrigin { pub fingerprint: String, pub item: String, pub operation: String, pub provider: String }
+pub struct SleeperOrigin { pub definition: Option<String>, pub event: Option<OriginEvent { event, item, source }>,
+    pub manual: Option<OriginManual { by }>, pub name: String, pub operation: String, pub resume: bool, pub standing: bool, pub window: String }
+pub struct LeaseMeta { pub adopt: Option<String>, pub agent: Option<String>, pub mission_id: Option<String>,
+    pub operation: Option<String>, pub role: Kept<String> }   // Default; mission(id); merged(other); role() -> Option<&str>
+pub type Kept<T> = Option<Option<T>>;   // absent, null, or set: a key an outcome or lease had as null stays null
+#[derive(Deserialize)] #[serde(tag = "state", rename_all = "lowercase")]
+pub enum MissionOutcome { Done(Ended), Failed(Ended), Blown(Ended), Abandoned(Ended), Lost(Lost), Refused(Refused), Withdrawn(Withdrawn) }
+                             // ended(MissionState, Ended), bare(ok), failed(reason), lost(reason, by); state(), as_ended(), reason(), agent(),
+                             // branch(), final_report(), mission_id(), starting_commit(), trial_passed(), is_lost/is_withdrawn/is_refused,
+                             // to_text() (compact, sorted keys: what revisions hash), to_pretty(), from_text(&[u8]) (refuses an unknown state)
+pub struct Ended { agent, branch, cancel_requested_at, denials: Option<Vec<Denial>>, final_report, mission_id, placement: Option<bool>,
+    reason, reason_from_harness: Option<bool>, run_id, run_ids: Option<Vec<RunId>>, settled_by, starting_commit, station, summary,
+    trial: Option<TrialResult { baseline, passed }>, verdict: Option<MissionVerdict> }   // Default
+pub struct Lost { pub reason: String, pub recovered_by: String }
+pub struct Refused { pub mission_id, pub reason, pub refused_at: Option<f64>, pub refused_by: Option<String>, pub vetting: Vetting }
+pub struct Withdrawn { pub mission_id, pub reason, pub withdrawn_at: f64, pub withdrawn_by: String }
+
+pub trait BriefStore;        // proposals, queued briefs, claims, leases, outcomes (store.rs); a stored outcome that is no known state is an InvalidData error
+                             // filed_brief(key), filed_briefs(operation, limit) -> FiledBrief { brief, state, runs, outcome: Option<MissionOutcome> }
                              // search_briefs(&BriefSearch, limit) -> Vec<FiledBrief>, newest first, among the first `search.scan` records
                              // (SQL narrows by `state`); BriefSearch { operation, agent, state, handle /* piece, or a former one whole */,
                              // ticket /* item key, number or code */, text /* words, without case, in title, name, body, outcome */, scan: Limit }
@@ -2345,16 +2373,16 @@ reenter_brief(brief: &Brief, entry: &MissionEntry, again: &dyn Fn(&Brief) -> boo
     // the Mission `entry` names, finished and accepted by `again`, queued again as `brief`: same UID
     // and handle; the claim count starts again, so `recover`'s `max_runs` bounds this run's
     // lapses alone; its outcome, report marks and spent provenance dropped; provenance is the brief's own
-#[non_exhaustive] pub enum Reentry { Queued(Brief), Unchanged(FiledBrief) /* in flight, or refused */, Unknown }
-claim_with_lease(key: Option<&str>, station: &str, duration: Duration, meta: BTreeMap<String, serde_json::Value>) -> io::Result<Option<Lease>>
+#[non_exhaustive] pub enum Reentry { Queued(Box<Brief>), Unchanged(Box<FiledBrief>) /* in flight, or refused */, Unknown }
+claim_with_lease(key: Option<&str>, station: &str, duration: Duration, meta: LeaseMeta) -> io::Result<Option<Lease>>
 lease(key: &str) -> io::Result<Option<Lease>>
 read_claimed(key: &str) -> io::Result<Option<Brief>>
 leases() -> io::Result<Vec<Lease>>
 expired() -> io::Result<Vec<Lease>>
 renew(key: &str, station: &str, duration: Duration) -> io::Result<bool>
 recover(lease: &Lease, max_runs: u32, by: &str) -> io::Result<Option<LeaseRecovery>>
-hand_over(lease: &Lease, station: &str, duration: Duration, meta: BTreeMap<String, serde_json::Value>) -> io::Result<Option<Lease>>  // same claim and run; None if the lease changed or is live
-finish(brief: &Brief, outcome: &serde_json::Value, ok: bool, transcript: Option<&[u8]>, station: Option<&str>) -> io::Result<bool>
+hand_over(lease: &Lease, station: &str, duration: Duration, meta: LeaseMeta) -> io::Result<Option<Lease>>  // same claim and run; each key `meta` sets replaces the lease's; None if the lease changed or is live
+finish(brief: &Brief, outcome: &MissionOutcome, ok: bool, transcript: Option<&[u8]>, station: Option<&str>) -> io::Result<bool>
 ```
 
 A Mission's ID is a UID (UUIDv7, lower-case text) minted where a brief enters and kept in
@@ -2806,7 +2834,7 @@ pub trait PurgeStore: BriefStore + RunStore {   // in RegistryBackend; one trans
                                        pub counts: BTreeMap<String, u64> /* by purge::kinds::*, nonzero only */ }
 impl Removed { pub fn count(&self, kind: &str) -> u64; pub fn total(&self) -> u64 }
 #[non_exhaustive] pub enum PurgeError { NotFound, Unsettled(String), Changed { revision: u64 }, Io(io::Error) }
-pub fn brief_revision(state: &str, claims: u32, outcome: Option<&Value>) -> u64
+pub fn brief_revision(state: &str, claims: u32, outcome: Option<&MissionOutcome>) -> u64
 pub fn run_revision(record: &RunRecord) -> io::Result<u64>
 ```
 
@@ -3685,7 +3713,7 @@ pub trait Source: Send + Sync {
 pub const SOURCE_BRIEF_PREFIX: &str = "source:";
 
 pub enum Ingest { Queued, Updated, Unchanged, InFlight, Finished }
-pub struct FinishedSourceBrief { pub brief: Brief, pub outcome: serde_json::Value, pub ok: bool }
+pub struct FinishedSourceBrief { pub brief: Brief, pub outcome: MissionOutcome, pub ok: bool }
 pub fn source_brief(operation: &str, provider: &str, item: &SourceItem, limits: &SourceLimits) -> Brief;  // no provenance, no Mission ID; text cut to item_text_bytes, name to name_bytes
 pub fn source_entry(operation: &str, instance: &str, item: &SourceItem) -> MissionEntry;
 pub fn reopened_brief((operation, provider): (&str, &str), item: &SourceItem, comments: &[Reply],
@@ -4415,11 +4443,11 @@ returns it to `new/` and clears the kinds it was held for, for its content diges
 (`vetting/KEY.json`, SQL column `clearance`), so the same checks do not hold that content
 again; a clearance for another digest counts for nothing and is replaced by the next. The
 clearance is kept apart from the brief's own JSON and dropped when the brief finishes.
-`refuse_held` files it as failed with outcome `{"state": "refused", "mission_id": KEY,
-"reason", "refused_by", "refused_at", "vetting"}`, so a Source still gets its CX report. The
+`refuse_held` files it as failed with outcome `MissionOutcome::Refused` (JSON `{"state": "refused", "mission_id": KEY,
+"reason", "refused_by", "refused_at", "vetting"}`), so a Source still gets its CX report. The
 file Registry writes `held/` before it removes `new/`, and settles a brief found in both.
-`withdraw_brief` files a queued or held brief as failed with outcome `{"state": "withdrawn",
-"mission_id": KEY, "reason": "withdrawn by BY[: NOTE]", "withdrawn_by", "withdrawn_at"}`.
+`withdraw_brief` files a queued or held brief as failed with outcome `MissionOutcome::Withdrawn` (JSON `{"state": "withdrawn",
+"mission_id": KEY, "reason": "withdrawn by BY[: NOTE]", "withdrawn_by", "withdrawn_at"}`).
 
 The Headquarters Station files a claimed brief whose cancel was first asked for at least
 `[registry.limits.briefs] cancel_settle_after` (`BriefLimits::cancel_settle_after: Seconds`, 300)
@@ -5800,7 +5828,7 @@ pub const BRIEF_DELIVERABLES_KEY: &str = "deliverables";   // a brief's `data` k
     // text `kind` or `kind:target` (serde, Display, Deliverable::parse); commit_on, comment, artifact
     // and file need a target: `commit_on:BRANCH[@COMMIT]`, `comment:TEXT`, `artifact:URL`, `file:PATH`
 pub fn parse_all(&[String]) -> Result<Vec<Deliverable>, InvalidDeliverable>
-pub fn declared(role: &[String], brief_data: &BTreeMap<String, serde_json::Value>)
+pub fn declared(role: &[String], brief_data: &BriefData)
     -> Result<Vec<Deliverable>, InvalidDeliverable>   // the role's, then the brief's, each once
 ```
 
