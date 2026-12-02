@@ -196,7 +196,7 @@ crates/universal-exports/src/moneypenny/images.rs	1	1	0	0	0	0
 crates/universal-exports/src/moneypenny/knowledge.rs	4	12	0	0	0	0
 crates/universal-exports/src/moneypenny/links.rs	4	1	0	0	0	0
 crates/universal-exports/src/moneypenny/log.rs	0	12	0	0	2	0
-crates/universal-exports/src/moneypenny/mcp.rs	24	15	0	0	0	0
+crates/universal-exports/src/moneypenny/mcp.rs	25	15	0	0	0	0
 crates/universal-exports/src/moneypenny/mod.rs	12	25	0	0	3	0
 crates/universal-exports/src/moneypenny/own_agent.rs	27	21	0	0	0	0
 crates/universal-exports/src/moneypenny/page_tools.rs	8	13	0	0	1	0
@@ -205,7 +205,8 @@ crates/universal-exports/src/moneypenny/routes.rs	44	15	0	0	2	0
 crates/universal-exports/src/moneypenny/store.rs	4	5	0	0	0	0
 crates/universal-exports/src/moneypenny/tools.rs	16	52	0	0	6	0
 crates/universal-exports/src/moneypenny/tools/more.rs	6	6	0	0	4	0
-crates/universal-exports/src/moneypenny/views.rs	28	24	1	0	0	0
+crates/universal-exports/src/moneypenny/views.rs	0	34	4	0	11	0
+crates/universal-exports/src/moneypenny/views/model.rs	0	22	0	0	0	0
 crates/universal-exports/src/oo_preferences.rs	1	1	0	0	0	0
 crates/universal-exports/src/orders.rs	1	2	0	0	1	0
 crates/universal-exports/src/principals.rs	0	2	0	0	0	0
