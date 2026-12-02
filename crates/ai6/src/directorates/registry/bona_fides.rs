@@ -479,6 +479,12 @@ pub struct LibraryPin {
     #[serde(default)]
     #[map(default)]
     pub require: Require,
+    /// For a library written in a script: the provider kinds its code may see and call through its host (the
+    /// `kind` of each provider it may look up or bind). None by default, so a script reaches no other provider; the
+    /// owner widens it here, never the library's own manifest. Ignored for a native library.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[map(default)]
+    pub reach: Vec<String>,
 }
 
 impl LibraryPin {
@@ -489,6 +495,7 @@ impl LibraryPin {
             pin: Some(pin),
             publisher: None,
             require: Require::Either,
+            reach: Vec::new(),
         }
     }
 
@@ -499,6 +506,7 @@ impl LibraryPin {
             pin: None,
             publisher: Some(publisher),
             require: Require::Either,
+            reach: Vec::new(),
         }
     }
 
@@ -513,6 +521,17 @@ impl LibraryPin {
     #[must_use]
     pub fn with_publisher(mut self, publisher: PublisherKey) -> Self {
         self.publisher = Some(publisher);
+        self
+    }
+
+    /// Lets a script library see and call the providers of `kinds` through its host.
+    #[must_use]
+    pub fn with_reach<I, S>(mut self, kinds: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.reach = kinds.into_iter().map(Into::into).collect();
         self
     }
 
@@ -788,6 +807,28 @@ impl PinSet {
         } else {
             PinCheck::Refused(reasons.join("; "))
         }
+    }
+
+    /// The kinds the owner approved a script library to reach: those of the entry that accepts it, sorted and
+    /// without repeats; none when no entry does.
+    #[cfg_attr(not(feature = "daemon"), allow(dead_code))]
+    pub(crate) fn reach_digested(
+        &self,
+        file: &str,
+        sha256: &[u8; 32],
+        signature: Option<&[u8]>,
+        verify: &SignatureCheck<'_>,
+    ) -> Vec<String> {
+        let mut reach: Vec<String> = self
+            .libraries
+            .iter()
+            .filter(|entry| entry.file == file)
+            .find(|entry| entry.accepts(&[], sha256, signature, verify).is_ok())
+            .map(|entry| entry.reach.clone())
+            .unwrap_or_default();
+        reach.sort();
+        reach.dedup();
+        reach
     }
 }
 

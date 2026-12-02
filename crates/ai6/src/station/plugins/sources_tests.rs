@@ -1173,3 +1173,55 @@ fn source_settings_that_name_libraries_are_dropped_and_reported() {
     assert!(plugins.has_provider("echo_source_echo"));
     assert!(!plugins.has_provider("rogue_rogue"), "{summary:?}");
 }
+
+/// What `check_scripts` says of the library in `dir` under `pins`, on the `report` profile (which loads an
+/// unpinned library too): the kinds its code may reach.
+fn reach_under(dir: &Path, pins: PinSet) -> Vec<String> {
+    let policy = PluginPolicy::new(Some(pins), dir).with_profile(PluginProfile::Report);
+    let mut summary = PluginScanSummary::default();
+    let mut found = BTreeMap::new();
+    let mut held = Vec::new();
+    let accepted = super::sources::check_scripts(
+        &paths_of(dir),
+        &policy,
+        false,
+        &mut summary,
+        &mut found,
+        &mut held,
+    );
+    assert_eq!(accepted.len(), 1, "{summary:?}");
+    accepted[0].reach.clone()
+}
+
+#[test]
+fn a_script_library_reaches_the_kinds_its_pin_approves_and_none_otherwise() {
+    let scratch = tempfile::tempdir().unwrap();
+    let manifest = js_library(scratch.path());
+    let pin = pin_entry(&manifest).unwrap();
+    assert!(
+        reach_under(scratch.path(), PinSet::new().with_library(pin.clone())).is_empty(),
+        "a pin that names no reach approves none"
+    );
+    assert_eq!(
+        reach_under(
+            scratch.path(),
+            PinSet::new().with_library(pin.clone().with_reach([
+                "ai6_secret",
+                "ai6_source",
+                "ai6_secret"
+            ]))
+        ),
+        ["ai6_secret", "ai6_source"],
+        "sorted, with no repeat"
+    );
+    assert!(
+        reach_under(scratch.path(), PinSet::new()).is_empty(),
+        "a library no pin accepts reaches nothing, though the profile loads it"
+    );
+    let other = LibraryPin::digest("secret_echo.guatiao", library_pin(b"another build"))
+        .with_reach(["ai6_secret"]);
+    assert!(
+        reach_under(scratch.path(), PinSet::new().with_library(other)).is_empty(),
+        "a pin of other bytes approves nothing for these"
+    );
+}

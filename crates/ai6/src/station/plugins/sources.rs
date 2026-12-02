@@ -661,6 +661,9 @@ pub(super) struct Accepted {
     pub shown: String,
     /// The `type` it names.
     pub serves: String,
+    /// The provider kinds its pin record lets its code see and call through its host: none for a library no pin
+    /// accepts, whatever the profile loads.
+    pub reach: Vec<String>,
 }
 
 /// A source file `scan` accepted.
@@ -744,6 +747,13 @@ pub(super) fn check_scripts(
             signature.as_deref(),
             &verify_ed25519,
         );
+        let reach = if matches!(check, PinCheck::Accepted(_)) {
+            policy
+                .pins
+                .reach_digested(&script.file, &sha256, signature.as_deref(), &verify_ed25519)
+        } else {
+            Vec::new()
+        };
         let verdict = match &check {
             PinCheck::Accepted(held) => format!("accepted: {held}"),
             PinCheck::Unpinned => "unpinned".to_owned(),
@@ -778,6 +788,7 @@ pub(super) fn check_scripts(
                             manifest: served,
                             shown,
                             serves: script.serves,
+                            reach,
                         });
                     }
                     Err(error) => summary.failed.push(format!(
@@ -822,6 +833,7 @@ pub(super) fn check_scripts(
                     manifest,
                     shown,
                     serves: script.serves,
+                    reach: Vec::new(),
                 });
             }
             (_, PinCheck::Refused(why)) => {
@@ -834,12 +846,14 @@ pub(super) fn check_scripts(
                     manifest,
                     shown,
                     serves: script.serves,
+                    reach: Vec::new(),
                 });
             }
             _ => accepted.push(Accepted {
                 manifest,
                 shown,
                 serves: script.serves,
+                reach,
             }),
         }
     }
@@ -1212,14 +1226,24 @@ pub(super) fn serve(
         }
     }
     let mut added = false;
+    // The names a source was added under (a copy of the file for each reach but the first) and what to show.
+    let mut named: Vec<(String, String)> = Vec::new();
     for source in sources {
-        let manifests: Vec<Value> = scripts
+        // A source's libraries share one host scope, so the libraries are served by one source per set of
+        // kinds their pins approve.
+        let mut groups: BTreeMap<&[String], Vec<Value>> = BTreeMap::new();
+        for script in scripts
             .iter()
             .filter(|script| script.serves == source.serves)
-            .filter_map(|script| script.manifest.to_str())
-            .map(|path| Value::from(path.to_owned()))
-            .collect();
-        if manifests.is_empty() {
+        {
+            if let Some(path) = script.manifest.to_str() {
+                groups
+                    .entry(script.reach.as_slice())
+                    .or_default()
+                    .push(Value::from(path.to_owned()));
+            }
+        }
+        if groups.is_empty() {
             continue;
         }
         let mut config = settings
@@ -1245,20 +1269,46 @@ pub(super) fn serve(
                 source.shown
             ));
         }
-        let list = |items: Vec<Value>| VecDeque::from(items).to_value();
-        let configured = list(manifests).and_then(|manifests| {
-            config.set("manifests", manifests);
-            list(vec![Value::from(kinds.display().to_string())]).map(|kinds| {
-                config.set("kinds", kinds);
-            })
-        });
-        if let Err(error) = configured {
-            summary.failed.push(format!("{}: {error}", source.shown));
-            continue;
-        }
-        match registry.add_source_file(&source.path, &config) {
-            Ok(_) => added = true,
-            Err(error) => summary.failed.push(format!("{}: {error}", source.shown)),
+        for (number, (reach, manifests)) in groups.into_iter().enumerate() {
+            let mut config = config.clone();
+            let list = |items: Vec<Value>| VecDeque::from(items).to_value();
+            let configured = list(manifests).and_then(|manifests| {
+                config.set("manifests", manifests);
+                list(vec![Value::from(kinds.display().to_string())]).map(|kinds| {
+                    config.set("kinds", kinds);
+                })
+            });
+            if let Err(error) = configured {
+                summary.failed.push(format!("{}: {error}", source.shown));
+                continue;
+            }
+            let path = if number == 0 {
+                source.path.clone()
+            } else {
+                match scoped_copy(kinds, number, &source.path) {
+                    Ok(path) => path,
+                    Err(error) => {
+                        summary.failed.push(format!(
+                            "{}: the source file could not be copied for libraries of another reach: {error}",
+                            source.shown
+                        ));
+                        continue;
+                    }
+                }
+            };
+            match registry.add_source_file(&path, &config) {
+                Ok(name) => {
+                    // Before the first refresh opens a library: nothing a library holds widens this.
+                    let kinds: Vec<&str> = reach.iter().map(String::as_str).collect();
+                    if let Err(error) = registry.scope_source(&name, &kinds) {
+                        summary.failed.push(format!("{}: {error}", source.shown));
+                        continue;
+                    }
+                    named.push((name, source.shown.clone()));
+                    added = true;
+                }
+                Err(error) => summary.failed.push(format!("{}: {error}", source.shown)),
+            }
         }
     }
     if !added {
@@ -1268,10 +1318,10 @@ pub(super) fn serve(
     let shown = |name: &str, id: &str| format!("{id} (a {name} library)");
     for served in &refreshed.loaded {
         summary.loaded.push(shown(
-            sources
+            named
                 .iter()
-                .find(|source| source.path.display().to_string() == served.source)
-                .map_or(served.source.as_str(), |source| source.shown.as_str()),
+                .find(|(name, _)| *name == served.source)
+                .map_or(served.source.as_str(), |(_, shown)| shown.as_str()),
             &served.id,
         ));
     }
@@ -1292,6 +1342,27 @@ pub(super) fn serve(
     }
 }
 
+/// A copy of the source file `from` in a directory of its own beside the kind descriptions, so a source of the same
+/// type can serve libraries of another reach: a source is named by its path, and one path is one scope.
+fn scoped_copy(kinds: &Path, number: usize, from: &Path) -> std::io::Result<PathBuf> {
+    let name = from.file_name().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "a source file has a name")
+    })?;
+    let dir = kinds
+        .parent()
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "no directory for the copy",
+            )
+        })?
+        .join(format!("reach-{number}"));
+    std::fs::create_dir_all(&dir)?;
+    let to = dir.join(name);
+    std::fs::copy(from, &to)?;
+    Ok(to)
+}
+
 /// The manifests on `paths` with no check, as the `off` profile takes them.
 pub(super) fn unchecked(
     paths: &[PathBuf],
@@ -1307,6 +1378,7 @@ pub(super) fn unchecked(
                     manifest,
                     shown,
                     serves: script.serves,
+                    reach: Vec::new(),
                 });
             }
             Ok(_) => summary.skipped.push(format!(
