@@ -213,16 +213,14 @@ async fn a_recorded_mission_is_not_also_listed_as_pending() {
         .registry
         .check_in(
             "worker",
-            std::collections::BTreeMap::from([
-                ("operations".to_owned(), serde_json::json!(["G", "L"])),
-                (
-                    "queue".to_owned(),
-                    serde_json::json!([
-                        {"mission_id": "m-ended", "operation_id": "G", "state": "queued"},
-                        {"mission_id": "m-new", "operation_id": "G", "state": "queued"},
-                    ]),
-                ),
-            ]),
+            serde_json::from_value(serde_json::json!({
+                "operations": ["G", "L"],
+                "queue": [
+                    {"mission_id": "m-ended", "operation_id": "G", "state": "queued"},
+                    {"mission_id": "m-new", "operation_id": "G", "state": "queued"},
+                ]
+            }))
+            .unwrap(),
         )
         .unwrap();
     let again = restarted(&served).await;

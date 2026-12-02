@@ -437,19 +437,18 @@ pub(super) fn retired_agents(state: &DaemonState, operation: &str) -> Vec<String
 
 /// The roster's Agents whose retirement is due or near at `now`, for the check-in and the
 /// log: `{agent, retire_on, on_retire, status}` each.
-pub(super) fn retirements(roster: &Roster, now: i64) -> Vec<serde_json::Value> {
+pub(super) fn retirements(roster: &Roster, now: i64) -> Vec<crate::wire::AgentRetirement> {
     roster
         .agent_ids()
         .filter_map(|id| roster.agent(None, id).ok())
         .filter_map(|agent| {
             let status = agent.retirement(now);
-            (status != Retirement::Serving).then(|| {
-                serde_json::json!({
-                    "agent": agent.id,
-                    "retire_on": agent.retire_on,
-                    "on_retire": agent.on_retire.as_str(),
-                    "status": status.as_str(),
-                })
+            let retire_on = agent.retire_on?;
+            (status != Retirement::Serving).then_some(crate::wire::AgentRetirement {
+                agent: agent.id,
+                retire_on,
+                on_retire: agent.on_retire,
+                status,
             })
         })
         .collect()
@@ -573,14 +572,14 @@ pub(super) fn handler_notices(
 pub(super) fn log_retirements(roster: &Roster, now: i64) {
     for notice in retirements(roster, now) {
         eprintln!(
-            "ai6: Agent {} {} on {} (on_retire {})",
-            notice["agent"],
-            match notice["status"].as_str() {
-                Some("retiring") => "retires",
+            "ai6: Agent {:?} {} on {} (on_retire {})",
+            notice.agent,
+            match notice.status {
+                Retirement::Retiring => "retires",
                 _ => "retired",
             },
-            notice["retire_on"].as_str().unwrap_or_default(),
-            notice["on_retire"].as_str().unwrap_or_default(),
+            notice.retire_on,
+            notice.on_retire.as_str(),
         );
     }
 }
@@ -791,11 +790,11 @@ mod tests {
         super::super::publish_station_check_in(&state);
         let stations = state.intake.stations(std::time::Duration::MAX).unwrap();
         assert_eq!(
-            stations[0].info()["operation_lineage"],
+            serde_json::to_value(&stations[0].check_in().common.operation_lineage).unwrap(),
             serde_json::json!({"G": ["P", "ROOT"], "P": ["ROOT"], "ROOT": []})
         );
         // Only an Operation with a name is listed.
-        assert_eq!(stations[0].info()["operation_names"], serde_json::json!({}));
+        assert!(stations[0].check_in().common.operation_names.is_empty());
     }
 
     #[test]
@@ -833,7 +832,7 @@ mod tests {
         );
         let statuses: Vec<_> = super::retirements(&state.roster, state.clock.now())
             .into_iter()
-            .map(|notice| notice["status"].as_str().unwrap().to_owned())
+            .map(|notice| notice.status.as_str())
             .collect();
         assert_eq!(statuses, ["retired", "desk_duty"]);
 

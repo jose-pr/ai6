@@ -1288,7 +1288,8 @@ pub(crate) mod tests {
             registry
                 .check_in(
                     station,
-                    BTreeMap::from([("operations".to_owned(), serde_json::json!(operations))]),
+                    serde_json::from_value(serde_json::json!({ "operations": operations }))
+                        .unwrap(),
                 )
                 .unwrap();
         }
@@ -1881,15 +1882,13 @@ pub(crate) mod tests {
             .registry
             .check_in(
                 "host-1a2b3c4d",
-                BTreeMap::from([
-                    ("host".to_owned(), serde_json::json!("host")),
-                    (
-                        "operation_policies".to_owned(),
-                        serde_json::json!({"G": {
+                serde_json::from_value(serde_json::json!({
+                    "host": "host",
+                    "operation_policies": {"G": {
                             "operation": "G", "stations": ["host-1a2b3c4d", "worker"]
-                        }}),
-                    ),
-                ]),
+                    }}
+                }))
+                .unwrap(),
             )
             .unwrap();
         let create = |stations: serde_json::Value| {

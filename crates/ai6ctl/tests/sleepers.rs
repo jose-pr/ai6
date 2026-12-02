@@ -78,7 +78,7 @@ async fn start() -> (
     registry
         .check_in(
             "station-01",
-            BTreeMap::from([("operations".to_owned(), json!(["G"]))]),
+            serde_json::from_value(serde_json::json!({ "operations": ["G"] })).unwrap(),
         )
         .unwrap();
     let mut operation = Operation::new("G");

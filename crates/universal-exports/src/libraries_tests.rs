@@ -179,9 +179,8 @@ async fn a_library_a_station_found_is_approved_by_whoever_holds_plugin_manage_an
         .registry
         .check_in(
             "worker",
-            std::collections::BTreeMap::from([(
-                "found_libraries".to_owned(),
-                json!([
+            serde_json::from_value(serde_json::json!({
+                "found_libraries": [
                     found("ai6_signed.dll", &signed_digest, Some(&key)),
                     found("ai6_plain.dll", &plain_digest, None),
                     found("ai6_unnamed.dll", &plain_digest, Some(&stranger)),
@@ -189,8 +188,9 @@ async fn a_library_a_station_found_is_approved_by_whoever_holds_plugin_manage_an
                     found("ai6_bad.dll", "sha256:AB", None),
                     found("ai6\u{202e}lld.exe", &plain_digest, None),
                     found("../ai6_up.dll", &plain_digest, None),
-                ]),
-            )]),
+                ]
+            }))
+            .unwrap(),
         )
         .unwrap();
     let stored = |file: &str| {

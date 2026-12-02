@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ai6::{RegistryBackend, SourceFacts, StationRecord, published_sources};
+use ai6::{RegistryBackend, SourceFacts, StationRecord};
 
 use crate::SourceFactsFn;
 
@@ -23,7 +23,7 @@ pub fn published_source_facts(registry: Arc<dyn RegistryBackend>) -> SourceFacts
 /// Whether the check-in lists `operation` as one its Station has a checkout of or may place
 /// Missions of.
 fn serves(record: &StationRecord, operation: &str) -> bool {
-    let check_in = ai6_diptel::station::CheckIn::read(record.info());
+    let check_in = &record.check_in().common;
     [&check_in.operations, &check_in.runnable_operations]
         .into_iter()
         .any(|listed| listed.iter().any(|id| id == operation))
@@ -35,10 +35,15 @@ fn newest(records: &[StationRecord], operation: &str, instance: &str) -> Option<
         .iter()
         .filter(|record| serves(record, operation))
         .filter_map(|record| {
-            let mut sources = published_sources(record.info());
-            let published = sources.remove(operation)?.remove(instance)?;
-            Some((record.seen(), ai6::published_facts(&published)))
+            let published = record
+                .check_in()
+                .common
+                .source_facts
+                .as_ref()?
+                .get(operation)?
+                .get(instance)?;
+            Some((record.seen(), published))
         })
         .max_by(|left, right| left.0.total_cmp(&right.0))
-        .map(|(_, facts)| facts)
+        .map(|(_, published)| ai6::published_facts(published))
 }

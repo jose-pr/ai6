@@ -4,8 +4,6 @@
 //! Strict unless configured. Every value looser than `strict` is a weakening the Station
 //! prints at start.
 
-use std::collections::BTreeMap;
-
 use guatiao::{FromValue, Schema, ToValue};
 use guatiao_intake::Form;
 use serde::{Deserialize, Serialize};
@@ -492,13 +490,6 @@ pub fn published_facts(source: &PublishedSource) -> SourceFacts {
         intake_labels: source.intake_labels.clone(),
         ..SourceFacts::default()
     }
-}
-
-/// Reads what a check-in published; a key that is missing or does not read claims nothing.
-pub fn published_sources(info: &BTreeMap<String, serde_json::Value>) -> PublishedSources {
-    info.get(SOURCE_FACTS_KEY)
-        .and_then(|value| serde_json::from_value(value.clone()).ok())
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

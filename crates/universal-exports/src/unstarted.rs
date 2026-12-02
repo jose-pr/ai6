@@ -13,7 +13,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ai6::directorates::registry::backend::*;
-use ai6::wire::CheckIn;
 use ai6::{Authorizer as _, Person};
 
 use crate::compartments::CompartmentAccess;
@@ -129,10 +128,12 @@ fn read(
         found.insert(index, mission);
     }
 
-    for station in &stations {
+    for station in stations {
         let seen = station.seen();
-        let info = station.info();
-        for entry in CheckIn::failed_starts(info)
+        let station_id = station.station().to_owned();
+        let check_in = station.into_check_in();
+        for entry in check_in
+            .failed_starts
             .into_iter()
             .filter(|entry| may_read(&entry.operation_id))
         {
@@ -143,7 +144,7 @@ fn read(
                 failures: 0,
                 retry_at: None,
                 agent: entry.agent,
-                station: Some(station.station().to_owned()),
+                station: Some(station_id.clone()),
                 name: name_of(registry, &entry.mission_id),
                 at: Some(seen),
                 placement: false,
@@ -151,7 +152,8 @@ fn read(
             let (index, mission) = pending_mission(&entry.operation_id, &entry.mission_id, pending);
             found.entry(index).or_insert(mission);
         }
-        for entry in CheckIn::queue(info)
+        for entry in check_in
+            .queue
             .into_iter()
             .filter(|entry| may_read(&entry.operation_id))
         {
@@ -171,7 +173,7 @@ fn read(
                 failures: entry.failures,
                 retry_at: entry.retry_in_secs.map(|secs| seen + secs),
                 agent: entry.agent,
-                station: Some(station.station().to_owned()),
+                station: Some(station_id.clone()),
                 name: name_of(registry, &entry.mission_id),
                 at: Some(seen),
                 placement: false,

@@ -413,92 +413,29 @@ impl StationFacts {
     /// capacity, nothing running, no Theaters, handlers and resources unknown, and the
     /// default resource limits.
     pub fn from_record(record: &StationRecord, now: f64, window: Duration, load: usize) -> Self {
-        let info = StationInfo::of_record(record.info());
-        let check_in = ai6_diptel::station::CheckIn::read(record.info());
+        let check_in = record.check_in();
+        let common = &check_in.common;
         let silent = (now - record.seen()).max(0.0);
         Self {
             station: record.station().to_owned(),
             healthy: silent <= window.as_secs_f64(),
             silent_for: silent as u64,
-            roles: check_in.roles,
-            capacity: check_in.capacity,
+            roles: common.roles.clone(),
+            capacity: common.capacity,
             load,
-            running: check_in.running,
-            labels: check_in.labels,
-            checkouts: check_in.operations,
-            handlers: check_in.handlers,
-            theaters: info.theaters,
-            resources: info.resources,
-            limits: info.resource_limits,
-            declined: info
+            running: common.running,
+            labels: common.labels.clone(),
+            checkouts: common.operations.clone(),
+            handlers: common.handlers.clone(),
+            theaters: check_in.theaters.clone().unwrap_or_default(),
+            resources: check_in.resources.clone(),
+            limits: check_in.resource_limits.unwrap_or_default(),
+            declined: check_in
                 .declined
-                .into_iter()
-                .filter(|(_, until)| *until > now)
-                .map(|(key, _)| key)
+                .iter()
+                .filter(|(_, until)| **until > now)
+                .map(|(key, _)| key.clone())
                 .collect(),
-        }
-    }
-}
-
-/// What a Station publishes at check-in that placement reads and that is made of this crate's
-/// own types, one declaration for the publisher ([`StationInfo::write_to`]) and the reader
-/// ([`StationInfo::of_record`]). Its plain-data keys (roles, capacity, handlers, ...) are
-/// `ai6_diptel::station::CheckIn`'s.
-///
-/// A key that is missing or does not read claims nothing: no Theaters, resources unknown, and
-/// the default resource limits.
-#[non_exhaustive]
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
-pub struct StationInfo {
-    /// Theaters it reaches.
-    pub theaters: Vec<TheaterSummary>,
-    /// Its host's CPU and memory; `None` when not sampled.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub resources: Option<Resources>,
-    /// When it and its Theaters are too short of resources for new Missions.
-    pub resource_limits: ResourceLimits,
-    /// The briefs it gave back, by Registry key, and until when (Unix seconds).
-    #[serde(skip)]
-    pub declined: BTreeMap<String, f64>,
-}
-
-impl guatiao::ToValue for StationInfo {
-    fn to_value_in(&self, alloc: guatiao::Alloc) -> Result<guatiao::Value, guatiao::ValueError> {
-        guatiao_serde::adapt::to_value_in(self, alloc)
-    }
-}
-
-impl guatiao::FromValue for StationInfo {
-    const KINDS: guatiao::Kinds = guatiao::Kinds::MAP;
-
-    fn from_value(value: &guatiao::Value) -> Result<Self, guatiao::MapError> {
-        let map = <&guatiao::Map>::try_from(value)?;
-        fn nested<T: serde::de::DeserializeOwned>(map: &guatiao::Map, key: &str) -> Option<T> {
-            guatiao_serde::adapt::from_value(map.get(key)?).ok()
-        }
-        Ok(Self {
-            theaters: nested(map, "theaters").unwrap_or_default(),
-            resources: nested(map, "resources"),
-            resource_limits: nested(map, "resource_limits").unwrap_or_default(),
-            declined: nested(map, "declined").unwrap_or_default(),
-        })
-    }
-}
-
-impl StationInfo {
-    /// What a Registry check-in says.
-    pub fn of_record(info: &BTreeMap<String, serde_json::Value>) -> Self {
-        let document = serde_json::Value::Object(info.clone().into_iter().collect());
-        guatiao_serde::from_serde(&document)
-            .ok()
-            .and_then(|value| <Self as guatiao::FromValue>::from_value(&value).ok())
-            .unwrap_or_default()
-    }
-
-    /// Writes its keys into a check-in under the names `of_record` reads.
-    pub fn write_to(&self, info: &mut BTreeMap<String, serde_json::Value>) {
-        if let Ok(serde_json::Value::Object(keys)) = serde_json::to_value(self) {
-            info.extend(keys);
         }
     }
 }
@@ -1216,57 +1153,27 @@ mod tests {
     }
 
     #[test]
-    fn what_a_station_publishes_is_what_placement_reads_and_a_key_that_does_not_read_claims_nothing()
-     {
-        let info = StationInfo {
-            resources: Some(Resources::default()),
-            theaters: vec![TheaterSummary::local()],
-            ..StationInfo::default()
-        };
-        let mut published = BTreeMap::new();
-        info.write_to(&mut published);
-        let check_in = ai6_diptel::station::CheckIn {
-            roles: vec!["execution".to_owned()],
-            capacity: 3,
-            ..Default::default()
-        };
-        check_in.write_to(&mut published);
-        assert_eq!(StationInfo::of_record(&published), info);
-        published.insert("capacity".to_owned(), serde_json::json!("many"));
-        published.insert("resources".to_owned(), serde_json::json!("not resources"));
-        published.insert("declined".to_owned(), serde_json::json!({"k": 5.0}));
-        let read = StationInfo::of_record(&published);
-        let check_in = ai6_diptel::station::CheckIn::read(&published);
-        assert_eq!((check_in.capacity, read.resources), (0, None));
-        assert_eq!(check_in.roles, ["execution"], "the other keys still read");
-        assert_eq!(read.declined["k"], 5.0);
-    }
-
-    #[test]
     fn a_check_in_carries_resources_and_one_without_them_reads_as_unknown() {
         use crate::directorates::registry::backend::StationStore;
         use crate::directorates::registry::store::FileRegistry;
         let root = tempfile::tempdir().unwrap();
         let registry = FileRegistry::open(root.path());
-        let info = |resources: Option<serde_json::Value>| {
-            let mut info = BTreeMap::new();
-            if let Some(resources) = resources {
-                info.insert("resources".to_owned(), resources);
-            }
-            info
-        };
+        let check_in = |document| serde_json::from_value(document).unwrap();
         registry
             .check_in(
                 "new",
-                info(Some(serde_json::json!({
+                check_in(serde_json::json!({"resources": {
                     "cpus": 8.0, "cpu_percent": 12.5, "memory_total_mb": 16384,
                     "memory_available_mb": 9000, "sampled_at": 1_700_000_000
-                }))),
+                }})),
             )
             .unwrap();
-        registry.check_in("old", info(None)).unwrap();
+        registry.check_in("old", Default::default()).unwrap();
         registry
-            .check_in("odd", info(Some(serde_json::json!("not resources"))))
+            .check_in(
+                "odd",
+                check_in(serde_json::json!({"resources": "not resources"})),
+            )
             .unwrap();
         let facts: BTreeMap<String, StationFacts> = registry
             .stations(Duration::MAX)

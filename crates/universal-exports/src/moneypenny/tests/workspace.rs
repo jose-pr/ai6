@@ -259,15 +259,13 @@ async fn her_refusals_tool_answers_with_the_refusal_its_revision_and_the_editor_
         .registry
         .check_in(
             "worker",
-            BTreeMap::from([
-                ("operations".to_owned(), json!(["G"])),
-                ("capacity".to_owned(), json!(4)),
-                (
-                    "config".to_owned(),
-                    json!({"revision": "77",
-                           "refused": ["configuration revision 78: the roster does not parse"]}),
-                ),
-            ]),
+            serde_json::from_value(serde_json::json!({
+                "operations": ["G"],
+                "capacity": 4,
+                "config": {"revision": "77",
+                    "refused": ["configuration revision 78: the roster does not parse"]}
+            }))
+            .unwrap(),
         )
         .unwrap();
     let (_app, job) = accepted(

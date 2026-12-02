@@ -235,7 +235,7 @@ pub(super) fn declined_here(state: &DaemonState, now: f64) -> BTreeMap<String, f
 
 /// How many Runs this Station holds, and how many of them made progress within
 /// `[scheduler] claim_progress`.
-pub(super) fn sessions(state: &DaemonState) -> (usize, usize) {
+fn run_counts(state: &DaemonState) -> (usize, usize) {
     let limit = state.station.limits().scheduler.claim_progress;
     let runs = lock_runs(state);
     let progressing = runs
@@ -398,7 +398,9 @@ pub(super) fn settle_poll_board(state: &DaemonState, is_headquarters: bool) {
 
 /// Each Source's polls, for the check-in: when one last finished, whether any has run, and the
 /// step the last one failed at.
-pub(super) fn source_polls(state: &DaemonState) -> Vec<serde_json::Value> {
+pub(super) fn source_polls(state: &DaemonState) -> Vec<crate::wire::SourcePollLiveness> {
+    use crate::wire::{SourcePollLiveness, SourcePollState};
+
     let now = unix_now();
     state
         .charges
@@ -407,10 +409,10 @@ pub(super) fn source_polls(state: &DaemonState) -> Vec<serde_json::Value> {
         .into_iter()
         .map(|(source, health)| {
             let phase = match (&health.failed, health.started, health.completed) {
-                (_, None, None) => "never_ran",
-                (Some(_), None, _) => "failed",
-                (_, Some(_), _) => "running",
-                (None, None, Some(_)) => "ok",
+                (_, None, None) => SourcePollState::NeverRan,
+                (Some(_), None, _) => SourcePollState::Failed,
+                (_, Some(_), _) => SourcePollState::Running,
+                (None, None, Some(_)) => SourcePollState::Ok,
             };
             // The Registry keeps the cursor under the Operation and the Source's name.
             let cursor_updated = source.split_once('/').and_then(|(operation, name)| {
@@ -420,15 +422,15 @@ pub(super) fn source_polls(state: &DaemonState) -> Vec<serde_json::Value> {
                     .ok()
                     .flatten()
             });
-            serde_json::json!({
-                "source": source,
-                "every": health.every,
-                "last_completed": health.completed,
-                "state": phase,
-                "failed": health.failed,
-                "cursor_updated": cursor_updated,
-                "cursor_age_secs": cursor_updated.map(|updated| (now - updated).max(0.0)),
-            })
+            SourcePollLiveness {
+                source,
+                every: health.every,
+                last_completed: health.completed,
+                state: phase,
+                failed: health.failed,
+                cursor_updated,
+                cursor_age_secs: cursor_updated.map(|updated| (now - updated).max(0.0)),
+            }
         })
         .collect()
 }
@@ -574,7 +576,7 @@ pub(super) fn degradations(state: &DaemonState) -> Vec<Degradation> {
             vec!["operator controls (cancel, retry, resume, interrupt)".to_owned()],
         ));
     }
-    let (running, progressing) = sessions(state);
+    let (running, progressing) = run_counts(state);
     if running > 0 && progressing == 0 {
         found.push(Degradation::new(
             "sessions",
@@ -660,38 +662,27 @@ pub(super) fn run_canaries_with(state: &DaemonState, now: f64, build: &TrackerBu
 }
 
 /// The facts of this Station's liveness the check-in carries.
-pub(super) fn check_in_facts(state: &DaemonState, info: &mut BTreeMap<String, serde_json::Value>) {
-    let (running, progressing) = sessions(state);
-    info.insert(
-        "sessions".to_owned(),
-        serde_json::json!({"running": running, "progressing": progressing}),
-    );
-    info.insert(
-        "source_polls".to_owned(),
-        serde_json::json!(source_polls(state)),
-    );
-    if let Some(control) = lock(&CONTROL_LOOPS).get(&state.station_id) {
-        info.insert(
-            "controls".to_owned(),
-            serde_json::json!({
-                "processed": control.processed,
-                "failed_back": control.failed_back,
-                "heartbeat": control.beat,
-            }),
-        );
-    }
-    let charges = state.charges.turn_ages(unix_now());
-    if !charges.is_empty() {
-        info.insert("charges".to_owned(), serde_json::json!(charges));
-    }
-    let orphans = orphaned(state);
-    if !orphans.is_empty() {
-        info.insert("orphaned".to_owned(), serde_json::json!(orphans));
-    }
-    let declined = declined_here(state, unix_now());
-    if !declined.is_empty() {
-        info.insert("declined".to_owned(), serde_json::json!(declined));
-    }
+pub(super) fn check_in_facts(state: &DaemonState, check_in: &mut crate::wire::CheckIn) {
+    use crate::wire::{ControlLiveness, RunLiveness};
+
+    let (running, progressing) = run_counts(state);
+    check_in.run_liveness = Some(RunLiveness {
+        running,
+        progressing,
+    });
+    check_in.source_polls = Some(source_polls(state));
+    check_in.controls =
+        lock(&CONTROL_LOOPS)
+            .get(&state.station_id)
+            .map(|control| ControlLiveness {
+                processed: control.processed,
+                failed_back: control.failed_back,
+                heartbeat: control.beat,
+            });
+    let now = unix_now();
+    check_in.charges = state.charges.turn_ages(now);
+    check_in.orphaned = orphaned(state);
+    check_in.declined = declined_here(state, now);
 }
 
 #[cfg(test)]
@@ -840,8 +831,8 @@ mod tests {
             .unwrap_or_else(|| panic!("{degraded:?}"));
         assert_eq!(poll.subject, "G/gh");
         let facts = source_polls(&state);
-        assert_eq!(facts[0]["source"], "G/gh");
-        assert!(facts[0]["last_completed"].as_f64().is_some());
+        assert_eq!(facts[0].source, "G/gh");
+        assert!(facts[0].last_completed.is_some());
 
         state.charges.polls.end("G/gh", unix_now(), None);
         assert!(
@@ -854,7 +845,7 @@ mod tests {
 
     #[test]
     fn a_source_that_never_polled_reads_never_ran_and_a_failed_delivery_names_its_step() {
-        use crate::station::sources::{PollFailure, PollStep};
+        use crate::wire::{PollFailure, PollStep, SourcePollState};
         let root = tempfile::tempdir().unwrap();
         let state = station(root.path());
         let polls = &state.charges.polls;
@@ -872,16 +863,19 @@ mod tests {
         );
         polls.begin("G/fine", Duration::from_secs(60), now);
         polls.end("G/fine", now, None);
-        let facts: std::collections::BTreeMap<String, serde_json::Value> = source_polls(&state)
+        let facts: std::collections::BTreeMap<_, _> = source_polls(&state)
             .into_iter()
-            .map(|fact| (fact["source"].as_str().unwrap().to_owned(), fact))
+            .map(|fact| (fact.source.clone(), fact))
             .collect();
-        assert_eq!(facts["G/new"]["state"], "never_ran");
-        assert_eq!(facts["G/busy"]["state"], "running");
-        assert_eq!(facts["G/fine"]["state"], "ok");
-        assert_eq!(facts["G/gh"]["state"], "failed");
-        assert_eq!(facts["G/gh"]["failed"]["step"], "deliver");
-        assert!(facts["G/fine"]["failed"].is_null());
+        assert_eq!(facts["G/new"].state, SourcePollState::NeverRan);
+        assert_eq!(facts["G/busy"].state, SourcePollState::Running);
+        assert_eq!(facts["G/fine"].state, SourcePollState::Ok);
+        assert_eq!(facts["G/gh"].state, SourcePollState::Failed);
+        assert_eq!(
+            facts["G/gh"].failed.as_ref().unwrap().step,
+            PollStep::Deliver
+        );
+        assert!(facts["G/fine"].failed.is_none());
 
         let degraded = degradations(&state);
         let poll = degraded
@@ -904,21 +898,23 @@ mod tests {
             .charges
             .polls
             .expect("G/gh", Duration::from_secs(60), unix_now());
-        let mut info = std::collections::BTreeMap::new();
-        check_in_facts(&state, &mut info);
-        assert!(info["source_polls"][0]["cursor_updated"].is_null());
-        assert!(info["source_polls"][0]["cursor_age_secs"].is_null());
+        let mut check_in = crate::wire::CheckIn::default();
+        check_in_facts(&state, &mut check_in);
+        let poll = &check_in.source_polls.as_ref().unwrap()[0];
+        assert!(poll.cursor_updated.is_none());
+        assert!(poll.cursor_age_secs.is_none());
 
         state
             .intake
             .set_source_cursor("G", "gh", "2026-01-01")
             .unwrap();
-        let mut info = std::collections::BTreeMap::new();
-        check_in_facts(&state, &mut info);
-        let age = info["source_polls"][0]["cursor_age_secs"].as_f64().unwrap();
+        let mut check_in = crate::wire::CheckIn::default();
+        check_in_facts(&state, &mut check_in);
+        let poll = &check_in.source_polls.as_ref().unwrap()[0];
+        let age = poll.cursor_age_secs.unwrap();
         assert!((0.0..60.0).contains(&age), "{age}");
 
-        assert!(!info.contains_key("charges"), "no charge runs here");
+        assert!(check_in.charges.is_empty(), "no charge runs here");
     }
 
     #[test]

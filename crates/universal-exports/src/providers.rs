@@ -57,11 +57,6 @@ pub(crate) struct Wanted {
     kind: Option<String>,
 }
 
-/// The catalog a Station last published, empty when it publishes none.
-pub(crate) fn published(info: &BTreeMap<String, serde_json::Value>) -> Vec<ProviderEntry> {
-    ai6::wire::CheckIn::providers(info)
-}
-
 /// `GET /v1/user/stations/{id}/providers`: needs `station.read` on the Station; the gateway's
 /// own, under the id `gateway`, need `config.read` on `config:unex`.
 pub(crate) async fn of_host(
@@ -84,7 +79,7 @@ pub(crate) async fn of_host(
     let station = ensure_station_registered(&registry, &host).await?;
     Ok(Json(HostProviders {
         host,
-        providers: filtered(published(station.info()), &wanted),
+        providers: filtered(station.into_check_in().providers, &wanted),
     }))
 }
 
@@ -111,8 +106,13 @@ pub(crate) async fn every_host(
     .await
     .map_err(|_| ApiError::internal())??;
     let mut reports: Vec<(String, Vec<ProviderEntry>)> = records
-        .iter()
-        .map(|record| (record.station().to_owned(), published(record.info())))
+        .into_iter()
+        .map(|record| {
+            (
+                record.station().to_owned(),
+                record.into_check_in().providers,
+            )
+        })
         .collect();
     reports.push((GATEWAY.to_owned(), gateway.own_providers.to_vec()));
     reports.sort_by(|left, right| left.0.cmp(&right.0));

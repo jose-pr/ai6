@@ -1162,10 +1162,11 @@ mod tests {
             degraded(&state).is_some(),
             "the Station says so at check-in"
         );
-        let mut facts = std::collections::BTreeMap::new();
+        let mut facts = crate::wire::CheckIn::default();
         health::check_in_facts(&state, &mut facts);
-        assert_eq!(facts["controls"]["processed"], 1);
-        assert_eq!(facts["controls"]["failed_back"], 1);
+        let controls = facts.controls.unwrap();
+        assert_eq!(controls.processed, 1);
+        assert_eq!(controls.failed_back, 1);
 
         assert_eq!(send("fine").await, ControlOutcome::applied("done"));
         assert!(

@@ -1,7 +1,6 @@
 //! Listing an MCP server's tools through the gateway, and reading the overlays the Stations hold:
 //! who may ask, that a Station's answer reaches the caller, and what is audited.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ai6::directorates::registry::backend::*;
@@ -195,17 +194,17 @@ async fn the_overlays_each_station_reported_are_listed_and_carry_no_path() {
         .registry
         .check_in(
             "worker",
-            BTreeMap::from([(
-                "overlays".to_owned(),
-                json!([{
-                    "name": "tools",
-                    "digest": "sha256:abc",
-                    "skills": ["review"],
-                    "has_bin": true,
-                    "has_python": false,
-                    "at": 5.0,
-                }]),
-            )]),
+            serde_json::from_value(serde_json::json!({
+                "overlays": [{
+                        "name": "tools",
+                        "digest": "sha256:abc",
+                        "skills": ["review"],
+                        "has_bin": true,
+                        "has_python": false,
+                        "at": 5.0,
+                }]
+            }))
+            .unwrap(),
         )
         .unwrap();
     let listed: serde_json::Value = reqwest::Client::new()

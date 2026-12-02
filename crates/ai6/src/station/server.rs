@@ -106,7 +106,6 @@ use crate::directorates::m::limits::{
 use crate::directorates::m::mission::{
     Denial, LaunchManifest, Mission, MissionError, MissionState, MissionStore, RunHold,
 };
-use crate::directorates::m::placement::StationInfo;
 use crate::directorates::m::placement::{
     self, Degradation, ExecutionMode, OperationPolicy, PlacementChoice, PlacementRequest,
     ResourceLimits, StationFacts,
@@ -2969,7 +2968,6 @@ fn publish_station_check_in(state: &DaemonState) {
         .map(|role| role.as_str())
         .collect::<Vec<_>>();
     let agent_roles = state.roster.roles().cloned().collect::<Vec<_>>();
-    let mut info = BTreeMap::new();
     let mut check_in = crate::wire::CheckIn {
         common: ai6_diptel::station::CheckIn {
             host: Some(host.clone()),
@@ -2992,10 +2990,7 @@ fn publish_station_check_in(state: &DaemonState) {
         Err(error) => eprintln!("ai6: could not encode Station role catalog: {error}"),
     }
     // Another Station placing work here leaves these out of this Station's load.
-    info.insert(
-        "waiting_missions".to_owned(),
-        serde_json::json!(waiting_missions(state).unwrap_or_default()),
-    );
+    check_in.waiting_missions = Some(waiting_missions(state).unwrap_or_default());
     check_in.common.runnable_operations = runnable.clone();
     // Every roster Operation's ancestors, nearest first, so Universal Exports can authorize
     // down the tree of Operations without a roster of its own.
@@ -3049,10 +3044,7 @@ fn publish_station_check_in(state: &DaemonState) {
         ),
         Err(error) => eprintln!("ai6: could not encode the Source facts: {error}"),
     }
-    info.insert(
-        "retirements".to_owned(),
-        serde_json::json!(agents::retirements(&state.roster, state.clock.now())),
-    );
+    check_in.retirements = Some(agents::retirements(&state.roster, state.clock.now()));
     check_in.agent_clearances = agents::clearances(state);
     check_in.models = state.models.found();
     check_in.overlays = Some(overlay_desk::stored_report(state));
@@ -3079,7 +3071,7 @@ fn publish_station_check_in(state: &DaemonState) {
     check_in.providers = provider_catalog(state);
     check_in.found_libraries = found_libraries(state);
     check_in.degraded = health::degradations(state);
-    health::check_in_facts(state, &mut info);
+    health::check_in_facts(state, &mut check_in);
     let mut theaters = state
         .transports
         .summaries(station_terminal(state, HarnessStdio::Terminal).is_ok());
@@ -3087,13 +3079,9 @@ fn publish_station_check_in(state: &DaemonState) {
     for theater in &mut theaters {
         theater.runs = running.get(&theater.id).copied().unwrap_or_default();
     }
-    StationInfo {
-        theaters,
-        resources: Some(crate::station::resources::sample()),
-        resource_limits: state.resource_limits(),
-        declined: BTreeMap::new(),
-    }
-    .write_to(&mut info);
+    check_in.theaters = Some(theaters);
+    check_in.resources = Some(crate::station::resources::sample());
+    check_in.resource_limits = Some(state.resource_limits());
     check_in.common.roles = roles.iter().map(|role| (*role).to_owned()).collect();
     check_in.common.capacity = if state.station.roles.contains(&StationRole::Execution) {
         state.mission_capacity()
@@ -3124,15 +3112,8 @@ fn publish_station_check_in(state: &DaemonState) {
     check_in.queue = queue_entries(state);
     check_in.failed_starts = failed_start_entries(state);
     check_in.head_of_station = head_of_station::latest_report(state);
-    check_in.write_to(&mut info);
-    let intake_non_default = crate::station::sources::intake_non_defaults(&state.roster);
-    if !intake_non_default.is_empty() {
-        info.insert(
-            "intake_non_default".to_owned(),
-            serde_json::json!(intake_non_default),
-        );
-    }
-    if let Err(error) = state.intake.check_in(&state.station_id, info) {
+    check_in.intake_non_default = crate::station::sources::intake_non_defaults(&state.roster);
+    if let Err(error) = state.intake.check_in(&state.station_id, check_in) {
         eprintln!("ai6: Station check-in failed: {error}");
     }
 }
@@ -3923,21 +3904,12 @@ fn placement_of(
 /// its own in its check-in (`waiting_missions`).
 fn station_load(state: &DaemonState, leases: &[Lease], record: &StationRecord) -> usize {
     let station = record.station();
-    let waiting: BTreeSet<String> = if station == state.station_id {
-        match waiting_missions(state) {
-            Some(waiting) => waiting,
-            None => return leases.iter().filter(|l| l.station() == station).count(),
-        }
+    let local;
+    let waiting = if station == state.station_id {
+        local = waiting_missions(state);
+        local.as_ref()
     } else {
-        record
-            .info()
-            .get("waiting_missions")
-            .and_then(serde_json::Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(serde_json::Value::as_str)
-            .map(str::to_owned)
-            .collect()
+        record.check_in().waiting_missions.as_ref()
     };
     leases
         .iter()
@@ -3947,7 +3919,7 @@ fn station_load(state: &DaemonState, leases: &[Lease], record: &StationRecord) -
                 .meta()
                 .mission_id
                 .as_deref()
-                .is_none_or(|mission_id| !waiting.contains(mission_id))
+                .is_none_or(|mission_id| !waiting.is_some_and(|keys| keys.contains(mission_id)))
         })
         .count()
 }
@@ -3960,16 +3932,9 @@ fn waiting_everywhere(state: &DaemonState) -> BTreeSet<String> {
         if record.station() == state.station_id {
             continue;
         }
-        waiting.extend(
-            record
-                .info()
-                .get("waiting_missions")
-                .and_then(serde_json::Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(serde_json::Value::as_str)
-                .map(str::to_owned),
-        );
+        if let Some(waiting_here) = record.into_check_in().waiting_missions {
+            waiting.extend(waiting_here);
+        }
     }
     waiting
 }
@@ -13046,17 +13011,15 @@ queue = 1
         let stations = state.intake.stations(DEFAULT_LEASE).unwrap();
         assert_eq!(stations.len(), 1);
         assert_eq!(stations[0].station(), "test");
-        assert_eq!(stations[0].info()["platform"], std::env::consts::OS);
+        let check_in = stations[0].check_in();
         assert_eq!(
-            stations[0].info()["roles"],
-            serde_json::json!(["control", "execution"])
+            check_in.common.platform.as_deref(),
+            Some(std::env::consts::OS)
         );
-        assert_eq!(stations[0].info()["labels"]["station"], "test");
-        assert_eq!(
-            stations[0].info()["capacity"],
-            DEFAULT_MAX_CONCURRENT_MISSIONS
-        );
-        assert_eq!(stations[0].info()["running"], 0);
+        assert_eq!(check_in.common.roles, ["control", "execution"]);
+        assert_eq!(check_in.common.labels["station"], "test");
+        assert_eq!(check_in.common.capacity, DEFAULT_MAX_CONCURRENT_MISSIONS);
+        assert_eq!(check_in.common.running, 0);
         let resources = StationFacts::from_record(
             &stations[0],
             unix_now(),
@@ -13076,19 +13039,16 @@ queue = 1
                 .is_some_and(|(available, total)| available <= total),
             "{resources:?}"
         );
-        assert_eq!(stations[0].info()["operations"], serde_json::json!(["G"]));
-        let mut theaters = stations[0].info()["theaters"].clone();
+        assert_eq!(check_in.common.operations, ["G"]);
+        let mut theaters = check_in.theaters.clone().unwrap();
         // Another test's check-in can sample in between, so only the host's total is compared.
         assert_eq!(
-            theaters[0]
-                .as_object_mut()
-                .and_then(|local| local.remove("resources"))
-                .map(|local| local["memory_total_mb"].clone()),
-            Some(stations[0].info()["resources"]["memory_total_mb"].clone()),
+            theaters[0].resources.take().unwrap().memory_total_mb,
+            resources.memory_total_mb,
             "the local Theater carries the Station's own sample"
         );
         assert_eq!(
-            theaters,
+            serde_json::to_value(theaters).unwrap(),
             serde_json::json!([{
                 "id": "local", "access": "local", "labels": {},
                 "agents": "auto", "egress": "direct",
@@ -13099,14 +13059,13 @@ queue = 1
             }]),
             "a Station always reaches its own host as the local Theater, and says what it can do"
         );
-        assert_eq!(
-            stations[0].info()["operation_policies"]["G"]["checkout"],
-            true,
+        assert!(
+            check_in.operation_policy("G").unwrap().checkout,
             "the check-in carries each Operation's placement policy for previews"
         );
         assert_eq!(
-            stations[0].info()["handlers"],
-            serde_json::json!([
+            check_in.common.handlers.as_ref().unwrap().as_slice(),
+            [
                 "mock-agent",
                 "mock-author",
                 "mock-cables",
@@ -13127,7 +13086,7 @@ queue = 1
                 "mock-wake",
                 "mock-window",
                 "mock-window-compact",
-            ])
+            ]
         );
 
         schedule_intake_once(&state);
@@ -13288,8 +13247,11 @@ queue = 1
 
         publish_station_check_in(&state);
         assert_eq!(
-            state.intake.stations(DEFAULT_LEASE).unwrap()[0].info()["operations"],
-            serde_json::json!(["G"])
+            state.intake.stations(DEFAULT_LEASE).unwrap()[0]
+                .check_in()
+                .common
+                .operations,
+            ["G"]
         );
         schedule_intake_once(&state);
         let mission_id = brief.key();
@@ -13359,24 +13321,23 @@ queue = 1
         let intake = Arc::new(FileRegistry::open(&registry_dir));
         let info = |station: &str, roles: &[&str], gpu: Option<&str>, capacity: usize| {
             let mut labels = BTreeMap::from([
-                ("station".to_owned(), serde_json::json!(station)),
-                ("host".to_owned(), serde_json::json!(station)),
-                ("os".to_owned(), serde_json::json!("linux")),
+                ("station".to_owned(), station.to_owned()),
+                ("host".to_owned(), station.to_owned()),
+                ("os".to_owned(), "linux".to_owned()),
             ]);
             if let Some(gpu) = gpu {
-                labels.insert("gpu".to_owned(), serde_json::json!(gpu));
+                labels.insert("gpu".to_owned(), gpu.to_owned());
             }
-            BTreeMap::from([
-                ("roles".to_owned(), serde_json::json!(roles)),
-                ("labels".to_owned(), serde_json::json!(labels)),
-                ("capacity".to_owned(), serde_json::json!(capacity)),
-                ("running".to_owned(), serde_json::json!(0)),
-                ("operations".to_owned(), serde_json::json!([])),
-                (
-                    "theaters".to_owned(),
-                    serde_json::json!([crate::directorates::m::theaters::TheaterSummary::local()]),
-                ),
-            ])
+            crate::wire::CheckIn {
+                common: ai6_diptel::station::CheckIn {
+                    roles: roles.iter().map(|role| (*role).to_owned()).collect(),
+                    labels,
+                    capacity,
+                    ..Default::default()
+                },
+                theaters: Some(vec![crate::TheaterSummary::local()]),
+                ..Default::default()
+            }
         };
         intake
             .check_in("hq", info("hq", &["control"], None, 0))
@@ -13510,18 +13471,16 @@ queue = 1
             .intake
             .check_in(
                 station,
-                BTreeMap::from([
-                    ("roles".to_owned(), serde_json::json!(["execution"])),
-                    ("capacity".to_owned(), serde_json::json!(capacity)),
-                    ("running".to_owned(), serde_json::json!(running)),
-                    ("handlers".to_owned(), serde_json::json!(handlers)),
-                    (
-                        "theaters".to_owned(),
-                        serde_json::json!([
-                            crate::directorates::m::theaters::TheaterSummary::local()
-                        ]),
-                    ),
-                ]),
+                serde_json::from_value(serde_json::json!({
+                    "roles": ["execution"],
+                    "capacity": capacity,
+                    "running": running,
+                    "handlers": handlers,
+                    "theaters": [
+                        crate::directorates::m::theaters::TheaterSummary::local()
+                    ]
+                }))
+                .unwrap(),
             )
             .unwrap();
     }
@@ -13724,11 +13683,10 @@ theater = \"other-box\"
             ))
             .unwrap();
         publish_station_check_in(&state);
-        let info = state.intake.stations(DEFAULT_LEASE).unwrap()[0]
-            .info()
-            .clone();
-        assert_eq!(info["operations"], serde_json::json!(["G"]));
-        assert_eq!(info["runnable_operations"], serde_json::json!(["G", "R"]));
+        let stations = state.intake.stations(DEFAULT_LEASE).unwrap();
+        let check_in = stations[0].check_in();
+        assert_eq!(check_in.common.operations, ["G"]);
+        assert_eq!(check_in.common.runnable_operations, ["G", "R"]);
     }
 
     const PUBLISHED_SOURCES: &str = "sources = { gh = { provider = \"github\", repo = \"o/r\", \
@@ -13746,10 +13704,9 @@ handler = \"mock-agent\"
 ",
         );
         publish_station_check_in(&state);
-        let info = state.intake.stations(DEFAULT_LEASE).unwrap()[0]
-            .info()
-            .clone();
-        let published = crate::published_sources(&info);
+        let stations = state.intake.stations(DEFAULT_LEASE).unwrap();
+        let check_in = stations[0].check_in();
+        let published = check_in.common.source_facts.as_ref().unwrap();
         let instance = &published["G"]["gh"];
         assert_eq!(instance.provider, "github");
         assert_eq!(instance.web.as_deref(), Some("https://github.example/o/r"));
@@ -13767,10 +13724,9 @@ handler = \"mock-agent\"
 ",
         );
         publish_station_check_in(&state);
-        let info = state.intake.stations(DEFAULT_LEASE).unwrap()[0]
-            .info()
-            .clone();
-        let text = info[crate::SOURCE_FACTS_KEY].to_string();
+        let stations = state.intake.stations(DEFAULT_LEASE).unwrap();
+        let check_in = stations[0].check_in();
+        let text = serde_json::to_string(check_in.common.source_facts.as_ref().unwrap()).unwrap();
         assert!(text.contains("github.example"), "the facts were published");
         for secret in [
             "AI6_TEST_SOURCE_FACTS_NAME",

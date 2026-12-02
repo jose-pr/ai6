@@ -145,7 +145,7 @@ impl AgentView {
 /// What the Headquarters Station's check-in says of the roster.
 #[derive(Default)]
 struct Headquarters {
-    retirements: Vec<serde_json::Value>,
+    retirements: Vec<ai6::wire::AgentRetirement>,
     policies: BTreeMap<String, ai6::OperationPolicy>,
     clearances: BTreeMap<String, BTreeMap<String, ai6::wire::AgentClearance>>,
 }
@@ -161,16 +161,13 @@ impl Headquarters {
         Ok(stations
             .into_iter()
             .find(|station| station.station() == headquarters.station())
-            .map(|station| Self {
-                policies: ai6::wire::CheckIn::operation_policies(station.info())
-                    .unwrap_or_default(),
-                clearances: ai6::wire::CheckIn::agent_clearances(station.info()),
-                retirements: station
-                    .info()
-                    .get("retirements")
-                    .and_then(serde_json::Value::as_array)
-                    .cloned()
-                    .unwrap_or_default(),
+            .map(|station| {
+                let check_in = station.into_check_in();
+                Self {
+                    policies: check_in.operation_policies.unwrap_or_default(),
+                    clearances: check_in.agent_clearances,
+                    retirements: check_in.retirements.unwrap_or_default(),
+                }
             })
             .unwrap_or_default())
     }
@@ -257,8 +254,12 @@ impl Headquarters {
     fn retirement(&self, agent: &str) -> Option<RetirementNotice> {
         self.retirements
             .iter()
-            .find(|notice| notice.get("agent").and_then(serde_json::Value::as_str) == Some(agent))
-            .and_then(|notice| serde_json::from_value(notice.clone()).ok())
+            .find(|notice| notice.agent == agent)
+            .map(|notice| RetirementNotice {
+                retire_on: notice.retire_on.clone(),
+                on_retire: notice.on_retire.as_str().to_owned(),
+                status: notice.status.as_str().to_owned(),
+            })
     }
 }
 
@@ -703,7 +704,6 @@ pub(crate) async fn restore(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
 
     use ai6::directorates::registry::backend::*;
     use ai6::{AgentOutcome, AgentOutcomeReport};
@@ -746,16 +746,10 @@ mod tests {
             .registry
             .check_in(
                 "hq",
-                BTreeMap::from([
-                    (
-                        "operation_policies".to_owned(),
-                        serde_json::json!({"G": {"operation": "G", "agents": [{"id": "007"}, {"id": "008"}]}}),
-                    ),
-                    (
-                        "retirements".to_owned(),
-                        serde_json::json!([{"agent": "007", "retire_on": "2027-01-31", "on_retire": "desk", "status": "retiring"}]),
-                    ),
-                ]),
+                serde_json::from_value(serde_json::json!({
+                    "operation_policies": {"G": {"operation": "G", "agents": [{"id": "007"}, {"id": "008"}]}},
+                    "retirements": [{"agent": "007", "retire_on": "2027-01-31", "on_retire": "desk", "status": "retiring"}]
+                })).unwrap(),
             )
             .unwrap();
         for (key, outcome) in [
@@ -859,18 +853,17 @@ mod tests {
             .registry
             .check_in(
                 "hq",
-                BTreeMap::from([(
-                    "operation_policies".to_owned(),
-                    serde_json::json!({"G": {"operation": "G", "agents": [
-                        {"id": "no-missions", "handler": "claude", "model": "opus-5", "roles": ["secret-role"]},
-                        {"id": "changed", "handler": "codex", "model": "new-model"},
-                        {"id": "unset", "handler": "claude", "model": null},
-                        {"id": "routed", "handler": null, "model": null, "routes": [
-                            {"handler": "acp", "model": "grok-4.7", "pool": "grok-free"},
-                            {"handler": "claude", "model": "gemini-free"},
-                        ]},
-                    ]}}),
-                )]),
+                serde_json::from_value(serde_json::json!({
+                    "operation_policies": {"G": {"operation": "G", "agents": [
+                                {"id": "no-missions", "handler": "claude", "model": "opus-5", "roles": ["secret-role"]},
+                                {"id": "changed", "handler": "codex", "model": "new-model"},
+                                {"id": "unset", "handler": "claude", "model": null},
+                                {"id": "routed", "handler": null, "model": null, "routes": [
+                                        {"handler": "acp", "model": "grok-4.7", "pool": "grok-free"},
+                                        {"handler": "claude", "model": "gemini-free"},
+                                ]},
+                    ]}}
+                })).unwrap(),
             )
             .unwrap();
         served
@@ -1007,18 +1000,13 @@ mod tests {
             .registry
             .check_in(
                 "hq",
-                BTreeMap::from([
-                    (
-                        "operation_policies".to_owned(),
-                        serde_json::json!({"G": {"operation": "G", "agents": [{"id": "007"}]}}),
-                    ),
-                    (
-                        "agent_clearances".to_owned(),
-                        serde_json::json!({"G": {"007": {
-                            "clearance": "desk", "configured": "desk", "aliases": ["JamesBond"]
-                        }}}),
-                    ),
-                ]),
+                serde_json::from_value(serde_json::json!({
+                    "operation_policies": {"G": {"operation": "G", "agents": [{"id": "007"}]}},
+                    "agent_clearances": {"G": {"007": {
+                                "clearance": "desk", "configured": "desk", "aliases": ["JamesBond"]
+                    }}}
+                }))
+                .unwrap(),
             )
             .unwrap();
         let now = crate::unix_timestamp().ok().unwrap();
@@ -1269,11 +1257,11 @@ mod tests {
             .registry
             .check_in(
                 "hq",
-                BTreeMap::from([(
-                    "operation_policies".to_owned(),
-                    serde_json::json!({"G": {"operation": "G", "agents": [{"id": "007"}],
-                        "scorecard": {"window_days": 7, "small_sample": 2}}}),
-                )]),
+                serde_json::from_value(serde_json::json!({
+                    "operation_policies": {"G": {"operation": "G", "agents": [{"id": "007"}],
+                            "scorecard": {"window_days": 7, "small_sample": 2}}}
+                }))
+                .unwrap(),
             )
             .unwrap();
         attempt(&served, "m1", "007", "opus", "done", None);
@@ -1357,10 +1345,8 @@ mod tests {
             .registry
             .check_in(
                 "hq",
-                BTreeMap::from([(
-                    "operation_policies".to_owned(),
-                    serde_json::json!({"G": {"operation": "G", "agents": [{"id": "007"}]}}),
-                )]),
+                serde_json::from_value(serde_json::json!({ "operation_policies": {"G": {"operation": "G", "agents": [{"id": "007"}]}} }))
+                .unwrap(),
             )
             .unwrap();
         let before: serde_json::Value = agents(&served.base, &served.operator)
@@ -1400,10 +1386,8 @@ mod tests {
             .registry
             .check_in(
                 "hq",
-                BTreeMap::from([(
-                    "operation_policies".to_owned(),
-                    serde_json::json!({"G": {"operation": "G", "agents": [{"id": "007"}]}}),
-                )]),
+                serde_json::from_value(serde_json::json!({ "operation_policies": {"G": {"operation": "G", "agents": [{"id": "007"}]}} }))
+                .unwrap(),
             )
             .unwrap();
         let now = crate::unix_timestamp().ok().unwrap();

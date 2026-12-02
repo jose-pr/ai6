@@ -1,7 +1,6 @@
 //! The attention summary through the gateway: what is current, what is past, and what could
 //! not be checked.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -89,10 +88,11 @@ impl Fixture {
             .registry
             .check_in(
                 "worker",
-                BTreeMap::from([
-                    ("operations".to_owned(), json!(["G", "L"])),
-                    ("config".to_owned(), config),
-                ]),
+                serde_json::from_value(serde_json::json!({
+                    "operations": ["G", "L"],
+                    "config": config
+                }))
+                .unwrap(),
             )
             .unwrap();
     }
@@ -829,12 +829,13 @@ async fn titles_name_an_operation_by_its_name_and_by_its_id_when_it_has_none() {
         .registry
         .check_in(
             "worker",
-            BTreeMap::from([
-                ("operations".to_owned(), json!(["G", "L"])),
-                ("operation_lineage".to_owned(), json!({"G": [], "L": []})),
-                ("operation_names".to_owned(), json!({"G": "Guatiao"})),
-                ("config".to_owned(), json!({"revision": "79"})),
-            ]),
+            serde_json::from_value(serde_json::json!({
+                "operations": ["G", "L"],
+                "operation_lineage": {"G": [], "L": []},
+                "operation_names": {"G": "Guatiao"},
+                "config": {"revision": "79"}
+            }))
+            .unwrap(),
         )
         .unwrap();
     fixture.open_report("report-g", ReportScope::Operation("G".to_owned()), "In G");

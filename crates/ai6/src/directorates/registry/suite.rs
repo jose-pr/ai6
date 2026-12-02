@@ -60,6 +60,9 @@ pub(crate) trait TestRegistry: RegistryBackend {
     /// The stored text of the lease metadata of `key`.
     fn stored_lease_meta(&self, key: &str) -> Option<String>;
 
+    /// Inserts a historical Station row without going through check-in.
+    fn drop_station_row(&self, station: &str, record: &str);
+
     /// Whether records are stored as indented JSON (the file Registry) or compact (SQL).
     fn stores_indented_json(&self) -> bool;
 
@@ -126,6 +129,10 @@ macro_rules! clocked_runs {
 
             fn stored_lease_meta(&self, key: &str) -> Option<String> {
                 <$registry>::stored_lease_meta(self, key)
+            }
+
+            fn drop_station_row(&self, station: &str, record: &str) {
+                <$registry>::drop_station_row(self, station, record)
             }
 
             fn stores_indented_json(&self) -> bool {

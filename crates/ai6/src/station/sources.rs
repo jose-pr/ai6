@@ -9,6 +9,7 @@
 //! one stopped. Authorized sleepers queue their briefs from the same pass.
 
 use crate::TimelineDetailKey;
+use crate::wire::{PollFailure, PollStep};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -125,57 +126,6 @@ impl PollSummary {
     fn item_failed(&mut self, error: String) {
         self.failed_items += 1;
         self.first_failure.get_or_insert(error);
-    }
-}
-
-/// The step of a poll that failed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub(crate) enum PollStep {
-    /// The provider could not be built from its settings.
-    Build,
-    /// The stored cursor could not be read.
-    Cursor,
-    /// The provider's poll failed.
-    Fetch,
-    /// An item could not be taken by the Registry.
-    Deliver,
-    /// The new cursor could not be stored.
-    CursorStore,
-}
-
-impl PollStep {
-    /// The step's name in health and in degradation text.
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Build => "build",
-            Self::Cursor => "cursor",
-            Self::Fetch => "fetch",
-            Self::Deliver => "deliver",
-            Self::CursorStore => "cursor-store",
-        }
-    }
-}
-
-/// How a poll failed: the step and what it said.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct PollFailure {
-    pub(crate) step: PollStep,
-    pub(crate) error: String,
-}
-
-impl PollFailure {
-    fn at(step: PollStep, error: impl std::fmt::Display) -> Self {
-        Self {
-            step,
-            error: error.to_string(),
-        }
-    }
-}
-
-impl std::fmt::Display for PollFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} failed: {}", self.step.name(), self.error)
     }
 }
 

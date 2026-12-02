@@ -1,7 +1,6 @@
 //! The tree of Operations through the gateway: rules on a parent, hidden ancestors, subtree
 //! filters and the effective policy of a subordinate Operation.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -50,23 +49,15 @@ async fn serve() -> (String, oneshot::Sender<()>, tempfile::TempDir) {
     registry
         .check_in(
             "station-a",
-            BTreeMap::from([
-                (
-                    "operations".to_owned(),
-                    serde_json::json!(["SOUTH", "OTHER"]),
-                ),
-                (
-                    "operation_names".to_owned(),
-                    serde_json::json!({"SOUTH": "South Base", "BODYGUARD": "Hidden Name"}),
-                ),
-                (
-                    "operation_lineage".to_owned(),
-                    serde_json::json!({
-                        "BODYGUARD": [], "FORTITUDE": ["BODYGUARD"],
-                        "SOUTH": ["FORTITUDE", "BODYGUARD"], "OTHER": []
-                    }),
-                ),
-            ]),
+            serde_json::from_value(serde_json::json!({
+                "operations": ["SOUTH", "OTHER"],
+                "operation_names": {"SOUTH": "South Base", "BODYGUARD": "Hidden Name"},
+                "operation_lineage": {
+                    "BODYGUARD": [], "FORTITUDE": ["BODYGUARD"],
+                    "SOUTH": ["FORTITUDE", "BODYGUARD"], "OTHER": []
+                }
+            }))
+            .unwrap(),
         )
         .unwrap();
     let config = directory.path().join("config");

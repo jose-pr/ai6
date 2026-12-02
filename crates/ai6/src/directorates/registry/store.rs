@@ -478,11 +478,11 @@ impl Lease {
 }
 
 /// A station's latest shared Registry check-in, with its scheduling attributes.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct StationRecord {
-    #[serde(flatten)]
-    pub(super) info: BTreeMap<String, serde_json::Value>,
+    check_in: crate::wire::CheckIn,
+    wire_overrides: crate::wire::CheckInWireOverrides,
     pub(super) station: String,
     pub(super) seen: f64,
 }
@@ -556,23 +556,41 @@ impl StationSettings {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-pub(super) struct StationRecordFile {
+struct StationRecordFile {
     #[serde(flatten)]
-    info: BTreeMap<String, serde_json::Value>,
+    fields: crate::wire::CheckInFields,
     station: String,
     seen: f64,
 }
 
-impl StationRecordFile {
-    pub(super) fn into_station_record(self) -> io::Result<StationRecord> {
-        validate_station_id(&self.station)?;
-        if !self.seen.is_finite() {
-            return Err(invalid_data("invalid station check-in time"));
-        }
-        Ok(StationRecord {
-            info: self.info,
-            station: self.station,
+impl Serialize for StationRecord {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        StationRecordFile {
+            fields: crate::wire::CheckInFields::encode(&self.check_in, &self.wire_overrides)
+                .map_err(serde::ser::Error::custom)?,
+            station: self.station.clone(),
             seen: self.seen,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for StationRecord {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let file = StationRecordFile::deserialize(deserializer)?;
+        validate_station_id(&file.station).map_err(serde::de::Error::custom)?;
+        if !file.seen.is_finite() {
+            return Err(serde::de::Error::custom("invalid station check-in time"));
+        }
+        let (check_in, wire_overrides) = file
+            .fields
+            .into_record()
+            .map_err(serde::de::Error::custom)?;
+        Ok(Self {
+            check_in,
+            wire_overrides,
+            station: file.station,
+            seen: file.seen,
         })
     }
 }
@@ -588,9 +606,14 @@ impl StationRecord {
         self.seen
     }
 
-    /// Returns the station metadata other than its identity and check-in time.
-    pub fn info(&self) -> &BTreeMap<String, serde_json::Value> {
-        &self.info
+    /// Returns the typed check-in and its unrecognized peer fields.
+    pub fn check_in(&self) -> &crate::wire::CheckIn {
+        &self.check_in
+    }
+
+    /// Takes the typed check-in out of this record.
+    pub fn into_check_in(self) -> crate::wire::CheckIn {
+        self.check_in
     }
 }
 
@@ -2660,15 +2683,15 @@ fn read_cancel(path: &Path) -> io::Result<Option<f64>> {
 pub trait StationStore {
     /// Records this station's metadata and current check-in time in the shared Registry.
     ///
-    /// Reserved `station` and `seen` keys in `info` are replaced with the supplied identity
-    /// and current Unix time. Station IDs are bounded to 256 UTF-8 bytes and may not contain
+    /// The Registry supplies the Station identity and check-in time. Station IDs are
+    /// bounded to 256 UTF-8 bytes and may not contain
     /// control characters.
     ///
     /// # Errors
     ///
     /// Returns an error when the station ID is invalid, the record exceeds 1 MiB, or the
     /// Registry cannot be locked or written.
-    fn check_in(&self, station: &str, info: BTreeMap<String, serde_json::Value>) -> io::Result<()>;
+    fn check_in(&self, station: &str, check_in: crate::wire::CheckIn) -> io::Result<()>;
 
     /// Returns check-ins no older than `within`, in stable station-file order.
     ///
@@ -2697,9 +2720,27 @@ pub trait StationStore {
     fn headquarters(&self) -> io::Result<Option<HeadquartersLease>>;
 }
 
+#[cfg(test)]
+impl FileRegistry {
+    pub(crate) fn drop_station_row(&self, station: &str, record: &str) {
+        let directory = self.root.join("stations");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join(format!("{}.json", registry_station_component(station))),
+            record,
+        )
+        .unwrap();
+    }
+}
+
 impl StationStore for FileRegistry {
-    fn check_in(&self, station: &str, info: BTreeMap<String, serde_json::Value>) -> io::Result<()> {
-        let bytes = check_in_record(station, info, unix_time()?, &self.current_limits().stations)?;
+    fn check_in(&self, station: &str, check_in: crate::wire::CheckIn) -> io::Result<()> {
+        let bytes = check_in_record(
+            station,
+            check_in,
+            unix_time()?,
+            &self.current_limits().stations,
+        )?;
         let _registry_lock = self.lock()?;
         let path = self
             .root
@@ -2758,10 +2799,7 @@ impl StationStore for FileRegistry {
             let Ok(bytes) = fs::read(&path) else {
                 continue;
             };
-            let Ok(file) = serde_json::from_slice::<StationRecordFile>(&bytes) else {
-                continue;
-            };
-            let Ok(record) = file.into_station_record() else {
+            let Ok(record) = serde_json::from_slice::<StationRecord>(&bytes) else {
                 continue;
             };
             if now - record.seen <= window {
@@ -3739,19 +3777,17 @@ pub(super) fn lost_outcome(lease: &Lease, by: &str) -> MissionOutcome {
     )
 }
 
-/// The stored form of a check-in: `info` without its reserved keys, stamped with the
-/// Station and `seen` (Unix seconds), as pretty JSON within the size limit.
+/// The stored form of a check-in, stamped with the Station and current Unix seconds.
 pub(super) fn check_in_record(
     station: &str,
-    mut info: BTreeMap<String, serde_json::Value>,
+    check_in: crate::wire::CheckIn,
     seen: f64,
     limits: &StationLimits,
 ) -> io::Result<Vec<u8>> {
     validate_station_id(station)?;
-    info.remove("station");
-    info.remove("seen");
     let record = StationRecord {
-        info,
+        check_in,
+        wire_overrides: Default::default(),
         station: station.to_owned(),
         seen,
     };
@@ -4551,25 +4587,32 @@ mod tests {
 
     fn check_ins_replace_reserved_keys_and_list_recent_stations(store: &dyn Store) {
         let registry = store.handle();
-        let mut info = BTreeMap::new();
-        info.insert("station_count".to_owned(), serde_json::json!(3));
-        info.insert("station".to_owned(), serde_json::json!("forged"));
-        info.insert("seen".to_owned(), serde_json::json!(-1));
+        let check_in: crate::wire::CheckIn =
+            serde_json::from_str(r#"{"station_count":3,"station":"forged","seen":-1}"#).unwrap();
         let before = unix_time().unwrap();
 
-        registry.check_in("Stätion/one", info).unwrap();
+        registry.check_in("Stätion/one", check_in).unwrap();
 
         let stations = store.handle().stations(DEFAULT_LEASE).unwrap();
         assert_eq!(stations.len(), 1);
         assert_eq!(stations[0].station(), "Stätion/one");
-        assert_eq!(stations[0].info()["station_count"], 3);
-        assert!(!stations[0].info().contains_key("station"));
+        assert_eq!(
+            stations[0].check_in().extras()["station_count"]
+                .clone()
+                .decode::<u32>()
+                .unwrap(),
+            3
+        );
+        assert!(!stations[0].check_in().extras().contains_key("station"));
         // A SQL Registry stamps the database's clock, to the millisecond.
         assert!((stations[0].seen() - before).abs() < 60.0);
-        registry.check_in("Stätion/one", BTreeMap::new()).unwrap();
+        registry
+            .check_in("Stätion/one", Default::default())
+            .unwrap();
         assert!(
             registry.stations(DEFAULT_LEASE).unwrap()[0]
-                .info()
+                .check_in()
+                .extras()
                 .is_empty(),
             "a check-in replaces the last one"
         );
@@ -4605,7 +4648,7 @@ mod tests {
         registry
             .check_in(
                 "station-options",
-                BTreeMap::from([("models".to_owned(), reported.clone())]),
+                serde_json::from_value(serde_json::json!({ "models": reported.clone() })).unwrap(),
             )
             .unwrap();
         let stations = registry.stations(DEFAULT_LEASE).unwrap();
@@ -4613,7 +4656,10 @@ mod tests {
             .iter()
             .find(|station| station.station() == "station-options")
             .expect("the checked-in station is returned");
-        assert_eq!(found.info()["models"], reported);
+        assert_eq!(
+            serde_json::to_value(&found.check_in().models).unwrap(),
+            reported
+        );
     }
 
     fn headquarters_election_has_one_winner_and_renews_the_winner(store: &dyn Store) {
@@ -4667,19 +4713,16 @@ mod tests {
         let registry = store.handle();
         assert_eq!(
             registry
-                .check_in("bad\nsite", BTreeMap::new())
+                .check_in("bad\nsite", Default::default())
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::InvalidInput
         );
 
-        let mut info = BTreeMap::new();
-        info.insert(
-            "payload".to_owned(),
-            serde_json::Value::String("x".repeat(1_048_576)),
-        );
+        let check_in =
+            serde_json::from_value(serde_json::json!({"payload": "x".repeat(1_048_576)})).unwrap();
         assert_eq!(
-            registry.check_in("station-a", info).unwrap_err().kind(),
+            registry.check_in("station-a", check_in).unwrap_err().kind(),
             io::ErrorKind::InvalidInput
         );
     }
@@ -5911,11 +5954,9 @@ mod tests {
     fn station_check_ins_follow_the_registry_record_contract() {
         let root = tempfile::tempdir().unwrap();
         let registry = FileRegistry::open(root.path());
-        let mut info = BTreeMap::new();
-        info.insert("station_count".to_owned(), serde_json::json!(3));
-        info.insert("station".to_owned(), serde_json::json!("forged"));
+        let check_in = serde_json::from_str(r#"{"station_count":3,"station":"forged"}"#).unwrap();
 
-        registry.check_in("Stätion/one", info).unwrap();
+        registry.check_in("Stätion/one", check_in).unwrap();
 
         let path = root.path().join("stations/Stätion_one.json");
         let stored: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
@@ -5945,7 +5986,7 @@ mod tests {
         .unwrap();
         fs::write(directory.join("malformed.json"), b"not json").unwrap();
         let registry = FileRegistry::open(root.path());
-        registry.check_in("fresh", BTreeMap::new()).unwrap();
+        registry.check_in("fresh", Default::default()).unwrap();
 
         let stations = registry.stations(DEFAULT_LEASE).unwrap();
 

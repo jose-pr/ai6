@@ -2614,15 +2614,14 @@ mod tests {
             .registry
             .check_in(
                 "worker",
-                std::collections::BTreeMap::from([(
-                    "providers".to_owned(),
-                    json!([
+                serde_json::from_value(serde_json::json!({
+                    "providers": [
                         provider(
                             "claude",
                             "ai6_agent_handler",
                             Some(json!({"type": "object", "properties": {
-                                "allowed_tools": {"x-section": "agent"},
-                                "program": {"x-section": "station"}
+                                            "allowed_tools": {"x-section": "agent"},
+                                            "program": {"x-section": "station"}
                             }}))
                         ),
                         provider(
@@ -2631,8 +2630,9 @@ mod tests {
                             Some(json!({"type": "object", "properties": {"base": {}}}))
                         ),
                         provider("copy", "ai6_safehouse", None),
-                    ]),
-                )]),
+                    ]
+                }))
+                .unwrap(),
             )
             .unwrap();
 

@@ -3,7 +3,6 @@
 //! from the Registry and from the board.
 
 use ai6::TimelineDetailKey;
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 use ai6::directorates::registry::backend::*;
@@ -464,10 +463,8 @@ fn keeps(served: &Served, kept: Duration, most: ai6::Limit) {
         .registry
         .check_in(
             "hq",
-            BTreeMap::from([(
-                "operation_policies".to_owned(),
-                json!({"G": {"operation": "G", "retention": policy}}),
-            )]),
+            serde_json::from_value(serde_json::json!({ "operation_policies": {"G": {"operation": "G", "retention": policy}} }))
+            .unwrap(),
         )
         .unwrap();
 }

@@ -24,11 +24,11 @@ impl OperationTree {
         let Some((lineage, names)) = records
             .iter()
             .filter_map(|record| {
-                let check_in = ai6_diptel::station::CheckIn::read(record.info());
+                let check_in = &record.check_in().common;
                 Some((
                     record.seen(),
-                    check_in.operation_lineage?,
-                    check_in.operation_names,
+                    check_in.operation_lineage.as_ref()?,
+                    &check_in.operation_names,
                 ))
             })
             .max_by(|left, right| left.0.total_cmp(&right.0))
@@ -36,7 +36,10 @@ impl OperationTree {
         else {
             return Self::default();
         };
-        Self { lineage, names }
+        Self {
+            lineage: lineage.clone(),
+            names: names.clone(),
+        }
     }
 
     /// The name `operation` is called by, when it has one.

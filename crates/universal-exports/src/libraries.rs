@@ -125,11 +125,8 @@ fn well_formed(library: &FoundLibrary, name_bytes: ai6::Limit) -> bool {
 }
 
 /// The libraries a Station last reported as found and not loaded, those well-formed.
-pub(crate) fn published(
-    info: &std::collections::BTreeMap<String, serde_json::Value>,
-    name_bytes: ai6::Limit,
-) -> Vec<FoundLibrary> {
-    ai6::wire::CheckIn::found_libraries(info)
+pub(crate) fn published(libraries: Vec<FoundLibrary>, name_bytes: ai6::Limit) -> Vec<FoundLibrary> {
+    libraries
         .into_iter()
         .filter(|library| well_formed(library, name_bytes))
         .collect()
@@ -200,7 +197,7 @@ pub(crate) async fn of_host(
     let name_bytes = gateway.config.unex().text.roster_key_bytes;
     let libraries = fresh_station(&gateway, &host)
         .await?
-        .map(|station| published(station.info(), name_bytes))
+        .map(|station| published(station.into_check_in().found_libraries, name_bytes))
         .unwrap_or_default();
     Ok(Json(Found { host, libraries }))
 }
@@ -285,7 +282,7 @@ pub(crate) async fn approve(
         return Err(ApiError::not_found());
     };
     let name_bytes = gateway.config.unex().text.roster_key_bytes;
-    let Some(library) = published(station.info(), name_bytes)
+    let Some(library) = published(station.into_check_in().found_libraries, name_bytes)
         .into_iter()
         .find(|library| library.file == request.file && library.digest == request.digest)
     else {

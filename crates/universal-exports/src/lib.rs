@@ -112,7 +112,6 @@ use ai6::{
 
 /// How a brief's provenance names the gateway as the place it was accepted.
 const GATEWAY_RECEIVER: &str = "universal-exports";
-use ai6::wire::CheckIn;
 use ai6_diptel::{
     FrameReceiver, IncomingFrame, LifecycleEvent, MissionId, OperationId, RunId, RunState,
     TerminalData, TerminalDirection, TerminalResize, lifecycle_frames, resize_frames,
@@ -2902,17 +2901,9 @@ async fn stations(
                 })
                 .map_err(|_| ApiError::internal())?
                 .allowed;
-            let operation_values = station
-                .info()
-                .get("operations")
-                .and_then(serde_json::Value::as_array)
-                .map_or(&[][..], Vec::as_slice);
             let mut operations = Vec::new();
-            for operation_value in operation_values {
-                let Some(operation_id) = operation_value.as_str() else {
-                    continue;
-                };
-                let Ok(operation_id) = OperationId::new(operation_id.to_owned()) else {
+            for operation_id in &station.check_in().common.operations {
+                let Ok(operation_id) = OperationId::new(operation_id.clone()) else {
                     continue;
                 };
                 let allowed = authorizer
@@ -2935,7 +2926,7 @@ async fn stations(
             operations.sort();
             operations.dedup();
             reads_any_station |= reads_station;
-            let mut board = board_station(&station, &operations, now, headquarters.as_ref(), dark);
+            let mut board = board_station(station, &operations, now, headquarters.as_ref(), dark);
             // The report covers every Operation on the Station: it is the Station's to read.
             if !reads_station {
                 board.head_of_station = None;
@@ -3012,31 +3003,31 @@ async fn stations(
 }
 
 fn board_station(
-    record: &ai6::StationRecord,
+    record: ai6::StationRecord,
     operations: &[String],
     now: f64,
     headquarters: Option<&ai6::HeadquartersLease>,
     gone_dark_after: Duration,
 ) -> BoardStation {
-    let info = record.info();
-    let check_in = ai6_diptel::station::CheckIn::read(info);
+    let station_id = record.station().to_owned();
+    let seen = record.seen();
+    let check_in = record.into_check_in();
+    let common = check_in.common;
     BoardStation {
-        station_id: record.station().to_owned(),
-        healthy: now - record.seen() <= gone_dark_after.as_secs_f64(),
+        healthy: now - seen <= gone_dark_after.as_secs_f64(),
         headquarters: headquarters
-            .is_some_and(|lease| lease.station() == record.station() && lease.expires() > now),
-        seen: record.seen(),
-        roles: check_in.roles,
-        handlers: check_in.handlers.unwrap_or_default(),
-        running: check_in.running,
-        capacity: check_in.capacity,
+            .is_some_and(|lease| lease.station() == station_id && lease.expires() > now),
+        station_id,
+        seen,
+        roles: common.roles,
+        handlers: common.handlers.unwrap_or_default(),
+        running: common.running,
+        capacity: common.capacity,
         operations: operations.to_vec(),
-        theaters: station_theaters(info),
-        resources: info
-            .get("resources")
-            .and_then(|value| serde_json::from_value(value.clone()).ok()),
-        config: CheckIn::config(info),
-        issues_weakened: check_in
+        theaters: station_theaters(check_in.theaters),
+        resources: check_in.resources,
+        config: check_in.config,
+        issues_weakened: common
             .issues_weakened
             .into_iter()
             .filter(|line| {
@@ -3045,8 +3036,9 @@ fn board_station(
                     .any(|operation| line.starts_with(&format!("Operation {operation:?} ")))
             })
             .collect(),
-        peers_weakened: check_in.peers_weakened,
-        settings_status: CheckIn::settings_status(info)
+        peers_weakened: common.peers_weakened,
+        settings_status: check_in
+            .settings_status
             .into_iter()
             .filter(|notice| {
                 notice
@@ -3055,16 +3047,17 @@ fn board_station(
                     .is_none_or(|operation| operations.contains(operation))
             })
             .collect(),
-        bootstrap_weakened: check_in.bootstrap_weakened,
-        tls_weakened: check_in.tls_weakened,
-        agents_weakened: check_in.agents_weakened,
-        plugins_weakened: check_in.plugins_weakened,
-        assistant_weakened: check_in.assistant_weakened,
-        cables_weakened: check_in.cables_weakened,
-        secrets_weakened: check_in.secrets_weakened,
-        head_of_station: CheckIn::head_of_station(info),
-        degraded: CheckIn::degraded(info),
-        queue: CheckIn::queue(info)
+        bootstrap_weakened: common.bootstrap_weakened,
+        tls_weakened: common.tls_weakened,
+        agents_weakened: common.agents_weakened,
+        plugins_weakened: common.plugins_weakened,
+        assistant_weakened: common.assistant_weakened,
+        cables_weakened: common.cables_weakened,
+        secrets_weakened: common.secrets_weakened,
+        head_of_station: check_in.head_of_station,
+        degraded: check_in.degraded,
+        queue: check_in
+            .queue
             .into_iter()
             .filter(|entry| operations.contains(&entry.operation_id))
             .collect(),
@@ -3072,12 +3065,9 @@ fn board_station(
 }
 
 /// The Theaters a Station published; one without the key reaches only its own host.
-fn station_theaters(info: &BTreeMap<String, serde_json::Value>) -> Vec<BoardTheater> {
-    let published = info
-        .get("theaters")
-        .and_then(|value| serde_json::from_value::<Vec<ai6::TheaterSummary>>(value.clone()).ok())
-        .unwrap_or_else(|| vec![ai6::TheaterSummary::local()]);
+fn station_theaters(published: Option<Vec<ai6::TheaterSummary>>) -> Vec<BoardTheater> {
     published
+        .unwrap_or_else(|| vec![ai6::TheaterSummary::local()])
         .into_iter()
         .map(|theater| BoardTheater {
             id: theater.id,
@@ -3631,9 +3621,10 @@ fn station_pin_refusal(
                 .filter(|record| {
                     record.station().eq_ignore_ascii_case(station)
                         || record
-                            .info()
-                            .get("host")
-                            .and_then(serde_json::Value::as_str)
+                            .check_in()
+                            .common
+                            .host
+                            .as_deref()
                             .is_some_and(|host| host.eq_ignore_ascii_case(station))
                 })
                 .map(ai6::StationRecord::station)
@@ -3668,7 +3659,7 @@ fn published_policy<'a>(
     operation: &str,
 ) -> Option<(&'a ai6::StationRecord, ai6::OperationPolicy)> {
     let published =
-        |record: &ai6::StationRecord| CheckIn::operation_policy(record.info(), operation);
+        |record: &ai6::StationRecord| record.check_in().operation_policy(operation).cloned();
     headquarters
         .and_then(|station| records.iter().find(|record| record.station() == station))
         .and_then(|record| published(record).map(|policy| (record, policy)))
@@ -5408,17 +5399,8 @@ async fn user_profile(
                         actions,
                     });
                 }
-                let Some(values) = station
-                    .info()
-                    .get("operations")
-                    .and_then(serde_json::Value::as_array)
-                else {
-                    continue;
-                };
-                for value in values {
-                    if let Some(value) = value.as_str()
-                        && let Ok(operation_id) = OperationId::new(value.to_owned())
-                    {
+                for operation in &station.check_in().common.operations {
+                    if let Ok(operation_id) = OperationId::new(operation.clone()) {
                         operation_ids.insert(operation_id.to_string());
                     }
                 }
@@ -5626,19 +5608,8 @@ async fn known_operations(gateway: &Gateway) -> Vec<String> {
         && let Ok(Ok(stations)) =
             tokio::task::spawn_blocking(move || registry.stations(Duration::MAX)).await
     {
-        for station in &stations {
-            if let Some(operations) = station
-                .info()
-                .get("operations")
-                .and_then(serde_json::Value::as_array)
-            {
-                known.extend(
-                    operations
-                        .iter()
-                        .filter_map(serde_json::Value::as_str)
-                        .map(str::to_owned),
-                );
-            }
+        for station in stations {
+            known.extend(station.into_check_in().common.operations);
         }
     }
     if let Some(source) = gateway.roster.clone()
@@ -5724,10 +5695,11 @@ async fn get_user_station_settings(
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     let station = ensure_station_registered(&registry, &station_id).await?;
     let execution_enabled = station
-        .info()
-        .get("roles")
-        .and_then(serde_json::Value::as_array)
-        .is_some_and(|roles| roles.iter().any(|role| role.as_str() == Some("execution")));
+        .check_in()
+        .common
+        .roles
+        .iter()
+        .any(|role| role == "execution");
     let station_key = station_id.clone();
     let registry = registry.clone();
     let settings = tokio::task::spawn_blocking(move || registry.station_settings(&station_key))
@@ -5741,12 +5713,7 @@ async fn get_user_station_settings(
             true,
         ),
         None => (
-            station
-                .info()
-                .get("capacity")
-                .and_then(serde_json::Value::as_u64)
-                .and_then(|value| usize::try_from(value).ok())
-                .unwrap_or_default(),
+            station.check_in().common.capacity,
             ai6::ResourceLimits::default(),
             false,
         ),
@@ -5780,10 +5747,11 @@ async fn put_user_station_settings(
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     let station = ensure_station_registered(&registry, &station_id).await?;
     let execution_enabled = station
-        .info()
-        .get("roles")
-        .and_then(serde_json::Value::as_array)
-        .is_some_and(|roles| roles.iter().any(|role| role.as_str() == Some("execution")));
+        .check_in()
+        .common
+        .roles
+        .iter()
+        .any(|role| role == "execution");
     if !execution_enabled {
         return Err(ApiError::from(GatewayError::Conflict));
     }
@@ -5841,19 +5809,9 @@ async fn ensure_operation_registered(
             .stations(Duration::MAX)
             .map(|stations| {
                 stations.iter().any(|station| {
-                    ["operations", "runnable_operations"]
-                        .into_iter()
-                        .any(|key| {
-                            station
-                                .info()
-                                .get(key)
-                                .and_then(serde_json::Value::as_array)
-                                .is_some_and(|operations| {
-                                    operations
-                                        .iter()
-                                        .any(|value| value.as_str() == Some(&operation_id))
-                                })
-                        })
+                    let common = &station.check_in().common;
+                    common.operations.contains(&operation_id)
+                        || common.runnable_operations.contains(&operation_id)
                 })
             })
             .map_err(|_| ApiError::internal())
@@ -5889,9 +5847,9 @@ async fn list_user_agent_roles(
                 .iter()
                 .find(|station| station.station() == headquarters.station())
             {
-                for role in CheckIn::agent_roles(station.info()).into_iter().flatten() {
+                for role in station.check_in().agent_roles.iter().flatten() {
                     if role.validate().is_ok() {
-                        roles.insert(role.id.clone(), (role, false));
+                        roles.insert(role.id.clone(), (role.clone(), false));
                     }
                 }
             }
@@ -9623,7 +9581,12 @@ mod tests {
         hq_info.insert("running".to_owned(), serde_json::json!(0));
         hq_info.insert("host".to_owned(), serde_json::json!("private-host"));
         hq_info.insert("process_id".to_owned(), serde_json::json!(7132));
-        registry.check_in("hq", hq_info).unwrap();
+        registry
+            .check_in(
+                "hq",
+                serde_json::from_value(serde_json::to_value(hq_info).unwrap()).unwrap(),
+            )
+            .unwrap();
         registry.elect("hq", Duration::from_secs(120)).unwrap();
         let mut worker_info = BTreeMap::new();
         worker_info.insert("operations".to_owned(), serde_json::json!(["G", "L"]));
@@ -9692,7 +9655,12 @@ mod tests {
                 ]
             }}),
         );
-        registry.check_in("worker", worker_info).unwrap();
+        registry
+            .check_in(
+                "worker",
+                serde_json::from_value(serde_json::to_value(worker_info).unwrap()).unwrap(),
+            )
+            .unwrap();
         let make_proposal = |retry_key: &str, title: &str| {
             MissionProposal::try_new(
                 "G",

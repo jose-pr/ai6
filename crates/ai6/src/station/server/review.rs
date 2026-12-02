@@ -834,17 +834,8 @@ fn reported_handlers(state: &DaemonState) -> Vec<String> {
     let window = state.station.limits().review.station_window.0;
     if let Ok(stations) = state.intake.stations(window) {
         for station in stations {
-            if let Some(names) = station
-                .info()
-                .get("handlers")
-                .and_then(serde_json::Value::as_array)
-            {
-                handlers.extend(
-                    names
-                        .iter()
-                        .filter_map(serde_json::Value::as_str)
-                        .map(str::to_owned),
-                );
+            if let Some(names) = station.into_check_in().common.handlers {
+                handlers.extend(names);
             }
         }
     }

@@ -17,7 +17,11 @@ mod check_in;
 mod opaque_json;
 pub use opaque_json::OpaqueJson;
 
-pub use check_in::{AgentClearance, CheckIn, FailedStart, ModelFound};
+pub use check_in::{
+    AgentClearance, AgentRetirement, ChargeLiveness, CheckIn, ControlLiveness, FailedStart,
+    ModelFound, PollFailure, PollStep, RunLiveness, SourcePollLiveness, SourcePollState,
+};
+pub(crate) use check_in::{CheckInFields, CheckInWireOverrides};
 
 use std::collections::BTreeMap;
 

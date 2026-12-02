@@ -703,24 +703,18 @@ async fn a_stations_issue_weakenings_show_only_for_operations_the_person_reads()
         .registry
         .check_in(
             "worker",
-            std::collections::BTreeMap::from([
-                ("operations".to_owned(), json!(["G", "L"])),
-                (
-                    "issues_weakened".to_owned(),
-                    json!([
-                        "Operation \"G\" issues is weakened: issues.create direct",
-                        "Operation \"L\" issues is weakened: issues.links any",
-                    ]),
-                ),
-                (
-                    "settings_status".to_owned(),
-                    json!([
-                        {"operation": "G", "class": "configured", "text": "issues.create is set to direct (default propose)"},
-                        {"operation": "L", "class": "risk_status", "text": "hidden setting"},
-                    ]),
-                ),
-                ("tls_weakened".to_owned(), json!(["TLS setting report"])),
-            ]),
+            serde_json::from_value(serde_json::json!({
+                "operations": ["G", "L"],
+                "issues_weakened": [
+                    "Operation \"G\" issues is weakened: issues.create direct",
+                    "Operation \"L\" issues is weakened: issues.links any",
+                ],
+                "settings_status": [
+                    {"operation": "G", "class": "configured", "text": "issues.create is set to direct (default propose)"},
+                    {"operation": "L", "class": "risk_status", "text": "hidden setting"},
+                ],
+                "tls_weakened": ["TLS setting report"]
+            })).unwrap(),
         )
         .unwrap();
     let board: Value = reqwest::Client::new()

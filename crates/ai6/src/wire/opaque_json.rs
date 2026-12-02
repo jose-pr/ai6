@@ -20,6 +20,16 @@ impl OpaqueJson {
         serde_json::from_value(self.0)
     }
 
+    pub(crate) fn read<T: DeserializeOwned>(&self) -> Option<T> {
+        T::deserialize(&self.0).ok()
+    }
+
+    pub(crate) fn as_deserializer(
+        &self,
+    ) -> impl serde::de::IntoDeserializer<'_, serde_json::Error> {
+        &self.0
+    }
+
     /// Whether the external payload was JSON null.
     pub fn is_null(&self) -> bool {
         self.0.is_null()

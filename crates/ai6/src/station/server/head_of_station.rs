@@ -489,13 +489,10 @@ pub(super) mod tests {
             .into_iter()
             .find(|record| record.station() == "test")
             .unwrap();
-        let published = &record.info()["head_of_station"];
-        assert_eq!(
-            published["summary"],
-            "One safe house holds unexported work."
-        );
-        assert_eq!(published["findings"][0]["kind"], "safe-house");
-        assert_eq!(published["agent"], "M");
+        let published = record.check_in().head_of_station.as_ref().unwrap();
+        assert_eq!(published.summary, "One safe house holds unexported work.");
+        assert_eq!(published.findings[0].kind.as_str(), "safe-house");
+        assert_eq!(published.agent.as_deref(), Some("M"));
         assert_eq!(state.intake.logbook("test").unwrap().len(), 1);
 
         // Once another Station runs the charge, the tools refuse.

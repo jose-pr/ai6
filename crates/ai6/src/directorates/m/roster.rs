@@ -319,7 +319,8 @@ impl OnRetire {
 
 /// Where an Agent stands against its `retire_on` date.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Retirement {
     /// No date, or the date is further off than the warning window.
     Serving,

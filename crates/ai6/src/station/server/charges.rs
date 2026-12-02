@@ -87,16 +87,16 @@ impl ChargeDesk {
 
     /// Each charge this Station runs with when its last turn ended and how long ago that was at
     /// `now`; `null` for a charge that has not taken a turn here.
-    pub(super) fn turn_ages(&self, now: f64) -> Vec<serde_json::Value> {
+    pub(super) fn turn_ages(&self, now: f64) -> Vec<crate::wire::ChargeLiveness> {
         self.all()
             .into_iter()
             .map(|live| {
                 let ended = live.last_turn_ended.lock().ok().and_then(|last| *last);
-                serde_json::json!({
-                    "scope": live.scope.to_string(),
-                    "last_turn_ended": ended,
-                    "age_secs": ended.map(|ended| (now - ended).max(0.0)),
-                })
+                crate::wire::ChargeLiveness {
+                    scope: live.scope.to_string(),
+                    last_turn_ended: ended,
+                    age_secs: ended.map(|ended| (now - ended).max(0.0)),
+                }
             })
             .collect()
     }

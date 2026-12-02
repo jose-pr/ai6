@@ -6,8 +6,7 @@
 //! reader keeps ignoring keys it does not know, and an absent key reads as its default.
 //!
 //! [`CheckIn`] is the part of a Station's check-in that holds plain data. The Registry keeps the
-//! check-in as a map of keys, and a Station adds to it keys whose values are its own types
-//! (`theaters`, `resources`, `config`, `queue`, ...); those are read by the types that own them.
+//! common keys alongside AI6-specific records such as Theaters and the Mission queue.
 
 use std::collections::BTreeMap;
 
@@ -79,143 +78,186 @@ pub type PublishedSources = BTreeMap<String, BTreeMap<String, PublishedSource>>;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToValue, FromValue, Schema)]
 pub struct CheckIn {
     /// The Station's host name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_key"
+    )]
     pub host: Option<String>,
     /// The operating system it runs on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_key"
+    )]
     pub platform: Option<String>,
     /// Its process ID.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_key"
+    )]
     pub process_id: Option<u32>,
     /// Its roles.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_key")]
     #[map(default)]
     pub roles: Vec<String>,
     /// How many Missions it runs at once; 0 for a Station that runs none.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_key")]
     #[map(default)]
     pub capacity: usize,
     /// How many Runs it has running.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_key")]
     #[map(default)]
     pub running: usize,
     /// Its labels.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_key")]
     #[map(default)]
     pub labels: BTreeMap<String, String>,
     /// The Operations whose checkout it has.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_key")]
     #[map(default)]
     pub operations: Vec<String>,
     /// The AgentHandler providers it can run; absent when it did not report them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_key"
+    )]
     pub handlers: Option<Vec<String>>,
     /// Every Operation it may place a Mission of, which is wider than `operations`.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_key")]
     #[map(default)]
     pub runnable_operations: Vec<String>,
     /// Every roster Operation's ancestors, nearest first; absent when they did not fit the
     /// check-in's budget.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_key"
+    )]
     pub operation_lineage: Option<BTreeMap<String, Vec<String>>>,
     /// The names Operations are called by.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_key")]
     #[map(default)]
     pub operation_names: BTreeMap<String, String>,
     /// What the Source providers say of each instance; absent when it did not fit the
     /// check-in's budget.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_key"
+    )]
     pub source_facts: Option<PublishedSources>,
     /// Each Operation's issue settings looser than the default, one line each.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "read_key"
+    )]
     #[map(default, skip_serializing_if = Vec::is_empty)]
     pub issues_weakened: Vec<String>,
     /// Peer-pairing settings looser than the strict defaults, one line each.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "read_key"
+    )]
     #[map(default, skip_serializing_if = Vec::is_empty)]
     pub peers_weakened: Vec<String>,
     /// Bootstrap settings looser than the strict defaults, one line each.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "read_key"
+    )]
     #[map(default, skip_serializing_if = Vec::is_empty)]
     pub bootstrap_weakened: Vec<String>,
     /// The Station's TLS policy where it is looser than the default, one line each.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "read_key"
+    )]
     #[map(default, skip_serializing_if = Vec::is_empty)]
     pub tls_weakened: Vec<String>,
     /// Handler settings looser than the default, one line each.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "read_key"
+    )]
     #[map(default, skip_serializing_if = Vec::is_empty)]
     pub agents_weakened: Vec<String>,
     /// What the plugin scan accepted that the strict profile refuses, one line each.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "read_key"
+    )]
     #[map(default, skip_serializing_if = Vec::is_empty)]
     pub plugins_weakened: Vec<String>,
     /// Moneypenny's settings looser than the default, one line each.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "read_key"
+    )]
     #[map(default, skip_serializing_if = Vec::is_empty)]
     pub assistant_weakened: Vec<String>,
     /// Cable relay settings looser than the default, one line each.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "read_key"
+    )]
     #[map(default, skip_serializing_if = Vec::is_empty)]
     pub cables_weakened: Vec<String>,
     /// Sealing trust looser than the default, one line each.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "read_key"
+    )]
     #[map(default, skip_serializing_if = Vec::is_empty)]
     pub secrets_weakened: Vec<String>,
 }
 
-macro_rules! each_key {
-    ($($key:ident),+ $(,)?) => {
-        /// Reads what a Registry check-in says. A key that is missing or does not read claims
-        /// nothing.
-        pub fn read(info: &BTreeMap<String, serde_json::Value>) -> Self {
-            let mut read = Self::default();
-            $(
-                if let Some(value) = info
-                    .get(stringify!($key))
-                    .and_then(|value| serde_json::from_value(value.clone()).ok())
-                {
-                    read.$key = value;
-                }
-            )+
-            read
-        }
-    };
+fn read_key<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(T::deserialize(value).unwrap_or_default())
 }
 
 impl CheckIn {
-    each_key!(
-        host,
-        platform,
-        process_id,
-        roles,
-        capacity,
-        running,
-        labels,
-        operations,
-        handlers,
-        runnable_operations,
-        operation_lineage,
-        operation_names,
-        source_facts,
-        issues_weakened,
-        peers_weakened,
-        bootstrap_weakened,
-        tls_weakened,
-        agents_weakened,
-        plugins_weakened,
-        assistant_weakened,
-        cables_weakened,
-        secrets_weakened,
-    );
-
-    /// Writes its keys into a check-in under the names [`CheckIn::read`] reads; a key with
-    /// nothing to say is left out as it always was.
-    pub fn write_to(&self, info: &mut BTreeMap<String, serde_json::Value>) {
-        if let Ok(serde_json::Value::Object(keys)) = serde_json::to_value(self) {
-            info.extend(keys);
-        }
-    }
+    /// The plain-data field names shared with a Registry check-in.
+    pub const KEYS: &'static [&'static str] = &[
+        "host",
+        "platform",
+        "process_id",
+        "roles",
+        "capacity",
+        "running",
+        "labels",
+        "operations",
+        "handlers",
+        "runnable_operations",
+        "operation_lineage",
+        "operation_names",
+        "source_facts",
+        "issues_weakened",
+        "peers_weakened",
+        "bootstrap_weakened",
+        "tls_weakened",
+        "agents_weakened",
+        "plugins_weakened",
+        "assistant_weakened",
+        "cables_weakened",
+        "secrets_weakened",
+    ];
 }
 
 /// The gateway's answer to a Run's registration.
@@ -352,17 +394,16 @@ mod tests {
 
     #[test]
     fn a_check_in_reads_what_it_wrote_and_a_key_that_does_not_read_claims_nothing() {
-        let mut info = BTreeMap::new();
-        CheckIn {
+        let mut info = serde_json::to_value(CheckIn {
             roles: vec!["head".to_owned()],
             capacity: 3,
             ..CheckIn::default()
-        }
-        .write_to(&mut info);
-        info.insert("running".to_owned(), serde_json::json!("many"));
-        info.insert("labels".to_owned(), serde_json::json!(["not", "a", "map"]));
-        info.insert("theaters".to_owned(), serde_json::json!([{"id": "local"}]));
-        let read = CheckIn::read(&info);
+        })
+        .unwrap();
+        info["running"] = serde_json::json!("many");
+        info["labels"] = serde_json::json!(["not", "a", "map"]);
+        info["theaters"] = serde_json::json!([{"id": "local"}]);
+        let read: CheckIn = serde_json::from_value(info).unwrap();
         assert_eq!(read.roles, ["head"]);
         assert_eq!(read.capacity, 3);
         assert_eq!(read.running, 0);

@@ -1,7 +1,6 @@
 //! Authorization, audit, relay and `peers_weakened` visibility for `/v1/user/stations/pairing/*`
 //! and `/v1/station/pairing/*`.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -39,10 +38,10 @@ async fn served(shared: SharedStationToken) -> Served {
         .registry
         .check_in(
             "hq",
-            BTreeMap::from([(
-                "peers_weakened".to_owned(),
-                json!(["station.peers.pin = true"]),
-            )]),
+            serde_json::from_value(
+                serde_json::json!({ "peers_weakened": ["station.peers.pin = true"] }),
+            )
+            .unwrap(),
         )
         .unwrap();
     assert!(
@@ -370,9 +369,9 @@ async fn absent_and_stale_stations_are_refused_with_404_and_409() {
     reg_limits.stations.gone_dark_after = ai6::Seconds(Duration::from_millis(50));
     let dir = tempfile::tempdir().unwrap();
     let registry = ai6::FileRegistry::open(dir.path()).with_limits(reg_limits);
-    registry.check_in("stale", BTreeMap::new()).unwrap();
+    registry.check_in("stale", Default::default()).unwrap();
     std::thread::sleep(Duration::from_millis(80));
-    registry.check_in("hq", BTreeMap::new()).unwrap();
+    registry.check_in("hq", Default::default()).unwrap();
     assert!(registry.elect("hq", Duration::from_secs(600)).unwrap());
 
     let authorizer = ai6::access_from_toml(roles, ai6::Limit::UNBOUNDED).unwrap();

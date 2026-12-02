@@ -170,13 +170,11 @@ async fn serve(
     registry
         .check_in(
             "station-a",
-            BTreeMap::from([
-                ("operations".to_owned(), json!(["X", "S"])),
-                (
-                    "operation_lineage".to_owned(),
-                    json!({"ROOT": [], "P": ["ROOT"], "X": ["P", "ROOT"], "S": ["ROOT"]}),
-                ),
-            ]),
+            serde_json::from_value(serde_json::json!({
+                "operations": ["X", "S"],
+                "operation_lineage": {"ROOT": [], "P": ["ROOT"], "X": ["P", "ROOT"], "S": ["ROOT"]}
+            }))
+            .unwrap(),
         )
         .unwrap();
     let table = Table::with(&[

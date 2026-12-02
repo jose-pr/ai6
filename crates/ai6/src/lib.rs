@@ -80,7 +80,7 @@ pub use directorates::m::identity::{
 };
 pub use directorates::m::issues::{
     PublishedSource, PublishedSources, SOURCE_FACTS_KEY, SourcePage, published_facts,
-    published_source, published_sources, source_pages,
+    published_source, source_pages,
 };
 pub use directorates::m::placement::{
     AgentFacts, DEFAULT_MAX_CPU_PERCENT, DEFAULT_MIN_FREE_MEMORY_MB, Degradation, ExecutionMode,

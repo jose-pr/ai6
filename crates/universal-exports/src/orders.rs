@@ -248,12 +248,7 @@ pub(crate) fn station_answers(
         .stations(registry.limits().stations.gone_dark_after.0)?
         .into_iter()
         .any(|record| {
-            record.station() == lease.station()
-                && !record
-                    .info()
-                    .get("orphaned")
-                    .and_then(serde_json::Value::as_array)
-                    .is_some_and(|keys| keys.iter().any(|orphan| orphan.as_str() == Some(key)))
+            record.station() == lease.station() && !record.check_in().orphaned.contains(key)
         }))
 }
 
@@ -274,7 +269,6 @@ pub(crate) fn finish_claimed(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
     use std::time::Duration;
 
     use ai6::Sleeper;
@@ -406,10 +400,11 @@ mod tests {
             .registry
             .check_in(
                 "worker",
-                BTreeMap::from([
-                    ("operations".to_owned(), serde_json::json!(["G", "L"])),
-                    ("orphaned".to_owned(), serde_json::json!([orphan])),
-                ]),
+                serde_json::from_value(serde_json::json!({
+                    "operations": ["G", "L"],
+                    "orphaned": [orphan]
+                }))
+                .unwrap(),
             )
             .unwrap();
         assert_eq!(settle().await.status(), 200);

@@ -1,6 +1,5 @@
 //! Source facts the Stations publish at check-in: what the gateway believes of them.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -27,17 +26,15 @@ fn check_in(registry: &dyn RegistryBackend, station: &str, operations: &[&str], 
     registry
         .check_in(
             station,
-            BTreeMap::from([
-                ("operations".to_owned(), json!(operations)),
-                (
-                    "source_facts".to_owned(),
-                    json!({"G": {"gh": {
-                        "provider": "github",
-                        "web": page,
-                        "intake_labels": ["ai6:go"]
-                    }}}),
-                ),
-            ]),
+            serde_json::from_value(serde_json::json!({
+                "operations": operations,
+                "source_facts": {"G": {"gh": {
+                            "provider": "github",
+                            "web": page,
+                            "intake_labels": ["ai6:go"]
+                }}}
+            }))
+            .unwrap(),
         )
         .unwrap();
 }
@@ -141,7 +138,7 @@ fn the_newest_check_in_of_a_serving_station_wins_and_an_older_gateway_input_says
     registry
         .check_in(
             "legacy",
-            BTreeMap::from([("operations".to_owned(), json!(["G"]))]),
+            serde_json::from_value(serde_json::json!({ "operations": ["G"] })).unwrap(),
         )
         .unwrap();
     let facts = published_source_facts(registry);

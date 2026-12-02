@@ -188,8 +188,7 @@ fn another_stations_waiting_missions_do_not_take_its_place() {
         .into_iter()
         .find(|record| record.station() == "test")
         .unwrap()
-        .info()
-        .clone();
+        .into_check_in();
     let worker = "worker-1a2b3c4d";
     for id in ["verifying", "running"] {
         let brief = pinned_brief(id, &[worker]);
@@ -202,7 +201,7 @@ fn another_stations_waiting_missions_do_not_take_its_place() {
             .unwrap();
     }
     let leases = state.intake.leases().unwrap();
-    let load = |info: BTreeMap<String, serde_json::Value>| {
+    let load = |info: crate::wire::CheckIn| {
         state.intake.check_in(worker, info).unwrap();
         let record = state
             .intake
@@ -214,12 +213,9 @@ fn another_stations_waiting_missions_do_not_take_its_place() {
         station_load(&state, &leases, &record)
     };
 
-    info.insert("waiting_missions".to_owned(), serde_json::json!([]));
+    info.waiting_missions = Some(Default::default());
     assert_eq!(load(info.clone()), 2);
-    info.insert(
-        "waiting_missions".to_owned(),
-        serde_json::json!(["manual--verifying"]),
-    );
+    info.waiting_missions = Some(["manual--verifying".to_owned()].into());
     assert_eq!(load(info), 1);
 }
 
@@ -260,10 +256,9 @@ fn a_pin_places_only_on_the_exact_id_of_a_station_that_can_take_it() {
         .into_iter()
         .find(|record| record.station() == "test")
         .unwrap()
-        .info()
-        .clone();
-    info.insert("operations".to_owned(), serde_json::json!([]));
-    info.insert("host".to_owned(), serde_json::json!("worker"));
+        .into_check_in();
+    info.common.operations.clear();
+    info.common.host = Some("worker".to_owned());
     state.intake.check_in("worker-1a2b3c4d", info).unwrap();
 
     let exact = pinned_brief("pin-exact", &["test"]);

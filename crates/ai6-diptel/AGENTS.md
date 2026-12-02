@@ -22,9 +22,8 @@ Station sends Universal Exports, each body one type used by both sides (`CheckIn
 `PublishedSource`, `PublishedSources`, `SOURCE_FACTS_KEY`, `RunRegistered`, `LifecycleReport`,
 `ControlReport`). They derive guatiao's `ToValue`, `FromValue` and `Schema` and serde's
 `Serialize` and `Deserialize`; the JSON is serde's, a reader ignores keys it does not know and
-an absent key reads as its default. `CheckIn::read(&info)` reads a Registry check-in (a key that
-does not read claims nothing) and `CheckIn::write_to(&mut info)` writes it. There are no
-feature-gated items.
+an absent key reads as its default. `CheckIn` decodes each key independently and uses its default
+for a key it cannot read. There are no feature-gated items.
 
 ## Unsafe code
 

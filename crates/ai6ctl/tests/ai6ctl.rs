@@ -76,12 +76,13 @@ async fn start_gateway() -> (String, oneshot::Sender<()>, String, tempfile::Temp
     registry
         .check_in(
             "station-01",
-            BTreeMap::from([
-                ("operations".to_owned(), serde_json::json!(["operation-01"])),
-                ("roles".to_owned(), serde_json::json!(["execution"])),
-                ("running".to_owned(), serde_json::json!(1)),
-                ("capacity".to_owned(), serde_json::json!(4)),
-            ]),
+            serde_json::from_value(serde_json::json!({
+                "operations": ["operation-01"],
+                "roles": ["execution"],
+                "running": 1,
+                "capacity": 4
+            }))
+            .unwrap(),
         )
         .unwrap();
     registry
@@ -913,15 +914,13 @@ async fn agents_lists_each_agents_record_in_the_operation() {
     registry
         .check_in(
             "station-01",
-            BTreeMap::from([
-                ("operations".to_owned(), serde_json::json!(["operation-01"])),
-                (
-                    "agent_clearances".to_owned(),
-                    serde_json::json!({"operation-01": {"007": {
-                        "clearance": "field", "configured": "field", "aliases": []
-                    }}}),
-                ),
-            ]),
+            serde_json::from_value(serde_json::json!({
+                "operations": ["operation-01"],
+                "agent_clearances": {"operation-01": {"007": {
+                            "clearance": "field", "configured": "field", "aliases": []
+                }}}
+            }))
+            .unwrap(),
         )
         .unwrap();
     for (key, outcome) in [
@@ -1014,31 +1013,30 @@ async fn models_prints_what_each_station_found_and_why_a_handler_could_not_say()
     registry
         .check_in(
             "station-02",
-            BTreeMap::from([(
-                "models".to_owned(),
-                serde_json::json!([
+            serde_json::from_value(serde_json::json!({
+                "models": [
                     {"source": "team/alpha", "pool": "team", "account": "alpha", "handler": "claude", "at": 20.0,
-                     "options": {
-                         "models": {"state": "known", "value": [
-                             {"id": "opus", "name": null, "description": null},
-                             {"id": "haiku", "name": "Haiku", "description": null}]},
-                         "efforts": {"state": "known", "value": [
-                             {"id": "low", "name": null, "description": null},
-                             {"id": "high", "name": null, "description": null}]},
-                         "modes": {"state": "unknown", "reason": "the handler could not ask"},
-                         "config": not_supported,
-                         "sessions": not_supported,
-                     }},
+                        "options": {
+                            "models": {"state": "known", "value": [
+                                    {"id": "opus", "name": null, "description": null},
+                                    {"id": "haiku", "name": "Haiku", "description": null}]},
+                            "efforts": {"state": "known", "value": [
+                                    {"id": "low", "name": null, "description": null},
+                                    {"id": "high", "name": null, "description": null}]},
+                            "modes": {"state": "unknown", "reason": "the handler could not ask"},
+                            "config": not_supported,
+                            "sessions": not_supported,
+                    }},
                     {"source": "007/acp/-", "agent": "007", "handler": "acp", "at": 10.0,
-                     "options": {
-                         "models": {"state": "unknown", "reason": "this handler does not describe its options"},
-                         "efforts": {"state": "unknown", "reason": "this handler does not describe its options"},
-                         "modes": not_supported,
-                         "config": not_supported,
-                         "sessions": not_supported,
-                     }},
-                ]),
-            )]),
+                        "options": {
+                            "models": {"state": "unknown", "reason": "this handler does not describe its options"},
+                            "efforts": {"state": "unknown", "reason": "this handler does not describe its options"},
+                            "modes": not_supported,
+                            "config": not_supported,
+                            "sessions": not_supported,
+                    }},
+                ]
+            })).unwrap(),
         )
         .unwrap();
     let printed = lines(&ai6ctl(server.clone(), Some(token.clone()), &["models"]).await);
@@ -1753,19 +1751,14 @@ async fn start_tree_gateway() -> (String, oneshot::Sender<()>, String, tempfile:
     registry
         .check_in(
             "station-01",
-            BTreeMap::from([
-                (
-                    "operations".to_owned(),
-                    serde_json::json!(["SOUTH", "OTHER"]),
-                ),
-                (
-                    "operation_lineage".to_owned(),
-                    serde_json::json!({
-                        "BODYGUARD": [], "FORTITUDE": ["BODYGUARD"],
-                        "SOUTH": ["FORTITUDE", "BODYGUARD"], "OTHER": []
-                    }),
-                ),
-            ]),
+            serde_json::from_value(serde_json::json!({
+                "operations": ["SOUTH", "OTHER"],
+                "operation_lineage": {
+                    "BODYGUARD": [], "FORTITUDE": ["BODYGUARD"],
+                    "SOUTH": ["FORTITUDE", "BODYGUARD"], "OTHER": []
+                }
+            }))
+            .unwrap(),
         )
         .unwrap();
     let config = directory.path().join("config");
@@ -2272,7 +2265,7 @@ async fn a_verifying_mission_is_probed_and_decided_from_the_command_line() {
     registry
         .check_in(
             "worker-01",
-            BTreeMap::from([("operations".to_owned(), serde_json::json!(["station-01"]))]),
+            serde_json::from_value(serde_json::json!({ "operations": ["station-01"] })).unwrap(),
         )
         .unwrap();
     let verifying = |key: &str, state: &str| {
@@ -2419,7 +2412,7 @@ async fn a_run_shows_every_start_with_its_handler_history_and_prompt() {
     registry
         .check_in(
             "worker-01",
-            BTreeMap::from([("operations".to_owned(), serde_json::json!(["station-01"]))]),
+            serde_json::from_value(serde_json::json!({ "operations": ["station-01"] })).unwrap(),
         )
         .unwrap();
     let prompt = "Fix the failing test in the parser.";

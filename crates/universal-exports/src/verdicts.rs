@@ -693,10 +693,11 @@ mod tests {
             .registry
             .check_in(
                 "station-b",
-                std::collections::BTreeMap::from([
-                    ("operations".to_owned(), serde_json::json!([])),
-                    ("runnable_operations".to_owned(), serde_json::json!(["R"])),
-                ]),
+                serde_json::from_value(serde_json::json!({
+                    "operations": [],
+                    "runnable_operations": ["R"]
+                }))
+                .unwrap(),
             )
             .unwrap();
         for operation in ["R", "N"] {

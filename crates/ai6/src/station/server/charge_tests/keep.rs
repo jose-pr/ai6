@@ -245,11 +245,8 @@ async fn a_charge_reports_how_long_ago_its_last_turn_ended() {
     );
     charges::tend(&state, false, true).await;
     let ages = state.charges.turn_ages(unix_now());
-    assert_eq!(ages[0]["scope"], scope(tag).as_str());
-    assert!(
-        ages[0]["last_turn_ended"].is_null(),
-        "no turn has ended yet"
-    );
+    assert_eq!(ages[0].scope, scope(tag).as_str());
+    assert!(ages[0].last_turn_ended.is_none(), "no turn has ended yet");
 
     state
         .intake
@@ -257,7 +254,7 @@ async fn a_charge_reports_how_long_ago_its_last_turn_ended() {
         .unwrap();
     tend_until(&state, "the person's turn", || turns(&state, tag) == 1).await;
     let ages = state.charges.turn_ages(unix_now() + 100.0);
-    let age = ages[0]["age_secs"].as_f64().expect("a turn has ended");
+    let age = ages[0].age_secs.expect("a turn has ended");
     assert!((100.0..160.0).contains(&age), "{age}");
     charges::close_all(&state).await;
 }

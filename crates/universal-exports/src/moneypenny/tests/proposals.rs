@@ -518,17 +518,17 @@ async fn one_confirm_approves_the_previewed_library_and_refuses_a_changed_digest
             .registry
             .check_in(
                 station_id,
-                BTreeMap::from([(
-                    "found_libraries".to_owned(),
-                    json!([
+                serde_json::from_value(serde_json::json!({
+                    "found_libraries": [
                         {"file": "steady.so", "digest": approved_digest, "kinds": [],
-                         "verdict": "unpinned", "signed": true, "publisher": publisher},
+                            "verdict": "unpinned", "signed": true, "publisher": publisher},
                         {"file": "changed-digest.so", "digest": digest, "kinds": [],
-                         "verdict": "unpinned", "signed": false},
+                            "verdict": "unpinned", "signed": false},
                         {"file": "changed-record.so", "digest": approved_digest, "kinds": [],
-                         "verdict": "unpinned", "signed": false},
-                    ]),
-                )]),
+                            "verdict": "unpinned", "signed": false},
+                    ]
+                }))
+                .unwrap(),
             )
             .unwrap();
     };

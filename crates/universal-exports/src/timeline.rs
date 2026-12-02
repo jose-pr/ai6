@@ -215,11 +215,7 @@ pub(crate) async fn operation_timeline(
             .stations(Duration::MAX)
             .map_err(|_| ApiError::internal())?
             .into_iter()
-            .filter(|station| {
-                ai6_diptel::station::CheckIn::read(station.info())
-                    .operations
-                    .contains(&operation)
-            })
+            .filter(|station| station.check_in().common.operations.contains(&operation))
             .map(|station| format!("station:{}", station.station()))
             .collect::<BTreeSet<_>>();
         let mut station_access = BTreeMap::new();

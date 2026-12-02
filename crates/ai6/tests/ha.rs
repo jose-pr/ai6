@@ -5,7 +5,6 @@
 //! The PostgreSQL cases run when `AI6_TEST_POSTGRES_URL` names a `postgres://` server whose
 //! user may create schemas; otherwise they say why they skipped and pass.
 
-use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -235,8 +234,13 @@ fn two_stations_on_one_database_elect_one_headquarters_share_the_roster_and_fail
             let shared = |name: &str| {
                 records.iter().any(|record| {
                     record.station() == name
-                        && record.info()["agent_roles"][0]["id"] == "case-officer"
-                        && record.info()["operation_policies"].get("G").is_some()
+                        && record
+                            .check_in()
+                            .agent_roles
+                            .as_ref()
+                            .and_then(|roles| roles.first())
+                            .is_some_and(|role| role.id == "case-officer")
+                        && record.check_in().operation_policy("G").is_some()
                 })
             };
             (shared("station-a") && shared("station-b")).then_some(())
@@ -273,26 +277,25 @@ fn two_stations_on_one_database_elect_one_headquarters_share_the_roster_and_fail
     assert!(taken.term() > elected.term());
 }
 
-type Info = BTreeMap<String, serde_json::Value>;
-
 /// The priority Agent 007 has in what a Station published at check-in.
-fn published_priority(info: &Info) -> Option<i64> {
-    info.get("operation_policies")?["G"]["agents"]
-        .as_array()?
+fn published_priority(check_in: &ai6::wire::CheckIn) -> Option<i64> {
+    check_in
+        .operation_policy("G")?
+        .agents
         .iter()
-        .find(|agent| agent["id"] == "007")?["priority"]
-        .as_i64()
+        .find(|agent| agent.id == "007")
+        .map(|agent| agent.priority)
 }
 
 /// Whether both Stations' latest check-ins pass `check`.
-fn both(registry: &SqlRegistry, check: impl Fn(&Info) -> bool) -> bool {
+fn both(registry: &SqlRegistry, check: impl Fn(&ai6::wire::CheckIn) -> bool) -> bool {
     let records = registry
         .stations(registry.limits().stations.gone_dark_after.0)
         .unwrap();
     ["station-a", "station-b"].iter().all(|name| {
         records
             .iter()
-            .any(|record| record.station() == *name && check(record.info()))
+            .any(|record| record.station() == *name && check(record.check_in()))
     })
 }
 
@@ -330,8 +333,13 @@ fn an_agent_edit_reaches_both_stations(location: &str, write_past_the_checks: &d
         .get()
         .to_string();
     until(root.path(), "the edit to reach both Stations", || {
-        both(&registry, |info| {
-            published_priority(info) == Some(9) && info["config"]["revision"] == edited.as_str()
+        both(&registry, |check_in| {
+            published_priority(check_in) == Some(9)
+                && check_in
+                    .config
+                    .as_ref()
+                    .and_then(|config| config.revision.as_deref())
+                    == Some(edited.as_str())
         })
         .then_some(())
     });
@@ -351,10 +359,11 @@ fn an_agent_edit_reaches_both_stations(location: &str, write_past_the_checks: &d
         root.path(),
         "both Stations to refuse the bad revision",
         || {
-            both(&registry, |info| {
-                info["config"]["refused"]
-                    .as_array()
-                    .is_some_and(|reasons| !reasons.is_empty())
+            both(&registry, |check_in| {
+                check_in
+                    .config
+                    .as_ref()
+                    .is_some_and(|config| !config.refused.is_empty())
             })
             .then_some(())
         },

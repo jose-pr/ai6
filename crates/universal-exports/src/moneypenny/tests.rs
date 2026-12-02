@@ -499,13 +499,14 @@ async fn served_setup(setup: Setup) -> Served {
         registry
             .check_in(
                 station,
-                BTreeMap::from([
-                    ("operations".to_owned(), json!(["G"])),
-                    ("roles".to_owned(), json!(["execution"])),
-                    ("capacity".to_owned(), json!(4)),
-                    ("running".to_owned(), json!(running)),
-                    ("handlers".to_owned(), json!(["claude"])),
-                ]),
+                serde_json::from_value(serde_json::json!({
+                    "operations": ["G"],
+                    "roles": ["execution"],
+                    "capacity": 4,
+                    "running": running,
+                    "handlers": ["claude"]
+                }))
+                .unwrap(),
             )
             .unwrap();
     }
@@ -1099,15 +1100,13 @@ async fn her_attention_tool_gives_the_answer_the_overview_page_reads() {
         .registry
         .check_in(
             "worker",
-            BTreeMap::from([
-                ("operations".to_owned(), json!(["G"])),
-                ("capacity".to_owned(), json!(4)),
-                (
-                    "config".to_owned(),
-                    json!({"revision": "77",
-                           "refused": ["configuration revision 78: the roster does not parse"]}),
-                ),
-            ]),
+            serde_json::from_value(serde_json::json!({
+                "operations": ["G"],
+                "capacity": 4,
+                "config": {"revision": "77",
+                    "refused": ["configuration revision 78: the roster does not parse"]}
+            }))
+            .unwrap(),
         )
         .unwrap();
     // A harness login with none added, which needs a person.

@@ -446,10 +446,8 @@ impl Liaison {
         registry
             .stations(Duration::MAX)
             .unwrap_or_default()
-            .iter()
-            .filter_map(|station| station.info().get("operations")?.as_array().cloned())
-            .flatten()
-            .filter_map(|operation| operation.as_str().map(str::to_owned))
+            .into_iter()
+            .flat_map(|station| station.into_check_in().common.operations)
             .collect()
     }
 

@@ -53,9 +53,10 @@ pub(crate) async fn list(
             .map_err(|_| ApiError::internal())?;
         let mut reports = Vec::new();
         for station in stations {
-            for found in ai6::wire::CheckIn::models(station.info()) {
+            let station_id = station.station().to_owned();
+            for found in station.into_check_in().models {
                 reports.push(StationModels {
-                    station: station.station().to_owned(),
+                    station: station_id.clone(),
                     found,
                 });
             }
@@ -75,7 +76,6 @@ pub(crate) async fn list(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
 
     use ai6::directorates::registry::backend::*;
     use axum::http::StatusCode;
@@ -136,20 +136,20 @@ mod tests {
             .registry
             .check_in(
                 "station-a",
-                BTreeMap::from([(
-                    "models".to_owned(),
-                    serde_json::json!([
+                serde_json::from_value(serde_json::json!({
+                    "models": [
                         found("team/alpha", 10.0, true),
                         found("team/beta", 20.0, false)
-                    ]),
-                )]),
+                    ]
+                }))
+                .unwrap(),
             )
             .unwrap();
         served
             .registry
             .check_in(
                 "station-b",
-                BTreeMap::from([("roles".to_owned(), serde_json::json!(["execution"]))]),
+                serde_json::from_value(serde_json::json!({ "roles": ["execution"] })).unwrap(),
             )
             .unwrap();
 

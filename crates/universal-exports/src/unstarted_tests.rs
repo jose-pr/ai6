@@ -2,7 +2,6 @@
 //! their Operation and nobody else.
 
 use ai6::TimelineDetailKey;
-use std::collections::BTreeMap;
 
 use ai6::directorates::registry::backend::*;
 use ai6::{Brief, TimelineEvent};
@@ -35,29 +34,24 @@ async fn queued_waiting_retrying_and_failed_missions_are_listed_with_their_reaso
         .registry
         .check_in(
             "worker",
-            BTreeMap::from([
-                ("operations".to_owned(), json!(["G", "L"])),
-                (
-                    "queue".to_owned(),
-                    json!([
-                        {"mission_id": "m-retry", "operation_id": "G", "agent": "009",
-                         "state": "queued", "failures": 2, "retry_in_secs": 160.0,
-                         "waiting": "credentials could not be leased"},
-                        {"mission_id": "m-wait", "operation_id": "G", "state": "queued",
-                         "waiting": "its Agent is retired"},
-                        {"mission_id": "m-plain", "operation_id": "G", "state": "queued"},
-                        {"mission_id": "m-hidden", "operation_id": "L", "state": "queued"},
-                    ]),
-                ),
-                (
-                    "failed_starts".to_owned(),
-                    json!([
-                        {"mission_id": "m-failed", "operation_id": "G", "agent": "007",
-                         "reason": "no PATH"},
-                        {"mission_id": "m-hidden-failed", "operation_id": "L", "reason": "x"},
-                    ]),
-                ),
-            ]),
+            serde_json::from_value(serde_json::json!({
+                "operations": ["G", "L"],
+                "queue": [
+                    {"mission_id": "m-retry", "operation_id": "G", "agent": "009",
+                        "state": "queued", "failures": 2, "retry_in_secs": 160.0,
+                        "waiting": "credentials could not be leased"},
+                    {"mission_id": "m-wait", "operation_id": "G", "state": "queued",
+                        "waiting": "its Agent is retired"},
+                    {"mission_id": "m-plain", "operation_id": "G", "state": "queued"},
+                    {"mission_id": "m-hidden", "operation_id": "L", "state": "queued"},
+                ],
+                "failed_starts": [
+                    {"mission_id": "m-failed", "operation_id": "G", "agent": "007",
+                        "reason": "no PATH"},
+                    {"mission_id": "m-hidden-failed", "operation_id": "L", "reason": "x"},
+                ]
+            }))
+            .unwrap(),
         )
         .unwrap();
     let brief: Brief =
@@ -173,13 +167,11 @@ async fn a_mission_that_started_is_not_listed_twice() {
         .registry
         .check_in(
             "worker",
-            BTreeMap::from([
-                ("operations".to_owned(), json!(["G", "L"])),
-                (
-                    "queue".to_owned(),
-                    json!([{"mission_id": "mission-g", "operation_id": "G", "state": "queued"}]),
-                ),
-            ]),
+            serde_json::from_value(serde_json::json!({
+                "operations": ["G", "L"],
+                "queue": [{"mission_id": "mission-g", "operation_id": "G", "state": "queued"}]
+            }))
+            .unwrap(),
         )
         .unwrap();
     let missions: Value = get(&served.base, &served.operator, "/v1/missions")

@@ -278,9 +278,9 @@ async fn a_claim_with_no_live_run_is_reported_not_renewed_and_given_back_once_it
     // The harness is gone and nothing is queued for the claim.
     state.runs.lock().unwrap().remove(&id);
     assert_eq!(health::orphaned(&state), BTreeSet::from([id.clone()]));
-    let mut facts = BTreeMap::new();
+    let mut facts = crate::wire::CheckIn::default();
     health::check_in_facts(&state, &mut facts);
-    assert_eq!(facts["orphaned"], serde_json::json!([id]));
+    assert_eq!(facts.orphaned, BTreeSet::from([id.clone()]));
     assert!(
         health::degradations(&state)
             .iter()

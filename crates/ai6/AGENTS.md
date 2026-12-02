@@ -2528,18 +2528,20 @@ layout and `.ai6-registry.lock` (in a SQL Registry, its tables and clock row); t
 scheduler does not yet use election for distributed placement.
 
 ```rust
-pub fn check_in(&self, station: &str, info: BTreeMap<String, serde_json::Value>) -> io::Result<()>
+pub fn check_in(&self, station: &str, check_in: ai6::wire::CheckIn) -> io::Result<()>
 pub fn stations(&self, within: Duration) -> io::Result<Vec<StationRecord>>
 pub fn elect(&self, station: &str, ttl: Duration) -> io::Result<bool>
 pub fn headquarters(&self) -> io::Result<Option<HeadquartersLease>>
 pub fn station(&self) -> &str
 pub fn seen(&self) -> f64
-pub fn info(&self) -> &BTreeMap<String, serde_json::Value>
+pub fn check_in(&self) -> &ai6::wire::CheckIn
+pub fn into_check_in(self) -> ai6::wire::CheckIn
 pub fn expires(&self) -> f64
 ```
 
-`check_in` atomically replaces the Station's JSON record under `stations/`; caller values
-for the reserved `station` and `seen` keys are ignored. Station IDs are non-empty, at most
+`check_in` atomically replaces the Station's JSON record under `stations/` and stamps its
+identity and check-in time. Each known key decodes independently. The record retains
+unrecognized peer fields in `CheckIn::extras`. Station IDs are non-empty, at most
 256 UTF-8 bytes and contain no control characters. `stations(within)` returns fresh,
 valid records in stable filename order and skips malformed, stale or oversized files.
 Records are bounded by `[registry.limits.stations] record_bytes` (1 MiB) and scans by its

@@ -256,11 +256,12 @@ pub(crate) async fn overlays(
             .stations(Duration::MAX)
             .map_err(|_| ApiError::internal())?
         {
-            let Some(overlays) = ai6::wire::CheckIn::overlays(station.info()) else {
+            let station_id = station.station().to_owned();
+            let Some(overlays) = station.into_check_in().overlays else {
                 continue;
             };
             stations.push(StationOverlays {
-                station: station.station().to_owned(),
+                station: station_id,
                 overlays,
             });
         }

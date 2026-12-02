@@ -1,6 +1,5 @@
 //! Station check-ins and settings, and the Headquarters lease.
 
-use std::collections::BTreeMap;
 use std::io;
 use std::time::Duration;
 
@@ -8,8 +7,8 @@ use super::db::{Row, Tx};
 use super::{SqlRegistry, row_limit};
 use crate::directorates::m::placement::ResourceLimits;
 use crate::directorates::registry::store::{
-    HeadquartersLease, StationRecord, StationRecordFile, StationSettings, StationStore,
-    check_election, check_in_record, check_settings, elected, invalid_data, validate_station_id,
+    HeadquartersLease, StationRecord, StationSettings, StationStore, check_election,
+    check_in_record, check_settings, elected, invalid_data, validate_station_id,
 };
 
 /// The Headquarters lease, read in the transaction that may replace it.
@@ -35,13 +34,29 @@ fn headquarters_row(row: &Row) -> io::Result<HeadquartersLease> {
     })
 }
 
+#[cfg(test)]
+impl SqlRegistry {
+    pub(crate) fn drop_station_row(&self, station: &str, record: &str) {
+        self.write(|tx, revision| {
+            tx.execute(
+                "INSERT INTO ai6_stations (station, record, revision) VALUES ($1, $2, $3) \
+                 ON CONFLICT (station) DO UPDATE SET record = excluded.record, \
+                 revision = excluded.revision",
+                &[station.into(), record.into(), revision.into()],
+            )?;
+            Ok::<_, io::Error>(())
+        })
+        .unwrap();
+    }
+}
+
 impl StationStore for SqlRegistry {
-    fn check_in(&self, station: &str, info: BTreeMap<String, serde_json::Value>) -> io::Result<()> {
+    fn check_in(&self, station: &str, check_in: crate::wire::CheckIn) -> io::Result<()> {
         validate_station_id(station)?;
         self.write(|tx, revision| {
             let record = String::from_utf8(check_in_record(
                 station,
-                info,
+                check_in,
                 tx.now()?,
                 &self.current_limits().stations,
             )?)
@@ -84,10 +99,7 @@ impl StationStore for SqlRegistry {
             {
                 continue;
             }
-            let Ok(file) = serde_json::from_str::<StationRecordFile>(&text) else {
-                continue;
-            };
-            let Ok(record) = file.into_station_record() else {
+            let Ok(record) = serde_json::from_str::<StationRecord>(&text) else {
                 continue;
             };
             if now - record.seen() <= window {

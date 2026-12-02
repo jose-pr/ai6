@@ -75,11 +75,11 @@ fn listed_failed_starts(registry: &dyn RegistryBackend, station: &str) -> Vec<St
         .iter()
         .find(|record| record.station() == station)
         .expect("the Station checked in");
-    let mut listed: Vec<String> = record.info()["failed_starts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| entry["mission_id"].as_str().map(str::to_owned))
+    let mut listed: Vec<String> = record
+        .check_in()
+        .failed_starts
+        .iter()
+        .map(|entry| entry.mission_id.clone())
         .collect();
     listed.sort();
     listed

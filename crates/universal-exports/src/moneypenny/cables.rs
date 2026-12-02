@@ -55,10 +55,8 @@ pub(super) async fn grants(
         let records = registry.stations(Duration::MAX).ok()?;
         let tree = crate::tree::OperationTree::from_check_ins(&records);
         let operations: BTreeSet<String> = records
-            .iter()
-            .filter_map(|station| station.info().get("operations")?.as_array().cloned())
-            .flatten()
-            .filter_map(|operation| operation.as_str().map(str::to_owned))
+            .into_iter()
+            .flat_map(|station| station.into_check_in().common.operations)
             .filter(|operation| ai6::directorates::section_00::assistant::valid_identity(operation))
             .collect();
         let mut grants = Vec::new();

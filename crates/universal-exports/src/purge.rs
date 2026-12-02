@@ -358,7 +358,7 @@ fn retention_of(
         .stations(std::time::Duration::MAX)?
         .into_iter()
         .find(|station| station.station() == headquarters.station())
-        .and_then(|station| ai6::wire::CheckIn::operation_policy(station.info(), operation))
+        .and_then(|station| station.check_in().operation_policy(operation).cloned())
         .map(|policy| policy.retention)
         .unwrap_or_default())
 }
