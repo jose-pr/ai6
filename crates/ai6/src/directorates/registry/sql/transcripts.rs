@@ -74,6 +74,33 @@ impl AssistantLogStore for SqlRegistry {
         Ok(entries)
     }
 
+    fn assistant_log_tail(
+        &self,
+        conversation: &str,
+        bytes: Limit,
+    ) -> io::Result<Vec<AssistantLogEntry>> {
+        if bytes.get().is_none() {
+            return self.assistant_log(conversation);
+        }
+        let rows = self.read(|tx| {
+            tx.query(
+                "SELECT entry FROM (SELECT entry, at_micros, id, CAST(sum(bytes) OVER                  (ORDER BY at_micros DESC, id DESC) AS BIGINT) - bytes AS before                  FROM ai6_assistant_log WHERE conversation = $1) AS ranked                  WHERE before < $2 ORDER BY at_micros, id",
+                &[conversation.into(), row_limit(bytes).into()],
+            )
+        })?;
+        let mut entries = Vec::with_capacity(rows.len());
+        for row in rows {
+            if let Some(entry) = AssistantLogEntry::from_record(
+                row.text(0)?.as_bytes(),
+                &self.current_limits().assistant_log,
+            ) && entry.conversation == conversation
+            {
+                entries.push(entry);
+            }
+        }
+        Ok(entries)
+    }
+
     fn assistant_conversations(
         &self,
         person: Option<&str>,

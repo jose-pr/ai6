@@ -236,6 +236,19 @@ pub trait AssistantLogStore {
     /// Returns an error when the log cannot be read; an unreadable entry is skipped.
     fn assistant_log(&self, conversation: &str) -> io::Result<Vec<AssistantLogEntry>>;
 
+    /// The newest entries of `conversation`, oldest first, read no further back than `bytes` of
+    /// stored entries: the entry that reaches the bound is the last one taken, and the newest
+    /// is always taken. Nothing older is read, however much the log holds.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the log cannot be read; an unreadable entry is skipped.
+    fn assistant_log_tail(
+        &self,
+        conversation: &str,
+        bytes: Limit,
+    ) -> io::Result<Vec<AssistantLogEntry>>;
+
     /// The conversations in the log, `person`'s only when named, the most recent first.
     ///
     /// # Errors
@@ -340,6 +353,30 @@ fn entry_files(dir: &Path) -> io::Result<Vec<Stored>> {
     Ok(files)
 }
 
+impl FileRegistry {
+    /// Reads `files` of `conversation`, oldest first; an unreadable one is skipped.
+    fn read_entries(
+        &self,
+        conversation: &str,
+        files: Vec<Stored>,
+    ) -> io::Result<Vec<AssistantLogEntry>> {
+        let mut entries = Vec::new();
+        for stored in files {
+            let Ok(bytes) = fs::read(&stored.path) else {
+                continue;
+            };
+            if let Some(entry) =
+                AssistantLogEntry::from_record(&bytes, &self.current_limits().assistant_log)
+                && entry.conversation == conversation
+            {
+                entries.push(entry);
+            }
+        }
+        entries.sort_by(|a, b| (a.micros(), &a.id).cmp(&(b.micros(), &b.id)));
+        Ok(entries)
+    }
+}
+
 impl AssistantLogStore for FileRegistry {
     fn log_assistant_entry(&self, entry: &AssistantLogEntry) -> io::Result<()> {
         let bytes = entry.to_record(&self.current_limits().assistant_log)?;
@@ -358,20 +395,28 @@ impl AssistantLogStore for FileRegistry {
         let dir = self
             .assistant_log_root()
             .join(conversation_key(conversation));
-        let mut entries = Vec::new();
-        for stored in entry_files(&dir)? {
-            let Ok(bytes) = fs::read(&stored.path) else {
-                continue;
-            };
-            if let Some(entry) =
-                AssistantLogEntry::from_record(&bytes, &self.current_limits().assistant_log)
-                && entry.conversation == conversation
-            {
-                entries.push(entry);
+        self.read_entries(conversation, entry_files(&dir)?)
+    }
+
+    fn assistant_log_tail(
+        &self,
+        conversation: &str,
+        bytes: Limit,
+    ) -> io::Result<Vec<AssistantLogEntry>> {
+        let dir = self
+            .assistant_log_root()
+            .join(conversation_key(conversation));
+        let mut files = entry_files(&dir)?;
+        if let Some(bound) = bytes.get() {
+            let mut taken = 0u64;
+            let mut first = files.len();
+            while first > 0 && taken < bound {
+                first -= 1;
+                taken = taken.saturating_add(files[first].bytes);
             }
+            files.drain(..first);
         }
-        entries.sort_by(|a, b| (a.micros(), &a.id).cmp(&(b.micros(), &b.id)));
-        Ok(entries)
+        self.read_entries(conversation, files)
     }
 
     fn assistant_conversations(
@@ -461,6 +506,7 @@ mod tests {
         conversations_are_listed_per_person_newest_first,
         pruning_drops_by_age_then_keeps_the_newest_that_fit,
         an_entry_past_the_bound_is_kept_cut_and_a_bad_one_refused,
+        the_tail_of_a_log_reads_the_newest_entries_that_reach_its_bound,
     );
 
     fn turn() -> AssistantTurn {
@@ -511,6 +557,43 @@ mod tests {
         let read = registry.assistant_log("c-1").unwrap();
         let account = read[2].turn.as_ref().and_then(|turn| turn.account.clone());
         assert_eq!(account, Some(AccountRef::new("team", "alice")));
+    }
+
+    fn the_tail_of_a_log_reads_the_newest_entries_that_reach_its_bound(store: &dyn Store) {
+        let registry = store.handle();
+        for index in 0..10 {
+            let row = AssistantLogEntry::new(
+                "c-1",
+                "eve",
+                "person",
+                format!("row {index}"),
+                10.0 + f64::from(index),
+            );
+            registry.log_assistant_entry(&row).unwrap();
+        }
+        let texts = |bytes: Limit| -> Vec<String> {
+            registry
+                .assistant_log_tail("c-1", bytes)
+                .unwrap()
+                .into_iter()
+                .map(|entry| entry.text)
+                .collect()
+        };
+        assert_eq!(texts(Limit::at(1)), ["row 9"], "the newest is always taken");
+        let one = registry.assistant_conversations(Some("eve")).unwrap()[0].bytes / 10;
+        let three = texts(Limit::at(one * 2 + 1));
+        assert_eq!(
+            three,
+            ["row 7", "row 8", "row 9"],
+            "the entry that reaches the bound is the last"
+        );
+        assert_eq!(texts(Limit::UNBOUNDED).len(), 10);
+        assert!(
+            registry
+                .assistant_log_tail("c-9", Limit::at(1))
+                .unwrap()
+                .is_empty()
+        );
     }
 
     fn conversations_are_listed_per_person_newest_first(store: &dyn Store) {

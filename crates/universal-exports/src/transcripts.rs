@@ -340,16 +340,19 @@ pub(crate) async fn conversation_transcript(
         let _owner = may_read(&gateway, &person, &id, "assistant.transcript.read").await?;
         let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
         let wanted = id.clone();
-        let rows = tokio::task::spawn_blocking(move || registry.assistant_log(&wanted))
-            .await
-            .map_err(|_| ApiError::internal())?
-            .map_err(|_| ApiError::internal())?;
         // What a conversation keeps in memory is what a transcript of it holds: the newest
-        // entries that fit the gateway's bounds, however much the log has gathered.
+        // entries that fit the gateway's bounds, however much the log has gathered. The log is
+        // read no further back than those bounds.
         let bounds = gateway.assistant().map_or_else(
             || crate::moneypenny::AssistantConfig::default().bounds(),
             |assistant| assistant.config().bounds(),
         );
+        let read_bytes = ai6::Limit::at(u64::try_from(bounds.bytes).unwrap_or(u64::MAX));
+        let rows =
+            tokio::task::spawn_blocking(move || registry.assistant_log_tail(&wanted, read_bytes))
+                .await
+                .map_err(|_| ApiError::internal())?
+                .map_err(|_| ApiError::internal())?;
         let rebuilt = crate::moneypenny::log::rebuild(&rows, "", bounds, 1)
             .ok_or_else(ApiError::not_found)?;
         rebuilt.entries.into_iter().collect()

@@ -619,3 +619,30 @@ async fn a_conversation_over_its_budget_is_still_refused_after_the_gateway_resta
     assert_eq!(frames.last().unwrap()["code"], "budget", "{frames:?}");
     server.abort();
 }
+
+#[tokio::test]
+async fn the_log_is_read_no_further_back_than_the_bound_it_is_given() {
+    let served = served(AssistantConfig::default()).await;
+    for index in 0..20u32 {
+        let row = AssistantLogEntry::new(
+            "c-tail",
+            "operator-007",
+            "person",
+            format!("row {index}"),
+            1000.0 + f64::from(index),
+        );
+        served.registry.log_assistant_entry(&row).unwrap();
+    }
+    let newest = served
+        .registry
+        .assistant_log_tail("c-tail", ai6::Limit::at(1))
+        .unwrap();
+    assert_eq!(newest.len(), 1, "the newest is always taken, and no more");
+    assert_eq!(newest[0].text, "row 19");
+    let all = served
+        .registry
+        .assistant_log_tail("c-tail", ai6::Limit::UNBOUNDED)
+        .unwrap();
+    assert_eq!(all.len(), 20);
+    assert_eq!(all[0].text, "row 0");
+}
