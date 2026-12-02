@@ -972,29 +972,40 @@ the person using her may.
 
 ## Views she shows
 
-When a table or a chart says it better than prose, she shows a **view** with her `show` tool.
-A view is data in a strict, versioned schema that the app renders with its own widgets:
+When a table or a chart says it better than prose, she shows a **view** with her `show` tool as
+an A2UI v1.0 message payload (`{"messages": [...]}`) targeting AI6's catalog
+`dev.coqui.ai6/views/1.0`. She can inspect the full catalog schema and pure helper functions on
+demand with her read-only `ui_catalog` tool. A view is data in a strict, Draft 2020-12 closed
+schema (`unevaluatedProperties: false`) that Outer Office renders natively through `a2ui_flutter`
+and AI6's own `CatalogImplementation` under `material_ui`:
 
-| Block | Shows |
+| Component | Role / Shows |
 | --- | --- |
-| `text` | Markdown: headings, lists, bold, italic, code, and links to app pages only |
-| `table` | Columns and rows of plain values |
-| `key_values` | A list of names and values |
-| `chart` | A bar (side by side or `stacked`), line or pie chart of up to eight series; a pie is one series of up to twelve slices, none below 0 |
-| `schedule` | Bars over time, one row each from `start` to `end` (RFC 3339 times or numbers), coloured by state, each optionally opening an app page (a route link) |
-| `graph` | Nodes (Operations, Stations, Theaters, Missions, Runs, Agents) and the edges between them, in layers or as a tree; a node may open an app page |
-| `svg` | A drawing in SVG, with a title |
-| `card` | A Mission, Station or Theater, opening its page |
-| `timeline` | Dated events |
-| `diff` | Two texts, line by line |
-| `form` | A draft of one of her `propose_*` tools for the person to fill in |
+| `Ai6View` | Root container (`id: "root"`) with optional `title` and `children` |
+| `Column`, `Row` | Vertical and horizontal layout containers (`justify`, `align`, `children`) |
+| `Ai6Text` | Markdown: headings, lists, bold, italic, code, and links to app pages only |
+| `Ai6Table` | Columns and rows of plain values |
+| `Ai6KeyValues` | A list of names and values |
+| `Ai6Chart` | A bar (side by side or `stacked`), line or pie chart of up to eight series; a pie is one series of up to twelve slices, none below 0 |
+| `Ai6Schedule` | Bars over time, one row each from `start` to `end` (RFC 3339 times or numbers), coloured by state, each optionally opening an app page (a route link) |
+| `Ai6Graph` | Nodes (`operation`, `station`, `theater`, `mission`, `run`, `agent`, `other`) and the edges between them, in layers or as a tree; a node may open an app page |
+| `Ai6Svg` | A drawing in SVG, with a title |
+| `Ai6Card` | A Mission, Station or Theater (`entityId`), opening its page |
+| `Ai6Timeline` | Dated events |
+| `Ai6Diff` | Two texts, line by line |
+| `Ai6Form` | A `guatiao-intake` schema (and optional `form` layout, `value`, `fixed`) drafting one of her `propose_*` tools, rendered with `OoFormView` |
 
-Nothing in a view runs: there is no HTML, no script and no outside link. Universal Exports
-refuses a view that is not exactly the schema, within its bounds, and tells her why, so the
-app never receives it; the app checks again and shows a refused view as "View refused" with
-the reason, never as a guess. Submitting a form records a proposal of its tool, which the
-person still confirms. Every chart, schedule and graph has **Show as table**, which shows the
-same values in a table, and a summary for screen readers.
+All catalog functions (`required`, `regex`, `length`, `numeric`, `email`, `formatString`,
+`formatNumber`, `formatCurrency`, `formatDate`, `pluralize`, `and`, `or`, `not`) are pure and
+`rendererOnly` with no I/O, network, or device access (`openUrl` is excluded). Nothing in a view
+runs: there is no HTML, no script, no v0.9 `theme`, and no outside link, and Universal Exports
+validates the Draft 2020-12 schema with an in-memory retriever that refuses any external URI.
+Universal Exports refuses any message or component outside the catalog, beyond its bounds, or
+sending `callRendererFunction`, and tells her why, so the app never receives it; the app checks
+again and shows a refused view as "View refused" with the reason, never as a guess. Submitting a
+form records a proposal of its tool, which the person still confirms. Every chart, schedule and
+graph has **Show as table**, which shows the same values in a table, and a summary for screen
+readers.
 
 An SVG drawing holds drawing elements (`svg`, `g`, `defs`, `title`, `desc`, `path`, `rect`,
 `circle`, `ellipse`, `line`, `polyline`, `polygon`, `text`, `tspan`, `linearGradient`,
