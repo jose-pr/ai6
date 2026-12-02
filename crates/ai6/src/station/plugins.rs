@@ -463,17 +463,25 @@ impl Plugins {
         } else {
             sources::describe_kinds(&mut summary)
         };
+        let mut reach_copies = Vec::new();
         if let Some((_, file)) = &kinds {
-            sources::serve(
+            reach_copies = sources::serve(
                 &mut registry,
                 &source_files,
                 &scripts,
                 &policy.source_settings,
                 file,
+                verified,
                 &mut summary,
             );
         }
         let mut held_copies = script_holds;
+        for (held, from) in reach_copies {
+            if verified.is_some() {
+                found_at.insert(held.copy.clone(), from);
+            }
+            held_copies.push(held.file);
+        }
         if let (Some(directory), Some(scanning)) = (verified, scanning) {
             // Before the scan's own lock goes, so no clearing elsewhere can come between.
             for source in &source_files {
@@ -1243,6 +1251,12 @@ fn is_ai6_kind(kind: &str) -> bool {
         )
 }
 
+/// Whether a library written in a script may serve `kind`: one of AI6's kinds but `account_provider`, which is handed
+/// an account's credential and so only a native library serves.
+fn is_script_kind(kind: &str) -> bool {
+    kind != "account_provider" && is_ai6_kind(kind)
+}
+
 /// Whether the library at `path` is a source file (it declares `source=`), which the scan adds
 /// as a source and does not map as a library.
 fn declares_source(declared: &Declared) -> bool {
@@ -1562,6 +1576,21 @@ impl Held {
 /// holds them, and returns its path. On Unix the directory is the Station user's alone and the
 /// copy is read-only, so no other account can replace it.
 fn copy_verified(directory: &Path, digest: &PeerId, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    copy_verified_as(
+        directory,
+        &format!("sha256-{}", digest.hex()),
+        digest,
+        bytes,
+    )
+}
+
+/// [`copy_verified`] under the file stem `stem`, which must start with `sha256-` so that clearing finds it.
+fn copy_verified_as(
+    directory: &Path,
+    stem: &str,
+    digest: &PeerId,
+    bytes: &[u8],
+) -> std::io::Result<PathBuf> {
     use std::io::Write;
     std::fs::create_dir_all(directory)?;
     #[cfg(unix)]
@@ -1571,7 +1600,7 @@ fn copy_verified(directory: &Path, digest: &PeerId, bytes: &[u8]) -> std::io::Re
     }
     #[cfg(windows)]
     sources::restrict_to_owner(directory)?;
-    let path = directory.join(format!("sha256-{}.{DLL_EXTENSION}", digest.hex()));
+    let path = directory.join(format!("{stem}.{DLL_EXTENSION}"));
     if std::fs::read(&path).is_ok_and(|held| library_pin(&held) == *digest) {
         return Ok(path);
     }
@@ -1755,7 +1784,7 @@ fn provider_library_name(path: &Path) -> std::io::Result<String> {
     if is_manifest {
         let script =
             sources::read_manifest(path, &BundleLimits::default()).map_err(|_| not_one())?;
-        if !script.kinds.iter().any(|kind| is_ai6_kind(kind)) {
+        if !script.kinds.iter().any(|kind| is_script_kind(kind)) {
             return Err(not_one());
         }
     } else {

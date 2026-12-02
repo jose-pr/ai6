@@ -1225,3 +1225,227 @@ fn a_script_library_reaches_the_kinds_its_pin_approves_and_none_otherwise() {
         "a pin of other bytes approves nothing for these"
     );
 }
+
+fn accepted(name: &str, serves: &str, reach: &[&str]) -> super::sources::Accepted {
+    super::sources::Accepted {
+        manifest: PathBuf::from(format!("/libraries/{name}/{name}.guatiao")),
+        shown: name.to_owned(),
+        serves: serves.to_owned(),
+        reach: reach.iter().map(|kind| (*kind).to_owned()).collect(),
+    }
+}
+
+fn manifests_of(groups: &BTreeMap<Vec<String>, Vec<Value>>) -> Vec<usize> {
+    groups.values().map(Vec::len).collect()
+}
+
+#[test]
+fn python_libraries_of_different_reach_are_served_at_the_union_and_the_widening_is_reported() {
+    let scripts = [
+        accepted("reader", "python", &["ai6_source"]),
+        accepted("keeper", "python", &["ai6_secret"]),
+        accepted("plain", "python", &[]),
+    ];
+    let (groups, weakening) = super::sources::reach_groups("python", &scripts);
+    assert_eq!(
+        groups.keys().cloned().collect::<Vec<_>>(),
+        [vec!["ai6_secret".to_owned(), "ai6_source".to_owned()]],
+        "one interpreter holds every library's host: one scope, the union"
+    );
+    assert_eq!(manifests_of(&groups), [3]);
+    let weakening = weakening.expect("a library reaches more than its pin approves");
+    for needed in [
+        "reader gains ai6_secret",
+        "keeper gains ai6_source",
+        "plain gains ai6_secret, ai6_source",
+        "union of their reaches (ai6_secret, ai6_source)",
+    ] {
+        assert!(weakening.contains(needed), "{needed}: {weakening}");
+    }
+    // The same reach everywhere widens nothing.
+    let alike = [
+        accepted("a", "python", &["ai6_source"]),
+        accepted("b", "python", &["ai6_source"]),
+    ];
+    let (groups, weakening) = super::sources::reach_groups("python", &alike);
+    assert_eq!(manifests_of(&groups), [2]);
+    assert_eq!(weakening, None);
+    // A type whose interpreters are one per library keeps each library's own reach.
+    let scripts = [
+        accepted("a", "js", &["ai6_source"]),
+        accepted("b", "js", &["ai6_secret"]),
+        accepted("c", "python", &["ai6_source"]),
+    ];
+    let (groups, weakening) = super::sources::reach_groups("js", &scripts);
+    assert_eq!(groups.len(), 2, "{groups:?}");
+    assert_eq!(weakening, None);
+}
+
+/// A source file `name` of type `serves` in a directory under `dir`, holding `bytes`.
+fn fake_source(dir: &Path, directory: &str, name: &str, bytes: &[u8]) -> PathBuf {
+    let path = dir.join(directory).join(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+#[test]
+fn a_copy_of_a_source_for_another_reach_is_named_by_digest_and_reach_and_is_read_only() {
+    let scratch = tempfile::tempdir().unwrap();
+    let copies = scratch.path().join("verified");
+    let one = fake_source(scratch.path(), "one", "source.so", b"first source");
+    let other = fake_source(scratch.path(), "other", "source.so", b"another source");
+    let secret = ["ai6_secret".to_owned()];
+    let first = super::sources::scoped_copy(&copies, &one, &secret).unwrap();
+    let second = super::sources::scoped_copy(&copies, &other, &secret).unwrap();
+    assert_ne!(
+        first.copy, second.copy,
+        "two files with one name do not share a copy"
+    );
+    assert_eq!(std::fs::read(&first.copy).unwrap(), b"first source");
+    assert_eq!(std::fs::read(&second.copy).unwrap(), b"another source");
+    assert_eq!(
+        first.copy.parent(),
+        Some(copies.as_path()),
+        "in the verified directory"
+    );
+    assert!(
+        first
+            .copy
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("sha256-")
+    );
+    #[cfg(unix)]
+    assert!(
+        std::fs::metadata(&first.copy)
+            .unwrap()
+            .permissions()
+            .readonly(),
+        "read-only"
+    );
+    let other_reach =
+        super::sources::scoped_copy(&copies, &one, &["ai6_source".to_owned()]).unwrap();
+    assert_ne!(first.copy, other_reach.copy, "each reach has its own file");
+    let again = super::sources::scoped_copy(&copies, &one, &secret).unwrap();
+    assert_eq!(
+        first.copy, again.copy,
+        "the same source and reach reuse the copy"
+    );
+    assert_eq!(std::fs::read(&again.copy).unwrap(), b"first source");
+    first.still_whole().unwrap();
+}
+
+#[test]
+fn a_source_that_cannot_be_scoped_fails_the_whole_serve_and_nothing_opens_unscoped() {
+    let scratch = tempfile::tempdir().unwrap();
+    let path = fake_source(scratch.path(), "src", "source.so", b"a source");
+    let kinds = scratch.path().join("kinds").join("ai6.kinds.json");
+    let sources = [super::sources::AcceptedSource {
+        path,
+        shown: "source.so".to_owned(),
+        serves: "js".to_owned(),
+    }];
+    // Two reaches, so two sources would be added.
+    let scripts = [
+        accepted("a", "js", &["ai6_source"]),
+        accepted("b", "js", &["ai6_secret"]),
+    ];
+    let added = std::cell::Cell::new(0);
+    let mut registry = Registry::new("ai6-scope-error", "0.0.0");
+    let mut summary = PluginScanSummary::default();
+    let copies = super::sources::serve_with(
+        &mut registry,
+        &sources,
+        &scripts,
+        &BTreeMap::new(),
+        &kinds,
+        None,
+        &mut summary,
+        |_, path, _| {
+            added.set(added.get() + 1);
+            Ok(path.display().to_string())
+        },
+        |_, name, _| {
+            Err(guatiao::library::SourceError::Unknown {
+                name: name.to_owned(),
+            })
+        },
+    );
+    assert_eq!(
+        added.get(),
+        1,
+        "no source is added after one could not be scoped"
+    );
+    assert!(copies.is_empty());
+    assert!(
+        summary
+            .failed
+            .iter()
+            .any(|line| line.contains("its reach could not be set")),
+        "{summary:?}"
+    );
+    assert!(summary.loaded.is_empty(), "{summary:?}");
+}
+
+#[test]
+fn a_script_library_cannot_declare_account_provider() {
+    let scratch = tempfile::tempdir().unwrap();
+    let code = ECHO_JS.replace("__KINDS__", &crate::kinds::json());
+    let manifest = library(
+        scratch.path(),
+        "keys",
+        "type = \"js\"\nname = \"keys\"\nkinds = [\"account_provider\"]\nversion = \"1.0.0\"\nmain = \"echo.js\"\npaths = [\".\"]\n",
+        &[
+            ("echo.js", &code),
+            ("package.json", "{\"name\":\"keys\",\"version\":\"1.0.0\"}"),
+        ],
+    );
+    assert!(
+        pin_entry(&manifest).is_err(),
+        "there is no entry to print for it"
+    );
+    let pins = PinSet::new().with_library(
+        LibraryPin::digest(
+            "keys.guatiao",
+            PeerId::from_bytes(pinned_sha256(&manifest).unwrap()),
+        )
+        .with_reach(["ai6_secret"]),
+    );
+    for profile in [PluginProfile::Strict, PluginProfile::Report] {
+        let verified = tempfile::tempdir().unwrap();
+        let policy = PluginPolicy::new(Some(pins.clone()), verified.path()).with_profile(profile);
+        let mut summary = PluginScanSummary::default();
+        let accepted = super::sources::check_scripts(
+            &paths_of(scratch.path()),
+            &policy,
+            true,
+            &mut summary,
+            &mut BTreeMap::new(),
+            &mut Vec::new(),
+        );
+        assert!(accepted.is_empty(), "{profile:?}: {summary:?}");
+        assert!(
+            summary
+                .refused
+                .iter()
+                .any(|line| line.contains("account_provider") && line.contains("native")),
+            "{profile:?}: {summary:?}"
+        );
+    }
+    let mut summary = PluginScanSummary::default();
+    let off = super::sources::unchecked(
+        &paths_of(scratch.path()),
+        &BundleLimits::default(),
+        &mut summary,
+    );
+    assert!(off.is_empty(), "{summary:?}");
+    assert!(
+        summary
+            .refused
+            .iter()
+            .any(|line| line.contains("account_provider")),
+        "{summary:?}"
+    );
+}

@@ -895,8 +895,9 @@ language builds its kinds from: in Python `kinds.kinds_of(document)`, in JavaScr
 **Scripts run with the Station's own powers.** A Python, JavaScript, Lua, Rhai or WebAssembly
 provider is no more confined than a native one: it runs in the Station's process as the Station's
 account, so the pin is the whole defence and a pinned script is trusted like a pinned library.
-Every script library of one type shares one interpreter (one per source file), so one can see
-and change what another imported. Python starts `isolated` unless the source settings say
+Every script library of one type shares one interpreter, so one can see
+and change what another imported (the Python source runs one CPython per process, whatever its
+source files, so it shares one for every Python library; see Reach below). Python starts `isolated` unless the source settings say
 otherwise (only the standard library and `paths`, no environment, no user site); under
 `shipped` or `inherit` the installation's `site-packages` is read, and any `.pth` file there
 runs code at start, so those are weaker settings that an operator chooses. Python's bytecode
@@ -905,6 +906,19 @@ read-only, so none is written beside the code, and a library holding `__pycache_
 Lua's `io`, `os`, `dofile`, `loadfile` and `require` are available to a Lua provider and cannot
 be turned off from AI6. `dirs` and `manifests` in a source's settings are dropped and reported:
 only the scan names the libraries a source serves.
+
+**Reach.** A script library sees no other provider unless its pin record (`reach` in
+`plugins.toml`, the provider kinds it may look up or bind) says so, and never because its manifest
+does. The kinds are the owner's, set before any library opens, and a source that cannot be scoped
+serves no library at all. Reach covers only what a library looks up through its host: objects AI6
+passes it as arguments, and calls into a provider it can see that has a wider reach, are outside it.
+For JavaScript each library is served at its own reach, which holds because each library has its own
+host. It does not hold for Python: every Python library of a process can use any other's host (and
+`ctypes`), so all are served at the union of the Python libraries' reaches. A Station whose Python
+libraries differ in reach says so at start, as a weakening that names each library the union
+widens and the kinds it adds; give every Python library the same reach, or none, to hold it to what
+its pin approved. `ai6 plugins pin`, the gateway's approval of a library and the start report each
+show a reach, and a reach is never a default: an empty one is strict.
 
 A *remote* manifest names a peer; the pin covers the manifest (where it connects and how), not the
 code that runs there. Guatiao's `watch_dir` loads whatever appears in a directory with no hook for

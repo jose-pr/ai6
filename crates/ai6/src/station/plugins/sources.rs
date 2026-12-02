@@ -13,13 +13,13 @@ use std::fs::File;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 
-use guatiao::library::Registry;
+use guatiao::library::{Registry, SourceError};
 use guatiao::{Map, ToValue as _, Value};
 use sha2::Digest as _;
 
 use super::{
-    FoundLibrary, LibraryCheck, PeerId, PinCheck, PluginPolicy, PluginProfile, PluginScanSummary,
-    hold_copy, is_ai6_kind, verify_ed25519,
+    FoundLibrary, Held, LibraryCheck, PeerId, PinCheck, PluginPolicy, PluginProfile,
+    PluginScanSummary, copy_verified_as, hold_copy, is_script_kind, library_pin, verify_ed25519,
 };
 
 /// The extension a verified copy of a script library's directory carries.
@@ -708,7 +708,11 @@ pub(super) fn check_scripts(
                 continue;
             }
         };
-        if !script.kinds.iter().any(|kind| is_ai6_kind(kind)) {
+        if let Some(why) = account_provider_refusal(&script) {
+            summary.refused.push(format!("{shown}: {why}"));
+            continue;
+        }
+        if !script.kinds.iter().any(|kind| is_script_kind(kind)) {
             summary.skipped.push(format!(
                 "{shown}: it declares no supported AI6 provider kind"
             ));
@@ -1206,17 +1210,116 @@ fn make_read_only(path: &Path) -> std::io::Result<()> {
     }
 }
 
+/// The source types that run every library in one interpreter of the process: guatiao's Python source keeps one
+/// CPython per process, and its `guatiao.host._scopes` holds the host of every library, so a library can use another's
+/// scope. Their libraries can only share a reach.
+const SHARED_INTERPRETER: &[&str] = &["python"];
+
+/// The libraries of the type `serves`, grouped by the provider kinds each group is served at, with the manifests of
+/// each, and the weakening that grouping carries.
+///
+/// A library is served at its own reach, except where its source runs all libraries in one interpreter
+/// ([`SHARED_INTERPRETER`]): there reach is no boundary between them, so each is served at the union of their reaches.
+/// The weakening names each library the union widens and the kinds it adds.
+pub(super) fn reach_groups(
+    serves: &str,
+    scripts: &[Accepted],
+) -> (BTreeMap<Vec<String>, Vec<Value>>, Option<String>) {
+    let mine: Vec<&Accepted> = scripts
+        .iter()
+        .filter(|script| script.serves == serves)
+        .collect();
+    let shared = SHARED_INTERPRETER.contains(&serves);
+    let union: Vec<String> = if shared {
+        let mut union: Vec<String> = mine
+            .iter()
+            .flat_map(|script| script.reach.iter().cloned())
+            .collect();
+        union.sort();
+        union.dedup();
+        union
+    } else {
+        Vec::new()
+    };
+    let mut widened: Vec<String> = Vec::new();
+    let mut groups: BTreeMap<Vec<String>, Vec<Value>> = BTreeMap::new();
+    for script in mine {
+        let Some(path) = script.manifest.to_str() else {
+            continue;
+        };
+        let reach = if shared {
+            let added: Vec<&str> = union
+                .iter()
+                .filter(|kind| !script.reach.contains(kind))
+                .map(String::as_str)
+                .collect();
+            if !added.is_empty() {
+                widened.push(format!("{} gains {}", script.shown, added.join(", ")));
+            }
+            union.clone()
+        } else {
+            script.reach.clone()
+        };
+        groups
+            .entry(reach)
+            .or_default()
+            .push(Value::from(path.to_owned()));
+    }
+    widened.sort();
+    let weakening = (!widened.is_empty()).then(|| {
+        format!(
+            "{serves} libraries share one interpreter, so none is kept from another's host: every one is served at the union of their reaches ({}); {}",
+            union.join(", "),
+            widened.join("; ")
+        )
+    });
+    (groups, weakening)
+}
+
 /// Adds each accepted source file to `registry` with the manifests of the type it serves and
 /// `kinds` (the kind descriptions a provider written in a script is built against), refreshes,
-/// and reports what loaded and what did not in `summary`.
+/// and reports what loaded and what did not in `summary`. `copies` is the directory a copy of a source
+/// file for another reach goes in (a private one beside `kinds` when `None`); the copies are returned
+/// with the file each was made from, still held.
 pub(super) fn serve(
     registry: &mut Registry,
     sources: &[AcceptedSource],
     scripts: &[Accepted],
     settings: &BTreeMap<String, Map>,
     kinds: &Path,
+    copies: Option<&Path>,
     summary: &mut PluginScanSummary,
-) {
+) -> Vec<(Held, PathBuf)> {
+    serve_with(
+        registry,
+        sources,
+        scripts,
+        settings,
+        kinds,
+        copies,
+        summary,
+        Registry::add_source_file,
+        Registry::scope_source,
+    )
+}
+
+/// [`serve`] with the two calls into the registry given, so a test can make either fail.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "serve's own, and the two registry calls"
+)]
+pub(super) fn serve_with(
+    registry: &mut Registry,
+    sources: &[AcceptedSource],
+    scripts: &[Accepted],
+    settings: &BTreeMap<String, Map>,
+    kinds: &Path,
+    copies: Option<&Path>,
+    summary: &mut PluginScanSummary,
+    add: impl Fn(&mut Registry, &Path, &Map) -> Result<String, SourceError>,
+    scope: impl Fn(&mut Registry, &str, &[&str]) -> Result<(), SourceError>,
+) -> Vec<(Held, PathBuf)> {
+    let mut made = Vec::new();
     for script in scripts {
         if !sources.iter().any(|source| source.serves == script.serves) {
             summary.failed.push(format!(
@@ -1231,20 +1334,14 @@ pub(super) fn serve(
     for source in sources {
         // A source's libraries share one host scope, so the libraries are served by one source per set of
         // kinds their pins approve.
-        let mut groups: BTreeMap<&[String], Vec<Value>> = BTreeMap::new();
-        for script in scripts
-            .iter()
-            .filter(|script| script.serves == source.serves)
-        {
-            if let Some(path) = script.manifest.to_str() {
-                groups
-                    .entry(script.reach.as_slice())
-                    .or_default()
-                    .push(Value::from(path.to_owned()));
-            }
-        }
+        let (groups, weakening) = reach_groups(&source.serves, scripts);
         if groups.is_empty() {
             continue;
+        }
+        if let Some(weakening) = weakening
+            && !summary.weakened.contains(&weakening)
+        {
+            summary.weakened.push(weakening);
         }
         let mut config = settings
             .get(&source.serves)
@@ -1285,8 +1382,22 @@ pub(super) fn serve(
             let path = if number == 0 {
                 source.path.clone()
             } else {
-                match scoped_copy(kinds, number, &source.path) {
-                    Ok(path) => path,
+                let directory = copies.or_else(|| kinds.parent());
+                let copy = directory
+                    .ok_or_else(|| {
+                        std::io::Error::new(
+                            std::io::ErrorKind::InvalidInput,
+                            "no directory for the copy",
+                        )
+                    })
+                    .and_then(|directory| scoped_copy(directory, &source.path, &reach))
+                    .and_then(|held| held.still_whole().map(|()| held));
+                match copy {
+                    Ok(held) => {
+                        let path = held.copy.clone();
+                        made.push((held, source.path.clone()));
+                        path
+                    }
                     Err(error) => {
                         summary.failed.push(format!(
                             "{}: the source file could not be copied for libraries of another reach: {error}",
@@ -1296,13 +1407,17 @@ pub(super) fn serve(
                     }
                 }
             };
-            match registry.add_source_file(&path, &config) {
+            match add(registry, &path, &config) {
                 Ok(name) => {
-                    // Before the first refresh opens a library: nothing a library holds widens this.
+                    // Before the first refresh opens a library: nothing a library holds widens this. A source that
+                    // cannot be scoped fails the whole serve, so no library opens at the host of every provider.
                     let kinds: Vec<&str> = reach.iter().map(String::as_str).collect();
-                    if let Err(error) = registry.scope_source(&name, &kinds) {
-                        summary.failed.push(format!("{}: {error}", source.shown));
-                        continue;
+                    if let Err(error) = scope(registry, &name, &kinds) {
+                        summary.failed.push(format!(
+                            "{}: its reach could not be set, so no script library is served: {error}",
+                            source.shown
+                        ));
+                        return made;
                     }
                     named.push((name, source.shown.clone()));
                     added = true;
@@ -1312,7 +1427,7 @@ pub(super) fn serve(
         }
     }
     if !added {
-        return;
+        return made;
     }
     let refreshed = registry.refresh();
     let shown = |name: &str, id: &str| format!("{id} (a {name} library)");
@@ -1340,27 +1455,37 @@ pub(super) fn serve(
             .notes
             .push(format!("{source}: {}: {}", note.subject(), note.text()));
     }
+    made
 }
 
-/// A copy of the source file `from` in a directory of its own beside the kind descriptions, so a source of the same
-/// type can serve libraries of another reach: a source is named by its path, and one path is one scope.
-fn scoped_copy(kinds: &Path, number: usize, from: &Path) -> std::io::Result<PathBuf> {
-    let name = from.file_name().ok_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::InvalidInput, "a source file has a name")
-    })?;
-    let dir = kinds
-        .parent()
-        .ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "no directory for the copy",
-            )
-        })?
-        .join(format!("reach-{number}"));
-    std::fs::create_dir_all(&dir)?;
-    let to = dir.join(name);
-    std::fs::copy(from, &to)?;
-    Ok(to)
+/// A copy of the source file `from` in `directory`, named by the file's digest and by `reach`, so a source of the same
+/// type can serve libraries of another reach (a source is named by its path, and one path is one scope) and no two
+/// source files, whatever they are called, can share a copy. It is written, read-only and held, as a verified copy is
+/// (owner-only on Windows), and checked to hold what `from` held.
+pub(super) fn scoped_copy(
+    directory: &Path,
+    from: &Path,
+    reach: &[String],
+) -> std::io::Result<Held> {
+    let bytes = std::fs::read(from)?;
+    let digest = library_pin(&bytes);
+    let tag = sha2::Sha256::digest(reach.join("\n").as_bytes());
+    let tag: String = tag
+        .iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let stem = format!("sha256-{}-reach-{tag}", digest.hex());
+    let copy = copy_verified_as(directory, &stem, &digest, &bytes)?;
+    Held::new(copy, digest)
+}
+
+/// Why a script library may not declare `account_provider`: the kind is handed an account's credential, so only a native
+/// library, which a pin or a signature covers byte for byte as a file, may serve it.
+fn account_provider_refusal(script: &Script) -> Option<String> {
+    script.kinds.iter().any(|kind| kind == "account_provider").then(|| {
+        "it declares `account_provider`, which only a native library may serve: a script library would be handed the account's credential".to_owned()
+    })
 }
 
 /// The manifests on `paths` with no check, as the `off` profile takes them.
@@ -1372,19 +1497,26 @@ pub(super) fn unchecked(
     let mut accepted = Vec::new();
     for manifest in manifests(paths) {
         let shown = manifest.display().to_string();
-        match read_manifest(&manifest, limits) {
-            Ok(script) if script.kinds.iter().any(|kind| is_ai6_kind(kind)) => {
-                accepted.push(Accepted {
-                    manifest,
-                    shown,
-                    serves: script.serves,
-                    reach: Vec::new(),
-                });
+        let script = match read_manifest(&manifest, limits) {
+            Ok(script) => script,
+            Err(why) => {
+                summary.skipped.push(format!("{shown}: {why}"));
+                continue;
             }
-            Ok(_) => summary.skipped.push(format!(
+        };
+        if let Some(why) = account_provider_refusal(&script) {
+            summary.refused.push(format!("{shown}: {why}"));
+        } else if script.kinds.iter().any(|kind| is_script_kind(kind)) {
+            accepted.push(Accepted {
+                manifest,
+                shown,
+                serves: script.serves,
+                reach: Vec::new(),
+            });
+        } else {
+            summary.skipped.push(format!(
                 "{shown}: it declares no supported AI6 provider kind"
-            )),
-            Err(why) => summary.skipped.push(format!("{shown}: {why}")),
+            ));
         }
     }
     accepted
