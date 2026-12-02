@@ -36,7 +36,7 @@ impl HandlerSpec {
 /// the task prompt is `session/prompt`, so neither is here.
 ///
 /// `environment` holds secrets: its `Debug` names the variables and never shows a value.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct LaunchMeta {
     /// AI6's identifier for the unit of work.
@@ -188,7 +188,10 @@ impl fmt::Debug for LaunchMeta {
             .field("terminal", &self.terminal)
             .field(
                 "ledger_lines",
-                &self.ledger.as_ref().map(|ledger| ledger.lines.len()),
+                &self
+                    .ledger
+                    .as_ref()
+                    .map(|ledger| ledger.document.lines.len()),
             )
             .finish_non_exhaustive()
     }

@@ -3,7 +3,7 @@
 //! agent providers.
 
 use coqui_acp_api::{UsageReport, UsageSupport};
-use coqui_acp_history::{Document, Line, Reader};
+use coqui_acp_history::Document;
 use coqui_acp_provider::AgentSession;
 use guatiao::library::{Object, ProviderError};
 use guatiao::{FromValue, Schema, ToValue};
@@ -17,7 +17,7 @@ use super::loadout::{LoadoutSupport, RunLoadout};
 use super::session_command::SessionCommands;
 
 /// The first instruction for one agent operation in a Mission.
-#[derive(ToValue, FromValue, Schema, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[derive(ToValue, FromValue, Schema, Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[map(crate = ::guatiao)]
 pub struct AgentStart {
     /// AI6's identifier for the unit of work; a Mission may have several Runs.
@@ -81,18 +81,13 @@ pub struct AgentStart {
 }
 
 /// A Mission's or charge's Run ledger carried on [`AgentStart::ledger`] so a handler can start a
-/// Run from it: the context a Run is given, already fitted to the window it was sized for, in the
-/// `coqui-acp-history` format.
-///
-/// The header and the lines are the format's JSON text, not its `Header` and `Line` types: those
-/// do not derive Guatiao's value traits yet, and this contract moves to them when they do.
-#[derive(ToValue, FromValue, Schema, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+/// Run from it: the context a Run is given, already fitted to the window it was sized for, as a
+/// `coqui-acp-history` [`Document`].
+#[derive(ToValue, FromValue, Schema, Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[map(crate = ::guatiao)]
 pub struct StartLedger {
-    /// The history header line (one JSON object in `coqui-acp-history` v1 format).
-    pub header: String,
-    /// The history body lines, each one JSON object, none ending in a line feed.
-    pub lines: Vec<String>,
+    /// The history: its header and its lines, in the format `coqui-acp-history` writes and reads.
+    pub document: Box<Document>,
     /// The harness session UUID to write and resume when starting from a transcript; `None`
     /// chooses a fresh UUID, which is what a Station does: each start writes a transcript of its
     /// own. A caller that must know the session before the Run starts names it.
@@ -101,14 +96,24 @@ pub struct StartLedger {
 }
 
 impl StartLedger {
-    /// A ledger seed with `header` and `lines`.
+    /// A ledger seed of `document`.
     #[must_use]
-    pub fn new(header: impl Into<String>, lines: Vec<String>) -> Self {
+    pub fn new(document: Document) -> Self {
         Self {
-            header: header.into(),
-            lines,
+            document: Box::new(document),
             session: None,
         }
+    }
+
+    /// A ledger seed read from the history file format: one header line, then the lines.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when `text` is not a history the format accepts.
+    pub fn from_text(text: &str) -> Result<Self, String> {
+        Document::from_slice(text.as_bytes())
+            .map(Self::new)
+            .map_err(|error| format!("the ledger is not a history: {error}"))
     }
 
     /// Names the harness session UUID to create and resume.
@@ -120,44 +125,10 @@ impl StartLedger {
 
     /// The part of `document`'s current context that fits `window_bytes` (`None` takes all of
     /// it): the latest compaction summary and the newest whole turns after it.
-    ///
-    /// # Errors
-    ///
-    /// A sentence when the header or a line cannot be written in the format.
-    pub fn fitted(document: &Document, window_bytes: Option<u64>) -> Result<Self, String> {
+    #[must_use]
+    pub fn fitted(document: &Document, window_bytes: Option<u64>) -> Self {
         let (document, _, _) = super::ledger_seed::fitted(document, window_bytes);
-        let header = document
-            .header
-            .to_line()
-            .map_err(|error| format!("the ledger header cannot be written: {error}"))?;
-        let lines = document
-            .lines
-            .iter()
-            .map(Line::to_json)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| format!("a ledger line cannot be written: {error}"))?;
-        Ok(Self::new(header, lines))
-    }
-
-    /// The ledger as a checked history.
-    ///
-    /// # Errors
-    ///
-    /// A sentence when the header or a line is not one the format accepts.
-    pub fn document(&self) -> Result<Document, String> {
-        let mut text = String::with_capacity(
-            self.header.len() + 1 + self.lines.iter().map(|line| line.len() + 1).sum::<usize>(),
-        );
-        text.push_str(&self.header);
-        text.push('\n');
-        for line in &self.lines {
-            text.push_str(line);
-            text.push('\n');
-        }
-        Reader::builder(text.as_bytes())
-            .open()
-            .and_then(Document::from_reader)
-            .map_err(|error| format!("the ledger is not a history: {error}"))
+        Self::new(document)
     }
 }
 
@@ -951,5 +922,38 @@ mod cap_tests {
             token_cap_refusal(&nested).as_deref(),
             Some("Request rejected. Current cap is 5 tokens")
         );
+    }
+
+    const SEED: &str = concat!(
+        r#"{"format":"coqui-acp-history","version":1,"id":"5f0f6d6e-3f3c-4f1a-8a52-1c1e6f0b9a77","origin":{"harness":"codex"}}"#,
+        "\n",
+        r#"{"method":"session/prompt","params":{"prompt":[{"type":"text","text":"fix the parser"}]}}"#,
+        "\n",
+        r#"{"method":"history/turn_end","params":{"stopReason":"end_turn"}}"#,
+        "\n",
+    );
+
+    #[test]
+    fn a_start_ledger_is_a_typed_history_that_crosses_guatiao_and_serde_whole() {
+        let ledger = StartLedger::from_text(SEED).unwrap().with_session("s-1");
+        assert_eq!(ledger.document.lines.len(), 2);
+        let value = ledger.to_value().unwrap();
+        assert_eq!(StartLedger::from_value(&value).unwrap(), ledger);
+        let written = serde_json::to_string(&ledger).unwrap();
+        assert_eq!(
+            serde_json::from_str::<StartLedger>(&written).unwrap(),
+            ledger
+        );
+        let spelled = ledger.document.to_string().unwrap();
+        assert_eq!(
+            StartLedger::from_text(&spelled).unwrap().document,
+            ledger.document
+        );
+    }
+
+    #[test]
+    fn a_text_that_is_not_a_history_is_no_start_ledger() {
+        let error = StartLedger::from_text("not a history\n").unwrap_err();
+        assert!(error.contains("not a history"), "{error}");
     }
 }

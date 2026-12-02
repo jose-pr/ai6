@@ -567,11 +567,9 @@ impl CodexHandler {
                     )
                 })?;
             let session = ledger.session.clone().unwrap_or_else(new_session_id);
-            let document = ledger
-                .document()
-                .map_err(|why| refuse(Status::GUATIAO_ERR_BAD_VALUE, why))?;
+            let document = &ledger.document;
             write_transcript(
-                &document,
+                document,
                 &SeedRequest::new(CODEX, &request.working_directory, &session),
                 &codex_home,
             )
@@ -4883,14 +4881,10 @@ mod tests {
     #[test]
     fn a_start_from_a_ledger_that_fails_leaves_no_rollout_behind() {
         let codex_home = tempfile::tempdir().unwrap();
-        let ledger = ai6::StartLedger::new(
-            r#"{"format":"coqui-acp-history","version":1,"id":"5f0f6d6e-3f3c-4f1a-8a52-1c1e6f0b9a77","origin":{"harness":"claude"}}"#,
-            vec![
-                r#"{"method":"session/prompt","params":{"prompt":[{"type":"text","text":"fix the parser"}]}}"#
-                    .to_owned(),
-                r#"{"method":"history/turn_end","params":{"stopReason":"end_turn"}}"#.to_owned(),
-            ],
-        );
+        let ledger = ai6::StartLedger::from_text(&format!("{}\n", [r#"{"format":"coqui-acp-history","version":1,"id":"5f0f6d6e-3f3c-4f1a-8a52-1c1e6f0b9a77","origin":{"harness":"claude"}}"#,
+                r#"{"method":"session/prompt","params":{"prompt":[{"type":"text","text":"fix the parser"}]}}"#,
+                r#"{"method":"history/turn_end","params":{"stopReason":"end_turn"}}"#,
+            ].join("\n"))).unwrap();
         let handler = CodexHandler::try_from(CodexConfig {
             executable: "codex-test".to_owned(),
             ..CodexConfig::default()
@@ -6509,19 +6503,13 @@ mod tests {
     fn start_with_a_claude_ledger_writes_a_codex_rollout_and_resumes_it() {
         let codex_home = tempfile::tempdir().unwrap();
         let session = "7a1f0d3e-0c11-4a55-9d1e-2f6c4b8a9e10";
-        let ledger = ai6::StartLedger::new(
-            r#"{"format":"coqui-acp-history","version":1,"id":"5f0f6d6e-3f3c-4f1a-8a52-1c1e6f0b9a77","origin":{"harness":"claude"}}"#,
-            vec![
-                r#"{"method":"session/prompt","params":{"prompt":[{"type":"text","text":"fix the parser"}]}}"#
-                    .to_owned(),
+        let ledger = ai6::StartLedger::from_text(&format!("{}\n", [r#"{"format":"coqui-acp-history","version":1,"id":"5f0f6d6e-3f3c-4f1a-8a52-1c1e6f0b9a77","origin":{"harness":"claude"}}"#,
+                r#"{"method":"session/prompt","params":{"prompt":[{"type":"text","text":"fix the parser"}]}}"#,
                 // The tool call as the Station records it: its title, no input or output.
-                r#"{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"ai6-call-1","title":"Read","kind":"other","status":"completed"}}}"#
-                    .to_owned(),
-                r#"{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}}}"#
-                    .to_owned(),
-                r#"{"method":"history/turn_end","params":{"stopReason":"end_turn"}}"#.to_owned(),
-            ],
-        )
+                r#"{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"ai6-call-1","title":"Read","kind":"other","status":"completed"}}}"#,
+                r#"{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}}}"#,
+                r#"{"method":"history/turn_end","params":{"stopReason":"end_turn"}}"#,
+            ].join("\n"))).unwrap()
         .with_session(session);
         let terminal = ScriptedTerminal::new(
             vec![

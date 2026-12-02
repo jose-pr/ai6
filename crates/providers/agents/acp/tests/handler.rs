@@ -979,16 +979,11 @@ fn the_acp_handler_declares_what_it_applies_of_a_loadout() {
 fn the_acp_handler_seeds_a_fake_agent_run_by_quoted_replay() {
     let mut request = start(environment(&[]));
     request.prompt = "continue from there".to_owned();
-    request.ledger = Some(ai6::StartLedger::new(
-        r#"{"format":"coqui-acp-history","version":1,"id":"5f0f6d6e-3f3c-4f1a-8a52-1c1e6f0b9a77","origin":{"harness":"claude"}}"#,
-        vec![
-            r#"{"method":"session/prompt","params":{"prompt":[{"type":"text","text":"fix the parser"}]}}"#
-                .to_owned(),
-            r#"{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"found a bug"}}}}"#
-                .to_owned(),
-            r#"{"method":"history/turn_end","params":{"stopReason":"end_turn"}}"#.to_owned(),
-        ],
-    ));
+    request.ledger = Some(ai6::StartLedger::from_text(&format!("{}\n", [r#"{"format":"coqui-acp-history","version":1,"id":"5f0f6d6e-3f3c-4f1a-8a52-1c1e6f0b9a77","origin":{"harness":"claude"}}"#,
+            r#"{"method":"session/prompt","params":{"prompt":[{"type":"text","text":"fix the parser"}]}}"#,
+            r#"{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"found a bug"}}}}"#,
+            r#"{"method":"history/turn_end","params":{"stopReason":"end_turn"}}"#,
+        ].join("\n"))).unwrap());
     let run = handler("")
         .start(request, terminal())
         .expect("the agent starts with ledger replay");

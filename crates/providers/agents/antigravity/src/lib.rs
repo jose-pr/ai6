@@ -436,11 +436,9 @@ impl AgentHandler for AntigravityHandler {
         terminal: Object<dyn AgentTerminal>,
     ) -> Result<Object<dyn AgentSession>, ProviderError> {
         if let Some(ledger) = &request.ledger {
-            let document = ledger
-                .document()
-                .map_err(|why| refuse(Status::GUATIAO_ERR_BAD_VALUE, why))?;
+            let document = &ledger.document;
             let seeded = seed(
-                &document,
+                document,
                 &SeedRequest::new(ANTIGRAVITY, &request.working_directory, ""),
             )
             .map_err(|why| refuse(Status::GUATIAO_ERR_BAD_VALUE, why))?;

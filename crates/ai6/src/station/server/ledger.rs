@@ -515,10 +515,7 @@ fn seed_of(
     match &seeded.seeding {
         Seeding::Transcript { .. } => {
             // Only what fits the window travels to the handler.
-            let start = match StartLedger::fitted(&document, window) {
-                Ok(start) => start,
-                Err(error) => return unused(error),
-            };
+            let start = StartLedger::fitted(&document, window);
             let compacting = budget.compact && seeded.compact_first();
             let held: u64 = ledger.lines.iter().map(|line| line.len() as u64).sum();
             let per = budget.bytes_per_token.max(1);
@@ -918,7 +915,7 @@ mod tests {
         for handler in ["claude", "codex"] {
             let (start, said) = seed_of(&ledger, handler, budget(None, true), HERE);
             let seed = start.ledger.expect("the handler is given the ledger");
-            assert_eq!(seed.lines.len(), ledger.lines.len());
+            assert_eq!(seed.document.lines.len(), ledger.lines.len());
             assert!(seed.session.is_none(), "the handler names a fresh session");
             assert!(start.context.is_empty(), "{:?}", start.context);
             assert_eq!(start.compact, None);
@@ -1243,17 +1240,14 @@ mod tests {
         );
         let (start, _) = seed_of(&ledger, "codex", budget(Some(1_500), true), HERE);
         let sent = start.ledger.expect("the handler is given the ledger");
-        assert_eq!(
-            sent.lines.len(),
-            3,
-            "the newest turn only: {:?}",
-            sent.lines
-        );
-        assert!(
-            sent.lines
-                .iter()
-                .all(|line| !line.contains("first question"))
-        );
+        let sent_lines = sent.document.lines.clone();
+        assert_eq!(sent_lines.len(), 3, "the newest turn only: {sent_lines:?}");
+        assert!(sent_lines.iter().all(|line| {
+            !line
+                .to_json()
+                .expect("a line is written")
+                .contains("first question")
+        }));
         let sized = |per: u64| {
             let budget = Budget {
                 bytes_per_token: per,
