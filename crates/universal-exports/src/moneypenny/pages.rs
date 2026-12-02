@@ -931,6 +931,22 @@ impl PageStore {
         }
     }
 
+    /// Throws away every waiting replacement `keep` does not name by its page ID and digest.
+    pub(crate) fn retain_drafts(&self, keep: impl Fn(&str, &str) -> bool) {
+        let mut state = self.state();
+        let gone: Vec<String> = state
+            .drafts
+            .iter()
+            .filter(|(id, draft)| !keep(id, &draft.digest()))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in gone {
+            if let Some(draft) = state.drafts.remove(&id) {
+                let _ = std::fs::remove_dir_all(draft.temp);
+            }
+        }
+    }
+
     /// The replacement of page `id` waiting for its person, for the preview only they open.
     pub(crate) fn draft(&self, id: &str) -> Option<Page> {
         self.state().drafts.get(id).map(|draft| draft.page.clone())

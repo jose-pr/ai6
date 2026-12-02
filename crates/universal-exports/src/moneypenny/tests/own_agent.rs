@@ -1831,3 +1831,53 @@ async fn a_conversation_with_no_turn_lets_go_of_the_link_after_idle_release() {
     relay.finished().await;
 }
 
+#[tokio::test]
+async fn the_draft_of_a_proposed_page_goes_when_its_proposal_expires() {
+    let mut gateway = ai6::AssistantGatewayLimits::default();
+    gateway.proposal_ttl = ai6::Seconds::new(1);
+    let config = AssistantConfig::default()
+        .with_gateway_limits(gateway)
+        .unwrap();
+    let (served, mut relay, link_id) = setup_confirmed_agent(config, &[]).await;
+    let (mut socket, ready) = open_ws_with_hello(&served, own_agent_hello(&served, &link_id)).await;
+    let conversation = ready["conversation"].as_str().unwrap().to_owned();
+    let token = agent_token(&served, &mut socket, &conversation).await;
+    let published = call_tool(
+        &served,
+        &token,
+        "publish_page",
+        json!({"kind": "file", "title": "Notes", "content": "x", "format": "text"}),
+    )
+    .await;
+    let text = said(&published);
+    let id = text
+        .split("Proposed as page ")
+        .nth(1)
+        .and_then(|rest| rest.split(':').next())
+        .unwrap()
+        .to_owned();
+    let pages = served.gateway.pages.clone().unwrap();
+    assert!(pages.draft(&id).is_some(), "held while the proposal waits");
+    served
+        .gateway
+        .assistant()
+        .unwrap()
+        .sweep(&served.gateway)
+        .await;
+    assert!(
+        pages.draft(&id).is_some(),
+        "still claimed before it expires"
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(1300)).await;
+    served
+        .gateway
+        .assistant()
+        .unwrap()
+        .sweep(&served.gateway)
+        .await;
+    assert!(
+        pages.draft(&id).is_none(),
+        "an expired proposal leaves no draft"
+    );
+    relay.finished().await;
+}

@@ -49,7 +49,7 @@ pub(crate) mod views;
 pub use pages::PagesConfig;
 pub use views::ViewLimits;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -1394,6 +1394,37 @@ impl Assistant {
             self.place(gateway, &conversation).await;
         }
         self.expire_confirms(gateway).await;
+        self.discard_unclaimed_drafts(gateway);
+    }
+
+    /// Throws away the drafts of new and replaced pages that no proposal waiting for the person
+    /// or being confirmed names any more: it was cancelled, expired, dropped for room or went
+    /// with its conversation.
+    fn discard_unclaimed_drafts(&self, gateway: &Gateway) {
+        let Some(store) = gateway.pages.as_ref() else {
+            return;
+        };
+        let ttl = self.config().gateway.proposal_ttl.0.as_secs_f64();
+        let now = now();
+        let claimed: HashSet<(String, String)> = self
+            .desk()
+            .store
+            .conversations
+            .values()
+            .flat_map(|conversation| conversation.proposals.iter())
+            .filter(|proposal| {
+                proposal.tool == page_tools::PUBLISH
+                    && (proposal.status == "confirming"
+                        || (proposal.status == "pending" && now - proposal.created_at <= ttl))
+            })
+            .filter_map(|proposal| {
+                let digest = proposal.draft.call.body.as_ref()?["digest"].as_str()?;
+                Some((proposal.draft.call.path.clone(), digest.to_owned()))
+            })
+            .collect();
+        store.retain_drafts(|id, digest| {
+            claimed.contains(&(page_tools::replacement_path(id), digest.to_owned()))
+        });
     }
 
     /// The next job for `station`: a close or interrupt first, then the oldest message.

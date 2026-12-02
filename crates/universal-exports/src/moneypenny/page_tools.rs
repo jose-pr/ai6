@@ -25,6 +25,11 @@ use crate::{ApiError, Gateway, bearer, resolve_signed_in};
 use super::pages::RESOURCE;
 
 pub(crate) const PUBLISH: &str = "publish_page";
+
+/// The route that confirms the held replacement of page `id`.
+pub(crate) fn replacement_path(id: &str) -> String {
+    format!("/v1/user/pages/{}/replacement", tools::encode(id))
+}
 pub(crate) const UNPUBLISH: &str = "unpublish_page";
 pub(crate) const LIST: &str = "pages";
 
@@ -389,15 +394,15 @@ impl Assistant {
         };
         let call = tools::Call {
             method: axum::http::Method::POST,
-            path: format!("/v1/user/pages/{}/replacement", tools::encode(&id)),
+            path: replacement_path(&id),
             body: Some(json!({"digest": digest})),
         };
-        store.hold_draft(prepared);
+        // The proposal comes first: a draft no proposal names is thrown away by the next sweep.
         let recorded = self.record_page_proposal(granted, PUBLISH, call, &summary);
-        if !recorded {
-            if let Some(draft) = store.take_draft(&id, &digest) {
-                store.discard(draft);
-            }
+        if recorded {
+            store.hold_draft(prepared);
+        } else {
+            store.discard(prepared);
             return refused(
                 "the replacement could not be proposed: the conversation is gone or too many \
                  proposals wait for the person",
