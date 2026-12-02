@@ -1070,7 +1070,11 @@ pub(crate) fn cut_chars(text: &str, chars: ai6::Limit) -> String {
 
 /// Wraps a route's answer as data for Moneypenny. `<` is escaped inside the JSON so nothing
 /// in a record can close the element. Past `chars` characters it is cut, and says so.
-pub(crate) fn wrap(tool: &str, value: &Value, chars: ai6::Limit) -> String {
+pub(crate) fn wrap(
+    tool: &str,
+    value: &(impl serde::Serialize + ?Sized),
+    chars: ai6::Limit,
+) -> String {
     let mut body = serde_json::to_string_pretty(value)
         .unwrap_or_default()
         .replace('<', "\\u003c");

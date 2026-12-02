@@ -10,13 +10,14 @@
 
 use ai6::Person;
 use ai6::directorates::m::knowledge::{
-    self, KnowledgeChange, KnowledgeForgotten, KnowledgeOutcome, KnowledgeTarget, KnowledgeWritten,
-    knowledge_brief, knowledge_view,
+    self, KnowledgeBrief, KnowledgeChange, KnowledgeForgotten, KnowledgeOutcome, KnowledgeTarget,
+    KnowledgeWritten, knowledge_brief, knowledge_view,
 };
 use ai6::directorates::registry::backend::*;
 use ai6::directorates::registry::knowledge::ReportQuery;
 use ai6::directorates::registry::reports::{Report, ReportScope};
 use axum::http::StatusCode;
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::actions::hidden_characters;
@@ -26,6 +27,12 @@ use super::{Assistant, Granted, now};
 use crate::refused::Refused;
 use crate::reports::{Her, PersonReader, blocking, reader_for, registry_of};
 use crate::{Gateway, resolve_signed_in};
+
+#[derive(Serialize)]
+struct KnowledgeSearchResult {
+    reports: Vec<KnowledgeBrief>,
+    total: usize,
+}
 
 pub(crate) const REPORTS: &str = "reports";
 pub(crate) const READ: &str = "read_report";
@@ -269,10 +276,10 @@ impl Assistant {
                         Outcome {
                             text: tools::wrap(
                                 name,
-                                &json!({
-                                    "reports": found.hits.iter().map(knowledge_brief).collect::<Vec<_>>(),
-                                    "total": found.total,
-                                }),
+                                &KnowledgeSearchResult {
+                                    reports: found.hits.iter().map(knowledge_brief).collect(),
+                                    total: found.total,
+                                },
                                 chars,
                             ),
                             is_error: false,
@@ -291,11 +298,7 @@ impl Assistant {
                     Ok((reader, report)) => {
                         self.keep_marks(granted, &reader);
                         Outcome {
-                            text: tools::wrap(
-                                name,
-                                &serde_json::to_value(knowledge_view(&report)).unwrap_or_default(),
-                                chars,
-                            ),
+                            text: tools::wrap(name, &knowledge_view(&report), chars),
                             is_error: false,
                         }
                     }
@@ -513,11 +516,7 @@ pub(crate) fn starting_summaries(
         None => ai6::Limit::UNBOUNDED,
     };
     knowledge::summaries_for_a_model(reports, left, |summaries| {
-        tools::wrap(
-            REPORTS,
-            &serde_json::to_value(summaries).unwrap_or_default(),
-            chars,
-        )
+        tools::wrap(REPORTS, summaries, chars)
     })
     .map(|summaries| format!("{lead}{summaries}"))
 }

@@ -166,11 +166,11 @@ pub(crate) async fn document(
     .find(|held| held.brief.key() == key)
     .ok_or_else(ApiError::not_found)?;
     let brief = &held.brief;
-    let findings: Vec<serde_json::Value> = held
+    let findings: Vec<crate::documents::MetaValue> = held
         .vetting
         .findings
         .iter()
-        .filter_map(|finding| serde_json::to_value(finding).ok())
+        .map(crate::documents::MetaValue::from_serialize)
         .collect();
     let mut draft = crate::documents::Draft::new("held_brief", Some(operation.as_str()))
         .with("operation", operation.to_string())
@@ -187,18 +187,12 @@ pub(crate) async fn document(
         .with("priority", brief.priority)
         .with("created", brief.created.clone())
         .with("held_at", held.held_at)
-        .with(
-            "verdict",
-            serde_json::to_value(held.vetting.verdict).unwrap_or_default(),
-        )
+        .with_serialized("verdict", &held.vetting.verdict)
         .with("findings", findings);
-    if let Some(serde_json::Value::Object(mut origin)) = brief
-        .provenance
-        .as_ref()
-        .and_then(|provenance| serde_json::to_value(provenance).ok())
-    {
-        origin.remove("digest");
-        draft = draft.with("origin", serde_json::Value::Object(origin));
+    if let Some(provenance) = brief.provenance.as_ref() {
+        let origin =
+            crate::documents::MetaValue::from_serialize(provenance).without_keys(&["digest"]);
+        draft = draft.with("origin", origin);
     }
     let body = if brief.body.trim().is_empty() {
         brief.title.clone()

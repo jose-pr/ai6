@@ -26,12 +26,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use ai6::DEFAULT_REQUEST_TTL;
 use ai6::directorates::m::knowledge::{
-    self, KnowledgeCaller, KnowledgeChange, KnowledgeForgotten, KnowledgeOutcome, KnowledgeRight,
-    KnowledgeTarget, knowledge_view,
+    self, KnowledgeBrief, KnowledgeCaller, KnowledgeChange, KnowledgeForgotten, KnowledgeOutcome,
+    KnowledgeRight, KnowledgeTarget, KnowledgeView, knowledge_brief, knowledge_view,
 };
 use ai6::directorates::m::reports::{
     self, ReportFiling, ReportMarkings, ReportReader, ReportRules, ReportSettings, ReportSight,
-    remark, report_view, sight,
+    ReportView, remark, report_view, sight,
 };
 use ai6::directorates::registry::assessments::{
     self, Assessment, Context, Judgement, Verdict, VerdictParts,
@@ -47,11 +47,11 @@ use ai6::{
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::compartments::CompartmentAccess;
-use crate::refused::{Refused, refused};
+use crate::refused::{Refused, refused, refused_with};
 use crate::tree::{OperationTree, operation_request, resource_request};
 use crate::{
     ApiError, Gateway, authorize_resource_action, bearer, operation_tree, resolve_user,
@@ -472,17 +472,97 @@ fn scope_of(text: &str) -> Result<ReportScope, Refused> {
         .map_err(|reason: String| refused(StatusCode::BAD_REQUEST, reason))
 }
 
+/// A `403` refusal when the caller can see markings only.
+#[derive(Serialize)]
+pub(crate) struct SightRefused<'a> {
+    pub(crate) error: &'static str,
+    pub(crate) report: &'a ReportView,
+}
+
+/// A `409` refusal when the caller's revision is stale.
+#[derive(Serialize)]
+pub(crate) struct RevisionConflict {
+    pub(crate) error: String,
+    pub(crate) revision: u64,
+}
+
+/// Reply for `GET /v1/reports?scope=...|mission=...`.
+#[derive(Serialize)]
+pub(crate) struct ReportListReply {
+    reports: Vec<ReportView>,
+    priorities: Vec<String>,
+    classifications: Vec<String>,
+    handlings: Vec<String>,
+}
+
+/// Reply for `GET /v1/reports?words=...`.
+#[derive(Serialize)]
+pub(crate) struct ReportSearchReply {
+    reports: Vec<KnowledgeBrief>,
+    total: usize,
+}
+
+/// Reply for `GET /v1/reports`.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum ListReportsReply {
+    Scope(ReportListReply),
+    Search(ReportSearchReply),
+}
+
+/// Reply for `POST /v1/reports`.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum FiledReport {
+    Observation(ReportView),
+    Knowledge(Box<KnowledgeView>),
+}
+
+/// Reply for `DELETE /v1/reports/{id}` when a memory was removed.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum ForgottenReply {
+    Forgotten { forgotten: String },
+    Knowledge(Box<KnowledgeView>),
+}
+
+/// Reply for `GET /v1/reports/{id}/versions`.
+#[derive(Serialize)]
+pub(crate) struct VersionsReply {
+    versions: Vec<KnowledgeView>,
+}
+
+/// Reply for `GET /v1/reports/sources/{key}`.
+#[derive(Serialize)]
+pub(crate) struct SourceStandingReply {
+    source: String,
+    reliability: &'static str,
+    rated: f64,
+    counted: u32,
+    confirmed: u32,
+    rule: SourceRuleReply,
+    reports: Vec<ReportView>,
+}
+
+#[derive(Serialize)]
+struct SourceRuleReply {
+    min_reports: u32,
+    counts: Vec<String>,
+    confirms: Vec<String>,
+    bands: Vec<u8>,
+}
+
 /// `report` as `reader` may see it, with its source's reliability beside the content.
-fn shown(
+pub(crate) fn shown(
     registry: &dyn RegistryBackend,
     reader: &PersonReader,
     report: &ai6::directorates::registry::reports::Report,
-) -> Value {
+) -> ReportView {
     let seen = sight(reader, report, &reader.rules());
     let source = (seen == ReportSight::Content)
         .then(|| registry.report_source(&report.filer.source_key()).ok())
         .flatten();
-    serde_json::to_value(report_view(report, seen, source.as_ref())).unwrap_or_default()
+    report_view(report, seen, source.as_ref())
 }
 
 impl From<knowledge::KnowledgeRefusal> for Refused {
@@ -495,11 +575,16 @@ impl From<knowledge::KnowledgeRefusal> for Refused {
             Why::Full(_) | Why::Changed { .. } => StatusCode::CONFLICT,
             _ => StatusCode::SERVICE_UNAVAILABLE,
         };
-        let mut body = json!({"error": refusal.to_string()});
         if let Why::Changed { revision } = refusal {
-            body["revision"] = Value::from(revision);
+            return refused_with(
+                status,
+                RevisionConflict {
+                    error: refusal.to_string(),
+                    revision,
+                },
+            );
         }
-        Self { status, body }
+        refused(status, refusal.to_string())
     }
 }
 
@@ -543,17 +628,14 @@ fn operation_of_mission(registry: &dyn RegistryBackend, id: &str) -> Option<Stri
         .and_then(|filed| filed.brief.operation)
 }
 
-async fn list_reports(
+async fn list_scope_reports(
     gateway: &Gateway,
     headers: &HeaderMap,
     listing: Listing,
-) -> Result<Json<Value>, Refused> {
+) -> Result<ReportListReply, Refused> {
     let reader = reader_of(gateway, headers).await?;
     let registry = registry_of(gateway)?;
     blocking(move || {
-        if listing.words.is_some() || listing.topics.is_some() || listing.title.is_some() {
-            return search(registry.as_ref(), &reader, &listing);
-        }
         let mut filter = ReportFilter::all().ordered_by(reader.settings.priorities.clone());
         match (&listing.scope, &listing.mission) {
             (None, None) => {
@@ -600,19 +682,19 @@ async fn list_reports(
             .map_err(|_| Refused::from(ApiError::internal()))?;
         // What is known and not readable is not listed at all, as it is not found by a search.
         let rules = reader.rules();
-        let shown: Vec<Value> = reports
+        let shown: Vec<ReportView> = reports
             .iter()
             .filter(|report| {
                 !(report.is_known() && sight(&reader, report, &rules) != ReportSight::Content)
             })
             .map(|report| shown(registry.as_ref(), &reader, report))
             .collect();
-        Ok(Json(json!({
-            "reports": shown,
-            "priorities": reader.settings.priorities,
-            "classifications": reader.settings.classifications,
-            "handlings": reader.settings.handlings,
-        })))
+        Ok(ReportListReply {
+            reports: shown,
+            priorities: reader.settings.priorities,
+            classifications: reader.settings.classifications,
+            handlings: reader.settings.handlings,
+        })
     })
     .await
 }
@@ -624,7 +706,7 @@ fn search(
     registry: &dyn RegistryBackend,
     reader: &PersonReader,
     listing: &Listing,
-) -> Result<Json<Value>, Refused> {
+) -> Result<ReportSearchReply, Refused> {
     let mut query = ReportQuery::words(listing.words.as_deref().unwrap_or_default());
     if let Some(topics) = &listing.topics {
         for topic in topics
@@ -656,10 +738,10 @@ fn search(
         limits.search_results = ai6::Limit::at(limit.min(limits.search_results.or_max()) as u64);
     }
     let found = knowledge::search_reports(registry, reader, &reader.rules(), &query, &limits)?;
-    Ok(Json(json!({
-        "reports": found.hits.iter().map(knowledge::knowledge_brief).collect::<Vec<_>>(),
-        "total": found.total,
-    })))
+    Ok(ReportSearchReply {
+        reports: found.hits.iter().map(knowledge_brief).collect(),
+        total: found.total,
+    })
 }
 
 /// `GET /v1/reports?scope=SCOPE|mission=ID[&state][&kind][&limit]`: `{"reports": [...],
@@ -671,8 +753,22 @@ pub(crate) async fn list(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Query(listing): Query<Listing>,
-) -> Result<Json<Value>, Refused> {
-    list_reports(&gateway, &headers, listing).await
+) -> Result<Json<ListReportsReply>, Refused> {
+    if listing.words.is_some() || listing.topics.is_some() || listing.title.is_some() {
+        let reader = reader_of(&gateway, &headers).await?;
+        let registry = registry_of(&gateway)?;
+        return blocking(move || {
+            Ok(Json(ListReportsReply::Search(search(
+                registry.as_ref(),
+                &reader,
+                &listing,
+            )?)))
+        })
+        .await;
+    }
+    Ok(Json(ListReportsReply::Scope(
+        list_scope_reports(&gateway, &headers, listing).await?,
+    )))
 }
 
 /// `GET /v1/missions/{id}/reports`: the Reports tied to a Mission the person reads; one they are
@@ -681,7 +777,7 @@ pub(crate) async fn of_mission(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(id): Path<String>,
-) -> Result<Json<Value>, Refused> {
+) -> Result<Json<ReportListReply>, Refused> {
     let listing = Listing {
         words: None,
         topics: None,
@@ -692,7 +788,7 @@ pub(crate) async fn of_mission(
         kind: None,
         limit: None,
     };
-    list_reports(&gateway, &headers, listing).await
+    Ok(Json(list_scope_reports(&gateway, &headers, listing).await?))
 }
 
 /// One Report waiting for an assessment, as far as the person may see it.
@@ -753,14 +849,13 @@ pub(crate) async fn open_reports(
             kind: None,
             limit: Some(per_scope),
         };
-        match list_reports(gateway, headers, listing).await {
-            Ok(Json(body)) => {
+        match list_scope_reports(gateway, headers, listing).await {
+            Ok(body) => {
                 found.checked.push(scope.clone());
-                let ids: Vec<String> = body["reports"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|report| report["id"].as_str().map(str::to_owned))
+                let ids: Vec<String> = body
+                    .reports
+                    .iter()
+                    .map(|report| report.id().to_owned())
                     .collect();
                 let assessable = {
                     let (reader, registry) = (reader.clone(), registry.clone());
@@ -783,23 +878,44 @@ pub(crate) async fn open_reports(
                     found.unavailable.push(scope.clone());
                     continue;
                 };
-                for report in body["reports"].as_array().into_iter().flatten() {
-                    if !report["id"]
-                        .as_str()
-                        .is_some_and(|id| assessable.contains(id))
-                    {
+                for report in body.reports {
+                    if !assessable.contains(report.id()) {
                         continue;
                     }
-                    let text = |key: &str| report[key].as_str().map(str::to_owned);
+                    let sight_str = match report.sight() {
+                        ReportSight::Content => "content",
+                        ReportSight::Tearline => "tearline",
+                        _ => "markings",
+                    };
+                    let (id, title, kind, severity, priority, created) = match report {
+                        ReportView::Markings(m) => (m.id, None, None, None, None, None),
+                        ReportView::Tearline(t) => (
+                            t.id,
+                            None,
+                            Some(t.kind),
+                            Some(t.severity.as_str().to_owned()),
+                            t.priority,
+                            Some(t.created),
+                        ),
+                        ReportView::Content(c) => (
+                            c.id,
+                            Some(c.title),
+                            Some(c.kind),
+                            Some(c.severity.as_str().to_owned()),
+                            c.priority,
+                            Some(c.created),
+                        ),
+                        _ => continue,
+                    };
                     found.reports.push(OpenReport {
-                        id: text("id").unwrap_or_default(),
+                        id,
                         scope: scope.clone(),
-                        title: text("title"),
-                        kind: text("kind"),
-                        severity: text("severity"),
-                        priority: text("priority"),
-                        sight: text("sight").unwrap_or_default(),
-                        created: report["created"].as_f64(),
+                        title,
+                        kind,
+                        severity,
+                        priority,
+                        sight: sight_str.to_owned(),
+                        created,
                     });
                 }
             }
@@ -819,7 +935,7 @@ pub(crate) async fn unassessed(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Query(query): Query<UnassessedQuery>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Json<UnassessedReply>, ApiError> {
     resolve_user(&gateway, bearer(&headers)?).await?;
     let wanted = query
         .operation_id
@@ -860,30 +976,38 @@ pub(crate) async fn unassessed(
     } else {
         limits.attention_items.or_max()
     };
-    let reports: Vec<Value> = read
+    let reports: Vec<UnassessedItem> = read
         .reports
         .iter()
         .take(keep)
         .map(|report| {
             let route = json!({"page": "reports", "report_id": report.id});
             let (route, link) = crate::attention::page_link(&route);
-            json!({
-                "id": report.id,
-                "scope": report.scope,
-                "title": report.title.as_deref().map(crate::attention::plain),
-                "kind": report.kind,
-                "severity": report.severity,
-                "priority": report.priority,
-                "sight": report.sight,
-                "created": report.created,
-                "route": route,
-                "link": link,
-            })
+            UnassessedItem {
+                created: report.created,
+                id: report.id.clone(),
+                kind: report.kind.clone(),
+                link,
+                priority: report.priority.clone(),
+                route,
+                scope: report.scope.clone(),
+                severity: report.severity.clone(),
+                sight: report.sight.clone(),
+                title: report.title.as_deref().map(crate::attention::plain),
+            }
         })
         .collect();
-    Ok(Json(json!({
-        "checked_at": now,
-        "scope": wanted.as_ref().map_or_else(
+    Ok(Json(UnassessedReply {
+        checked_at: now,
+        complete: read.unavailable.is_empty() && board.is_some(),
+        coverage: UnassessedCoverage {
+            checked: read.checked,
+            not_permitted: read.not_permitted,
+            unavailable: read.unavailable,
+        },
+        omitted: found - keep,
+        reports,
+        scope: wanted.as_ref().map_or_else(
             || "All accessible Operations and Stations".to_owned(),
             |operation| {
                 let names = board
@@ -893,15 +1017,42 @@ pub(crate) async fn unassessed(
                 format!("Operation {}", crate::attention::called(&names, operation))
             },
         ),
-        "reports": reports,
-        "omitted": found - keep,
-        "coverage": {
-            "checked": read.checked,
-            "not_permitted": read.not_permitted,
-            "unavailable": read.unavailable,
-        },
-        "complete": read.unavailable.is_empty() && board.is_some(),
-    })))
+    }))
+}
+
+/// Reply for `GET /v1/user/reports/unassessed`.
+#[derive(Serialize)]
+pub(crate) struct UnassessedReply {
+    checked_at: f64,
+    complete: bool,
+    coverage: UnassessedCoverage,
+    omitted: usize,
+    reports: Vec<UnassessedItem>,
+    scope: String,
+}
+
+/// Which scopes an unassessed read covered.
+#[derive(Serialize)]
+struct UnassessedCoverage {
+    checked: Vec<String>,
+    not_permitted: Vec<String>,
+    unavailable: Vec<String>,
+}
+
+/// One Report waiting for an assessment, with the app route that opens it. The route is the
+/// app's own route value (`Route::to_json`), passed through as the app page defines it.
+#[derive(Serialize)]
+struct UnassessedItem {
+    created: Option<f64>,
+    id: String,
+    kind: Option<String>,
+    link: Option<String>,
+    priority: Option<String>,
+    route: Option<Value>,
+    scope: String,
+    severity: Option<String>,
+    sight: String,
+    title: Option<String>,
 }
 
 /// `?operation_id=ID`.
@@ -917,7 +1068,7 @@ pub(crate) async fn show(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(id): Path<String>,
-) -> Result<Json<Value>, Refused> {
+) -> Result<Json<ReportView>, Refused> {
     let reader = reader_of(&gateway, &headers).await?;
     let registry = registry_of(&gateway)?;
     blocking(move || {
@@ -933,14 +1084,14 @@ pub(crate) async fn show(
             return Err(missing());
         }
         let shown = shown(registry.as_ref(), &reader, &report);
-        if shown["sight"] == "markings" {
-            return Err(Refused {
-                status: StatusCode::FORBIDDEN,
-                body: json!({
-                    "error": "You are not read in to this report, or not cleared for it.",
-                    "report": shown,
-                }),
-            });
+        if shown.sight() == ReportSight::Markings {
+            return Err(refused_with(
+                StatusCode::FORBIDDEN,
+                SightRefused {
+                    error: "You are not read in to this report, or not cleared for it.",
+                    report: &shown,
+                },
+            ));
         }
         Ok(Json(shown))
     })
@@ -1006,14 +1157,14 @@ pub(crate) async fn document(
             return Err(missing());
         }
         let shown = shown(registry.as_ref(), &reader, &report);
-        if shown["sight"] == "markings" {
-            return Err(Refused {
-                status: StatusCode::FORBIDDEN,
-                body: json!({
-                    "error": "You are not read in to this report, or not cleared for it.",
-                    "report": shown,
-                }),
-            });
+        if shown.sight() == ReportSight::Markings {
+            return Err(refused_with(
+                StatusCode::FORBIDDEN,
+                SightRefused {
+                    error: "You are not read in to this report, or not cleared for it.",
+                    report: &shown,
+                },
+            ));
         }
         Ok((shown, report.scope))
     })
@@ -1022,15 +1173,11 @@ pub(crate) async fn document(
         ReportScope::Operation(operation) => Some(operation.to_string()),
         _ => None,
     };
-    let mut draft = crate::documents::Draft::bare(operation.as_deref());
-    let mut body = String::new();
-    if let Value::Object(map) = &shown {
-        draft = draft.with_ordered(map, &DOCUMENT_ORDER, &["text"]);
-        if let Some(text) = map.get("text").and_then(Value::as_str) {
-            body.push_str(text);
-        }
-    }
-    let document = crate::documents::compose(&gateway, person, draft.body(body)).await?;
+    let body = shown.text().unwrap_or_default().to_owned();
+    let draft = crate::documents::Draft::bare(operation.as_deref())
+        .with_ordered_from(&shown, &DOCUMENT_ORDER, &["text"])
+        .body(body);
+    let document = crate::documents::compose(&gateway, person, draft).await?;
     Ok(crate::documents::respond(&headers, document))
 }
 
@@ -1040,7 +1187,7 @@ pub(crate) async fn file(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Json(mut body): Json<Value>,
-) -> Result<(StatusCode, Json<Value>), Refused> {
+) -> Result<(StatusCode, Json<FiledReport>), Refused> {
     let reader = reader_of(&gateway, &headers).await?;
     let registry = registry_of(&gateway)?;
     let scope = match body.as_object_mut().and_then(|body| body.remove("scope")) {
@@ -1060,15 +1207,16 @@ pub(crate) async fn file(
 
 /// Files `filing` in `scope` as the reader: a known kind through the knowledge rules, anything
 /// else as an observation of theirs.
-fn file_report(
+pub(crate) fn file_report(
     registry: &dyn RegistryBackend,
     reader: &PersonReader,
     scope: ReportScope,
     filing: ReportFiling,
     at: f64,
-) -> Result<(StatusCode, Json<Value>), Refused> {
+) -> Result<(StatusCode, Json<FiledReport>), Refused> {
     if filing.kind.as_deref().is_some_and(is_known_kind) {
-        return file_knowledge(registry, reader, scope, filing);
+        let (status, Json(view)) = file_knowledge(registry, reader, scope, filing)?;
+        return Ok((status, Json(FiledReport::Knowledge(Box::new(view)))));
     }
     if !reader.files_in(&scope) {
         return Err(refused(
@@ -1098,7 +1246,10 @@ fn file_report(
             }
             _ => Refused::from(ApiError::internal()),
         })?;
-    Ok((StatusCode::CREATED, Json(shown(registry, reader, &report))))
+    Ok((
+        StatusCode::CREATED,
+        Json(FiledReport::Observation(shown(registry, reader, &report))),
+    ))
 }
 
 /// What is known is filed as its title, text, summary, topics and compartments: the kinds'
@@ -1108,7 +1259,7 @@ fn file_knowledge(
     reader: &PersonReader,
     scope: ReportScope,
     filing: ReportFiling,
-) -> Result<(StatusCode, Json<Value>), Refused> {
+) -> Result<(StatusCode, Json<KnowledgeView>), Refused> {
     if filing.classification.is_some()
         || filing.handling.is_some()
         || filing.tearline.is_some()
@@ -1140,7 +1291,10 @@ fn file_knowledge(
 }
 
 /// A write as the person sees it: `201` kept, or `202` waiting for a verdict.
-fn written(outcome: KnowledgeOutcome, created: bool) -> Result<(StatusCode, Json<Value>), Refused> {
+pub(crate) fn written(
+    outcome: KnowledgeOutcome,
+    created: bool,
+) -> Result<(StatusCode, Json<KnowledgeView>), Refused> {
     Ok(match outcome {
         KnowledgeOutcome::Kept(done) => (
             if created {
@@ -1148,12 +1302,11 @@ fn written(outcome: KnowledgeOutcome, created: bool) -> Result<(StatusCode, Json
             } else {
                 StatusCode::OK
             },
-            Json(serde_json::to_value(knowledge_view(&done.report)).unwrap_or_default()),
+            Json(knowledge_view(&done.report)),
         ),
-        KnowledgeOutcome::Proposed(proposal) => (
-            StatusCode::ACCEPTED,
-            Json(serde_json::to_value(knowledge_view(&proposal)).unwrap_or_default()),
-        ),
+        KnowledgeOutcome::Proposed(proposal) => {
+            (StatusCode::ACCEPTED, Json(knowledge_view(&proposal)))
+        }
     })
 }
 
@@ -1182,7 +1335,7 @@ pub(crate) async fn change(
     headers: HeaderMap,
     Path(id): Path<String>,
     Json(revision): Json<Revision>,
-) -> Result<(StatusCode, Json<Value>), Refused> {
+) -> Result<(StatusCode, Json<KnowledgeView>), Refused> {
     let reader = reader_of(&gateway, &headers).await?;
     let registry = registry_of(&gateway)?;
     blocking(move || {
@@ -1221,7 +1374,7 @@ pub(crate) async fn forget(
     headers: HeaderMap,
     Path(id): Path<String>,
     Query(forgetting): Query<Forgetting>,
-) -> Result<(StatusCode, Json<Value>), Refused> {
+) -> Result<(StatusCode, Json<ForgottenReply>), Refused> {
     let reader = reader_of(&gateway, &headers).await?;
     let registry = registry_of(&gateway)?;
     blocking(move || {
@@ -1233,16 +1386,21 @@ pub(crate) async fn forget(
                 &id,
                 forgetting.revision,
             )? {
-                KnowledgeForgotten::Forgotten(gone) => {
-                    (StatusCode::OK, Json(json!({"forgotten": gone.id})))
-                }
+                KnowledgeForgotten::Forgotten(gone) => (
+                    StatusCode::OK,
+                    Json(ForgottenReply::Forgotten { forgotten: gone.id }),
+                ),
                 KnowledgeForgotten::Retired(retired) => (
                     StatusCode::OK,
-                    Json(serde_json::to_value(knowledge_view(&retired)).unwrap_or_default()),
+                    Json(ForgottenReply::Knowledge(Box::new(knowledge_view(
+                        &retired,
+                    )))),
                 ),
                 KnowledgeForgotten::Proposed(proposal) => (
                     StatusCode::ACCEPTED,
-                    Json(serde_json::to_value(knowledge_view(&proposal)).unwrap_or_default()),
+                    Json(ForgottenReply::Knowledge(Box::new(knowledge_view(
+                        &proposal,
+                    )))),
                 ),
             },
         )
@@ -1256,15 +1414,15 @@ pub(crate) async fn versions(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(id): Path<String>,
-) -> Result<Json<Value>, Refused> {
+) -> Result<Json<VersionsReply>, Refused> {
     let reader = reader_of(&gateway, &headers).await?;
     let registry = registry_of(&gateway)?;
     blocking(move || {
         let versions =
             knowledge::prior_revisions(registry.as_ref(), &reader, &reader.rules(), &id)?;
-        Ok(Json(json!({
-            "versions": versions.iter().map(knowledge_view).collect::<Vec<_>>(),
-        })))
+        Ok(Json(VersionsReply {
+            versions: versions.iter().map(knowledge_view).collect(),
+        }))
     })
     .await
 }
@@ -1277,7 +1435,7 @@ pub(crate) async fn mark(
     headers: HeaderMap,
     Path(id): Path<String>,
     Json(markings): Json<ReportMarkings>,
-) -> Result<Json<Value>, Refused> {
+) -> Result<Json<ReportView>, Refused> {
     let reader = reader_of(&gateway, &headers).await?;
     let registry = registry_of(&gateway)?;
     let at = unix_timestamp()?;
@@ -1326,7 +1484,7 @@ pub(crate) async fn assess(
     headers: HeaderMap,
     Path(id): Path<String>,
     Json(request): Json<AssessRequest>,
-) -> Result<Json<Value>, Refused> {
+) -> Result<Json<ReportView>, Refused> {
     let reader = reader_of(&gateway, &headers).await?;
     let registry = registry_of(&gateway)?;
     let at = unix_timestamp()?;
@@ -1526,7 +1684,7 @@ pub(crate) async fn reopen(
     headers: HeaderMap,
     Path(id): Path<String>,
     Json(request): Json<ReopenRequest>,
-) -> Result<Json<Value>, Refused> {
+) -> Result<Json<ReportView>, Refused> {
     let reader = reader_of(&gateway, &headers).await?;
     let registry = registry_of(&gateway)?;
     let at = unix_timestamp()?;
@@ -1563,7 +1721,7 @@ pub(crate) async fn source(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(key): Path<String>,
-) -> Result<Json<Value>, Refused> {
+) -> Result<Json<SourceStandingReply>, Refused> {
     let reader = reader_of(&gateway, &headers).await?;
     let registry = registry_of(&gateway)?;
     blocking(move || {
@@ -1574,27 +1732,27 @@ pub(crate) async fn source(
                 Refused::from(ApiError::internal())
             }
         })?;
-        let behind: Vec<Value> = standing
+        let behind: Vec<ReportView> = standing
             .behind
             .iter()
             .filter(|report| reader.reads_report(report))
             .map(|report| shown(registry.as_ref(), &reader, report))
             .collect();
         let rule = &reader.settings;
-        Ok(Json(json!({
-            "source": standing.source.key,
-            "reliability": standing.source.reliability.as_str(),
-            "rated": standing.source.rated,
-            "counted": standing.source.counted,
-            "confirmed": standing.source.confirmed,
-            "rule": {
-                "min_reports": rule.rating_min_reports,
-                "counts": rule.rating_counts,
-                "confirms": rule.rating_confirms,
-                "bands": rule.rating_bands,
+        Ok(Json(SourceStandingReply {
+            source: standing.source.key,
+            reliability: standing.source.reliability.as_str(),
+            rated: standing.source.rated,
+            counted: standing.source.counted,
+            confirmed: standing.source.confirmed,
+            rule: SourceRuleReply {
+                min_reports: rule.rating_min_reports,
+                counts: rule.rating_counts.clone(),
+                confirms: rule.rating_confirms.clone(),
+                bands: rule.rating_bands.clone(),
             },
-            "reports": behind,
-        })))
+            reports: behind,
+        }))
     })
     .await
 }
@@ -1636,14 +1794,27 @@ async fn audit_clearance(
 pub(crate) async fn clearances(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
-) -> Result<Json<Value>, Refused> {
+) -> Result<Json<ClearancesReply>, Refused> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     authorize_resource_action(&gateway, person, M_RESOURCE.to_owned(), CLEARANCE_READ).await?;
     let (settings, clearances) = rules_now(&gateway).await?;
-    Ok(Json(json!({
-        "clearances": clearances,
-        "classifications": settings.classifications,
-    })))
+    Ok(Json(ClearancesReply {
+        classifications: settings.classifications,
+        clearances,
+    }))
+}
+
+/// Reply for `GET /v1/reports/clearances`.
+#[derive(Serialize)]
+pub(crate) struct ClearancesReply {
+    classifications: Vec<String>,
+    clearances: Vec<ReportClearance>,
+}
+
+/// Reply for `DELETE /v1/reports/clearances/{subject}`.
+#[derive(Serialize)]
+pub(crate) struct RevokedReply {
+    revoked: bool,
 }
 
 /// The body of a grant.
@@ -1659,7 +1830,7 @@ pub(crate) async fn grant(
     headers: HeaderMap,
     Path(subject): Path<String>,
     Json(grant): Json<Grant>,
-) -> Result<Json<Value>, Refused> {
+) -> Result<Json<ReportClearance>, Refused> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     authorize_resource_action(
         &gateway,
@@ -1703,7 +1874,7 @@ pub(crate) async fn grant(
             .map_err(|_| Refused::from(ApiError::internal()))
     })
     .await?;
-    Ok(Json(json!(clearance)))
+    Ok(Json(clearance))
 }
 
 /// `DELETE /v1/reports/clearances/{subject}`: `{"revoked": bool}`; it holds from the next call.
@@ -1711,7 +1882,7 @@ pub(crate) async fn revoke(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(subject): Path<String>,
-) -> Result<Json<Value>, Refused> {
+) -> Result<Json<RevokedReply>, Refused> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     authorize_resource_action(
         &gateway,
@@ -1734,7 +1905,7 @@ pub(crate) async fn revoke(
             .map_err(|_| Refused::from(ApiError::internal()))
     })
     .await?;
-    Ok(Json(json!({ "revoked": revoked })))
+    Ok(Json(RevokedReply { revoked }))
 }
 
 #[path = "report_import.rs"]

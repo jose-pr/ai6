@@ -8,48 +8,26 @@
 //! person importing it, by the same rules as filing, revising or marking the Report by hand.
 //! `?dry_run=true` reads and checks the document against the stored Report and stores nothing.
 
-use ai6::directorates::m::report_document::{self, ReportDocument};
-use serde_json::Map;
+use ai6::directorates::m::knowledge::{
+    self, KnowledgeCaller, KnowledgeChange, KnowledgeRight, KnowledgeTarget, KnowledgeView,
+};
+use ai6::directorates::m::report_document::{self, ReportDocument, ReportFrontMatter};
+use ai6::directorates::m::reports::{
+    LinkFiling, ReportContentView, ReportFiling, ReportSight, ReportView, TearlineFiling, sight,
+};
+use ai6::directorates::registry::backend::*;
+use ai6::directorates::registry::reports::{ReportFiler, ReportFilter, ReportState, is_known_kind};
+use axum::Json;
+use axum::extract::{Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use serde::{Deserialize, Serialize};
 
-use super::*;
-
-/// What the gateway keeps: a document gives it back unchanged or leaves it out.
-const OWNED: [&str; 15] = [
-    "id",
-    "revision",
-    "created",
-    "updated",
-    "updated_by",
-    "filer",
-    "source",
-    "reliability",
-    "sight",
-    "untrusted",
-    "exposed",
-    "proposes",
-    "state",
-    "assessment",
-    "resolution",
-];
-
-/// What a document may set. `credibility` is the assessment's, not a document's.
-const SETTABLE: [&str; 15] = [
-    "scope",
-    "kind",
-    "title",
-    "summary",
-    "topics",
-    "severity",
-    "priority",
-    "deadline",
-    "from",
-    "sub_source",
-    "classification",
-    "handling",
-    "compartments",
-    "tearline",
-    "links",
-];
+use super::{
+    ApiError, FiledReport, PersonReader, RevisionConflict, SightRefused, blocking, file_report,
+    reader_of, registry_of, shown, unix_timestamp, written,
+};
+use crate::Gateway;
+use crate::refused::{Refused, refused, refused_with};
 
 /// Of those, what a known Report's next revision may change.
 const REVISED: [&str; 4] = ["title", "summary", "topics", "compartments"];
@@ -62,6 +40,37 @@ pub(crate) struct Importing {
     dry_run: bool,
 }
 
+/// Reply for `POST /v1/reports/import`.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum ImportReply {
+    DryRunCreated {
+        change: &'static str,
+    },
+    DryRunChanged {
+        change: &'static str,
+        id: String,
+        fields: Vec<&'static str>,
+    },
+    Observation {
+        change: &'static str,
+        #[serde(flatten)]
+        report: ReportView,
+    },
+    Knowledge {
+        change: &'static str,
+        #[serde(flatten)]
+        report: Box<KnowledgeView>,
+    },
+}
+
+#[derive(Serialize)]
+struct DuplicateConflict {
+    error: String,
+    id: String,
+    revision: u64,
+}
+
 /// `POST /v1/reports/import` with the document as the body: `201` filed, `200` changed or
 /// unchanged, `202` a proposal waiting for a verdict, each with the Report as the person sees it
 /// and `change` saying which. `400` for a document that does not read or sets what is not its
@@ -72,14 +81,14 @@ pub(crate) async fn import(
     headers: HeaderMap,
     Query(importing): Query<Importing>,
     body: String,
-) -> Result<(StatusCode, Json<Value>), Refused> {
+) -> Result<(StatusCode, Json<ImportReply>), Refused> {
     let reader = reader_of(&gateway, &headers).await?;
     let registry = registry_of(&gateway)?;
     let document =
         report_document::read(&body).map_err(|reason| refused(StatusCode::BAD_REQUEST, reason))?;
     let at = unix_timestamp()?;
     blocking(move || {
-        let (status, answer) = if document.fields.contains_key("id") {
+        let (status, answer) = if document.fields.id.is_some() {
             update(registry.as_ref(), &reader, document, importing.dry_run)?
         } else {
             create(registry.as_ref(), &reader, document, importing.dry_run, at)?
@@ -93,81 +102,119 @@ fn bad(reason: impl Into<String>) -> Refused {
     refused(StatusCode::BAD_REQUEST, reason)
 }
 
-fn labelled(mut answer: Value, change: &str) -> Value {
-    if let Value::Object(map) = &mut answer {
-        map.insert("change".to_owned(), Value::from(change));
-    }
-    answer
+fn present_owned(fields: &ReportFrontMatter) -> Vec<&'static str> {
+    let checks: [(&'static str, bool); 15] = [
+        ("id", fields.id.is_some()),
+        ("revision", fields.revision.is_some()),
+        ("created", fields.created.is_some()),
+        ("updated", fields.updated.is_some()),
+        ("updated_by", fields.updated_by.is_some()),
+        ("filer", fields.filer.is_some()),
+        ("source", fields.source.is_some()),
+        ("reliability", fields.reliability.is_some()),
+        ("sight", fields.sight.is_some()),
+        ("untrusted", fields.untrusted.is_some()),
+        ("exposed", fields.exposed.is_some()),
+        ("proposes", fields.proposes.is_some()),
+        ("state", fields.state.is_some()),
+        ("assessment", fields.assessment.is_some()),
+        ("resolution", fields.resolution.is_some()),
+    ];
+    checks
+        .into_iter()
+        .filter_map(|(name, present)| present.then_some(name))
+        .collect()
 }
 
-/// A number is its value, whatever way the document wrote it.
-fn normal(value: &Value) -> Value {
-    match value {
-        Value::Number(number) => number.as_f64().map_or_else(|| value.clone(), Value::from),
-        Value::Array(items) => Value::Array(items.iter().map(normal).collect()),
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(key, value)| (key.clone(), normal(value)))
-                .collect(),
-        ),
-        other => other.clone(),
-    }
+fn blank_str(value: Option<&str>) -> Option<&str> {
+    value.filter(|text| !text.is_empty())
 }
 
-fn blank(value: Option<&Value>) -> bool {
-    match value {
-        None | Some(Value::Null) => true,
-        Some(Value::String(text)) => text.is_empty(),
-        Some(Value::Array(items)) => items.is_empty(),
-        Some(Value::Object(map)) => map.is_empty(),
-        Some(_) => false,
-    }
+fn same_opt_text(doc: &Option<String>, cur: Option<&str>) -> bool {
+    blank_str(doc.as_deref()) == blank_str(cur)
 }
 
-/// Whether two values say the same: nothing and an empty value are one thing, as an export
-/// leaves out what is empty.
-fn same(left: Option<&Value>, right: Option<&Value>) -> bool {
-    (blank(left) && blank(right))
-        || left
-            .zip(right)
-            .is_some_and(|(left, right)| normal(left) == normal(right))
-}
-
-fn unknown_keys(fields: &Map<String, Value>) -> Result<(), Refused> {
-    let unknown: Vec<&str> = fields
-        .keys()
-        .map(String::as_str)
-        .filter(|key| !OWNED.contains(key) && !SETTABLE.contains(key))
-        .collect();
-    if unknown.is_empty() {
-        Ok(())
-    } else {
+fn check_owned_matches(
+    fields: &ReportFrontMatter,
+    current_sight: ReportSight,
+    content: &ReportContentView,
+) -> Result<(), Refused> {
+    let mismatch = |key: &str| {
         Err(bad(format!(
-            "{} {} not a field of a Report.",
-            unknown.join(", "),
-            if unknown.len() == 1 { "is" } else { "are" }
+            "{key} is the gateway's, and the stored Report's is not that."
         )))
+    };
+    if let Some(id) = &fields.id
+        && id != &content.id
+    {
+        return mismatch("id");
     }
-}
-
-fn words(fields: &Map<String, Value>, key: &str) -> Result<Vec<String>, Refused> {
-    match fields.get(key) {
-        None | Some(Value::Null) => Ok(Vec::new()),
-        Some(Value::Array(items)) => items
-            .iter()
-            .map(|item| item.as_str().map(str::to_owned))
-            .collect::<Option<_>>()
-            .ok_or_else(|| bad(format!("{key} is a list of words."))),
-        Some(_) => Err(bad(format!("{key} is a list of words."))),
+    if let Some(created) = fields.created
+        && created != content.created
+    {
+        return mismatch("created");
     }
-}
-
-fn line(fields: &Map<String, Value>, key: &str) -> Result<Option<String>, Refused> {
-    match fields.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(text)) => Ok(Some(text.clone())),
-        Some(_) => Err(bad(format!("{key} is text."))),
+    if let Some(updated) = fields.updated
+        && updated != content.updated
+    {
+        return mismatch("updated");
     }
+    if let Some(updated_by) = &fields.updated_by
+        && !same_opt_text(&Some(updated_by.clone()), content.updated_by.as_deref())
+    {
+        return mismatch("updated_by");
+    }
+    if let Some(filer) = &fields.filer
+        && filer != &content.filer
+    {
+        return mismatch("filer");
+    }
+    if let Some(source) = &fields.source
+        && !same_opt_text(&Some(source.clone()), Some(&content.source))
+    {
+        return mismatch("source");
+    }
+    if let Some(reliability) = fields.reliability
+        && reliability != content.reliability
+    {
+        return mismatch("reliability");
+    }
+    if let Some(seen) = fields.sight
+        && seen != current_sight
+    {
+        return mismatch("sight");
+    }
+    if let Some(untrusted) = fields.untrusted
+        && untrusted != content.untrusted
+    {
+        return mismatch("untrusted");
+    }
+    if let Some(exposed) = fields.exposed
+        && exposed != content.exposed
+    {
+        return mismatch("exposed");
+    }
+    if let Some(proposes) = &fields.proposes
+        && content.proposes.as_ref() != Some(proposes)
+    {
+        return mismatch("proposes");
+    }
+    if let Some(state) = fields.state
+        && state != content.state
+    {
+        return mismatch("state");
+    }
+    if let Some(assessment) = &fields.assessment
+        && content.assessment.as_ref() != Some(assessment)
+    {
+        return mismatch("assessment");
+    }
+    if let Some(resolution) = &fields.resolution
+        && content.resolution.as_ref() != Some(resolution)
+    {
+        return mismatch("resolution");
+    }
+    Ok(())
 }
 
 /// A new Report: filed as the person, who needs what filing it by hand needs.
@@ -177,39 +224,48 @@ fn create(
     document: ReportDocument,
     dry_run: bool,
     at: f64,
-) -> Result<(StatusCode, Value), Refused> {
-    let ReportDocument { mut fields, text } = document;
-    unknown_keys(&fields)?;
-    let owned: Vec<&str> = OWNED
-        .into_iter()
-        .filter(|key| fields.contains_key(*key))
-        .collect();
+) -> Result<(StatusCode, ImportReply), Refused> {
+    let ReportDocument { fields, text } = document;
+    let owned = present_owned(&fields);
     if !owned.is_empty() {
         return Err(bad(format!(
             "{} belong to the gateway, which sets them when a Report is filed: leave them out of a new one.",
             owned.join(", ")
         )));
     }
-    let scope = match fields.remove("scope") {
-        Some(Value::String(scope)) => scope_of(&scope)?,
-        _ => {
-            return Err(bad(
-                "A report names its scope: operation:ID, station:ID, person:ID, global or m.",
-            ));
-        }
+    let scope = fields.scope.ok_or_else(|| {
+        bad("A report names its scope: operation:ID, station:ID, person:ID, global or m.")
+    })?;
+    let title = fields.title.ok_or_else(|| bad("missing field `title`"))?;
+    let filing = ReportFiling {
+        title,
+        text,
+        summary: fields.summary,
+        topics: fields.topics.unwrap_or_default(),
+        kind: fields.kind,
+        severity: fields.severity.map(|severity| severity.as_str().to_owned()),
+        priority: fields.priority,
+        deadline: fields.deadline,
+        information_from: fields.from,
+        sub_source: fields.sub_source,
+        classification: fields.classification,
+        handling: fields.handling,
+        compartments: fields.compartments.unwrap_or_default(),
+        tearline: fields.tearline.map(|tearline| TearlineFiling {
+            text: tearline.text,
+            classification: tearline.classification,
+            compartments: tearline.compartments,
+        }),
+        links: fields
+            .links
+            .unwrap_or_default()
+            .into_iter()
+            .map(|link| LinkFiling {
+                kind: link.kind.as_str().to_owned(),
+                id: link.id,
+            })
+            .collect(),
     };
-    let mut filing = Map::new();
-    for (key, value) in fields {
-        let key = if key == "from" {
-            "information_from".to_owned()
-        } else {
-            key
-        };
-        filing.insert(key, value);
-    }
-    filing.insert("text".to_owned(), Value::from(text));
-    let filing: ReportFiling =
-        serde_json::from_value(Value::Object(filing)).map_err(|error| bad(error.to_string()))?;
     if let Some(kind) = filing.kind.clone().filter(|kind| is_known_kind(kind)) {
         let found = registry
             .reports(&ReportFilter::all().in_scope(scope.clone()).of_kind(kind))
@@ -222,17 +278,17 @@ fn create(
                     && sight(reader, each, &reader.rules()) == ReportSight::Content
             });
         if let Some(found) = found {
-            return Err(Refused {
-                status: StatusCode::CONFLICT,
-                body: json!({
-                    "error": format!(
+            return Err(refused_with(
+                StatusCode::CONFLICT,
+                DuplicateConflict {
+                    error: format!(
                         "{} is already filed in {scope} as {}: name its id and revision to change it.",
                         filing.title, found.id
                     ),
-                    "id": found.id,
-                    "revision": found.revision,
-                }),
-            });
+                    id: found.id,
+                    revision: found.revision,
+                },
+            ));
         }
     }
     if dry_run {
@@ -264,15 +320,22 @@ fn create(
                 )
                 .map_err(bad)?;
         }
-        return Ok((StatusCode::OK, json!({"change": "created"})));
+        return Ok((
+            StatusCode::OK,
+            ImportReply::DryRunCreated { change: "created" },
+        ));
     }
-    let (status, Json(answer)) = file_report(registry, reader, scope, filing, at)?;
+    let (status, Json(filed)) = file_report(registry, reader, scope, filing, at)?;
     let change = if status == StatusCode::ACCEPTED {
         "proposed"
     } else {
         "created"
     };
-    Ok((status, labelled(answer, change)))
+    let reply = match filed {
+        FiledReport::Observation(report) => ImportReply::Observation { change, report },
+        FiledReport::Knowledge(report) => ImportReply::Knowledge { change, report },
+    };
+    Ok((status, reply))
 }
 
 /// A stored Report: the document must agree with everything the gateway owns, and what it
@@ -282,14 +345,12 @@ fn update(
     reader: &PersonReader,
     document: ReportDocument,
     dry_run: bool,
-) -> Result<(StatusCode, Value), Refused> {
+) -> Result<(StatusCode, ImportReply), Refused> {
     let ReportDocument { fields, text } = document;
-    unknown_keys(&fields)?;
     let id = fields
-        .get("id")
-        .and_then(Value::as_str)
-        .ok_or_else(|| bad("id is the text of a Report's id."))?
-        .to_owned();
+        .id
+        .clone()
+        .ok_or_else(|| bad("id is the text of a Report's id."))?;
     if ai6::directorates::m::guides::find(&id).is_some() {
         return Err(refused(
             StatusCode::FORBIDDEN,
@@ -307,53 +368,92 @@ fn update(
         return Err(missing());
     }
     let current = shown(registry, reader, &report);
-    if current["sight"] != "content" {
-        return Err(Refused {
-            status: StatusCode::FORBIDDEN,
-            body: json!({
-                "error": "You are not read in to this report, or not cleared for it.",
-                "report": current,
-            }),
-        });
-    }
+    let current_sight = current.sight();
+    let Some(content) = current.content() else {
+        return Err(refused_with(
+            StatusCode::FORBIDDEN,
+            SightRefused {
+                error: "You are not read in to this report, or not cleared for it.",
+                report: &current,
+            },
+        ));
+    };
     let revision = fields
-        .get("revision")
-        .and_then(Value::as_u64)
+        .revision
         .ok_or_else(|| bad("Name the revision you read, as revision."))?;
     if revision != report.revision {
-        return Err(Refused {
-            status: StatusCode::CONFLICT,
-            body: json!({
-                "error": "The report has changed since this document was read.",
-                "revision": report.revision,
-            }),
-        });
+        return Err(refused_with(
+            StatusCode::CONFLICT,
+            RevisionConflict {
+                error: "The report has changed since this document was read.".to_owned(),
+                revision: report.revision,
+            },
+        ));
     }
-    for key in OWNED {
-        if key == "revision" {
-            continue;
-        }
-        if let Some(value) = fields.get(key)
-            && !same(Some(value), current.get(key))
-        {
-            return Err(bad(format!(
-                "{key} is the gateway's, and the stored Report's is not that."
-            )));
-        }
-    }
+    check_owned_matches(&fields, current_sight, content)?;
+
     // What a document leaves out is empty, except `scope` and `kind`: those stay as filed.
-    let mut changed: Vec<&str> = SETTABLE
-        .into_iter()
-        .filter(|key| {
-            (!matches!(*key, "scope" | "kind") || fields.contains_key(*key))
-                && !same(fields.get(*key), current.get(*key))
-        })
-        .collect();
-    if !same(Some(&Value::from(text.as_str())), current.get("text")) {
+    let mut changed: Vec<&'static str> = Vec::new();
+    if fields.scope.as_ref().is_some_and(|s| s != &content.scope) {
+        changed.push("scope");
+    }
+    if fields
+        .kind
+        .as_deref()
+        .is_some_and(|k| blank_str(Some(k)) != blank_str(Some(&content.kind)))
+    {
+        changed.push("kind");
+    }
+    if !same_opt_text(&fields.title, Some(&content.title)) {
+        changed.push("title");
+    }
+    if !same_opt_text(&fields.summary, content.summary.as_deref()) {
+        changed.push("summary");
+    }
+    if fields.topics.as_deref().unwrap_or(&[]) != content.topics.as_slice() {
+        changed.push("topics");
+    }
+    if fields.severity != Some(content.severity) {
+        changed.push("severity");
+    }
+    if !same_opt_text(&fields.priority, content.priority.as_deref()) {
+        changed.push("priority");
+    }
+    if fields.deadline != content.deadline {
+        changed.push("deadline");
+    }
+    if fields.from != content.from {
+        changed.push("from");
+    }
+    if !same_opt_text(&fields.sub_source, content.sub_source.as_deref()) {
+        changed.push("sub_source");
+    }
+    if !same_opt_text(&fields.classification, content.classification.as_deref()) {
+        changed.push("classification");
+    }
+    if !same_opt_text(&fields.handling, content.handling.as_deref()) {
+        changed.push("handling");
+    }
+    if fields.compartments.as_deref().unwrap_or(&[]) != content.compartments.as_slice() {
+        changed.push("compartments");
+    }
+    if fields.tearline != content.tearline {
+        changed.push("tearline");
+    }
+    if fields.links.as_deref().unwrap_or(&[]) != content.links.as_slice() {
+        changed.push("links");
+    }
+    if text != content.text {
         changed.push("text");
     }
     if changed.is_empty() {
-        return Ok((StatusCode::OK, labelled(current, "unchanged")));
+        return Ok((
+            StatusCode::OK,
+            ImportReply::Observation {
+                change: "unchanged",
+                report: current,
+            },
+        ));
     }
     let revisable = report.is_known()
         && changed
@@ -372,17 +472,21 @@ fn update(
             )
         }));
     }
-    let title = line(&fields, "title")?.ok_or_else(|| bad("A report has a title."))?;
+    let title = fields.title.ok_or_else(|| bad("A report has a title."))?;
     if dry_run {
         return Ok((
             StatusCode::OK,
-            json!({"change": "changed", "id": id, "fields": changed}),
+            ImportReply::DryRunChanged {
+                change: "changed",
+                id,
+                fields: changed,
+            },
         ));
     }
     let mut change = KnowledgeChange::new(KnowledgeTarget::Existing { id, revision }, title, text)
-        .on_topics(words(&fields, "topics")?)
-        .with_compartments(Some(words(&fields, "compartments")?));
-    change.summary = line(&fields, "summary")?;
+        .on_topics(fields.topics.unwrap_or_default())
+        .with_compartments(Some(fields.compartments.unwrap_or_default()));
+    change.summary = fields.summary;
     let (status, Json(answer)) = written(
         knowledge::write_report(registry, reader, &reader.rules(), change)?,
         false,
@@ -392,5 +496,11 @@ fn update(
     } else {
         "changed"
     };
-    Ok((status, labelled(answer, outcome)))
+    Ok((
+        status,
+        ImportReply::Knowledge {
+            change: outcome,
+            report: Box::new(answer),
+        },
+    ))
 }

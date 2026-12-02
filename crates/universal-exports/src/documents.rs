@@ -25,6 +25,7 @@
 //! routes answer the Markdown alone to `Accept: text/markdown`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt;
 use std::sync::Arc;
 
 use ai6::directorates::registry::backend::*;
@@ -37,9 +38,9 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
-use serde_json::{Map, Value, json};
 
 use crate::compartments::CompartmentAccess;
+use crate::moneypenny::routes::{Field, Limits, Page, Route};
 use crate::tree::{OperationTree, operation_request};
 use crate::{
     ApiError, Gateway, authorize_operation_action, bearer, known_operations, named_mission,
@@ -123,10 +124,501 @@ fn is_zero(count: &usize) -> bool {
     *count == 0
 }
 
+/// A scalar, sequence, or key-ordered map value in a document's YAML frontmatter.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum MetaValue {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Uint(u64),
+    Float(f64),
+    Text(String),
+    List(Vec<MetaValue>),
+    Map(Vec<(String, MetaValue)>),
+}
+
+impl MetaValue {
+    pub(crate) fn is_empty(&self) -> bool {
+        match self {
+            Self::Null => true,
+            Self::Text(text) => text.is_empty(),
+            Self::List(items) => items.is_empty(),
+            Self::Map(entries) => entries.is_empty(),
+            Self::Bool(_) | Self::Int(_) | Self::Uint(_) | Self::Float(_) => false,
+        }
+    }
+
+    pub(crate) fn from_serialize<T: Serialize + ?Sized>(value: &T) -> Self {
+        value.serialize(MetaSerializer).unwrap_or(Self::Null)
+    }
+
+    pub(crate) fn without_keys(self, excluded: &[&str]) -> Self {
+        match self {
+            Self::Map(entries) => Self::Map(
+                entries
+                    .into_iter()
+                    .filter(|(key, _)| !excluded.contains(&key.as_str()))
+                    .collect(),
+            ),
+            other => other,
+        }
+    }
+
+    fn write_inline_json(&self, out: &mut String) {
+        match self {
+            Self::Null => out.push_str("null"),
+            Self::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
+            Self::Int(n) => out.push_str(&n.to_string()),
+            Self::Uint(n) => out.push_str(&n.to_string()),
+            Self::Float(n) => {
+                out.push_str(&serde_json::to_string(n).unwrap_or_else(|_| "null".to_owned()))
+            }
+            Self::Text(text) => out.push_str(&quoted(text)),
+            Self::List(items) => {
+                out.push('[');
+                for (index, item) in items.iter().enumerate() {
+                    if index > 0 {
+                        out.push(',');
+                    }
+                    item.write_inline_json(out);
+                }
+                out.push(']');
+            }
+            Self::Map(entries) => {
+                out.push('{');
+                for (index, (key, value)) in entries.iter().enumerate() {
+                    if index > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(&quoted(key));
+                    out.push(':');
+                    value.write_inline_json(out);
+                }
+                out.push('}');
+            }
+        }
+    }
+}
+
+impl From<&str> for MetaValue {
+    fn from(value: &str) -> Self {
+        Self::Text(value.to_owned())
+    }
+}
+
+impl From<String> for MetaValue {
+    fn from(value: String) -> Self {
+        Self::Text(value)
+    }
+}
+
+impl From<bool> for MetaValue {
+    fn from(value: bool) -> Self {
+        Self::Bool(value)
+    }
+}
+
+impl From<u8> for MetaValue {
+    fn from(value: u8) -> Self {
+        Self::Uint(u64::from(value))
+    }
+}
+
+impl From<u32> for MetaValue {
+    fn from(value: u32) -> Self {
+        Self::Uint(u64::from(value))
+    }
+}
+
+impl From<u64> for MetaValue {
+    fn from(value: u64) -> Self {
+        Self::Uint(value)
+    }
+}
+
+impl From<usize> for MetaValue {
+    fn from(value: usize) -> Self {
+        Self::Uint(value as u64)
+    }
+}
+
+impl From<i64> for MetaValue {
+    fn from(value: i64) -> Self {
+        Self::Int(value)
+    }
+}
+
+impl From<f64> for MetaValue {
+    fn from(value: f64) -> Self {
+        if value.is_finite() {
+            Self::Float(value)
+        } else {
+            Self::Null
+        }
+    }
+}
+
+impl<T: Into<MetaValue>> From<Vec<T>> for MetaValue {
+    fn from(items: Vec<T>) -> Self {
+        Self::List(items.into_iter().map(Into::into).collect())
+    }
+}
+
+impl<T: Into<MetaValue>> From<Option<T>> for MetaValue {
+    fn from(value: Option<T>) -> Self {
+        match value {
+            Some(inner) => inner.into(),
+            None => Self::Null,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct MetaError(String);
+
+impl fmt::Display for MetaError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for MetaError {}
+
+impl serde::ser::Error for MetaError {
+    fn custom<T: fmt::Display>(msg: T) -> Self {
+        Self(msg.to_string())
+    }
+}
+
+struct MetaSerializer;
+
+struct MetaSeq(Vec<MetaValue>);
+
+struct MetaMap {
+    entries: Vec<(String, MetaValue)>,
+    next_key: Option<String>,
+}
+
+fn key_string(value: &MetaValue) -> Result<String, MetaError> {
+    match value {
+        MetaValue::Text(s) => Ok(s.clone()),
+        MetaValue::Int(n) => Ok(n.to_string()),
+        MetaValue::Uint(n) => Ok(n.to_string()),
+        MetaValue::Bool(b) => Ok(b.to_string()),
+        _ => Err(MetaError("frontmatter map key must be a scalar".to_owned())),
+    }
+}
+
+impl serde::Serializer for MetaSerializer {
+    type Ok = MetaValue;
+    type Error = MetaError;
+    type SerializeSeq = MetaSeq;
+    type SerializeTuple = MetaSeq;
+    type SerializeTupleStruct = MetaSeq;
+    type SerializeTupleVariant = MetaMap;
+    type SerializeMap = MetaMap;
+    type SerializeStruct = MetaMap;
+    type SerializeStructVariant = MetaMap;
+
+    fn serialize_bool(self, v: bool) -> Result<Self::Ok, Self::Error> {
+        Ok(MetaValue::Bool(v))
+    }
+
+    fn serialize_i8(self, v: i8) -> Result<Self::Ok, Self::Error> {
+        Ok(MetaValue::Int(i64::from(v)))
+    }
+
+    fn serialize_i16(self, v: i16) -> Result<Self::Ok, Self::Error> {
+        Ok(MetaValue::Int(i64::from(v)))
+    }
+
+    fn serialize_i32(self, v: i32) -> Result<Self::Ok, Self::Error> {
+        Ok(MetaValue::Int(i64::from(v)))
+    }
+
+    fn serialize_i64(self, v: i64) -> Result<Self::Ok, Self::Error> {
+        Ok(MetaValue::Int(v))
+    }
+
+    fn serialize_u8(self, v: u8) -> Result<Self::Ok, Self::Error> {
+        Ok(MetaValue::Uint(u64::from(v)))
+    }
+
+    fn serialize_u16(self, v: u16) -> Result<Self::Ok, Self::Error> {
+        Ok(MetaValue::Uint(u64::from(v)))
+    }
+
+    fn serialize_u32(self, v: u32) -> Result<Self::Ok, Self::Error> {
+        Ok(MetaValue::Uint(u64::from(v)))
+    }
+
+    fn serialize_u64(self, v: u64) -> Result<Self::Ok, Self::Error> {
+        Ok(MetaValue::Uint(v))
+    }
+
+    fn serialize_f32(self, v: f32) -> Result<Self::Ok, Self::Error> {
+        Ok(MetaValue::from(f64::from(v)))
+    }
+
+    fn serialize_f64(self, v: f64) -> Result<Self::Ok, Self::Error> {
+        Ok(MetaValue::from(v))
+    }
+
+    fn serialize_char(self, v: char) -> Result<Self::Ok, Self::Error> {
+        Ok(MetaValue::Text(v.to_string()))
+    }
+
+    fn serialize_str(self, v: &str) -> Result<Self::Ok, Self::Error> {
+        Ok(MetaValue::Text(v.to_owned()))
+    }
+
+    fn serialize_bytes(self, v: &[u8]) -> Result<Self::Ok, Self::Error> {
+        Ok(MetaValue::List(
+            v.iter().map(|b| MetaValue::Uint(u64::from(*b))).collect(),
+        ))
+    }
+
+    fn serialize_none(self) -> Result<Self::Ok, Self::Error> {
+        Ok(MetaValue::Null)
+    }
+
+    fn serialize_some<T: Serialize + ?Sized>(self, value: &T) -> Result<Self::Ok, Self::Error> {
+        value.serialize(self)
+    }
+
+    fn serialize_unit(self) -> Result<Self::Ok, Self::Error> {
+        Ok(MetaValue::Null)
+    }
+
+    fn serialize_unit_struct(self, _name: &'static str) -> Result<Self::Ok, Self::Error> {
+        Ok(MetaValue::Null)
+    }
+
+    fn serialize_unit_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        variant: &'static str,
+    ) -> Result<Self::Ok, Self::Error> {
+        Ok(MetaValue::Text(variant.to_owned()))
+    }
+
+    fn serialize_newtype_struct<T: Serialize + ?Sized>(
+        self,
+        _name: &'static str,
+        value: &T,
+    ) -> Result<Self::Ok, Self::Error> {
+        value.serialize(self)
+    }
+
+    fn serialize_newtype_variant<T: Serialize + ?Sized>(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        variant: &'static str,
+        value: &T,
+    ) -> Result<Self::Ok, Self::Error> {
+        let inner = value.serialize(Self)?;
+        Ok(MetaValue::Map(vec![(variant.to_owned(), inner)]))
+    }
+
+    fn serialize_seq(self, len: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
+        Ok(MetaSeq(Vec::with_capacity(len.unwrap_or(0))))
+    }
+
+    fn serialize_tuple(self, len: usize) -> Result<Self::SerializeTuple, Self::Error> {
+        Ok(MetaSeq(Vec::with_capacity(len)))
+    }
+
+    fn serialize_tuple_struct(
+        self,
+        _name: &'static str,
+        len: usize,
+    ) -> Result<Self::SerializeTupleStruct, Self::Error> {
+        Ok(MetaSeq(Vec::with_capacity(len)))
+    }
+
+    fn serialize_tuple_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        variant: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeTupleVariant, Self::Error> {
+        Ok(MetaMap {
+            entries: Vec::new(),
+            next_key: Some(variant.to_owned()),
+        })
+    }
+
+    fn serialize_map(self, len: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
+        Ok(MetaMap {
+            entries: Vec::with_capacity(len.unwrap_or(0)),
+            next_key: None,
+        })
+    }
+
+    fn serialize_struct(
+        self,
+        _name: &'static str,
+        len: usize,
+    ) -> Result<Self::SerializeStruct, Self::Error> {
+        Ok(MetaMap {
+            entries: Vec::with_capacity(len),
+            next_key: None,
+        })
+    }
+
+    fn serialize_struct_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        variant: &'static str,
+        len: usize,
+    ) -> Result<Self::SerializeStructVariant, Self::Error> {
+        Ok(MetaMap {
+            entries: Vec::with_capacity(len),
+            next_key: Some(variant.to_owned()),
+        })
+    }
+}
+
+impl serde::ser::SerializeSeq for MetaSeq {
+    type Ok = MetaValue;
+    type Error = MetaError;
+
+    fn serialize_element<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Self::Error> {
+        self.0.push(value.serialize(MetaSerializer)?);
+        Ok(())
+    }
+
+    fn end(self) -> Result<Self::Ok, Self::Error> {
+        Ok(MetaValue::List(self.0))
+    }
+}
+
+impl serde::ser::SerializeTuple for MetaSeq {
+    type Ok = MetaValue;
+    type Error = MetaError;
+
+    fn serialize_element<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Self::Error> {
+        self.0.push(value.serialize(MetaSerializer)?);
+        Ok(())
+    }
+
+    fn end(self) -> Result<Self::Ok, Self::Error> {
+        Ok(MetaValue::List(self.0))
+    }
+}
+
+impl serde::ser::SerializeTupleStruct for MetaSeq {
+    type Ok = MetaValue;
+    type Error = MetaError;
+
+    fn serialize_field<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Self::Error> {
+        self.0.push(value.serialize(MetaSerializer)?);
+        Ok(())
+    }
+
+    fn end(self) -> Result<Self::Ok, Self::Error> {
+        Ok(MetaValue::List(self.0))
+    }
+}
+
+impl serde::ser::SerializeMap for MetaMap {
+    type Ok = MetaValue;
+    type Error = MetaError;
+
+    fn serialize_key<T: Serialize + ?Sized>(&mut self, key: &T) -> Result<(), Self::Error> {
+        let meta = key.serialize(MetaSerializer)?;
+        self.next_key = Some(key_string(&meta)?);
+        Ok(())
+    }
+
+    fn serialize_value<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Self::Error> {
+        let key = self
+            .next_key
+            .take()
+            .ok_or_else(|| MetaError("missing key before value".to_owned()))?;
+        let val = value.serialize(MetaSerializer)?;
+        self.entries.push((key, val));
+        Ok(())
+    }
+
+    fn end(self) -> Result<Self::Ok, Self::Error> {
+        Ok(MetaValue::Map(self.entries))
+    }
+}
+
+impl serde::ser::SerializeStruct for MetaMap {
+    type Ok = MetaValue;
+    type Error = MetaError;
+
+    fn serialize_field<T: Serialize + ?Sized>(
+        &mut self,
+        key: &'static str,
+        value: &T,
+    ) -> Result<(), Self::Error> {
+        let val = value.serialize(MetaSerializer)?;
+        self.entries.push((key.to_owned(), val));
+        Ok(())
+    }
+
+    fn end(self) -> Result<Self::Ok, Self::Error> {
+        Ok(MetaValue::Map(self.entries))
+    }
+}
+
+impl serde::ser::SerializeTupleVariant for MetaMap {
+    type Ok = MetaValue;
+    type Error = MetaError;
+
+    fn serialize_field<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), Self::Error> {
+        let val = value.serialize(MetaSerializer)?;
+        self.entries.push((String::new(), val));
+        Ok(())
+    }
+
+    fn end(mut self) -> Result<Self::Ok, Self::Error> {
+        let variant = self.next_key.take().unwrap_or_default();
+        let items = self.entries.into_iter().map(|(_, v)| v).collect();
+        Ok(MetaValue::Map(vec![(variant, MetaValue::List(items))]))
+    }
+}
+
+impl serde::ser::SerializeStructVariant for MetaMap {
+    type Ok = MetaValue;
+    type Error = MetaError;
+
+    fn serialize_field<T: Serialize + ?Sized>(
+        &mut self,
+        key: &'static str,
+        value: &T,
+    ) -> Result<(), Self::Error> {
+        let val = value.serialize(MetaSerializer)?;
+        self.entries.push((key.to_owned(), val));
+        Ok(())
+    }
+
+    fn end(mut self) -> Result<Self::Ok, Self::Error> {
+        let variant = self.next_key.take().unwrap_or_default();
+        Ok(MetaValue::Map(vec![(
+            variant,
+            MetaValue::Map(self.entries),
+        )]))
+    }
+}
+
+/// Ordered key-value frontmatter carried by a [`Draft`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct DocumentMeta {
+    entries: Vec<(String, MetaValue)>,
+}
+
 /// What a route knows of a record: the frontmatter keys in order, the body and the Operation
 /// its issue keys are read in.
 pub(crate) struct Draft {
-    meta: Vec<(String, Value)>,
+    meta: DocumentMeta,
     body: String,
     operation: Option<String>,
 }
@@ -135,7 +627,10 @@ impl Draft {
     /// A document of `kind`, about a record of `operation` when it has one.
     pub(crate) fn new(kind: &str, operation: Option<&str>) -> Self {
         let mut draft = Self::bare(operation);
-        draft.meta.push(("kind".to_owned(), Value::from(kind)));
+        draft
+            .meta
+            .entries
+            .push(("kind".to_owned(), MetaValue::Text(kind.to_owned())));
         draft
     }
 
@@ -143,29 +638,35 @@ impl Draft {
     /// its frontmatter.
     pub(crate) fn bare(operation: Option<&str>) -> Self {
         Self {
-            meta: Vec::new(),
+            meta: DocumentMeta::default(),
             body: String::new(),
             operation: operation.map(str::to_owned),
         }
     }
 
-    /// Adds the keys of `map` named in `order` first, in that order, then the others in the
-    /// map's own, except `except`.
+    /// Adds the keys of serialized `value` named in `order` first, in that order, then the others
+    /// in `value`'s own order, except `except`.
     #[must_use]
-    pub(crate) fn with_ordered(
+    pub(crate) fn with_ordered_from<T: Serialize + ?Sized>(
         mut self,
-        map: &Map<String, Value>,
+        value: &T,
         order: &[&str],
         except: &[&str],
     ) -> Self {
+        let MetaValue::Map(entries) = MetaValue::from_serialize(value) else {
+            return self;
+        };
         for key in order {
-            if let Some(value) = map.get(*key).filter(|_| !except.contains(key)) {
-                self = self.with(key, value.clone());
+            if except.contains(key) {
+                continue;
+            }
+            if let Some((_, val)) = entries.iter().find(|(k, _)| k == key) {
+                self = self.with(key, val.clone());
             }
         }
-        for (key, value) in map {
+        for (key, val) in entries {
             if !order.contains(&key.as_str()) && !except.contains(&key.as_str()) {
-                self = self.with(key, value.clone());
+                self = self.with(&key, val);
             }
         }
         self
@@ -173,27 +674,33 @@ impl Draft {
 
     /// Adds a key, unless the value says nothing (null, empty text, empty list or map).
     #[must_use]
-    pub(crate) fn with(mut self, key: &str, value: impl Into<Value>) -> Self {
+    pub(crate) fn with(mut self, key: &str, value: impl Into<MetaValue>) -> Self {
         let value = value.into();
-        let empty = match &value {
-            Value::Null => true,
-            Value::String(text) => text.is_empty(),
-            Value::Array(items) => items.is_empty(),
-            Value::Object(map) => map.is_empty(),
-            _ => false,
-        };
-        if !empty {
-            self.meta.push((key.to_owned(), value));
+        if !value.is_empty() {
+            self.meta.entries.push((key.to_owned(), value));
         }
         self
     }
 
-    /// Adds every key of `map` that says something, in the map's order.
+    /// Adds a key serialized from `value`, unless empty or null.
     #[must_use]
-    pub(crate) fn with_all(mut self, map: &Map<String, Value>, except: &[&str]) -> Self {
-        for (key, value) in map {
+    pub(crate) fn with_serialized<T: Serialize + ?Sized>(self, key: &str, value: &T) -> Self {
+        self.with(key, MetaValue::from_serialize(value))
+    }
+
+    /// Adds every key of serialized `value` that says something, in its field order.
+    #[must_use]
+    pub(crate) fn with_all_from<T: Serialize + ?Sized>(
+        mut self,
+        value: &T,
+        except: &[&str],
+    ) -> Self {
+        let MetaValue::Map(entries) = MetaValue::from_serialize(value) else {
+            return self;
+        };
+        for (key, val) in entries {
             if !except.contains(&key.as_str()) {
-                self = self.with(key, value.clone());
+                self = self.with(&key, val);
             }
         }
         self
@@ -275,28 +782,32 @@ fn key_text(key: &str) -> String {
 }
 
 /// A value on one line: a scalar, or JSON (a YAML flow collection) for an empty or nested one.
-fn inline(value: &Value) -> String {
+fn inline(value: &MetaValue) -> String {
     match value {
-        Value::String(text) => quoted(text),
-        Value::Null | Value::Bool(_) | Value::Number(_) => value.to_string(),
-        other => escape_breaks(&other.to_string()),
+        MetaValue::Text(text) => quoted(text),
+        MetaValue::Null => "null".to_owned(),
+        MetaValue::Bool(flag) => flag.to_string(),
+        MetaValue::Int(n) => n.to_string(),
+        MetaValue::Uint(n) => n.to_string(),
+        MetaValue::Float(n) => serde_json::to_string(n).unwrap_or_else(|_| "null".to_owned()),
+        other => {
+            let mut raw = String::new();
+            other.write_inline_json(&mut raw);
+            escape_breaks(&raw)
+        }
     }
 }
 
-fn emit_map<'a>(
-    out: &mut String,
-    entries: impl IntoIterator<Item = (&'a String, &'a Value)>,
-    indent: usize,
-) {
+fn emit_map(out: &mut String, entries: &[(String, MetaValue)], indent: usize) {
     let pad = " ".repeat(indent);
     for (key, value) in entries {
         let key = key_text(key);
         match value {
-            Value::Object(map) if !map.is_empty() => {
+            MetaValue::Map(map) if !map.is_empty() => {
                 out.push_str(&format!("{pad}{key}:\n"));
                 emit_map(out, map, indent + 2);
             }
-            Value::Array(items) if !items.is_empty() => {
+            MetaValue::List(items) if !items.is_empty() => {
                 out.push_str(&format!("{pad}{key}:\n"));
                 for item in items {
                     emit_item(out, item, indent + 2);
@@ -307,10 +818,10 @@ fn emit_map<'a>(
     }
 }
 
-fn emit_item(out: &mut String, item: &Value, indent: usize) {
+fn emit_item(out: &mut String, item: &MetaValue, indent: usize) {
     let pad = " ".repeat(indent);
     match item {
-        Value::Object(map) if !map.is_empty() => {
+        MetaValue::Map(map) if !map.is_empty() => {
             let mut nested = String::new();
             emit_map(&mut nested, map, indent + 2);
             // The first key rides on the dash.
@@ -347,9 +858,9 @@ fn split_author(body: &str) -> (Option<String>, &str) {
 }
 
 /// The frontmatter block: the gateway's keys, then the author's text under `author`.
-fn frontmatter(meta: &[(String, Value)], author: Option<&str>, truncated: bool) -> String {
+fn frontmatter(meta: &DocumentMeta, author: Option<&str>, truncated: bool) -> String {
     let mut out = String::from("---\n");
-    emit_map(&mut out, meta.iter().map(|(key, value)| (key, value)), 0);
+    emit_map(&mut out, &meta.entries, 0);
     if truncated {
         out.push_str("truncated: true\n");
     }
@@ -590,6 +1101,57 @@ struct Resolver {
     reads: HashMap<String, bool>,
 }
 
+/// An app route resolved for a document reference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PageRoute {
+    Mission {
+        operation_id: String,
+        mission_id: String,
+    },
+    Operation {
+        operation_id: String,
+    },
+    Run {
+        operation_id: String,
+        run_id: String,
+    },
+}
+
+impl PageRoute {
+    fn to_uri(&self) -> Option<String> {
+        let (page, fields) = match self {
+            Self::Mission {
+                operation_id,
+                mission_id,
+            } => (
+                Page::Missions,
+                vec![
+                    ("operation_id", Field::Text(operation_id.clone())),
+                    ("mission_id", Field::Text(mission_id.clone())),
+                ],
+            ),
+            Self::Operation { operation_id } => (
+                Page::Operations,
+                vec![("operation_id", Field::Text(operation_id.clone()))],
+            ),
+            Self::Run {
+                operation_id,
+                run_id,
+            } => (
+                Page::Runs,
+                vec![
+                    ("operation_id", Field::Text(operation_id.clone())),
+                    ("run_id", Field::Text(run_id.clone())),
+                ],
+            ),
+        };
+        Route::at(page, fields, Limits::default())
+            .or_else(|_| Route::at(page, Vec::new(), Limits::default()))
+            .ok()
+            .map(|route| route.to_uri())
+    }
+}
+
 impl Resolver {
     /// Whether the reader holds `mission.read` on `operation`: the access policy, or a
     /// compartment, the crossing audited before it is allowed.
@@ -606,12 +1168,8 @@ impl Resolver {
         allowed
     }
 
-    fn route(page: &str, fields: Value) -> Option<String> {
-        let mut route = json!({ "page": page });
-        for (key, value) in fields.as_object()? {
-            route[key] = value.clone();
-        }
-        crate::attention::page_link(&route).1
+    fn route(route: PageRoute) -> Option<String> {
+        route.to_uri()
     }
 
     fn issue_url(&self, text: &str, shape: Shape) -> Option<String> {
@@ -645,10 +1203,10 @@ impl Resolver {
         if !self.reads(operation) {
             return None;
         }
-        let route = Self::route(
-            "missions",
-            json!({"operation_id": operation, "mission_id": uid}),
-        )?;
+        let route = Self::route(PageRoute::Mission {
+            operation_id: operation.to_owned(),
+            mission_id: uid.to_owned(),
+        })?;
         let issues = self
             .registry
             .as_ref()
@@ -696,7 +1254,9 @@ impl Resolver {
             return Some(Target {
                 kind: "operation",
                 url: None,
-                route: Some(Self::route("operations", json!({"operation_id": text}))?),
+                route: Some(Self::route(PageRoute::Operation {
+                    operation_id: text.to_owned(),
+                })?),
                 operation: Some(text.to_owned()),
                 issues: Vec::new(),
             });
@@ -725,10 +1285,10 @@ impl Resolver {
             return Some(Target {
                 kind: "run",
                 url: None,
-                route: Some(Self::route(
-                    "runs",
-                    json!({"operation_id": operation, "run_id": text}),
-                )?),
+                route: Some(Self::route(PageRoute::Run {
+                    operation_id: operation.clone(),
+                    run_id: text.to_owned(),
+                })?),
                 operation: Some(operation),
                 issues: Vec::new(),
             });
@@ -990,13 +1550,9 @@ pub(crate) async fn brief(
             .with("model", manifest.model.clone())
             .with("effort", manifest.effort.clone())
             .with("environment_names", manifest.environment_keys.clone());
-        if let Some(Value::Object(mut origin)) = manifest
-            .provenance
-            .as_ref()
-            .and_then(|provenance| serde_json::to_value(provenance).ok())
-        {
-            origin.remove("digest");
-            draft = draft.with("origin", Value::Object(origin));
+        if let Some(provenance) = manifest.provenance.as_ref() {
+            let origin = MetaValue::from_serialize(provenance).without_keys(&["digest"]);
+            draft = draft.with("origin", origin);
         }
     } else if let Some(filed) = &filed {
         draft = draft
@@ -1051,10 +1607,7 @@ pub(crate) async fn run_report(
         .with("handle", record.handle.clone())
         .with("run", record.id.clone())
         .with("number", record.number)
-        .with(
-            "status",
-            serde_json::to_value(record.status).unwrap_or(Value::Null),
-        )
+        .with_serialized("status", &record.status)
         .with("station", record.station.clone())
         .with("theater", record.theater.clone());
     if let Some(launch) = &record.launch {
@@ -1127,21 +1680,29 @@ mod tests {
 
     #[test]
     fn frontmatter_quotes_every_value_and_never_lets_one_become_structure() {
-        let meta = vec![
-            ("kind".to_owned(), json!("brief")),
-            ("name".to_owned(), json!("a: b\n---\nkey: &x [1]")),
-            ("count".to_owned(), json!(3)),
-            ("names".to_owned(), json!(["A", "B"])),
-            (
-                "links".to_owned(),
-                json!([{"label": "PR", "url": "https://e.test/1"}]),
-            ),
-            (
-                "origin".to_owned(),
-                json!({"origin": "operator", "empty": []}),
-            ),
-            ("odd key".to_owned(), json!("x\u{2028}y")),
-        ];
+        let meta = DocumentMeta {
+            entries: vec![
+                ("kind".to_owned(), MetaValue::from("brief")),
+                ("name".to_owned(), MetaValue::from("a: b\n---\nkey: &x [1]")),
+                ("count".to_owned(), MetaValue::Int(3)),
+                ("names".to_owned(), MetaValue::from(vec!["A", "B"])),
+                (
+                    "links".to_owned(),
+                    MetaValue::List(vec![MetaValue::Map(vec![
+                        ("label".to_owned(), MetaValue::from("PR")),
+                        ("url".to_owned(), MetaValue::from("https://e.test/1")),
+                    ])]),
+                ),
+                (
+                    "origin".to_owned(),
+                    MetaValue::Map(vec![
+                        ("origin".to_owned(), MetaValue::from("operator")),
+                        ("empty".to_owned(), MetaValue::List(Vec::new())),
+                    ]),
+                ),
+                ("odd key".to_owned(), MetaValue::from("x\u{2028}y")),
+            ],
+        };
         let text = frontmatter(&meta, None, false);
         assert_eq!(
             text,
@@ -1156,7 +1717,9 @@ mod tests {
         let (author, rest) = split_author("---\ntitle: x\nkind: forged\n---\nBody\n");
         assert_eq!(author.as_deref(), Some("title: x\nkind: forged\n"));
         assert_eq!(rest, "Body\n");
-        let meta = vec![("kind".to_owned(), json!("brief"))];
+        let meta = DocumentMeta {
+            entries: vec![("kind".to_owned(), MetaValue::from("brief"))],
+        };
         let text = frontmatter(&meta, author.as_deref(), false);
         assert_eq!(
             text,

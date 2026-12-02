@@ -26,7 +26,7 @@ crates/ai6/src/directorates/m/knowledge.rs	0	0	0	0	0	0
 crates/ai6/src/directorates/m/placement.rs	0	4	0	0	0	0
 crates/ai6/src/directorates/m/provider_secrets.rs	0	17	0	0	0	0
 crates/ai6/src/directorates/m/records.rs	0	7	0	0	3	0
-crates/ai6/src/directorates/m/report_document.rs	0	3	0	0	0	0
+crates/ai6/src/directorates/m/report_document.rs	0	0	0	0	0	0
 crates/ai6/src/directorates/m/reports.rs	0	0	0	0	0	0
 crates/ai6/src/directorates/m/review.rs	0	1	0	0	0	0
 crates/ai6/src/directorates/m/roster.rs	0	26	0	0	1	0
@@ -159,7 +159,7 @@ crates/universal-exports/src/attention.rs	14	6	0	0	0	0
 crates/universal-exports/src/charges.rs	0	8	0	0	1	0
 crates/universal-exports/src/compartments.rs	3	4	0	0	0	0
 crates/universal-exports/src/config_secrets.rs	0	13	0	0	1	0
-crates/universal-exports/src/documents.rs	4	24	0	0	0	0
+crates/universal-exports/src/documents.rs	0	0	0	0	0	0
 crates/universal-exports/src/green_ink.rs	0	2	0	0	0	0
 crates/universal-exports/src/held.rs	0	3	0	0	0	0
 crates/universal-exports/src/issues.rs	2	0	0	0	0	0
@@ -176,7 +176,7 @@ crates/universal-exports/src/moneypenny/actions/prepare.rs	5	69	1	0	34	0
 crates/universal-exports/src/moneypenny/cables.rs	1	1	0	0	1	0
 crates/universal-exports/src/moneypenny/commands.rs	2	3	0	0	0	0
 crates/universal-exports/src/moneypenny/images.rs	0	0	0	0	0	0
-crates/universal-exports/src/moneypenny/knowledge.rs	3	11	0	0	0	0
+crates/universal-exports/src/moneypenny/knowledge.rs	3	10	0	0	0	0
 crates/universal-exports/src/moneypenny/links.rs	4	1	0	0	0	0
 crates/universal-exports/src/moneypenny/log.rs	0	0	0	0	0	0
 crates/universal-exports/src/moneypenny/mcp.rs	16	15	0	0	0	0
@@ -194,8 +194,8 @@ crates/universal-exports/src/principals.rs	0	2	0	0	0	0
 crates/universal-exports/src/providers.rs	0	1	0	0	0	0
 crates/universal-exports/src/purge.rs	1	0	0	0	0	0
 crates/universal-exports/src/refused.rs	1	1	0	0	0	0
-crates/universal-exports/src/report_import.rs	5	35	0	0	2	0
-crates/universal-exports/src/reports.rs	14	29	0	0	1	0
+crates/universal-exports/src/report_import.rs	0	0	0	0	0	0
+crates/universal-exports/src/reports.rs	1	3	0	0	1	0
 crates/universal-exports/src/reviews.rs	0	1	0	0	0	0
 crates/universal-exports/src/roster.rs	0	13	0	0	0	0
 crates/universal-exports/src/run_attach.rs	5	2	0	0	0	0

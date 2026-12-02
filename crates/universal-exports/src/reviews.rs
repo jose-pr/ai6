@@ -271,15 +271,10 @@ pub(crate) async fn document(
             .filter(|review| review.operation == wanted)
             .map(ReviewView::of)
             .collect();
-    let gates: Vec<serde_json::Value> = views
+    let gates: Vec<crate::documents::MetaValue> = views
         .iter()
-        .filter_map(|view| serde_json::to_value(view).ok())
-        .map(|mut gate| {
-            if let Some(map) = gate.as_object_mut() {
-                map.remove("votes");
-                map.remove("why");
-            }
-            gate
+        .map(|view| {
+            crate::documents::MetaValue::from_serialize(view).without_keys(&["votes", "why"])
         })
         .collect();
     let document = crate::documents::compose(

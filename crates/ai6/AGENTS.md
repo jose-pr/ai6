@@ -3074,10 +3074,11 @@ pub fn sight(&dyn ReportReader, &Report, &ReportRules<'_>) -> ReportSight;
 pub enum ReportView { Markings(ReportMarkingsView), Tearline(Box<ReportTearlineView>), Content(Box<ReportContentView>) }
 pub fn report_view(&Report, ReportSight, Option<&ReportSource>) -> ReportView;
     // always id, scope, classification, handling, compartments, sight; never title or text below Content
-pub struct ReportDocument { pub fields: Map<String, Value>, pub text: String }  // ai6::directorates::m::report_document
+pub struct ReportFrontMatter { /* all 30 owned and settable Report document front matter fields, deny_unknown_fields */ }
+pub struct ReportDocument { pub fields: ReportFrontMatter, pub text: String }  // ai6::directorates::m::report_document
 pub fn report_document::read(&str) -> Result<ReportDocument, String>;
-    // a Report's Markdown document read back: front matter is fields (minus `author`), body is text (author's own front
-    // matter put back in front); Err for no front matter, unreadable front matter, `truncated: true`, non-text `author`
+    // a Report's Markdown document read back: front matter is typed fields (minus `author`), body is text (author's own front
+    // matter put back in front); Err for no front matter, unreadable/malformed front matter, `truncated: true`, non-text `author`
 pub struct ReportMarkings { pub classification, pub handling, pub compartments, pub tearline: Option<TearlineFiling> }
 pub fn remark(&dyn ReportReader, &mut Report, ReportMarkings, &ReportRules<'_>) -> Result<(), String>;
     // the reader sees Content before and after, so lowering needs someone read in

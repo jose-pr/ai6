@@ -290,14 +290,8 @@ pub(crate) async fn document(
         .with("requested_at", request.requested_at)
         .with("expires_at", request.expires_at)
         .with("proposed_role", request.proposed_role.clone())
-        .with(
-            "rearmed",
-            serde_json::to_value(&request.rearmed).unwrap_or_default(),
-        )
-        .with(
-            "links",
-            serde_json::to_value(&request.links).unwrap_or_default(),
-        );
+        .with_serialized("rearmed", &request.rearmed)
+        .with_serialized("links", &request.links);
     let mut body = request.reason.clone();
     if let ApprovalStatus::Decided(approval) = &status {
         draft = draft
@@ -306,10 +300,7 @@ pub(crate) async fn document(
             .with("decision_expires_at", approval.expires_at)
             .with("notified_at", approval.notified_at)
             .with("spent_at", approval.spent_at)
-            .with(
-                "revoked",
-                serde_json::to_value(&approval.revoked).unwrap_or_default(),
-            );
+            .with_serialized("revoked", &approval.revoked);
         if let Some(note) = approval.note.as_deref().filter(|note| !note.is_empty()) {
             body.push_str(&format!("\n\n## Note from {}\n\n{note}\n", approval.signer));
         }

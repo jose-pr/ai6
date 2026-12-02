@@ -7,13 +7,126 @@
 //! the gateway's to decide.
 
 use coqui_aos::{Case, Settings, read_front_matter};
-use serde_json::{Map, Value};
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::directorates::m::reports::ReportSight;
+use crate::directorates::registry::logbook::Severity;
+use crate::directorates::registry::reports::{
+    Reliability, ReportAssessment, ReportFiler, ReportLink, ReportProposes, ReportResolution,
+    ReportScope, ReportState, Tearline,
+};
+
+fn some_non_null<'de, T, D>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: Deserializer<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+/// The front matter fields accepted on a Report Markdown document: what the gateway owns and what
+/// a filer may set. Unknown fields (including `credibility`) are refused.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportFrontMatter {
+    /// Owned: the Report's ID.
+    #[serde(default, deserialize_with = "some_non_null")]
+    pub id: Option<String>,
+    /// Owned: current revision number.
+    #[serde(default, deserialize_with = "some_non_null")]
+    pub revision: Option<u64>,
+    /// Owned: creation time as Unix seconds.
+    #[serde(default, deserialize_with = "some_non_null")]
+    pub created: Option<f64>,
+    /// Owned: last-updated time as Unix seconds.
+    #[serde(default, deserialize_with = "some_non_null")]
+    pub updated: Option<f64>,
+    /// Owned: who made the current revision.
+    #[serde(default)]
+    pub updated_by: Option<String>,
+    /// Owned: who or what filed the Report.
+    #[serde(default, deserialize_with = "some_non_null")]
+    pub filer: Option<ReportFiler>,
+    /// Owned: source key.
+    #[serde(default, deserialize_with = "some_non_null")]
+    pub source: Option<String>,
+    /// Owned: source reliability rating.
+    #[serde(default, deserialize_with = "some_non_null")]
+    pub reliability: Option<Reliability>,
+    /// Owned: sight level shown at export.
+    #[serde(default, deserialize_with = "some_non_null")]
+    pub sight: Option<ReportSight>,
+    /// Owned: whether not written by a person.
+    #[serde(default, deserialize_with = "some_non_null")]
+    pub untrusted: Option<bool>,
+    /// Owned: whether an exposed Run wrote it.
+    #[serde(default, deserialize_with = "some_non_null")]
+    pub exposed: Option<bool>,
+    /// Owned: proposal target.
+    #[serde(default)]
+    pub proposes: Option<ReportProposes>,
+    /// Owned: current Report state.
+    #[serde(default, deserialize_with = "some_non_null")]
+    pub state: Option<ReportState>,
+    /// Owned: assessment verdict details.
+    #[serde(default)]
+    pub assessment: Option<ReportAssessment>,
+    /// Owned: resolution details.
+    #[serde(default)]
+    pub resolution: Option<ReportResolution>,
+    /// Settable: Report scope.
+    #[serde(default, deserialize_with = "some_non_null")]
+    pub scope: Option<ReportScope>,
+    /// Settable: Report kind.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Settable: Report title.
+    #[serde(default, deserialize_with = "some_non_null")]
+    pub title: Option<String>,
+    /// Settable: one-line summary.
+    #[serde(default)]
+    pub summary: Option<String>,
+    /// Settable: topics.
+    #[serde(default)]
+    pub topics: Option<Vec<String>>,
+    /// Settable: severity.
+    #[serde(default, deserialize_with = "some_non_null")]
+    pub severity: Option<Severity>,
+    /// Settable: priority name.
+    #[serde(default)]
+    pub priority: Option<String>,
+    /// Settable: deadline as Unix seconds.
+    #[serde(default)]
+    pub deadline: Option<f64>,
+    /// Settable: time the information is from, as Unix seconds.
+    #[serde(default)]
+    pub from: Option<f64>,
+    /// Settable: who passed the information on to the filer.
+    #[serde(default)]
+    pub sub_source: Option<String>,
+    /// Settable: classification marking.
+    #[serde(default)]
+    pub classification: Option<String>,
+    /// Settable: handling marking.
+    #[serde(default)]
+    pub handling: Option<String>,
+    /// Settable: compartments.
+    #[serde(default)]
+    pub compartments: Option<Vec<String>>,
+    /// Settable: releasable tearline.
+    #[serde(default)]
+    pub tearline: Option<Tearline>,
+    /// Settable: links to Missions, Reports, decisions or evidence.
+    #[serde(default)]
+    pub links: Option<Vec<ReportLink>>,
+}
 
 /// A Report document: its front matter as fields and its body as text.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReportDocument {
-    /// The front matter's keys, without `author`.
-    pub fields: Map<String, Value>,
+    /// The front matter's typed fields, without `author`.
+    pub fields: ReportFrontMatter,
     /// The text: the body, led by the author's own front matter when the export kept it under
     /// `author`.
     pub text: String,
@@ -28,7 +141,8 @@ pub struct ReportDocument {
 /// # Errors
 ///
 /// Why it is not a Report document: no front matter, front matter that does not read as a
-/// mapping, a body cut short (`truncated: true`), or an `author` that is not text.
+/// mapping, a body cut short (`truncated: true`), an `author` that is not text, or unknown or
+/// malformed front matter fields.
 pub fn read(markdown: &str) -> Result<ReportDocument, String> {
     let read = read_front_matter(markdown.as_bytes(), &Settings::default());
     if read.case != Case::Mapping {
@@ -37,7 +151,7 @@ pub fn read(markdown: &str) -> Result<ReportDocument, String> {
             None => "a Report document opens with front matter between --- lines".to_owned(),
         });
     }
-    let mut fields = read.data.unwrap_or_default();
+    let mut raw = read.data.unwrap_or_default();
     let offset = read
         .body_offset
         .filter(|offset| markdown.is_char_boundary(*offset))
@@ -48,16 +162,24 @@ pub fn read(markdown: &str) -> Result<ReportDocument, String> {
         .strip_prefix("\r\n")
         .or_else(|| body.strip_prefix('\n'))
         .unwrap_or(body);
-    if fields.remove("truncated") == Some(Value::Bool(true)) {
+    if matches!(
+        raw.remove("truncated").map(serde_json::from_value::<bool>),
+        Some(Ok(true))
+    ) {
         return Err("this document was cut short; its text is not all there".to_owned());
     }
-    let text = match fields.remove("author") {
-        None => body.to_owned(),
-        Some(Value::String(author)) => {
+    let text = match raw
+        .remove("author")
+        .map(serde_json::from_value::<Option<String>>)
+    {
+        None | Some(Ok(None)) => body.to_owned(),
+        Some(Ok(Some(author))) => {
             format!("---\n{}\n---\n{body}", author.trim_end_matches('\n'))
         }
-        Some(_) => return Err("author is the body's own front matter, as text".to_owned()),
+        Some(Err(_)) => return Err("author is the body's own front matter, as text".to_owned()),
     };
+    let fields: ReportFrontMatter = serde_json::from_value(raw.into())
+        .map_err(|error| format!("the front matter does not read: {error}"))?;
     Ok(ReportDocument { fields, text })
 }
 
@@ -71,9 +193,12 @@ mod tests {
             "---\nkind: \"tradecraft\"\ntopics: [\"a\",\"b\"]\nrevision: 3\n---\n\nFirst.\n\nSecond.",
         )
         .unwrap();
-        assert_eq!(document.fields["kind"], "tradecraft");
-        assert_eq!(document.fields["revision"], 3);
-        assert_eq!(document.fields["topics"][1], "b");
+        assert_eq!(document.fields.kind.as_deref(), Some("tradecraft"));
+        assert_eq!(document.fields.revision, Some(3));
+        assert_eq!(
+            document.fields.topics.as_deref(),
+            Some(&["a".to_owned(), "b".to_owned()][..])
+        );
         assert_eq!(document.text, "First.\n\nSecond.");
     }
 
@@ -81,7 +206,6 @@ mod tests {
     fn the_authors_own_front_matter_goes_back_in_front_of_the_body() {
         let document =
             read("---\nkind: \"memory\"\nauthor: |2\n  tags: x\n\n  more: y\n---\n\nBody").unwrap();
-        assert!(!document.fields.contains_key("author"));
         assert_eq!(document.text, "---\ntags: x\n\nmore: y\n---\nBody");
     }
 
@@ -91,6 +215,12 @@ mod tests {
         assert!(read("---\nkind: [\n---\n\nx").is_err());
         assert!(read("---\ntruncated: true\n---\n\nx").is_err());
         assert!(read("---\nauthor: 3\n---\n\nx").is_err());
+    }
+
+    #[test]
+    fn malformed_front_matter_field_is_refused() {
+        assert!(read("---\nrevision: \"three\"\n---\n\nBody").is_err());
+        assert!(read("---\nseverity: \"dire\"\n---\n\nBody").is_err());
     }
 
     #[test]
@@ -128,10 +258,16 @@ mod tests {
             "---\n\nBody.\n",
         );
         let parsed = read(doc).unwrap();
-        assert_eq!(parsed.fields["id"], "report-1");
-        assert_eq!(parsed.fields["scope"], "operation:G");
-        assert_eq!(parsed.fields["revision"], 3);
-        assert_eq!(parsed.fields["topics"], serde_json::json!(["a", "b"]));
+        assert_eq!(parsed.fields.id.as_deref(), Some("report-1"));
+        assert_eq!(
+            parsed.fields.scope,
+            Some(ReportScope::Operation("G".to_owned()))
+        );
+        assert_eq!(parsed.fields.revision, Some(3));
+        assert_eq!(
+            parsed.fields.topics.as_deref(),
+            Some(&["a".to_owned(), "b".to_owned()][..])
+        );
         assert_eq!(parsed.text, "Body.\n");
     }
 }

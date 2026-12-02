@@ -654,11 +654,8 @@ pub(crate) async fn document(
     let logbook = record.map(|record| record.logbook).unwrap_or_default();
     let operation = scope.strip_prefix("operation:").map(str::to_owned);
     let last = view.last_turn.clone();
-    let shown = serde_json::to_value(&view).unwrap_or_default();
-    let mut draft = crate::documents::Draft::new("charge", operation.as_deref());
-    if let Value::Object(map) = &shown {
-        draft = draft.with_all(map, &["can_converse", "can_interrupt", "last_turn"]);
-    }
+    let draft = crate::documents::Draft::new("charge", operation.as_deref())
+        .with_all_from(&view, &["can_converse", "can_interrupt", "last_turn"]);
     let document = crate::documents::compose(
         &gateway,
         person,

@@ -3,6 +3,7 @@
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::ApiError;
@@ -30,5 +31,12 @@ pub(crate) fn refused(status: StatusCode, error: impl Into<String>) -> Refused {
     Refused {
         status,
         body: json!({"error": error.into()}),
+    }
+}
+
+pub(crate) fn refused_with(status: StatusCode, body: impl Serialize) -> Refused {
+    Refused {
+        status,
+        body: serde_json::to_value(body).unwrap_or_default(),
     }
 }
