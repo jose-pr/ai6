@@ -17,16 +17,18 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use coqui_acp_provider::AgentEvent;
-use serde_json::{Value, json};
 
 use super::unix_now;
 use crate::directorates::section_00::acp::{
     PermissionDecider, PermissionDecision, PermissionRequest, RefuseAll,
 };
 use crate::directorates::section_00::hub::{
-    Attachment, FrameSender, HubError, HubFrame, RunHub, RunTarget, frame_queue,
+    Attachment, FrameSender, HubAnswer, HubAttached, HubChoice, HubClosed, HubDetached, HubError,
+    HubEvent, HubFrame, HubHarnessEvent, HubInterrupted, HubPermission, HubPermissionDetail,
+    HubPrompt, HubReady, HubRefusal, HubTurn, HubTurnState, RunHub, RunTarget, frame_queue,
 };
 use crate::station::limits::AttachLimits;
+use crate::wire::OpaqueJson;
 
 /// What a Run's driver lets people do to the Run.
 pub(crate) trait RunPort: Send + Sync {
@@ -114,37 +116,56 @@ impl Room {
         }
     }
 
-    fn publish(&self, kind: &str, data: Value) {
+    fn publish(&self, event: HubEvent) {
         let mut inner = self.lock();
-        self.publish_in(&mut inner, HubFrame::new(kind, unix_now(), data));
+        self.publish_in(&mut inner, HubFrame::new(unix_now(), event));
     }
 
     /// Shows what the harness did.
     pub(crate) fn publish_event(&self, event: &AgentEvent) {
-        self.publish(
-            "event",
-            json!({"kind": event.kind, "text": event.text, "tools": event.tools}),
-        );
+        self.publish(HubEvent::Event(HubHarnessEvent {
+            kind: event.kind.clone(),
+            text: event.text.clone(),
+            tools: event.tools.clone(),
+        }));
     }
 
     /// Shows a message the Station itself gave the Run (a wake), as it has no person.
     pub(crate) fn publish_prompt(&self, from: &str, text: &str) {
-        self.publish("prompt", json!({"from": from, "text": text}));
+        self.publish(HubEvent::Prompt(HubPrompt {
+            from: from.to_owned(),
+            text: text.to_owned(),
+        }));
     }
 
     /// Shows that something went wrong that the attached people should know.
     pub(crate) fn publish_error(&self, reason: &str) {
-        self.publish("error", json!({"reason": reason}));
+        self.publish(HubEvent::Error(HubRefusal {
+            reason: reason.to_owned(),
+            refused: None,
+            from: None,
+            id: None,
+        }));
     }
 
     /// Marks a turn begun or ended, `by` being what began it: a person, or `station`.
     pub(crate) fn turn(&self, begun: bool, by: &str) {
         let mut inner = self.lock();
         inner.busy = begun;
-        let state = if begun { "begun" } else { "ended" };
+        let state = if begun {
+            HubTurnState::Begun
+        } else {
+            HubTurnState::Ended
+        };
         self.publish_in(
             &mut inner,
-            HubFrame::new("turn", unix_now(), json!({"state": state, "by": by})),
+            HubFrame::new(
+                unix_now(),
+                HubEvent::Turn(HubTurn {
+                    state,
+                    by: by.to_owned(),
+                }),
+            ),
         );
     }
 
@@ -161,7 +182,7 @@ impl Room {
         &self,
         tool: &str,
         options: &[(String, String)],
-        detail: &Value,
+        detail: HubPermissionDetail,
     ) -> Option<(String, String)> {
         let mut inner = self.lock();
         if inner.clients.is_empty() || inner.closed {
@@ -176,16 +197,23 @@ impl Room {
                 answer: None,
             },
         );
-        let offered: Vec<Value> = options
+        let offered = options
             .iter()
-            .map(|(option, label)| json!({"id": option, "label": label}))
+            .map(|(id, label)| HubChoice {
+                id: id.clone(),
+                label: label.clone(),
+            })
             .collect();
         self.publish_in(
             &mut inner,
             HubFrame::new(
-                "permission",
                 unix_now(),
-                json!({"request": id, "tool": tool, "options": offered, "detail": detail}),
+                HubEvent::Permission(HubPermission {
+                    request: id,
+                    tool: tool.to_owned(),
+                    options: offered,
+                    detail,
+                }),
             ),
         );
         let deadline = self
@@ -209,10 +237,13 @@ impl Room {
                 self.publish_in(
                     &mut inner,
                     HubFrame::new(
-                        "answered",
                         unix_now(),
-                        json!({"request": id, "by": Value::Null, "option": Value::Null,
-                               "reason": reason}),
+                        HubEvent::Answered(HubAnswer {
+                            request: id,
+                            by: None,
+                            option: None,
+                            reason: Some(reason.to_owned()),
+                        }),
                     ),
                 );
                 return None;
@@ -240,7 +271,12 @@ impl Room {
         inner.closed = true;
         self.publish_in(
             &mut inner,
-            HubFrame::new("closed", unix_now(), json!({"reason": reason})),
+            HubFrame::new(
+                unix_now(),
+                HubEvent::Closed(HubClosed {
+                    reason: reason.to_owned(),
+                }),
+            ),
         );
         inner.clients.clear();
         self.answered.notify_all();
@@ -287,10 +323,12 @@ impl Room {
             .collect();
         replay.push(
             HubFrame::new(
-                "ready",
                 unix_now(),
-                json!({"busy": inner.busy, "attached": attached,
-                       "last": inner.next_seq}),
+                HubEvent::Ready(HubReady {
+                    busy: inner.busy,
+                    attached: attached.clone(),
+                    last: inner.next_seq,
+                }),
             )
             .to(client),
         );
@@ -298,9 +336,11 @@ impl Room {
         self.publish_in(
             &mut inner,
             HubFrame::new(
-                "attached",
                 unix_now(),
-                json!({"person": person, "client": client}),
+                HubEvent::Attached(HubAttached {
+                    person: person.to_owned(),
+                    client: client.to_owned(),
+                }),
             ),
         );
         Ok(Attachment::new(replay, live, attached))
@@ -313,9 +353,11 @@ impl Room {
             self.publish_in(
                 &mut inner,
                 HubFrame::new(
-                    "detached",
                     unix_now(),
-                    json!({"person": person, "client": client}),
+                    HubEvent::Detached(HubDetached {
+                        person: person.to_owned(),
+                        client: client.to_owned(),
+                    }),
                 ),
             );
             inner.clients.remove(client);
@@ -334,13 +376,15 @@ impl Room {
     fn prompt(&self, client: &str, person: &str, text: &str) -> Result<(), HubError> {
         self.person_of(client)?;
         let port = self.port().ok_or(HubError::NoRun)?;
-        let accepted = || self.publish("prompt", json!({"from": person, "text": text}));
+        let accepted = || self.publish_prompt(person, text);
         let sent = port.prompt(person, text, &accepted);
         if let Err(error) = &sent {
-            self.publish(
-                "error",
-                json!({"reason": error.to_string(), "refused": "prompt", "from": person}),
-            );
+            self.publish(HubEvent::Error(HubRefusal {
+                reason: error.to_string(),
+                refused: Some("prompt".to_owned()),
+                from: Some(person.to_owned()),
+                id: None,
+            }));
         }
         sent
     }
@@ -368,9 +412,13 @@ impl Room {
         self.publish_in(
             &mut inner,
             HubFrame::new(
-                "answered",
                 unix_now(),
-                json!({"request": request, "by": person, "option": option}),
+                HubEvent::Answered(HubAnswer {
+                    request,
+                    by: Some(person.to_owned()),
+                    option: Some(option.to_owned()),
+                    reason: None,
+                }),
             ),
         );
         self.answered.notify_all();
@@ -381,7 +429,9 @@ impl Room {
         self.person_of(client)?;
         let port = self.port().ok_or(HubError::NoRun)?;
         if port.interrupt(person)? {
-            self.publish("interrupted", json!({"by": person}));
+            self.publish(HubEvent::Interrupted(HubInterrupted {
+                by: person.to_owned(),
+            }));
         }
         Ok(())
     }
@@ -631,8 +681,14 @@ impl PermissionDecider for HubDecider {
             (ALLOW.to_owned(), "Allow once".to_owned()),
             (REFUSE.to_owned(), "Refuse".to_owned()),
         ];
-        let detail = json!({"kind": request.kind, "input": request.raw_input});
-        match room.ask(&tool, &options, &detail) {
+        let detail = HubPermissionDetail {
+            kind: request.kind.clone(),
+            input: request
+                .raw_input
+                .as_ref()
+                .and_then(|input| OpaqueJson::capture(input).ok()),
+        };
+        match room.ask(&tool, &options, detail) {
             Some((_, option)) if option == ALLOW => PermissionDecision::Allow,
             Some((by, _)) => PermissionDecision::Deny(format!("{by} refused it")),
             None => self.inner.decide(request),
@@ -684,7 +740,10 @@ mod tests {
         let hub = state.hub.clone();
         let attachment = hub.attach(&target, "c1", "alice", None).unwrap();
         assert!(
-            attachment.replay.iter().any(|frame| frame.kind == "event"),
+            attachment
+                .replay
+                .iter()
+                .any(|frame| frame.kind() == "event"),
             "the Run's history is replayed: {:?}",
             attachment.replay
         );
@@ -709,8 +768,9 @@ mod tests {
         }
         let seen: Vec<HubFrame> = attachment.live.drain();
         assert!(
-            seen.iter()
-                .any(|frame| frame.kind == "prompt" && frame.data["from"] == "alice"),
+            seen.iter().any(
+                |frame| matches!(&frame.event, HubEvent::Prompt(prompt) if prompt.from == "alice")
+            ),
             "{seen:?}"
         );
         // Detaching leaves the Mission's Run where it was.

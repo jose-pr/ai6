@@ -64,7 +64,7 @@ crates/ai6/src/directorates/section_00/acp/gate_decider.rs	16	33	1	0	2	0
 crates/ai6/src/directorates/section_00/acp/meta.rs	0	6	0	0	0	0
 crates/ai6/src/directorates/section_00/agent.rs	0	4	0	0	0	0
 crates/ai6/src/directorates/section_00/gate.rs	7	19	4	0	9	0
-crates/ai6/src/directorates/section_00/hub.rs	0	2	0	0	0	0
+crates/ai6/src/directorates/section_00/hub.rs	0	0	0	0	0	0
 crates/ai6/src/directorates/section_00/listing.rs	0	4	1	0	0	0
 crates/ai6/src/directorates/section_00/overlay_hook.rs	13	12	1	0	3	0
 crates/ai6/src/main.rs	0	5	0	0	0	0
@@ -91,8 +91,8 @@ crates/ai6/src/station/server/assessing.rs	1	0	0	0	0	0
 crates/ai6/src/station/server/assistant.rs	3	2	0	0	0	0
 crates/ai6/src/station/server/assistant/skills.rs	1	0	0	0	0	0
 crates/ai6/src/station/server/assistant/workspace.rs	0	10	0	0	12	0
-crates/ai6/src/station/server/attach.rs	16	5	0	0	0	0
-crates/ai6/src/station/server/attach/link.rs	4	0	0	0	0	0
+crates/ai6/src/station/server/attach.rs	0	0	0	0	0	0
+crates/ai6/src/station/server/attach/link.rs	0	0	0	0	0	0
 crates/ai6/src/station/server/cables_mcp.rs	9	2	0	0	0	0
 crates/ai6/src/station/server/cables_mcp/area_tools.rs	2	0	0	0	0	0
 crates/ai6/src/station/server/cables_mcp/compartment_tools.rs	1	1	0	0	0	0

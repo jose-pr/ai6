@@ -22,7 +22,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use ai6::directorates::m::charges::ChargeScope;
-use ai6::directorates::section_00::hub::{HubCommand, HubDelivery, HubFrame, HubOp, RunTarget};
+use ai6::directorates::section_00::hub::{
+    HubCommand, HubDelivery, HubEvent, HubFrame, HubOp, RunTarget,
+};
 use ai6::{AuditRecord, Limit, Person, UnexAttachLimits};
 use axum::Json;
 use axum::extract::ws::{CloseFrame, Message, WebSocketUpgrade};
@@ -228,7 +230,7 @@ impl Relay {
         let mut known = true;
         let mut dropped: Vec<String> = Vec::new();
         for frame in delivery.frames {
-            let closing = frame.kind == "closed";
+            let closing = frame.kind() == "closed";
             let recipients: Vec<String> = match &frame.client {
                 Some(client) => {
                     if state
@@ -680,13 +682,16 @@ pub(crate) async fn attached(
             },
             shown = frames.next() => match shown {
                 Some(shown) => {
-                    let id = (shown.kind == "accepted"
-                        || (shown.kind == "error" && shown.data["refused"] == "prompt"))
-                        .then(|| shown.data["id"].as_u64())
-                        .flatten();
+                    let (id, refusal) = match &shown.event {
+                        HubEvent::Accepted(accepted) => (Some(accepted.id), None),
+                        HubEvent::Error(error) if error.refused.as_deref() == Some("prompt") => {
+                            (error.id.flatten(), Some(error.reason.as_str()))
+                        }
+                        _ => (None, None),
+                    };
                     let answered = id.is_some_and(|id| awaiting.remove(&id));
                     // The Station's answer to a prompt this socket passed on.
-                    if shown.kind == "accepted" && answered {
+                    if matches!(&shown.event, HubEvent::Accepted(_)) && answered {
                         if sender.send(frame(&json!({"type": "accepted", "id": id}))).await.is_err() {
                             break;
                         }
@@ -694,8 +699,7 @@ pub(crate) async fn attached(
                         if sender.send(frame(&json!({"type": "frame", "frame": shown}))).await.is_err() {
                             break;
                         }
-                        if answered && shown.kind == "error" {
-                            let why = shown.data["reason"].as_str().unwrap_or("refused");
+                        if answered && let Some(why) = refusal {
                             let mut refused = problem("refused", why);
                             refused["id"] = json!(id);
                             if sender.send(frame(&refused)).await.is_err() {
@@ -901,7 +905,18 @@ mod tests {
             .open(&limits, "worker", &target(), "p", None)
             .ok()
             .unwrap();
-        let frame = |text: &str| HubFrame::new("event", 1.0, json!({ "text": text }));
+        let frame = |text: &str| {
+            HubFrame::new(
+                1.0,
+                ai6::directorates::section_00::hub::HubEvent::Event(
+                    ai6::directorates::section_00::hub::HubHarnessEvent {
+                        kind: "text".to_owned(),
+                        text: Some(text.to_owned()),
+                        tools: Vec::new(),
+                    },
+                ),
+            )
+        };
         let delivery = HubDelivery::new("worker", target(), vec![frame("a"), frame("b")]);
         // Room for one frame: the second finds the person behind, and they are let go.
         assert!(relay.deliver(Limit::at(1), delivery));
@@ -910,7 +925,9 @@ mod tests {
             Err(Refused::Gone)
         ));
         let first = frames.frames.try_recv().unwrap();
-        assert_eq!(first.data["text"], "a");
+        assert!(
+            matches!(&first.event, HubEvent::Event(event) if event.text.as_deref() == Some("a"))
+        );
         assert!(frames.frames.try_recv().is_err());
     }
 }

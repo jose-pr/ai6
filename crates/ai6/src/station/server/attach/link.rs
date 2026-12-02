@@ -12,12 +12,12 @@ use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use serde_json::json;
 use url::Url;
 
 use super::super::{DaemonState, unix_now};
 use crate::directorates::section_00::hub::{
-    Attachment, HubCommand, HubDelivery, HubError, HubFrame, HubOp, RunHub, RunTarget,
+    Attachment, HubAccepted, HubClosed, HubCommand, HubDelivery, HubError, HubEvent, HubFrame,
+    HubOp, HubRefusal, RunHub, RunTarget,
 };
 use crate::station::limits::AttachLimits;
 use crate::station::publisher::{Agents, GatewayTrust};
@@ -234,23 +234,33 @@ impl Link {
         if let Some((what, error)) = refused {
             let mut frames = vec![
                 HubFrame::new(
-                    "error",
                     unix_now(),
-                    json!({"reason": error.to_string(), "refused": what, "id": id}),
+                    HubEvent::Error(HubRefusal {
+                        reason: error.to_string(),
+                        refused: Some(what.to_owned()),
+                        from: None,
+                        id: Some(id),
+                    }),
                 )
                 .to(&client),
             ];
             // A client that cannot attach has nothing to wait for.
             if what == "attach" {
                 frames.push(
-                    HubFrame::new("closed", unix_now(), json!({"reason": error.to_string()}))
-                        .to(&client),
+                    HubFrame::new(
+                        unix_now(),
+                        HubEvent::Closed(HubClosed {
+                            reason: error.to_string(),
+                        }),
+                    )
+                    .to(&client),
                 );
             }
             let _ = self.deliver(&target, frames, stopping);
-        } else if accepted && id.is_some() {
+        } else if accepted && let Some(id) = id {
             // The Station took the prompt: its person is told, whatever the Run does next.
-            let frame = HubFrame::new("accepted", unix_now(), json!({"id": id})).to(&client);
+            let frame =
+                HubFrame::new(unix_now(), HubEvent::Accepted(HubAccepted { id })).to(&client);
             let _ = self.deliver(&target, vec![frame], stopping);
         }
     }
@@ -288,9 +298,10 @@ impl Link {
                     // is not left attached to nothing. A client detached on its own is unknown
                     // there already.
                     let ended = HubFrame::new(
-                        "closed",
                         unix_now(),
-                        json!({"reason": "the attachment ended"}),
+                        HubEvent::Closed(HubClosed {
+                            reason: "the attachment ended".to_owned(),
+                        }),
                     )
                     .to(client);
                     let _ = self.deliver(target, vec![ended], stopping);
@@ -494,10 +505,13 @@ mod tests {
         // Attaching delivers the history, then the end of it, to that client alone.
         ask(HubOp::Attach { after: None }, &target);
         until("the replay", || {
-            delivered(&stub, "c1").iter().any(|f| f.kind == "ready")
+            delivered(&stub, "c1").iter().any(|f| f.kind() == "ready")
         })
         .await;
-        let kinds: Vec<String> = delivered(&stub, "c1").into_iter().map(|f| f.kind).collect();
+        let kinds: Vec<String> = delivered(&stub, "c1")
+            .into_iter()
+            .map(|f| f.kind().to_owned())
+            .collect();
         assert_eq!(kinds[..2], ["error", "ready"]);
         // Then what the Run shows follows.
         room.publish_event(&coqui_acp_provider::AgentEvent::new(
@@ -505,9 +519,9 @@ mod tests {
             Some("hello".to_owned()),
         ));
         until("a live frame", || {
-            delivered(&stub, "c1")
-                .iter()
-                .any(|f| f.kind == "event" && f.data["text"] == "hello")
+            delivered(&stub, "c1").iter().any(|f| {
+                f.kind() == "event" && serde_json::to_value(f).unwrap()["data"]["text"] == "hello"
+            })
         })
         .await;
 
@@ -524,9 +538,9 @@ mod tests {
             ("alice".to_owned(), "how goes it".to_owned())
         );
         until("the prompt shown", || {
-            delivered(&stub, "c1")
-                .iter()
-                .any(|f| f.kind == "prompt" && f.data["from"] == "alice")
+            delivered(&stub, "c1").iter().any(|f| {
+                f.kind() == "prompt" && serde_json::to_value(f).unwrap()["data"]["from"] == "alice"
+            })
         })
         .await;
 
@@ -545,9 +559,9 @@ mod tests {
         };
         numbered("numbered", 7, &target);
         until("the numbered prompt is accepted", || {
-            delivered(&stub, "c1")
-                .iter()
-                .any(|f| f.kind == "accepted" && f.data["id"] == 7)
+            delivered(&stub, "c1").iter().any(|f| {
+                f.kind() == "accepted" && serde_json::to_value(f).unwrap()["data"]["id"] == 7
+            })
         })
         .await;
 
@@ -563,9 +577,10 @@ mod tests {
             &elsewhere,
         );
         until("the refusal", || {
-            delivered(&stub, "c1")
-                .iter()
-                .any(|f| f.kind == "error" && f.data["refused"] == "prompt")
+            delivered(&stub, "c1").iter().any(|f| {
+                f.kind() == "error"
+                    && serde_json::to_value(f).unwrap()["data"]["refused"] == "prompt"
+            })
         })
         .await;
         // A refused numbered prompt names its number, and is never answered `accepted`.
@@ -573,13 +588,14 @@ mod tests {
         until("the numbered refusal", || {
             delivered(&stub, "c1")
                 .iter()
-                .any(|f| f.kind == "error" && f.data["id"] == 8)
+                .any(|f| f.kind() == "error" && serde_json::to_value(f).unwrap()["data"]["id"] == 8)
         })
         .await;
         assert!(
             !delivered(&stub, "c1")
                 .iter()
-                .any(|f| f.kind == "accepted" && f.data["id"] == 8)
+                .any(|f| f.kind() == "accepted"
+                    && serde_json::to_value(f).unwrap()["data"]["id"] == 8)
         );
 
         // Detaching lets the client go; the Run is untouched.
@@ -633,7 +649,7 @@ mod tests {
         };
         ask("c1", HubOp::Attach { after: None });
         until("the first client", || {
-            delivered(&stub, "c1").iter().any(|f| f.kind == "ready")
+            delivered(&stub, "c1").iter().any(|f| f.kind() == "ready")
         })
         .await;
         // The first client's prompt takes two seconds; a second client attaches meanwhile.
@@ -645,7 +661,7 @@ mod tests {
         );
         ask("c2", HubOp::Attach { after: None });
         until("the second client", || {
-            delivered(&stub, "c2").iter().any(|f| f.kind == "ready")
+            delivered(&stub, "c2").iter().any(|f| f.kind() == "ready")
         })
         .await;
         assert!(

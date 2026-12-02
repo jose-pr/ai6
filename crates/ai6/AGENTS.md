@@ -226,10 +226,11 @@ it (`GET /v1/socket/attach`, see its header); `ai6ctl charge|mission attach` is 
 
 ```rust
 pub enum RunTarget { Charge { scope: String }, Mission { operation: String, mission: String } }   // key() "charge:SCOPE" | "mission:ID"
-pub struct HubFrame { pub seq: u64, pub at: f64, pub kind: String, pub client: Option<String>, pub data: Value }
-                              // kinds: event (data {kind,text,tools}), prompt ({from,text}), turn ({state,by}),
-                              // permission ({request,tool,options,detail}), answered, attached, detached,
-                              // interrupted, ready ({busy,attached,last}), closed, error ({reason}); open vocabulary
+pub struct HubFrame { pub seq: u64, pub at: f64, pub client: Option<String>, pub event: HubEvent }
+impl HubFrame { pub fn new(at: f64, event: HubEvent) -> Self; pub fn kind(&self) -> &str; }
+                              // Wire fields stay seq, at, kind, client and data.
+                              // HubEvent covers event, prompt, turn, permission, answered, attached,
+                              // detached, interrupted, ready, closed, error, accepted and extensions.
 pub enum HubOp { Attach { after: Option<u64> }, Detach, Prompt { text }, Answer { request: u64, option }, Interrupt }
 pub struct HubCommand { pub target: RunTarget, pub client: String, pub person: String, pub op: HubOp,
     pub id: Option<u64> /* a prompt's order on its socket; answered to that client by an `accepted` frame, or `error` with the same `id` */ }  // gateway -> Station

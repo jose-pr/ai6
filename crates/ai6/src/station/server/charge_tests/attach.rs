@@ -6,7 +6,9 @@ use std::sync::mpsc::{RecvTimeoutError, channel};
 
 use super::*;
 use crate::bounds::{Limit, TimeLimit};
-use crate::directorates::section_00::hub::{FrameStream, HubError, HubFrame, RunHub, RunTarget};
+use crate::directorates::section_00::hub::{
+    FrameStream, HubError, HubEvent, HubFrame, HubPermissionDetail, RunHub, RunTarget,
+};
 use crate::station::limits::AttachLimits;
 use crate::station::server::attach::{HubDecider, LocalHub, RunPort};
 
@@ -41,17 +43,24 @@ fn read_until(
 }
 
 fn is(frame: &HubFrame, kind: &str) -> bool {
-    frame.kind == kind
+    frame.kind() == kind
+}
+
+fn frame_data(frame: &HubFrame) -> serde_json::Value {
+    serde_json::to_value(frame).unwrap()["data"].take()
 }
 
 fn event_text(frame: &HubFrame) -> Option<&str> {
-    (frame.kind == "event")
-        .then(|| frame.data["text"].as_str())
-        .flatten()
+    match &frame.event {
+        HubEvent::Event(event) => event.text.as_deref(),
+        _ => None,
+    }
 }
 
 fn turn_end_by(frame: &HubFrame, who: &str) -> bool {
-    frame.kind == "turn" && frame.data["state"] == "ended" && frame.data["by"] == who
+    frame.kind() == "turn"
+        && frame_data(frame)["state"] == "ended"
+        && frame_data(frame)["by"] == who
 }
 
 /// Waits for the logbook to hold a `prompt` entry saying `text`: it is written once the turn is over.
@@ -93,16 +102,16 @@ async fn attaching_replays_the_history_then_a_prompt_is_a_turn_of_the_same_run()
     let hub: Arc<dyn RunHub> = state.hub.clone();
 
     let attachment = hub.attach(&target(tag), "c1", "alice", None).unwrap();
-    let replay: Vec<&str> = attachment.replay.iter().map(|f| f.kind.as_str()).collect();
+    let replay: Vec<&str> = attachment.replay.iter().map(|f| f.kind()).collect();
     assert_eq!(
         replay,
         ["prompt", "turn", "event", "event", "turn", "ready"],
         "{:?}",
         attachment.replay
     );
-    assert_eq!(attachment.replay[0].data["from"], "station");
+    assert_eq!(frame_data(&attachment.replay[0])["from"], "station");
     assert!(
-        attachment.replay[0].data["text"]
+        frame_data(&attachment.replay[0])["text"]
             .as_str()
             .unwrap()
             .contains("first")
@@ -111,7 +120,7 @@ async fn attaching_replays_the_history_then_a_prompt_is_a_turn_of_the_same_run()
         event_text(&attachment.replay[2]),
         Some(format!("noted on {run}").as_str())
     );
-    assert_eq!(attachment.replay[5].data["busy"], false);
+    assert_eq!(frame_data(&attachment.replay[5])["busy"], false);
     assert_eq!(attachment.replay[5].client.as_deref(), Some("c1"));
 
     hub.prompt(&target(tag), "c1", "alice", "how is it going?")
@@ -119,14 +128,14 @@ async fn attaching_replays_the_history_then_a_prompt_is_a_turn_of_the_same_run()
     let live = read_until(&attachment.live, "the end of alice's turn", |frame| {
         turn_end_by(frame, "alice")
     });
-    let kinds: Vec<&str> = live.iter().map(|f| f.kind.as_str()).collect();
+    let kinds: Vec<&str> = live.iter().map(|f| f.kind()).collect();
     assert_eq!(
         kinds,
         ["attached", "prompt", "turn", "event", "event", "turn"],
         "{live:?}"
     );
-    assert_eq!(live[1].data["from"], "alice");
-    assert_eq!(live[1].data["text"], "how is it going?");
+    assert_eq!(frame_data(&live[1])["from"], "alice");
+    assert_eq!(frame_data(&live[1])["text"], "how is it going?");
 
     // The turn ran in the Run the charge already had, and made no Mission.
     let made = calls(&key(tag));
@@ -160,7 +169,7 @@ async fn two_attached_people_see_a_turn_and_the_first_answer_to_a_request_decide
         let seen = read_until(live, "alice's turn", |frame| turn_end_by(frame, "alice"));
         assert!(
             seen.iter()
-                .any(|f| is(f, "prompt") && f.data["from"] == "alice")
+                .any(|f| is(f, "prompt") && frame_data(f)["from"] == "alice")
         );
         assert!(seen.iter().any(|f| event_text(f).is_some()));
     }
@@ -176,14 +185,24 @@ async fn two_attached_people_see_a_turn_and_the_first_answer_to_a_request_decide
                     ("allow".to_owned(), "Allow once".to_owned()),
                     ("refuse".to_owned(), "Refuse".to_owned()),
                 ],
-                &serde_json::json!({"command": "ls"}),
+                HubPermissionDetail {
+                    kind: None,
+                    input: Some(
+                        crate::wire::OpaqueJson::capture(serde_json::json!({"command": "ls"}))
+                            .unwrap(),
+                    ),
+                },
             )
         }
     });
     let mut asked = Vec::new();
     for live in [&one.live, &two.live] {
         let seen = read_until(live, "the request", |frame| is(frame, "permission"));
-        asked.push(seen.last().unwrap().data["request"].as_u64().unwrap());
+        asked.push(
+            frame_data(seen.last().unwrap())["request"]
+                .as_u64()
+                .unwrap(),
+        );
     }
     assert_eq!(asked[0], asked[1]);
     let request = asked[0];
@@ -205,8 +224,8 @@ async fn two_attached_people_see_a_turn_and_the_first_answer_to_a_request_decide
     for live in [&one.live, &two.live] {
         let seen = read_until(live, "the answer", |frame| is(frame, "answered"));
         let answered = seen.last().unwrap();
-        assert_eq!(answered.data["by"], "bob");
-        assert_eq!(answered.data["option"], "allow");
+        assert_eq!(frame_data(answered)["by"], "bob");
+        assert_eq!(frame_data(answered)["option"], "allow");
     }
     // Someone who is not attached answers nothing.
     assert_eq!(
@@ -245,7 +264,7 @@ async fn a_prompt_during_a_wake_waits_for_the_wake_to_end() {
         calls(&key(tag))
     );
 
-    assert_eq!(attachment.replay.last().unwrap().data["busy"], true);
+    assert_eq!(frame_data(attachment.replay.last().unwrap())["busy"], true);
     release.send(()).unwrap();
     let seen = read_until(&attachment.live, "alice's turn", |frame| {
         turn_end_by(frame, "alice")
@@ -255,8 +274,8 @@ async fn a_prompt_during_a_wake_waits_for_the_wake_to_end() {
         .filter(|f| is(f, "turn"))
         .map(|f| {
             (
-                f.data["state"].as_str().unwrap().to_owned(),
-                f.data["by"].as_str().unwrap().to_owned(),
+                frame_data(f)["state"].as_str().unwrap().to_owned(),
+                frame_data(f)["by"].as_str().unwrap().to_owned(),
             )
         })
         .collect();
@@ -280,7 +299,9 @@ async fn detaching_leaves_the_run_running_and_a_later_attach_picks_it_up() {
     let (state, _) = charge_with_a_run(root.path(), tag).await;
     let hub: Arc<dyn RunHub> = state.hub.clone();
     let first = hub.attach(&target(tag), "c1", "alice", None).unwrap();
-    let last_seen = first.replay.last().unwrap().data["last"].as_u64().unwrap();
+    let last_seen = frame_data(first.replay.last().unwrap())["last"]
+        .as_u64()
+        .unwrap();
     let room = state.hub.room(&target(tag)).unwrap();
     assert_eq!(room.attached(), 1);
     hub.detach(&target(tag), "c1");
@@ -295,7 +316,7 @@ async fn detaching_leaves_the_run_running_and_a_later_attach_picks_it_up() {
     let again = hub
         .attach(&target(tag), "c1", "alice", Some(last_seen))
         .unwrap();
-    let kinds: Vec<&str> = again.replay.iter().map(|f| f.kind.as_str()).collect();
+    let kinds: Vec<&str> = again.replay.iter().map(|f| f.kind()).collect();
     assert_eq!(
         kinds,
         [
@@ -324,13 +345,15 @@ async fn an_interrupt_ends_the_turn_under_way_and_nothing_else() {
     hub.interrupt(&target(tag), "c1", "alice").unwrap();
     let idle: Vec<HubFrame> = attachment.live.drain();
     assert!(
-        idle.iter().all(|frame| frame.kind != "interrupted"),
+        idle.iter().all(|frame| frame.kind() != "interrupted"),
         "nothing was running, so nothing was interrupted: {idle:?}"
     );
 
     hub.prompt(&target(tag), "c1", "alice", "hold").unwrap();
     read_until(&attachment.live, "the turn to begin", |frame| {
-        frame.kind == "turn" && frame.data["state"] == "begun" && frame.data["by"] == "alice"
+        frame.kind() == "turn"
+            && frame_data(frame)["state"] == "begun"
+            && frame_data(frame)["by"] == "alice"
     });
     tokio::task::block_in_place(|| {
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -345,11 +368,11 @@ async fn an_interrupt_ends_the_turn_under_way_and_nothing_else() {
     });
     assert!(
         seen.iter()
-            .any(|f| is(f, "interrupted") && f.data["by"] == "alice")
+            .any(|f| is(f, "interrupted") && frame_data(f)["by"] == "alice")
     );
     assert!(
         seen.iter()
-            .any(|f| is(f, "event") && f.data["kind"] == "cancelled")
+            .any(|f| is(f, "event") && frame_data(f)["kind"] == "cancelled")
     );
     logged_prompt(&state, tag, "interrupted").await;
 }
@@ -365,7 +388,7 @@ async fn a_closed_run_tells_its_people_and_refuses_new_ones() {
     let seen = read_until(&attachment.live, "the Run to close", |frame| {
         is(frame, "closed")
     });
-    assert!(seen.last().unwrap().data["reason"].is_string());
+    assert!(frame_data(seen.last().unwrap())["reason"].is_string());
     assert_eq!(
         hub.prompt(&target(tag), "c1", "alice", "anyone?"),
         Err(HubError::NoRun)
@@ -417,7 +440,7 @@ fn the_history_clients_and_waiting_are_bounded_by_settings() {
     let reasons: Vec<String> = attachment
         .replay
         .iter()
-        .filter_map(|f| f.data["reason"].as_str().map(str::to_owned))
+        .filter_map(|f| frame_data(f)["reason"].as_str().map(str::to_owned))
         .collect();
     assert_eq!(reasons, ["frame 7", "frame 8", "frame 9"]);
     assert!(matches!(
@@ -438,14 +461,20 @@ fn a_request_nobody_answers_is_left_to_its_asker() {
     let room = hub.room(&target).unwrap();
     let options = [("allow".to_owned(), "Allow".to_owned())];
     // Nobody attached: no waiting at all.
-    assert_eq!(room.ask("a tool", &options, &serde_json::Value::Null), None);
+    assert_eq!(
+        room.ask("a tool", &options, HubPermissionDetail::default()),
+        None
+    );
     let attachment = hub.attach(&target, "c1", "alice", None).unwrap();
-    assert_eq!(room.ask("a tool", &options, &serde_json::Value::Null), None);
+    assert_eq!(
+        room.ask("a tool", &options, HubPermissionDetail::default()),
+        None
+    );
     let kinds: Vec<String> = attachment
         .live
         .drain()
         .into_iter()
-        .map(|f| f.kind)
+        .map(|f| f.kind().to_owned())
         .collect();
     assert_eq!(kinds, ["attached", "permission", "answered"]);
     // Everyone leaving while it waits ends the wait.
@@ -466,7 +495,7 @@ fn limits_unbounded_wait_ends_when_the_last_client_leaves() {
             room.ask(
                 "a tool",
                 &[("allow".to_owned(), "Allow".to_owned())],
-                &serde_json::Value::Null,
+                HubPermissionDetail::default(),
             )
         }
     });
@@ -515,9 +544,9 @@ async fn an_acp_agents_permission_request_goes_to_the_people_attached() {
         is(frame, "permission")
     });
     let asked = seen.last().unwrap();
-    assert_eq!(asked.data["tool"], "Run a command");
-    assert_eq!(asked.data["detail"]["input"]["command"], "git push");
-    let request = asked.data["request"].as_u64().unwrap();
+    assert_eq!(frame_data(asked)["tool"], "Run a command");
+    assert_eq!(frame_data(asked)["detail"]["input"]["command"], "git push");
+    let request = frame_data(asked)["request"].as_u64().unwrap();
     hub.answer(&target, "c1", "alice", request, "allow")
         .unwrap();
     tokio::task::block_in_place(|| reading.join().unwrap());
@@ -528,7 +557,7 @@ async fn an_acp_agents_permission_request_goes_to_the_people_attached() {
         .expect("the agent was answered");
     assert_eq!(told["outcome"]["optionId"], "yes");
     read_until(&attachment.live, "the end of its turn", |frame| {
-        event_text(frame).is_none() && frame.data["kind"] == "completed"
+        event_text(frame).is_none() && frame_data(frame)["kind"] == "completed"
     });
 }
 
@@ -560,13 +589,16 @@ fn a_prompt_the_run_refuses_is_never_part_of_its_history() {
     );
     // The people attached are told it was refused; nothing says it was typed.
     let seen: Vec<HubFrame> = attachment.live.drain();
-    assert!(seen.iter().all(|frame| frame.kind != "prompt"), "{seen:?}");
+    assert!(
+        seen.iter().all(|frame| frame.kind() != "prompt"),
+        "{seen:?}"
+    );
     assert!(
         seen.iter()
-            .any(|frame| frame.kind == "error" && frame.data["refused"] == "prompt")
+            .any(|frame| frame.kind() == "error" && frame_data(frame)["refused"] == "prompt")
     );
     let later = hub.attach(&target, "c2", "bob", None).unwrap();
-    assert!(later.replay.iter().all(|frame| frame.kind != "prompt"));
+    assert!(later.replay.iter().all(|frame| frame.kind() != "prompt"));
 }
 
 #[test]

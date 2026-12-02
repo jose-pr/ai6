@@ -227,7 +227,9 @@ fn charge() -> RunTarget {
 }
 
 fn frame(seq: u64, kind: &str, data: Value) -> HubFrame {
-    let mut frame = HubFrame::new(kind, 1.0, data);
+    let mut frame =
+        serde_json::from_value::<HubFrame>(serde_json::json!({"kind":kind,"at":1.0,"data":data}))
+            .unwrap();
     frame.seq = seq;
     frame
 }

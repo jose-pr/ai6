@@ -14,8 +14,8 @@ use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::wire::OpaqueJson;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 /// Which Run a person attaches to.
 #[non_exhaustive]
@@ -52,43 +52,181 @@ impl fmt::Display for RunTarget {
     }
 }
 
+/// A choice in a permission request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, guatiao::Schema)]
+pub struct HubChoice {
+    pub id: String,
+    pub label: String,
+}
+
+/// The harness's tool kind and external input.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, guatiao::Schema)]
+pub struct HubPermissionDetail {
+    pub kind: Option<String>,
+    pub input: Option<OpaqueJson>,
+}
+
+/// A Run turn's transition.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, guatiao::Schema)]
+#[serde(rename_all = "snake_case")]
+pub enum HubTurnState {
+    Begun,
+    Ended,
+}
+
+// The shared catalogue also gives the version-one envelope its kind and data independently,
+// so the client field keeps its position between them.
+macro_rules! hub_events {
+    ($($variant:ident($payload:ident) = $kind:literal {
+        $($(#[$attribute:meta])* $field:ident: $ty:ty),* $(,)?
+    }),* $(,)?) => {
+        $(
+            #[doc = concat!("The payload of a `", $kind, "` hub frame.")]
+            #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, guatiao::Schema)]
+            #[serde(deny_unknown_fields)]
+            pub struct $payload {
+                $($(#[$attribute])* pub $field: $ty),*
+            }
+        )*
+
+        /// One event that a Run hub emits or relays.
+        #[derive(Debug, Clone, PartialEq)]
+        pub enum HubEvent {
+            $($variant($payload),)*
+            /// A kind introduced by another Station, carried through as received.
+            Extension { kind: String, data: OpaqueJson },
+        }
+
+        impl HubEvent {
+            /// The version-one tag.
+            pub fn kind(&self) -> &str {
+                match self {
+                    $(Self::$variant(_) => $kind,)*
+                    Self::Extension { kind, .. } => kind,
+                }
+            }
+
+            fn from_wire(kind: String, data: OpaqueJson) -> Self {
+                match kind.as_str() {
+                    $($kind => if let Ok(payload) = data.clone().decode() {
+                        return Self::$variant(payload);
+                    },)*
+                    _ => {}
+                }
+                Self::Extension { kind, data }
+            }
+        }
+
+        impl Serialize for HubFrame {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                match &self.event {
+                    $(HubEvent::$variant(data) => self.serialize_with(data, serializer),)*
+                    HubEvent::Extension { data, .. } => self.serialize_with(data, serializer),
+                }
+            }
+        }
+    };
+}
+
+hub_events! {
+    Event(HubHarnessEvent) = "event" { kind: String, text: Option<String>, tools: Vec<String> },
+    Prompt(HubPrompt) = "prompt" { from: String, text: String },
+    Permission(HubPermission) = "permission" {
+        request: u64, tool: String, options: Vec<HubChoice>, detail: HubPermissionDetail,
+    },
+    Answered(HubAnswer) = "answered" {
+        request: u64, by: Option<String>, option: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")] reason: Option<String>,
+    },
+    Attached(HubAttached) = "attached" { person: String, client: String },
+    Detached(HubDetached) = "detached" { person: String, client: String },
+    Interrupted(HubInterrupted) = "interrupted" { by: String },
+    Turn(HubTurn) = "turn" { state: HubTurnState, by: String },
+    Ready(HubReady) = "ready" { busy: bool, attached: BTreeMap<String, String>, last: u64 },
+    Closed(HubClosed) = "closed" { reason: String },
+    Error(HubRefusal) = "error" {
+        reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")] refused: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")] from: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_id")]
+        id: Option<Option<u64>>,
+    },
+    Accepted(HubAccepted) = "accepted" { id: u64 },
+}
+
+fn present_id<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<u64>>, D::Error> {
+    Option::deserialize(deserializer).map(Some)
+}
+
 /// One thing a client is shown, in order.
-///
-/// `kind` is an open vocabulary: `event` (`data` is an agent event as the harness reported it:
-/// its `kind` (`text`, `tool`, `plan`, `completed`, ...), `text` and `tools`), `prompt` (`data`
-/// has `from` and `text`: a person's message), `permission` and `answered` (an agent's request
-/// and its answer), `attached` and `detached` (a person came or left), `interrupted`,
-/// `ready` (the replay is over: `data` has the Run's `busy` state and who is attached),
-/// `closed` (the Run is gone) and `error` (a command was refused: `data.reason`). A client
-/// passes over a kind it does not know.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct HubFrame {
     /// The frame's place in its Run's history; only grows. A frame for one client alone has none.
-    #[serde(default)]
     pub seq: u64,
     /// When it happened, as Unix seconds.
     pub at: f64,
-    /// What it is.
-    pub kind: String,
     /// The client it is for, when it is not for all of them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client: Option<String>,
-    /// What it carries.
+    /// What the Run showed.
+    pub event: HubEvent,
+}
+
+#[derive(Serialize, Deserialize)]
+struct HubFrameWire<K, D> {
     #[serde(default)]
-    pub data: Value,
+    seq: u64,
+    at: f64,
+    kind: K,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    client: Option<String>,
+    #[serde(default)]
+    data: D,
+}
+
+impl<'de> Deserialize<'de> for HubFrame {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let frame = HubFrameWire::<String, OpaqueJson>::deserialize(deserializer)?;
+        Ok(Self {
+            seq: frame.seq,
+            at: frame.at,
+            client: frame.client,
+            event: HubEvent::from_wire(frame.kind, frame.data),
+        })
+    }
 }
 
 impl HubFrame {
-    /// A frame of `kind` carrying `data`, with no place in a history yet.
-    pub fn new(kind: impl Into<String>, at: f64, data: Value) -> Self {
+    /// A frame carrying `event`, with no place in a history yet.
+    pub fn new(at: f64, event: HubEvent) -> Self {
         Self {
             seq: 0,
             at,
-            kind: kind.into(),
             client: None,
+            event,
+        }
+    }
+
+    /// The name this event carries on the wire.
+    pub fn kind(&self) -> &str {
+        self.event.kind()
+    }
+
+    fn serialize_with<S: serde::Serializer>(
+        &self,
+        data: &impl Serialize,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        HubFrameWire {
+            seq: self.seq,
+            at: self.at,
+            kind: self.kind(),
+            client: self.client.clone(),
             data,
         }
+        .serialize(serializer)
     }
 
     /// The same frame, for `client` alone.
@@ -450,4 +588,31 @@ pub trait RunHub: Send + Sync {
     ///
     /// [`HubError::NotAttached`] or [`HubError::Failed`].
     fn interrupt(&self, target: &RunTarget, client: &str, person: &str) -> Result<(), HubError>;
+}
+
+#[cfg(test)]
+#[test]
+fn version_one_hub_frames_round_trip() {
+    for fixture in [
+        r#"{"seq":3,"at":1.0,"kind":"event","data":{"kind":"text","text":"Hello","tools":[]}}"#,
+        r#"{"seq":4,"at":1.0,"kind":"prompt","data":{"from":"eve","text":"Hello"}}"#,
+        r#"{"seq":5,"at":1.0,"kind":"turn","data":{"state":"begun","by":"eve"}}"#,
+        r#"{"seq":6,"at":1.0,"kind":"permission","data":{"request":1,"tool":"Read","options":[{"id":"allow","label":"Allow"}],"detail":{"kind":"read","input":{"path":"brief.md"}}}}"#,
+        r#"{"seq":7,"at":1.0,"kind":"answered","data":{"request":1,"by":null,"option":null,"reason":"unanswered"}}"#,
+        r#"{"seq":8,"at":1.0,"kind":"attached","data":{"person":"eve","client":"a"}}"#,
+        r#"{"seq":9,"at":1.0,"kind":"detached","data":{"person":"eve","client":"a"}}"#,
+        r#"{"seq":10,"at":1.0,"kind":"interrupted","data":{"by":"eve"}}"#,
+        r#"{"seq":0,"at":2.0,"kind":"ready","client":"a","data":{"busy":false,"attached":{"a":"eve"},"last":10}}"#,
+        r#"{"seq":0,"at":2.0,"kind":"error","client":"a","data":{"reason":"gone","refused":"attach","id":null}}"#,
+        r#"{"seq":0,"at":2.0,"kind":"accepted","client":"a","data":{"id":5}}"#,
+        r#"{"seq":11,"at":3.0,"kind":"closed","data":{"reason":"finished"}}"#,
+        r#"{"seq":12,"at":3.0,"kind":"future","data":{"extension":[1,2]}}"#,
+    ] {
+        let frame: HubFrame = serde_json::from_str(fixture).unwrap();
+        assert_eq!(
+            matches!(frame.event, HubEvent::Extension { .. }),
+            frame.kind() == "future"
+        );
+        assert_eq!(serde_json::to_string(&frame).unwrap(), fixture);
+    }
 }

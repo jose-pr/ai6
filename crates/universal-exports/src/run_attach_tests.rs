@@ -163,7 +163,8 @@ async fn attach(served: &Served, token: &str, charge: &str) -> (Socket, HubComma
 }
 
 fn frame(kind: &str, data: Value) -> HubFrame {
-    HubFrame::new(kind, 1.0, data)
+    serde_json::from_value::<HubFrame>(serde_json::json!({"kind":kind,"at":1.0,"data":data}))
+        .unwrap()
 }
 
 #[tokio::test]
