@@ -25,6 +25,8 @@ use coqui_acp_claude::{ClaudeLaunch, account_usage as claude_usage, accounts as 
 use coqui_acp_codex::{CodexLaunch, account_usage as codex_usage, accounts as codex};
 use coqui_acp_harness::LocalSpawner;
 use coqui_acp_harness::account::Files;
+use coqui_acp_harness::provider::Address;
+use guatiao::{ToValue as _, Value};
 
 use super::AccountKind;
 
@@ -311,6 +313,42 @@ pub(crate) fn apply_secret(
     )
 }
 
+/// Why a gateway token's plan limits are not read.
+const NO_ENDPOINT: &str = "no endpoint: the account names no base URL, and a bearer token is sent only to the address its Runs use";
+
+/// What an account of `kind` tells its provider of where its Runs send requests, from the Run `environment`: the
+/// `base_url` of an Anthropic key or token (`ANTHROPIC_BASE_URL`) and the `openai_base_url` of a Codex key
+/// (`OPENAI_BASE_URL`). A credential is read against that address and no other. `None` when the environment names none.
+fn endpoint_settings(kind: AccountKind, environment: &BTreeMap<String, String>) -> Option<Value> {
+    let variable = match kind {
+        AccountKind::AnthropicApiKey | AccountKind::AnthropicAuthToken => "ANTHROPIC_BASE_URL",
+        AccountKind::CodexApiKey => "OPENAI_BASE_URL",
+        _ => return None,
+    };
+    let address: Address = environment
+        .iter()
+        .find(|(name, _)| same_name(name, variable))
+        .and_then(|(_, value)| value.trim().parse().ok())?;
+    // The providers' own settings types, so the key name and the address form are theirs.
+    match kind {
+        AccountKind::CodexApiKey => codex::OpenAiEndpoint {
+            openai_base_url: Some(address),
+        }
+        .to_value(),
+        _ => claude::Endpoint {
+            base_url: Some(address),
+        }
+        .to_value(),
+    }
+    .ok()
+}
+
+/// Whether `kind` is a bearer token with no address to read against: it is a gateway's, and sending it to the
+/// provider's default address would hand it to a host that never issued it.
+fn lacks_endpoint(kind: AccountKind, settings: Option<&Value>) -> bool {
+    kind == AccountKind::AnthropicAuthToken && settings.is_none()
+}
+
 /// The plan limits of the account `account` of `pool`, read by its harness's account provider with the credential
 /// the account hands a Run, which `environment` holds as `hand_over` left it: a request to the provider's own
 /// endpoint (Claude's OAuth API, the ChatGPT backend), no program started and no model turn. `endpoint` replaces
@@ -330,6 +368,10 @@ pub(crate) fn read_limits(
     if !reads_limits(handler, kind) {
         return None;
     }
+    let settings = endpoint_settings(kind, environment);
+    if endpoint.is_none() && lacks_endpoint(kind, settings.as_ref()) {
+        return Some(Ok(UsageReport::unsupported(NO_ENDPOINT)));
+    }
     let harness = Harness::named(handler)?;
     let from = |name: &str| {
         environment
@@ -343,7 +385,11 @@ pub(crate) fn read_limits(
             let secret = from(slot.variable.as_deref()?)?;
             let credentials: Credentials =
                 [(slot.credential.as_str(), secret)].into_iter().collect();
-            AccountGrant::new(id, provider_id(kind)?).credentials(credentials)
+            let grant = AccountGrant::new(id, provider_id(kind)?).credentials(credentials);
+            match settings {
+                Some(settings) => grant.settings(settings),
+                None => grant,
+            }
         }
         // A key or token the harness logs in to a home of its own.
         Some(_) => return None,
@@ -412,6 +458,10 @@ pub(crate) fn read_limits_through(
     if !kept_by_key_accounts(kind) || !reads_limits(handler, kind) {
         return None;
     }
+    let settings = endpoint_settings(kind, environment);
+    if lacks_endpoint(kind, settings.as_ref()) {
+        return Some(Ok(UsageReport::unsupported(NO_ENDPOINT)));
+    }
     let (_, slot) = slot_of(kind)?;
     let variable = slot.variable.as_deref()?;
     let secret = environment
@@ -421,6 +471,10 @@ pub(crate) fn read_limits_through(
     let credentials: Credentials = [(slot.credential.as_str(), secret)].into_iter().collect();
     let grant =
         AccountGrant::new(id_of(pool, account), provider_id(kind)?).credentials(credentials);
+    let grant = match settings {
+        Some(settings) => grant.settings(settings),
+        None => grant,
+    };
     let read = provider.usage(
         AccountUsageQuery::new(grant),
         LocalSpawner::new().into_object(),
@@ -894,6 +948,105 @@ mod tests {
         served.join().unwrap();
         assert!(error.contains("renew"), "{error}");
         assert!(!error.contains(CANARY), "{error}");
+    }
+
+    /// A server on a loopback port that answers every request with an empty 200 and says what it was asked: the
+    /// lines of each request. It stops waiting five seconds for the first request, or a moment after the last.
+    fn answers_requests() -> (String, std::thread::JoinHandle<Vec<Vec<String>>>) {
+        use std::io::{BufRead, BufReader, Write};
+        use std::time::Instant;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let served = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            let mut until = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < until {
+                let Ok((stream, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(10));
+                    continue;
+                };
+                stream.set_nonblocking(false).unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut lines = Vec::new();
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    let line = line.trim_end().to_owned();
+                    if line.is_empty() {
+                        break;
+                    }
+                    lines.push(line);
+                }
+                let mut stream = stream;
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nanthropic-ratelimit-requests-limit: 100\r\nanthropic-ratelimit-requests-remaining: 40\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                );
+                asked.push(lines);
+                until = Instant::now() + Duration::from_millis(700);
+            }
+            asked
+        });
+        (address, served)
+    }
+
+    #[test]
+    fn a_gateway_token_is_read_from_the_address_its_runs_use_and_from_none_when_it_names_none() {
+        let (gateway, served) = answers_requests();
+        let env = environment(&[
+            ("ANTHROPIC_AUTH_TOKEN", CANARY),
+            ("ANTHROPIC_BASE_URL", gateway.as_str()),
+        ]);
+        let report = read_limits(
+            "claude",
+            "team",
+            "alice",
+            AccountKind::AnthropicAuthToken,
+            &env,
+            None,
+        )
+        .expect("the provider reads this kind")
+        .expect("the gateway answered");
+        assert!(report.supported, "{report:?}");
+        let asked = served.join().unwrap();
+        let host = gateway.trim_start_matches("http://");
+        assert!(!asked.is_empty(), "the gateway was asked nothing");
+        for request in &asked {
+            assert!(
+                request
+                    .iter()
+                    .any(|line| line.eq_ignore_ascii_case(&format!("host: {host}"))),
+                "{request:?}"
+            );
+        }
+        assert!(
+            asked[0][0].starts_with("GET /v1/models"),
+            "the model list of the account's own address: {asked:?}"
+        );
+        // No address: the only one left is the provider's own, which never issued the token.
+        let env = environment(&[("ANTHROPIC_AUTH_TOKEN", CANARY)]);
+        let report = read_limits(
+            "claude",
+            "team",
+            "alice",
+            AccountKind::AnthropicAuthToken,
+            &env,
+            None,
+        )
+        .expect("asked")
+        .expect("said so, with no request");
+        assert!(!report.supported);
+        assert!(
+            report
+                .unsupported_because
+                .as_deref()
+                .is_some_and(|why| why.contains("no endpoint")),
+            "{report:?}"
+        );
+        assert!(!format!("{report:?}").contains(CANARY));
     }
 
     #[test]

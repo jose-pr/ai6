@@ -1391,6 +1391,9 @@ mod tests {
         /// The kind and credential of each read the provider was asked.
         pub(super) static ASKED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
+        /// The credential and the `base_url` setting of each read the provider was asked.
+        pub(super) static SETTINGS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
         #[derive(ToValue, FromValue, Schema, Debug, Clone, Default)]
         #[map(crate = ::guatiao)]
         pub(super) struct Config {}
@@ -1462,6 +1465,13 @@ mod tests {
                     .map(|(_, value)| value.clone())
                     .next()
                     .unwrap_or_default();
+                let base_url =
+                    coqui_acp_claude::accounts::Endpoint::from_value(&query.account.settings)
+                        .ok()
+                        .and_then(|endpoint| endpoint.base_url)
+                        .map(|address| address.as_str().to_owned())
+                        .unwrap_or_default();
+                SETTINGS.lock().unwrap().push((key.clone(), base_url));
                 ASKED
                     .lock()
                     .unwrap()
@@ -1525,7 +1535,10 @@ mod tests {
                 "team",
                 "alice",
                 kind,
-                &env(&[(variable, "key-canary-3319")]),
+                &env(&[
+                    (variable, "key-canary-3319"),
+                    ("ANTHROPIC_BASE_URL", "https://gateway.example"),
+                ]),
             )
             .expect("the provider is asked")
             .expect("and answers");
@@ -1547,6 +1560,56 @@ mod tests {
                 "key-canary-3319".to_owned()
             )),
             "{asked:?}"
+        );
+    }
+
+    #[test]
+    fn a_token_is_read_against_the_address_its_account_names_and_never_without_one() {
+        let plugins = with_key_accounts();
+        let read = |kind, variables: &[(&str, &str)]| {
+            read_through_key_accounts(&plugins, "claude", "team", "alice", kind, &env(variables))
+                .expect("the provider is the one to ask")
+        };
+        let named = read(
+            AccountKind::AnthropicAuthToken,
+            &[
+                ("ANTHROPIC_AUTH_TOKEN", "token-canary-7001"),
+                ("ANTHROPIC_BASE_URL", "https://gateway.example"),
+            ],
+        )
+        .expect("answered");
+        assert!(named.supported);
+        {
+            let settings = key_accounts::SETTINGS.lock().unwrap();
+            let sent = settings
+                .iter()
+                .find(|(key, _)| key == "token-canary-7001")
+                .expect("the provider was asked with the credential");
+            assert_eq!(
+                sent.1, "https://gateway.example",
+                "the grant carries the address the account's Runs use"
+            );
+        }
+        let unnamed = read(
+            AccountKind::AnthropicAuthToken,
+            &[("ANTHROPIC_AUTH_TOKEN", "token-canary-7002")],
+        )
+        .expect("said so");
+        assert!(!unnamed.supported);
+        assert!(
+            unnamed
+                .unsupported_because
+                .as_deref()
+                .is_some_and(|why| why.contains("no endpoint")),
+            "{unnamed:?}"
+        );
+        assert!(
+            key_accounts::SETTINGS
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|(key, _)| key != "token-canary-7002"),
+            "a token with no address is handed to nobody"
         );
     }
 

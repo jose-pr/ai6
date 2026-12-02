@@ -1275,7 +1275,8 @@ standards above, so a stored account reads the same, reads a key's rate limits a
 sealed: it is in no answer, error, log line or argument. A key does not renew, so `renew`, `watch` and `login` answer
 unsupported. A Station that loads it reads an `anthropic-api-key` or `anthropic-auth-token` account's rate limits through
 it (a Codex key is saved to a home the harness keeps, so the Codex handler reads that one); a Station without it reads them
-as before.
+as before. The read goes to the address the account's Runs use (`ANTHROPIC_BASE_URL`, or the account's `base_url`) and to no
+other: a gateway token that names none is not read, and says `no endpoint`.
 
 `env = "VAR"` puts the value (or directory) in another variable, which no provider applies; a handler other than
 `claude` or `codex` needs it for `config-dir`. Each account's secret is an ordinary loadout
