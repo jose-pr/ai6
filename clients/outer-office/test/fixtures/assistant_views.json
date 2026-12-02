@@ -2148,6 +2148,231 @@
           }
         ]
       }
+    },
+    {
+      "name": "a data model update inside a list",
+      "reason": "inside a list",
+      "gateway_only": true,
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "t"
+                  ]
+                },
+                {
+                  "id": "t",
+                  "component": "Ai6Text",
+                  "markdown": "x"
+                }
+              ],
+              "dataModel": {
+                "rows": [
+                  "a"
+                ]
+              }
+            }
+          },
+          {
+            "version": "1.0",
+            "updateDataModel": {
+              "surfaceId": "s",
+              "path": "/rows/0",
+              "value": "b"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a data model update that replaces the root with something other than an object",
+      "reason": "the root of the data model is an object",
+      "gateway_only": true,
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "t"
+                  ]
+                },
+                {
+                  "id": "t",
+                  "component": "Ai6Text",
+                  "markdown": "x"
+                }
+              ]
+            }
+          },
+          {
+            "version": "1.0",
+            "updateDataModel": {
+              "surfaceId": "s",
+              "path": "/",
+              "value": "text"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a link that is a function call",
+      "reason": "a link is literal text or a path",
+      "gateway_only": true,
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "s"
+                  ]
+                },
+                {
+                  "id": "s",
+                  "component": "Ai6Schedule",
+                  "rows": [
+                    {
+                      "label": "A",
+                      "start": 1,
+                      "end": 2,
+                      "link": {
+                        "@call": "formatString",
+                        "args": {
+                          "value": "app:/missions"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "an identifier with a C1 control character",
+      "reason": "a node id is not an identifier",
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "g"
+                  ]
+                },
+                {
+                  "id": "g",
+                  "component": "Ai6Graph",
+                  "nodes": [
+                    {
+                      "id": "a\u0085b",
+                      "label": "N"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "an identifier of 257 bytes",
+      "reason": "a node id is not an identifier",
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "g"
+                  ]
+                },
+                {
+                  "id": "g",
+                  "component": "Ai6Graph",
+                  "nodes": [
+                    {
+                      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "label": "N"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a data path with an unknown escape",
+      "reason": "Invalid path syntax: '/a~2b'",
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "t"
+                  ]
+                },
+                {
+                  "id": "t",
+                  "component": "Ai6Text",
+                  "markdown": {
+                    "@path": "/a~2b"
+                  }
+                }
+              ],
+              "dataModel": {
+                "a": "x"
+              }
+            }
+          }
+        ]
+      }
     }
   ]
 }

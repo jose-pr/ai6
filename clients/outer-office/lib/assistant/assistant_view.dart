@@ -41,6 +41,7 @@ class ViewLimits {
     this.components = 256,
     this.messages = 32,
     this.depth = 16,
+    this.identifierBytes = 256,
   });
 
   /// The `view_limits` Universal Exports sent; a missing or unusable one keeps its default.
@@ -72,6 +73,7 @@ class ViewLimits {
       components: read('components', 256),
       messages: read('messages', 32),
       depth: read('depth', 16),
+      identifierBytes: read('identifier_bytes', 256),
     );
   }
 
@@ -102,6 +104,9 @@ class ViewLimits {
 
   /// How deep components nest from the root; the root is at depth 0.
   final int depth;
+
+  /// Bytes of an identifier: a graph node's, a form's field name, an entity ID.
+  final int identifierBytes;
 }
 
 /// The limits of the view currently being validated; [_compile] sets and restores it.
@@ -447,11 +452,14 @@ String _short(Object? value, String what) {
 String? _optionalShort(Map<String, Object?> map, String key) =>
     map[key] == null ? null : _short(map[key], key);
 
+/// An identifier by the rule Universal Exports holds identities to: 1 to `identifier_bytes`
+/// bytes (the limit it sends) without a control character, which is Unicode's `Cc`: the C0
+/// and C1 ranges and DEL.
 String _identifier(Object? value, String what) {
   if (value is! String ||
       value.isEmpty ||
-      utf8.encode(value).length > 256 ||
-      value.codeUnits.any((c) => c < 0x20 || c == 0x7F)) {
+      utf8.encode(value).length > _limits.identifierBytes ||
+      value.codeUnits.any((c) => c < 0x20 || (c >= 0x7F && c <= 0x9F))) {
     throw FormatException('$what is not an identifier');
   }
   return value;

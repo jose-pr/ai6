@@ -22,7 +22,9 @@ use self::model::{
     GraphEdge, GraphLayout, KeyValue, Kind, Message, MessageBody, Scalar, ScheduleRow,
     ScheduleTime,
 };
-use super::checks::{identifier, short_within};
+use ai6::directorates::section_00::assistant::valid_identity_within;
+
+use super::checks::short_within;
 use super::routes::{self, Field, Page, Route};
 use super::{actions, svg};
 
@@ -185,6 +187,15 @@ impl ViewLimits {
         short_within(what, text, self.short_bytes)
     }
 
+    /// An identifier by the rule AI6 records identities by, held to `identifier_bytes`.
+    fn identifier(&self, what: &str, text: &str) -> Result<(), String> {
+        if valid_identity_within(text, self.identifier_bytes) {
+            Ok(())
+        } else {
+            Err(format!("{what} is not an identifier"))
+        }
+    }
+
     fn scalar(&self, what: &str, value: &Scalar) -> Result<(), String> {
         match value {
             Scalar::Null | Scalar::Bool(_) => Ok(()),
@@ -298,11 +309,18 @@ fn has_bidi_control(text: &str) -> bool {
         .any(|c| ('\u{202A}'..='\u{202E}').contains(&c) || ('\u{2066}'..='\u{2069}').contains(&c))
 }
 
-/// Reads every object, key and string of `message` once, without recursion: no hidden
-/// bidirectional control character, and no catalog but AI6's.
+/// How deep JSON may nest inside a message: the renderer's core refuses a message nested deeper.
+const JSON_NESTING: usize = 50;
+
+/// Reads every object, key and string of `message` once, without recursion: JSON no deeper than
+/// the renderer reads, no hidden bidirectional control character, no catalog but AI6's, and
+/// every data path of a syntax the renderer reads.
 fn scan(what: &str, message: &Value) -> Result<(), String> {
-    let mut pending = vec![message];
-    while let Some(value) = pending.pop() {
+    let mut pending = vec![(message, 0_usize)];
+    while let Some((value, depth)) = pending.pop() {
+        if depth > JSON_NESTING {
+            return Err(format!("{what} nests JSON more than {JSON_NESTING} deep"));
+        }
         match value {
             Value::String(text) => {
                 if has_bidi_control(text) {
@@ -311,8 +329,16 @@ fn scan(what: &str, message: &Value) -> Result<(), String> {
                     ));
                 }
             }
-            Value::Array(items) => pending.extend(items),
+            Value::Array(items) => pending.extend(items.iter().map(|item| (item, depth + 1))),
             Value::Object(map) => {
+                if let Some(Value::String(path)) = map.get("@path") {
+                    DataModel::check_pointer(path)?;
+                }
+                if map.get("componentId").is_some_and(Value::is_string)
+                    && let Some(Value::String(path)) = map.get("path")
+                {
+                    DataModel::check_pointer(path)?;
+                }
                 for (key, value) in map {
                     if has_bidi_control(key) {
                         return Err(format!(
@@ -325,7 +351,7 @@ fn scan(what: &str, message: &Value) -> Result<(), String> {
                     {
                         return Err(format!("{key} must be {CATALOG_ID:?}, not {catalog:?}"));
                     }
-                    pending.push(value);
+                    pending.push((value, depth + 1));
                 }
             }
             _ => {}
@@ -898,9 +924,9 @@ fn validate_component(
             Ok(())
         }
         Kind::Ai6Card(card) => {
-            identifier("entityId", &card.entity_id)?;
+            limits.identifier("entityId", &card.entity_id)?;
             if let Some(operation) = &card.operation_id {
-                identifier("operation_id", operation)?;
+                limits.identifier("operation_id", operation)?;
             }
             if card.card == CardKind::Mission && card.operation_id.is_none() {
                 return Err("a Mission card names its operation_id".to_owned());
@@ -986,7 +1012,7 @@ fn validate_form(form: &Form, data_model: &DataModel, limits: &ViewLimits) -> Re
         return Err(format!("a form has 1 to {} fields", limits.fields));
     }
     for name in props.keys() {
-        identifier("a field name", name)?;
+        limits.identifier("a field name", name)?;
         if form.fixed.as_ref().is_some_and(|f| f.contains_key(name)) {
             return Err(format!("{name} is both fixed and a field"));
         }
@@ -1125,6 +1151,26 @@ fn links_stay_in_the_app(markdown: &str, route: routes::Limits) -> Result<(), St
     Ok(())
 }
 
+/// The link of a schedule row or a graph node: literal text or a path to it, never a function
+/// call, whose result the gateway cannot check.
+fn check_link(
+    link: Option<&Dynamic<String>>,
+    data_model: &DataModel,
+    limits: &ViewLimits,
+    route: routes::Limits,
+) -> Result<(), String> {
+    let Some(link) = link else {
+        return Ok(());
+    };
+    if link.is_call() {
+        return Err("a link is literal text or a path, not a function call".to_owned());
+    }
+    match link.get(data_model)? {
+        Some(text) => app_link("a link", &text, limits, route),
+        None => Ok(()),
+    }
+}
+
 /// A link to a page of the app: an app route in its link form (`app:/<page>?...`).
 fn app_link(
     what: &str,
@@ -1182,11 +1228,7 @@ fn schedule_bounds(
         let label = row.label.get(data_model)?.unwrap_or_default();
         limits.short("a label", &label)?;
         check_optional_short(row.state.as_ref(), "state", data_model, limits)?;
-        if let Some(link) = &row.link
-            && let Some(link) = link.get(data_model)?
-        {
-            app_link("a link", &link, limits, route)?;
-        }
+        check_link(row.link.as_ref(), data_model, limits, route)?;
         if let (Some(start), Some(end)) = (row.start.get(data_model)?, row.end.get(data_model)?) {
             let (start_is_time, start) = moment(&start)?;
             let (end_is_time, end) = moment(&end)?;
@@ -1225,17 +1267,13 @@ fn graph_bounds(
     }
     let mut ids = HashSet::new();
     for node in nodes.iter() {
-        identifier("a node id", &node.id)?;
+        limits.identifier("a node id", &node.id)?;
         if !ids.insert(node.id.as_str()) {
             return Err(format!("the node id {:?} is used twice", node.id));
         }
         check_short(&node.label, "a node label", data_model, limits)?;
         check_optional_short(node.state.as_ref(), "state", data_model, limits)?;
-        if let Some(link) = &node.link
-            && let Some(link) = link.get(data_model)?
-        {
-            app_link("a link", &link, limits, route)?;
-        }
+        check_link(node.link.as_ref(), data_model, limits, route)?;
     }
     let mut parents: HashMap<&str, &str> = HashMap::new();
     for edge in edges {
@@ -1794,5 +1832,26 @@ mod tests {
         assert!(parse(&view(json!("Hello"))).is_ok());
         let refused = parse(&view(json!(7))).unwrap_err();
         assert!(refused.contains("is not what its field takes"), "{refused}");
+    }
+
+    #[test]
+    fn json_nested_deeper_than_the_renderer_reads_is_refused() {
+        let mut nested = json!("leaf");
+        for _ in 0..200 {
+            nested = json!({"k": nested});
+        }
+        let view = json!({"messages": [{"version": "1.0", "createSurface": {
+            "surfaceId": "s", "catalogId": CATALOG_ID,
+            "dataModel": {"deep": nested},
+            "components": [
+                {"id": "root", "component": "Ai6View", "children": ["t"]},
+                {"id": "t", "component": "Ai6Text", "markdown": "x"}
+            ]
+        }}]});
+        let refused = parse(&view).unwrap_err();
+        assert!(
+            refused.contains("nests JSON more than 50 deep"),
+            "{refused}"
+        );
     }
 }

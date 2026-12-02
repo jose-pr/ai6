@@ -1017,6 +1017,17 @@ message that defines a component again replaces it, and the view that is kept, s
 holds only the final definition of each component, so a form the person is not shown can never be
 the one they submit.
 
+What the app would refuse, the gateway refuses with the reason instead of showing: an
+`updateDataModel` follows the renderer's JSON Pointer rules (a `~` is `~0` or `~1`) and never goes
+inside a list, makes one or sets the root to anything but an object, so a list or an object is sent
+whole; JSON nests at most 50 deep; a `link` of a schedule row or a graph node is literal text or a
+`@path`, never a function call; and an identifier is 1 to `identifier_bytes` bytes without a control
+character (the C0 and C1 ranges and DEL) in the gateway and in the app, which is sent the limit. One
+rule is not repeated: the renderer's core also refuses a `regex` pattern outside its portable
+subset or with a nested quantifier, an overlapping alternation or adjacent overlapping repeats, when
+the pattern is evaluated; the gateway holds a pattern to the catalog's 256 characters and the app
+says "View refused" with the reason for the rest.
+
 An SVG drawing holds drawing elements (`svg`, `g`, `defs`, `title`, `desc`, `path`, `rect`,
 `circle`, `ellipse`, `line`, `polyline`, `polygon`, `text`, `tspan`, `linearGradient`,
 `radialGradient`, `stop`, `clipPath`), their geometry and presentation attributes and `id`,

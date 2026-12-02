@@ -486,6 +486,13 @@ impl<'a, T: Clone> Resolved<'a, T> {
     }
 }
 
+impl<T> Dynamic<T> {
+    /// Whether this is a function call.
+    pub(crate) fn is_call(&self) -> bool {
+        matches!(self, Self::Call(_))
+    }
+}
+
 impl<T: Clone + DeserializeOwned> Dynamic<T> {
     /// The value in `model`, when it is known here. A bound value of the wrong type is an
     /// error: the renderer would refuse it.
@@ -650,79 +657,214 @@ pub(crate) struct IndexArgs {
     pub(crate) offset: Option<Dynamic<Number>>,
 }
 
-/// The data model of a surface: a JSON object, changed by `updateDataModel`.
+/// The data model of a surface: a JSON object, changed by `updateDataModel` as the renderer
+/// changes its own. An update never goes into a list or makes one, and never makes the root
+/// anything but an object; the renderer follows list indexes by its own rules, so a view that
+/// needs them is refused here instead of read two ways.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DataModel(Value);
+
+/// Keys no pointer may name.
+const FORBIDDEN_KEYS: [&str; 3] = ["__proto__", "constructor", "prototype"];
 
 impl DataModel {
     pub(crate) fn new(initial: Option<&Map<String, Value>>) -> Self {
         Self(Value::Object(initial.cloned().unwrap_or_default()))
     }
 
-    /// What the RFC 6901 pointer names, when it names something here.
-    pub(crate) fn lookup(&self, pointer: &str) -> Result<Option<&Value>, String> {
-        if pointer.is_empty() || pointer == "/" {
-            return Ok(Some(&self.0));
-        }
-        let Some(rest) = pointer.strip_prefix('/') else {
-            return Ok(None);
-        };
-        let mut at = &self.0;
-        for raw in rest.split('/') {
-            let segment = raw.replace("~1", "/").replace("~0", "~");
-            at = match at {
-                Value::Object(map) => match map.get(&segment) {
-                    Some(next) => next,
-                    None => return Ok(None),
-                },
-                Value::Array(list) => {
-                    match segment.parse::<usize>().ok().and_then(|at| list.get(at)) {
-                        Some(next) => next,
-                        None => return Ok(None),
-                    }
-                }
-                _ => return Ok(None),
-            };
-        }
-        Ok(Some(at))
+    /// Refuses a pointer the renderer would: a `~` not followed by `0` or `1`, or a key that
+    /// pollutes a prototype.
+    pub(crate) fn check_pointer(pointer: &str) -> Result<(), String> {
+        Self::segments(pointer).map(|_| ())
     }
 
-    /// Applies `updateDataModel` onto the model.
-    #[allow(clippy::unnecessary_wraps)]
-    pub(crate) fn apply(&mut self, update: &UpdateDataModel) -> Result<(), String> {
-        let path = update.path.as_deref().unwrap_or("/");
-        let value = update.value.clone();
-        if path.is_empty() || path == "/" {
-            if value.is_object() {
-                self.0 = value;
+    /// The segments of `pointer`, unescaped. As the renderer reads one, empty segments are
+    /// dropped and a `~` not followed by `0` or `1`, or a key that pollutes a prototype, is
+    /// refused.
+    fn segments(pointer: &str) -> Result<Vec<String>, String> {
+        let bytes = pointer.as_bytes();
+        for (at, byte) in bytes.iter().enumerate() {
+            if *byte == b'~' && !matches!(bytes.get(at + 1), Some(b'0' | b'1')) {
+                return Err(format!("Invalid path syntax: '{pointer}'"));
             }
-            return Ok(());
         }
-        let Some(rest) = path.strip_prefix('/') else {
-            return Ok(());
-        };
-        let segments: Vec<String> = rest
+        let segments: Vec<String> = pointer
             .split('/')
+            .filter(|segment| !segment.is_empty())
             .map(|segment| segment.replace("~1", "/").replace("~0", "~"))
             .collect();
-        let mut current = &mut self.0;
-        for segment in &segments[..segments.len() - 1] {
-            if !current.is_object() {
-                *current = Value::Object(Map::new());
-            }
-            let map = current.as_object_mut().expect("object just ensured");
-            current = map
-                .entry(segment.clone())
-                .or_insert_with(|| Value::Object(Map::new()));
+        if let Some(key) = segments
+            .iter()
+            .find(|segment| FORBIDDEN_KEYS.contains(&segment.as_str()))
+        {
+            return Err(format!(
+                "Forbidden path segment '{key}' in path '{pointer}'"
+            ));
         }
-        let last = &segments[segments.len() - 1];
-        if let Some(map) = current.as_object_mut() {
-            if value.is_null() {
-                map.remove(last);
-            } else {
-                map.insert(last.clone(), value);
-            }
+        Ok(segments)
+    }
+
+    /// What `pointer` names, when it names something here. A path without its leading `/`
+    /// is relative to a template's item, which is not known here.
+    pub(crate) fn lookup(&self, pointer: &str) -> Result<Option<&Value>, String> {
+        let segments = Self::segments(pointer)?;
+        if !pointer.is_empty() && !pointer.starts_with('/') {
+            return Ok(None);
         }
+        Ok(self.at(&segments))
+    }
+
+    /// What `segments` name from the root.
+    fn at(&self, segments: &[String]) -> Option<&Value> {
+        let mut at = &self.0;
+        for segment in segments {
+            at = match at {
+                Value::Object(map) => map.get(segment)?,
+                Value::Array(list) => list.get(index(segment)?)?,
+                _ => return None,
+            };
+        }
+        Some(at)
+    }
+
+    /// Applies `updateDataModel`.
+    pub(crate) fn apply(&mut self, update: &UpdateDataModel) -> Result<(), String> {
+        let path = update.path.as_deref().unwrap_or("/");
+        let segments = Self::segments(path)?;
+        if segments.is_empty() {
+            return match &update.value {
+                Value::Object(_) => {
+                    self.0 = update.value.clone();
+                    Ok(())
+                }
+                _ => Err("the root of the data model is an object".to_owned()),
+            };
+        }
+        if update.value.is_null() && self.at(&segments).is_none() {
+            return Ok(());
+        }
+        // Worked on a copy, so an update that is refused changes nothing.
+        let mut next = self.0.clone();
+        let mut at = &mut next;
+        let (last, parents) = segments.split_last().expect("segments are not empty");
+        for (position, segment) in parents.iter().enumerate() {
+            let Value::Object(map) = at else {
+                return Err(in_a_list_or_primitive(at, path));
+            };
+            let next = &segments[position + 1];
+            let slot = map.entry(segment.clone()).or_insert(Value::Null);
+            if slot.is_null() {
+                if index(next).is_some() {
+                    return Err(format!(
+                        "an update at {path:?} would make a list; send the list as one value"
+                    ));
+                }
+                *slot = Value::Object(Map::new());
+            }
+            at = slot;
+        }
+        let Value::Object(map) = at else {
+            return Err(in_a_list_or_primitive(at, path));
+        };
+        if update.value.is_null() {
+            map.remove(last);
+        } else {
+            map.insert(last.clone(), update.value.clone());
+        }
+        self.0 = next;
         Ok(())
+    }
+}
+
+fn in_a_list_or_primitive(at: &Value, path: &str) -> String {
+    if at.is_array() {
+        format!("an update at {path:?} would go inside a list; send the list as one value")
+    } else {
+        format!("an update at {path:?} would go inside a value that is not an object")
+    }
+}
+
+/// The position a list segment names (`0` or digits without a leading zero).
+fn index(segment: &str) -> Option<usize> {
+    let digits = !segment.is_empty() && segment.bytes().all(|byte| byte.is_ascii_digit());
+    if digits && (segment == "0" || !segment.starts_with('0')) {
+        segment.parse().ok()
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn update(path: Option<&str>, value: Value) -> UpdateDataModel {
+        UpdateDataModel {
+            surface_id: "s".to_owned(),
+            path: path.map(str::to_owned),
+            value,
+        }
+    }
+
+    fn model(initial: Value) -> DataModel {
+        DataModel::new(initial.as_object())
+    }
+
+    #[test]
+    fn an_update_sets_and_deletes_by_pointer_as_the_renderer_does() {
+        let mut data = model(json!({"a": {"b": 1}}));
+        data.apply(&update(Some("/a/c"), json!("x"))).unwrap();
+        data.apply(&update(Some("/n/m"), json!(2))).unwrap();
+        data.apply(&update(Some("/a/b"), Value::Null)).unwrap();
+        data.apply(&update(Some("/missing/deep"), Value::Null))
+            .unwrap();
+        assert_eq!(data.0, json!({"a": {"c": "x"}, "n": {"m": 2}}));
+        data.apply(&update(Some("/k~1l~0m"), json!(true))).unwrap();
+        assert_eq!(data.lookup("/k~1l~0m").unwrap(), Some(&json!(true)));
+        data.apply(&update(None, json!({"fresh": 1}))).unwrap();
+        assert_eq!(data.0, json!({"fresh": 1}));
+    }
+
+    #[test]
+    fn an_update_never_goes_inside_a_list_or_makes_one() {
+        let mut data = model(json!({"rows": ["a"], "name": "x"}));
+        for (path, value) in [
+            ("/rows/0", json!("b")),
+            ("/rows/1", json!("b")),
+            ("/rows/x", json!("b")),
+            ("/fresh/0", json!("b")),
+            ("/name/part", json!("b")),
+        ] {
+            let refused = data.apply(&update(Some(path), value)).unwrap_err();
+            assert!(
+                refused.contains("list") || refused.contains("not an object"),
+                "{path}: {refused}"
+            );
+        }
+        assert_eq!(
+            data.0,
+            json!({"rows": ["a"], "name": "x"}),
+            "nothing changed"
+        );
+    }
+
+    #[test]
+    fn the_root_is_an_object_and_paths_are_the_renderers() {
+        let mut data = model(json!({}));
+        for value in [json!("text"), json!(1), Value::Null, json!(["a"])] {
+            let refused = data.apply(&update(Some("/"), value)).unwrap_err();
+            assert!(
+                refused.contains("the root of the data model is an object"),
+                "{refused}"
+            );
+        }
+        for path in ["/a~2b", "/a~", "/__proto__/x", "/a/constructor"] {
+            assert!(data.apply(&update(Some(path), json!(1))).is_err(), "{path}");
+            assert!(data.lookup(path).is_err(), "{path}");
+        }
+        assert_eq!(data.lookup("relative/path").unwrap(), None);
+        assert_eq!(data.lookup("/").unwrap(), Some(&json!({})));
     }
 }
