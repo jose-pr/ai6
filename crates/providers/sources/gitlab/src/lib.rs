@@ -25,6 +25,7 @@ use ai6::{
     SourceItem, SourcePoll, Tracker, TrackerCapabilities, TrackerIssue, TrackerLink, TrackerPost,
     TrackerUpdate, settled_cursor,
 };
+use serde::{Deserialize, Serialize};
 use url::Url;
 
 /// The provider ID an Operation names under `sources`.
@@ -217,12 +218,12 @@ impl Gitlab {
 
     /// One request, answered with whatever status GitLab gave. Reads go without a token when
     /// none is set (public projects); any other method needs one.
-    fn send(
+    fn send<B: Serialize + ?Sized>(
         &self,
         method: &str,
         url: &str,
         query: &[(&str, String)],
-        body: Option<&serde_json::Value>,
+        body: Option<&B>,
     ) -> Result<ureq::http::Response<ureq::Body>, ProviderError> {
         let mut url = Url::parse(url).map_err(|e| failure(&format!("bad address: {e}")))?;
         for (key, value) in query {
@@ -259,12 +260,12 @@ impl Gitlab {
     }
 
     /// One request whose status must be a success.
-    fn call(
+    fn call<B: Serialize + ?Sized>(
         &self,
         method: &str,
         url: &str,
         query: &[(&str, String)],
-        body: Option<&serde_json::Value>,
+        body: Option<&B>,
     ) -> Result<ureq::http::Response<ureq::Body>, ProviderError> {
         let response = self.send(method, url, query, body)?;
         self.check(&response)?;
@@ -276,14 +277,14 @@ impl Gitlab {
         url: &str,
         query: &[(&str, String)],
     ) -> Result<ureq::http::Response<ureq::Body>, ProviderError> {
-        self.call("GET", url, query, None)
+        self.call("GET", url, query, None::<&()>)
     }
 
-    fn get_json(
+    fn get_json<T: serde::de::DeserializeOwned>(
         &self,
         url: &str,
         query: &[(&str, String)],
-    ) -> Result<serde_json::Value, ProviderError> {
+    ) -> Result<T, ProviderError> {
         read_json(self.get(url, query)?)
     }
 
@@ -362,18 +363,18 @@ impl Gitlab {
 
     /// Reads every page of a listing from `url`, up to `max_pages`, following `Link:
     /// rel="next"` on the API origin. Also says whether more pages remained.
-    fn pages(
+    fn pages<T: serde::de::DeserializeOwned>(
         &self,
         url: &str,
         query: &[(&str, String)],
-        mut keep_going: impl FnMut(&[serde_json::Value]) -> bool,
-    ) -> Result<(Vec<serde_json::Value>, bool), ProviderError> {
+        mut keep_going: impl FnMut(&[T]) -> bool,
+    ) -> Result<(Vec<T>, bool), ProviderError> {
         let mut url = url.to_owned();
         let mut first = true;
         let mut items = Vec::new();
         let mut more = false;
         for _ in 0..self.settings.max_pages {
-            let mut response = self.get(&url, if first { query } else { &[] })?;
+            let response = self.get(&url, if first { query } else { &[] })?;
             first = false;
             let next = next_link(response.headers().get("link").and_then(|v| v.to_str().ok()))
                 .filter(|next| same_origin(next, &self.api));
@@ -382,10 +383,7 @@ impl Gitlab {
                 .get("ratelimit-remaining")
                 .and_then(|value| value.to_str().ok())
                 == Some("0");
-            let page: Vec<serde_json::Value> = response
-                .body_mut()
-                .read_json()
-                .map_err(|e| failure(&format!("unreadable response: {e}")))?;
+            let page: Vec<T> = read_json(response)?;
             let go_on = keep_going(&page);
             items.extend(page);
             more = next.is_some();
@@ -401,13 +399,14 @@ impl Gitlab {
     /// scopes, and only `api` writes. A credential that answers no scopes (an OAuth token, a
     /// job token) does not say, so it is taken to write.
     fn token_writes(&self) -> bool {
-        let Ok(token) = self.get_json(&self.endpoint("/personal_access_tokens/self"), &[]) else {
+        let Ok(token) =
+            self.get_json::<TokenSelfDto>(&self.endpoint("/personal_access_tokens/self"), &[])
+        else {
             return true;
         };
         token
-            .get("scopes")
-            .and_then(serde_json::Value::as_array)
-            .is_none_or(|scopes| scopes.iter().any(|scope| scope.as_str() == Some("api")))
+            .scopes
+            .is_none_or(|scopes| scopes.iter().any(|scope| scope == "api"))
     }
 
     fn project_capabilities(&self) -> Result<TrackerCapabilities, ProviderError> {
@@ -418,33 +417,21 @@ impl Gitlab {
         {
             return Ok(capabilities.clone());
         }
-        let project = self.get_json(&self.project_url(), &[])?;
+        let project: ProjectDto = self.get_json(&self.project_url(), &[])?;
         // `internal` is every signed-in user of the instance: neither of the two answers.
-        let visibility = match project
-            .get("visibility")
-            .and_then(serde_json::Value::as_str)
-        {
+        let visibility = match project.visibility.as_deref() {
             Some("private") => "private",
             Some("public") => "public",
             _ => "unknown",
         };
-        let (labels, _) = self.pages(
+        let (labels, _) = self.pages::<LabelDto>(
             &format!("{}/labels", self.project_url()),
             &[("per_page", self.settings.page_size.to_string())],
             |_| true,
         )?;
-        let labels = labels
-            .iter()
-            .filter_map(|label| label.get("name")?.as_str().map(str::to_owned))
-            .collect();
-        let issues_enabled = project
-            .get("issues_enabled")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(true)
-            && project
-                .get("issues_access_level")
-                .and_then(serde_json::Value::as_str)
-                != Some("disabled");
+        let labels = labels.into_iter().map(|label| label.name).collect();
+        let issues_enabled = project.issues_enabled.unwrap_or(true)
+            && project.issues_access_level.as_deref() != Some("disabled");
         let writes = self.token_writes();
         let capabilities = TrackerCapabilities {
             comment: writes,
@@ -470,64 +457,62 @@ impl Gitlab {
     }
 
     /// One GraphQL request; GitLab answers errors inside a 200, so those fail too.
-    fn graphql(
+    fn graphql<V: Serialize, D: serde::de::DeserializeOwned>(
         &self,
         query: &str,
-        variables: serde_json::Value,
-    ) -> Result<serde_json::Value, ProviderError> {
-        let answer = read_json(self.call(
+        variables: V,
+    ) -> Result<Option<D>, ProviderError> {
+        let answer: GraphqlResponse<D> = read_json(self.call(
             "POST",
             &self.graphql_url(),
             &[],
-            Some(&serde_json::json!({ "query": query, "variables": variables })),
+            Some(&GraphqlRequest { query, variables }),
         )?)?;
-        if answer
-            .get("errors")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|errors| !errors.is_empty())
-        {
+        if answer.errors.is_some_and(|errors| !errors.is_empty()) {
             return Err(failure("GitLab refused the GraphQL request"));
         }
-        Ok(answer)
+        Ok(answer.data)
     }
 
     /// The parent of a task, which only GraphQL tells: `group/name#iid`.
     fn parent_of(&self, iid: u64) -> Option<String> {
-        let answer = self
+        let answer: ParentQueryData = self
             .graphql(
                 "query($path: ID!, $iid: String!) { project(fullPath: $path) { \
                  workItems(iid: $iid) { nodes { widgets { \
                  ... on WorkItemWidgetHierarchy { parent { iid namespace { fullPath } } } } } } } }",
-                serde_json::json!({ "path": self.settings.project, "iid": iid.to_string() }),
+                ParentQueryVariables {
+                    path: &self.settings.project,
+                    iid: iid.to_string(),
+                },
             )
-            .ok()?;
-        let widgets = answer
-            .pointer("/data/project/workItems/nodes/0/widgets")?
-            .as_array()?;
-        widgets.iter().find_map(|widget| {
-            let parent = widget.get("parent")?;
-            let iid = parent.get("iid")?.as_str()?;
+            .ok()??;
+        let nodes = answer.project?.work_items?.nodes?;
+        let widgets = nodes.into_iter().next()?.widgets?;
+        widgets.into_iter().find_map(|widget| {
+            let parent = widget.parent?;
+            let iid = parent.iid?;
             let path = parent
-                .pointer("/namespace/fullPath")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or(&self.settings.project);
+                .namespace
+                .and_then(|ns| ns.full_path)
+                .unwrap_or_else(|| self.settings.project.clone());
             Some(format!("{path}#{iid}"))
         })
     }
 
     /// Makes the task `child` (a global issue ID) a child of `parent` (another).
     fn attach(&self, child: u64, parent: u64) -> Result<(), ProviderError> {
-        let answer = self.graphql(
+        let answer: Option<AttachData> = self.graphql(
             "mutation($id: WorkItemID!, $parent: WorkItemID!) { workItemUpdate(input: \
              {id: $id, hierarchyWidget: {parentId: $parent}}) { errors } }",
-            serde_json::json!({
-                "id": format!("gid://gitlab/WorkItem/{child}"),
-                "parent": format!("gid://gitlab/WorkItem/{parent}"),
-            }),
+            AttachVariables {
+                id: format!("gid://gitlab/WorkItem/{child}"),
+                parent: format!("gid://gitlab/WorkItem/{parent}"),
+            },
         )?;
         let refused = answer
-            .pointer("/data/workItemUpdate/errors")
-            .and_then(serde_json::Value::as_array)
+            .and_then(|data| data.work_item_update)
+            .and_then(|update| update.errors)
             .is_none_or(|errors| !errors.is_empty());
         if refused {
             return Err(failure("GitLab refused to attach the child"));
@@ -537,21 +522,14 @@ impl Gitlab {
 
     /// The user ID of a project member by username, for assigning.
     fn member_id(&self, username: &str) -> Result<u64, ProviderError> {
-        let members = self.get_json(
+        let members: Vec<MemberDto> = self.get_json(
             &format!("{}/members/all", self.project_url()),
             &[("query", username.to_owned())],
         )?;
         members
-            .as_array()
             .into_iter()
-            .flatten()
-            .find(|member| {
-                member
-                    .get("username")
-                    .and_then(serde_json::Value::as_str)
-                    .is_some_and(|name| name.eq_ignore_ascii_case(username))
-            })
-            .and_then(|member| member.get("id")?.as_u64())
+            .find(|member| member.username.eq_ignore_ascii_case(username))
+            .map(|member| member.id)
             .ok_or_else(|| bad_value(&format!("GitLab has no member {username} in this project")))
     }
 
@@ -561,13 +539,15 @@ impl Gitlab {
             "GET",
             &format!("{}/members/all/{user_id}", self.project_url()),
             &[],
-            None,
+            None::<&()>,
         );
         match response {
-            Ok(response) if response.status().is_success() => read_json(response)
-                .ok()
-                .and_then(|member| member.get("access_level")?.as_u64())
-                .unwrap_or(0),
+            Ok(response) if response.status().is_success() => {
+                read_json::<MemberAccessDto>(response)
+                    .ok()
+                    .and_then(|member| member.access_level)
+                    .unwrap_or(0)
+            }
             _ => 0,
         }
     }
@@ -610,10 +590,10 @@ impl Gitlab {
         if let Some(since) = since {
             query.push(("updated_after", since.to_owned()));
         }
-        let (issues, more) = self.pages(&self.issues_url(), &query, |_| true)?;
+        let (issues, more) = self.pages::<IssueDto>(&self.issues_url(), &query, |_| true)?;
         let items = issues
-            .iter()
-            .filter_map(|issue| item_of(&self.settings.project, issue))
+            .into_iter()
+            .map(|issue| item_of(&self.settings.project, issue))
             .collect();
         Ok((items, more))
     }
@@ -628,7 +608,7 @@ impl Gitlab {
             self.project_url(),
             encode_segment(path)
         );
-        let response = self.send("GET", &url, &[("ref", "HEAD".to_owned())], None)?;
+        let response = self.send("GET", &url, &[("ref", "HEAD".to_owned())], None::<&()>)?;
         if response.status().as_u16() == 404 {
             return Ok(None);
         }
@@ -650,19 +630,18 @@ impl Gitlab {
                 ("per_page", "100".to_owned()),
                 ("page", page.to_string()),
             ];
-            let response = self.send("GET", &url, &query, None)?;
+            let response = self.send("GET", &url, &query, None::<&()>)?;
             if response.status().as_u16() == 404 {
                 break;
             }
             self.check(&response)?;
-            let listing = read_json(response)?;
-            let entries = listing.as_array().map_or(&[][..], Vec::as_slice);
-            files.extend(entries.iter().filter_map(|entry| {
-                let path = entry.get("path")?.as_str()?;
-                let blob = entry.get("type")?.as_str()? == "blob";
-                (blob && path.to_ascii_lowercase().ends_with(".md")).then(|| path.to_owned())
+            let entries: Vec<TreeEntryDto> = read_json(response)?;
+            let count = entries.len();
+            files.extend(entries.into_iter().filter_map(|entry| {
+                (entry.kind == "blob" && entry.path.to_ascii_lowercase().ends_with(".md"))
+                    .then_some(entry.path)
             }));
-            if entries.len() < 100 {
+            if count < 100 {
                 break;
             }
         }
@@ -740,9 +719,9 @@ impl Tracker for Gitlab {
             let iid = self.iid(&item)?;
             // A task takes no children; an issue that cannot be read takes none either.
             let kind = self
-                .get_json(&self.issue_url(iid), &[])
+                .get_json::<IssueTypeDto>(&self.issue_url(iid), &[])
                 .ok()
-                .and_then(|issue| Some(issue.get("issue_type")?.as_str()?.to_owned()));
+                .and_then(|issue| issue.issue_type);
             if kind.as_deref() != Some("issue") {
                 capabilities.children = "none".to_owned();
             }
@@ -752,10 +731,10 @@ impl Tracker for Gitlab {
 
     fn issue(&self, item: String) -> Result<TrackerIssue, ProviderError> {
         let iid = self.iid(&item)?;
-        let issue = self.get_json(&self.issue_url(iid), &[])?;
-        let mut read = issue_of(&self.settings.project, &issue)
-            .ok_or_else(|| failure("GitLab answered with an issue this provider cannot read"))?;
-        if issue.get("issue_type").and_then(serde_json::Value::as_str) == Some("task") {
+        let issue: IssueDto = self.get_json(&self.issue_url(iid), &[])?;
+        let is_task = issue.issue_type.as_deref() == Some("task");
+        let mut read = issue_of(&self.settings.project, issue);
+        if is_task {
             read.parent = self.parent_of(iid);
         }
         Ok(read)
@@ -773,7 +752,7 @@ impl Tracker for Gitlab {
         let since = request.since.as_deref();
         for iid in wanted {
             // Newest first, so a page that reaches the cursor is the last one read.
-            let (notes, _) = self.pages(
+            let (notes, _) = self.pages::<NoteDto>(
                 &format!("{}/notes", self.issue_url(iid)),
                 &[
                     ("order_by", "updated_at".to_owned()),
@@ -783,17 +762,16 @@ impl Tracker for Gitlab {
                 |page| {
                     page.iter().all(|note| {
                         since.is_none_or(|since| {
-                            note.get("updated_at")
-                                .and_then(serde_json::Value::as_str)
+                            note.updated_at
+                                .as_deref()
                                 .is_some_and(|updated| updated >= since)
                         })
                     })
                 },
             )?;
             let mut author: Option<Option<String>> = None;
-            for note in notes.iter().rev() {
-                let text = |key: &str| note.get(key).and_then(serde_json::Value::as_str);
-                let Some(updated) = text("updated_at") else {
+            for note in notes.into_iter().rev() {
+                let Some(updated) = note.updated_at.as_deref() else {
                     continue;
                 };
                 if since.is_some_and(|since| updated < since) {
@@ -803,49 +781,44 @@ impl Tracker for Gitlab {
                     cursor = Some(updated.to_owned());
                 }
                 // Label, assignee and state changes are notes too, written by GitLab.
-                if note.get("system").and_then(serde_json::Value::as_bool) == Some(true) {
+                if note.system == Some(true) {
                     continue;
                 }
                 let username = note
-                    .pointer("/author/username")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                let user_id = note
-                    .pointer("/author/id")
-                    .and_then(serde_json::Value::as_u64);
+                    .author
+                    .as_ref()
+                    .and_then(|author| author.username.as_deref())
+                    .unwrap_or_default()
+                    .to_owned();
+                let user_id = note.author.as_ref().and_then(|author| author.id);
                 let permitted = self
                     .settings
                     .reply_authors
                     .iter()
-                    .any(|allowed| allowed.eq_ignore_ascii_case(username))
+                    .any(|allowed| allowed.eq_ignore_ascii_case(&username))
                     || author
                         .get_or_insert_with(|| {
-                            self.get_json(&self.issue_url(iid), &[])
+                            self.get_json::<IssueAuthorDto>(&self.issue_url(iid), &[])
                                 .ok()
-                                .and_then(|issue| {
-                                    Some(issue.pointer("/author/username")?.as_str()?.to_owned())
-                                })
+                                .and_then(|issue| issue.author?.username)
                         })
                         .as_deref()
-                        .is_some_and(|author| author.eq_ignore_ascii_case(username))
+                        .is_some_and(|author| author.eq_ignore_ascii_case(&username))
                     || user_id.is_some_and(|id| {
                         *access.entry(id).or_insert_with(|| self.access_of(id))
                             >= self.settings.reply_min_access
                     });
+                let body = note.body.unwrap_or_default();
                 replies.push(Reply {
-                    id: note
-                        .get("id")
-                        .and_then(serde_json::Value::as_u64)
-                        .map(|id| id.to_string())
-                        .unwrap_or_default(),
+                    id: note.id.to_string(),
                     item: self.item_id(iid),
-                    author_id: username.to_owned(),
-                    author: username.to_owned(),
+                    author_id: username.clone(),
+                    author: username,
                     permitted,
                     // By the marker alone: the token may be a person's, whose replies count.
-                    own: text("body").is_some_and(|body| body.contains(MARKER_PREFIX)),
-                    body: text("body").unwrap_or_default().to_owned(),
-                    created: text("created_at").unwrap_or_default().to_owned(),
+                    own: body.contains(MARKER_PREFIX),
+                    body,
+                    created: note.created_at.unwrap_or_default(),
                 });
             }
         }
@@ -868,9 +841,9 @@ impl Tracker for Gitlab {
             .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.'))
             .collect();
         body.push_str(&format!("\n\n{MARKER_PREFIX}{marker} -->"));
-        let payload = serde_json::json!({ "body": body });
+        let payload = NoteBodyRequest { body: &body };
         let notes = format!("{}/notes", self.issue_url(iid));
-        let note = match &post.edit {
+        let note: PostedNoteDto = match &post.edit {
             Some(id) => {
                 if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
                     return Err(bad_value("a comment ID is a number"));
@@ -879,10 +852,7 @@ impl Tracker for Gitlab {
             }
             None => read_json(self.call("POST", &notes, &[], Some(&payload))?)?,
         };
-        let id = note
-            .get("id")
-            .and_then(serde_json::Value::as_u64)
-            .ok_or_else(|| failure("GitLab answered without a comment ID"))?;
+        let id = note.id;
         Ok(PostedComment {
             id: id.to_string(),
             url: self
@@ -909,34 +879,23 @@ impl Tracker for Gitlab {
                 )));
             }
         };
-        let mut changes = serde_json::Map::new();
+        let mut changes = UpdateIssueRequest::default();
         // GitLab takes labels as one comma-separated list, and ignores one the issue lacks.
         if !update.add_labels.is_empty() {
-            changes.insert("add_labels".to_owned(), update.add_labels.join(",").into());
+            changes.add_labels = Some(update.add_labels.join(","));
         }
         if !update.remove_labels.is_empty() {
-            changes.insert(
-                "remove_labels".to_owned(),
-                update.remove_labels.join(",").into(),
-            );
+            changes.remove_labels = Some(update.remove_labels.join(","));
         }
-        if let Some(event) = state_event {
-            changes.insert("state_event".to_owned(), event.into());
-        }
+        changes.state_event = state_event;
         if !update.add_assignees.is_empty() || !update.remove_assignees.is_empty() {
             // GitLab replaces the whole list, so the change starts from the issue's own.
-            let issue = self.get_json(&self.issue_url(iid), &[])?;
+            let issue: IssueAssigneesDto = self.get_json(&self.issue_url(iid), &[])?;
             let mut assignees: Vec<(u64, String)> = issue
-                .get("assignees")
-                .and_then(serde_json::Value::as_array)
+                .assignees
                 .into_iter()
                 .flatten()
-                .filter_map(|person| {
-                    Some((
-                        person.get("id")?.as_u64()?,
-                        person.get("username")?.as_str()?.to_owned(),
-                    ))
-                })
+                .filter_map(|person| Some((person.id?, person.username?)))
                 .collect();
             assignees.retain(|(_, name)| {
                 !update
@@ -952,24 +911,12 @@ impl Tracker for Gitlab {
                     assignees.push((self.member_id(name)?, name.clone()));
                 }
             }
-            changes.insert(
-                "assignee_ids".to_owned(),
-                assignees
-                    .iter()
-                    .map(|(id, _)| *id)
-                    .collect::<Vec<_>>()
-                    .into(),
-            );
+            changes.assignee_ids = Some(assignees.into_iter().map(|(id, _)| id).collect());
         }
         if changes.is_empty() {
             return Ok(());
         }
-        self.call(
-            "PUT",
-            &self.issue_url(iid),
-            &[],
-            Some(&serde_json::Value::Object(changes)),
-        )?;
+        self.call("PUT", &self.issue_url(iid), &[], Some(&changes))?;
         Ok(())
     }
 
@@ -985,12 +932,10 @@ impl Tracker for Gitlab {
         let parent = match spec.parent.as_deref() {
             Some(parent) => {
                 let iid = self.iid(parent)?;
-                self.get_json(&self.issue_url(iid), &[])
+                self.get_json::<IssueParentDto>(&self.issue_url(iid), &[])
                     .ok()
-                    .filter(|issue| {
-                        issue.get("issue_type").and_then(serde_json::Value::as_str) == Some("issue")
-                    })
-                    .and_then(|issue| Some((iid, issue.get("id")?.as_u64()?)))
+                    .filter(|issue| issue.issue_type.as_deref() == Some("issue"))
+                    .and_then(|issue| Some((iid, issue.id?)))
             }
             None => None,
         };
@@ -1001,21 +946,17 @@ impl Tracker for Gitlab {
             .filter(|label| capabilities.labels.contains(label))
             .map(String::as_str)
             .collect();
-        let mut payload = serde_json::json!({
-            "title": spec.title,
-            "description": spec.body,
-            "labels": labels.join(","),
-        });
-        if parent.is_some() {
-            payload["issue_type"] = "task".into();
-        }
-        let created = read_json(self.call("POST", &self.issues_url(), &[], Some(&payload))?)?;
-        let mut issue = issue_of(&self.settings.project, &created)
-            .ok_or_else(|| failure("GitLab answered with an issue this provider cannot read"))?;
-        if let (Some((parent_iid, parent_id)), Some(id)) = (
-            parent,
-            created.get("id").and_then(serde_json::Value::as_u64),
-        ) {
+        let payload = CreateIssueRequest {
+            title: &spec.title,
+            description: &spec.body,
+            labels: labels.join(","),
+            issue_type: parent.map(|_| "task"),
+        };
+        let created: IssueDto =
+            read_json(self.call("POST", &self.issues_url(), &[], Some(&payload))?)?;
+        let created_id = created.id;
+        let mut issue = issue_of(&self.settings.project, created);
+        if let (Some((parent_iid, parent_id)), Some(id)) = (parent, created_id) {
             // The task exists either way; the caller names its parent in text when unattached.
             if self.attach(id, parent_id).is_ok() {
                 issue.parent = Some(self.item_id(parent_iid));
@@ -1040,11 +981,11 @@ impl Tracker for Gitlab {
             "POST",
             &format!("{}/links", self.issue_url(from)),
             &[],
-            Some(&serde_json::json!({
-                "target_project_id": self.settings.project,
-                "target_issue_iid": to.to_string(),
-                "link_type": "relates_to",
-            })),
+            Some(&LinkIssueRequest {
+                target_project_id: &self.settings.project,
+                target_issue_iid: to.to_string(),
+                link_type: "relates_to",
+            }),
         )?;
         // Two issues already linked answer 409: the state asked for.
         if response.status().as_u16() == 409 {
@@ -1054,9 +995,216 @@ impl Tracker for Gitlab {
     }
 }
 
-fn read_json(
+#[derive(Deserialize)]
+struct TokenSelfDto {
+    scopes: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+struct ProjectDto {
+    visibility: Option<String>,
+    issues_enabled: Option<bool>,
+    issues_access_level: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct LabelDto {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct MemberDto {
+    id: u64,
+    username: String,
+}
+
+#[derive(Deserialize)]
+struct MemberAccessDto {
+    access_level: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct TreeEntryDto {
+    path: String,
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+#[derive(Deserialize)]
+struct UserDto {
+    id: Option<u64>,
+    username: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct IssueDto {
+    id: Option<u64>,
+    iid: u64,
+    title: String,
+    description: Option<String>,
+    state: Option<String>,
+    web_url: Option<String>,
+    labels: Option<Vec<String>>,
+    assignees: Option<Vec<UserDto>>,
+    author: Option<UserDto>,
+    issue_type: Option<String>,
+    updated_at: String,
+}
+
+#[derive(Deserialize)]
+struct IssueTypeDto {
+    issue_type: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct IssueAuthorDto {
+    author: Option<UserDto>,
+}
+
+#[derive(Deserialize)]
+struct IssueAssigneesDto {
+    assignees: Option<Vec<UserDto>>,
+}
+
+#[derive(Deserialize)]
+struct IssueParentDto {
+    id: Option<u64>,
+    issue_type: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct NoteDto {
+    id: u64,
+    body: Option<String>,
+    system: Option<bool>,
+    author: Option<UserDto>,
+    created_at: Option<String>,
+    updated_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PostedNoteDto {
+    id: u64,
+}
+
+#[derive(Serialize)]
+struct NoteBodyRequest<'a> {
+    body: &'a str,
+}
+
+#[derive(Default, Serialize)]
+struct UpdateIssueRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    add_labels: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remove_labels: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state_event: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    assignee_ids: Option<Vec<u64>>,
+}
+
+impl UpdateIssueRequest {
+    fn is_empty(&self) -> bool {
+        self.add_labels.is_none()
+            && self.remove_labels.is_none()
+            && self.state_event.is_none()
+            && self.assignee_ids.is_none()
+    }
+}
+
+#[derive(Serialize)]
+struct CreateIssueRequest<'a> {
+    title: &'a str,
+    description: &'a str,
+    labels: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    issue_type: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct LinkIssueRequest<'a> {
+    target_project_id: &'a str,
+    target_issue_iid: String,
+    link_type: &'static str,
+}
+
+#[derive(Serialize)]
+struct GraphqlRequest<'a, V> {
+    query: &'a str,
+    variables: V,
+}
+
+#[derive(Deserialize)]
+struct GraphqlResponse<D> {
+    data: Option<D>,
+    errors: Option<Vec<serde::de::IgnoredAny>>,
+}
+
+#[derive(Serialize)]
+struct ParentQueryVariables<'a> {
+    path: &'a str,
+    iid: String,
+}
+
+#[derive(Deserialize)]
+struct ParentQueryData {
+    project: Option<GraphqlProjectDto>,
+}
+
+#[derive(Deserialize)]
+struct GraphqlProjectDto {
+    #[serde(rename = "workItems")]
+    work_items: Option<WorkItemsConnectionDto>,
+}
+
+#[derive(Deserialize)]
+struct WorkItemsConnectionDto {
+    nodes: Option<Vec<WorkItemNodeDto>>,
+}
+
+#[derive(Deserialize)]
+struct WorkItemNodeDto {
+    widgets: Option<Vec<WorkItemWidgetDto>>,
+}
+
+#[derive(Deserialize)]
+struct WorkItemWidgetDto {
+    parent: Option<WorkItemParentDto>,
+}
+
+#[derive(Deserialize)]
+struct WorkItemParentDto {
+    iid: Option<String>,
+    namespace: Option<WorkItemNamespaceDto>,
+}
+
+#[derive(Deserialize)]
+struct WorkItemNamespaceDto {
+    #[serde(rename = "fullPath")]
+    full_path: Option<String>,
+}
+
+#[derive(Serialize)]
+struct AttachVariables {
+    id: String,
+    parent: String,
+}
+
+#[derive(Deserialize)]
+struct AttachData {
+    #[serde(rename = "workItemUpdate")]
+    work_item_update: Option<WorkItemUpdateDto>,
+}
+
+#[derive(Deserialize)]
+struct WorkItemUpdateDto {
+    errors: Option<Vec<serde::de::IgnoredAny>>,
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(
     mut response: ureq::http::Response<ureq::Body>,
-) -> Result<serde_json::Value, ProviderError> {
+) -> Result<T, ProviderError> {
     response
         .body_mut()
         .read_json()
@@ -1076,29 +1224,32 @@ fn encode_segment(text: &str) -> String {
     out
 }
 
-fn issue_of(project: &str, issue: &serde_json::Value) -> Option<TrackerIssue> {
-    let item = item_of(project, issue)?;
-    let username = |value: &serde_json::Value| value.get("username")?.as_str().map(str::to_owned);
-    Some(TrackerIssue {
+fn issue_of(project: &str, issue: IssueDto) -> TrackerIssue {
+    let native_id = issue.id.map(|id| id.to_string()).unwrap_or_default();
+    let state = match issue.state.as_deref() {
+        Some("closed") => "closed",
+        _ => "open",
+    }
+    .to_owned();
+    let assignees = issue
+        .assignees
+        .as_ref()
+        .map(|people| {
+            people
+                .iter()
+                .filter_map(|person| person.username.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    let item = item_of(project, issue);
+    TrackerIssue {
         id: item.id,
-        native_id: issue
-            .get("id")
-            .and_then(serde_json::Value::as_u64)
-            .map(|id| id.to_string())
-            .unwrap_or_default(),
+        native_id,
         title: item.title,
         body: item.body,
-        state: match issue.get("state").and_then(serde_json::Value::as_str) {
-            Some("closed") => "closed",
-            _ => "open",
-        }
-        .to_owned(),
+        state,
         labels: item.labels,
-        assignees: issue
-            .get("assignees")
-            .and_then(serde_json::Value::as_array)
-            .map(|people| people.iter().filter_map(username).collect())
-            .unwrap_or_default(),
+        assignees,
         url: item.url,
         updated: item.updated,
         parent: None,
@@ -1106,40 +1257,27 @@ fn issue_of(project: &str, issue: &serde_json::Value) -> Option<TrackerIssue> {
         priority: None,
         code: item.code,
         code_tag: item.code_tag,
-    })
+    }
 }
 
 fn bad_value(message: &str) -> ProviderError {
     ProviderError::new(Status::GUATIAO_ERR_BAD_VALUE, message)
 }
 
-fn item_of(project: &str, issue: &serde_json::Value) -> Option<SourceItem> {
-    let text = |key: &str| issue.get(key).and_then(serde_json::Value::as_str);
-    let iid = issue.get("iid")?.as_u64()?;
-    Some(SourceItem {
+fn item_of(project: &str, issue: IssueDto) -> SourceItem {
+    let iid = issue.iid;
+    SourceItem {
         id: format!("{project}#{iid}"),
-        title: text("title")?.to_owned(),
-        body: text("description").unwrap_or_default().to_owned(),
-        url: text("web_url").map(str::to_owned),
-        labels: issue
-            .get("labels")
-            .and_then(serde_json::Value::as_array)
-            .map(|labels| {
-                labels
-                    .iter()
-                    .filter_map(|label| label.as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default(),
-        author: issue
-            .pointer("/author/username")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned),
-        updated: text("updated_at")?.to_owned(),
+        title: issue.title,
+        body: issue.description.unwrap_or_default(),
+        url: issue.web_url,
+        labels: issue.labels.unwrap_or_default(),
+        author: issue.author.and_then(|author| author.username),
+        updated: issue.updated_at,
         code: Some(iid.to_string()),
         code_tag: Some("gl".to_owned()),
         event: None,
-    })
+    }
 }
 
 /// The `rel="next"` target of an RFC 8288 `Link` header.

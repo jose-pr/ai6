@@ -1092,3 +1092,34 @@ fn a_project_with_no_templates_has_none_and_a_refused_token_is_an_error() {
     let fake = serve(|_| vec![replay(BAD_TOKEN, &[])]);
     assert!(provider(&fake.base, "").issue_templates().is_err());
 }
+
+#[test]
+fn a_malformed_field_in_a_reply_is_refused() {
+    let fake = serve(|_| {
+        vec![
+            canned(200, r#"{"visibility": "public", "issues_enabled": "yes"}"#),
+            canned(200, "[]"),
+            canned(200, r#"{"scopes": ["api"]}"#),
+        ]
+    });
+    assert!(
+        provider(&fake.base, "").capabilities(None).is_err(),
+        "non-boolean issues_enabled must be refused"
+    );
+
+    let fake = serve(|_| {
+        vec![canned(
+            200,
+            r#"[{"id": "not-a-number", "body": "x", "updated_at": "2026-10-05T10:00:00.000Z"}]"#,
+        )]
+    });
+    assert!(
+        provider(&fake.base, "")
+            .replies(ReplyPoll {
+                items: vec!["o/r#12".to_owned()],
+                since: None,
+            })
+            .is_err(),
+        "non-numeric note id must be refused"
+    );
+}
