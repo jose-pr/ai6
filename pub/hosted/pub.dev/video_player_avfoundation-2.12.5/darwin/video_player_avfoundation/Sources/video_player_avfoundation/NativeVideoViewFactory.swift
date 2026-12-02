@@ -1,0 +1,69 @@
+// Copyright 2013 The Flutter Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+import Foundation
+
+#if os(iOS)
+  import Flutter
+#elseif os(macOS)
+  import FlutterMacOS
+#else
+  #error("Unsupported platform.")
+#endif
+
+/// A factory class responsible for creating native video views that can be embedded in a
+/// Flutter app.
+final class NativeVideoViewFactory: NSObject, FlutterPlatformViewFactory {
+  private let messenger: FlutterBinaryMessenger
+  private let playerByIdentifierProvider: (Int64) -> VideoPlayer?
+
+  /// Initializes a new instance of NativeVideoViewFactory with the given messenger and
+  /// a block that provides video players associated with their identifiers.
+  init(
+    messenger: FlutterBinaryMessenger,
+    playerByIdentifierProvider: @escaping (Int64) -> VideoPlayer?
+  ) {
+    self.messenger = messenger
+    self.playerByIdentifierProvider = playerByIdentifierProvider
+    super.init()
+  }
+
+  #if os(macOS)
+    func create(
+      withViewIdentifier viewIdentifier: Int64,
+      arguments: Any?
+    ) -> NSView {
+      return createNativeVideoView(arguments: arguments as! PlatformVideoViewCreationParams)
+    }
+  #elseif os(iOS)
+    func create(
+      withFrame frame: CGRect,
+      viewIdentifier: Int64,
+      arguments: Any?
+    ) -> FlutterPlatformView {
+      return createNativeVideoView(arguments: arguments as! PlatformVideoViewCreationParams)
+    }
+  #endif
+
+  // createArgsCodec's return value has different optionality on macOS vs iOS.
+  #if os(macOS)
+    func createArgsCodec() -> (FlutterMessageCodec & NSObjectProtocol)? {
+      return MessagesPigeonCodec.shared
+    }
+  #else
+    func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol {
+      return MessagesPigeonCodec.shared
+    }
+  #endif
+
+  /// Creates a native video view for the given arguments.
+  private func createNativeVideoView(
+    arguments args: PlatformVideoViewCreationParams
+  ) -> NativeVideoView {
+    // Ignore null, since that indicates the player was disposed before
+    // reaching this part of the bringup.
+    let player = playerByIdentifierProvider(args.playerId)
+    return NativeVideoView(player: player?.player)
+  }
+}
