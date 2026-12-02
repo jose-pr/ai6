@@ -974,3 +974,33 @@ fn a_credential_without_the_comment_permission_cannot_comment() {
         );
     }
 }
+
+#[test]
+fn a_malformed_field_in_a_reply_is_refused() {
+    let fake = serve(|_| {
+        vec![canned(
+            200,
+            r#"{"id": "10007", "key": "AI6-7", "fields": {"summary": "T", "description": 123, "updated": "2026-10-02T09:30:00.000+0000"}}"#,
+        )]
+    });
+    assert!(
+        cloud(&fake.base, "").issue("AI6-7".to_owned()).is_err(),
+        "numeric description must be refused"
+    );
+
+    let fake = serve(|_| {
+        vec![canned(
+            200,
+            r#"{"startAt": 0, "total": 1, "comments": [{"id": 123, "body": "x"}]}"#,
+        )]
+    });
+    assert!(
+        cloud(&fake.base, "")
+            .replies(ReplyPoll {
+                items: vec!["AI6-7".to_owned()],
+                since: None,
+            })
+            .is_err(),
+        "numeric comment id must be refused"
+    );
+}

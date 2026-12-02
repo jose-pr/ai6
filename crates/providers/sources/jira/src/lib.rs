@@ -22,6 +22,7 @@ use ai6::{
     SourceItem, SourcePoll, Tracker, TrackerCapabilities, TrackerIssue, TrackerLink, TrackerPost,
     TrackerUpdate, settled_cursor,
 };
+use serde::{Deserialize, Serialize};
 use url::Url;
 
 /// The provider ID an Operation names under `sources`.
@@ -264,12 +265,12 @@ impl Jira {
         })
     }
 
-    fn call(
+    fn call<B: Serialize + ?Sized>(
         &self,
         method: &str,
         url: &str,
         query: &[(&str, String)],
-        body: Option<&serde_json::Value>,
+        body: Option<&B>,
         rejected: &str,
     ) -> Result<ureq::http::Response<ureq::Body>, ProviderError> {
         let mut url = Url::parse(url).map_err(|e| failure(&format!("bad address: {e}")))?;
@@ -305,15 +306,15 @@ impl Jira {
         query: &[(&str, String)],
         rejected: &str,
     ) -> Result<ureq::http::Response<ureq::Body>, ProviderError> {
-        self.call("GET", url, query, None, rejected)
+        self.call("GET", url, query, None::<&()>, rejected)
     }
 
-    fn get_json(
+    fn get_json<T: serde::de::DeserializeOwned>(
         &self,
         url: &str,
         query: &[(&str, String)],
         rejected: &str,
-    ) -> Result<serde_json::Value, ProviderError> {
+    ) -> Result<T, ProviderError> {
         read_json(self.get(url, query, rejected)?)
     }
 
@@ -394,40 +395,32 @@ impl Jira {
         Ok(item)
     }
 
-    fn text(&self, body: &str) -> serde_json::Value {
+    fn text(&self, body: &str) -> JiraText {
         match self.settings.deployment {
-            Deployment::Cloud => adf::document(body),
-            Deployment::Server => serde_json::Value::String(body.to_owned()),
+            Deployment::Cloud => JiraText::Adf(adf::document(body)),
+            Deployment::Server => JiraText::Plain(body.to_owned()),
         }
     }
 
     /// The transitions open on `key`: ID, name and the category of the status it leads to.
     fn transitions(&self, key: &str) -> Result<Vec<(String, String, String)>, ProviderError> {
-        let listing = self.get_json(
+        let listing: TransitionsResponse = self.get_json(
             &self.api(&format!("/issue/{key}/transitions")),
             &[],
             &format!("Jira rejected listing the transitions of {key}"),
         )?;
         Ok(listing
-            .get("transitions")
-            .and_then(serde_json::Value::as_array)
-            .map(|transitions| {
-                transitions
-                    .iter()
-                    .filter_map(|transition| {
-                        Some((
-                            transition.get("id")?.as_str()?.to_owned(),
-                            transition.get("name")?.as_str()?.to_owned(),
-                            transition
-                                .pointer("/to/statusCategory/key")
-                                .and_then(serde_json::Value::as_str)
-                                .unwrap_or_default()
-                                .to_owned(),
-                        ))
-                    })
-                    .collect()
+            .transitions
+            .into_iter()
+            .map(|transition| {
+                let category = transition
+                    .to
+                    .and_then(|to| to.status_category)
+                    .and_then(|cat| cat.key)
+                    .unwrap_or_default();
+                (transition.id, transition.name, category)
             })
-            .unwrap_or_default())
+            .collect())
     }
 
     fn transition(&self, key: &str, wanted: &str) -> Result<(), ProviderError> {
@@ -454,7 +447,9 @@ impl Jira {
             "POST",
             &self.api(&format!("/issue/{key}/transitions")),
             &[],
-            Some(&serde_json::json!({ "transition": { "id": id } })),
+            Some(&TransitionRequest {
+                transition: IdRef { id },
+            }),
             &format!("Jira rejected the transition {wanted:?} on {key}"),
         )?;
         Ok(())
@@ -499,7 +494,7 @@ impl Jira {
         let Some(project) = &self.settings.project else {
             return true;
         };
-        self.get_json(
+        self.get_json::<PermissionsResponse>(
             &self.api("/mypermissions"),
             &[
                 ("projectKey", project.clone()),
@@ -508,11 +503,7 @@ impl Jira {
             "Jira rejected asking what the credential may do",
         )
         .ok()
-        .and_then(|reply| {
-            reply
-                .pointer("/permissions/ADD_COMMENTS/havePermission")?
-                .as_bool()
-        })
+        .and_then(|reply| reply.permissions?.add_comments?.have_permission)
         .unwrap_or(true)
     }
 
@@ -528,7 +519,7 @@ impl Jira {
         let mut subtask_type = None;
         let mut create = false;
         if let Some(project) = &self.settings.project {
-            let meta = self.get_json(
+            let meta = self.get_json::<CreateMetaResponse>(
                 &self.api(&format!("/issue/createmeta/{project}/issuetypes")),
                 &[],
                 &format!("Jira rejected asking for the issue types of {project}"),
@@ -538,40 +529,28 @@ impl Jira {
                 self.confirm_empty_search()?;
             }
             if let Ok(meta) = meta {
-                let types = meta
-                    .get("issueTypes")
-                    .or_else(|| meta.get("values"))
-                    .and_then(serde_json::Value::as_array)
-                    .map(Vec::as_slice)
-                    .unwrap_or_default();
+                let types = meta.issue_types.or(meta.values).unwrap_or_default();
                 create = !types.is_empty();
                 for kind in types {
-                    let Some(name) = kind.get("name").and_then(serde_json::Value::as_str) else {
+                    let Some(name) = kind.name else {
                         continue;
                     };
-                    if kind.get("subtask").and_then(serde_json::Value::as_bool) == Some(true) {
-                        subtask_type.get_or_insert_with(|| name.to_owned());
+                    if kind.subtask == Some(true) {
+                        subtask_type.get_or_insert(name);
                     } else {
-                        issue_types.push(name.to_owned());
+                        issue_types.push(name);
                     }
                 }
             }
         }
         let priorities = self
-            .get_json(
+            .get_json::<Vec<PriorityDto>>(
                 &self.api("/priority"),
                 &[],
                 "Jira rejected listing the priorities",
             )
             .ok()
-            .and_then(|list| {
-                Some(
-                    list.as_array()?
-                        .iter()
-                        .filter_map(|p| p.get("name")?.as_str().map(str::to_owned))
-                        .collect::<Vec<_>>(),
-                )
-            })
+            .map(|list| list.into_iter().map(|p| p.name).collect())
             .unwrap_or_default();
         let children = match (self.settings.deployment, &subtask_type) {
             (Deployment::Cloud, _) => "parent",
@@ -646,33 +625,22 @@ impl Jira {
                 }
                 Deployment::Server => page_query.push(("startAt", start_at.to_string())),
             }
-            let mut response = self.get(
+            let response = self.get(
                 &url,
                 &page_query,
                 "Jira rejected the search (check `jql`, `project` and the labels)",
             )?;
-            let body: serde_json::Value = response
-                .body_mut()
-                .read_json()
-                .map_err(|e| failure(&format!("unreadable response: {e}")))?;
-            let issues = body
-                .get("issues")
-                .and_then(serde_json::Value::as_array)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            items.extend(issues.iter().filter_map(|issue| self.item_of(issue)));
+            let body: SearchResponse = read_json(response)?;
+            let page_count = body.issues.len() as u64;
+            items.extend(body.issues.into_iter().map(|issue| self.item_of(issue)));
             let more = match self.settings.deployment {
                 Deployment::Cloud => {
-                    page_token = body
-                        .get("nextPageToken")
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::to_owned);
+                    page_token = body.next_page_token;
                     page_token.is_some()
                 }
                 Deployment::Server => {
-                    start_at += issues.len() as u64;
-                    let total = body.get("total").and_then(serde_json::Value::as_u64);
-                    !issues.is_empty() && total.is_some_and(|total| start_at < total)
+                    start_at += page_count;
+                    page_count > 0 && body.total.is_some_and(|total| start_at < total)
                 }
             };
             remaining = more;
@@ -775,13 +743,12 @@ impl Tracker for Jira {
 
     fn issue(&self, item: String) -> Result<TrackerIssue, ProviderError> {
         let key = self.key(&item)?;
-        let issue = self.get_json(
+        let issue: IssueDto = self.get_json(
             &self.api(&format!("/issue/{key}")),
             &[("fields", ISSUE_FIELDS.to_owned())],
             &format!("Jira rejected reading {key}"),
         )?;
-        self.issue_of(&issue)
-            .ok_or_else(|| failure("Jira answered with an issue this provider cannot read"))
+        Ok(self.issue_of(issue))
     }
 
     fn replies(&self, request: ReplyPoll) -> Result<ReplyBatch, ProviderError> {
@@ -799,7 +766,7 @@ impl Tracker for Jira {
             let mut who: Option<Vec<String>> = None;
             let mut start_at = 0_u64;
             for _ in 0..self.settings.max_pages {
-                let page = self.get_json(
+                let page: CommentsResponse = self.get_json(
                     &self.api(&format!("/issue/{key}/comment")),
                     &[
                         ("orderBy", "created".to_owned()),
@@ -809,21 +776,14 @@ impl Tracker for Jira {
                     ],
                     &format!("Jira rejected listing the comments on {key}"),
                 )?;
-                let comments = page
-                    .get("comments")
-                    .and_then(serde_json::Value::as_array)
-                    .map(Vec::as_slice)
-                    .unwrap_or_default();
-                for comment in comments {
-                    let text = |value: &serde_json::Value, key: &str| {
-                        value
-                            .get(key)
-                            .and_then(serde_json::Value::as_str)
-                            .map(str::to_owned)
-                    };
-                    let updated = text(comment, "updated")
-                        .or_else(|| text(comment, "created"))
-                        .unwrap_or_default();
+                let count = page.comments.len() as u64;
+                for comment in page.comments {
+                    let updated = comment
+                        .updated
+                        .as_deref()
+                        .or(comment.created.as_deref())
+                        .unwrap_or_default()
+                        .to_owned();
                     if request
                         .since
                         .as_deref()
@@ -832,10 +792,10 @@ impl Tracker for Jira {
                         continue;
                     }
                     if cursor.as_deref().is_none_or(|c| is_after(&updated, c)) {
-                        cursor = Some(updated.clone());
+                        cursor = Some(updated);
                     }
-                    let author = comment.get("author").cloned().unwrap_or_default();
-                    let author_id = person_id(&author).unwrap_or_default();
+                    let author = comment.author;
+                    let author_id = author.as_ref().and_then(person_id).unwrap_or_default();
                     let permitted = self.settings.reply_authors.contains(&author_id) || {
                         if who.is_none() {
                             who = Some(self.reporter_and_assignee(key));
@@ -843,29 +803,23 @@ impl Tracker for Jira {
                         who.as_deref()
                             .is_some_and(|people| people.contains(&author_id))
                     };
-                    let body = match comment.get("body") {
-                        Some(serde_json::Value::String(text)) => text.clone(),
-                        Some(document @ serde_json::Value::Object(_)) => adf::text(document),
-                        _ => String::new(),
-                    };
+                    let body = comment.body.map(JiraText::into_text).unwrap_or_default();
+                    let own = is_ai6_comment(comment.properties.as_deref());
                     replies.push(Reply {
-                        id: comment
-                            .get("id")
-                            .and_then(serde_json::Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
+                        id: comment.id,
                         item: key.to_owned(),
                         permitted: permitted && !author_id.is_empty(),
-                        own: is_ai6_comment(comment),
+                        own,
                         author_id,
-                        author: text(&author, "displayName").unwrap_or_default(),
+                        author: author
+                            .and_then(|person| person.display_name)
+                            .unwrap_or_default(),
                         body,
-                        created: text(comment, "created").unwrap_or_default(),
+                        created: comment.created.unwrap_or_default(),
                     });
                 }
-                start_at += comments.len() as u64;
-                let total = page.get("total").and_then(serde_json::Value::as_u64);
-                if comments.is_empty() || total.is_none_or(|total| start_at >= total) {
+                start_at += count;
+                if count == 0 || page.total.is_none_or(|total| start_at >= total) {
                     break;
                 }
             }
@@ -882,7 +836,7 @@ impl Tracker for Jira {
             ));
         }
         let rejected = format!("Jira rejected the comment on {key}");
-        let comment = match &post.edit {
+        let comment: CreatedCommentResponse = match &post.edit {
             Some(id) => {
                 if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
                     return Err(bad_value("a comment ID is a number"));
@@ -892,7 +846,9 @@ impl Tracker for Jira {
                     "PUT",
                     &self.api(&format!("/issue/{key}/comment/{id}")),
                     &[],
-                    Some(&serde_json::json!({ "body": self.text(&post.body) })),
+                    Some(&EditCommentRequest {
+                        body: self.text(&post.body),
+                    }),
                     &rejected,
                 )?)?
             }
@@ -900,21 +856,19 @@ impl Tracker for Jira {
                 "POST",
                 &self.api(&format!("/issue/{key}/comment")),
                 &[],
-                Some(&serde_json::json!({
-                    "body": self.text(&post.body),
-                    "properties": [{
-                        "key": COMMENT_PROPERTY,
-                        "value": { "marker": post.marker.as_deref().unwrap_or("comment") },
+                Some(&CreateCommentRequest {
+                    body: self.text(&post.body),
+                    properties: [CommentPropertyOut {
+                        key: COMMENT_PROPERTY,
+                        value: MarkerValue {
+                            marker: post.marker.as_deref().unwrap_or("comment"),
+                        },
                     }],
-                })),
+                }),
                 &rejected,
             )?)?,
         };
-        let id = comment
-            .get("id")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| failure("Jira answered without a comment ID"))?
-            .to_owned();
+        let id = comment.id;
         Ok(PostedComment {
             url: Some(format!(
                 "{}/browse/{key}?focusedCommentId={id}",
@@ -927,38 +881,48 @@ impl Tracker for Jira {
     fn update(&self, update: TrackerUpdate) -> Result<(), ProviderError> {
         let key = self.key(&update.item)?;
         if !update.add_labels.is_empty() || !update.remove_labels.is_empty() {
-            let edits: Vec<serde_json::Value> = update
+            let edits: Vec<LabelEdit> = update
                 .add_labels
                 .iter()
-                .map(|label| serde_json::json!({ "add": jira_label(label) }))
+                .map(|label| LabelEdit::Add(jira_label(label)))
                 .chain(
                     update
                         .remove_labels
                         .iter()
-                        .map(|label| serde_json::json!({ "remove": jira_label(label) })),
+                        .map(|label| LabelEdit::Remove(jira_label(label))),
                 )
                 .collect();
             self.call(
                 "PUT",
                 &self.api(&format!("/issue/{key}")),
                 &[],
-                Some(&serde_json::json!({ "update": { "labels": edits } })),
+                Some(&UpdateLabelsRequest {
+                    update: LabelsUpdateField { labels: edits },
+                }),
                 &format!("Jira rejected the labels of {key}"),
             )?;
         }
         if update.add_assignees.len() > 1 {
             return Err(bad_value("a Jira issue has one assignee"));
         }
-        let assignee_field = match self.settings.deployment {
-            Deployment::Cloud => "accountId",
-            Deployment::Server => "name",
-        };
+        fn assignee_request<'a>(
+            deployment: &Deployment,
+            person: Option<&'a str>,
+        ) -> AssigneeRequest<'a> {
+            match deployment {
+                Deployment::Cloud => AssigneeRequest::Cloud { account_id: person },
+                Deployment::Server => AssigneeRequest::Server { name: person },
+            }
+        }
         if let Some(person) = update.add_assignees.first() {
             self.call(
                 "PUT",
                 &self.api(&format!("/issue/{key}/assignee")),
                 &[],
-                Some(&serde_json::json!({ (assignee_field): person })),
+                Some(&assignee_request(
+                    &self.settings.deployment,
+                    Some(person.as_str()),
+                )),
                 &format!("Jira rejected the assignee of {key}"),
             )?;
         } else if !update.remove_assignees.is_empty() {
@@ -966,7 +930,7 @@ impl Tracker for Jira {
                 "PUT",
                 &self.api(&format!("/issue/{key}/assignee")),
                 &[],
-                Some(&serde_json::json!({ (assignee_field): null })),
+                Some(&assignee_request(&self.settings.deployment, None)),
                 &format!("Jira rejected clearing the assignee of {key}"),
             )?;
         }
@@ -1002,7 +966,9 @@ impl Tracker for Jira {
                     "POST",
                     &self.api(&format!("/issue/{key}/transitions")),
                     &[],
-                    Some(&serde_json::json!({ "transition": { "id": id } })),
+                    Some(&TransitionRequest {
+                        transition: IdRef { id },
+                    }),
                     &format!("Jira rejected the transition to {state} on {key}"),
                 )?;
             }
@@ -1066,41 +1032,34 @@ impl Tracker for Jira {
                 _ => (standard, false),
             },
         };
-        let mut fields = serde_json::json!({
-            "project": { "key": project },
-            "summary": summary_of(&spec.title),
-            "issuetype": { "name": kind },
-            "labels": spec.labels.iter().map(|label| jira_label(label)).collect::<Vec<_>>(),
-        });
-        if !spec.body.trim().is_empty() {
-            fields["description"] = self.text(&spec.body);
-        }
         let priorities = &discovered.capabilities.priorities;
-        if let Some(priority) = spec
-            .priority
-            .as_ref()
-            .filter(|priority| priorities.is_empty() || priorities.contains(priority))
-        {
-            fields["priority"] = serde_json::json!({ "name": priority });
-        }
-        if let Some(parent) = parent.filter(|_| attach) {
-            fields["parent"] = serde_json::json!({ "key": parent });
-        }
-        let created = read_json(self.call(
+        let fields = CreateIssueFields {
+            project: KeyRef { key: project },
+            summary: summary_of(&spec.title),
+            issuetype: NameRef { name: kind },
+            labels: spec.labels.iter().map(|label| jira_label(label)).collect(),
+            description: (!spec.body.trim().is_empty()).then(|| self.text(&spec.body)),
+            priority: spec
+                .priority
+                .as_deref()
+                .filter(|priority| {
+                    priorities.is_empty() || priorities.iter().any(|p| p == priority)
+                })
+                .map(|name| NameRefRef { name }),
+            parent: parent.filter(|_| attach).map(|key| KeyRef { key }),
+        };
+        let created: CreatedIssueResponse = read_json(self.call(
             "POST",
             &self.api("/issue"),
             &[],
-            Some(&serde_json::json!({ "fields": fields })),
+            Some(&CreateIssueRequest { fields }),
             "Jira rejected the new issue (check its type, labels and priority)",
         )?)?;
-        let key = created
-            .get("key")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| failure("Jira answered without an issue key"))?;
+        let key = created.key;
         if let Some(parent) = parent.filter(|_| !attach) {
-            self.link_issues(key, parent, "the child")?;
+            self.link_issues(&key, parent, "the child")?;
         }
-        self.issue(key.to_owned())
+        self.issue(key)
     }
 
     fn link(&self, link: TrackerLink) -> Result<(), ProviderError> {
@@ -1117,10 +1076,10 @@ impl Tracker for Jira {
                     "POST",
                     &self.api(&format!("/issue/{from}/remotelink")),
                     &[],
-                    Some(&serde_json::json!({
-                        "relationship": link.relation,
-                        "object": { "url": url, "title": url },
-                    })),
+                    Some(&RemoteLinkRequest {
+                        relationship: &link.relation,
+                        object: RemoteLinkObject { url, title: url },
+                    }),
                     &format!("Jira rejected the remote link on {from}"),
                 )?;
             }
@@ -1130,9 +1089,317 @@ impl Tracker for Jira {
     }
 }
 
-fn read_json(
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+enum JiraText {
+    Plain(String),
+    Adf(adf::Document),
+}
+
+impl JiraText {
+    fn into_text(self) -> String {
+        match self {
+            Self::Plain(text) => text,
+            Self::Adf(document) => adf::text(&document),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct TransitionsResponse {
+    #[serde(default)]
+    transitions: Vec<TransitionDto>,
+}
+
+#[derive(Deserialize)]
+struct TransitionDto {
+    id: String,
+    name: String,
+    to: Option<TransitionTargetDto>,
+}
+
+#[derive(Deserialize)]
+struct TransitionTargetDto {
+    #[serde(rename = "statusCategory")]
+    status_category: Option<StatusCategoryDto>,
+}
+
+#[derive(Deserialize)]
+struct StatusCategoryDto {
+    key: Option<String>,
+}
+
+#[derive(Serialize)]
+struct TransitionRequest<'a> {
+    transition: IdRef<'a>,
+}
+
+#[derive(Serialize)]
+struct IdRef<'a> {
+    id: &'a str,
+}
+
+#[derive(Deserialize)]
+struct PermissionsResponse {
+    permissions: Option<PermissionsDto>,
+}
+
+#[derive(Deserialize)]
+struct PermissionsDto {
+    #[serde(rename = "ADD_COMMENTS")]
+    add_comments: Option<PermissionEntryDto>,
+}
+
+#[derive(Deserialize)]
+struct PermissionEntryDto {
+    #[serde(rename = "havePermission")]
+    have_permission: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct CreateMetaResponse {
+    #[serde(rename = "issueTypes")]
+    issue_types: Option<Vec<IssueTypeMetaDto>>,
+    values: Option<Vec<IssueTypeMetaDto>>,
+}
+
+#[derive(Deserialize)]
+struct IssueTypeMetaDto {
+    name: Option<String>,
+    subtask: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct PriorityDto {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct SearchResponse {
+    #[serde(default)]
+    issues: Vec<IssueDto>,
+    #[serde(rename = "nextPageToken")]
+    next_page_token: Option<String>,
+    total: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct PersonDto {
+    #[serde(rename = "accountId")]
+    account_id: Option<String>,
+    key: Option<String>,
+    name: Option<String>,
+    #[serde(rename = "displayName")]
+    display_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct StatusDto {
+    #[serde(rename = "statusCategory")]
+    status_category: Option<StatusCategoryDto>,
+}
+
+#[derive(Deserialize)]
+struct KeyDto {
+    key: String,
+}
+
+#[derive(Deserialize)]
+struct NameDto {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct IssueDto {
+    id: Option<String>,
+    key: String,
+    fields: IssueFieldsDto,
+}
+
+#[derive(Deserialize)]
+struct IssueFieldsDto {
+    summary: String,
+    description: Option<JiraText>,
+    labels: Option<Vec<String>>,
+    reporter: Option<PersonDto>,
+    assignee: Option<PersonDto>,
+    updated: String,
+    status: Option<StatusDto>,
+    parent: Option<KeyDto>,
+    priority: Option<NameDto>,
+}
+
+#[derive(Deserialize)]
+struct IssueTypeWrapper {
+    fields: Option<IssueTypeFields>,
+}
+
+#[derive(Deserialize)]
+struct IssueTypeFields {
+    issuetype: Option<IssueTypeDto>,
+}
+
+#[derive(Deserialize)]
+struct IssueTypeDto {
+    #[serde(rename = "hierarchyLevel")]
+    hierarchy_level: Option<i64>,
+    subtask: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct IssuePeopleWrapper {
+    fields: Option<IssuePeopleFields>,
+}
+
+#[derive(Deserialize)]
+struct IssuePeopleFields {
+    reporter: Option<PersonDto>,
+    assignee: Option<PersonDto>,
+}
+
+#[derive(Deserialize)]
+struct CommentsResponse {
+    #[serde(default)]
+    comments: Vec<CommentDto>,
+    total: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct CommentDto {
+    id: String,
+    author: Option<PersonDto>,
+    body: Option<JiraText>,
+    properties: Option<Vec<CommentPropertyDto>>,
+    created: Option<String>,
+    updated: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CommentPropertyDto {
+    key: String,
+}
+
+#[derive(Deserialize)]
+struct CreatedCommentResponse {
+    id: String,
+}
+
+#[derive(Serialize)]
+struct EditCommentRequest {
+    body: JiraText,
+}
+
+#[derive(Serialize)]
+struct CreateCommentRequest<'a> {
+    body: JiraText,
+    properties: [CommentPropertyOut<'a>; 1],
+}
+
+#[derive(Serialize)]
+struct CommentPropertyOut<'a> {
+    key: &'static str,
+    value: MarkerValue<'a>,
+}
+
+#[derive(Serialize)]
+struct MarkerValue<'a> {
+    marker: &'a str,
+}
+
+#[derive(Serialize)]
+struct UpdateLabelsRequest {
+    update: LabelsUpdateField,
+}
+
+#[derive(Serialize)]
+struct LabelsUpdateField {
+    labels: Vec<LabelEdit>,
+}
+
+#[derive(Serialize)]
+enum LabelEdit {
+    #[serde(rename = "add")]
+    Add(String),
+    #[serde(rename = "remove")]
+    Remove(String),
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum AssigneeRequest<'a> {
+    Cloud {
+        #[serde(rename = "accountId")]
+        account_id: Option<&'a str>,
+    },
+    Server {
+        name: Option<&'a str>,
+    },
+}
+
+#[derive(Serialize)]
+struct CreateIssueRequest<'a> {
+    fields: CreateIssueFields<'a>,
+}
+
+#[derive(Serialize)]
+struct CreateIssueFields<'a> {
+    project: KeyRef<'a>,
+    summary: String,
+    issuetype: NameRef,
+    labels: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<JiraText>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    priority: Option<NameRefRef<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent: Option<KeyRef<'a>>,
+}
+
+#[derive(Serialize)]
+struct KeyRef<'a> {
+    key: &'a str,
+}
+
+#[derive(Serialize)]
+struct NameRef {
+    name: String,
+}
+
+#[derive(Serialize)]
+struct NameRefRef<'a> {
+    name: &'a str,
+}
+
+#[derive(Deserialize)]
+struct CreatedIssueResponse {
+    key: String,
+}
+
+#[derive(Serialize)]
+struct IssueLinkRequest<'a> {
+    #[serde(rename = "type")]
+    kind: NameRefRef<'a>,
+    #[serde(rename = "inwardIssue")]
+    inward_issue: KeyRef<'a>,
+    #[serde(rename = "outwardIssue")]
+    outward_issue: KeyRef<'a>,
+}
+
+#[derive(Serialize)]
+struct RemoteLinkRequest<'a> {
+    relationship: &'a str,
+    object: RemoteLinkObject<'a>,
+}
+
+#[derive(Serialize)]
+struct RemoteLinkObject<'a> {
+    url: &'a str,
+    title: &'a str,
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(
     mut response: ureq::http::Response<ureq::Body>,
-) -> Result<serde_json::Value, ProviderError> {
+) -> Result<T, ProviderError> {
     response
         .body_mut()
         .read_json()
@@ -1145,26 +1412,21 @@ fn read_json(
 const COMMENT_PROPERTY: &str = "dev.coqui.ai6";
 
 /// Whether AI6 wrote `comment`, read with `expand=properties`.
-fn is_ai6_comment(comment: &serde_json::Value) -> bool {
-    comment
-        .get("properties")
-        .and_then(serde_json::Value::as_array)
-        .is_some_and(|properties| {
-            properties.iter().any(|property| {
-                property.get("key").and_then(serde_json::Value::as_str) == Some(COMMENT_PROPERTY)
-            })
-        })
+fn is_ai6_comment(properties: Option<&[CommentPropertyDto]>) -> bool {
+    properties.is_some_and(|properties| {
+        properties
+            .iter()
+            .any(|property| property.key == COMMENT_PROPERTY)
+    })
 }
 
 /// A person's stable ID: the Cloud account ID, else the Server user key or name.
-fn person_id(person: &serde_json::Value) -> Option<String> {
-    ["accountId", "key", "name"].iter().find_map(|key| {
-        person
-            .get(key)?
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .map(str::to_owned)
-    })
+fn person_id(person: &PersonDto) -> Option<String> {
+    [&person.account_id, &person.key, &person.name]
+        .into_iter()
+        .flatten()
+        .find(|id| !id.is_empty())
+        .cloned()
 }
 
 /// A title as a summary: one line of at most [`SUMMARY_BYTES`], cut on a character boundary.
@@ -1208,11 +1470,13 @@ impl Jira {
             "POST",
             &self.api("/issueLink"),
             &[],
-            Some(&serde_json::json!({
-                "type": { "name": self.settings.link_type },
-                "inwardIssue": { "key": from },
-                "outwardIssue": { "key": to },
-            })),
+            Some(&IssueLinkRequest {
+                kind: NameRefRef {
+                    name: &self.settings.link_type,
+                },
+                inward_issue: KeyRef { key: from },
+                outward_issue: KeyRef { key: to },
+            }),
             &format!(
                 "Jira rejected {what} from {from} to {to} (check `link_type`: {})",
                 self.settings.link_type
@@ -1223,18 +1487,17 @@ impl Jira {
 
     /// An issue's level: above 0 an epic, 0 a standard issue, below 0 a sub-task.
     fn hierarchy_level(&self, key: &str) -> Result<i64, ProviderError> {
-        let issue = self.get_json(
+        let issue: IssueTypeWrapper = self.get_json(
             &self.api(&format!("/issue/{key}")),
             &[("fields", "issuetype".to_owned())],
             &format!("Jira rejected reading {key}"),
         )?;
-        let kind = issue.pointer("/fields/issuetype");
+        let kind = issue.fields.and_then(|fields| fields.issuetype);
         Ok(kind
-            .and_then(|kind| kind.get("hierarchyLevel"))
-            .and_then(serde_json::Value::as_i64)
+            .as_ref()
+            .and_then(|kind| kind.hierarchy_level)
             .unwrap_or_else(|| {
-                let subtask = kind.and_then(|kind| kind.get("subtask"));
-                if subtask.and_then(serde_json::Value::as_bool) == Some(true) {
+                if kind.and_then(|kind| kind.subtask) == Some(true) {
                     -1
                 } else {
                     0
@@ -1244,58 +1507,67 @@ impl Jira {
 
     /// The reporter's and assignee's IDs: the people who may answer for an issue.
     fn reporter_and_assignee(&self, key: &str) -> Vec<String> {
-        self.get_json(
+        self.get_json::<IssuePeopleWrapper>(
             &self.api(&format!("/issue/{key}")),
             &[("fields", "reporter,assignee".to_owned())],
             &format!("Jira rejected reading {key}"),
         )
         .ok()
-        .map(|issue| {
-            ["reporter", "assignee"]
-                .iter()
-                .filter_map(|field| person_id(issue.pointer(&format!("/fields/{field}"))?))
+        .and_then(|issue| issue.fields)
+        .map(|fields| {
+            [fields.reporter, fields.assignee]
+                .into_iter()
+                .flatten()
+                .filter_map(|person| person_id(&person))
                 .collect()
         })
         .unwrap_or_default()
     }
 
-    fn issue_of(&self, issue: &serde_json::Value) -> Option<TrackerIssue> {
-        let item = self.item_of(issue)?;
-        let fields = issue.get("fields")?;
-        let done = fields
-            .pointer("/status/statusCategory/key")
-            .and_then(serde_json::Value::as_str)
+    fn issue_of(&self, issue: IssueDto) -> TrackerIssue {
+        let native_id = issue.id.clone().unwrap_or_default();
+        let done = issue
+            .fields
+            .status
+            .as_ref()
+            .and_then(|status| status.status_category.as_ref())
+            .and_then(|cat| cat.key.as_deref())
             == Some("done");
-        Some(TrackerIssue {
+        let assignees = issue
+            .fields
+            .assignee
+            .as_ref()
+            .and_then(person_id)
+            .into_iter()
+            .collect();
+        let parent = issue
+            .fields
+            .parent
+            .as_ref()
+            .map(|parent| parent.key.clone());
+        let author_id = issue.fields.reporter.as_ref().and_then(person_id);
+        let priority = issue
+            .fields
+            .priority
+            .as_ref()
+            .map(|priority| priority.name.clone());
+        let item = self.item_of(issue);
+        TrackerIssue {
             id: item.id,
-            native_id: issue
-                .get("id")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
+            native_id,
             title: item.title,
             body: item.body,
             state: if done { "closed" } else { "open" }.to_owned(),
             labels: item.labels,
-            assignees: fields
-                .get("assignee")
-                .and_then(person_id)
-                .into_iter()
-                .collect(),
+            assignees,
             url: item.url,
             updated: item.updated,
-            parent: fields
-                .pointer("/parent/key")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned),
-            author_id: fields.get("reporter").and_then(person_id),
-            priority: fields
-                .pointer("/priority/name")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned),
+            parent,
+            author_id,
+            priority,
             code: item.code,
             code_tag: item.code_tag,
-        })
+        }
     }
 }
 
@@ -1311,42 +1583,31 @@ fn bad_value(message: &str) -> ProviderError {
 }
 
 impl Jira {
-    fn item_of(&self, issue: &serde_json::Value) -> Option<SourceItem> {
-        let key = issue.get("key")?.as_str()?;
-        let fields = issue.get("fields")?;
-        let description = match fields.get("description") {
-            Some(serde_json::Value::String(text)) => text.clone(),
-            Some(document @ serde_json::Value::Object(_)) => adf::text(document),
-            _ => String::new(),
-        };
-        Some(SourceItem {
-            id: key.to_owned(),
-            title: fields.get("summary")?.as_str()?.to_owned(),
+    fn item_of(&self, issue: IssueDto) -> SourceItem {
+        let key = issue.key;
+        let description = issue
+            .fields
+            .description
+            .map(JiraText::into_text)
+            .unwrap_or_default();
+        SourceItem {
+            id: key.clone(),
+            title: issue.fields.summary,
             body: description,
             url: Some(format!(
                 "{}/browse/{key}",
                 self.site.as_str().trim_end_matches('/')
             )),
-            labels: fields
-                .get("labels")
-                .and_then(serde_json::Value::as_array)
-                .map(|labels| {
-                    labels
-                        .iter()
-                        .filter_map(|label| label.as_str().map(str::to_owned))
-                        .collect()
-                })
-                .unwrap_or_default(),
-            author: fields
-                .get("reporter")
-                .and_then(|reporter| reporter.get("displayName"))
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned),
-            updated: fields.get("updated")?.as_str()?.to_owned(),
-            code: Some(key.to_owned()),
+            labels: issue.fields.labels.unwrap_or_default(),
+            author: issue
+                .fields
+                .reporter
+                .and_then(|reporter| reporter.display_name),
+            updated: issue.fields.updated,
+            code: Some(key),
             code_tag: None,
             event: None,
-        })
+        }
     }
 }
 

@@ -1,72 +1,344 @@
 //! Atlassian Document Format: Jira Cloud's rich text, reduced to plain text and back.
 
-use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Deserializer, Serialize};
+
+/// A Jira Atlassian Document Format (ADF) document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Document {
+    #[serde(rename = "type")]
+    kind: DocType,
+    #[serde(default = "default_version")]
+    version: u8,
+    #[serde(default, deserialize_with = "null_as_default")]
+    content: Vec<Node>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum DocType {
+    #[serde(rename = "doc")]
+    Doc,
+}
+
+fn default_version() -> u8 {
+    1
+}
+
+fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum Node {
+    Known(KnownNode),
+    Extension(ExtensionNode),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+enum KnownNode {
+    #[serde(rename = "text")]
+    Text {
+        text: String,
+        #[serde(
+            default,
+            deserialize_with = "null_as_default",
+            skip_serializing_if = "Vec::is_empty"
+        )]
+        marks: Vec<Mark>,
+    },
+    #[serde(rename = "hardBreak")]
+    HardBreak,
+    #[serde(rename = "mention")]
+    Mention {
+        #[serde(default)]
+        attrs: Option<TextAttr>,
+    },
+    #[serde(rename = "inlineCard")]
+    InlineCard {
+        #[serde(default)]
+        attrs: Option<UrlAttr>,
+    },
+    #[serde(rename = "blockCard")]
+    BlockCard {
+        #[serde(default)]
+        attrs: Option<UrlAttr>,
+    },
+    #[serde(rename = "embedCard")]
+    EmbedCard {
+        #[serde(default)]
+        attrs: Option<UrlAttr>,
+    },
+    #[serde(rename = "emoji")]
+    Emoji {
+        #[serde(default)]
+        attrs: Option<EmojiAttrs>,
+    },
+    #[serde(rename = "status")]
+    Status {
+        #[serde(default)]
+        attrs: Option<TextAttr>,
+    },
+    #[serde(rename = "date")]
+    Date {
+        #[serde(default)]
+        attrs: Option<DateAttrs>,
+    },
+    #[serde(rename = "paragraph")]
+    Paragraph {
+        #[serde(
+            default,
+            deserialize_with = "null_as_default",
+            skip_serializing_if = "Vec::is_empty"
+        )]
+        content: Vec<Node>,
+    },
+    #[serde(rename = "heading")]
+    Heading {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attrs: Option<HeadingAttrs>,
+        #[serde(
+            default,
+            deserialize_with = "null_as_default",
+            skip_serializing_if = "Vec::is_empty"
+        )]
+        content: Vec<Node>,
+    },
+    #[serde(rename = "codeBlock")]
+    CodeBlock {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attrs: Option<CodeBlockAttrs>,
+        #[serde(
+            default,
+            deserialize_with = "null_as_default",
+            skip_serializing_if = "Vec::is_empty"
+        )]
+        content: Vec<Node>,
+    },
+    #[serde(rename = "bulletList")]
+    BulletList {
+        #[serde(
+            default,
+            deserialize_with = "null_as_default",
+            skip_serializing_if = "Vec::is_empty"
+        )]
+        content: Vec<Node>,
+    },
+    #[serde(rename = "orderedList")]
+    OrderedList {
+        #[serde(
+            default,
+            deserialize_with = "null_as_default",
+            skip_serializing_if = "Vec::is_empty"
+        )]
+        content: Vec<Node>,
+    },
+    #[serde(rename = "listItem")]
+    ListItem {
+        #[serde(
+            default,
+            deserialize_with = "null_as_default",
+            skip_serializing_if = "Vec::is_empty"
+        )]
+        content: Vec<Node>,
+    },
+    #[serde(rename = "blockquote")]
+    Blockquote {
+        #[serde(
+            default,
+            deserialize_with = "null_as_default",
+            skip_serializing_if = "Vec::is_empty"
+        )]
+        content: Vec<Node>,
+    },
+    #[serde(rename = "rule")]
+    Rule,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct ExtensionNode {
+    #[serde(rename = "type")]
+    kind: ExtensionKind,
+    #[serde(
+        default,
+        deserialize_with = "null_as_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    content: Vec<Node>,
+    #[serde(flatten)]
+    // typed-boundary: free-form unfamiliar ADF extension nodes carry open attributes
+    extra: BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct ExtensionKind(String);
+
+impl<'de> Deserialize<'de> for ExtensionKind {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let kind = String::deserialize(deserializer)?;
+        if matches!(
+            kind.as_str(),
+            "text"
+                | "hardBreak"
+                | "mention"
+                | "inlineCard"
+                | "blockCard"
+                | "embedCard"
+                | "emoji"
+                | "status"
+                | "date"
+                | "paragraph"
+                | "heading"
+                | "codeBlock"
+                | "bulletList"
+                | "orderedList"
+                | "listItem"
+                | "blockquote"
+                | "rule"
+        ) {
+            return Err(serde::de::Error::custom(format!("malformed {kind} node")));
+        }
+        Ok(Self(kind))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct TextAttr {
+    text: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct UrlAttr {
+    url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct EmojiAttrs {
+    text: Option<String>,
+    #[serde(rename = "shortName")]
+    short_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct DateAttrs {
+    timestamp: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct HeadingAttrs {
+    level: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct CodeBlockAttrs {
+    language: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+enum Mark {
+    #[serde(rename = "link")]
+    Link { attrs: LinkAttrs },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct LinkAttrs {
+    href: String,
+}
 
 /// Flattens an ADF document to plain text: one line per block, line breaks kept, links and
 /// mentions as their visible text.
-pub(crate) fn text(document: &Value) -> String {
+pub(crate) fn text(document: &Document) -> String {
     let mut out = String::new();
-    walk(document, &mut out);
+    for node in &document.content {
+        walk(node, &mut out);
+    }
     out.trim_end().to_owned()
 }
 
-fn walk(node: &Value, out: &mut String) {
-    let kind = node.get("type").and_then(Value::as_str).unwrap_or_default();
-    match kind {
-        "text" => out.push_str(node.get("text").and_then(Value::as_str).unwrap_or_default()),
-        "hardBreak" => out.push('\n'),
-        "mention" => out.push_str(
-            node.pointer("/attrs/text")
-                .and_then(Value::as_str)
-                .unwrap_or("@someone"),
-        ),
-        "inlineCard" | "blockCard" | "embedCard" => out.push_str(
-            node.pointer("/attrs/url")
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
-        ),
-        "emoji" => out.push_str(
-            node.pointer("/attrs/text")
-                .or_else(|| node.pointer("/attrs/shortName"))
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
-        ),
-        "status" => out.push_str(
-            node.pointer("/attrs/text")
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
-        ),
-        "date" => {
-            if let Some(day) = node
-                .pointer("/attrs/timestamp")
-                .and_then(Value::as_str)
-                .and_then(utc_day)
-            {
-                out.push_str(&day);
+fn walk(node: &Node, out: &mut String) {
+    match node {
+        Node::Known(known) => match known {
+            KnownNode::Text { text, .. } => out.push_str(text),
+            KnownNode::HardBreak => out.push('\n'),
+            KnownNode::Mention { attrs } => out.push_str(
+                attrs
+                    .as_ref()
+                    .and_then(|attrs| attrs.text.as_deref())
+                    .unwrap_or("@someone"),
+            ),
+            KnownNode::InlineCard { attrs }
+            | KnownNode::BlockCard { attrs }
+            | KnownNode::EmbedCard { attrs } => out.push_str(
+                attrs
+                    .as_ref()
+                    .and_then(|attrs| attrs.url.as_deref())
+                    .unwrap_or_default(),
+            ),
+            KnownNode::Emoji { attrs } => out.push_str(
+                attrs
+                    .as_ref()
+                    .and_then(|attrs| attrs.text.as_deref().or(attrs.short_name.as_deref()))
+                    .unwrap_or_default(),
+            ),
+            KnownNode::Status { attrs } => out.push_str(
+                attrs
+                    .as_ref()
+                    .and_then(|attrs| attrs.text.as_deref())
+                    .unwrap_or_default(),
+            ),
+            KnownNode::Date { attrs } => {
+                if let Some(day) = attrs
+                    .as_ref()
+                    .and_then(|attrs| attrs.timestamp.as_deref())
+                    .and_then(utc_day)
+                {
+                    out.push_str(&day);
+                }
             }
-        }
-        _ => {
-            if kind == "listItem" {
-                out.push_str("- ");
-            }
-            for child in node
-                .get("content")
-                .and_then(Value::as_array)
-                .map(Vec::as_slice)
-                .unwrap_or_default()
-            {
-                walk(child, out);
-            }
-            let block = matches!(
-                kind,
-                "paragraph" | "heading" | "codeBlock" | "listItem" | "blockquote" | "rule"
-            );
-            // A paragraph always ends its line, so an empty one is a blank line; a container
-            // such as a list item only ends one its last child has not already ended.
-            if block && (kind == "paragraph" || !out.ends_with('\n')) {
+            KnownNode::Paragraph { content } => {
+                walk_children(content, out);
                 out.push('\n');
             }
+            KnownNode::Heading { content, .. }
+            | KnownNode::CodeBlock { content, .. }
+            | KnownNode::Blockquote { content } => {
+                walk_children(content, out);
+                end_block(out);
+            }
+            KnownNode::ListItem { content } => {
+                out.push_str("- ");
+                walk_children(content, out);
+                end_block(out);
+            }
+            KnownNode::Rule => end_block(out),
+            KnownNode::BulletList { content } | KnownNode::OrderedList { content } => {
+                walk_children(content, out);
+            }
+        },
+        Node::Extension(extension) => {
+            walk_children(&extension.content, out);
         }
+    }
+}
+
+fn walk_children(children: &[Node], out: &mut String) {
+    for child in children {
+        walk(child, out);
+    }
+}
+
+fn end_block(out: &mut String) {
+    if !out.ends_with('\n') {
+        out.push('\n');
     }
 }
 
@@ -86,8 +358,8 @@ fn utc_day(millis: &str) -> Option<String> {
 /// blocks, `[text](url)` links on `http` and `https` addresses, and one paragraph per other
 /// line (a blank line is an empty paragraph). Everything else, raw HTML included, stays
 /// literal text.
-pub(crate) fn document(body: &str) -> Value {
-    let mut blocks: Vec<Value> = Vec::new();
+pub(crate) fn document(body: &str) -> Document {
+    let mut blocks = Vec::new();
     let mut lines = body.lines().peekable();
     while let Some(line) = lines.next() {
         if let Some(rest) = line.trim_start().strip_prefix("```") {
@@ -99,21 +371,23 @@ pub(crate) fn document(body: &str) -> Value {
                 }
                 code.push(next);
             }
-            let mut block = json!({ "type": "codeBlock" });
-            if !language.is_empty() {
-                block["attrs"] = json!({ "language": language });
-            }
             let code = code.join("\n");
             // Jira refuses an empty text node.
-            if !code.is_empty() {
-                block["content"] = json!([{ "type": "text", "text": code }]);
-            }
-            blocks.push(block);
+            let content = if code.is_empty() {
+                Vec::new()
+            } else {
+                vec![text_node(code)]
+            };
+            blocks.push(Node::Known(KnownNode::CodeBlock {
+                attrs: (!language.is_empty()).then(|| CodeBlockAttrs {
+                    language: language.to_owned(),
+                }),
+                content,
+            }));
         } else if let Some((level, text)) = heading(line) {
-            blocks.push(json!({
-                "type": "heading",
-                "attrs": { "level": level },
-                "content": inline(text),
+            blocks.push(Node::Known(KnownNode::Heading {
+                attrs: Some(HeadingAttrs { level }),
+                content: inline(text),
             }));
         } else if let Some((ordered, text)) = list_item(line) {
             let mut items = vec![item(text)];
@@ -124,17 +398,34 @@ pub(crate) fn document(body: &str) -> Value {
                 items.push(item(next.1));
                 lines.next();
             }
-            blocks.push(json!({
-                "type": if ordered { "orderedList" } else { "bulletList" },
-                "content": items,
-            }));
+            let list = if ordered {
+                KnownNode::OrderedList { content: items }
+            } else {
+                KnownNode::BulletList { content: items }
+            };
+            blocks.push(Node::Known(list));
         } else if line.is_empty() {
-            blocks.push(json!({ "type": "paragraph" }));
+            blocks.push(Node::Known(KnownNode::Paragraph {
+                content: Vec::new(),
+            }));
         } else {
-            blocks.push(json!({ "type": "paragraph", "content": inline(line) }));
+            blocks.push(Node::Known(KnownNode::Paragraph {
+                content: inline(line),
+            }));
         }
     }
-    json!({ "type": "doc", "version": 1, "content": blocks })
+    Document {
+        kind: DocType::Doc,
+        version: 1,
+        content: blocks,
+    }
+}
+
+fn text_node(text: String) -> Node {
+    Node::Known(KnownNode::Text {
+        text,
+        marks: Vec::new(),
+    })
 }
 
 /// A `#` to `######` heading line: its level and text.
@@ -155,15 +446,16 @@ fn list_item(line: &str) -> Option<(bool, &str)> {
     (digits > 0).then_some((true, text))
 }
 
-fn item(text: &str) -> Value {
-    json!({
-        "type": "listItem",
-        "content": [{ "type": "paragraph", "content": inline(text) }],
+fn item(text: &str) -> Node {
+    Node::Known(KnownNode::ListItem {
+        content: vec![Node::Known(KnownNode::Paragraph {
+            content: inline(text),
+        })],
     })
 }
 
 /// Text with `[label](url)` links as link marks; any other character is literal.
-fn inline(text: &str) -> Vec<Value> {
+fn inline(text: &str) -> Vec<Node> {
     let mut nodes = Vec::new();
     let mut plain = String::new();
     let mut rest = text;
@@ -180,12 +472,15 @@ fn inline(text: &str) -> Vec<Value> {
             Some((label, address, after)) => {
                 plain.push_str(&rest[..start]);
                 if !plain.is_empty() {
-                    nodes.push(json!({ "type": "text", "text": std::mem::take(&mut plain) }));
+                    nodes.push(text_node(std::mem::take(&mut plain)));
                 }
-                nodes.push(json!({
-                    "type": "text",
-                    "text": label,
-                    "marks": [{ "type": "link", "attrs": { "href": address } }],
+                nodes.push(Node::Known(KnownNode::Text {
+                    text: label.to_owned(),
+                    marks: vec![Mark::Link {
+                        attrs: LinkAttrs {
+                            href: address.to_owned(),
+                        },
+                    }],
                 }));
                 rest = after;
             }
@@ -197,7 +492,7 @@ fn inline(text: &str) -> Vec<Value> {
     }
     plain.push_str(rest);
     if !plain.is_empty() {
-        nodes.push(json!({ "type": "text", "text": plain }));
+        nodes.push(text_node(plain));
     }
     nodes
 }
@@ -205,10 +500,11 @@ fn inline(text: &str) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn nested_blocks_flatten_to_lines() {
-        let doc = json!({
+        let doc: Document = serde_json::from_value(json!({
             "type": "doc", "version": 1,
             "content": [
                 { "type": "paragraph", "content": [
@@ -223,13 +519,14 @@ mod tests {
                     ]}
                 ]}
             ]
-        });
+        }))
+        .unwrap();
         assert_eq!(text(&doc), "It fails @sam\noften.\n- one");
     }
 
     #[test]
     fn inline_atoms_keep_their_text() {
-        let doc = json!({
+        let doc: Document = serde_json::from_value(json!({
             "type": "doc", "version": 1,
             "content": [{ "type": "paragraph", "content": [
                 { "type": "emoji", "attrs": { "shortName": ":smile:", "text": "😄" } },
@@ -240,7 +537,8 @@ mod tests {
                 { "type": "text", "text": " " },
                 { "type": "date", "attrs": { "timestamp": "1793491200000" } }
             ]}]
-        });
+        }))
+        .unwrap();
         assert_eq!(text(&doc), "😄 :custom: IN PROGRESS 2026-11-01");
     }
 
@@ -256,16 +554,17 @@ mod tests {
     #[test]
     fn a_comment_document_keeps_one_paragraph_per_line() {
         let doc = document("a\n\nb");
-        assert_eq!(doc["content"].as_array().unwrap().len(), 3);
+        assert_eq!(doc.content.len(), 3);
         assert_eq!(text(&doc), "a\n\nb");
     }
 
     #[test]
     fn markdown_blocks_become_adf_blocks() {
-        let doc = document(
+        let doc = serde_json::to_value(document(
             "## Plan\n- one\n- two\n1. first\nSee [the PR](https://example.invalid/pr/1).\n\
              ```rust\nfn main() {}\n```",
-        );
+        ))
+        .unwrap();
         let kinds: Vec<&str> = doc["content"]
             .as_array()
             .unwrap()
@@ -296,7 +595,10 @@ mod tests {
 
     #[test]
     fn html_and_unsafe_links_stay_literal_text() {
-        let doc = document("<script>x</script> [a](javascript:alert(1)) [b](https://ok.invalid)");
+        let doc = serde_json::to_value(document(
+            "<script>x</script> [a](javascript:alert(1)) [b](https://ok.invalid)",
+        ))
+        .unwrap();
         let content = doc["content"][0]["content"].as_array().unwrap();
         assert_eq!(
             content[0]["text"],
@@ -307,5 +609,27 @@ mod tests {
             "https://ok.invalid"
         );
         assert_eq!(doc.to_string().matches("\"link\"").count(), 1);
+    }
+
+    #[test]
+    fn unfamiliar_extensions_preserve_content_and_malformed_known_nodes_fail() {
+        let doc: Document = serde_json::from_value(json!({
+            "type": "doc",
+            "version": 1,
+            "content": [{
+                "type": "bodiedExtension",
+                "attrs": { "extensionKey": "custom" },
+                "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "inside" }] }]
+            }]
+        }))
+        .unwrap();
+        assert_eq!(text(&doc), "inside");
+
+        let malformed = json!({
+            "type": "doc",
+            "version": 1,
+            "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": 123 }] }]
+        });
+        assert!(serde_json::from_value::<Document>(malformed).is_err());
     }
 }
