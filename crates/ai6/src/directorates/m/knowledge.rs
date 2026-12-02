@@ -36,7 +36,7 @@ use crate::directorates::registry::reports::{
     RETIRED, Report, ReportFiler, ReportProposes, ReportResolution, ReportScope, ReportState,
     is_known_kind,
 };
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
 
 /// The audit action of a change to a Report of a known kind.
 pub const AUDIT_WRITE: &str = "memory.write";
@@ -707,7 +707,7 @@ pub fn bounded(text: &str, limit: Limit) -> String {
 
 /// `value` fenced as data for a model: `<` is escaped inside the JSON, so nothing in a Report can
 /// close the element.
-pub fn fenced(tool: &str, value: &Value) -> String {
+pub fn fenced<T: Serialize + ?Sized>(tool: &str, value: &T) -> String {
     let body = serde_json::to_string_pretty(value)
         .unwrap_or_default()
         .replace('<', "\\u003c");
@@ -715,44 +715,143 @@ pub fn fenced(tool: &str, value: &Value) -> String {
 }
 
 /// A Report of a known kind as tools and routes show it: its fields and its text. What a reader
-/// may see of an observation is [`report_json`](crate::directorates::m::reports::report_json).
-pub fn knowledge_json(report: &Report) -> Value {
-    json!({
-        "id": report.id,
-        "scope": report.scope.to_string(),
-        "kind": report.kind,
-        "state": report.state.as_str(),
-        "title": report.title,
-        "summary": report.summary,
-        "topics": report.topics,
-        "text": report.text,
-        "revision": report.revision,
-        "created": report.created,
-        "updated": report.updated,
-        "updated_by": report.updated_by,
-        "filer": report.filer,
-        "exposed": !report.exposures.is_empty(),
-        "exposures": report.exposures,
-        "compartments": report.compartments,
-        "proposes": report.proposes,
-        "untrusted": report.untrusted(),
-    })
+/// may see of an observation is [`report_view`](crate::directorates::m::reports::report_view).
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KnowledgeView {
+    /// The Report's ID.
+    pub id: String,
+    /// What scope it belongs to.
+    pub scope: ReportScope,
+    /// Known kind (`memory`, `tradecraft`, `rule`, `contact`).
+    pub kind: String,
+    /// Where it stands.
+    pub state: ReportState,
+    /// One line naming it.
+    pub title: String,
+    /// One line saying what it is for, or `null`.
+    pub summary: Option<String>,
+    /// Free words a search and a facet use.
+    pub topics: Vec<String>,
+    /// Full body text.
+    pub text: String,
+    /// Current revision number.
+    pub revision: u64,
+    /// When it was filed, as Unix seconds.
+    pub created: f64,
+    /// When it last changed, as Unix seconds.
+    pub updated: f64,
+    /// Who made the current revision, or `null`.
+    pub updated_by: Option<String>,
+    /// Who or what filed it.
+    pub filer: ReportFiler,
+    /// Whether an exposed Run wrote it.
+    pub exposed: bool,
+    /// Sources that exposed this Report.
+    pub exposures: Vec<String>,
+    /// Compartments a reader must be read in to.
+    pub compartments: Vec<String>,
+    /// Proposal target when open, or `null`.
+    pub proposes: Option<ReportProposes>,
+    /// Whether it was not written by a person.
+    pub untrusted: bool,
 }
 
 /// A Report of a known kind in a listing: never its text.
-pub fn brief_json(report: &Report) -> Value {
-    json!({
-        "id": report.id,
-        "scope": report.scope.to_string(),
-        "kind": report.kind,
-        "state": report.state.as_str(),
-        "title": report.title,
-        "summary": report.summary,
-        "topics": report.topics,
-        "revision": report.revision,
-        "updated": report.updated,
-        "exposed": !report.exposures.is_empty(),
-    })
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KnowledgeBrief {
+    /// The Report's ID.
+    pub id: String,
+    /// What scope it belongs to.
+    pub scope: ReportScope,
+    /// Known kind (`memory`, `tradecraft`, `rule`, `contact`).
+    pub kind: String,
+    /// Where it stands.
+    pub state: ReportState,
+    /// One line naming it.
+    pub title: String,
+    /// One line saying what it is for, or `null`.
+    pub summary: Option<String>,
+    /// Free words a search and a facet use.
+    pub topics: Vec<String>,
+    /// Current revision number.
+    pub revision: u64,
+    /// When it last changed, as Unix seconds.
+    pub updated: f64,
+    /// Whether an exposed Run wrote it.
+    pub exposed: bool,
+}
+
+/// One Report entry inside [`KnowledgeSummaries`].
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnowledgeSummary {
+    /// The Report's ID.
+    pub id: String,
+    /// What scope it belongs to.
+    pub scope: ReportScope,
+    /// Known kind.
+    pub kind: String,
+    /// One line naming it.
+    pub title: String,
+    /// One line saying what it is for, or `null`.
+    pub summary: Option<String>,
+    /// Current revision number.
+    pub revision: u64,
+    /// Whether an exposed Run wrote it.
+    pub exposed: bool,
+}
+
+/// Starting context summary of standing Reports framed for a model.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnowledgeSummaries {
+    /// The summaries that fit in the budget.
+    pub reports: Vec<KnowledgeSummary>,
+    /// How many remaining Reports did not fit.
+    pub not_shown: usize,
+}
+
+/// A Report of a known kind as tools and routes show it: its fields and its text. What a reader
+/// may see of an observation is [`report_view`](crate::directorates::m::reports::report_view).
+pub fn knowledge_view(report: &Report) -> KnowledgeView {
+    KnowledgeView {
+        id: report.id.clone(),
+        scope: report.scope.clone(),
+        kind: report.kind.clone(),
+        state: report.state,
+        title: report.title.clone(),
+        summary: report.summary.clone(),
+        topics: report.topics.clone(),
+        text: report.text.clone(),
+        revision: report.revision,
+        created: report.created,
+        updated: report.updated,
+        updated_by: report.updated_by.clone(),
+        filer: report.filer.clone(),
+        exposed: !report.exposures.is_empty(),
+        exposures: report.exposures.clone(),
+        compartments: report.compartments.clone(),
+        proposes: report.proposes.clone(),
+        untrusted: report.untrusted(),
+    }
+}
+
+/// A Report of a known kind in a listing: never its text.
+pub fn knowledge_brief(report: &Report) -> KnowledgeBrief {
+    KnowledgeBrief {
+        id: report.id.clone(),
+        scope: report.scope.clone(),
+        kind: report.kind.clone(),
+        state: report.state,
+        title: report.title.clone(),
+        summary: report.summary.clone(),
+        topics: report.topics.clone(),
+        revision: report.revision,
+        updated: report.updated,
+        exposed: !report.exposures.is_empty(),
+    }
 }
 
 /// What a model is given of `reports`, fenced as data, within `bytes`: the first that fit, and how
@@ -760,25 +859,28 @@ pub fn brief_json(report: &Report) -> Value {
 pub fn summaries_for_a_model(
     reports: &[Report],
     bytes: Limit,
-    fence: impl Fn(&Value) -> String,
+    fence: impl Fn(&KnowledgeSummaries) -> String,
 ) -> Option<String> {
     if reports.is_empty() || bytes == Limit::at(0) {
         return None;
     }
-    let mut told: Vec<Value> = Vec::new();
+    let mut told: Vec<KnowledgeSummary> = Vec::new();
     let mut said = None;
     for report in reports {
-        told.push(json!({
-            "id": report.id,
-            "scope": report.scope.to_string(),
-            "kind": report.kind,
-            "title": report.title,
-            "summary": report.summary,
-            "revision": report.revision,
-            "exposed": !report.exposures.is_empty(),
-        }));
+        told.push(KnowledgeSummary {
+            id: report.id.clone(),
+            scope: report.scope.clone(),
+            kind: report.kind.clone(),
+            title: report.title.clone(),
+            summary: report.summary.clone(),
+            revision: report.revision,
+            exposed: !report.exposures.is_empty(),
+        });
         let more = reports.len() - told.len();
-        let text = fence(&json!({"reports": told, "not_shown": more}));
+        let text = fence(&KnowledgeSummaries {
+            reports: told.clone(),
+            not_shown: more,
+        });
         if !bytes.allows(text.len()) {
             told.pop();
             break;

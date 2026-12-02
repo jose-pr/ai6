@@ -546,27 +546,46 @@ impl Intake<'_> {
 /// the key that makes telling it twice one Cable.
 pub(crate) type Notifier<'a> = dyn Fn(&str, &str, &str) -> Result<(), String> + 'a;
 
+#[derive(serde::Serialize)]
+struct SourceItemNotice<'a> {
+    change: &'a str,
+    report: &'a str,
+    source: &'a str,
+    item: Option<&'a str>,
+    url: Option<&'a str>,
+    title: &'a str,
+    labels: &'a [String],
+    state: &'a str,
+    previous_decision: Option<&'a str>,
+}
+
+#[derive(serde::Serialize)]
+struct SourceItemNoticeBody<'a> {
+    source_item: SourceItemNotice<'a>,
+    next: &'static str,
+}
+
 /// The body of the notice of `report` and the key it is sent under. `change` is `new`,
 /// `changed` or `due`. The title and labels are the Source's words; the Cable is untrusted.
 fn notice_of(instance: &str, change: &str, report: &Report) -> (String, String) {
     let item = report.item.as_ref();
-    let body = serde_json::json!({
-        "source_item": {
-            "change": change,
-            "report": report.id,
-            "source": instance,
-            "item": item.map(|item| item.id.as_str()),
-            "url": item.and_then(|item| item.url.as_deref()),
-            "title": report.title,
-            "labels": item.map(|item| item.labels.clone()).unwrap_or_default(),
-            "state": report.state.as_str(),
-            "previous_decision": report
+    let body = SourceItemNoticeBody {
+        source_item: SourceItemNotice {
+            change,
+            report: &report.id,
+            source: instance,
+            item: item.map(|item| item.id.as_str()),
+            url: item.and_then(|item| item.url.as_deref()),
+            title: &report.title,
+            labels: item.map_or(&[], |item| item.labels.as_slice()),
+            state: report.state.as_str(),
+            previous_decision: report
                 .assessment
                 .as_ref()
                 .map(|assessment| assessment.verdict.as_str()),
         },
-        "next": "read_report shows the item; assess_report decides what it becomes",
-    });
+        next: "read_report shows the item; assess_report decides what it becomes",
+    };
     // Each version of an item is its own Cable, however close together they were polled.
     let version = report
         .item
@@ -582,7 +601,7 @@ fn notice_of(instance: &str, change: &str, report: &Report) -> (String, String) 
         })
         .unwrap_or_default();
     (
-        body.to_string(),
+        serde_json::to_string(&body).unwrap_or_default(),
         format!(
             "source-item-{}-{change}-{version}-{:x}",
             report.id,

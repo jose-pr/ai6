@@ -20,14 +20,14 @@ crates/ai6/src/directorates/m/config/steps.rs	0	5	0	0	1	0
 crates/ai6/src/directorates/m/config/unreadable.rs	0	1	0	0	0	0
 crates/ai6/src/directorates/m/cover.rs	0	1	0	0	0	0
 crates/ai6/src/directorates/m/family_forms.rs	0	4	0	0	0	0
-crates/ai6/src/directorates/m/guides.rs	0	4	0	0	1	0
+crates/ai6/src/directorates/m/guides.rs	0	0	0	0	0	0
 crates/ai6/src/directorates/m/issues.rs	0	1	0	0	0	0
-crates/ai6/src/directorates/m/knowledge.rs	4	5	0	0	0	0
+crates/ai6/src/directorates/m/knowledge.rs	0	0	0	0	0	0
 crates/ai6/src/directorates/m/placement.rs	0	4	0	0	0	0
 crates/ai6/src/directorates/m/provider_secrets.rs	0	17	0	0	0	0
 crates/ai6/src/directorates/m/records.rs	0	7	0	0	3	0
 crates/ai6/src/directorates/m/report_document.rs	0	3	0	0	0	0
-crates/ai6/src/directorates/m/reports.rs	28	1	0	0	0	0
+crates/ai6/src/directorates/m/reports.rs	0	0	0	0	0	0
 crates/ai6/src/directorates/m/review.rs	0	1	0	0	0	0
 crates/ai6/src/directorates/m/roster.rs	0	26	0	0	1	0
 crates/ai6/src/directorates/m/source_instance.rs	0	9	0	0	0	0
@@ -114,7 +114,7 @@ crates/ai6/src/station/server/ledger.rs	4	0	0	0	0	0
 crates/ai6/src/station/server/mcp_tools.rs	8	16	1	0	9	0
 crates/ai6/src/station/server/models.rs	0	1	0	0	0	0
 crates/ai6/src/station/server/pairing.rs	1	0	0	0	0	0
-crates/ai6/src/station/server/reports.rs	13	9	0	0	0	0
+crates/ai6/src/station/server/reports.rs	13	7	0	0	0	0
 crates/ai6/src/station/server/reports/overlay.rs	0	1	0	0	0	0
 crates/ai6/src/station/server/resources.rs	10	7	0	0	0	0
 crates/ai6/src/station/server/review.rs	0	2	0	0	1	0

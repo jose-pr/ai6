@@ -19,8 +19,7 @@
 
 use guatiao::{FromValue, Schema, ToValue};
 use guatiao_intake::Form;
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::directorates::m::config::{ConfigProvider, ConfigRecord, ConfigScope};
@@ -29,7 +28,8 @@ use crate::directorates::m::roster::{RosterError, RosterErrorKind, RosterSetting
 use crate::directorates::registry::limits::ReportLimits;
 use crate::directorates::registry::logbook::Severity;
 use crate::directorates::registry::reports::{
-    Report, ReportClearance, ReportFiler, ReportLink, ReportScope, ReportSource, Tearline,
+    Reliability, Report, ReportAssessment, ReportClearance, ReportFiler, ReportLink,
+    ReportProposes, ReportResolution, ReportScope, ReportSource, ReportState, Tearline,
 };
 
 /// The lists Reports are marked and prioritised from: the `reports` table of the `roster`
@@ -255,7 +255,8 @@ pub trait ReportReader {
 
 /// How much of a Report a reader sees.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ReportSight {
     /// Everything.
     Content,
@@ -319,68 +320,255 @@ pub fn sight(reader: &dyn ReportReader, report: &Report, rules: &ReportRules<'_>
     }
 }
 
+/// A Report's markings shown when the reader may not see its tearline or content.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportMarkingsView {
+    /// The Report's ID.
+    pub id: String,
+    /// What scope it belongs to.
+    pub scope: ReportScope,
+    /// Its classification, or `null` when unset.
+    pub classification: Option<String>,
+    /// Its handling mark, or `null` when unset.
+    pub handling: Option<String>,
+    /// The compartments a reader must be read in to.
+    pub compartments: Vec<String>,
+}
+
+/// A Report's releasable metadata and tearline shown at [`ReportSight::Tearline`].
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReportTearlineView {
+    /// The Report's ID.
+    pub id: String,
+    /// What scope it belongs to.
+    pub scope: ReportScope,
+    /// Its classification, or `null` when unset.
+    pub classification: Option<String>,
+    /// Its handling mark, or `null` when unset.
+    pub handling: Option<String>,
+    /// The compartments a reader must be read in to.
+    pub compartments: Vec<String>,
+    /// What the Report is about.
+    pub kind: String,
+    /// How much it matters.
+    pub severity: Severity,
+    /// Where it stands.
+    pub state: ReportState,
+    /// How urgent, or `null`.
+    pub priority: Option<String>,
+    /// When it needs an answer by, as Unix seconds, or `null`.
+    pub deadline: Option<f64>,
+    /// Credibility (`1` to `6`), or `null` until assessed.
+    pub credibility: Option<u8>,
+    /// When it was filed, as Unix seconds.
+    pub created: f64,
+    /// When it last changed, as Unix seconds.
+    pub updated: f64,
+    /// Whether the text was not written by a person.
+    pub untrusted: bool,
+    /// The tearline text when the Report has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+/// A Report in full as shown at [`ReportSight::Content`].
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReportContentView {
+    /// The Report's ID.
+    pub id: String,
+    /// What scope it belongs to.
+    pub scope: ReportScope,
+    /// Its classification, or `null` when unset.
+    pub classification: Option<String>,
+    /// Its handling mark, or `null` when unset.
+    pub handling: Option<String>,
+    /// The compartments a reader must be read in to.
+    pub compartments: Vec<String>,
+    /// What the Report is about.
+    pub kind: String,
+    /// How much it matters.
+    pub severity: Severity,
+    /// Where it stands.
+    pub state: ReportState,
+    /// How urgent, or `null`.
+    pub priority: Option<String>,
+    /// When it needs an answer by, as Unix seconds, or `null`.
+    pub deadline: Option<f64>,
+    /// Credibility (`1` to `6`), or `null` until assessed.
+    pub credibility: Option<u8>,
+    /// When it was filed, as Unix seconds.
+    pub created: f64,
+    /// When it last changed, as Unix seconds.
+    pub updated: f64,
+    /// Whether the text was not written by a person.
+    pub untrusted: bool,
+    /// One line naming it.
+    pub title: String,
+    /// What was observed.
+    pub text: String,
+    /// One line saying what it is for, or `null`.
+    pub summary: Option<String>,
+    /// Free words a search and a facet use.
+    pub topics: Vec<String>,
+    /// Current revision number.
+    pub revision: u64,
+    /// Who made the current revision, or `null`.
+    pub updated_by: Option<String>,
+    /// Whether an exposed Run wrote it.
+    pub exposed: bool,
+    /// What it asks to change in another Report, or `null`.
+    pub proposes: Option<ReportProposes>,
+    /// Who or what filed it.
+    pub filer: ReportFiler,
+    /// Key of the filer's source record.
+    pub source: String,
+    /// The source's reliability (`A` to `F`).
+    pub reliability: Reliability,
+    /// Who passed it on to the filer, or `null`.
+    pub sub_source: Option<String>,
+    /// When the information is from, as Unix seconds, or `null`.
+    pub from: Option<f64>,
+    /// The Missions, Reports, decisions and evidence it is tied to.
+    pub links: Vec<ReportLink>,
+    /// Sanitised releasable part, or `null`.
+    pub tearline: Option<Tearline>,
+    /// What the charge decided, or `null`.
+    pub assessment: Option<ReportAssessment>,
+    /// How it ended, or `null`.
+    pub resolution: Option<ReportResolution>,
+}
+
+/// What a [`ReportSight`] lets a reader see of a Report, as routes and tools answer it.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "sight", rename_all = "snake_case")]
+pub enum ReportView {
+    /// Only ID, scope and markings.
+    Markings(ReportMarkingsView),
+    /// Metadata and tearline text.
+    Tearline(Box<ReportTearlineView>),
+    /// Everything, including filer, source rating and links.
+    Content(Box<ReportContentView>),
+}
+
+impl ReportView {
+    /// Which sight level produced this view.
+    pub fn sight(&self) -> ReportSight {
+        match self {
+            Self::Markings(_) => ReportSight::Markings,
+            Self::Tearline(_) => ReportSight::Tearline,
+            Self::Content(_) => ReportSight::Content,
+        }
+    }
+
+    /// The Report's ID.
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Markings(view) => &view.id,
+            Self::Tearline(view) => &view.id,
+            Self::Content(view) => &view.id,
+        }
+    }
+
+    /// The Report's scope.
+    pub fn scope(&self) -> &ReportScope {
+        match self {
+            Self::Markings(view) => &view.scope,
+            Self::Tearline(view) => &view.scope,
+            Self::Content(view) => &view.scope,
+        }
+    }
+
+    /// The visible text: content text, tearline text when present, or `None` at markings sight.
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Self::Markings(_) => None,
+            Self::Tearline(view) => view.text.as_deref(),
+            Self::Content(view) => Some(&view.text),
+        }
+    }
+
+    /// Full content fields when at [`ReportSight::Content`].
+    pub fn content(&self) -> Option<&ReportContentView> {
+        match self {
+            Self::Content(view) => Some(view),
+            _ => None,
+        }
+    }
+}
+
 /// What `sight` lets a reader see of `report`, as routes and tools answer it. `source` is the
 /// filer's source record, shown with the content.
-pub fn report_json(report: &Report, sight: ReportSight, source: Option<&ReportSource>) -> Value {
-    let mut shown = json!({
-        "id": report.id,
-        "scope": report.scope.to_string(),
-        "classification": report.classification,
-        "handling": report.handling,
-        "compartments": report.compartments,
-        "sight": match sight {
-            ReportSight::Content => "content",
-            ReportSight::Tearline => "tearline",
-            ReportSight::Markings => "markings",
-        },
-    });
-    if sight == ReportSight::Markings {
-        return shown;
+pub fn report_view(
+    report: &Report,
+    sight: ReportSight,
+    source: Option<&ReportSource>,
+) -> ReportView {
+    match sight {
+        ReportSight::Markings => ReportView::Markings(ReportMarkingsView {
+            id: report.id.clone(),
+            scope: report.scope.clone(),
+            classification: report.classification.clone(),
+            handling: report.handling.clone(),
+            compartments: report.compartments.clone(),
+        }),
+        ReportSight::Tearline => ReportView::Tearline(Box::new(ReportTearlineView {
+            id: report.id.clone(),
+            scope: report.scope.clone(),
+            classification: report.classification.clone(),
+            handling: report.handling.clone(),
+            compartments: report.compartments.clone(),
+            kind: report.kind.clone(),
+            severity: report.severity,
+            state: report.state,
+            priority: report.priority.clone(),
+            deadline: report.deadline,
+            credibility: report.credibility,
+            created: report.created,
+            updated: report.updated,
+            untrusted: report.untrusted(),
+            text: report
+                .tearline
+                .as_ref()
+                .map(|tearline| tearline.text.clone()),
+        })),
+        ReportSight::Content => ReportView::Content(Box::new(ReportContentView {
+            id: report.id.clone(),
+            scope: report.scope.clone(),
+            classification: report.classification.clone(),
+            handling: report.handling.clone(),
+            compartments: report.compartments.clone(),
+            kind: report.kind.clone(),
+            severity: report.severity,
+            state: report.state,
+            priority: report.priority.clone(),
+            deadline: report.deadline,
+            credibility: report.credibility,
+            created: report.created,
+            updated: report.updated,
+            untrusted: report.untrusted(),
+            title: report.title.clone(),
+            text: report.text.clone(),
+            summary: report.summary.clone(),
+            topics: report.topics.clone(),
+            revision: report.revision,
+            updated_by: report.updated_by.clone(),
+            exposed: !report.exposures.is_empty(),
+            proposes: report.proposes.clone(),
+            filer: report.filer.clone(),
+            source: report.filer.source_key(),
+            reliability: source.map_or(Reliability::F, |source| source.reliability),
+            sub_source: report.sub_source.clone(),
+            from: report.from,
+            links: report.links.clone(),
+            tearline: report.tearline.clone(),
+            assessment: report.assessment.clone(),
+            resolution: report.resolution.clone(),
+        })),
     }
-    for (key, value) in [
-        ("kind", json!(report.kind)),
-        ("severity", json!(report.severity.as_str())),
-        ("state", json!(report.state.as_str())),
-        ("priority", json!(report.priority)),
-        ("deadline", json!(report.deadline)),
-        ("credibility", json!(report.credibility)),
-        ("created", json!(report.created)),
-        ("updated", json!(report.updated)),
-        ("untrusted", json!(report.untrusted())),
-    ] {
-        shown[key] = value;
-    }
-    if sight == ReportSight::Tearline {
-        if let Some(tearline) = &report.tearline {
-            shown["text"] = json!(tearline.text);
-        }
-        return shown;
-    }
-    for (key, value) in [
-        ("title", json!(report.title)),
-        ("text", json!(report.text)),
-        ("summary", json!(report.summary)),
-        ("topics", json!(report.topics)),
-        ("revision", json!(report.revision)),
-        ("updated_by", json!(report.updated_by)),
-        ("exposed", json!(!report.exposures.is_empty())),
-        ("proposes", json!(report.proposes)),
-        ("filer", json!(report.filer)),
-        ("source", json!(report.filer.source_key())),
-        (
-            "reliability",
-            json!(source.map_or("F", |source| source.reliability.as_str())),
-        ),
-        ("sub_source", json!(report.sub_source)),
-        ("from", json!(report.from)),
-        ("links", json!(report.links)),
-        ("tearline", json!(report.tearline)),
-        ("assessment", json!(report.assessment)),
-        ("resolution", json!(report.resolution)),
-    ] {
-        shown[key] = value;
-    }
-    shown
 }
 
 /// The markings a Report carries.
@@ -439,7 +627,7 @@ pub fn remark(
 }
 
 /// A tearline as a filer writes it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TearlineFiling {
     /// What may be released.
@@ -461,7 +649,7 @@ impl TearlineFiling {
 }
 
 /// A link as a filer writes it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LinkFiling {
     /// `mission`, `report`, `decision` or `evidence`.
@@ -472,7 +660,7 @@ pub struct LinkFiling {
 
 /// A Report as a person or an Agent files it: what they say and how they mark it. Credibility,
 /// the assessment and the resolution are not theirs to set.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReportFiling {
     /// One line naming it.
@@ -585,6 +773,7 @@ mod tests {
 
     use super::*;
     use crate::directorates::registry::reports::ReportLinkKind;
+    use serde_json::{Value, json};
 
     /// A reader with what a test gives it.
     #[derive(Default)]
@@ -688,7 +877,8 @@ mod tests {
     #[test]
     fn what_each_sight_shows() {
         let report = marked();
-        let markings = report_json(&report, ReportSight::Markings, None);
+        let markings = serde_json::to_value(report_view(&report, ReportSight::Markings, None))
+            .expect("serialize markings view");
         assert_eq!(markings["id"], "r");
         assert_eq!(markings["classification"], "confidential");
         assert_eq!(markings["compartments"], json!(["KESTREL"]));
@@ -696,11 +886,13 @@ mod tests {
         for hidden in ["secret", "G-1", "released", "warning"] {
             assert!(!leaked.contains(hidden), "{hidden} in {leaked}");
         }
-        let tearline = report_json(&report, ReportSight::Tearline, None);
+        let tearline = serde_json::to_value(report_view(&report, ReportSight::Tearline, None))
+            .expect("serialize tearline view");
         assert_eq!(tearline["text"], "released");
         assert!(tearline.get("title").is_none() && tearline.get("links").is_none());
         assert!(!tearline.to_string().contains("secret"));
-        let content = report_json(&report, ReportSight::Content, None);
+        let content = serde_json::to_value(report_view(&report, ReportSight::Content, None))
+            .expect("serialize content view");
         assert_eq!(content["title"], "secret title");
         assert_eq!(content["text"], "secret text");
         assert_eq!(content["reliability"], "F");
@@ -847,9 +1039,14 @@ mod tests {
             }"#,
         )
         .unwrap();
+        let markings_view = report_view(&report, ReportSight::Markings, None);
         assert_eq!(
-            report_json(&report, ReportSight::Markings, None),
+            serde_json::to_value(&markings_view).unwrap(),
             markings_expected
+        );
+        assert_eq!(
+            serde_json::from_value::<ReportView>(markings_expected).unwrap(),
+            markings_view
         );
 
         let tearline_expected: Value = serde_json::from_str(
@@ -873,9 +1070,14 @@ mod tests {
             }"#,
         )
         .unwrap();
+        let tearline_view = report_view(&report, ReportSight::Tearline, None);
         assert_eq!(
-            report_json(&report, ReportSight::Tearline, None),
+            serde_json::to_value(&tearline_view).unwrap(),
             tearline_expected
+        );
+        assert_eq!(
+            serde_json::from_value::<ReportView>(tearline_expected).unwrap(),
+            tearline_view
         );
 
         let source = ReportSource::new("watchdog")
@@ -917,9 +1119,14 @@ mod tests {
             }"#,
         )
         .unwrap();
+        let content_view = report_view(&report, ReportSight::Content, Some(&source));
         assert_eq!(
-            report_json(&report, ReportSight::Content, Some(&source)),
+            serde_json::to_value(&content_view).unwrap(),
             content_expected
+        );
+        assert_eq!(
+            serde_json::from_value::<ReportView>(content_expected).unwrap(),
+            content_view
         );
 
         let filing: ReportFiling = serde_json::from_str(

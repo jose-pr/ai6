@@ -31,7 +31,8 @@ use crate::directorates::m::knowledge::{
     KnowledgeRight, bounded, fenced,
 };
 use crate::directorates::m::reports::{
-    ReportFiling, ReportReader, ReportRules, ReportSettings, ReportSight, report_json, sight,
+    ReportFiling, ReportReader, ReportRules, ReportSettings, ReportSight, ReportView, report_view,
+    sight,
 };
 use crate::directorates::m::roster::clearance_rank;
 use crate::directorates::medical::exposure::{product_source, report_source};
@@ -571,7 +572,7 @@ impl ReportDesk {
             };
             // What is known and not readable is not listed at all, as it is not found by a search.
             let rules = ReportRules::new(&caller.settings, &caller.clearances);
-            let shown: Vec<Value> = reports
+            let shown: Vec<ReportView> = reports
                 .iter()
                 .filter(|report| {
                     !(report.is_known() && sight(caller, report, &rules) != ReportSight::Content)
@@ -613,17 +614,17 @@ impl ReportDesk {
             }
             let shown = self.shown(state, caller, &report);
             // What is known and not readable is not there.
-            if shown["sight"] == "markings" && report.is_known() {
+            if shown.sight() == ReportSight::Markings && report.is_known() {
                 return refused("no such report");
             }
-            if shown["sight"] == "markings" {
+            if shown.sight() == ReportSight::Markings {
                 return json!({
                     "status": "refused",
                     "reason": "you are not read in to this report, or not cleared for it",
                     "report": shown,
                 });
             }
-            shown
+            serde_json::to_value(shown).unwrap_or_default()
         })?;
         Ok(match answer.get("status") {
             Some(_) => answer.to_string(),
@@ -738,7 +739,7 @@ impl ReportDesk {
             match knowledge::search_reports(state.intake.as_ref(), caller, &rules, &query, &limits)
             {
                 Ok(found) => json!({
-                    "reports": found.hits.iter().map(knowledge::brief_json).collect::<Vec<_>>(),
+                    "reports": found.hits.iter().map(knowledge::knowledge_brief).collect::<Vec<_>>(),
                     "total": found.total,
                 }),
                 Err(refusal) => refused(refusal.to_string()),
@@ -865,7 +866,7 @@ impl ReportDesk {
     }
 
     /// `report` as `caller` may see it; content from another Operation marks the Run.
-    fn shown(&self, state: &DaemonState, caller: &RunReader<'_>, report: &Report) -> Value {
+    fn shown(&self, state: &DaemonState, caller: &RunReader<'_>, report: &Report) -> ReportView {
         let rules = ReportRules::new(&caller.settings, &caller.clearances);
         let seen = sight(caller, report, &rules);
         if seen != ReportSight::Markings
@@ -885,7 +886,7 @@ impl ReportDesk {
         } else {
             None
         };
-        report_json(report, seen, source.as_ref())
+        report_view(report, seen, source.as_ref())
     }
 }
 

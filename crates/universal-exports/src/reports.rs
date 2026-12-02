@@ -27,11 +27,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use ai6::DEFAULT_REQUEST_TTL;
 use ai6::directorates::m::knowledge::{
     self, KnowledgeCaller, KnowledgeChange, KnowledgeForgotten, KnowledgeOutcome, KnowledgeRight,
-    KnowledgeTarget, knowledge_json,
+    KnowledgeTarget, knowledge_view,
 };
 use ai6::directorates::m::reports::{
     self, ReportFiling, ReportMarkings, ReportReader, ReportRules, ReportSettings, ReportSight,
-    remark, report_json, sight,
+    remark, report_view, sight,
 };
 use ai6::directorates::registry::assessments::{
     self, Assessment, Context, Judgement, Verdict, VerdictParts,
@@ -482,7 +482,7 @@ fn shown(
     let source = (seen == ReportSight::Content)
         .then(|| registry.report_source(&report.filer.source_key()).ok())
         .flatten();
-    report_json(report, seen, source.as_ref())
+    serde_json::to_value(report_view(report, seen, source.as_ref())).unwrap_or_default()
 }
 
 impl From<knowledge::KnowledgeRefusal> for Refused {
@@ -657,7 +657,7 @@ fn search(
     }
     let found = knowledge::search_reports(registry, reader, &reader.rules(), &query, &limits)?;
     Ok(Json(json!({
-        "reports": found.hits.iter().map(knowledge::brief_json).collect::<Vec<_>>(),
+        "reports": found.hits.iter().map(knowledge::knowledge_brief).collect::<Vec<_>>(),
         "total": found.total,
     })))
 }
@@ -1148,11 +1148,12 @@ fn written(outcome: KnowledgeOutcome, created: bool) -> Result<(StatusCode, Json
             } else {
                 StatusCode::OK
             },
-            Json(knowledge_json(&done.report)),
+            Json(serde_json::to_value(knowledge_view(&done.report)).unwrap_or_default()),
         ),
-        KnowledgeOutcome::Proposed(proposal) => {
-            (StatusCode::ACCEPTED, Json(knowledge_json(&proposal)))
-        }
+        KnowledgeOutcome::Proposed(proposal) => (
+            StatusCode::ACCEPTED,
+            Json(serde_json::to_value(knowledge_view(&proposal)).unwrap_or_default()),
+        ),
     })
 }
 
@@ -1235,12 +1236,14 @@ pub(crate) async fn forget(
                 KnowledgeForgotten::Forgotten(gone) => {
                     (StatusCode::OK, Json(json!({"forgotten": gone.id})))
                 }
-                KnowledgeForgotten::Retired(retired) => {
-                    (StatusCode::OK, Json(knowledge_json(&retired)))
-                }
-                KnowledgeForgotten::Proposed(proposal) => {
-                    (StatusCode::ACCEPTED, Json(knowledge_json(&proposal)))
-                }
+                KnowledgeForgotten::Retired(retired) => (
+                    StatusCode::OK,
+                    Json(serde_json::to_value(knowledge_view(&retired)).unwrap_or_default()),
+                ),
+                KnowledgeForgotten::Proposed(proposal) => (
+                    StatusCode::ACCEPTED,
+                    Json(serde_json::to_value(knowledge_view(&proposal)).unwrap_or_default()),
+                ),
             },
         )
     })
@@ -1260,7 +1263,7 @@ pub(crate) async fn versions(
         let versions =
             knowledge::prior_revisions(registry.as_ref(), &reader, &reader.rules(), &id)?;
         Ok(Json(json!({
-            "versions": versions.iter().map(knowledge_json).collect::<Vec<_>>(),
+            "versions": versions.iter().map(knowledge_view).collect::<Vec<_>>(),
         })))
     })
     .await

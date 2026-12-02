@@ -9,6 +9,7 @@ use crate::directorates::registry::backend::{KnowledgeStore, ReportStore};
 use crate::directorates::registry::limits::ReportLimits;
 use crate::directorates::registry::reports::{ReportClearance, ReportFilter};
 use crate::directorates::registry::store::FileRegistry;
+use serde_json::Value;
 
 /// A caller holding exactly what a test gives it, recording what it audits and is shown.
 #[derive(Default)]
@@ -385,7 +386,7 @@ fn a_model_is_given_summaries_within_their_bound_and_told_how_many_more() {
         write_report(&registry, &caller, &rules, change).unwrap();
     }
     let listed = list_reports(&registry, &caller, &rules, &ana()).unwrap();
-    let fence = |value: &Value| value.to_string();
+    let fence = |summaries: &KnowledgeSummaries| serde_json::to_string(summaries).unwrap();
     let all = summaries_for_a_model(&listed, Limit::UNBOUNDED, fence).unwrap();
     assert!(all.contains("summary 0") && all.contains("summary 4"));
     assert!(!all.contains("the content itself"), "{all}");
@@ -915,7 +916,10 @@ fn fixed_json_knowledge_views_match_wire_format() {
         }"#,
     )
     .unwrap();
-    assert_eq!(knowledge_json(&report), expected_view);
+    assert_eq!(
+        serde_json::to_value(knowledge_view(&report)).unwrap(),
+        expected_view
+    );
 
     let expected_brief: Value = serde_json::from_str(
         r#"{
@@ -932,10 +936,13 @@ fn fixed_json_knowledge_views_match_wire_format() {
         }"#,
     )
     .unwrap();
-    assert_eq!(brief_json(&report), expected_brief);
+    assert_eq!(
+        serde_json::to_value(knowledge_brief(&report)).unwrap(),
+        expected_brief
+    );
 
-    let summary_text = summaries_for_a_model(&[report], Limit::UNBOUNDED, |value| {
-        fenced("reports", value)
+    let summary_text = summaries_for_a_model(&[report], Limit::UNBOUNDED, |summaries| {
+        fenced("reports", summaries)
     })
     .unwrap();
     let inner = summary_text

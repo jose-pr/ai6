@@ -3066,12 +3066,13 @@ pub trait ReportReader {   // answered from what is granted now
     fn read_in(&self, compartment) -> bool;       // CompiledCompartments::person_read_in / field_read_in
     fn subjects(&self) -> Vec<String>;            // what ReportClearance::subject is matched against
 }
-#[non_exhaustive] pub enum ReportSight { Content, Tearline, Markings }
+#[non_exhaustive] #[derive(Serialize, Deserialize)] pub enum ReportSight { Content, Tearline, Markings }
 pub fn sight(&dyn ReportReader, &Report, &ReportRules<'_>) -> ReportSight;
     // Content: the scope's read, read in to EACH compartment, cleared for the classification.
     // Tearline: the scope's read and cleared for the tearline's marking. Else Markings, also for
     // anything that only links to it. Nobody is exempt, a chief included.
-pub fn report_json(&Report, ReportSight, Option<&ReportSource>) -> Value;
+pub enum ReportView { Markings(ReportMarkingsView), Tearline(Box<ReportTearlineView>), Content(Box<ReportContentView>) }
+pub fn report_view(&Report, ReportSight, Option<&ReportSource>) -> ReportView;
     // always id, scope, classification, handling, compartments, sight; never title or text below Content
 pub struct ReportDocument { pub fields: Map<String, Value>, pub text: String }  // ai6::directorates::m::report_document
 pub fn report_document::read(&str) -> Result<ReportDocument, String>;
@@ -3080,9 +3081,11 @@ pub fn report_document::read(&str) -> Result<ReportDocument, String>;
 pub struct ReportMarkings { pub classification, pub handling, pub compartments, pub tearline: Option<TearlineFiling> }
 pub fn remark(&dyn ReportReader, &mut Report, ReportMarkings, &ReportRules<'_>) -> Result<(), String>;
     // the reader sees Content before and after, so lowering needs someone read in
-pub struct ReportFiling { pub title, pub text, pub kind, pub severity, pub priority, pub deadline,
-    pub information_from, pub sub_source, pub classification, pub handling, pub compartments,
-    pub tearline: Option<TearlineFiling>, pub links: Vec<LinkFiling> } // serde, unknown keys refused
+pub struct TearlineFiling { pub text, pub classification, pub compartments } // Serialize + Deserialize
+pub struct LinkFiling { pub kind, pub id } // Serialize + Deserialize
+pub struct ReportFiling { pub title, pub text, pub summary, pub topics, pub kind, pub severity,
+    pub priority, pub deadline, pub information_from, pub sub_source, pub classification, pub handling,
+    pub compartments, pub tearline: Option<TearlineFiling>, pub links: Vec<LinkFiling> } // serde, unknown keys refused
 impl ReportFiling { pub fn into_report(self, scope, filer, links, at, &ReportLimits, &ReportSettings)
     -> Result<Report, String>; }
 pub fn new_report_id() -> String;   // "report-" + 32 hex
@@ -3133,11 +3136,19 @@ pub fn write_report(store, caller, &ReportRules, KnowledgeChange) -> Result<Know
 pub fn forget_report(store, caller, &ReportRules, id, Option<u64>) -> Result<KnowledgeForgotten /* Forgotten | Retired | Proposed */, _>;
 pub fn decide_proposal(store, caller, &ReportRules, id, accept: bool, reason) -> Result<Report, _>;
 pub enum KnowledgeRefusal { Missing, Forbidden(String), Invalid(String), Full(String), Changed { revision }, Failed(String) }
-pub fn knowledge_json(&Report) -> Value; pub fn brief_json(&Report) -> Value; pub fn summaries_for_a_model(..);
+pub struct KnowledgeView { /* id, scope, kind, state, title, summary, topics, text, revision, created, updated, updated_by, filer, exposed, exposures, compartments, proposes, untrusted */ }
+pub struct KnowledgeBrief { /* id, scope, kind, state, title, summary, topics, revision, updated, exposed */ }
+pub struct KnowledgeSummary { /* id, scope, kind, title, summary, revision, exposed */ }
+pub struct KnowledgeSummaries { pub reports: Vec<KnowledgeSummary>, pub not_shown: usize }
+pub fn fenced<T: Serialize + ?Sized>(tool: &str, value: &T) -> String;
+pub fn knowledge_view(&Report) -> KnowledgeView; pub fn knowledge_brief(&Report) -> KnowledgeBrief;
+pub fn summaries_for_a_model(&[Report], Limit, impl Fn(&KnowledgeSummaries) -> String) -> Option<String>;
 ```
 
 ```rust
 // ai6::directorates::m::guides: the guides the build ships, as Reports
+pub enum GuideTopics { List(Vec<String>), Csv(String) }
+pub struct GuideFrontMatter { pub kind, pub title, pub summary, pub topics: Option<GuideTopics> }
 pub const ID_PREFIX: &str = "built-in.";               // an ID is `built-in.<dir>.<file>`: `built-in.kb.writing_a_brief`
 pub fn built_in() -> &'static [Report];                // global, standing, ReportFiler::BuiltIn, revision 1, never stored
 pub fn find(id: &str) -> Option<&'static Report>;

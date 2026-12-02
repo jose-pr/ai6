@@ -11,7 +11,7 @@
 use ai6::Person;
 use ai6::directorates::m::knowledge::{
     self, KnowledgeChange, KnowledgeForgotten, KnowledgeOutcome, KnowledgeTarget, KnowledgeWritten,
-    brief_json, knowledge_json,
+    knowledge_brief, knowledge_view,
 };
 use ai6::directorates::registry::backend::*;
 use ai6::directorates::registry::knowledge::ReportQuery;
@@ -270,7 +270,7 @@ impl Assistant {
                             text: tools::wrap(
                                 name,
                                 &json!({
-                                    "reports": found.hits.iter().map(brief_json).collect::<Vec<Value>>(),
+                                    "reports": found.hits.iter().map(knowledge_brief).collect::<Vec<_>>(),
                                     "total": found.total,
                                 }),
                                 chars,
@@ -291,7 +291,11 @@ impl Assistant {
                     Ok((reader, report)) => {
                         self.keep_marks(granted, &reader);
                         Outcome {
-                            text: tools::wrap(name, &knowledge_json(&report), chars),
+                            text: tools::wrap(
+                                name,
+                                &serde_json::to_value(knowledge_view(&report)).unwrap_or_default(),
+                                chars,
+                            ),
                             is_error: false,
                         }
                     }
@@ -508,6 +512,12 @@ pub(crate) fn starting_summaries(
         Some(bytes) => ai6::Limit::at(bytes.checked_sub(lead.len() as u64)?),
         None => ai6::Limit::UNBOUNDED,
     };
-    knowledge::summaries_for_a_model(reports, left, |value| tools::wrap(REPORTS, value, chars))
-        .map(|summaries| format!("{lead}{summaries}"))
+    knowledge::summaries_for_a_model(reports, left, |summaries| {
+        tools::wrap(
+            REPORTS,
+            &serde_json::to_value(summaries).unwrap_or_default(),
+            chars,
+        )
+    })
+    .map(|summaries| format!("{lead}{summaries}"))
 }

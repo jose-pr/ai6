@@ -13,7 +13,7 @@
 use std::sync::OnceLock;
 
 use coqui_aos::{Case, Settings, read_front_matter};
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
 
 use crate::directorates::registry::logbook::Severity;
 use crate::directorates::registry::reports::{
@@ -81,24 +81,68 @@ pub fn kind_of(path: &str) -> Option<&'static str> {
     }
 }
 
+/// How `topics` appears in a guide's front matter: either a YAML sequence or a comma-separated
+/// line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum GuideTopics {
+    /// A list of topic strings.
+    List(Vec<String>),
+    /// Comma-separated topic names.
+    Csv(String),
+}
+
+impl GuideTopics {
+    fn into_vec(self) -> Vec<String> {
+        match self {
+            Self::List(items) => items,
+            Self::Csv(text) => text.split(',').map(|t| t.trim().to_owned()).collect(),
+        }
+    }
+}
+
+/// Front matter carried by a built-in guide or overlay knowledge Markdown file.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GuideFrontMatter {
+    /// Optional explicit Report kind (`memory`, `tradecraft`, `rule`, `contact`).
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Optional explicit title; falls back to the first heading or filename.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Optional one-line summary.
+    #[serde(default)]
+    pub summary: Option<String>,
+    /// Optional topic list or comma-separated string.
+    #[serde(default)]
+    pub topics: Option<GuideTopics>,
+}
+
 /// The Markdown file `text` at `path` as a standing `global` Report with the ID `id`, filed by
 /// the build: its kind from its front matter, else its directory; its title from its `title`,
 /// else its first heading, else its file name; its summary and topics from its front matter.
 /// `None` for a file that is not knowledge.
 pub fn report_of(id: impl Into<String>, path: &str, text: &str) -> Option<Report> {
     let read = read_front_matter(text.as_bytes(), &Settings::default());
-    let (keys, body) = match read.case {
+    let (fields, body) = match read.case {
         Case::Mapping => (
-            read.data.unwrap_or_default(),
+            serde_json::from_value::<GuideFrontMatter>(read.data.unwrap_or_default().into())
+                .ok()?,
             text.get(read.body_offset?..)?,
         ),
-        _ => (serde_json::Map::new(), text),
+        _ => (GuideFrontMatter::default(), text),
     };
-    let text_of = |key: &str| keys.get(key).and_then(Value::as_str).map(str::trim);
-    let kind = text_of("kind")
+    let kind = fields
+        .kind
+        .as_deref()
+        .map(str::trim)
         .filter(|kind| is_known_kind(kind))
         .or_else(|| kind_of(path))?;
-    let title = text_of("title")
+    let title = fields
+        .title
+        .as_deref()
+        .map(str::trim)
         .filter(|title| !title.is_empty())
         .map(str::to_owned)
         .or_else(|| {
@@ -116,15 +160,7 @@ pub fn report_of(id: impl Into<String>, path: &str, text: &str) -> Option<Report
             )
         })
         .filter(|title| !title.is_empty())?;
-    let topics: Vec<String> = match keys.get("topics") {
-        Some(Value::Array(topics)) => topics
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect(),
-        Some(Value::String(topics)) => topics.split(',').map(|t| t.trim().to_owned()).collect(),
-        _ => Vec::new(),
-    };
+    let topics: Vec<String> = fields.topics.map(GuideTopics::into_vec).unwrap_or_default();
     let mut report = Report::new(
         id,
         ReportScope::Global,
@@ -136,7 +172,10 @@ pub fn report_of(id: impl Into<String>, path: &str, text: &str) -> Option<Report
         0.0,
     )
     .on_topics(topics.into_iter().filter(|topic| !topic.is_empty()));
-    report.summary = text_of("summary")
+    report.summary = fields
+        .summary
+        .as_deref()
+        .map(str::trim)
         .filter(|summary| !summary.is_empty())
         .map(str::to_owned);
     report.state = ReportState::Standing;
@@ -256,5 +295,11 @@ mod tests {
         assert_eq!(report.title, "Heading title");
         assert_eq!(report.topics, ["one", "two"]);
         assert_eq!(report.summary, None);
+    }
+
+    #[test]
+    fn malformed_guide_front_matter_is_refused() {
+        let bad = "---\ntopics: 42\n---\n\n# Heading\n";
+        assert!(report_of("built-in.rules.bad", "rules/bad.md", bad).is_none());
     }
 }
