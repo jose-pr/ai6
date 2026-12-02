@@ -1,4 +1,4 @@
-# agentic-host/crates/agentic-host-process at d7d79d70eaae5bde1e41d583e1b0a03400e65d3f, with what it inherits written out.
+# agentic-host/crates/agentic-host-process at b389ea3fdba4bbee0084fdc6ff62429ae3733ef3, with what it inherits written out.
 [package]
 name = "agentic-host-process"
 description = "A program's process tree, ended whole and ended with its host: process groups and a guardian on Unix, Job Objects on Windows"
