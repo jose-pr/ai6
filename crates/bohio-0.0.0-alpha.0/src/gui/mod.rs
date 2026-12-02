@@ -283,9 +283,11 @@ impl GuiState {
             .into_iter()
             .filter(|format| config.formats.contains(format))
             .collect();
-        let mut info = GuiInfo::default();
-        info.enabled = config.enabled;
-        info.formats = formats;
+        let mut info = GuiInfo {
+            enabled: config.enabled,
+            formats,
+            ..GuiInfo::default()
+        };
         if !config.enabled {
             info.reason = Some("this host does not serve its desktop ([gui] enabled)".to_owned());
             return info;

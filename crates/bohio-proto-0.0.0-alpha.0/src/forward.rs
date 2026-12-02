@@ -453,7 +453,6 @@ impl AcceptRequest {
 /// to and of listener it binds.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
-#[non_exhaustive]
 pub struct ForwardInfo {
     /// Whether the host serves forwards (`[forward] enabled`).
     pub enabled: bool,

@@ -16,25 +16,8 @@ use crate::signal::Signal;
 pub const PROTOCOL_VERSION: u32 = 1;
 
 /// A host's capabilities.
-///
-/// The structs of an answer are `#[non_exhaustive]`: a field a later version reports is not a break. A host builds one
-/// from its `Default` and assigns the fields; a literal does not compile outside this crate.
-///
-/// ```
-/// use bohio_proto::info::Service;
-///
-/// let mut service = Service::default();
-/// service.name = "node".to_owned();
-/// ```
-///
-/// ```compile_fail
-/// use bohio_proto::info::Service;
-///
-/// let _ = Service { name: String::new(), version: String::new() };
-/// ```
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
-#[non_exhaustive]
 pub struct Info {
     /// The protocol version the host speaks.
     pub protocol: u32,
@@ -71,7 +54,6 @@ pub struct Info {
 /// The sources a peer may use, asked at every `info` and never cached. A peer sees only the sources its grant reaches.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-#[non_exhaustive]
 pub struct AccessInfo {
     /// The terminal sources, the default first.
     pub terminal: Vec<SourceEntry>,
@@ -90,7 +72,6 @@ pub struct AccessInfo {
 /// One source of a capability.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-#[non_exhaustive]
 pub struct SourceEntry {
     /// The name `[source.<name>]` gave it; what a request's `source` names.
     pub name: String,
@@ -111,7 +92,6 @@ pub struct SourceEntry {
 /// The serving program.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
-#[non_exhaustive]
 pub struct Service {
     /// The name the host's configuration gives it.
     pub name: String,
@@ -121,7 +101,6 @@ pub struct Service {
 
 /// A shell found on the host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[non_exhaustive]
 pub struct ShellInfo {
     /// Which shell.
     pub kind: ShellKind,
@@ -129,20 +108,9 @@ pub struct ShellInfo {
     pub path: String,
 }
 
-impl ShellInfo {
-    /// A shell of `kind` found at `path`.
-    pub fn new(kind: ShellKind, path: impl Into<String>) -> Self {
-        Self {
-            kind,
-            path: path.into(),
-        }
-    }
-}
-
 /// What the filesystem offers on this host, so a client does not assume POSIX on Windows.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
-#[non_exhaustive]
 pub struct FilesystemInfo {
     /// Whether the host serves filesystem calls.
     pub enabled: bool,
@@ -161,7 +129,6 @@ pub struct FilesystemInfo {
 /// One-shot process execution.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
-#[non_exhaustive]
 pub struct ExecInfo {
     /// Whether the host runs processes.
     pub enabled: bool,
@@ -172,7 +139,6 @@ pub struct ExecInfo {
 /// Interactive shell sessions.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
-#[non_exhaustive]
 pub struct SessionInfo {
     /// Whether the host opens shell sessions.
     pub enabled: bool,
@@ -183,7 +149,6 @@ pub struct SessionInfo {
 /// Detached sessions: programs that outlive their stream.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
-#[non_exhaustive]
 pub struct DetachedInfo {
     /// Whether the host runs sessions (a peer still needs `session`).
     pub enabled: bool,
@@ -198,7 +163,6 @@ pub struct DetachedInfo {
 /// Bounds the host applies; a missing one means the host reports none.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
-#[non_exhaustive]
 pub struct Limits {
     /// Concurrent streams per peer.
     pub max_streams: Option<u64>,
@@ -211,7 +175,6 @@ pub struct Limits {
 /// How the host moves and compares bytes. A client that finds something missing does not use it.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
-#[non_exhaustive]
 pub struct TransferInfo {
     /// The digest algorithms the host computes for `bohio-hash/1`, and for the `hashes` and `expect`
     /// of reads and writes: empty when it serves none.
@@ -247,7 +210,6 @@ pub struct TransferInfo {
 /// hashes from `bohio-hash/1`). A host that serves none reports `weak` empty.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
-#[non_exhaustive]
 pub struct DeltaInfo {
     /// The weak checksums it computes: `rsync`. Empty when it serves no deltas.
     pub weak: Vec<String>,
@@ -263,7 +225,6 @@ pub struct DeltaInfo {
 
 /// One compression algorithm a host offers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[non_exhaustive]
 pub struct CompressionInfo {
     /// Which algorithm.
     pub algorithm: Codec,
@@ -279,18 +240,6 @@ pub struct CompressionInfo {
     pub window_log_max: u32,
 }
 
-impl CompressionInfo {
-    /// An algorithm with the given levels, default level and window bound.
-    pub fn new(algorithm: Codec, levels: Levels, default_level: i32, window_log_max: u32) -> Self {
-        Self {
-            algorithm,
-            levels,
-            default_level,
-            window_log_max,
-        }
-    }
-}
-
 /// A range of compression levels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Levels {
@@ -303,7 +252,6 @@ pub struct Levels {
 /// The bounds of `bohio-hash/1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
-#[non_exhaustive]
 pub struct HashLimits {
     /// The most hash streams running at once on the host; a stream past it is `busy`. `0` when the
     /// host serves none.
@@ -315,7 +263,6 @@ pub struct HashLimits {
 /// The bounds of `bohio-search/1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
-#[non_exhaustive]
 pub struct SearchLimits {
     /// The most search streams running at once on the host; a stream past it is `busy`. `0` when the host serves none.
     pub max_searches: u64,
@@ -336,7 +283,6 @@ pub struct SearchLimits {
 /// The bounds of `bohio-walk/1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
-#[non_exhaustive]
 pub struct WalkLimits {
     /// The most walk streams running at once on the host; a stream past it is `busy`. `0` when the host
     /// serves none.

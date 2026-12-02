@@ -1,4 +1,4 @@
-# agentic-host/crates/agentic-host-bohio at b389ea3fdba4bbee0084fdc6ff62429ae3733ef3, with what it inherits written out.
+# agentic-host/crates/agentic-host-bohio at d7d79d70eaae5bde1e41d583e1b0a03400e65d3f, with what it inherits written out.
 test = [{ name = "native", required-features = ["native"] }, { name = "local", required-features = ["local"] }, { name = "ssh", required-features = ["ssh"] }, { name = "serial", required-features = ["serial"] }, { name = "node", required-features = ["node"] }]
 [package]
 name = "agentic-host-bohio"
@@ -29,27 +29,27 @@ node = ["agentic-host/spawner", "dep:bohio-client", "dep:bohio-proto", "dep:cabu
 path = "crates/agentic-host"
 [dependencies.bohio-api]
 git = "https://github.com/Boriken-Dev/bohio"
-rev = "3a2f562438bc767bdfb5a78690904ca4647c8d2c"
+rev = "7e6d0a0a7b4785aa6bb40684dc8054cbdb545574"
 [dependencies.bohio]
 git = "https://github.com/Boriken-Dev/bohio"
-rev = "3a2f562438bc767bdfb5a78690904ca4647c8d2c"
+rev = "7e6d0a0a7b4785aa6bb40684dc8054cbdb545574"
 default-features = false
 optional = true
 [dependencies.bohio-provider-ssh]
 git = "https://github.com/Boriken-Dev/bohio"
-rev = "3a2f562438bc767bdfb5a78690904ca4647c8d2c"
+rev = "7e6d0a0a7b4785aa6bb40684dc8054cbdb545574"
 optional = true
 [dependencies.bohio-provider-serial]
 git = "https://github.com/Boriken-Dev/bohio"
-rev = "3a2f562438bc767bdfb5a78690904ca4647c8d2c"
+rev = "7e6d0a0a7b4785aa6bb40684dc8054cbdb545574"
 optional = true
 [dependencies.bohio-client]
 git = "https://github.com/Boriken-Dev/bohio"
-rev = "3a2f562438bc767bdfb5a78690904ca4647c8d2c"
+rev = "7e6d0a0a7b4785aa6bb40684dc8054cbdb545574"
 optional = true
 [dependencies.bohio-proto]
 git = "https://github.com/Boriken-Dev/bohio"
-rev = "3a2f562438bc767bdfb5a78690904ca4647c8d2c"
+rev = "7e6d0a0a7b4785aa6bb40684dc8054cbdb545574"
 optional = true
 [dependencies.cabuya]
 git = "https://github.com/Boriken-Dev/cabuya"
@@ -85,16 +85,16 @@ path = "crates/agentic-host"
 features = ["contract", "testing", "emulate", "spawner"]
 [dev-dependencies.bohio-api]
 git = "https://github.com/Boriken-Dev/bohio"
-rev = "3a2f562438bc767bdfb5a78690904ca4647c8d2c"
+rev = "7e6d0a0a7b4785aa6bb40684dc8054cbdb545574"
 features = ["testing"]
 [dev-dependencies.guatiao]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "2f78cff38fe7c98a8f5262df6db7056b9ee33e25"
+rev = "1cf0f67f0354d18fbc5684a9a36177afbb20a0fa"
 default-features = false
 features = ["provider", "load"]
 [dev-dependencies.guatiao-serde]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "2f78cff38fe7c98a8f5262df6db7056b9ee33e25"
+rev = "1cf0f67f0354d18fbc5684a9a36177afbb20a0fa"
 default-features = false
 features = ["json"]
 [dev-dependencies.serde_json]
@@ -103,15 +103,15 @@ version = "1"
 version = "3"
 [dev-dependencies.bohio]
 git = "https://github.com/Boriken-Dev/bohio"
-rev = "3a2f562438bc767bdfb5a78690904ca4647c8d2c"
+rev = "7e6d0a0a7b4785aa6bb40684dc8054cbdb545574"
 default-features = false
 features = ["node"]
 [dev-dependencies.bohio-client]
 git = "https://github.com/Boriken-Dev/bohio"
-rev = "3a2f562438bc767bdfb5a78690904ca4647c8d2c"
+rev = "7e6d0a0a7b4785aa6bb40684dc8054cbdb545574"
 [dev-dependencies.bohio-proto]
 git = "https://github.com/Boriken-Dev/bohio"
-rev = "3a2f562438bc767bdfb5a78690904ca4647c8d2c"
+rev = "7e6d0a0a7b4785aa6bb40684dc8054cbdb545574"
 [dev-dependencies.cabuya]
 git = "https://github.com/Boriken-Dev/cabuya"
 rev = "5fb2a34cb2b3fb5b289b6958c145a5f124ff5879"
