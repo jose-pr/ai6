@@ -444,7 +444,7 @@
           "station_id": "rev",
           "theater_id": null,
           "mode": "field",
-          "provenance": {"origin": "review", "received_by": "hq", "reference": "mission-review:m-done"}
+          "provenance": {"origin": "review", "received_at": 1, "received_by": "hq", "reference": "mission-review:m-done", "digest": "sha256:brief"}
         },
         "usage": null,
         "history": []

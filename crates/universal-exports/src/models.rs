@@ -26,7 +26,7 @@ pub struct StationModels {
     /// (`models`, `efforts`, `modes`, `config` and `sessions`, each `{"state": "known", "value":
     /// ...}`, `{"state": "unknown", "reason": ...}` or `{"state": "not_supported"}`) and `at`.
     #[serde(flatten)]
-    pub found: serde_json::Value,
+    pub found: ai6::wire::ModelFound,
 }
 
 /// `GET /v1/user/models`: what every Station last reported, by Station, newest look first.
@@ -61,7 +61,7 @@ pub(crate) async fn list(
             }
         }
         reports.sort_by(|left, right| {
-            let at = |report: &StationModels| report.found["at"].as_f64().unwrap_or_default();
+            let at = |report: &StationModels| report.found.at;
             at(right)
                 .total_cmp(&at(left))
                 .then_with(|| left.station.cmp(&right.station))

@@ -10,9 +10,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::directorates::q::mcp_listing::OverlayReport;
+use crate::directorates::section_00::agent::StartOptions;
 use crate::providers::{FoundLibrary, ProviderEntry};
 use crate::station::settings_status::SettingsNotice;
-use crate::{AgentRole, ConfigStatus, Degradation, OperationPolicy, StationReport};
+use crate::{AgentRole, ConfigStatus, Degradation, OperationPolicy, RouteRef, StationReport};
 
 use super::BoardQueueEntry;
 
@@ -44,6 +45,35 @@ pub struct FailedStart {
     pub agent: Option<String>,
     /// Why it failed.
     pub reason: Option<String>,
+}
+
+/// What one account or route may use, as its handler said: a model look's report.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelFound {
+    /// `pool/account`, or `agent/handler/model` for a route that draws from no pool.
+    pub source: String,
+    /// The pool, for an account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool: Option<String>,
+    /// The account, for an account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// The Agent, for a route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// The route, for a route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<RouteRef>,
+    /// The handler asked.
+    pub handler: String,
+    /// Tokens one request to the route may hold, when the route has a cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_cap: Option<u64>,
+    /// What it said.
+    pub options: StartOptions,
+    /// When, as Unix seconds.
+    pub at: f64,
 }
 
 macro_rules! check_in {
@@ -88,8 +118,8 @@ check_in! {
     agent_roles: Option<Vec<AgentRole>> => list,
     /// Each posted Agent's clearance by Operation and codename.
     agent_clearances: BTreeMap<String, BTreeMap<String, AgentClearance>> => field,
-    /// Model and start-option reports. The gateway passes through the provider's payload.
-    models: Vec<Value> => field,
+    /// What each account and route may start with, as its handler said.
+    models: Vec<ModelFound> => entries,
     /// Overlays the Station last reported, absent if it did not report them.
     #[serde(skip_serializing_if = "Option::is_none")]
     overlays: Option<Vec<OverlayReport>> => list,
@@ -185,7 +215,14 @@ mod tests {
                     "007": {"clearance": "desk", "configured": "field", "aliases": ["Bond"], "unreadable": true},
                     "008": {"clearance": "field", "configured": "field", "aliases": []}
                 }},
-                "models": [{"source": "team/a", "at": 2.0, "options": {"provider_extension": true}}],
+                "models": [{"source": "team/a", "pool": "team", "account": "a", "handler": "codex", "at": 2.0,
+                    "options": {
+                        "models": {"state": "known", "value": [{"id": "m", "name": null, "description": null, "efforts": ["low"]}]},
+                        "efforts": {"state": "unknown", "reason": "not said"},
+                        "modes": {"state": "not_supported"},
+                        "config": {"state": "not_supported"},
+                        "sessions": {"state": "not_supported"}
+                    }}],
                 "overlays": [{"name": "tools", "digest": "sha256:tree", "skills": ["check"],
                               "has_bin": true, "has_python": false, "at": 3.0}],
                 "providers": [{"id": "pipe", "name": "Pipe", "version": "1", "kinds": ["terminal"],

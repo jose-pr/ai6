@@ -3065,12 +3065,7 @@ fn publish_station_check_in(state: &DaemonState) {
         serde_json::json!(agents::retirements(&state.roster, state.clock.now())),
     );
     check_in.agent_clearances = agents::clearances(state);
-    check_in.models = state
-        .models
-        .found()
-        .into_iter()
-        .map(|report| serde_json::json!(report))
-        .collect();
+    check_in.models = state.models.found();
     check_in.overlays = Some(overlay_desk::stored_report(state));
     check_in.config = Some(state.config.status());
     let policies: BTreeMap<String, OperationPolicy> = state

@@ -1167,9 +1167,9 @@ mod tests {
             "desk"
         );
         let shown = &super::clearances(&state)["G"]["007"];
-        assert_eq!(shown["clearance"], "desk");
-        assert_eq!(shown["configured"], "field");
-        assert_eq!(shown["unreadable"], true);
+        assert_eq!(shown.clearance.as_deref(), Some("desk"));
+        assert_eq!(shown.configured.as_deref(), Some("field"));
+        assert!(shown.unreadable);
     }
 
     #[test]

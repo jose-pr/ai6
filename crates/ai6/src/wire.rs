@@ -14,7 +14,7 @@
 
 mod check_in;
 
-pub use check_in::{AgentClearance, CheckIn, FailedStart};
+pub use check_in::{AgentClearance, CheckIn, FailedStart, ModelFound};
 
 use std::collections::BTreeMap;
 

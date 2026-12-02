@@ -18,42 +18,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
-
 use super::{DaemonState, accounts, credentials};
 use crate::bounds::{Limit, TimeLimit};
-use crate::directorates::m::roster::{Agent, AgentRoute, RouteRef};
+use crate::directorates::m::roster::{Agent, AgentRoute};
 use crate::directorates::q::{Account, AccountPool};
 use crate::directorates::section_00::agent::{AgentHandler, StartOptions};
-
-/// What one account or route may use, as its handler said.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Found {
-    /// `pool/account`, or `agent/handler/model` for a route that draws from no pool.
-    pub source: String,
-    /// The pool, for an account.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pool: Option<String>,
-    /// The account, for an account.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub account: Option<String>,
-    /// The Agent, for a route.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent: Option<String>,
-    /// The route, for a route.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub route: Option<RouteRef>,
-    /// The handler asked.
-    pub handler: String,
-    /// Tokens one request to the route may hold, when the route has a cap.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub token_cap: Option<u64>,
-    /// What it said.
-    pub options: StartOptions,
-    /// When, as Unix seconds.
-    pub at: f64,
-}
+use crate::wire::ModelFound as Found;
 
 /// The last look, kept for the next check-in.
 #[derive(Default)]
