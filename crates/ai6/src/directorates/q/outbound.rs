@@ -31,6 +31,12 @@ impl SecretSet {
         )
     }
 
+    /// The values in the set.
+    #[cfg_attr(not(feature = "daemon"), allow(dead_code))]
+    pub(crate) fn values(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(String::as_str)
+    }
+
     fn found_in(&self, text: &str) -> bool {
         self.0.iter().any(|secret| text.contains(secret.as_str()))
     }

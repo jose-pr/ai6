@@ -3,6 +3,7 @@
 //! agent providers.
 
 use coqui_acp_api::{UsageReport, UsageSupport};
+use coqui_acp_history::{Document, Line, Reader};
 use coqui_acp_provider::AgentSession;
 use guatiao::library::{Object, ProviderError};
 use guatiao::{FromValue, Schema, ToValue};
@@ -11,7 +12,6 @@ use std::collections::BTreeMap;
 
 use crate::directorates::m::identity::{MissionId, RunId};
 use crate::directorates::q::terminal::{AgentTerminal, HarnessStdio};
-use crate::directorates::registry::ledgers::RunLedger;
 
 use super::loadout::{LoadoutSupport, RunLoadout};
 use super::session_command::SessionCommands;
@@ -81,7 +81,11 @@ pub struct AgentStart {
 }
 
 /// A Mission's or charge's Run ledger carried on [`AgentStart::ledger`] so a handler can start a
-/// Run from it (`coqui-acp-history` format).
+/// Run from it: the context a Run is given, already fitted to the window it was sized for, in the
+/// `coqui-acp-history` format.
+///
+/// The header and the lines are the format's JSON text, not its `Header` and `Line` types: those
+/// do not derive Guatiao's value traits yet, and this contract moves to them when they do.
 #[derive(ToValue, FromValue, Schema, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[map(crate = ::guatiao)]
 pub struct StartLedger {
@@ -89,33 +93,22 @@ pub struct StartLedger {
     pub header: String,
     /// The history body lines, each one JSON object, none ending in a line feed.
     pub lines: Vec<String>,
-    /// Bytes of context the target model's window leaves for the history; `None` takes all of the
-    /// current context.
-    #[serde(default)]
-    pub window_bytes: Option<u64>,
     /// The harness session UUID to write and resume when starting from a transcript; `None`
-    /// chooses a fresh UUID.
+    /// chooses a fresh UUID, which is what a Station does: each start writes a transcript of its
+    /// own. A caller that must know the session before the Run starts names it.
     #[serde(default)]
     pub session: Option<String>,
 }
 
 impl StartLedger {
-    /// A ledger seed with `header` and `lines`, taking the full current context.
+    /// A ledger seed with `header` and `lines`.
     #[must_use]
     pub fn new(header: impl Into<String>, lines: Vec<String>) -> Self {
         Self {
             header: header.into(),
             lines,
-            window_bytes: None,
             session: None,
         }
-    }
-
-    /// Limits the seeded context to `bytes`.
-    #[must_use]
-    pub fn with_window(mut self, bytes: Option<u64>) -> Self {
-        self.window_bytes = bytes;
-        self
     }
 
     /// Names the harness session UUID to create and resume.
@@ -125,28 +118,46 @@ impl StartLedger {
         self
     }
 
-    /// Builds a [`StartLedger`] from a Registry [`RunLedger`] and a window byte limit.
-    #[must_use]
-    pub fn from_run_ledger(ledger: &RunLedger, window_bytes: Option<u64>) -> Self {
-        Self {
-            header: ledger.header.clone(),
-            lines: ledger.lines.clone(),
-            window_bytes,
-            session: None,
-        }
+    /// The part of `document`'s current context that fits `window_bytes` (`None` takes all of
+    /// it): the latest compaction summary and the newest whole turns after it.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when the header or a line cannot be written in the format.
+    pub fn fitted(document: &Document, window_bytes: Option<u64>) -> Result<Self, String> {
+        let (document, _, _) = super::ledger_seed::fitted(document, window_bytes);
+        let header = document
+            .header
+            .to_line()
+            .map_err(|error| format!("the ledger header cannot be written: {error}"))?;
+        let lines = document
+            .lines
+            .iter()
+            .map(Line::to_json)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| format!("a ledger line cannot be written: {error}"))?;
+        Ok(Self::new(header, lines))
     }
 
-    /// Views this seed as a [`RunLedger`] for [`super::ledger_seed`].
-    #[must_use]
-    pub fn to_run_ledger(&self, mission: impl Into<String>) -> RunLedger {
-        RunLedger {
-            mission: mission.into(),
-            operation: String::new(),
-            header: self.header.clone(),
-            lines: self.lines.clone(),
-            cut: 0,
-            updated_at: 0.0,
+    /// The ledger as a checked history.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when the header or a line is not one the format accepts.
+    pub fn document(&self) -> Result<Document, String> {
+        let mut text = String::with_capacity(
+            self.header.len() + 1 + self.lines.iter().map(|line| line.len() + 1).sum::<usize>(),
+        );
+        text.push_str(&self.header);
+        text.push('\n');
+        for line in &self.lines {
+            text.push_str(line);
+            text.push('\n');
         }
+        Reader::builder(text.as_bytes())
+            .open()
+            .and_then(Document::from_reader)
+            .map_err(|error| format!("the ledger is not a history: {error}"))
     }
 }
 

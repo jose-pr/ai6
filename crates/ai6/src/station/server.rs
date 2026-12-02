@@ -6073,29 +6073,6 @@ async fn start_mission(
         };
         initial_context.push(recovery::hand_off(lost, work));
     }
-    // A Run that continues an earlier one starts from the Mission's ledger as well as the note.
-    let mut seed_ledger = None;
-    let mut seed_compact = None;
-    if earlier.is_some() {
-        let can_compact =
-            compaction::declared(&state, &handler_provider, Some(&handler_settings)).compact;
-        let started = ledger::new_run_start(
-            &state,
-            mission.operation_id.as_deref(),
-            mission_id.as_str(),
-            &handler_provider,
-            (
-                ledger::Placement {
-                    wrapped,
-                    remote_hands,
-                },
-                can_compact,
-            ),
-        );
-        initial_context.extend(started.context);
-        seed_ledger = started.ledger;
-        seed_compact = started.compact;
-    }
     initial_context.extend(request.initial_context);
     let configured = credentials::run_environment(
         &state,
@@ -6453,10 +6430,40 @@ async fn start_mission(
                 mission.resume_refused.is_some(),
                 mission.after_failure,
             ),
-            (if shorten_first.is_some() { None } else { grown }, remote_hands),
+            (
+                if shorten_first.is_some() { None } else { grown },
+                remote_hands,
+            ),
         )
     });
     let shorten_first = shorten_first.filter(|_| resume_from.is_some());
+    // A Run that starts over from an earlier one, and does not take up that one's own session,
+    // starts from the Mission's ledger as well as the note.
+    let mut seed_ledger = None;
+    let mut seed_compact = None;
+    if earlier.is_some() && resume_from.is_none() {
+        let can_compact =
+            compaction::declared(&state, &handler_provider, Some(&handler_settings)).compact;
+        let placement = ledger::Placement {
+            wrapped,
+            remote_hands,
+            own_home: accounts::takes_transcript(
+                &state,
+                mission_id.as_str(),
+                earlier.as_ref().and_then(|record| record.account.as_ref()),
+            ),
+        };
+        let started = ledger::new_run_start(
+            &state,
+            mission.operation_id.as_deref(),
+            mission_id.as_str(),
+            &handler_provider,
+            (placement, can_compact),
+        );
+        initial_context.extend(started.context);
+        seed_ledger = started.ledger;
+        seed_compact = started.compact;
+    }
     let filled = standing::filled_window(earlier.as_ref());
     if (grown.is_some() || filled)
         && let Some(last) = earlier.as_ref()
@@ -6538,9 +6545,9 @@ async fn start_mission(
     let ledger_prompt = start_request.prompt.clone();
     // A Run seeded from a ledger that did not fit its window starts with no brief and is
     // compacted first; its brief is sent once the conversation has been shortened.
-    let shorten_first = shorten_first.or(seed_compact.filter(|_| !resuming));
     let window_task = shorten_first.map(|_| start_request.prompt.clone());
-    if seed_compact.is_some() && !resuming {
+    let seed_task = seed_compact.map(|_| start_request.prompt.clone());
+    if seed_compact.is_some() {
         start_request.prompt.clear();
     }
     let launch = match resume_from {
@@ -6698,8 +6705,27 @@ async fn start_mission(
         }
     };
     let mut compacted_to = None;
-    let run = match shorten_first.zip(window_task) {
-        Some((grown, task)) => {
+    let run = match (shorten_first.zip(window_task), seed_compact.zip(seed_task)) {
+        (None, Some((size_limit, task))) => {
+            let at = (mission.operation_id.as_deref(), mission_id.as_str());
+            let declared = compaction::declared(&state, &handler_provider, Some(&handler_settings));
+            match standing::shorten_seeded(&state, run, at, size_limit, declared, task).await {
+                Ok((run, left)) => {
+                    compacted_to = left;
+                    run
+                }
+                Err(reason) => {
+                    return Err(start_failure(
+                        &state,
+                        &mission_id,
+                        format!("the seeded conversation could not be shortened: {reason}"),
+                        area.safe_house.clone(),
+                    )
+                    .await);
+                }
+            }
+        }
+        (Some((grown, task)), _) => {
             let notes = earlier
                 .as_ref()
                 .map(|last| last.recent.clone())
@@ -6734,7 +6760,7 @@ async fn start_mission(
                 }
             }
         }
-        None => run,
+        (None, None) => run,
     };
     if runner.is_none() {
         log_harness_start(

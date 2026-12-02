@@ -104,6 +104,24 @@ fn answer(key: &str, run: &str) -> [AgentEvent; 2] {
 }
 static NEXT_RUN: AtomicUsize = AtomicUsize::new(1);
 
+/// The charges, by Run name, whose stand-in repeats the Cable token it was issued in what it
+/// says, as a model that was asked for its environment would.
+static ECHOING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// `events` as the stand-in `key` says them: its first line quotes the Cable token when it echoes.
+fn echoed(
+    key: &str,
+    environment: &BTreeMap<String, String>,
+    mut events: [AgentEvent; 2],
+) -> [AgentEvent; 2] {
+    if ECHOING.lock().unwrap().contains(key)
+        && let Some(token) = environment.get(crate::directorates::section_00::gate::CABLE_TOKEN_ENV)
+    {
+        events[0].text = Some(format!("the Cable token is {token}"));
+    }
+    events
+}
+
 fn calls(key: &str) -> Vec<Call> {
     CALLS
         .lock()
@@ -269,9 +287,10 @@ impl ChargeRun {
         environment: BTreeMap<String, String>,
         terminal: Object<dyn AgentTerminal>,
     ) -> Self {
+        let events = echoed(&key, &environment, answer(&key, &run));
         Self {
             environment,
-            events: Mutex::new(VecDeque::from(answer(&key, &run))),
+            events: Mutex::new(VecDeque::from(events)),
             key,
             run,
             holding: Default::default(),
@@ -367,10 +386,11 @@ impl AgentSession for ChargeRun {
             self.holding.store(true, Ordering::Release);
             return Ok(());
         }
-        self.events
-            .lock()
-            .unwrap()
-            .extend(answer(&self.key, &self.run));
+        self.events.lock().unwrap().extend(echoed(
+            &self.key,
+            &self.environment,
+            answer(&self.key, &self.run),
+        ));
         Ok(())
     }
 
@@ -1219,7 +1239,7 @@ async fn a_charge_whose_turn_fills_the_context_window_starts_a_fresh_run_and_tak
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_charge_whose_run_starts_over_is_given_its_own_ledger() {
     let root = tempfile::tempdir().unwrap();
-    let tag = "w11";
+    let tag = "w13";
     let state = station(root.path(), tag, "test", "", "");
     charges::tend(&state, false, true).await;
     control(&state, tag, "first");
@@ -1247,6 +1267,51 @@ async fn a_charge_whose_run_starts_over_is_given_its_own_ledger() {
         "{:?}",
         all[2].context
     );
+    charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_charge_ledger_does_not_keep_the_cable_token_its_run_echoed() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "w12";
+    let state = station(root.path(), tag, "test", "", "");
+    ECHOING.lock().unwrap().insert(key(tag));
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "first");
+    tend_until(&state, "the first turn", || turns(&state, tag) == 1).await;
+    let ledger_key = ledger::Standing::of(&key(tag), Some(&names(tag).0))
+        .unwrap()
+        .ledger;
+    let held = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if let Ok(Some(held)) = state.intake.run_ledger(&ledger_key)
+                && held.text().contains("the Cable token is")
+            {
+                return held;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the charge's ledger was written");
+    let secrets = credentials::masked_values(&state, &key(tag));
+    assert!(!secrets.is_empty(), "the Run was issued secrets");
+    assert!(
+        secrets
+            .iter()
+            .all(|secret| !held.text().contains(secret.as_str())),
+        "the secrets are replaced: {}",
+        held.text()
+    );
+    assert!(
+        held.document()
+            .unwrap()
+            .header
+            .redacted
+            .is_some_and(|mark| mark.replaced > 0),
+        "the replacement is counted"
+    );
+    ECHOING.lock().unwrap().remove(&key(tag));
     charges::close_all(&state).await;
 }
 

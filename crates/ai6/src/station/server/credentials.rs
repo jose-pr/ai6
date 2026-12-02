@@ -809,6 +809,21 @@ fn issue_for(
     Ok(withheld)
 }
 
+/// Remembers `environment`'s secret values under `id` again, once the Station added to it what a
+/// Run is issued after its credentials (the tokens of its tools).
+pub(super) fn remember_run_environment(
+    state: &DaemonState,
+    id: &str,
+    environment: &BTreeMap<String, String>,
+) {
+    remember_masks(
+        state,
+        id,
+        state.station.credentials.catalog.as_deref(),
+        environment,
+    );
+}
+
 /// Remembers which of `environment`'s values are secret, under `id`, until [`release`]: the
 /// variables a secret, a pool account or a provider credential is issued in, and any named for a
 /// token, key, secret, password or credential, as `reason_for` selects an Agent's own.
@@ -852,6 +867,23 @@ fn remember_masks(
     if let Ok(mut masks) = state.station.credentials.masks.lock() {
         masks.insert(id.to_owned(), set);
     }
+}
+
+/// The secret values remembered under `id` (a Mission's, or a charge's Run's), for what keeps a
+/// record of the Run to replace in it.
+pub(super) fn masked_values(state: &DaemonState, id: &str) -> Vec<String> {
+    state
+        .station
+        .credentials
+        .masks
+        .lock()
+        .ok()
+        .and_then(|masks| {
+            masks
+                .get(id)
+                .map(|set| set.values().map(str::to_owned).collect())
+        })
+        .unwrap_or_default()
 }
 
 /// `text` as the Station may keep it. Tracker credentials are always replaced. The

@@ -1,13 +1,13 @@
 //! Starting a Run from a Mission's ledger: what each handler can be given of it.
 //!
-//! A ledger (`RunLedger`) is a history in the standard format. [`seed`] turns its current
+//! A ledger is a history in the standard format ([`Document`]). [`seed`] turns its current
 //! context (the latest compaction summary and what follows) into what the target handler can
 //! start from, and says what did not carry:
 //!
 //! - `claude` and `codex`: the transcript their harness resumes from, written by the harness
-//!   crates' `history` import (earlier tool calls in the transcript, by the standard tool table
+//!   crates' `history` import (the tool calls the ledger records, by the standard tool table
 //!   where the target has an equivalent, as a note where it has none). [`write_transcript`]
-//!   puts it where the harness looks, for a Run on this host.
+//!   puts it where the harness looks, for a Run on this host, importing once.
 //! - `acp` (and any handler without a writer): the history replayed as context in front of the
 //!   first prompt (`coqui_acp_history::replay`), every line quoted so it cannot pass for an
 //!   instruction.
@@ -20,8 +20,6 @@ use std::path::Path;
 
 use coqui_acp_history::replay::{Replay, ReplaySettings};
 use coqui_acp_history::{Document, HISTORY_CUT, Line, LossReport};
-
-use crate::directorates::registry::ledgers::RunLedger;
 
 /// The handler provider ids a ledger can seed natively.
 pub const CLAUDE: &str = "claude";
@@ -179,11 +177,8 @@ pub fn new_session_id() -> String {
 ///
 /// A sentence when the ledger is not a history the format accepts, or the harness crate refuses
 /// the import.
-pub fn seed(ledger: &RunLedger, request: &SeedRequest<'_>) -> Result<Seeded, String> {
-    let document = ledger
-        .document()
-        .map_err(|error| format!("the ledger is not a history: {error}"))?;
-    let (document, dropped_turns, mut report) = fitted(&document, request.window_bytes);
+pub fn seed(document: &Document, request: &SeedRequest<'_>) -> Result<Seeded, String> {
+    let (document, dropped_turns, mut report) = fitted(document, request.window_bytes);
     let seeding = match request.handler {
         CLAUDE => {
             let imported = coqui_acp_claude::history::import(
@@ -245,17 +240,22 @@ pub fn seed(ledger: &RunLedger, request: &SeedRequest<'_>) -> Result<Seeded, Str
     };
     Ok(Seeded {
         seeding,
-        losses: report
-            .losses()
-            .iter()
-            .filter(|loss| loss.count > 0)
-            .map(|loss| match &loss.detail {
-                Some(detail) => format!("{} x{}: {detail}", loss.kind, loss.count),
-                None => format!("{} x{}", loss.kind, loss.count),
-            })
-            .collect(),
+        losses: losses_of(&report),
         dropped_turns,
     })
+}
+
+/// One line per kind of loss `report` counts.
+fn losses_of(report: &LossReport) -> Vec<String> {
+    report
+        .losses()
+        .iter()
+        .filter(|loss| loss.count > 0)
+        .map(|loss| match &loss.detail {
+            Some(detail) => format!("{} x{}: {detail}", loss.kind, loss.count),
+            None => format!("{} x{}", loss.kind, loss.count),
+        })
+        .collect()
 }
 
 fn extend(into: &mut LossReport, from: &LossReport) {
@@ -266,7 +266,10 @@ fn extend(into: &mut LossReport, from: &LossReport) {
 
 /// The ledger's current context as a history of its own: the summary as a compaction boundary,
 /// then the latest whole turns that fit `window_bytes`.
-fn fitted(document: &Document, window_bytes: Option<u64>) -> (Document, u64, LossReport) {
+pub(super) fn fitted(
+    document: &Document,
+    window_bytes: Option<u64>,
+) -> (Document, u64, LossReport) {
     let seed = document.seed();
     let mut report = LossReport::new();
     let (summary, lines, dropped) = match window_bytes {
@@ -293,25 +296,24 @@ fn fitted(document: &Document, window_bytes: Option<u64>) -> (Document, u64, Los
     (fitted, dropped, report)
 }
 
-/// Writes the transcript of `seeded` where its harness resumes from, for a Run on this host:
-/// Claude Code under `config/projects/`, Codex under `home/sessions/`. A transcript that exists
-/// is never replaced.
+/// Writes the transcript of `document`'s current context where the harness resumes from, for a
+/// Run on this host: Claude Code under `directory/projects/`, Codex under `directory/sessions/`.
+/// A transcript that exists is never replaced. The history is fitted and imported once, and the
+/// result is what [`seed`] would have said of it.
 ///
 /// # Errors
 ///
-/// A sentence when `seeded` is no transcript or the harness crate refuses to write it.
+/// A sentence when the handler resumes from no transcript or the harness crate refuses to write
+/// it.
 pub fn write_transcript(
-    ledger: &RunLedger,
+    document: &Document,
     request: &SeedRequest<'_>,
     directory: &Path,
 ) -> Result<Seeded, String> {
-    let seeded = seed(ledger, request)?;
-    let document = ledger
-        .document()
-        .map_err(|error| format!("the ledger is not a history: {error}"))?;
-    let (document, _, _) = fitted(&document, request.window_bytes);
-    match request.handler {
-        CLAUDE => {
+    let (document, dropped_turns, mut report) = fitted(document, request.window_bytes);
+    let (harness, imported) = match request.handler {
+        CLAUDE => (
+            CLAUDE,
             coqui_acp_claude::history::import_file(
                 directory,
                 Path::new(request.cwd),
@@ -319,9 +321,11 @@ pub fn write_transcript(
                 &document,
                 &coqui_acp_claude::history::ImportOptions::default(),
             )
-            .map_err(|error| format!("the Claude Code transcript was not written: {error}"))?;
-        }
-        CODEX => {
+            .map_err(|error| format!("the Claude Code transcript was not written: {error}"))
+            .map(|imported| (imported.text, imported.report))?,
+        ),
+        CODEX => (
+            CODEX,
             coqui_acp_codex::history::import_file(
                 directory,
                 Path::new(request.cwd),
@@ -329,16 +333,54 @@ pub fn write_transcript(
                 &document,
                 &coqui_acp_codex::history::ImportOptions::default(),
             )
-            .map_err(|error| format!("the Codex rollout was not written: {error}"))?;
-        }
+            .map_err(|error| format!("the Codex rollout was not written: {error}"))
+            .map(|imported| (imported.text, imported.report))?,
+        ),
         other => return Err(format!("handler `{other}` resumes from no transcript")),
+    };
+    let (text, imported_report) = imported;
+    extend(&mut report, &imported_report);
+    Ok(Seeded {
+        seeding: Seeding::Transcript {
+            harness,
+            session: request.session.to_owned(),
+            text,
+        },
+        losses: losses_of(&report),
+        dropped_turns,
+    })
+}
+
+/// Removes the transcript [`write_transcript`] wrote for `session` under `directory`: the Run
+/// that was to resume it did not start, and nothing else will.
+pub fn discard_transcript(handler: &str, session: &str, directory: &Path) {
+    if session.is_empty()
+        || !session
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '-')
+    {
+        return;
     }
-    Ok(seeded)
+    let path = match handler {
+        CODEX => coqui_acp_codex::history::rollout(directory, session).ok(),
+        CLAUDE => std::fs::read_dir(directory.join("projects"))
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|project| project.path().join(format!("{session}.jsonl")))
+            .find(|path| path.is_file()),
+        _ => None,
+    };
+    if let Some(path) = path {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::directorates::registry::ledgers::RunLedger;
     use serde_json::json;
 
     const HEADER: &str = r#"{"format":"coqui-acp-history","version":1,"id":"5f0f6d6e-3f3c-4f1a-8a52-1c1e6f0b9a77","origin":{"harness":"claude"}}"#;
@@ -385,7 +427,7 @@ mod tests {
     #[test]
     fn a_claude_ledger_starts_a_codex_run_with_its_tool_calls_and_says_what_did_not_carry() {
         let request = SeedRequest::new(CODEX, "/work", SESSION);
-        let seeded = seed(&ledger(), &request).unwrap();
+        let seeded = seed(&ledger().document().unwrap(), &request).unwrap();
         let Seeding::Transcript { harness, text, .. } = &seeded.seeding else {
             panic!("{seeded:?}");
         };
@@ -404,7 +446,7 @@ mod tests {
         let mut ledger = ledger();
         ledger.header = HEADER.replace("claude", "codex");
         let request = SeedRequest::new(CLAUDE, "/work", SESSION);
-        let seeded = seed(&ledger, &request).unwrap();
+        let seeded = seed(&ledger.document().unwrap(), &request).unwrap();
         let Seeding::Transcript { harness, text, .. } = &seeded.seeding else {
             panic!("{seeded:?}");
         };
@@ -416,7 +458,7 @@ mod tests {
     #[test]
     fn the_acp_handler_gets_the_history_replayed_as_quoted_context() {
         let request = SeedRequest::new("acp", "/work", SESSION);
-        let seeded = seed(&ledger(), &request).unwrap();
+        let seeded = seed(&ledger().document().unwrap(), &request).unwrap();
         let Seeding::Context { text } = &seeded.seeding else {
             panic!("{seeded:?}");
         };
@@ -432,7 +474,7 @@ mod tests {
     #[test]
     fn antigravity_refuses_naming_why() {
         let request = SeedRequest::new(ANTIGRAVITY, "/work", SESSION);
-        let seeded = seed(&ledger(), &request).unwrap();
+        let seeded = seed(&ledger().document().unwrap(), &request).unwrap();
         let Seeding::Refused { reason } = &seeded.seeding else {
             panic!("{seeded:?}");
         };
@@ -442,7 +484,7 @@ mod tests {
     #[test]
     fn a_ledger_past_the_window_starts_from_its_newest_turns_and_asks_to_compact() {
         let request = SeedRequest::new(CODEX, "/work", SESSION).window(Some(330));
-        let seeded = seed(&ledger(), &request).unwrap();
+        let seeded = seed(&ledger().document().unwrap(), &request).unwrap();
         assert_eq!(seeded.dropped_turns, 1);
         assert!(seeded.compact_first());
         let Seeding::Transcript { text, .. } = &seeded.seeding else {
@@ -461,18 +503,18 @@ mod tests {
     fn a_transcript_is_written_where_the_harness_resumes_from_and_never_replaced() {
         let home = tempfile::tempdir().unwrap();
         let request = SeedRequest::new(CODEX, "/work", SESSION);
-        write_transcript(&ledger(), &request, home.path()).unwrap();
+        write_transcript(&ledger().document().unwrap(), &request, home.path()).unwrap();
         let rollouts: Vec<_> = walk(&home.path().join("sessions"));
         assert_eq!(rollouts.len(), 1, "{rollouts:?}");
         assert!(rollouts[0].contains(SESSION));
-        assert!(write_transcript(&ledger(), &request, home.path()).is_err());
+        assert!(write_transcript(&ledger().document().unwrap(), &request, home.path()).is_err());
         let config = tempfile::tempdir().unwrap();
         let request = SeedRequest::new(CLAUDE, "/work", SESSION);
-        write_transcript(&ledger(), &request, config.path()).unwrap();
+        write_transcript(&ledger().document().unwrap(), &request, config.path()).unwrap();
         assert_eq!(walk(&config.path().join("projects")).len(), 1);
         assert!(
             write_transcript(
-                &ledger(),
+                &ledger().document().unwrap(),
                 &SeedRequest::new("acp", "/w", SESSION),
                 home.path()
             )
@@ -497,14 +539,42 @@ mod tests {
     }
 
     #[test]
-    fn a_write_without_a_ledger_that_reads_is_refused() {
+    fn a_discarded_transcript_leaves_nothing_where_the_harness_looks() {
+        let document = ledger().document().unwrap();
+        for handler in [CLAUDE, CODEX] {
+            let home = tempfile::tempdir().unwrap();
+            write_transcript(
+                &document,
+                &SeedRequest::new(handler, "/work", SESSION),
+                home.path(),
+            )
+            .unwrap();
+            assert_eq!(walk(home.path()).len(), 1, "{handler}");
+            discard_transcript(handler, SESSION, home.path());
+            assert!(walk(home.path()).is_empty(), "{handler}");
+        }
+        // Nothing that is no session's name is ever followed out of the directory.
+        discard_transcript(CLAUDE, "../x", Path::new("/nonexistent"));
+    }
+
+    #[test]
+    fn a_ledger_that_is_no_history_does_not_read() {
         let mut broken = ledger();
         broken.lines.insert(0, "not json".into());
-        let request = SeedRequest::new("acp", "/work", SESSION);
-        assert!(
-            seed(&broken, &request)
-                .unwrap_err()
-                .contains("not a history")
-        );
+        assert!(broken.document().is_err());
+    }
+
+    #[test]
+    fn writing_a_transcript_imports_once_and_says_what_a_seed_would() {
+        let home = tempfile::tempdir().unwrap();
+        let request = SeedRequest::new(CODEX, "/work", SESSION).window(Some(330));
+        let document = ledger().document().unwrap();
+        let written = write_transcript(&document, &request, home.path()).unwrap();
+        let seeded = seed(&document, &request).unwrap();
+        assert_eq!(written.losses, seeded.losses);
+        assert_eq!(written.dropped_turns, seeded.dropped_turns);
+        assert_eq!(written.dropped_turns, 1);
+        let rollout = std::fs::read_to_string(&walk(&home.path().join("sessions"))[0]).unwrap();
+        assert!(rollout.contains("now the tests") && !rollout.contains("fix the parser"));
     }
 }

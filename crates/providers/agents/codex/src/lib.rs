@@ -28,7 +28,7 @@ use ai6::directorates::section_00::agent::{
 };
 use ai6::directorates::section_00::gate::{GateClient, GateVerdict, gate};
 use ai6::directorates::section_00::ledger_seed::{
-    CODEX, SeedRequest, new_session_id, write_transcript,
+    CODEX, SeedRequest, discard_transcript, new_session_id, write_transcript,
 };
 use ai6::directorates::section_00::listing;
 use ai6::directorates::section_00::loadout::LoadoutSupport;
@@ -553,6 +553,7 @@ impl CodexHandler {
             &request.working_directory,
             request.answer_only || request.assistant.is_some() || desk,
         )?;
+        let mut written: Option<(String, std::path::PathBuf)> = None;
         let thread = if let Some(ledger) = &request.ledger {
             refuse_resume_in_theater(
                 &request.environment,
@@ -566,18 +567,21 @@ impl CodexHandler {
                     )
                 })?;
             let session = ledger.session.clone().unwrap_or_else(new_session_id);
+            let document = ledger
+                .document()
+                .map_err(|why| refuse(Status::GUATIAO_ERR_BAD_VALUE, why))?;
             write_transcript(
-                &ledger.to_run_ledger(request.mission_id.as_str()),
-                &SeedRequest::new(CODEX, &request.working_directory, &session)
-                    .window(ledger.window_bytes),
+                &document,
+                &SeedRequest::new(CODEX, &request.working_directory, &session),
                 &codex_home,
             )
             .map_err(|why| refuse(Status::GUATIAO_ERR_BAD_VALUE, why))?;
+            written = Some((session.clone(), codex_home));
             ThreadStart::Resume(session)
         } else {
             ThreadStart::New
         };
-        let run = open(Opening {
+        let started = open(Opening {
             config: &self.config,
             terminal,
             cwd: &request.working_directory,
@@ -604,11 +608,27 @@ impl CodexHandler {
             ),
             profile: profile.as_ref(),
             loadout: applied,
-        })?;
-        if !request.prompt.is_empty() {
-            run.send_message(AgentMessage {
+        });
+        let forget = |written: &Option<(String, std::path::PathBuf)>| {
+            if let Some((session, home)) = written {
+                discard_transcript(CODEX, session, home);
+            }
+        };
+        let run = match started {
+            Ok(run) => run,
+            Err(error) => {
+                forget(&written);
+                return Err(error);
+            }
+        };
+        if !request.prompt.is_empty()
+            && let Err(error) = run.send_message(AgentMessage {
                 text: request.prompt,
-            })?;
+            })
+        {
+            let _ = run.close();
+            forget(&written);
+            return Err(error);
         }
         Ok(run.into_object())
     }
@@ -4861,6 +4881,61 @@ mod tests {
     }
 
     #[test]
+    fn a_start_from_a_ledger_that_fails_leaves_no_rollout_behind() {
+        let codex_home = tempfile::tempdir().unwrap();
+        let ledger = ai6::StartLedger::new(
+            r#"{"format":"coqui-acp-history","version":1,"id":"5f0f6d6e-3f3c-4f1a-8a52-1c1e6f0b9a77","origin":{"harness":"claude"}}"#,
+            vec![
+                r#"{"method":"session/prompt","params":{"prompt":[{"type":"text","text":"fix the parser"}]}}"#
+                    .to_owned(),
+                r#"{"method":"history/turn_end","params":{"stopReason":"end_turn"}}"#.to_owned(),
+            ],
+        );
+        let handler = CodexHandler::try_from(CodexConfig {
+            executable: "codex-test".to_owned(),
+            ..CodexConfig::default()
+        })
+        .unwrap();
+        let terminal = ScriptedTerminal::new(Vec::new(), 1).ending(Ending::Eof);
+        let request = AgentStart {
+            mission_id: "mission-42".parse().unwrap(),
+            agent_id: "007".to_owned(),
+            prompt: "continue".to_owned(),
+            initial_context: Vec::new(),
+            working_directory: "/work".to_owned(),
+            clearance: "field".to_owned(),
+            environment: BTreeMap::from([(
+                "CODEX_HOME".to_owned(),
+                codex_home.path().to_string_lossy().into_owned(),
+            )]),
+            model: None,
+            effort: None,
+            max_cost_micro_usd: None,
+            project_settings: false,
+            project_mcp: false,
+            answer_only: false,
+            assistant: None,
+            overlays: Default::default(),
+            loadout: Default::default(),
+            ledger: Some(ledger),
+        };
+        assert!(handler.start(request, terminal.into_object()).is_err());
+        let sessions = codex_home.path().join("sessions");
+        let mut left = Vec::new();
+        let mut pending = vec![sessions];
+        while let Some(directory) = pending.pop() {
+            for entry in std::fs::read_dir(directory).into_iter().flatten().flatten() {
+                if entry.path().is_dir() {
+                    pending.push(entry.path());
+                } else {
+                    left.push(entry.path());
+                }
+            }
+        }
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
     fn terminal_eof_is_a_provider_failure_not_an_idle_timeout() {
         let config = CodexConfig::default();
         let terminal = ScriptedTerminal::new(Vec::new(), 1).ending(Ending::Eof);
@@ -6439,9 +6514,8 @@ mod tests {
             vec![
                 r#"{"method":"session/prompt","params":{"prompt":[{"type":"text","text":"fix the parser"}]}}"#
                     .to_owned(),
-                r#"{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"call-1","title":"Read","kind":"read","status":"pending","rawInput":{"file_path":"/work/parser.rs"}}}}"#
-                    .to_owned(),
-                r#"{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"completed","rawOutput":"fn parse() {}"}}}"#
+                // The tool call as the Station records it: its title, no input or output.
+                r#"{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"ai6-call-1","title":"Read","kind":"other","status":"completed"}}}"#
                     .to_owned(),
                 r#"{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}}}"#
                     .to_owned(),
@@ -6519,7 +6593,7 @@ mod tests {
         walk(&codex_home.path().join("sessions"), &mut rollouts);
         assert_eq!(rollouts.len(), 1, "{rollouts:?}");
         let body = std::fs::read_to_string(&rollouts[0]).unwrap();
-        assert!(body.contains("/work/parser.rs"), "{body}");
-        assert!(body.contains("fn parse() {}"), "{body}");
+        assert!(body.contains("fix the parser"), "{body}");
+        assert!(body.contains("Read"), "the tool call by its title: {body}");
     }
 }

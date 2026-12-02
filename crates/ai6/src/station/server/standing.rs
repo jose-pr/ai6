@@ -170,6 +170,112 @@ pub(super) fn note_shortened(
     let _ = state.intake.record_event(&event);
 }
 
+/// What a Run that was started from only part of its ledger is told when its conversation could
+/// not be shortened first: it does that itself, with its brief.
+const COMPACT_YOURSELF: &str = "You were started from the newest part of this Mission's earlier \
+     conversation, and the rest did not fit. Compact your conversation before you go on.";
+
+/// A Run started from only part of its ledger, with no brief yet, whose conversation `(size,
+/// limit)` is shortened before it takes `task`: compacted, or cleared, in the session. When the
+/// session can do neither, the Run is not failed and no resume is blamed: it is sent `task` with
+/// a note to compact itself. Only a harness that is gone is an error.
+pub(super) async fn shorten_seeded(
+    state: &DaemonState,
+    run: guatiao::library::Object<dyn coqui_acp_provider::AgentSession>,
+    at: (Option<&str>, &str),
+    (size, limit): (u64, u64),
+    declared: crate::SessionCommands,
+    task: String,
+) -> Result<
+    (
+        guatiao::library::Object<dyn coqui_acp_provider::AgentSession>,
+        Option<u64>,
+    ),
+    String,
+> {
+    let mode = state.station.limits().harness.compaction;
+    let wait = state.station.limits().harness.compact_wait.get();
+    let stopping = state.stopping.clone();
+    let (operation, mission_id) = at;
+    let worked = tokio::task::spawn_blocking(move || {
+        let plan = super::compaction::Plan {
+            declared: &declared,
+            mode,
+            size: Some(size),
+            limit: Some(limit),
+            pending_end: false,
+            wait,
+        };
+        let send = |run: &guatiao::library::Object<dyn coqui_acp_provider::AgentSession>,
+                    text: String| {
+            run.send_message(coqui_acp_provider::AgentMessage { text })
+        };
+        match super::compaction::shorten(
+            &*run,
+            &plan,
+            |_| {},
+            || stopping.load(std::sync::atomic::Ordering::Acquire),
+        ) {
+            Ok(done) => {
+                let text = if done.step == super::compaction::Step::Cleared {
+                    format!(
+                        "Your conversation was cleared to make room, so the history you started \
+                         from is gone.\n\n{task}"
+                    )
+                } else {
+                    task
+                };
+                match send(&run, text) {
+                    Ok(()) => Ok((run, Ok(done))),
+                    Err(error) => {
+                        let _ = run.close();
+                        Err(format!("the brief was not sent after compacting: {error}"))
+                    }
+                }
+            }
+            Err(refused) if refused.gone => {
+                let _ = run.close();
+                Err(refused.reasons.join("; "))
+            }
+            Err(refused) => match send(&run, format!("{COMPACT_YOURSELF}\n\n{task}")) {
+                Ok(()) => Ok((run, Err(refused.reasons))),
+                Err(error) => {
+                    let _ = run.close();
+                    Err(format!("the brief was not sent: {error}"))
+                }
+            },
+        }
+    })
+    .await
+    .map_err(|error| format!("the compaction worker failed: {error}"))??;
+    let (run, outcome) = worked;
+    let event = |action: &str, detail: String| {
+        if let Some(operation) = operation {
+            let event = TimelineEvent::new("ledger", action, operation, state.clock.now() as f64)
+                .mission(mission_id)
+                .detail("detail", detail);
+            let _ = state.intake.record_event(&event);
+        }
+    };
+    match outcome {
+        Ok(done) => {
+            event(done.step.word(), done.says());
+            Ok((run, done.after))
+        }
+        Err(reasons) => {
+            event(
+                "carried_on",
+                format!(
+                    "the seeded history could not be shortened first ({}); the Run was told to \
+                     compact itself",
+                    reasons.join("; ")
+                ),
+            );
+            Ok((run, None))
+        }
+    }
+}
+
 /// A window's resumed `run`, whose conversation `grown` past its size: compacted, or cleared, in
 /// the session, and then sent `task`. The `Run`'s Mission is `at`. The tokens the conversation
 /// held after, for the Run record. When the session can do neither it is closed and the reasons
@@ -719,6 +825,7 @@ mod tests {
     use crate::directorates::m::mission::MissionState;
     use crate::directorates::registry::mission_ids::MissionEntry;
     use crate::station::sources::fire_due_sleepers;
+    use coqui_acp_provider::AgentSession;
 
     /// 2026-10-25T03:00:00Z, a window of the `0 3 * * *` Sleeper below.
     const FIRST: i64 = 1_792_897_200;
@@ -1191,19 +1298,88 @@ mod tests {
         let handler = "mock-standing";
         let at = (Some("G"), mission.as_str());
         assert_eq!(
-            resume_from(&state, at, &run, Some(&done), (handler, false, false), (None, false)),
+            resume_from(
+                &state,
+                at,
+                &run,
+                Some(&done),
+                (handler, false, false),
+                (None, false)
+            ),
             done.provider_id
                 .clone()
                 .map(|id| RunId::try_new(id).unwrap())
         );
         assert_eq!(
-            resume_from(&state, at, &run, Some(&done), (handler, false, true), (None, false)),
+            resume_from(
+                &state,
+                at,
+                &run,
+                Some(&done),
+                (handler, false, true),
+                (None, false)
+            ),
             None
         );
         let said = told(&state, "started");
         assert!(
             said.last().unwrap().detail["detail"].contains("the last run failed"),
             "{said:?}"
+        );
+        stop(&state);
+    }
+
+    /// A Run seeded with only part of its ledger whose conversation cannot be shortened carries
+    /// on with its brief and a note, and no resume is blamed for it.
+    #[tokio::test]
+    async fn a_seeded_run_that_cannot_be_compacted_is_told_to_compact_itself_not_failed() {
+        let root = tempfile::tempdir().unwrap();
+        let state = order_state(root.path(), "Tidy the tree.", true);
+        let run = super::super::tests::MockRun::new(RunId::try_new("seeded-1").unwrap(), "blocked")
+            .into_object();
+        let shortened = shorten_seeded(
+            &state,
+            run,
+            (Some("G"), "seeded-mission"),
+            (1_000, 500),
+            crate::SessionCommands::none(),
+            "the brief".to_owned(),
+        )
+        .await;
+        let (_, left) = shortened.expect("not a failure");
+        assert_eq!(left, None);
+        let sent: Vec<String> = super::super::tests::RECORDED_MESSAGES
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(run, _)| run == "seeded-1")
+            .map(|(_, text)| text.clone())
+            .collect();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(
+            sent[0].contains("Compact your conversation") && sent[0].ends_with("the brief"),
+            "{sent:?}"
+        );
+        let said: Vec<_> = state
+            .intake
+            .timeline_events("G")
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == "ledger" && event.action == "carried_on")
+            .collect();
+        assert_eq!(said.len(), 1);
+        assert!(
+            !said[0].detail["detail"].contains("could not be resumed"),
+            "{said:?}"
+        );
+        assert!(
+            state
+                .missions
+                .lock()
+                .unwrap()
+                .get("seeded-mission")
+                .is_none_or(|mission| mission.resume_refused.is_none()),
+            "a start that resumed nothing refuses no resume"
         );
         stop(&state);
     }
@@ -1233,7 +1409,10 @@ mod tests {
                 (None, remote_hands),
             )
         };
-        assert!(taken(false).is_some(), "on the Station's own host it resumes");
+        assert!(
+            taken(false).is_some(),
+            "on the Station's own host it resumes"
+        );
         assert_eq!(taken(true), None);
         let said = told(&state, "started");
         assert!(

@@ -26,7 +26,7 @@ use ai6::directorates::section_00::assistant::{SCRIPT_ENVIRONMENT, credential_di
 use ai6::directorates::section_00::denied::DenyList;
 use ai6::directorates::section_00::gate::{GATE_PROGRAM_ENV, WEB_GATE_ARGS};
 use ai6::directorates::section_00::ledger_seed::{
-    CLAUDE, SeedRequest, new_session_id, write_transcript,
+    CLAUDE, SeedRequest, discard_transcript, new_session_id, write_transcript,
 };
 use ai6::directorates::section_00::listing;
 use ai6::directorates::section_00::loadout::LoadoutSupport;
@@ -478,6 +478,8 @@ impl AgentHandler for ClaudeHandler {
                 || request.assistant.is_some()
                 || clearance_reads_only(&request.clearance),
         )?;
+        // Where a transcript was written, so a start that fails leaves none behind.
+        let mut written = None;
         let (session, expected_run_id) = if let Some(ledger) = &request.ledger {
             let config_dir = records::configured_dir(
                 &request.environment,
@@ -493,18 +495,18 @@ impl AgentHandler for ClaudeHandler {
             let session = ledger.session.clone().unwrap_or_else(new_session_id);
             let expected = RunId::try_new(session.clone())
                 .map_err(|error| refuse(Status::GUATIAO_ERR_BAD_VALUE, error.to_string()))?;
-            write_transcript(
-                &ledger.to_run_ledger(request.mission_id.as_str()),
-                &SeedRequest::new(CLAUDE, &request.working_directory, &session)
-                    .window(ledger.window_bytes),
-                &config_dir,
-            )
-            .map_err(|why| refuse(Status::GUATIAO_ERR_BAD_VALUE, why))?;
+            let document = ledger
+                .document()
+                .map_err(|why| refuse(Status::GUATIAO_ERR_BAD_VALUE, why))?;
+            let seed = SeedRequest::new(CLAUDE, &request.working_directory, &session);
+            write_transcript(&document, &seed, &config_dir)
+                .map_err(|why| refuse(Status::GUATIAO_ERR_BAD_VALUE, why))?;
+            written = Some((session.clone(), config_dir));
             (SessionStart::Resume(session), Some(expected))
         } else {
             (SessionStart::Chosen, None)
         };
-        let operation = open(Opening {
+        let started = open(Opening {
             config: &self.config,
             terminal,
             flags: argv,
@@ -519,11 +521,26 @@ impl AgentHandler for ClaudeHandler {
             restricted: restriction(request.answer_only, request.assistant.as_ref()),
             private,
             minimum_version,
-        })?;
+        });
+        let operation = match started {
+            Ok(operation) => operation,
+            Err(error) => {
+                if let Some((session, config_dir)) = &written {
+                    discard_transcript(CLAUDE, session, config_dir);
+                }
+                return Err(error);
+            }
+        };
         // An empty prompt is the Station holding the first message until the hook that turns this Run's tools to
         // its Theater is in force; it sends the message itself then.
-        if !request.prompt.is_empty() {
-            operation.send(&request.prompt)?;
+        if !request.prompt.is_empty()
+            && let Err(error) = operation.send(&request.prompt)
+        {
+            let _ = operation.close();
+            if let Some((session, config_dir)) = &written {
+                discard_transcript(CLAUDE, session, config_dir);
+            }
+            return Err(error);
         }
         Ok(operation.into_object())
     }
@@ -3606,6 +3623,42 @@ mod tests {
             "the configured wait is named: {error}"
         );
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_start_from_a_ledger_that_fails_leaves_no_transcript_behind() {
+        let config_dir = tempfile::tempdir().unwrap();
+        let ledger = ai6::StartLedger::new(
+            r#"{"format":"coqui-acp-history","version":1,"id":"5f0f6d6e-3f3c-4f1a-8a52-1c1e6f0b9a77","origin":{"harness":"codex"}}"#,
+            vec![
+                r#"{"method":"session/prompt","params":{"prompt":[{"type":"text","text":"fix the parser"}]}}"#
+                    .to_owned(),
+                r#"{"method":"history/turn_end","params":{"stopReason":"end_turn"}}"#.to_owned(),
+            ],
+        );
+        let handler = ClaudeHandler::try_from(ClaudeConfig {
+            executable: "claude-test".to_owned(),
+            initialize_wait_ms: 300,
+            ..ClaudeConfig::default()
+        })
+        .unwrap();
+        let mut request = start_request("continue", None);
+        request.working_directory = "/work".to_owned();
+        request.environment.insert(
+            "CLAUDE_CONFIG_DIR".to_owned(),
+            config_dir.path().to_string_lossy().into_owned(),
+        );
+        request.ledger = Some(ledger);
+        assert!(handler.start(request, MuteTerminal.into_object()).is_err());
+        let mut left = Vec::new();
+        for project in std::fs::read_dir(config_dir.path().join("projects"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            left.extend(std::fs::read_dir(project.path()).unwrap().flatten());
+        }
+        assert!(left.is_empty(), "{left:?}");
     }
 
     /// A Run that reads `input` after its start, restricted to what `allowed` names.
@@ -7657,9 +7710,8 @@ denied_tools = [\"Bash(rm *)\"]
             vec![
                 r#"{"method":"session/prompt","params":{"prompt":[{"type":"text","text":"fix the parser"}]}}"#
                     .to_owned(),
-                r#"{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"call-1","title":"Read","kind":"read","status":"pending","rawInput":{"file_path":"/work/parser.rs"}}}}"#
-                    .to_owned(),
-                r#"{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"completed","rawOutput":"fn parse() {}"}}}"#
+                // The tool call as the Station records it: its title, no input or output.
+                r#"{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"ai6-call-1","title":"Read","kind":"other","status":"completed"}}}"#
                     .to_owned(),
                 r#"{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}}}"#
                     .to_owned(),
@@ -7713,7 +7765,7 @@ denied_tools = [\"Bash(rm *)\"]
         }
         assert_eq!(transcripts.len(), 1, "{transcripts:?}");
         let body = std::fs::read_to_string(&transcripts[0]).unwrap();
-        assert!(body.contains("/work/parser.rs"), "{body}");
-        assert!(body.contains("fn parse() {}"), "{body}");
+        assert!(body.contains("fix the parser"), "{body}");
+        assert!(body.contains("Read"), "the tool call by its title: {body}");
     }
 }

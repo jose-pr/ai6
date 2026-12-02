@@ -745,6 +745,38 @@ pub(super) fn held(state: &DaemonState, mission_id: &str) -> Option<AccountRef> 
         .map(|held| held.account.clone())
 }
 
+/// Whether the home the harness of `mission_id`'s Run reads its transcripts from may take one the
+/// Station seeds. It may where the home is the Run's own (a login kept sealed, or one made for
+/// the Mission), where every Run of the harness shares it whatever the token (an environment
+/// credential, or no pool), and where it is the very account `earlier`, the Mission's previous
+/// Run, used. It may not in another account's `config-dir`: that directory is a person's, kept
+/// across Runs, and a Run that moves to it is started again instead (the same rule as a Run's
+/// resume, [`claim`]).
+pub(super) fn takes_transcript(
+    state: &DaemonState,
+    mission_id: &str,
+    earlier: Option<&AccountRef>,
+) -> bool {
+    let Some(account) = held(state, mission_id) else {
+        return true;
+    };
+    let Some(configured) = state
+        .station
+        .credentials
+        .catalog()
+        .and_then(|catalog| catalog.pool(&account.pool))
+        .and_then(|pool| pool.get(&account.account))
+    else {
+        return false;
+    };
+    let same = earlier == Some(&account);
+    match configured.kind() {
+        AccountKind::ConfigDir => same,
+        AccountKind::HarnessLogin => configured.keeps_login_files() || same,
+        _ => true,
+    }
+}
+
 /// Takes the account a re-attached Run (after a restart or an adoption) already runs on,
 /// as its Run record names it: the harness keeps the credential it started with, so the
 /// claim is recorded even past the account's `max_concurrent` or a limit, and said so on the
@@ -3545,6 +3577,62 @@ env = "MOCK_CONFIG_DIR"
             events(&state, "limited")[0].detail["next"],
             "new run on another account",
             "b's directory holds none of a's transcript"
+        );
+    }
+
+    /// A seeded transcript is written into the home the harness reads: never into another
+    /// account's `config-dir`, which is a person's login directory kept across Runs.
+    #[test]
+    fn a_config_dir_account_takes_no_seeded_transcript_unless_the_earlier_run_used_it() {
+        let root = tempfile::tempdir().unwrap();
+        let loadouts = r#"
+[pool.seed]
+handler = "mock-pooled"
+[pool.seed.account.a]
+kind = "config-dir"
+dir = "/logins/a"
+env = "MOCK_CONFIG_DIR"
+[pool.seed.account.b]
+kind = "config-dir"
+dir = "/logins/b"
+env = "MOCK_CONFIG_DIR"
+[pool.seed.account.t]
+kind = "claude-oauth-token"
+secret = "seed-t"
+"#;
+        let (state, _now, _) = pooled_state(root.path(), "", "", loadouts);
+        let on = |mission: &str, account: &str, earlier: Option<&str>| {
+            create_mission(&state, mission);
+            let held = state.missions.lock().unwrap().get(mission).unwrap().clone();
+            let record = state
+                .intake
+                .open_run(
+                    crate::directorates::registry::runs::NewRun::new(
+                        format!("record-{mission}"),
+                        mission,
+                        "test",
+                    )
+                    .with_account(AccountRef::new("seed", account)),
+                    crate::directorates::registry::store::DEFAULT_LEASE,
+                )
+                .unwrap();
+            reattach(&state, &held, &record);
+            takes_transcript(
+                &state,
+                mission,
+                earlier.map(|name| AccountRef::new("seed", name)).as_ref(),
+            )
+        };
+        assert!(!on("seed-moved", "b", Some("a")), "another config-dir");
+        assert!(!on("seed-first", "b", None), "no account to compare with");
+        assert!(on("seed-same", "b", Some("b")), "the account it used");
+        assert!(
+            on("seed-token", "t", Some("a")),
+            "a token shares the harness's home"
+        );
+        assert!(
+            takes_transcript(&state, "seed-nobody", None),
+            "no pool, no account"
         );
     }
 

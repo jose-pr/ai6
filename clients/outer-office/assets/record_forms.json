@@ -13088,6 +13088,14 @@
               "title": "Compact a seeded Run first",
               "description": "Whether a Run started from a ledger larger than `seed_bytes` is asked to compact as its first turn, with the harness's own command, before it takes its brief. Off, it starts with the newest turns and the brief at once, and its context says the rest was left out.",
               "default": true
+            },
+            "bytes_per_token": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "title": "Ledger bytes per token",
+              "description": "Bytes of ledger text the Station counts as one token when it tells a seeded Run's compaction how large the history is. History text runs about four bytes to a token in English and fewer in other scripts and in code; a smaller value counts a larger history.",
+              "default": 4
             }
           },
           "additionalProperties": false,
@@ -13100,7 +13108,8 @@
             "redact_issued_secrets": true,
             "seed_bytes": 393216,
             "seed_new_runs": true,
-            "compact_first": true
+            "compact_first": true,
+            "bytes_per_token": 4
           }
         },
         "peers": {

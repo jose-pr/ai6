@@ -10,6 +10,7 @@ use coqui_acp_provider::{
 use guatiao::library::Object;
 
 use super::super::accounts::{Holder, Site};
+use super::super::ledger::{self, Standing};
 use super::super::{DaemonState, compaction, credentials, routes};
 use super::Live;
 use crate::SessionCommands;
@@ -232,24 +233,40 @@ fn keeping(scope: &ChargeScope) -> String {
 /// What a standing Run that starts over is given of its past: the charge's own Run ledger,
 /// replayed as context or as the transcript its handler resumes from, and the logbook, which
 /// records what the Station did beside the conversation.
+///
+/// Only an Operation's charge keeps a ledger; a Station's or M's starts over from the logbook.
 fn restart_seed(
     state: &DaemonState,
-    operation: Option<&str>,
-    key: &str,
+    (key, standing): (&str, Option<&Standing>),
     handler: &str,
     record: &ChargeRecord,
 ) -> (
     Vec<String>,
     Option<crate::directorates::section_00::agent::StartLedger>,
 ) {
-    let placement = super::super::ledger::Placement {
-        wrapped: false,
-        remote_hands: false,
-    };
-    let seeded = super::super::ledger::new_run_start(state, operation, key, handler, (placement, false));
-    let mut context = seeded.context;
-    context.extend(logbook(record));
-    (context, seeded.ledger)
+    let mut seeded = standing
+        .map(|standing| {
+            let placement = ledger::Placement {
+                wrapped: false,
+                remote_hands: false,
+                own_home: super::super::accounts::takes_transcript(state, key, None),
+            };
+            ledger::new_run_start(
+                state,
+                Some(standing.operation.as_str()),
+                &standing.ledger,
+                handler,
+                (placement, false),
+            )
+        })
+        .unwrap_or_default();
+    seeded.context.extend(logbook(record));
+    (seeded.context, seeded.ledger)
+}
+
+/// The ledger of `seat`'s standing Run, when the charge keeps one.
+fn standing_of(live: &Live, charge: &Charge, seat: Seat) -> Option<Standing> {
+    Standing::of(&seat.key(live), charge.scope.operation())
 }
 
 /// The logbook as a fresh Run's context.
@@ -433,6 +450,9 @@ fn open(
                 .to_owned()
         };
     }
+    // The tokens of its tools were added after its credentials were issued: what is kept of the
+    // Run, its ledger among it, replaces them too.
+    credentials::remember_run_environment(state, &key, &environment);
     let directory = state
         .station
         .state_dir()
@@ -503,7 +523,12 @@ fn open(
             Err(error) => format!("Run {run} did not resume: {error}"),
         };
         // The terminal and handler went with the refused resume.
-        let (carried, seeded) = restart_seed(state, operation, &key, &handler, record);
+        let (carried, seeded) = restart_seed(
+            state,
+            (&key, standing_of(live, charge, seat).as_ref()),
+            &handler,
+            record,
+        );
         return start(
             state,
             (&handler, &agent.handler_settings, &provider),
@@ -535,7 +560,12 @@ fn open(
             (kept, how)
         });
     }
-    let (carried, seeded) = restart_seed(state, operation, &key, &handler, record);
+    let (carried, seeded) = restart_seed(
+        state,
+        (&key, standing_of(live, charge, seat).as_ref()),
+        &handler,
+        record,
+    );
     let run = crate::station::acp::start_deciding(
         built,
         terminal,
@@ -629,10 +659,7 @@ fn read_turn(
     live: &Live,
     seat: Seat,
 ) -> Read {
-    let at = (
-        seat.key(live),
-        charge.scope.operation().unwrap_or("").to_owned(),
-    );
+    let standing = standing_of(live, charge, seat);
     let run = &harness.run;
     let deadline = timeout.map(|timeout| Instant::now() + timeout);
     let mut interrupted: Option<Instant> = None;
@@ -666,7 +693,9 @@ fn read_turn(
         }
         let event = match run.next_event(READ_SLICE_MS) {
             Ok(Some(event)) => {
-                state.ledgers.standing_event(state, (&at.0, &at.1), &event);
+                if let Some(standing) = &standing {
+                    state.ledgers.standing_event(state, standing, &event);
+                }
                 // What the triage Agent does is not the charge's Run to show.
                 if seat == Seat::Charge {
                     live.room.publish_event(&event);
@@ -834,7 +863,9 @@ pub(super) fn take(
 ) -> Outcome {
     let mut outcome = take_unmasked(state, live, charge, prompt, record, seat);
     let key = seat.key(live);
-    state.ledgers.flush(state, &key, true);
+    if let Some(standing) = standing_of(live, charge, seat) {
+        state.ledgers.flush(state, &standing.ledger, true);
+    }
     let mask = |text: &str| credentials::mask(state, &key, text);
     outcome.said = mask(&outcome.said);
     outcome.ended = mask(&outcome.ended);
@@ -924,10 +955,12 @@ fn take_unmasked(
         }
         _ => false,
     };
-    let ledger_at = (
-        seat.key(live),
-        charge.scope.operation().unwrap_or("").to_owned(),
-    );
+    let standing = standing_of(live, charge, seat);
+    let record_prompt = |text: &str| {
+        if let Some(standing) = &standing {
+            state.ledgers.standing_prompt(state, standing, text);
+        }
+    };
     if let Some(kept) = harness.as_ref() {
         if kept
             .run
@@ -936,17 +969,13 @@ fn take_unmasked(
         {
             close_harness(harness.take());
         } else {
-            state
-                .ledgers
-                .standing_prompt(state, (&ledger_at.0, &ledger_at.1), &sent);
+            record_prompt(&sent);
         }
     }
     if harness.is_none() {
         match open(state, live, charge, prompt, record, previous.clone(), seat) {
             Ok((kept, how)) => {
-                state
-                    .ledgers
-                    .standing_prompt(state, (&ledger_at.0, &ledger_at.1), prompt);
+                record_prompt(prompt);
                 log.push(match &how {
                     Opened::Started => ChargeLogEntry::new("started", "its Run started", now),
                     Opened::Resumed => ChargeLogEntry::new(

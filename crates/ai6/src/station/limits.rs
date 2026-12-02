@@ -154,6 +154,9 @@ impl StationLimits {
                 ));
             }
         }
+        if self.ledger.bytes_per_token == 0 {
+            return Err("station.ledger.bytes_per_token: at least 1".to_owned());
+        }
         if self.accounts.unknown_use_permille > 1000 {
             return Err("station.accounts.unknown_use_permille: 0 to 1000".to_owned());
         }
@@ -1709,6 +1712,12 @@ pub struct LedgerSettings {
     #[schema(title = "Compact a seeded Run first")]
     #[map(default = LedgerSettings::default().compact_first)]
     pub compact_first: bool,
+    /// Bytes of ledger text the Station counts as one token when it tells a seeded Run's
+    /// compaction how large the history is. History text runs about four bytes to a token in
+    /// English and fewer in other scripts and in code; a smaller value counts a larger history.
+    #[schema(title = "Ledger bytes per token")]
+    #[map(default = LedgerSettings::default().bytes_per_token)]
+    pub bytes_per_token: u32,
 }
 
 impl Default for LedgerSettings {
@@ -1721,6 +1730,7 @@ impl Default for LedgerSettings {
             seed_bytes: Limit::at(384 * KIB),
             seed_new_runs: true,
             compact_first: true,
+            bytes_per_token: 4,
         }
     }
 }

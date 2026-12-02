@@ -784,10 +784,10 @@ impl AgentHandler for AcpHandler {
             .with_routing(&request.initial_context, false);
         if let Some(ledger) = &request.ledger {
             let session = ledger.session.clone().unwrap_or_else(new_session_id);
+            let document = ledger.document().map_err(refuse)?;
             let seeded = seed(
-                &ledger.to_run_ledger(request.mission_id.as_str()),
-                &SeedRequest::new("acp", &request.working_directory, &session)
-                    .window(ledger.window_bytes),
+                &document,
+                &SeedRequest::new("acp", &request.working_directory, &session),
             )
             .map_err(refuse)?;
             match &seeded.seeding {
