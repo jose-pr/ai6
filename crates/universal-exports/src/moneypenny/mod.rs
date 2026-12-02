@@ -2214,7 +2214,7 @@ impl Assistant {
         conversation.push(
             Entry {
                 role: Role::View,
-                text: view.title.clone().unwrap_or_default(),
+                text: view.title().unwrap_or_default(),
                 at: now(),
                 data: Some(data),
             },

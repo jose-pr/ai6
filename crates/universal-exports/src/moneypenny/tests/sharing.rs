@@ -574,8 +574,19 @@ async fn review_what_she_offers_after_reading_an_exposed_runs_writing_carries_it
         &served,
         token,
         "show",
-        json!({"view": {"version": 1, "title": "After",
-                       "blocks": [{"kind": "text", "markdown": "x"}]}}),
+        json!({
+            "messages": [{
+                "version": "1.0",
+                "createSurface": {
+                    "surfaceId": "marked_view",
+                    "catalogId": "dev.coqui.ai6/views/1.0",
+                    "components": [
+                        {"id": "root", "component": "Ai6View", "title": "After", "children": ["b0"]},
+                        {"id": "b0", "component": "Ai6Text", "markdown": "x"}
+                    ]
+                }
+            }]
+        }),
     )
     .await;
     assert_eq!(shown["isError"], false, "{shown}");

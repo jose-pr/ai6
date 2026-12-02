@@ -1,208 +1,719 @@
 {
   "valid": {
     "text": {
-      "version": 1,
-      "title": "Why mission-7 stalled",
-      "blocks": [
+      "messages": [
         {
-          "kind": "text",
-          "markdown": "# Stalled\n\nThe Run **stopped writing** for *ten minutes*.\n\n- Station `worker` is full\n- See [the Mission](app:/missions?operation_id=G&mission_id=mission-7)"
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_text",
+            "catalogId": "dev.coqui.ai6/views/1.0",
+            "components": [
+              {
+                "id": "root",
+                "component": "Ai6View",
+                "children": [
+                  "b0"
+                ],
+                "title": "Why mission-7 stalled"
+              },
+              {
+                "id": "b0",
+                "component": "Ai6Text",
+                "markdown": "# Stalled\n\nThe Run **stopped writing** for *ten minutes*.\n\n- Station `worker` is full\n- See [the Mission](app:/missions?operation_id=G&mission_id=mission-7)"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "dynamic_text": {
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_dyn",
+            "catalogId": "dev.coqui.ai6/views/1.0",
+            "dataModel": {
+              "heading": "Live summary",
+              "station": "worker",
+              "running": 4
+            }
+          }
+        },
+        {
+          "version": "1.0",
+          "updateComponents": {
+            "surfaceId": "s_dyn",
+            "components": [
+              {
+                "id": "root",
+                "component": "Ai6View",
+                "children": [
+                  "b0"
+                ],
+                "title": {
+                  "@path": "/heading"
+                }
+              },
+              {
+                "id": "b0",
+                "component": "Ai6Text",
+                "markdown": {
+                  "@call": "formatString",
+                  "args": {
+                    "value": "Station ${/station} has ${/running} runs."
+                  }
+                }
+              }
+            ]
+          }
         }
       ]
     },
     "table": {
-      "version": 1,
-      "blocks": [
+      "messages": [
         {
-          "kind": "table",
-          "columns": ["Station", "Running", "Healthy"],
-          "rows": [["hq", 0, true], ["worker", 4, true], ["field-2", null, false]]
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_table",
+            "catalogId": "dev.coqui.ai6/views/1.0",
+            "components": [
+              {
+                "id": "root",
+                "component": "Ai6View",
+                "children": [
+                  "b0"
+                ]
+              },
+              {
+                "id": "b0",
+                "component": "Ai6Table",
+                "columns": [
+                  "Station",
+                  "Running",
+                  "Healthy"
+                ],
+                "rows": [
+                  [
+                    "hq",
+                    0,
+                    true
+                  ],
+                  [
+                    "worker",
+                    4,
+                    true
+                  ],
+                  [
+                    "field-2",
+                    null,
+                    false
+                  ]
+                ]
+              }
+            ]
+          }
         }
       ]
     },
     "key_values": {
-      "version": 1,
-      "blocks": [
+      "messages": [
         {
-          "kind": "key_values",
-          "items": [
-            {"key": "Headquarters", "value": "hq"},
-            {"key": "Missions running", "value": 4}
-          ]
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_kv",
+            "catalogId": "dev.coqui.ai6/views/1.0",
+            "components": [
+              {
+                "id": "root",
+                "component": "Ai6View",
+                "children": [
+                  "b0"
+                ]
+              },
+              {
+                "id": "b0",
+                "component": "Ai6KeyValues",
+                "items": [
+                  {
+                    "key": "Headquarters",
+                    "value": "hq"
+                  },
+                  {
+                    "key": "Missions running",
+                    "value": 4
+                  }
+                ]
+              }
+            ]
+          }
         }
       ]
     },
     "bar_chart": {
-      "version": 1,
-      "blocks": [
+      "messages": [
         {
-          "kind": "chart",
-          "chart": "bar",
-          "title": "Tokens today",
-          "y_label": "tokens",
-          "series": [
-            {"name": "G", "points": [{"x": "007", "y": 1200}, {"x": "008", "y": 300}]}
-          ]
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_bar",
+            "catalogId": "dev.coqui.ai6/views/1.0",
+            "components": [
+              {
+                "id": "root",
+                "component": "Ai6View",
+                "children": [
+                  "b0"
+                ]
+              },
+              {
+                "id": "b0",
+                "component": "Ai6Chart",
+                "chart": "bar",
+                "title": "Tokens today",
+                "y_label": "tokens",
+                "series": [
+                  {
+                    "name": "G",
+                    "points": [
+                      {
+                        "x": "007",
+                        "y": 1200
+                      },
+                      {
+                        "x": "008",
+                        "y": 300
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
         }
       ]
     },
     "line_chart": {
-      "version": 1,
-      "blocks": [
+      "messages": [
         {
-          "kind": "chart",
-          "chart": "line",
-          "x_label": "hour",
-          "series": [
-            {"name": "cost", "points": [{"x": 1, "y": 0.5}, {"x": 2, "y": 1.25}, {"x": 3, "y": 0.75}]}
-          ]
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_line",
+            "catalogId": "dev.coqui.ai6/views/1.0",
+            "components": [
+              {
+                "id": "root",
+                "component": "Ai6View",
+                "children": [
+                  "b0"
+                ]
+              },
+              {
+                "id": "b0",
+                "component": "Ai6Chart",
+                "chart": "line",
+                "x_label": "hour",
+                "series": [
+                  {
+                    "name": "cost",
+                    "points": [
+                      {
+                        "x": 1,
+                        "y": 0.5
+                      },
+                      {
+                        "x": 2,
+                        "y": 1.25
+                      },
+                      {
+                        "x": 3,
+                        "y": 0.75
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
         }
       ]
     },
     "stacked_bar_chart": {
-      "version": 1,
-      "blocks": [
+      "messages": [
         {
-          "kind": "chart",
-          "chart": "bar",
-          "stacked": true,
-          "title": "Missions by state",
-          "x_label": "Operation",
-          "series": [
-            {"name": "done", "points": [{"x": "G", "y": 12}, {"x": "Q", "y": 4}]},
-            {"name": "failed", "points": [{"x": "G", "y": 2}, {"x": "Q", "y": 1}]},
-            {"name": "working", "points": [{"x": "G", "y": 3}]}
-          ]
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_stacked",
+            "catalogId": "dev.coqui.ai6/views/1.0",
+            "components": [
+              {
+                "id": "root",
+                "component": "Ai6View",
+                "children": [
+                  "b0"
+                ]
+              },
+              {
+                "id": "b0",
+                "component": "Ai6Chart",
+                "chart": "bar",
+                "stacked": true,
+                "title": "Missions by state",
+                "x_label": "Operation",
+                "series": [
+                  {
+                    "name": "done",
+                    "points": [
+                      {
+                        "x": "G",
+                        "y": 12
+                      },
+                      {
+                        "x": "Q",
+                        "y": 4
+                      }
+                    ]
+                  },
+                  {
+                    "name": "failed",
+                    "points": [
+                      {
+                        "x": "G",
+                        "y": 2
+                      },
+                      {
+                        "x": "Q",
+                        "y": 1
+                      }
+                    ]
+                  },
+                  {
+                    "name": "working",
+                    "points": [
+                      {
+                        "x": "G",
+                        "y": 3
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
         }
       ]
     },
     "pie_chart": {
-      "version": 1,
-      "blocks": [
+      "messages": [
         {
-          "kind": "chart",
-          "chart": "pie",
-          "title": "Runs by Station",
-          "series": [
-            {"name": "Runs", "points": [{"x": "hq", "y": 2}, {"x": "worker", "y": 5}, {"x": "field-2", "y": 0}]}
-          ]
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_pie",
+            "catalogId": "dev.coqui.ai6/views/1.0",
+            "components": [
+              {
+                "id": "root",
+                "component": "Ai6View",
+                "children": [
+                  "b0"
+                ]
+              },
+              {
+                "id": "b0",
+                "component": "Ai6Chart",
+                "chart": "pie",
+                "title": "Runs by Station",
+                "series": [
+                  {
+                    "name": "Runs",
+                    "points": [
+                      {
+                        "x": "hq",
+                        "y": 2
+                      },
+                      {
+                        "x": "worker",
+                        "y": 5
+                      },
+                      {
+                        "x": "field-2",
+                        "y": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
         }
       ]
     },
     "schedule": {
-      "version": 1,
-      "blocks": [
+      "messages": [
         {
-          "kind": "schedule",
-          "title": "Runs of mission-7",
-          "rows": [
-            {"label": "run 1", "start": "2026-10-29T08:00:00Z", "end": "2026-10-29T08:40:00Z", "state": "failed", "link": "app:/missions?operation_id=G&mission_id=mission-7"},
-            {"label": "run 2", "start": "2026-10-29T09:10:00+01:00", "end": "2026-10-29T08:55:30.5Z", "state": "working"}
-          ]
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_sched",
+            "catalogId": "dev.coqui.ai6/views/1.0",
+            "components": [
+              {
+                "id": "root",
+                "component": "Ai6View",
+                "children": [
+                  "b0"
+                ]
+              },
+              {
+                "id": "b0",
+                "component": "Ai6Schedule",
+                "title": "Runs of mission-7",
+                "rows": [
+                  {
+                    "label": "run 1",
+                    "start": "2026-10-29T08:00:00Z",
+                    "end": "2026-10-29T08:40:00Z",
+                    "state": "failed",
+                    "link": "app:/missions?operation_id=G&mission_id=mission-7"
+                  },
+                  {
+                    "label": "run 2",
+                    "start": "2026-10-29T09:10:00+01:00",
+                    "end": "2026-10-29T08:55:30.5Z",
+                    "state": "working"
+                  }
+                ]
+              }
+            ]
+          }
         }
       ]
     },
     "graph": {
-      "version": 1,
-      "blocks": [
+      "messages": [
         {
-          "kind": "graph",
-          "title": "Where G runs",
-          "nodes": [
-            {"id": "G", "label": "Operation G", "kind": "operation"},
-            {"id": "hq", "label": "hq", "kind": "station", "state": "healthy", "link": "app:/stations?station_id=hq"},
-            {"id": "worker", "label": "worker", "kind": "station", "state": "healthy"},
-            {"id": "build-box", "label": "build-box", "kind": "theater"},
-            {"id": "mission-7", "label": "mission-7", "kind": "mission", "state": "stalled"}
-          ],
-          "edges": [
-            {"from": "G", "to": "hq"},
-            {"from": "G", "to": "worker"},
-            {"from": "worker", "to": "build-box", "label": "ssh"},
-            {"from": "build-box", "to": "mission-7"}
-          ]
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_graph",
+            "catalogId": "dev.coqui.ai6/views/1.0",
+            "components": [
+              {
+                "id": "root",
+                "component": "Ai6View",
+                "children": [
+                  "b0"
+                ]
+              },
+              {
+                "id": "b0",
+                "component": "Ai6Graph",
+                "title": "Where G runs",
+                "nodes": [
+                  {
+                    "id": "G",
+                    "label": "Operation G",
+                    "kind": "operation"
+                  },
+                  {
+                    "id": "hq",
+                    "label": "hq",
+                    "kind": "station",
+                    "state": "healthy",
+                    "link": "app:/stations?station_id=hq"
+                  },
+                  {
+                    "id": "worker",
+                    "label": "worker",
+                    "kind": "station",
+                    "state": "healthy"
+                  },
+                  {
+                    "id": "build-box",
+                    "label": "build-box",
+                    "kind": "theater"
+                  },
+                  {
+                    "id": "mission-7",
+                    "label": "mission-7",
+                    "kind": "mission",
+                    "state": "stalled"
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "G",
+                    "to": "hq"
+                  },
+                  {
+                    "from": "G",
+                    "to": "worker"
+                  },
+                  {
+                    "from": "worker",
+                    "to": "build-box",
+                    "label": "ssh"
+                  },
+                  {
+                    "from": "build-box",
+                    "to": "mission-7"
+                  }
+                ]
+              }
+            ]
+          }
         }
       ]
     },
     "tree_graph": {
-      "version": 1,
-      "blocks": [
+      "messages": [
         {
-          "kind": "graph",
-          "layout": "tree",
-          "nodes": [
-            {"id": "G", "label": "Operation G", "kind": "operation"},
-            {"id": "m1", "label": "mission-1", "kind": "mission"},
-            {"id": "m2", "label": "mission-2", "kind": "mission"},
-            {"id": "s1", "label": "run-1", "kind": "run", "state": "done"}
-          ],
-          "edges": [
-            {"from": "G", "to": "m1"},
-            {"from": "G", "to": "m2"},
-            {"from": "m1", "to": "s1"}
-          ]
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_tree",
+            "catalogId": "dev.coqui.ai6/views/1.0",
+            "components": [
+              {
+                "id": "root",
+                "component": "Ai6View",
+                "children": [
+                  "b0"
+                ]
+              },
+              {
+                "id": "b0",
+                "component": "Ai6Graph",
+                "layout": "tree",
+                "nodes": [
+                  {
+                    "id": "G",
+                    "label": "Operation G",
+                    "kind": "operation"
+                  },
+                  {
+                    "id": "m1",
+                    "label": "mission-1",
+                    "kind": "mission"
+                  },
+                  {
+                    "id": "m2",
+                    "label": "mission-2",
+                    "kind": "mission"
+                  },
+                  {
+                    "id": "s1",
+                    "label": "run-1",
+                    "kind": "run",
+                    "state": "done"
+                  }
+                ],
+                "edges": [
+                  {
+                    "from": "G",
+                    "to": "m1"
+                  },
+                  {
+                    "from": "G",
+                    "to": "m2"
+                  },
+                  {
+                    "from": "m1",
+                    "to": "s1"
+                  }
+                ]
+              }
+            ]
+          }
         }
       ]
     },
     "svg": {
-      "version": 1,
-      "blocks": [
+      "messages": [
         {
-          "kind": "svg",
-          "title": "hq hands mission-7 to worker",
-          "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 80\"><title>hq hands mission-7 to worker</title><defs><linearGradient id=\"wire\"><stop offset=\"0\" stop-color=\"#3fa7ff\"/><stop offset=\"1\" stop-color=\"#9b6bff\"/></linearGradient></defs><rect x=\"10\" y=\"20\" width=\"70\" height=\"40\" rx=\"6\" fill=\"none\" stroke=\"currentColor\"/><text x=\"45\" y=\"45\" text-anchor=\"middle\" fill=\"currentColor\" font-size=\"14\">hq</text><line x1=\"80\" y1=\"40\" x2=\"160\" y2=\"40\" stroke=\"url(#wire)\" stroke-width=\"3\"/><rect x=\"160\" y=\"20\" width=\"70\" height=\"40\" rx=\"6\" fill=\"none\" stroke=\"currentColor\"/><text x=\"195\" y=\"45\" text-anchor=\"middle\" fill=\"currentColor\" font-size=\"14\">worker</text></svg>"
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_svg",
+            "catalogId": "dev.coqui.ai6/views/1.0",
+            "components": [
+              {
+                "id": "root",
+                "component": "Ai6View",
+                "children": [
+                  "b0"
+                ]
+              },
+              {
+                "id": "b0",
+                "component": "Ai6Svg",
+                "title": "hq hands mission-7 to worker",
+                "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 80\"><title>hq hands mission-7 to worker</title><defs><linearGradient id=\"wire\"><stop offset=\"0\" stop-color=\"#3fa7ff\"/><stop offset=\"1\" stop-color=\"#9b6bff\"/></linearGradient></defs><rect x=\"10\" y=\"20\" width=\"70\" height=\"40\" rx=\"6\" fill=\"none\" stroke=\"currentColor\"/><text x=\"45\" y=\"45\" text-anchor=\"middle\" fill=\"currentColor\" font-size=\"14\">hq</text><line x1=\"80\" y1=\"40\" x2=\"160\" y2=\"40\" stroke=\"url(#wire)\" stroke-width=\"3\"/><rect x=\"160\" y=\"20\" width=\"70\" height=\"40\" rx=\"6\" fill=\"none\" stroke=\"currentColor\"/><text x=\"195\" y=\"45\" text-anchor=\"middle\" fill=\"currentColor\" font-size=\"14\">worker</text></svg>"
+              }
+            ]
+          }
         }
       ]
     },
     "cards": {
-      "version": 1,
-      "blocks": [
+      "messages": [
         {
-          "kind": "card",
-          "card": "mission",
-          "id": "mission-7",
-          "operation_id": "G",
-          "state": "stalled",
-          "fields": [{"key": "Agent", "value": "007"}]
-        },
-        {"kind": "card", "card": "station", "id": "worker", "state": "healthy"},
-        {"kind": "card", "card": "theater", "id": "build-box"}
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_cards",
+            "catalogId": "dev.coqui.ai6/views/1.0",
+            "components": [
+              {
+                "id": "root",
+                "component": "Ai6View",
+                "children": [
+                  "c0",
+                  "c1",
+                  "c2"
+                ]
+              },
+              {
+                "id": "c0",
+                "component": "Ai6Card",
+                "card": "mission",
+                "entityId": "mission-7",
+                "operation_id": "G",
+                "state": "stalled",
+                "fields": [
+                  {
+                    "key": "Agent",
+                    "value": "007"
+                  }
+                ]
+              },
+              {
+                "id": "c1",
+                "component": "Ai6Card",
+                "card": "station",
+                "entityId": "worker",
+                "state": "healthy"
+              },
+              {
+                "id": "c2",
+                "component": "Ai6Card",
+                "card": "theater",
+                "entityId": "build-box"
+              }
+            ]
+          }
+        }
       ]
     },
     "timeline": {
-      "version": 1,
-      "blocks": [
+      "messages": [
         {
-          "kind": "timeline",
-          "items": [
-            {"at": 1798000000, "label": "working"},
-            {"at": 1798000600, "label": "stalled", "detail": "no output for 600 s"}
-          ]
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_tl",
+            "catalogId": "dev.coqui.ai6/views/1.0",
+            "components": [
+              {
+                "id": "root",
+                "component": "Ai6View",
+                "children": [
+                  "b0"
+                ]
+              },
+              {
+                "id": "b0",
+                "component": "Ai6Timeline",
+                "items": [
+                  {
+                    "at": 1798000000,
+                    "label": "working"
+                  },
+                  {
+                    "at": 1798000600,
+                    "label": "stalled",
+                    "detail": "no output for 600 s"
+                  }
+                ]
+              }
+            ]
+          }
         }
       ]
     },
     "diff": {
-      "version": 1,
-      "blocks": [
+      "messages": [
         {
-          "kind": "diff",
-          "title": "agents/008",
-          "before": "handler = \"codex\"\npriority = 1",
-          "after": "handler = \"codex\"\npriority = 3"
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_diff",
+            "catalogId": "dev.coqui.ai6/views/1.0",
+            "components": [
+              {
+                "id": "root",
+                "component": "Ai6View",
+                "children": [
+                  "b0"
+                ]
+              },
+              {
+                "id": "b0",
+                "component": "Ai6Diff",
+                "title": "agents/008",
+                "before": "handler = \"codex\"\npriority = 1",
+                "after": "handler = \"codex\"\npriority = 3"
+              }
+            ]
+          }
         }
       ]
     },
     "form": {
-      "version": 1,
-      "blocks": [
+      "messages": [
         {
-          "kind": "form",
-          "tool": "propose_roster_edit",
-          "title": "Edit Agent 008",
-          "fixed": {"kind": "agents", "key": "008"},
-          "fields": [
-            {"name": "definition", "label": "Settings (JSON)", "type": "json", "value": "{\"priority\": 3}"}
-          ]
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "s_form",
+            "catalogId": "dev.coqui.ai6/views/1.0",
+            "components": [
+              {
+                "id": "root",
+                "component": "Ai6View",
+                "children": [
+                  "b0"
+                ]
+              },
+              {
+                "id": "b0",
+                "component": "Ai6Form",
+                "tool": "propose_roster_edit",
+                "title": "Edit Agent 008",
+                "fixed": {
+                  "kind": "agents",
+                  "key": "008"
+                },
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "definition": {
+                      "type": "object",
+                      "title": "Settings",
+                      "properties": {
+                        "priority": {
+                          "type": "integer",
+                          "title": "Priority"
+                        }
+                      },
+                      "required": [
+                        "priority"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "definition"
+                  ]
+                },
+                "value": {
+                  "definition": {
+                    "priority": 3
+                  }
+                }
+              }
+            ]
+          }
         }
       ]
     }
@@ -210,153 +721,1221 @@
   "invalid": [
     {
       "reason": "version",
-      "view": {"version": 2, "blocks": [{"kind": "text", "markdown": "hi"}]}
+      "view": {
+        "messages": [
+          {
+            "version": "0.9",
+            "createSurface": {
+              "surfaceId": "s0",
+              "catalogId": "dev.coqui.ai6/views/1.0"
+            }
+          }
+        ]
+      }
     },
     {
-      "reason": "unknown variant",
-      "view": {"version": 1, "blocks": [{"kind": "html", "markdown": "<script>alert(1)</script>"}]}
+      "reason": "theme",
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s0",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "theme": {
+                "primary": "#000000"
+              },
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Text",
+                  "markdown": "hi"
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     {
-      "reason": "unknown field",
-      "view": {"version": 1, "blocks": [{"kind": "text", "markdown": "hi", "onclick": "x"}]}
+      "reason": "Html",
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_comp",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Html",
+                  "markdown": "<script>alert(1)</script>"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "reason": "onclick",
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_field",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Text",
+                  "markdown": "hi",
+                  "onclick": "x"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "reason": "not match",
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_wire",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Text",
+                  "markdown": {
+                    "path": "/x"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     {
       "reason": "into the app",
-      "view": {"version": 1, "blocks": [{"kind": "text", "markdown": "[log in](https://evil.example/login)"}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_link",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Text",
+                  "markdown": "[log in](https://evil.example/login)"
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     {
       "reason": "a link is not an app route: unknown page missions/G/mission-7",
-      "view": {"version": 1, "blocks": [{"kind": "text", "markdown": "[the Mission](app:/missions/G/mission-7)"}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_route1",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Text",
+                  "markdown": "[the Mission](app:/missions/G/mission-7)"
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     {
       "reason": "a link is not an app route: missions has no token",
-      "view": {"version": 1, "blocks": [{"kind": "text", "markdown": "[x](app:/missions?token=secret)"}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_route2",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Text",
+                  "markdown": "[x](app:/missions?token=secret)"
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     {
-      "reason": "block 0: card is mission, station or theater",
-      "view": {"version": 1, "blocks": [{"kind": "card", "card": "run", "id": "s-1"}]}
+      "reason": "card",
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_card",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Card",
+                  "card": "run",
+                  "entityId": "s-1"
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     {
       "reason": "one cell per column",
-      "view": {"version": 1, "blocks": [{"kind": "table", "columns": ["a", "b"], "rows": [["only one"]]}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_table",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Table",
+                  "columns": [
+                    "a",
+                    "b"
+                  ],
+                  "rows": [
+                    [
+                      "only one"
+                    ]
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     {
       "reason": "propose_",
-      "view": {"version": 1, "blocks": [{"kind": "form", "tool": "confirm", "title": "x", "fields": [{"name": "a", "label": "a", "type": "text"}]}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_form",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Form",
+                  "tool": "confirm",
+                  "title": "x",
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "a": {
+                        "type": "string",
+                        "title": "A"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     {
       "reason": "1 to 24 blocks",
-      "view": {"version": 1, "blocks": []}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "empty_blocks",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": []
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     {
       "reason": "values are 0 or more",
-      "view": {"version": 1, "blocks": [{"kind": "chart", "chart": "pie", "series": [{"name": "a", "points": [{"x": "up", "y": 3}, {"x": "down", "y": -1}]}]}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_pie_neg",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Chart",
+                  "chart": "pie",
+                  "series": [
+                    {
+                      "name": "a",
+                      "points": [
+                        {
+                          "x": "up",
+                          "y": 3
+                        },
+                        {
+                          "x": "down",
+                          "y": -1
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     {
       "reason": "a pie has one series",
-      "view": {"version": 1, "blocks": [{"kind": "chart", "chart": "pie", "series": [{"name": "a", "points": [{"x": "a", "y": 1}]}, {"name": "b", "points": [{"x": "b", "y": 1}]}]}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_pie_ser",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Chart",
+                  "chart": "pie",
+                  "series": [
+                    {
+                      "name": "a",
+                      "points": [
+                        {
+                          "x": "a",
+                          "y": 1
+                        }
+                      ]
+                    },
+                    {
+                      "name": "b",
+                      "points": [
+                        {
+                          "x": "b",
+                          "y": 1
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     {
       "reason": "only a bar chart is stacked",
-      "view": {"version": 1, "blocks": [{"kind": "chart", "chart": "line", "stacked": true, "series": [{"name": "a", "points": [{"x": 1, "y": 1}]}]}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_stacked",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Chart",
+                  "chart": "line",
+                  "stacked": true,
+                  "series": [
+                    {
+                      "name": "a",
+                      "points": [
+                        {
+                          "x": 1,
+                          "y": 1
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     {
       "reason": "starts before it ends",
-      "view": {"version": 1, "blocks": [{"kind": "schedule", "rows": [{"label": "backwards", "start": "2026-10-29T09:00:00Z", "end": "2026-10-29T09:00:00Z"}]}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_sched1",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Schedule",
+                  "rows": [
+                    {
+                      "label": "backwards",
+                      "start": "2026-10-29T09:00:00Z",
+                      "end": "2026-10-29T09:00:00Z"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     {
       "reason": "all RFC 3339 times or all numbers",
-      "view": {"version": 1, "blocks": [{"kind": "schedule", "rows": [{"label": "mixed", "start": 1, "end": "2026-10-29T09:00:00Z"}]}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_sched2",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Schedule",
+                  "rows": [
+                    {
+                      "label": "mixed",
+                      "start": 1,
+                      "end": "2026-10-29T09:00:00Z"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     {
       "reason": "is not an RFC 3339 time",
-      "view": {"version": 1, "blocks": [{"kind": "schedule", "rows": [{"label": "vague", "start": "yesterday", "end": "today"}]}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_sched3",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Schedule",
+                  "rows": [
+                    {
+                      "label": "vague",
+                      "start": "yesterday",
+                      "end": "today"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     {
       "reason": "into the app",
-      "view": {"version": 1, "blocks": [{"kind": "schedule", "rows": [{"label": "out", "start": 1, "end": 2, "link": "https://evil.example/login"}]}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_sched4",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Schedule",
+                  "rows": [
+                    {
+                      "label": "out",
+                      "start": 1,
+                      "end": 2,
+                      "link": "https://evil.example/login"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     {
       "reason": "a link is not an app route: missions has no token",
-      "view": {"version": 1, "blocks": [{"kind": "schedule", "rows": [{"label": "leak", "start": 1, "end": 2, "link": "app:/missions?token=secret"}]}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_sched5",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Schedule",
+                  "rows": [
+                    {
+                      "label": "leak",
+                      "start": 1,
+                      "end": 2,
+                      "link": "app:/missions?token=secret"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     {
       "reason": "a link is not an app route: unknown page stations/hq",
-      "view": {"version": 1, "blocks": [{"kind": "graph", "nodes": [{"id": "hq", "label": "hq", "link": "app:/stations/hq"}]}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_graph1",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Graph",
+                  "nodes": [
+                    {
+                      "id": "hq",
+                      "label": "hq",
+                      "link": "app:/stations/hq"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     {
       "reason": "unknown node",
-      "view": {"version": 1, "blocks": [{"kind": "graph", "nodes": [{"id": "hq", "label": "hq"}], "edges": [{"from": "hq", "to": "nowhere"}]}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_graph2",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Graph",
+                  "nodes": [
+                    {
+                      "id": "hq",
+                      "label": "hq"
+                    }
+                  ],
+                  "edges": [
+                    {
+                      "from": "hq",
+                      "to": "nowhere"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     {
       "reason": "at most one parent",
-      "view": {"version": 1, "blocks": [{"kind": "graph", "layout": "tree", "nodes": [{"id": "a", "label": "a"}, {"id": "b", "label": "b"}, {"id": "c", "label": "c"}], "edges": [{"from": "a", "to": "c"}, {"from": "b", "to": "c"}]}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_graph3",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Graph",
+                  "layout": "tree",
+                  "nodes": [
+                    {
+                      "id": "a",
+                      "label": "a"
+                    },
+                    {
+                      "id": "b",
+                      "label": "b"
+                    },
+                    {
+                      "id": "c",
+                      "label": "c"
+                    }
+                  ],
+                  "edges": [
+                    {
+                      "from": "a",
+                      "to": "c"
+                    },
+                    {
+                      "from": "b",
+                      "to": "c"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     {
       "reason": "a tree has one root",
-      "view": {"version": 1, "blocks": [{"kind": "graph", "layout": "tree", "nodes": [{"id": "a", "label": "a"}, {"id": "b", "label": "b"}], "edges": []}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_graph4",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Graph",
+                  "layout": "tree",
+                  "nodes": [
+                    {
+                      "id": "a",
+                      "label": "a"
+                    },
+                    {
+                      "id": "b",
+                      "label": "b"
+                    }
+                  ],
+                  "edges": []
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     {
       "reason": "a tree has no cycle",
-      "view": {"version": 1, "blocks": [{"kind": "graph", "layout": "tree", "nodes": [{"id": "r", "label": "r"}, {"id": "a", "label": "a"}, {"id": "b", "label": "b"}], "edges": [{"from": "a", "to": "b"}, {"from": "b", "to": "a"}]}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_graph5",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Graph",
+                  "layout": "tree",
+                  "nodes": [
+                    {
+                      "id": "r",
+                      "label": "r"
+                    },
+                    {
+                      "id": "a",
+                      "label": "a"
+                    },
+                    {
+                      "id": "b",
+                      "label": "b"
+                    }
+                  ],
+                  "edges": [
+                    {
+                      "from": "a",
+                      "to": "b"
+                    },
+                    {
+                      "from": "b",
+                      "to": "a"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     {
       "reason": "an SVG has a title",
-      "view": {"version": 1, "blocks": [{"kind": "svg", "title": " ", "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><title>t</title></svg>"}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_svg_title",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Svg",
+                  "title": " ",
+                  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><title>t</title></svg>"
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     {
       "reason": "<script> is refused",
-      "gateway_only": true,
-      "view": {"version": 1, "blocks": [{"kind": "svg", "title": "t", "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><title>t</title><script>alert(1)</script></svg>"}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_svg_script",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Svg",
+                  "title": "t",
+                  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><title>t</title><script>alert(1)</script></svg>"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "gateway_only": true
     },
     {
       "reason": "attribute onload is refused",
-      "gateway_only": true,
-      "view": {"version": 1, "blocks": [{"kind": "svg", "title": "t", "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\" onload=\"alert(1)\"><title>t</title></svg>"}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_svg_onload",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Svg",
+                  "title": "t",
+                  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\" onload=\"alert(1)\"><title>t</title></svg>"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "gateway_only": true
     },
     {
       "reason": "attribute href is refused",
-      "gateway_only": true,
-      "view": {"version": 1, "blocks": [{"kind": "svg", "title": "t", "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><title>t</title><rect href=\"https://evil.example/\" width=\"5\" height=\"5\"/></svg>"}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_svg_href",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Svg",
+                  "title": "t",
+                  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><title>t</title><rect href=\"https://evil.example/\" width=\"5\" height=\"5\"/></svg>"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "gateway_only": true
     },
     {
       "reason": "<foreignObject> is refused",
-      "gateway_only": true,
-      "view": {"version": 1, "blocks": [{"kind": "svg", "title": "t", "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><title>t</title><foreignObject width=\"10\" height=\"10\"><p xmlns=\"http://www.w3.org/1999/xhtml\">Sign in</p></foreignObject></svg>"}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_svg_fo",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Svg",
+                  "title": "t",
+                  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><title>t</title><foreignObject width=\"10\" height=\"10\"><p xmlns=\"http://www.w3.org/1999/xhtml\">Sign in</p></foreignObject></svg>"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "gateway_only": true
     },
     {
       "reason": "<image> is refused",
-      "gateway_only": true,
-      "view": {"version": 1, "blocks": [{"kind": "svg", "title": "t", "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><title>t</title><image width=\"10\" height=\"10\"/></svg>"}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_svg_img",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Svg",
+                  "title": "t",
+                  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><title>t</title><image width=\"10\" height=\"10\"/></svg>"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "gateway_only": true
     },
     {
       "reason": "attribute style is refused",
-      "gateway_only": true,
-      "view": {"version": 1, "blocks": [{"kind": "svg", "title": "t", "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><title>t</title><rect style=\"fill:red\" width=\"5\" height=\"5\"/></svg>"}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_svg_style",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Svg",
+                  "title": "t",
+                  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><title>t</title><rect style=\"fill:red\" width=\"5\" height=\"5\"/></svg>"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "gateway_only": true
     },
     {
       "reason": "no DOCTYPE or entity",
-      "gateway_only": true,
-      "view": {"version": 1, "blocks": [{"kind": "svg", "title": "t", "svg": "<!DOCTYPE svg [<!ENTITY lol \"lol\">]><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><title>&lol;</title></svg>"}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_svg_doctype",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Svg",
+                  "title": "t",
+                  "svg": "<!DOCTYPE svg [<!ENTITY lol \"lol\">]><svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><title>&lol;</title></svg>"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "gateway_only": true
     },
     {
       "reason": "<use> is refused",
-      "gateway_only": true,
-      "view": {"version": 1, "blocks": [{"kind": "svg", "title": "t", "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><title>t</title><rect id=\"r\" width=\"5\" height=\"5\"/><use/></svg>"}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_svg_use",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Svg",
+                  "title": "t",
+                  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><title>t</title><rect id=\"r\" width=\"5\" height=\"5\"/><use/></svg>"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "gateway_only": true
     },
     {
       "reason": "only url(#id) to an id of this SVG",
-      "gateway_only": true,
-      "view": {"version": 1, "blocks": [{"kind": "svg", "title": "t", "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><title>t</title><rect fill=\"url(https://evil.example/paint.svg#p)\" width=\"5\" height=\"5\"/></svg>"}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_svg_url",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Svg",
+                  "title": "t",
+                  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><title>t</title><rect fill=\"url(https://evil.example/paint.svg#p)\" width=\"5\" height=\"5\"/></svg>"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "gateway_only": true
     },
     {
       "reason": "at most 2000 elements",
-      "gateway_only": true,
-      "view": {"version": 1, "blocks": [{"kind": "svg", "title": "t", "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><title>t</title><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/></svg>"}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_svg_el",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Svg",
+                  "title": "t",
+                  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><title>t</title><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/><g/></svg>"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "gateway_only": true
     },
     {
       "reason": "root element",
-      "view": {"version": 1, "blocks": [{"kind": "svg", "title": "t", "svg": "<html><body>Sign in</body></html>"}]}
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "bad_svg_root",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "b0"
+                  ]
+                },
+                {
+                  "id": "b0",
+                  "component": "Ai6Svg",
+                  "title": "t",
+                  "svg": "<html><body>Sign in</body></html>"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "gateway_only": true
     }
   ]
 }

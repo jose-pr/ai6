@@ -56,10 +56,13 @@ clap = { workspace = true, optional = true, features = ["env", "error-context", 
 futures-util = { workspace = true }
 governor = { workspace = true }
 guatiao = { workspace = true }
+guatiao-intake = { workspace = true }
 guatiao-serde = { workspace = true, features = ["json"] }
 ai6-diptel = { path = "../ai6-diptel" }
 roxmltree = { workspace = true }
 pulldown-cmark = { workspace = true }
+regex = { workspace = true }
+jsonschema = { workspace = true }
 serde = { workspace = true, features = ["std"] }
 serde_json = { workspace = true }
 similar = { workspace = true }

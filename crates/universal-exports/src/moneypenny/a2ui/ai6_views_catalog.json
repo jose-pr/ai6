@@ -1,0 +1,895 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dev.coqui.ai6/views/1.0/catalog.json",
+  "protocolVersion": "1.0",
+  "title": "AI6 Views Catalog",
+  "description": "Strict A2UI v1.0 catalog for Moneypenny and AI6 agent views rendered natively in Outer Office. All functions are pure and rendererOnly.",
+  "catalogId": "dev.coqui.ai6/views/1.0",
+  "instructions": "Build views using Ai6View as the root component (id \"root\"). Use Column and Row to compose content blocks (Ai6Text, Ai6Table, Ai6KeyValues, Ai6Chart, Ai6Schedule, Ai6Graph, Ai6Svg, Ai6Card, Ai6Timeline, Ai6Diff, Ai6Form). All component ids must be valid UAX #31 identifiers. Never include outside links or scripts; links in Markdown, schedule rows, and graph nodes must be app:/ routes.",
+  "components": {
+    "Ai6View": {
+      "type": "object",
+      "description": "Top-level view container with an optional title and child components.",
+      "allowedParents": ["Surface"],
+      "allowedChildren": [
+        "Column",
+        "Row",
+        "Ai6Text",
+        "Ai6Table",
+        "Ai6KeyValues",
+        "Ai6Chart",
+        "Ai6Schedule",
+        "Ai6Graph",
+        "Ai6Svg",
+        "Ai6Card",
+        "Ai6Timeline",
+        "Ai6Diff",
+        "Ai6Form"
+      ],
+      "allOf": [
+        { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentCommon" },
+        {
+          "type": "object",
+          "properties": {
+            "component": { "const": "Ai6View" },
+            "title": {
+              "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString",
+              "description": "Optional heading displayed above the view."
+            },
+            "children": {
+              "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ChildList",
+              "description": "Child components arranged vertically."
+            }
+          },
+          "required": ["component", "children"]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "Column": {
+      "type": "object",
+      "description": "Vertical layout container.",
+      "allowedChildren": [
+        "Column",
+        "Row",
+        "Ai6Text",
+        "Ai6Table",
+        "Ai6KeyValues",
+        "Ai6Chart",
+        "Ai6Schedule",
+        "Ai6Graph",
+        "Ai6Svg",
+        "Ai6Card",
+        "Ai6Timeline",
+        "Ai6Diff",
+        "Ai6Form"
+      ],
+      "allOf": [
+        { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentCommon" },
+        {
+          "type": "object",
+          "properties": {
+            "component": { "const": "Column" },
+            "children": {
+              "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ChildList"
+            },
+            "justify": {
+              "type": "string",
+              "enum": ["start", "center", "end", "spaceBetween", "spaceAround", "spaceEvenly"]
+            },
+            "align": {
+              "type": "string",
+              "enum": ["start", "center", "end", "stretch"]
+            }
+          },
+          "required": ["component", "children"]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "Row": {
+      "type": "object",
+      "description": "Horizontal layout container.",
+      "allowedChildren": [
+        "Column",
+        "Row",
+        "Ai6Text",
+        "Ai6Table",
+        "Ai6KeyValues",
+        "Ai6Chart",
+        "Ai6Schedule",
+        "Ai6Graph",
+        "Ai6Svg",
+        "Ai6Card",
+        "Ai6Timeline",
+        "Ai6Diff",
+        "Ai6Form"
+      ],
+      "allOf": [
+        { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentCommon" },
+        {
+          "type": "object",
+          "properties": {
+            "component": { "const": "Row" },
+            "children": {
+              "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ChildList"
+            },
+            "justify": {
+              "type": "string",
+              "enum": ["start", "center", "end", "spaceBetween", "spaceAround", "spaceEvenly"]
+            },
+            "align": {
+              "type": "string",
+              "enum": ["start", "center", "end", "stretch"]
+            }
+          },
+          "required": ["component", "children"]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "Ai6Text": {
+      "type": "object",
+      "description": "Markdown prose block with headings, lists, code, and app:/ links.",
+      "allOf": [
+        { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentCommon" },
+        {
+          "type": "object",
+          "properties": {
+            "component": { "const": "Ai6Text" },
+            "markdown": {
+              "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
+            }
+          },
+          "required": ["component", "markdown"]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "Ai6Table": {
+      "type": "object",
+      "description": "Structured table with typed column headers and scalar rows.",
+      "allOf": [
+        { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentCommon" },
+        {
+          "type": "object",
+          "properties": {
+            "component": { "const": "Ai6Table" },
+            "columns": {
+              "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicStringList"
+            },
+            "rows": {
+              "oneOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": { "$ref": "#/$defs/ScalarValue" }
+                  }
+                },
+                { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
+                { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall" }
+              ]
+            }
+          },
+          "required": ["component", "columns", "rows"]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "Ai6KeyValues": {
+      "type": "object",
+      "description": "Key-value summary pairs.",
+      "allOf": [
+        { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentCommon" },
+        {
+          "type": "object",
+          "properties": {
+            "component": { "const": "Ai6KeyValues" },
+            "items": {
+              "oneOf": [
+                {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": { "$ref": "#/$defs/KeyValuePair" }
+                },
+                { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
+                { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall" }
+              ]
+            }
+          },
+          "required": ["component", "items"]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "Ai6Chart": {
+      "type": "object",
+      "description": "Bar, line, or pie chart drawn natively with fl_chart.",
+      "allOf": [
+        { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentCommon" },
+        {
+          "type": "object",
+          "properties": {
+            "component": { "const": "Ai6Chart" },
+            "chart": {
+              "type": "string",
+              "enum": ["bar", "line", "pie"]
+            },
+            "stacked": {
+              "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicBoolean",
+              "default": false
+            },
+            "title": {
+              "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
+            },
+            "x_label": {
+              "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
+            },
+            "y_label": {
+              "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
+            },
+            "series": {
+              "oneOf": [
+                {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": { "$ref": "#/$defs/ChartSeries" }
+                },
+                { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
+                { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall" }
+              ]
+            }
+          },
+          "required": ["component", "chart", "series"]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "Ai6Schedule": {
+      "type": "object",
+      "description": "Gantt-style bars over time (RFC 3339 timestamps or numbers).",
+      "allOf": [
+        { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentCommon" },
+        {
+          "type": "object",
+          "properties": {
+            "component": { "const": "Ai6Schedule" },
+            "title": {
+              "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
+            },
+            "rows": {
+              "oneOf": [
+                {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": { "$ref": "#/$defs/ScheduleRow" }
+                },
+                { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
+                { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall" }
+              ]
+            }
+          },
+          "required": ["component", "rows"]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "Ai6Graph": {
+      "type": "object",
+      "description": "Directed node-and-edge graph with layered or tree layout.",
+      "allOf": [
+        { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentCommon" },
+        {
+          "type": "object",
+          "properties": {
+            "component": { "const": "Ai6Graph" },
+            "title": {
+              "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
+            },
+            "layout": {
+              "type": "string",
+              "enum": ["layered", "tree"]
+            },
+            "nodes": {
+              "oneOf": [
+                {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": { "$ref": "#/$defs/GraphNode" }
+                },
+                { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
+                { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall" }
+              ]
+            },
+            "edges": {
+              "oneOf": [
+                {
+                  "type": "array",
+                  "items": { "$ref": "#/$defs/GraphEdge" }
+                },
+                { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
+                { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall" }
+              ]
+            }
+          },
+          "required": ["component", "nodes"]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "Ai6Svg": {
+      "type": "object",
+      "description": "Static SVG diagram passing the strict SVG allow-list sanitizer.",
+      "allOf": [
+        { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentCommon" },
+        {
+          "type": "object",
+          "properties": {
+            "component": { "const": "Ai6Svg" },
+            "title": {
+              "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
+            },
+            "svg": {
+              "type": "string"
+            }
+          },
+          "required": ["component", "title", "svg"]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "Ai6Card": {
+      "type": "object",
+      "description": "Entity summary card linking into an app page (mission, station, or theater).",
+      "allOf": [
+        { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentCommon" },
+        {
+          "type": "object",
+          "properties": {
+            "component": { "const": "Ai6Card" },
+            "card": {
+              "type": "string",
+              "enum": ["mission", "station", "theater"]
+            },
+            "entityId": {
+              "type": "string",
+              "description": "Identifier of the mission, station, or theater."
+            },
+            "operation_id": {
+              "type": "string",
+              "description": "Operation identifier (required when card is \"mission\")."
+            },
+            "state": {
+              "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
+            },
+            "fields": {
+              "oneOf": [
+                {
+                  "type": "array",
+                  "items": { "$ref": "#/$defs/KeyValuePair" }
+                },
+                { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
+                { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall" }
+              ]
+            }
+          },
+          "required": ["component", "card", "entityId"]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "Ai6Timeline": {
+      "type": "object",
+      "description": "Chronological timeline of events with Unix second timestamps.",
+      "allOf": [
+        { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentCommon" },
+        {
+          "type": "object",
+          "properties": {
+            "component": { "const": "Ai6Timeline" },
+            "items": {
+              "oneOf": [
+                {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": { "$ref": "#/$defs/TimelineItem" }
+                },
+                { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
+                { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall" }
+              ]
+            }
+          },
+          "required": ["component", "items"]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "Ai6Diff": {
+      "type": "object",
+      "description": "Line-by-line before/after diff.",
+      "allOf": [
+        { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentCommon" },
+        {
+          "type": "object",
+          "properties": {
+            "component": { "const": "Ai6Diff" },
+            "title": {
+              "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
+            },
+            "before": {
+              "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
+            },
+            "after": {
+              "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
+            }
+          },
+          "required": ["component", "before", "after"]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "Ai6Form": {
+      "type": "object",
+      "description": "Interactive draft form backed by a guatiao-intake schema for a propose_* tool.",
+      "allOf": [
+        { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/ComponentCommon" },
+        {
+          "type": "object",
+          "properties": {
+            "component": { "const": "Ai6Form" },
+            "tool": {
+              "type": "string",
+              "description": "Name of the propose_* tool whose input this form drafts."
+            },
+            "title": {
+              "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
+            },
+            "schema": {
+              "type": "object",
+              "description": "A guatiao-intake JSON Schema describing the editable fields."
+            },
+            "form": {
+              "type": "object",
+              "description": "Optional guatiao-intake form layout document."
+            },
+            "value": {
+              "type": "object",
+              "description": "Optional initial field values."
+            },
+            "fixed": {
+              "type": "object",
+              "description": "Fixed inputs sent alongside submitted values."
+            }
+          },
+          "required": ["component", "tool", "title", "schema"]
+        }
+      ],
+      "unevaluatedProperties": false
+    }
+  },
+  "functions": {
+    "required": {
+      "type": "object",
+      "description": "Checks that the value is not null, undefined, or empty.",
+      "returnType": "validationResult",
+      "allowedCallers": "rendererOnly",
+      "requiresUserActivation": false,
+      "properties": {
+        "@call": { "const": "required" },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": { "description": "The value to check." }
+          },
+          "required": ["value"],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"]
+    },
+    "regex": {
+      "type": "object",
+      "description": "Checks that the value matches a portable A2UI regex pattern.",
+      "returnType": "validationResult",
+      "allowedCallers": "rendererOnly",
+      "requiresUserActivation": false,
+      "properties": {
+        "@call": { "const": "regex" },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" },
+            "pattern": { "type": "string", "maxLength": 256 }
+          },
+          "required": ["value", "pattern"],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"]
+    },
+    "length": {
+      "type": "object",
+      "description": "Checks string length constraints.",
+      "returnType": "validationResult",
+      "allowedCallers": "rendererOnly",
+      "requiresUserActivation": false,
+      "properties": {
+        "@call": { "const": "length" },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" },
+            "min": { "type": "integer", "minimum": 0 },
+            "max": { "type": "integer", "minimum": 0 }
+          },
+          "required": ["value"],
+          "anyOf": [
+            { "required": ["min"] },
+            { "required": ["max"] }
+          ],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"]
+    },
+    "numeric": {
+      "type": "object",
+      "description": "Checks numeric range constraints.",
+      "returnType": "validationResult",
+      "allowedCallers": "rendererOnly",
+      "requiresUserActivation": false,
+      "properties": {
+        "@call": { "const": "numeric" },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicNumber" },
+            "min": { "type": "number" },
+            "max": { "type": "number" }
+          },
+          "required": ["value"],
+          "anyOf": [
+            { "required": ["min"] },
+            { "required": ["max"] }
+          ],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"]
+    },
+    "email": {
+      "type": "object",
+      "description": "Checks that the value is a valid email address.",
+      "returnType": "validationResult",
+      "allowedCallers": "rendererOnly",
+      "requiresUserActivation": false,
+      "properties": {
+        "@call": { "const": "email" },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" }
+          },
+          "required": ["value"],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"]
+    },
+    "formatString": {
+      "type": "object",
+      "description": "Interpolates data model paths and pure catalog functions into a string.",
+      "returnType": "string",
+      "allowedCallers": "rendererOnly",
+      "requiresUserActivation": false,
+      "properties": {
+        "@call": { "const": "formatString" },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" }
+          },
+          "required": ["value"],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"]
+    },
+    "formatNumber": {
+      "type": "object",
+      "description": "Formats a number with optional grouping and decimal precision.",
+      "returnType": "string",
+      "allowedCallers": "rendererOnly",
+      "requiresUserActivation": false,
+      "properties": {
+        "@call": { "const": "formatNumber" },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicNumber" },
+            "decimals": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicNumber" },
+            "grouping": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicBoolean" }
+          },
+          "required": ["value"],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"]
+    },
+    "formatCurrency": {
+      "type": "object",
+      "description": "Formats a number as a currency string.",
+      "returnType": "string",
+      "allowedCallers": "rendererOnly",
+      "requiresUserActivation": false,
+      "properties": {
+        "@call": { "const": "formatCurrency" },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicNumber" },
+            "currency": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" },
+            "decimals": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicNumber" },
+            "grouping": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicBoolean" }
+          },
+          "required": ["value", "currency"],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"]
+    },
+    "formatDate": {
+      "type": "object",
+      "description": "Formats a timestamp using a TR35 date pattern.",
+      "returnType": "string",
+      "allowedCallers": "rendererOnly",
+      "requiresUserActivation": false,
+      "properties": {
+        "@call": { "const": "formatDate" },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicValue" },
+            "format": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" }
+          },
+          "required": ["value", "format"],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"]
+    },
+    "pluralize": {
+      "type": "object",
+      "description": "Selects a localized plural form from CLDR categories.",
+      "returnType": "string",
+      "allowedCallers": "rendererOnly",
+      "requiresUserActivation": false,
+      "properties": {
+        "@call": { "const": "pluralize" },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicNumber" },
+            "zero": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" },
+            "one": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" },
+            "two": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" },
+            "few": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" },
+            "many": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" },
+            "other": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" }
+          },
+          "required": ["value", "other"],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"]
+    },
+    "and": {
+      "type": "object",
+      "description": "Logical AND of a list of booleans.",
+      "returnType": "boolean",
+      "allowedCallers": "rendererOnly",
+      "requiresUserActivation": false,
+      "properties": {
+        "@call": { "const": "and" },
+        "args": {
+          "type": "object",
+          "properties": {
+            "values": {
+              "type": "array",
+              "items": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicBoolean" },
+              "minItems": 2
+            }
+          },
+          "required": ["values"],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"]
+    },
+    "or": {
+      "type": "object",
+      "description": "Logical OR of a list of booleans.",
+      "returnType": "boolean",
+      "allowedCallers": "rendererOnly",
+      "requiresUserActivation": false,
+      "properties": {
+        "@call": { "const": "or" },
+        "args": {
+          "type": "object",
+          "properties": {
+            "values": {
+              "type": "array",
+              "items": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicBoolean" },
+              "minItems": 2
+            }
+          },
+          "required": ["values"],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"]
+    },
+    "not": {
+      "type": "object",
+      "description": "Logical negation of a boolean.",
+      "returnType": "boolean",
+      "allowedCallers": "rendererOnly",
+      "requiresUserActivation": false,
+      "properties": {
+        "@call": { "const": "not" },
+        "args": {
+          "type": "object",
+          "properties": {
+            "value": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicBoolean" }
+          },
+          "required": ["value"],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"]
+    }
+  },
+  "$defs": {
+    "ScalarValue": {
+      "description": "A scalar value (string, number, boolean, or null), data binding, or function call.",
+      "oneOf": [
+        { "type": "string" },
+        { "type": "number" },
+        { "type": "boolean" },
+        { "type": "null" },
+        { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
+        { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall" }
+      ]
+    },
+    "KeyValuePair": {
+      "type": "object",
+      "description": "A labelled scalar entry.",
+      "properties": {
+        "key": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" },
+        "value": { "$ref": "#/$defs/ScalarValue" }
+      },
+      "required": ["key", "value"],
+      "unevaluatedProperties": false
+    },
+    "ChartPoint": {
+      "type": "object",
+      "description": "A single (x, y) point in a chart series.",
+      "properties": {
+        "x": { "$ref": "#/$defs/ScalarValue" },
+        "y": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicNumber" }
+      },
+      "required": ["x", "y"],
+      "unevaluatedProperties": false
+    },
+    "ChartSeries": {
+      "type": "object",
+      "description": "A named series of chart points.",
+      "properties": {
+        "name": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" },
+        "points": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/ChartPoint" }
+        }
+      },
+      "required": ["name", "points"],
+      "unevaluatedProperties": false
+    },
+    "ScheduleTime": {
+      "description": "An RFC 3339 timestamp string or numeric coordinate, or binding/call.",
+      "oneOf": [
+        { "type": "string" },
+        { "type": "number" },
+        { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" },
+        { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/FunctionCall" }
+      ]
+    },
+    "ScheduleRow": {
+      "type": "object",
+      "description": "One bar of a schedule from start to end.",
+      "properties": {
+        "label": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" },
+        "start": { "$ref": "#/$defs/ScheduleTime" },
+        "end": { "$ref": "#/$defs/ScheduleTime" },
+        "state": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" },
+        "link": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" }
+      },
+      "required": ["label", "start", "end"],
+      "unevaluatedProperties": false
+    },
+    "GraphNode": {
+      "type": "object",
+      "description": "A node in an Ai6Graph.",
+      "properties": {
+        "id": { "type": "string" },
+        "label": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" },
+        "kind": {
+          "type": "string",
+          "enum": ["operation", "station", "theater", "mission", "run", "agent", "other"]
+        },
+        "state": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" },
+        "link": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" }
+      },
+      "required": ["id", "label"],
+      "unevaluatedProperties": false
+    },
+    "GraphEdge": {
+      "type": "object",
+      "description": "A directed edge in an Ai6Graph.",
+      "properties": {
+        "from": { "type": "string" },
+        "to": { "type": "string" },
+        "label": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" }
+      },
+      "required": ["from", "to"],
+      "unevaluatedProperties": false
+    },
+    "TimelineItem": {
+      "type": "object",
+      "description": "An event on an Ai6Timeline.",
+      "properties": {
+        "at": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicNumber" },
+        "label": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" },
+        "detail": { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString" }
+      },
+      "required": ["at", "label"],
+      "unevaluatedProperties": false
+    },
+    "anyComponent": {
+      "oneOf": [
+        { "$ref": "#/components/Ai6View" },
+        { "$ref": "#/components/Column" },
+        { "$ref": "#/components/Row" },
+        { "$ref": "#/components/Ai6Text" },
+        { "$ref": "#/components/Ai6Table" },
+        { "$ref": "#/components/Ai6KeyValues" },
+        { "$ref": "#/components/Ai6Chart" },
+        { "$ref": "#/components/Ai6Schedule" },
+        { "$ref": "#/components/Ai6Graph" },
+        { "$ref": "#/components/Ai6Svg" },
+        { "$ref": "#/components/Ai6Card" },
+        { "$ref": "#/components/Ai6Timeline" },
+        { "$ref": "#/components/Ai6Diff" },
+        { "$ref": "#/components/Ai6Form" }
+      ]
+    },
+    "anyFunction": {
+      "oneOf": [
+        { "$ref": "#/functions/required" },
+        { "$ref": "#/functions/regex" },
+        { "$ref": "#/functions/length" },
+        { "$ref": "#/functions/numeric" },
+        { "$ref": "#/functions/email" },
+        { "$ref": "#/functions/formatString" },
+        { "$ref": "#/functions/formatNumber" },
+        { "$ref": "#/functions/formatCurrency" },
+        { "$ref": "#/functions/formatDate" },
+        { "$ref": "#/functions/pluralize" },
+        { "$ref": "#/functions/and" },
+        { "$ref": "#/functions/or" },
+        { "$ref": "#/functions/not" }
+      ]
+    }
+  }
+}

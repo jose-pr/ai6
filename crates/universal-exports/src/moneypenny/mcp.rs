@@ -29,17 +29,21 @@ const INSTRUCTIONS: &str = "Moneypenny's tools read AI6 as the signed-in person 
                             one. file_report and forget_report change your own memory of the \
                             person at once, and the person sees each change.";
 
-const SHOW: &str = "Show the person a view in the app: text (Markdown; links only to app \
-                    pages, below), a table, key-value pairs, a bar (side by side or \
-                    stacked), line or pie chart, a schedule of bars over time, a graph of \
-                    nodes and edges (layered or tree), a drawing in SVG, Mission, Station or \
-                    Theater cards, a timeline, a diff, or a form that drafts the input of one \
-                    propose_* tool. Use it when a table, chart or picture says it better than \
-                    prose. Schedule rows and graph nodes may link to app pages too. An SVG is \
-                    drawing elements and presentation attributes only, with a viewBox and a \
-                    <title>: no script, style, event attribute, href, image, use, animation or \
-                    filter; url(#id) may name only its own ids. A view outside the schema is \
-                    refused with the reason; fix it and show it again.";
+const SHOW: &str = "Show the person a view in the app as A2UI v1.0 messages targeting catalog \
+                    \"dev.coqui.ai6/views/1.0\": {\"messages\": [{\"version\": \"1.0\", \
+                    \"createSurface\": {\"surfaceId\": ..., \"catalogId\": \
+                    \"dev.coqui.ai6/views/1.0\", \"components\": [...]}}, ...]}. Call \
+                    ui_catalog first if you need the complete component and pure-function \
+                    JSON Schemas. Supports Ai6View (root), Column, Row, Ai6Text (Markdown; links \
+                    only to app pages, below), Ai6Table, Ai6KeyValues, Ai6Chart (bar, line or \
+                    pie), Ai6Schedule (bars over time), Ai6Graph (layered or tree), Ai6Svg, \
+                    Ai6Card (Mission, Station or Theater), Ai6Timeline, Ai6Diff, or Ai6Form \
+                    (guatiao-intake schema drafting a propose_* tool). Schedule rows and graph \
+                    nodes may link to app pages too. An SVG is drawing elements and presentation \
+                    attributes only, with a viewBox and a <title>: no script, style, event \
+                    attribute, href, image, use, animation or filter; url(#id) may name only its \
+                    own ids. A view outside the catalog or A2UI v1.0 schema is refused with the \
+                    reason; fix it and show it again.";
 
 const NAVIGATE: &str = "Offer the person a page of the app, with its filters: \"to\" is the \
                         route as JSON (the page, below, and its fields; Missions take state as \
@@ -95,6 +99,12 @@ pub(crate) fn listed(limits: &views::ViewLimits) -> Value {
             "name": "show",
             "description": format!("{SHOW} {}", routes::describe()),
             "inputSchema": views::schema(limits),
+            "annotations": {"readOnlyHint": true, "openWorldHint": false}
+        })))
+        .chain(std::iter::once(json!({
+            "name": views::CATALOG_TOOL,
+            "description": views::CATALOG_DESCRIPTION,
+            "inputSchema": tools::object(&[], &[]),
             "annotations": {"readOnlyHint": true, "openWorldHint": false}
         })))
         .chain(std::iter::once(json!({
@@ -369,6 +379,12 @@ pub(crate) async fn endpoint(
             let started = std::time::Instant::now();
             let outcome = if name == "show" {
                 assistant.show(&granted, &input)
+            } else if name == views::CATALOG_TOOL {
+                if input.as_object().is_some_and(serde_json::Map::is_empty) {
+                    views::catalog_outcome()
+                } else {
+                    tools::Outcome::error("ui_catalog takes no arguments")
+                }
             } else if name == "navigate" {
                 assistant.navigate(&granted, &input)
             } else if name == page_tools::PUBLISH {
@@ -471,6 +487,16 @@ mod tests {
         let mut sorted = names.clone();
         sorted.sort_unstable();
         assert_eq!(names, sorted);
+        let catalog = tools
+            .iter()
+            .find(|tool| tool["name"] == "ui_catalog")
+            .unwrap();
+        assert_eq!(
+            catalog["annotations"],
+            json!({"readOnlyHint": true, "openWorldHint": false})
+        );
+        let show = tools.iter().find(|tool| tool["name"] == "show").unwrap();
+        assert_eq!(show["inputSchema"]["required"], json!(["messages"]));
         let navigate = tools
             .iter()
             .find(|tool| tool["name"] == "navigate")

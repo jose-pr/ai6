@@ -1754,28 +1754,17 @@ async fn views_are_shown_only_when_they_fit_the_schema_and_forms_become_proposal
         &served,
         token,
         "show",
-        json!({"view": fixture["invalid"][1]["view"]}),
+        fixture["invalid"][2]["view"].clone(),
     )
     .await;
     assert_eq!(refused["isError"], true);
     let reason = refused["content"][0]["text"].as_str().unwrap();
     assert!(reason.starts_with("View refused"), "{reason}");
 
-    let shown = call_tool(
-        &served,
-        token,
-        "show",
-        json!({"view": fixture["valid"]["table"]}),
-    )
-    .await;
+    let shown = call_tool(&served, token, "show", fixture["valid"]["table"].clone()).await;
     assert_eq!(shown["isError"], false, "{shown}");
-    let form = call_tool(
-        &served,
-        token,
-        "show",
-        json!({"view": fixture["valid"]["form"]}),
-    )
-    .await;
+    let form = call_tool(&served, token, "show", fixture["valid"]["form"].clone()).await;
+    assert_eq!(form["isError"], false, "{form}");
     let form_id = form["content"][0]["text"]
         .as_str()
         .unwrap()
@@ -1802,7 +1791,7 @@ async fn views_are_shown_only_when_they_fit_the_schema_and_forms_become_proposal
     let frames = receive_until(&mut app, |frame| frame["type"] == "error").await;
     assert_eq!(frames.last().unwrap()["code"], "bad_request");
     app.send(WsMessage::Text(
-        json!({"type": "submit", "view": form_id, "values": {"definition": "{\"priority\": 3}"}})
+        json!({"type": "submit", "view": form_id, "values": {"definition": {"priority": 3}}})
             .to_string()
             .into(),
     ))
@@ -1845,7 +1834,19 @@ async fn a_view_carries_no_mark_of_what_she_read_and_svg_is_canonical() {
         &served,
         token,
         "show",
-        json!({"view": {"version": 1, "blocks": [{"kind": "svg", "title": "t", "svg": messy}]}}),
+        json!({
+            "messages": [{
+                "version": "1.0",
+                "createSurface": {
+                    "surfaceId": "svg_clean",
+                    "catalogId": "dev.coqui.ai6/views/1.0",
+                    "components": [
+                        {"id": "root", "component": "Ai6View", "children": ["b0"]},
+                        {"id": "b0", "component": "Ai6Svg", "title": "t", "svg": messy}
+                    ]
+                }
+            }]
+        }),
     )
     .await;
     assert_eq!(clean["isError"], false, "{clean}");
@@ -1853,8 +1854,13 @@ async fn a_view_carries_no_mark_of_what_she_read_and_svg_is_canonical() {
         &served,
         token,
         "show",
-        json!({"view": fixture["invalid"].as_array().unwrap().iter()
-            .find(|case| case["reason"] == "<script> is refused").unwrap()["view"]}),
+        fixture["invalid"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|case| case["reason"] == "<script> is refused")
+            .unwrap()["view"]
+            .clone(),
     )
     .await;
     assert_eq!(refused["isError"], true);
@@ -1869,13 +1875,7 @@ async fn a_view_carries_no_mark_of_what_she_read_and_svg_is_canonical() {
     // After reading a Mission's brief, a view is the same as one before.
     let missions = call_tool(&served, token, "missions", json!({})).await;
     assert_eq!(missions["isError"], false);
-    let after = call_tool(
-        &served,
-        token,
-        "show",
-        json!({"view": fixture["valid"]["graph"]}),
-    )
-    .await;
+    let after = call_tool(&served, token, "show", fixture["valid"]["graph"].clone()).await;
     assert_eq!(after["isError"], false, "{after}");
 
     let frames = finish(&served, &mut app, &job).await;
@@ -1886,7 +1886,7 @@ async fn a_view_carries_no_mark_of_what_she_read_and_svg_is_canonical() {
         .collect();
     assert_eq!(views.len(), 2, "the refused view never reached the app");
     assert_eq!(
-        views[0]["view"]["blocks"][0]["svg"],
+        views[0]["view"]["messages"][0]["createSurface"]["components"][1]["svg"],
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><title>t</title></svg>"
     );
     assert_eq!(views[1]["view"], fixture["valid"]["graph"]);
@@ -2030,7 +2030,7 @@ async fn configured_view_limits_bound_her_views_and_reach_the_app() {
         &served,
         &job.mcp_token,
         "show",
-        json!({"view": fixture["valid"]["graph"]}),
+        fixture["valid"]["graph"].clone(),
     )
     .await;
     assert_eq!(refused["isError"], true);
@@ -2047,13 +2047,11 @@ async fn configured_view_limits_bound_her_views_and_reach_the_app() {
         .iter()
         .find(|tool| tool["name"] == "show")
         .unwrap();
-    let graph = show["inputSchema"]["properties"]["view"]["properties"]["blocks"]["items"]["oneOf"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|block| block["properties"]["kind"]["const"] == "graph")
-        .unwrap();
-    assert_eq!(graph["properties"]["nodes"]["maxItems"], 2);
+    assert_eq!(show["inputSchema"]["required"], json!(["messages"]));
+    let catalog = call_tool(&served, &job.mcp_token, "ui_catalog", json!({})).await;
+    assert_eq!(catalog["isError"], false, "{catalog}");
+    let doc: Value = serde_json::from_str(catalog["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(doc["catalogId"], "dev.coqui.ai6/views/1.0");
 }
 
 /// Registers Mission `mission` of Operation G with Run `run`, which reports `state`.
@@ -3028,20 +3026,33 @@ async fn views_are_held_to_a_budget_and_ready_sends_only_the_newest() {
     }))
     .await;
     let (mut app, job) = accepted(&served, &served.operator, "Show me lots.").await;
-    let rows: Vec<Value> = (0..200)
+    let big_rows: Vec<Value> = (0..200)
         .map(|row| json!([format!("{row:0>400}"), row]))
         .collect();
-    let big = json!({"version": 1, "blocks": [{"kind": "table",
-        "columns": ["padding", "n"], "rows": rows}]});
-    let shown = call_tool(&served, &job.mcp_token, "show", json!({"view": big})).await;
+    let table_view = |rows: Vec<Value>| {
+        json!({
+            "messages": [{
+                "version": "1.0",
+                "createSurface": {
+                    "surfaceId": "big_table",
+                    "catalogId": "dev.coqui.ai6/views/1.0",
+                    "components": [
+                        {"id": "root", "component": "Ai6View", "children": ["b0"]},
+                        {"id": "b0", "component": "Ai6Table", "columns": ["padding", "n"], "rows": rows}
+                    ]
+                }
+            }]
+        })
+    };
+    let big = table_view(big_rows);
+    let shown = call_tool(&served, &job.mcp_token, "show", big).await;
     assert_eq!(shown["isError"], true, "a view past 64 KiB is refused");
     let rows: Vec<Value> = (0..40)
         .map(|row| json!([format!("{row:0>200}"), row]))
         .collect();
-    let view = json!({"version": 1, "blocks": [{"kind": "table",
-        "columns": ["padding", "n"], "rows": rows}]});
+    let view = table_view(rows);
     for _ in 0..12 {
-        let shown = call_tool(&served, &job.mcp_token, "show", json!({"view": view})).await;
+        let shown = call_tool(&served, &job.mcp_token, "show", view.clone()).await;
         assert_eq!(shown["isError"], false);
     }
     finish(&served, &mut app, &job).await;
