@@ -242,7 +242,11 @@ fn restart_seed(
     Vec<String>,
     Option<crate::directorates::section_00::agent::StartLedger>,
 ) {
-    let seeded = super::super::ledger::new_run_start(state, operation, key, handler, (true, false));
+    let placement = super::super::ledger::Placement {
+        wrapped: false,
+        remote_hands: false,
+    };
+    let seeded = super::super::ledger::new_run_start(state, operation, key, handler, (placement, false));
     let mut context = seeded.context;
     context.extend(logbook(record));
     (context, seeded.ledger)

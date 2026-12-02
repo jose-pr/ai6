@@ -366,18 +366,37 @@ pub(super) struct NewRun {
     pub(super) compact: Option<(u64, u64)>,
 }
 
+/// Where a Run's harness runs, as far as what its handler may write for it depends on it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Placement {
+    /// The harness runs on a Theater away from its handler, under the Station's detached
+    /// wrapper.
+    pub(super) wrapped: bool,
+    /// The Run works through the Station's Theater tools (remote-hands mode): Codex then hands
+    /// its commands to the Theater only as a thread starts, so a thread that starts from a
+    /// transcript would run them on the Station.
+    pub(super) remote_hands: bool,
+}
+
+impl Placement {
+    /// Whether the harness runs on the host its handler runs on and as a plain local Run, so the
+    /// handler can write the transcript where the harness resumes from it.
+    fn beside_handler(self) -> bool {
+        !self.wrapped && !self.remote_hands
+    }
+}
+
 /// What a Run of `handler` that continues Mission `mission` is given of the Mission's ledger.
-/// `native` is whether the harness runs on the host its handler runs on, so the handler can
-/// write the transcript where the harness resumes from it; `can_compact` is whether the handler
-/// carries out a compaction command. Nothing when the Station keeps no ledger, `[ledger]
-/// seed_new_runs` is off, the ledger is empty or the handler cannot start from one; what it did
-/// is put on the Operation's timeline.
+/// `placement` says whether the handler may write the transcript where the harness resumes from
+/// it; `can_compact` is whether the handler carries out a compaction command. Nothing when the
+/// Station keeps no ledger, `[ledger] seed_new_runs` is off, the ledger is empty or the handler
+/// cannot start from one; what it did is put on the Operation's timeline.
 pub(super) fn new_run_start(
     state: &DaemonState,
     operation: Option<&str>,
     mission: &str,
     handler: &str,
-    (native, can_compact): (bool, bool),
+    (placement, can_compact): (Placement, bool),
 ) -> NewRun {
     let settings = state.station.limits().ledger.clone();
     if !settings.keep || !settings.seed_new_runs {
@@ -396,7 +415,7 @@ pub(super) fn new_run_start(
         &ledger,
         handler,
         (window, settings.compact_first && can_compact),
-        native,
+        placement,
     );
     if let Some(operation) = operation {
         let event = TimelineEvent::new("ledger", "seeded", operation, state.clock.now() as f64)
@@ -413,7 +432,7 @@ fn seed_of(
     ledger: &crate::directorates::registry::ledgers::RunLedger,
     handler: &str,
     (window, compact): (Option<u64>, bool),
-    native: bool,
+    placement: Placement,
 ) -> (NewRun, String) {
     use crate::directorates::section_00::ledger_seed::{
         ANTIGRAVITY, CLAUDE, CODEX, SeedRequest, Seeding, seed,
@@ -423,7 +442,7 @@ fn seed_of(
     // runs beside it takes the ledger itself; every other handler reads the quoted history.
     let target = match handler {
         ANTIGRAVITY => ANTIGRAVITY,
-        CLAUDE | CODEX if native => handler,
+        CLAUDE | CODEX if placement.beside_handler() => handler,
         _ => "acp",
     };
     let seeded = match seed(
@@ -683,10 +702,45 @@ mod tests {
         .collect()
     }
 
+    /// A harness that runs beside its handler on the Station's own host.
+    const HERE: Placement = Placement {
+        wrapped: false,
+        remote_hands: false,
+    };
+    /// A harness on a Theater, under the detached wrapper.
+    const AWAY: Placement = Placement {
+        wrapped: true,
+        remote_hands: false,
+    };
+    /// A Run working through the Station's Theater tools.
+    const HANDS: Placement = Placement {
+        wrapped: false,
+        remote_hands: true,
+    };
+
+    #[test]
+    fn a_remote_hands_run_gets_the_quoted_replay_and_no_ledger_to_write_a_transcript_from() {
+        let ledger = held([turn("first question", "an answer"), turn("second", "more")].concat());
+        for handler in ["claude", "codex"] {
+            let (start, said) = seed_of(&ledger, handler, (None, true), HANDS);
+            assert!(start.ledger.is_none(), "{handler}: no transcript is written");
+            assert_eq!(start.compact, None);
+            assert_eq!(start.context.len(), 2, "{handler}: {:?}", start.context);
+            assert!(
+                start.context[0]
+                    .lines()
+                    .any(|line| line.starts_with('|') && line.contains("first question")),
+                "{}",
+                start.context[0]
+            );
+            assert!(said.starts_with("started from the ledger"), "{said}");
+        }
+    }
+
     #[test]
     fn a_new_run_is_given_the_history_quoted_and_what_did_not_carry() {
         let ledger = held([turn("first question", "an answer"), turn("second", "more")].concat());
-        let (start, said) = seed_of(&ledger, "claude", (None, false), false);
+        let (start, said) = seed_of(&ledger, "claude", (None, false), AWAY);
         let pieces = start.context;
         assert_eq!(pieces.len(), 2, "{pieces:?}");
         assert!(
@@ -709,7 +763,7 @@ mod tests {
             ]
             .concat(),
         );
-        let (start, said) = seed_of(&ledger, "codex", (Some(1_500), false), false);
+        let (start, said) = seed_of(&ledger, "codex", (Some(1_500), false), AWAY);
         let pieces = start.context;
         assert!(pieces[0].contains("second") && !pieces[0].contains("first question"));
         assert!(
@@ -723,12 +777,12 @@ mod tests {
     #[test]
     fn antigravity_is_refused_and_a_broken_ledger_is_not_used() {
         let ledger = held(turn("q", "a"));
-        let (start, said) = seed_of(&ledger, "antigravity", (None, false), false);
+        let (start, said) = seed_of(&ledger, "antigravity", (None, false), AWAY);
         let pieces = start.context;
         assert!(pieces.is_empty());
         assert!(said.contains("no writer"), "{said}");
         let broken = held(vec!["not json".into()]);
-        let (start, said) = seed_of(&broken, "claude", (None, false), true);
+        let (start, said) = seed_of(&broken, "claude", (None, false), HERE);
         let pieces = start.context;
         assert!(pieces.is_empty() && said.contains("not used"), "{said}");
     }
@@ -737,7 +791,7 @@ mod tests {
     fn a_claude_or_codex_run_beside_its_harness_takes_the_ledger_not_the_text() {
         let ledger = held([turn("first question", "an answer"), turn("second", "more")].concat());
         for handler in ["claude", "codex"] {
-            let (start, said) = seed_of(&ledger, handler, (None, true), true);
+            let (start, said) = seed_of(&ledger, handler, (None, true), HERE);
             let seed = start.ledger.expect("the handler is given the ledger");
             assert_eq!(seed.lines.len(), ledger.lines.len());
             assert!(seed.session.is_none(), "the handler names a fresh session");
@@ -745,7 +799,7 @@ mod tests {
             assert_eq!(start.compact, None);
             assert!(said.starts_with("started from the ledger"), "{said}");
             // Where the harness runs away from its handler, the history goes as text instead.
-            let (remote, _) = seed_of(&ledger, handler, (None, true), false);
+            let (remote, _) = seed_of(&ledger, handler, (None, true), AWAY);
             assert!(remote.ledger.is_none() && remote.context.len() == 2);
         }
     }
@@ -759,7 +813,7 @@ mod tests {
             ]
             .concat(),
         );
-        let (compacting, _) = seed_of(&ledger, "codex", (Some(1_500), true), true);
+        let (compacting, _) = seed_of(&ledger, "codex", (Some(1_500), true), HERE);
         assert!(compacting.compact.is_some(), "asked to compact first");
         assert!(
             compacting
@@ -770,7 +824,7 @@ mod tests {
             compacting.context
         );
         // Off, or a handler that cannot, the Run is told to compact itself instead.
-        let (told, _) = seed_of(&ledger, "codex", (Some(1_500), false), true);
+        let (told, _) = seed_of(&ledger, "codex", (Some(1_500), false), HERE);
         assert_eq!(told.compact, None);
         assert!(
             told.context

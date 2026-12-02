@@ -459,6 +459,10 @@ impl AgentHandler for CodexHandler {
             request.answer_only,
             request.assistant.as_ref(),
         );
+        refuse_resume_in_theater(
+            &request.environment,
+            desk || request.answer_only || request.assistant.is_some(),
+        )?;
         let gate = station_gate(&request.environment)
             .filter(|_| !(request.answer_only || request.assistant.is_some()));
         let applied = loadout::apply(
@@ -550,6 +554,10 @@ impl CodexHandler {
             request.answer_only || request.assistant.is_some() || desk,
         )?;
         let thread = if let Some(ledger) = &request.ledger {
+            refuse_resume_in_theater(
+                &request.environment,
+                desk || request.answer_only || request.assistant.is_some(),
+            )?;
             let codex_home = records::configured_dir(&request.environment, "CODEX_HOME", ".codex")
                 .ok_or_else(|| {
                     refuse(
@@ -2210,6 +2218,24 @@ fn native_environment(
         environment.get("AI6_THEATER_EXEC_TOKEN")?.clone(),
         environment.get("AI6_THEATER_EXEC_CWD")?.clone(),
     ))
+}
+
+/// Refuses to resume a thread, or start one from a transcript, whose commands are to run in the
+/// Theater's own environment (`restricted` threads have none): Codex is handed that environment
+/// only as a thread starts new, so a resumed thread falls back to the Station's host and would
+/// run its shell there.
+fn refuse_resume_in_theater(
+    environment: &std::collections::BTreeMap<String, String>,
+    restricted: bool,
+) -> Result<(), ProviderError> {
+    if !restricted && native_environment(environment).is_some() {
+        return Err(refuse(
+            Status::GUATIAO_ERR_UNSUPPORTED,
+            "Codex does not carry a Theater's environment into a resumed thread, so it would run \
+             its commands on the Station: start a new thread instead",
+        ));
+    }
+    Ok(())
 }
 
 /// In remote-hands mode the Theater tools are how a thread changes anything. Its command tool is off
@@ -4206,6 +4232,61 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// The Theater's environment `native_environment` reads, as the Station serves one.
+    fn theater_environment() -> BTreeMap<String, String> {
+        BTreeMap::from([
+            ("AI6_THEATER_EXEC_ID".to_owned(), "theater".to_owned()),
+            (
+                "AI6_THEATER_EXEC_URL".to_owned(),
+                "ws://127.0.0.1:9".to_owned(),
+            ),
+            ("AI6_THEATER_EXEC_TOKEN".to_owned(), "bearer".to_owned()),
+            ("AI6_THEATER_EXEC_CWD".to_owned(), "/work".to_owned()),
+        ])
+    }
+
+    #[test]
+    fn a_thread_in_a_theaters_environment_is_never_resumed_onto_the_station() {
+        let terminal = ScriptedTerminal::new(Vec::new(), 0);
+        let spec = terminal.spec.clone();
+        let handler = CodexHandler::try_from(CodexConfig {
+            executable: "codex-test".to_owned(),
+            ..CodexConfig::default()
+        })
+        .unwrap();
+        let Err(refused) = handler.resume(
+            AgentResume {
+                clearance: "field".to_owned(),
+                mission_id: "mission-42".parse().unwrap(),
+                run_id: RunId::try_new("codex-thread-42").unwrap(),
+                message: Some("continue".to_owned()),
+                working_directory: "/work".to_owned(),
+                environment: theater_environment(),
+                model: None,
+                effort: None,
+                max_cost_micro_usd: None,
+                project_settings: false,
+                project_mcp: false,
+                answer_only: false,
+                assistant: None,
+                initial_context: Vec::new(),
+                overlays: Default::default(),
+                loadout: Default::default(),
+            },
+            terminal.into_object(),
+        ) else {
+            panic!("a resumed thread would run its commands on the Station");
+        };
+        assert!(refused.to_string().contains("on the Station"), "{refused}");
+        assert!(
+            spec.lock().unwrap().is_none(),
+            "the app server was never started"
+        );
+        // A thread with no environment of its own (a desk or answer-only thread) is no such risk.
+        assert!(refuse_resume_in_theater(&theater_environment(), true).is_ok());
+        assert!(refuse_resume_in_theater(&BTreeMap::new(), false).is_ok());
     }
 
     #[test]

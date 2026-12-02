@@ -6084,7 +6084,13 @@ async fn start_mission(
             mission.operation_id.as_deref(),
             mission_id.as_str(),
             &handler_provider,
-            (!wrapped, can_compact),
+            (
+                ledger::Placement {
+                    wrapped,
+                    remote_hands,
+                },
+                can_compact,
+            ),
         );
         initial_context.extend(started.context);
         seed_ledger = started.ledger;
@@ -6447,7 +6453,7 @@ async fn start_mission(
                 mission.resume_refused.is_some(),
                 mission.after_failure,
             ),
-            if shorten_first.is_some() { None } else { grown },
+            (if shorten_first.is_some() { None } else { grown }, remote_hands),
         )
     });
     let shorten_first = shorten_first.filter(|_| resume_from.is_some());

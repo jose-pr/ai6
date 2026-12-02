@@ -53,17 +53,22 @@ pub(super) fn of(state: &DaemonState, mission_id: &str) -> Option<WindowRun> {
 /// run. A failed run's Run may be why it failed, and resuming it could fail every
 /// window alike. That it failed is read from its Run record, or `after_failure` from this
 /// Station's book, which can say so first. Which it does goes on the timeline.
+///
+/// A Codex Run in remote-hands mode is never taken up: Codex hands a Theater's environment to a
+/// thread only as it starts one, so a resumed thread would run its commands on the Station's
+/// own host. It starts a new Run, given the history as a quoted replay (`remote_hands`).
 pub(super) fn resume_from(
     state: &DaemonState,
     (operation, mission_id): (Option<&str>, &str),
     run: &WindowRun,
     earlier: Option<&RunRecord>,
     (handler, refused, after_failure): (&str, bool, bool),
-    grown: Option<(u64, u64)>,
+    (grown, remote_hands): (Option<(u64, u64)>, bool),
 ) -> Option<RunId> {
     if !run.resume {
         return None;
     }
+    let in_theater = remote_hands && handler == crate::directorates::section_00::ledger_seed::CODEX;
     let failed = after_failure
         || earlier
             .and_then(|record| record.result.as_ref())
@@ -72,7 +77,7 @@ pub(super) fn resume_from(
             });
     let filled = filled_window(earlier);
     let found = earlier
-        .filter(|_| !refused && !failed && !filled && grown.is_none())
+        .filter(|_| !refused && !failed && !filled && grown.is_none() && !in_theater)
         .filter(|record| {
             record
                 .launch
@@ -92,6 +97,10 @@ pub(super) fn resume_from(
                 "the window starts a new Run: the last run's could not be resumed".to_owned()
             } else if failed {
                 "the window starts a new Run: the last run failed, so its is not taken up"
+                    .to_owned()
+            } else if in_theater {
+                "the window starts a new Run: a resumed Codex thread would run its commands on \
+                 the Station, not the Theater, so it starts fresh with the history replayed"
                     .to_owned()
             } else if filled {
                 "the window starts a new Run: the last run's conversation filled its model's \
@@ -1182,18 +1191,53 @@ mod tests {
         let handler = "mock-standing";
         let at = (Some("G"), mission.as_str());
         assert_eq!(
-            resume_from(&state, at, &run, Some(&done), (handler, false, false), None),
+            resume_from(&state, at, &run, Some(&done), (handler, false, false), (None, false)),
             done.provider_id
                 .clone()
                 .map(|id| RunId::try_new(id).unwrap())
         );
         assert_eq!(
-            resume_from(&state, at, &run, Some(&done), (handler, false, true), None),
+            resume_from(&state, at, &run, Some(&done), (handler, false, true), (None, false)),
             None
         );
         let said = told(&state, "started");
         assert!(
             said.last().unwrap().detail["detail"].contains("the last run failed"),
+            "{said:?}"
+        );
+        stop(&state);
+    }
+
+    /// Codex is told a Theater's environment only as a thread starts, so a resumed thread would
+    /// run its commands on the Station: a remote-hands Codex Run is never taken up.
+    #[tokio::test]
+    async fn a_remote_hands_codex_run_is_not_resumed_by_the_next_window() {
+        let root = tempfile::tempdir().unwrap();
+        let state = order_state(root.path(), "Tidy the tree.", true);
+        let mut warned = BTreeSet::new();
+        let mission = run_window(&state, FIRST, &mut warned).await;
+        let mut done = runs(&state, &mission).remove(0);
+        done.launch.as_mut().unwrap().handler = "codex".to_owned();
+        let run = WindowRun {
+            window: window_label(FIRST + DAY),
+            resume: true,
+        };
+        let at = (Some("G"), mission.as_str());
+        let taken = |remote_hands: bool| {
+            resume_from(
+                &state,
+                at,
+                &run,
+                Some(&done),
+                ("codex", false, false),
+                (None, remote_hands),
+            )
+        };
+        assert!(taken(false).is_some(), "on the Station's own host it resumes");
+        assert_eq!(taken(true), None);
+        let said = told(&state, "started");
+        assert!(
+            said.last().unwrap().detail["detail"].contains("on the Station"),
             "{said:?}"
         );
         stop(&state);
@@ -1234,7 +1278,7 @@ mod tests {
                 &run,
                 Some(&done),
                 (handler, false, false),
-                Some((size, 1_000))
+                (Some((size, 1_000)), false)
             ),
             None
         );
