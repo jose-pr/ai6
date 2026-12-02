@@ -1,20 +1,19 @@
-import '../shell/operation_names.dart';
-
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:a2ui_core/a2ui_core.dart';
+import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../forms/form_host.dart' show OoFormModel, OoFormView, ooFormModel;
 import '../held/held_briefs_page.dart' show revealInvisible;
 import '../routes/oo_route.dart';
 import '../shell/oo_markdown.dart';
 import '../shell/oo_shell.dart' show OoPage;
+import '../shell/operation_names.dart';
+import 'ai6_catalog.dart';
 import 'charts.dart';
 import 'entry_kind.dart';
-
-/// The view schema version this app renders. Universal Exports refuses any other view
-/// before it reaches the app; the app checks again and shows a refusal, never a guess.
-const assistantViewVersion = 1;
 
 /// The bounds Universal Exports holds views to. It sends its own with each conversation
 /// (`view_limits` in the `ready` frame); the defaults are its defaults.
@@ -90,86 +89,336 @@ class ViewLimits {
   final int svgDepth;
 }
 
-/// The limits of the view being parsed; [AssistantView.parse] sets them for its call.
+/// The limits of the view currently being validated; [_compile] sets and restores it.
 ViewLimits _limits = const ViewLimits();
 
-/// A view Moneypenny showed, checked against the schema.
-@immutable
+/// Validated A2UI v1.0 view surface ready to render (or checked and disposed when only
+/// validating).
 class AssistantView {
-  const AssistantView({required this.title, required this.blocks});
+  AssistantView._({
+    required this.title,
+    required this.surface,
+    required this._processor,
+  });
 
   final String? title;
-  final List<ViewBlock> blocks;
+  final SurfaceModel<ComponentImplementation> surface;
+  final MessageProcessor<ComponentImplementation> _processor;
 
-  /// Parses a view; a [FormatException] names the first thing that is not the schema.
-  factory AssistantView.parse(
+  /// Validates an A2UI v1.0 view payload against `dev.coqui.ai6/views/1.0`, [limits], and
+  /// all AI6 semantic rules. Throws [FormatException] or [A2uiError] on refusal.
+  static AssistantView parse(
     Object? json, {
     ViewLimits limits = const ViewLimits(),
+  }) {
+    final compiled = compile(json, limits: limits);
+    final title = compiled.title;
+    compiled.dispose();
+    return AssistantView._summary(title: title, surface: compiled.surface);
+  }
+
+  AssistantView._summary({required this.title, required this.surface})
+    : _processor = MessageProcessor<ComponentImplementation>(
+        catalogs: const [],
+      );
+
+  /// Parses, validates, and builds a live [SurfaceModel] with [builders] attached. Callers
+  /// must invoke [dispose] when done rendering.
+  static AssistantView compile(
+    Object? json, {
+    ViewLimits limits = const ViewLimits(),
+    CatalogImplementation? catalog,
   }) {
     final outer = _limits;
     _limits = limits;
     try {
-      return AssistantView._parse(json);
+      return _compileInternal(json, catalog ?? _noopCatalog);
     } finally {
       _limits = outer;
     }
   }
 
-  factory AssistantView._parse(Object? json) {
-    final view = _object(json, 'the view', const {
-      'version',
-      'title',
-      'blocks',
-    });
-    if (view['version'] != assistantViewVersion) {
-      throw const FormatException('version must be $assistantViewVersion');
+  void dispose() => _processor.dispose();
+}
+
+final CatalogImplementation _noopCatalog = ai6Catalog({
+  for (final name in ai6CatalogApi.components.keys)
+    name: (_, _, _, _) => const SizedBox.shrink(),
+});
+
+AssistantView _compileInternal(Object? raw, CatalogImplementation catalog) {
+  if (raw is! Map) {
+    throw const FormatException(
+      'the view must be an A2UI v1.0 payload: {"messages": [...]}',
+    );
+  }
+  final json = raw.cast<String, Object?>();
+  if (json.length != 1 || !json.containsKey('messages')) {
+    throw const FormatException(
+      'show takes an A2UI v1.0 payload: {"messages": [...]}',
+    );
+  }
+  final encodedBytes = utf8.encode(jsonEncode(json)).length;
+  if (encodedBytes > _limits.viewBytes) {
+    throw FormatException('a view is at most ${_limits.viewBytes} bytes');
+  }
+  final messages = json['messages'];
+  if (messages is! List || messages.isEmpty) {
+    throw const FormatException('messages must be a non-empty list');
+  }
+
+  String? surfaceId;
+  var seenCreate = false;
+  for (var i = 0; i < messages.length; i++) {
+    final msg = messages[i];
+    if (msg is! Map) {
+      throw FormatException('message $i: must be an object');
     }
-    final title = _optionalShort(view, 'title');
-    final blocks = view['blocks'];
-    if (blocks is! List || blocks.isEmpty || blocks.length > _limits.blocks) {
-      throw FormatException('a view has 1 to ${_limits.blocks} blocks');
+    if (msg['version'] != '1.0') {
+      throw FormatException(
+        'message $i: version must be "1.0" (A2UI v1.0), not ${jsonEncode(msg['version'])}',
+      );
     }
-    final parsed = <ViewBlock>[];
-    for (var index = 0; index < blocks.length; index++) {
-      try {
-        parsed.add(ViewBlock.parse(blocks[index]));
-      } on FormatException catch (error) {
-        throw FormatException('block $index: ${error.message}');
+    if (msg.containsKey('callRendererFunction') ||
+        msg.containsKey('deleteSurface') ||
+        msg.containsKey('agentFunctionResponse')) {
+      throw FormatException(
+        'message $i: only createSurface, updateComponents and updateDataModel are allowed',
+      );
+    }
+    final cs = msg['createSurface'];
+    if (cs is Map) {
+      if (cs.containsKey('theme')) {
+        throw FormatException(
+          'message $i: createSurface.theme is a v0.9 field and not allowed in A2UI v1.0',
+        );
+      }
+      if (seenCreate) {
+        throw FormatException(
+          'message $i: only one createSurface message is allowed per view',
+        );
+      }
+      seenCreate = true;
+      final sid = cs['surfaceId'];
+      if (sid is! String || sid.isEmpty) {
+        throw FormatException('message $i: surfaceId must not be empty');
+      }
+      if (cs['catalogId'] != ai6CatalogId) {
+        throw FormatException('message $i: catalogId must be "$ai6CatalogId"');
+      }
+      surfaceId = sid;
+    } else if (msg['updateComponents'] case final Map uc) {
+      if (!seenCreate || uc['surfaceId'] != surfaceId) {
+        throw FormatException(
+          'message $i: surfaceId must match a prior createSurface',
+        );
+      }
+    } else if (msg['updateDataModel'] case final Map udm) {
+      if (!seenCreate || udm['surfaceId'] != surfaceId) {
+        throw FormatException(
+          'message $i: surfaceId must match a prior createSurface',
+        );
       }
     }
-    if (parsed.whereType<FormBlock>().length > 1) {
+    _checkCatalogRefs(msg);
+  }
+  if (!seenCreate || surfaceId == null) {
+    throw const FormatException('messages must start with createSurface');
+  }
+
+  final AgentToRendererMessagePayload payload;
+  try {
+    payload = AgentToRendererMessagePayload.fromJson(
+      json,
+      protocolVersion: A2uiProtocolVersion.v1_0,
+    );
+  } on A2uiError catch (error) {
+    throw FormatException(error.message);
+  }
+
+  final processor = MessageProcessor<ComponentImplementation>(
+    catalogs: [catalog],
+    defaultVersion: A2uiProtocolVersion.v1_0,
+    validationConfig: ValidationConfig.strict,
+  );
+  try {
+    processor.processMessages(payload.messages);
+  } catch (_) {
+    processor.dispose();
+    rethrow;
+  }
+
+  final surface = processor.model.getSurface(surfaceId);
+  if (surface == null) {
+    processor.dispose();
+    throw const FormatException('surface was not created');
+  }
+  if (surface.componentsModel.get('root') == null) {
+    processor.dispose();
+    throw const FormatException('a view must define a "root" component');
+  }
+
+  final String? title;
+  final resolver = NodeResolver<ComponentImplementation>(surface);
+  try {
+    final root = resolver.rootNode.peek();
+    if (root == null) {
+      throw const FormatException('a view must define a "root" component');
+    }
+    if (root.type != 'Ai6View') {
+      throw FormatException(
+        'root component must be "Ai6View", not "${root.type}"',
+      );
+    }
+    final state = _ValidationState();
+    _validateNodeTree(root, state);
+    if (state.blocks == 0 || state.blocks > _limits.blocks) {
+      throw FormatException('a view has 1 to ${_limits.blocks} blocks');
+    }
+    if (state.forms > 1) {
       throw const FormatException('a view has at most one form');
     }
-    return AssistantView(title: title, blocks: parsed);
+    final rawTitle = _unwrapDeep(root.props.peek()['title']);
+    title = rawTitle is String ? _short(rawTitle, 'title') : null;
+  } catch (_) {
+    resolver.dispose();
+    processor.dispose();
+    rethrow;
   }
+  resolver.dispose();
+
+  return AssistantView._(title: title, surface: surface, processor: processor);
 }
 
-Map<String, Object?> _object(Object? json, String what, Set<String> allowed) {
-  if (json is! Map) throw FormatException('$what must be an object');
-  for (final key in json.keys) {
-    if (!allowed.contains(key)) {
-      throw FormatException('unknown field `$key` in $what');
+void _checkCatalogRefs(Object? value) {
+  if (value is List) {
+    for (final item in value) {
+      _checkCatalogRefs(item);
+    }
+    return;
+  }
+  if (value is Map) {
+    if (value['catalogId'] case final Object cat when cat != ai6CatalogId) {
+      throw FormatException(
+        'catalogId must be "$ai6CatalogId", not ${jsonEncode(cat)}',
+      );
+    }
+    if (value['@catalogId'] case final Object cat when cat != ai6CatalogId) {
+      throw FormatException(
+        '@catalogId must be "$ai6CatalogId", not ${jsonEncode(cat)}',
+      );
+    }
+    for (final entry in value.values) {
+      _checkCatalogRefs(entry);
     }
   }
-  return json.cast<String, Object?>();
 }
 
+class _ValidationState {
+  int blocks = 0;
+  int forms = 0;
+}
+
+void _validateNodeTree(
+  ComponentNode<ComponentImplementation> node,
+  _ValidationState state,
+) {
+  final type = node.type;
+  if (type != 'Ai6View' && type != 'Column' && type != 'Row') {
+    state.blocks++;
+  }
+  if (type == 'Ai6Form') {
+    state.forms++;
+  }
+  final resolved = _unwrapMap(node.props.peek());
+  switch (type) {
+    case 'Ai6View':
+      _optionalShort(resolved, 'title');
+    case 'Column' || 'Row':
+      break;
+    case 'Ai6Text':
+      final markdown = resolved['markdown'];
+      if (markdown is! String ||
+          markdown.trim().isEmpty ||
+          utf8.encode(markdown).length > _limits.textBytes) {
+        throw FormatException('text is 1 to ${_limits.textBytes} bytes');
+      }
+      _checkMarkdownLinks(markdown);
+    case 'Ai6Table':
+      _parseTable(resolved);
+    case 'Ai6KeyValues':
+      _pairs(resolved['items'], 'a key-value list', _limits.items, min: 1);
+    case 'Ai6Chart':
+      ChartBlock.fromProps(resolved);
+    case 'Ai6Schedule':
+      ScheduleBlock.fromProps(resolved);
+    case 'Ai6Graph':
+      GraphBlock.fromProps(resolved);
+    case 'Ai6Svg':
+      SvgBlock.fromProps(resolved);
+    case 'Ai6Card':
+      _CardData.fromProps(resolved);
+    case 'Ai6Timeline':
+      _parseTimeline(resolved);
+    case 'Ai6Diff':
+      _parseDiff(resolved);
+    case 'Ai6Form':
+      _validateFormProps(resolved);
+    default:
+      throw FormatException('unknown component $type');
+  }
+  final rawChildren = node.props.peek()['children'];
+  if (rawChildren is List) {
+    for (final child in rawChildren) {
+      if (child is ComponentNode<ComponentImplementation>) {
+        if (child.type == 'Ai6View') {
+          throw const FormatException('Ai6View may only appear as root');
+        }
+        _validateNodeTree(child, state);
+      }
+    }
+  }
+}
+
+/// Unwraps any [ResolvedBinding] inside dynamic component props cleanly into plain JSON
+/// primitives, lists, and maps.
+Object? _unwrapDeep(Object? value) {
+  final unwrapped = ComponentProps.unwrap(value);
+  if (unwrapped is List) {
+    return [for (final item in unwrapped) _unwrapDeep(item)];
+  }
+  if (unwrapped is Map) {
+    return {
+      for (final entry in unwrapped.entries)
+        entry.key.toString(): _unwrapDeep(entry.value),
+    };
+  }
+  return unwrapped;
+}
+
+Map<String, Object?> _unwrapMap(Map<String, Object?> raw) => {
+  for (final entry in raw.entries) entry.key: _unwrapDeep(entry.value),
+};
+
 String _short(Object? value, String what) {
-  if (value is! String ||
-      utf8.encode(value).length > _limits.shortBytes ||
-      value.runes.any((rune) => rune < 0x20 && rune != 0x0A)) {
+  if (value is! String) throw FormatException('$what must be text');
+  if (utf8.encode(value).length > _limits.shortBytes ||
+      value.codeUnits.any((c) => (c < 0x20 && c != 0x0A) || c == 0x7F)) {
     throw FormatException(
-      '$what is text of at most ${_limits.shortBytes} bytes without control characters',
+      '$what is longer than ${_limits.shortBytes} bytes or has control characters',
     );
   }
   return value;
 }
 
-String? _optionalShort(Map<String, Object?> json, String key) =>
-    json[key] == null ? null : _short(json[key], key);
+String? _optionalShort(Map<String, Object?> map, String key) =>
+    map[key] == null ? null : _short(map[key], key);
 
 String _identifier(Object? value, String what) {
-  if (value is! String || !isIdentifier(value)) {
+  if (value is! String ||
+      value.isEmpty ||
+      utf8.encode(value).length > 256 ||
+      value.codeUnits.any((c) => c < 0x20 || c == 0x7F)) {
     throw FormatException('$what is not an identifier');
   }
   return value;
@@ -177,140 +426,99 @@ String _identifier(Object? value, String what) {
 
 Object? _scalar(Object? value, String what) {
   if (value == null || value is bool) return value;
-  if (value is num && value.isFinite) return value;
+  if (value is num) {
+    if (!value.isFinite) throw FormatException('$what must be a finite number');
+    return value;
+  }
   if (value is String) return _short(value, what);
   throw FormatException('$what must be text, a number, true, false or null');
 }
 
-List<(String, Object?)> _pairs(Object? items, String what, int max) {
-  if (items is! List || items.length > max) {
-    throw FormatException('$what has at most $max items');
-  }
-  return [
-    for (final item in items)
-      () {
-        final pair = _object(item, 'an item', const {'key', 'value'});
-        return (
-          _short(pair['key'], 'a key'),
-          _scalar(pair['value'], 'a value'),
-        );
-      }(),
-  ];
-}
-
-/// One block of a view.
-@immutable
-sealed class ViewBlock {
-  const ViewBlock();
-
-  factory ViewBlock.parse(Object? json) {
-    if (json is! Map) throw const FormatException('a block must be an object');
-    return switch (json['kind']) {
-      'text' => TextBlock._parse(json),
-      'table' => TableBlock._parse(json),
-      'key_values' => KeyValuesBlock._parse(json),
-      'chart' => ChartBlock._parse(json),
-      'card' => CardBlock._parse(json),
-      'timeline' => TimelineBlock._parse(json),
-      'diff' => DiffBlock._parse(json),
-      'form' => FormBlock._parse(json),
-      'schedule' => ScheduleBlock._parse(json),
-      'graph' => GraphBlock._parse(json),
-      'svg' => SvgBlock._parse(json),
-      final kind => throw FormatException('unknown variant `$kind`'),
-    };
-  }
-}
-
-class TextBlock extends ViewBlock {
-  const TextBlock(this.markdown);
-
-  final String markdown;
-
-  factory TextBlock._parse(Map json) {
-    final block = _object(json, 'text', const {'kind', 'markdown'});
-    final markdown = block['markdown'];
-    if (markdown is! String ||
-        markdown.trim().isEmpty ||
-        utf8.encode(markdown).length > _limits.textBytes) {
-      throw FormatException('text is 1 to ${_limits.textBytes} bytes');
-    }
-    for (final match in RegExp(r'\]\(').allMatches(markdown)) {
-      if (!markdown.startsWith('app:/', match.end)) {
-        throw const FormatException(
-          'a link must point into the app (app:/...); outside links are not shown',
-        );
-      }
-      final close = markdown.indexOf(')', match.end);
-      final target = markdown.substring(
-        match.end,
-        close < 0 ? markdown.length : close,
-      );
-      try {
-        OoRoute.parseUri(target);
-      } on FormatException catch (error) {
-        throw FormatException('a link is not an app route: ${error.message}');
-      }
-    }
-    return TextBlock(markdown);
-  }
-}
-
-class TableBlock extends ViewBlock {
-  const TableBlock(this.columns, this.rows);
-
-  final List<String> columns;
-  final List<List<Object?>> rows;
-
-  factory TableBlock._parse(Map json) {
-    final block = _object(json, 'a table', const {'kind', 'columns', 'rows'});
-    final columns = block['columns'];
-    if (columns is! List ||
-        columns.isEmpty ||
-        columns.length > _limits.columns) {
-      throw FormatException('a table has 1 to ${_limits.columns} columns');
-    }
-    final rows = block['rows'];
-    if (rows is! List || rows.length > _limits.rows) {
-      throw FormatException('a table has at most ${_limits.rows} rows');
-    }
-    return TableBlock(
-      [for (final column in columns) _short(column, 'a column')],
-      [
-        for (final row in rows)
-          if (row is List && row.length == columns.length)
-            [for (final cell in row) _scalar(cell, 'a cell')]
-          else
-            throw const FormatException('every row has one cell per column'),
-      ],
+String? _optionalLink(Map<String, Object?> map, String key) {
+  final link = _optionalShort(map, key);
+  if (link == null) return null;
+  if (!link.startsWith('app:/')) {
+    throw const FormatException(
+      'a link must point into the app (app:/...); outside links are not shown',
     );
   }
+  try {
+    OoRoute.parseUri(link);
+  } on FormatException catch (error) {
+    throw FormatException('a link is not an app route: ${error.message}');
+  }
+  return link;
 }
 
-class KeyValuesBlock extends ViewBlock {
-  const KeyValuesBlock(this.items);
-
-  final List<(String, Object?)> items;
-
-  factory KeyValuesBlock._parse(Map json) {
-    final block = _object(json, 'a key-value list', const {'kind', 'items'});
-    final items = _pairs(block['items'], 'a key-value list', _limits.items);
-    if (items.isEmpty) {
-      throw FormatException('a key-value list has 1 to ${_limits.items} items');
+void _checkMarkdownLinks(String markdown) {
+  var rest = markdown;
+  while (true) {
+    final at = rest.indexOf('](');
+    if (at < 0) return;
+    final target = rest.substring(at + 2);
+    if (!target.startsWith('app:/')) {
+      throw const FormatException(
+        'a link must point into the app (app:/...); outside links are not shown',
+      );
     }
-    return KeyValuesBlock(items);
+    final close = target.indexOf(')');
+    final uri = close < 0 ? target : target.substring(0, close);
+    try {
+      OoRoute.parseUri(uri);
+    } on FormatException catch (error) {
+      throw FormatException('a link is not an app route: ${error.message}');
+    }
+    rest = target;
   }
+}
+
+(List<String>, List<List<Object?>>) _parseTable(Map<String, Object?> map) {
+  final rawCols = map['columns'];
+  if (rawCols is! List || rawCols.isEmpty || rawCols.length > _limits.columns) {
+    throw FormatException('a table has 1 to ${_limits.columns} columns');
+  }
+  final cols = [for (final c in rawCols) _short(c, 'a column')];
+  final rawRows = map['rows'];
+  if (rawRows is! List || rawRows.length > _limits.rows) {
+    throw FormatException('a table has at most ${_limits.rows} rows');
+  }
+  final rows = <List<Object?>>[];
+  for (final row in rawRows) {
+    if (row is! List) throw const FormatException('a row must be a list');
+    if (row.length != cols.length) {
+      throw const FormatException('every row has one cell per column');
+    }
+    rows.add([for (final cell in row) _scalar(cell, 'a cell')]);
+  }
+  return (cols, rows);
+}
+
+List<(String, Object?)> _pairs(
+  Object? raw,
+  String what,
+  int max, {
+  int min = 0,
+}) {
+  if (raw is! List || raw.length < min || raw.length > max) {
+    throw FormatException('$what has $min to $max items');
+  }
+  final out = <(String, Object?)>[];
+  for (final item in raw) {
+    if (item is! Map) throw const FormatException('a pair must be an object');
+    out.add((_short(item['key'], 'a key'), _scalar(item['value'], 'a value')));
+  }
+  return out;
 }
 
 @immutable
 class ChartSeries {
-  const ChartSeries(this.name, this.points);
+  const ChartSeries({required this.name, required this.points});
 
   final String name;
   final List<(Object?, double)> points;
 }
 
-class ChartBlock extends ViewBlock {
+class ChartBlock {
   const ChartBlock({
     required this.chart,
     required this.stacked,
@@ -320,156 +528,124 @@ class ChartBlock extends ViewBlock {
     required this.series,
   });
 
-  /// `bar`, `line` or `pie`.
   final String chart;
-
-  /// Whether a bar chart's series are stacked in one bar per x.
   final bool stacked;
   final String? title;
   final String? xLabel;
   final String? yLabel;
   final List<ChartSeries> series;
 
-  factory ChartBlock._parse(Map json) {
-    final block = _object(json, 'a chart', const {
-      'kind',
-      'chart',
-      'stacked',
-      'title',
-      'x_label',
-      'y_label',
-      'series',
-    });
-    final chart = block['chart'];
+  factory ChartBlock.fromProps(Map<String, Object?> map) {
+    final chart = map['chart'];
     if (chart != 'bar' && chart != 'line' && chart != 'pie') {
       throw const FormatException('chart is bar, line or pie');
     }
-    final stacked = block['stacked'] ?? false;
+    final stacked = map['stacked'] ?? false;
     if (stacked is! bool) {
-      throw const FormatException('stacked is true or false');
+      throw const FormatException('stacked must be true or false');
     }
     if (stacked && chart != 'bar') {
       throw const FormatException('only a bar chart is stacked');
     }
-    final series = block['series'];
-    if (series is! List || series.isEmpty || series.length > _limits.series) {
+    final seriesList = map['series'];
+    if (seriesList is! List ||
+        seriesList.isEmpty ||
+        seriesList.length > _limits.series) {
       throw FormatException('a chart has 1 to ${_limits.series} series');
     }
-    final parsed = [
-      for (final item in series)
-        () {
-          final line = _object(item, 'a series', const {'name', 'points'});
-          final points = line['points'];
-          if (points is! List ||
-              points.isEmpty ||
-              points.length > _limits.points) {
-            throw FormatException('a series has 1 to ${_limits.points} points');
-          }
-          final seen = <String>{};
-          return ChartSeries(_short(line['name'], 'a series name'), [
-            for (final point in points)
-              () {
-                final xy = _object(point, 'a point', const {'x', 'y'});
-                final y = xy['y'];
-                if (y is! num || !y.isFinite) {
-                  throw const FormatException('y must be a finite number');
-                }
-                final x = _scalar(xy['x'], 'x');
-                // Bars and slices are placed by their x, so a series names each x once.
-                if (chart != 'line' && !seen.add(jsonEncode(x))) {
-                  throw FormatException(
-                    'a series names each x once, not ${jsonEncode(x)} twice',
-                  );
-                }
-                return (x, y.toDouble());
-              }(),
-          ]);
-        }(),
-    ];
-    final values = [
-      for (final line in parsed)
-        for (final (_, y) in line.points) y,
-    ];
+    final parsed = <ChartSeries>[];
+    for (final s in seriesList) {
+      if (s is! Map) throw const FormatException('a series must be an object');
+      final name = _short(s['name'], 'a series name');
+      final pointsList = s['points'];
+      if (pointsList is! List ||
+          pointsList.isEmpty ||
+          pointsList.length > _limits.points) {
+        throw FormatException('a series has 1 to ${_limits.points} points');
+      }
+      final seen = <String>{};
+      final points = <(Object?, double)>[];
+      for (final p in pointsList) {
+        if (p is! Map) throw const FormatException('a point must be an object');
+        final x = _scalar(p['x'], 'x');
+        final y = p['y'];
+        if (y is! num || !y.isFinite) {
+          throw const FormatException('y must be a finite number');
+        }
+        final yd = y.toDouble();
+        if (chart != 'line' && !seen.add(jsonEncode(x))) {
+          throw FormatException('a series names each x once, not $x twice');
+        }
+        if (stacked && yd < 0) {
+          throw const FormatException("a stacked bar's values are 0 or more");
+        }
+        points.add((x, yd));
+      }
+      parsed.add(ChartSeries(name: name, points: points));
+    }
     if (chart == 'pie') {
       if (parsed.length != 1) {
         throw const FormatException('a pie has one series');
       }
-      if (parsed.single.points.length > _limits.pieSlices) {
+      final slices = parsed.first.points;
+      if (slices.length > _limits.pieSlices) {
         throw FormatException('a pie has at most ${_limits.pieSlices} slices');
       }
-      if (values.any((y) => y < 0)) {
+      if (slices.any((p) => p.$2 < 0)) {
         throw const FormatException("a pie's values are 0 or more");
       }
-      if (values.every((y) => y == 0)) {
+      if (slices.every((p) => p.$2 == 0)) {
         throw const FormatException('a pie has a value above 0');
       }
-    }
-    if (stacked && values.any((y) => y < 0)) {
-      throw const FormatException("a stacked bar's values are 0 or more");
     }
     return ChartBlock(
       chart: chart as String,
       stacked: stacked,
-      title: _optionalShort(block, 'title'),
-      xLabel: _optionalShort(block, 'x_label'),
-      yLabel: _optionalShort(block, 'y_label'),
+      title: _optionalShort(map, 'title'),
+      xLabel: _optionalShort(map, 'x_label'),
+      yLabel: _optionalShort(map, 'y_label'),
       series: parsed,
     );
   }
 }
 
-/// A link to a page of the app: an app route in its link form (`app:/<page>?...`), read as
-/// Universal Exports reads it.
-String _appLink(Object? value, String what) {
-  final link = _short(value, what);
-  if (!link.startsWith('app:/')) {
-    throw FormatException(
-      '$what must point into the app (app:/...); outside links are not shown',
-    );
-  }
-  try {
-    OoRoute.parseUri(link);
-  } on FormatException catch (error) {
-    throw FormatException('$what is not an app route: ${error.message}');
-  }
-  return link;
-}
-
-String? _optionalLink(Map<String, Object?> json, String key) =>
-    json[key] == null ? null : _appLink(json[key], 'a link');
-
-final _rfc3339 = RegExp(
-  r'^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(\.\d+)?([Zz]|([+-])(\d{2}):(\d{2}))$',
+final _rfc3339Pattern = RegExp(
+  r'^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:[Zz]|([+-])(\d{2}):(\d{2}))$',
 );
 
-/// The UTC time of an RFC 3339 text (`2026-10-29T08:00:00Z`, `...T08:00:00.5+07:00`), or
-/// null when [text] is not one; read as Universal Exports reads it.
+/// Exact RFC 3339 timestamp parser (refuses Feb 29 on non-leap years and space separators).
 DateTime? parseRfc3339(String text) {
-  final match = _rfc3339.firstMatch(text);
-  if (match == null) return null;
-  int part(int group) => int.parse(match.group(group)!);
-  final (year, month, day) = (part(1), part(2), part(3));
-  final (hour, minute, second) = (part(4), part(5), part(6));
-  final leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-  final days = switch (month) {
-    1 || 3 || 5 || 7 || 8 || 10 || 12 => 31,
-    4 || 6 || 9 || 11 => 30,
-    2 => leap ? 29 : 28,
-    _ => 0,
-  };
-  if (day < 1 || day > days || hour > 23 || minute > 59 || second > 60) {
+  final m = _rfc3339Pattern.firstMatch(text);
+  if (m == null) return null;
+  final year = int.parse(m.group(1)!);
+  final month = int.parse(m.group(2)!);
+  final day = int.parse(m.group(3)!);
+  final hour = int.parse(m.group(4)!);
+  final minute = int.parse(m.group(5)!);
+  final second = int.parse(m.group(6)!);
+  if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) {
     return null;
   }
-  var offset = Duration.zero;
-  if (match.group(9) != null) {
-    final (hours, minutes) = (part(10), part(11));
-    if (hours > 23 || minutes > 59) return null;
-    offset = Duration(hours: hours, minutes: minutes);
-    if (match.group(9) == '-') offset = -offset;
+  const monthDays = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  var maxDay = monthDays[month];
+  if (month == 2 && (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0))) {
+    maxDay = 29;
   }
-  final fraction = match.group(7) == null
-      ? 0
-      : (double.parse('0${match.group(7)}') * 1000000).round();
+  if (day < 1 || day > maxDay) return null;
+  var fractionUs = 0;
+  final frac = m.group(7);
+  if (frac != null) {
+    final padded = frac.padRight(6, '0').substring(0, 6);
+    fractionUs = int.parse(padded);
+  }
+  var offset = Duration.zero;
+  if (m.group(8) != null) {
+    final oh = int.parse(m.group(9)!);
+    final om = int.parse(m.group(10)!);
+    if (oh > 23 || om > 59) return null;
+    final dur = Duration(hours: oh, minutes: om);
+    offset = m.group(8) == '+' ? dur : -dur;
+  }
   return DateTime.utc(
     year,
     month,
@@ -478,32 +654,25 @@ DateTime? parseRfc3339(String text) {
     minute,
     second,
     0,
-    fraction,
+    fractionUs,
   ).subtract(offset);
 }
 
-/// A schedule's time: an RFC 3339 text or a finite number of the person's choosing.
 sealed class ScheduleTime {
   const ScheduleTime();
-
-  /// The position on the time axis: Unix seconds for a date, else the number.
   double get value;
 }
 
 class ScheduleDate extends ScheduleTime {
   const ScheduleDate(this.at);
-
   final DateTime at;
-
   @override
   double get value => at.microsecondsSinceEpoch / 1e6;
 }
 
 class ScheduleNumber extends ScheduleTime {
   const ScheduleNumber(this.number);
-
   final double number;
-
   @override
   double get value => number;
 }
@@ -539,66 +708,55 @@ class ScheduleRow {
   final String? link;
 }
 
-/// Bars over time, one row each.
-class ScheduleBlock extends ViewBlock {
+class ScheduleBlock {
   const ScheduleBlock({required this.title, required this.rows});
 
   final String? title;
   final List<ScheduleRow> rows;
 
-  /// Whether the times are RFC 3339 dates rather than numbers.
   bool get dates => rows.first.start is ScheduleDate;
 
-  factory ScheduleBlock._parse(Map json) {
-    final block = _object(json, 'a schedule', const {'kind', 'title', 'rows'});
-    final rows = block['rows'];
+  factory ScheduleBlock.fromProps(Map<String, Object?> map) {
+    final rows = map['rows'];
     if (rows is! List || rows.isEmpty || rows.length > _limits.scheduleRows) {
       throw FormatException('a schedule has 1 to ${_limits.scheduleRows} rows');
     }
-    bool? dates;
-    return ScheduleBlock(
-      title: _optionalShort(block, 'title'),
-      rows: [
-        for (final item in rows)
-          () {
-            final row = _object(item, 'a row', const {
-              'label',
-              'start',
-              'end',
-              'state',
-              'link',
-            });
-            final label = _short(row['label'], 'a label');
-            final state = _optionalShort(row, 'state');
-            final link = _optionalLink(row, 'link');
-            final start = _scheduleTime(row['start']);
-            final end = _scheduleTime(row['end']);
-            final isDate = start is ScheduleDate;
-            if ((end is ScheduleDate) != isDate ||
-                (dates ??= isDate) != isDate) {
-              throw const FormatException(
-                "a schedule's times are all RFC 3339 times or all numbers",
-              );
-            }
-            if (start.value >= end.value) {
-              throw FormatException(
-                'every row starts before it ends (${jsonEncode(label)})',
-              );
-            }
-            return ScheduleRow(
-              label: label,
-              start: start,
-              end: end,
-              state: state,
-              link: link,
-            );
-          }(),
-      ],
-    );
+    bool? isDates;
+    final parsed = <ScheduleRow>[];
+    for (final item in rows) {
+      if (item is! Map) throw const FormatException('a row must be an object');
+      final r = item.cast<String, Object?>();
+      final label = _short(r['label'], 'a label');
+      final state = _optionalShort(r, 'state');
+      final link = _optionalLink(r, 'link');
+      final start = _scheduleTime(r['start']);
+      final end = _scheduleTime(r['end']);
+      final rowIsDate = start is ScheduleDate;
+      if ((end is ScheduleDate) != rowIsDate ||
+          (isDates ??= rowIsDate) != rowIsDate) {
+        throw const FormatException(
+          "a schedule's times are all RFC 3339 times or all numbers",
+        );
+      }
+      if (start.value >= end.value) {
+        throw FormatException(
+          'every row starts before it ends (${jsonEncode(label)})',
+        );
+      }
+      parsed.add(
+        ScheduleRow(
+          label: label,
+          start: start,
+          end: end,
+          state: state,
+          link: link,
+        ),
+      );
+    }
+    return ScheduleBlock(title: _optionalShort(map, 'title'), rows: parsed);
   }
 }
 
-/// The kinds a graph node may be.
 const graphNodeKinds = {
   'operation',
   'station',
@@ -621,123 +779,114 @@ class GraphNode {
 
   final String id;
   final String label;
-  final String? kind;
+  final String kind;
   final String? state;
   final String? link;
 }
 
 @immutable
 class GraphEdge {
-  const GraphEdge(this.from, this.to, this.label);
+  const GraphEdge({required this.from, required this.to, required this.label});
 
   final String from;
   final String to;
   final String? label;
 }
 
-/// Nodes and the edges between them.
-class GraphBlock extends ViewBlock {
+class GraphBlock {
   const GraphBlock({
     required this.title,
     required this.nodes,
     required this.edges,
-    required this.tree,
+    required this.layout,
   });
 
   final String? title;
   final List<GraphNode> nodes;
   final List<GraphEdge> edges;
+  final String layout;
 
-  /// Whether it is laid out as a tree rather than in layers.
-  final bool tree;
-
-  factory GraphBlock._parse(Map json) {
-    final block = _object(json, 'a graph', const {
-      'kind',
-      'title',
-      'nodes',
-      'edges',
-      'layout',
-    });
-    final layout = block['layout'] ?? 'layered';
+  factory GraphBlock.fromProps(Map<String, Object?> map) {
+    final layout = map['layout'] ?? 'layered';
     if (layout != 'layered' && layout != 'tree') {
       throw const FormatException('layout is layered or tree');
     }
-    final nodes = block['nodes'];
-    if (nodes is! List || nodes.isEmpty || nodes.length > _limits.graphNodes) {
+    final rawNodes = map['nodes'];
+    if (rawNodes is! List ||
+        rawNodes.isEmpty ||
+        rawNodes.length > _limits.graphNodes) {
       throw FormatException('a graph has 1 to ${_limits.graphNodes} nodes');
     }
-    final edges = block['edges'] ?? const [];
-    if (edges is! List || edges.length > _limits.graphEdges) {
+    final rawEdges = map['edges'] ?? const <Object?>[];
+    if (rawEdges is! List || rawEdges.length > _limits.graphEdges) {
       throw FormatException('a graph has at most ${_limits.graphEdges} edges');
     }
-    final parsedNodes = <GraphNode>[];
     final ids = <String>{};
-    for (final item in nodes) {
-      final node = _object(item, 'a node', const {
-        'id',
-        'label',
-        'kind',
-        'state',
-        'link',
-      });
-      final id = _identifier(node['id'], 'a node id');
+    final nodes = <GraphNode>[];
+    for (final item in rawNodes) {
+      if (item is! Map) throw const FormatException('a node must be an object');
+      final n = item.cast<String, Object?>();
+      final id = _identifier(n['id'], 'a node id');
       if (!ids.add(id)) {
         throw FormatException('the node id ${jsonEncode(id)} is used twice');
       }
-      final label = _short(node['label'], 'a node label');
-      final kind = node['kind'];
-      if (kind != null && !graphNodeKinds.contains(kind)) {
+      final kind = n['kind'] ?? 'other';
+      if (!graphNodeKinds.contains(kind)) {
         throw const FormatException(
           "a node's kind is operation, station, theater, mission, run, agent or other",
         );
       }
-      parsedNodes.add(
+      nodes.add(
         GraphNode(
           id: id,
-          label: label,
-          kind: kind as String?,
-          state: _optionalShort(node, 'state'),
-          link: _optionalLink(node, 'link'),
+          label: _short(n['label'], 'a node label'),
+          kind: kind as String,
+          state: _optionalShort(n, 'state'),
+          link: _optionalLink(n, 'link'),
         ),
       );
     }
     final parents = <String, String>{};
-    final parsedEdges = <GraphEdge>[];
-    for (final item in edges) {
-      final edge = _object(item, 'an edge', const {'from', 'to', 'label'});
-      final from = edge['from'];
-      final to = edge['to'];
-      for (final end in [from, to]) {
-        if (end is! String || !ids.contains(end)) {
-          throw FormatException(
-            'an edge names an unknown node ${jsonEncode(end)}',
-          );
-        }
+    final edges = <GraphEdge>[];
+    for (final item in rawEdges) {
+      if (item is! Map) {
+        throw const FormatException('an edge must be an object');
+      }
+      final e = item.cast<String, Object?>();
+      final from = _identifier(e['from'], 'from');
+      final to = _identifier(e['to'], 'to');
+      if (!ids.contains(from)) {
+        throw FormatException(
+          'an edge names an unknown node ${jsonEncode(from)}',
+        );
+      }
+      if (!ids.contains(to)) {
+        throw FormatException(
+          'an edge names an unknown node ${jsonEncode(to)}',
+        );
       }
       if (from == to) {
         throw FormatException(
           'an edge joins two nodes, not ${jsonEncode(from)} to itself',
         );
       }
-      final label = _optionalShort(edge, 'label');
       if (layout == 'tree' && parents.containsKey(to)) {
         throw FormatException(
           'in a tree each node has at most one parent; ${jsonEncode(to)} has two',
         );
       }
-      parents[to as String] = from as String;
-      parsedEdges.add(GraphEdge(from, to, label));
+      if (layout == 'tree') parents[to] = from;
+      edges.add(
+        GraphEdge(from: from, to: to, label: _optionalShort(e, 'label')),
+      );
     }
     if (layout == 'tree') {
       for (final start in ids) {
         var at = start;
-        for (
-          var step = 0;
-          step < ids.length && parents.containsKey(at);
-          step++
-        ) {
-          at = parents[at]!;
+        for (var i = 0; i < nodes.length; i++) {
+          final parent = parents[at];
+          if (parent == null) break;
+          at = parent;
         }
         if (parents.containsKey(at)) {
           throw const FormatException('a tree has no cycle');
@@ -749,27 +898,24 @@ class GraphBlock extends ViewBlock {
       }
     }
     return GraphBlock(
-      title: _optionalShort(block, 'title'),
-      nodes: parsedNodes,
-      edges: parsedEdges,
-      tree: layout == 'tree',
+      title: _optionalShort(map, 'title'),
+      nodes: nodes,
+      edges: edges,
+      layout: layout as String,
     );
   }
 }
 
-/// A drawing in SVG. Universal Exports admits only its allow-list and sends the canonical
-/// form; the app checks the size and the root element and draws the rest as sent.
-class SvgBlock extends ViewBlock {
+class SvgBlock {
   const SvgBlock({required this.title, required this.svg});
 
   final String title;
   final String svg;
 
-  factory SvgBlock._parse(Map json) {
-    final block = _object(json, 'an SVG', const {'kind', 'title', 'svg'});
-    final title = _short(block['title'], 'title');
+  factory SvgBlock.fromProps(Map<String, Object?> map) {
+    final title = _short(map['title'], 'title');
     if (title.trim().isEmpty) throw const FormatException('an SVG has a title');
-    final svg = block['svg'];
+    final svg = map['svg'];
     if (svg is! String || utf8.encode(svg).length > _limits.svgBytes) {
       throw FormatException('an SVG is at most ${_limits.svgBytes} bytes');
     }
@@ -784,60 +930,48 @@ class SvgBlock extends ViewBlock {
   }
 }
 
-class CardBlock extends ViewBlock {
-  const CardBlock({
+class _CardData {
+  const _CardData({
     required this.card,
-    required this.id,
+    required this.entityId,
     required this.operationId,
     required this.state,
     required this.fields,
   });
 
-  /// `mission`, `station` or `theater`.
   final String card;
-  final String id;
+  final String entityId;
   final String? operationId;
   final String? state;
   final List<(String, Object?)> fields;
 
-  /// The app page the card opens.
-  String get link => _cardRoute(card, id, operationId).toUri();
+  String get link => _cardRoute(card, entityId, operationId).toUri();
 
-  factory CardBlock._parse(Map json) {
-    final block = _object(json, 'a card', const {
-      'kind',
-      'card',
-      'id',
-      'operation_id',
-      'state',
-      'fields',
-    });
-    final card = block['card'];
+  factory _CardData.fromProps(Map<String, Object?> map) {
+    final card = map['card'];
     if (card != 'mission' && card != 'station' && card != 'theater') {
       throw const FormatException('card is mission, station or theater');
     }
-    final operation = block['operation_id'] == null
+    final operationId = map['operation_id'] == null
         ? null
-        : _identifier(block['operation_id'], 'operation_id');
-    if (card == 'mission' && operation == null) {
+        : _identifier(map['operation_id'], 'operation_id');
+    if (card == 'mission' && operationId == null) {
       throw const FormatException('a Mission card names its operation_id');
     }
-    final id = _identifier(block['id'], 'id');
-    _cardRoute(card as String, id, operation);
-    return CardBlock(
+    final entityId = _identifier(map['entityId'], 'entityId');
+    _cardRoute(card as String, entityId, operationId);
+    return _CardData(
       card: card,
-      id: id,
-      operationId: operation,
-      state: _optionalShort(block, 'state'),
-      fields: block['fields'] == null
+      entityId: entityId,
+      operationId: operationId,
+      state: _optionalShort(map, 'state'),
+      fields: map['fields'] == null
           ? const []
-          : _pairs(block['fields'], 'a card', _limits.fields),
+          : _pairs(map['fields'], 'a card', _limits.fields),
     );
   }
 }
 
-/// The page a card opens: a Mission on Missions, a Station on Stations, a Theater on the
-/// Stations page's Theaters tab (a card names no Station, which selecting a Theater needs).
 OoRoute _cardRoute(String card, String id, String? operationId) =>
     switch (card) {
       'mission' => const OoRoute(
@@ -847,177 +981,82 @@ OoRoute _cardRoute(String card, String id, String? operationId) =>
       _ => const OoRoute(OoPage.stations).withField('tab', 'theaters'),
     };
 
-class TimelineBlock extends ViewBlock {
-  const TimelineBlock(this.items);
-
-  final List<(double, String, String?)> items;
-
-  factory TimelineBlock._parse(Map json) {
-    final block = _object(json, 'a timeline', const {'kind', 'items'});
-    final items = block['items'];
-    if (items is! List || items.isEmpty || items.length > _limits.items) {
-      throw FormatException('a timeline has 1 to ${_limits.items} items');
-    }
-    return TimelineBlock([
-      for (final item in items)
-        () {
-          final moment = _object(item, 'an item', const {
-            'at',
-            'label',
-            'detail',
-          });
-          final at = moment['at'];
-          if (at is! num || !at.isFinite || at < 0) {
-            throw const FormatException('at is Unix seconds');
-          }
-          return (
-            at.toDouble(),
-            _short(moment['label'], 'a label'),
-            _optionalShort(moment, 'detail'),
-          );
-        }(),
-    ]);
+List<(double, String, String?)> _parseTimeline(Map<String, Object?> map) {
+  final items = map['items'];
+  if (items is! List || items.isEmpty || items.length > _limits.items) {
+    throw FormatException('a timeline has 1 to ${_limits.items} items');
   }
+  return [
+    for (final item in items)
+      () {
+        if (item is! Map) {
+          throw const FormatException('an item must be an object');
+        }
+        final m = item.cast<String, Object?>();
+        final at = m['at'];
+        if (at is! num || !at.isFinite || at < 0) {
+          throw const FormatException('at is Unix seconds');
+        }
+        return (
+          at.toDouble(),
+          _short(m['label'], 'a label'),
+          _optionalShort(m, 'detail'),
+        );
+      }(),
+  ];
 }
 
-class DiffBlock extends ViewBlock {
-  const DiffBlock({
-    required this.title,
-    required this.before,
-    required this.after,
-  });
-
-  final String? title;
-  final String before;
-  final String after;
-
-  factory DiffBlock._parse(Map json) {
-    final block = _object(json, 'a diff', const {
-      'kind',
-      'title',
-      'before',
-      'after',
-    });
-    final before = block['before'];
-    final after = block['after'];
-    if (before is! String ||
-        after is! String ||
-        utf8.encode(before).length > _limits.diffBytes ||
-        utf8.encode(after).length > _limits.diffBytes) {
-      throw FormatException(
-        'each side of a diff is text of at most ${_limits.diffBytes} bytes',
-      );
-    }
-    return DiffBlock(
-      title: _optionalShort(block, 'title'),
-      before: before,
-      after: after,
+({String? title, String before, String after}) _parseDiff(
+  Map<String, Object?> map,
+) {
+  final before = map['before'];
+  final after = map['after'];
+  if (before is! String ||
+      after is! String ||
+      utf8.encode(before).length > _limits.diffBytes ||
+      utf8.encode(after).length > _limits.diffBytes) {
+    throw FormatException(
+      'each side of a diff is text of at most ${_limits.diffBytes} bytes',
     );
   }
+  return (title: _optionalShort(map, 'title'), before: before, after: after);
 }
 
-@immutable
-class ViewFormField {
-  const ViewFormField({
-    required this.name,
-    required this.label,
-    required this.type,
-    required this.value,
-    required this.choices,
-  });
-
-  final String name;
-  final String label;
-
-  /// `text`, `number`, `boolean`, `choice` or `json`.
-  final String type;
-  final Object? value;
-  final List<String> choices;
-}
-
-class FormBlock extends ViewBlock {
-  const FormBlock({
-    required this.tool,
-    required this.title,
-    required this.fixed,
-    required this.fields,
-  });
-
-  /// The `propose_*` tool the form drafts.
-  final String tool;
-  final String title;
-  final Map<String, Object?> fixed;
-  final List<ViewFormField> fields;
-
-  factory FormBlock._parse(Map json) {
-    final block = _object(json, 'a form', const {
-      'kind',
-      'tool',
-      'title',
-      'fixed',
-      'fields',
-    });
-    final tool = block['tool'];
-    if (tool is! String || !tool.startsWith('propose_')) {
-      throw FormatException(
-        'a form drafts one of the propose_* tools, not ${jsonEncode(tool)}',
-      );
-    }
-    final fixed = block['fixed'] ?? const <String, Object?>{};
-    if (fixed is! Map) throw const FormatException('fixed must be an object');
-    final fields = block['fields'];
-    if (fields is! List || fields.isEmpty || fields.length > _limits.fields) {
-      throw FormatException('a form has 1 to ${_limits.fields} fields');
-    }
-    return FormBlock(
-      tool: tool,
-      title: _short(block['title'], 'title'),
-      fixed: fixed.cast<String, Object?>(),
-      fields: [
-        for (final item in fields)
-          () {
-            final field = _object(item, 'a field', const {
-              'name',
-              'label',
-              'type',
-              'value',
-              'choices',
-            });
-            final type = field['type'];
-            if (!const [
-              'text',
-              'number',
-              'boolean',
-              'choice',
-              'json',
-            ].contains(type)) {
-              throw const FormatException(
-                "a field's type is text, number, boolean, choice or json",
-              );
-            }
-            final choices = [
-              for (final choice in field['choices'] as List? ?? const [])
-                _short(choice, 'a choice'),
-            ];
-            if ((type == 'choice') == choices.isEmpty) {
-              throw const FormatException(
-                'a choice field, and only one, lists choices',
-              );
-            }
-            final name = _identifier(field['name'], 'a field name');
-            if (fixed.containsKey(name)) {
-              throw FormatException('$name is both fixed and a field');
-            }
-            return ViewFormField(
-              name: name,
-              label: _short(field['label'], 'a field label'),
-              type: type as String,
-              value: field['value'],
-              choices: choices,
-            );
-          }(),
-      ],
+void _validateFormProps(Map<String, Object?> map) {
+  final tool = map['tool'];
+  if (tool is! String || !tool.startsWith('propose_')) {
+    throw FormatException(
+      'a form drafts one of the propose_* tools, not ${jsonEncode(tool)}',
     );
+  }
+  final title = _short(map['title'], 'title');
+  if (title.trim().isEmpty) throw const FormatException('a form has a title');
+  final fixed =
+      (map['fixed'] as Map?)?.cast<String, Object?>() ??
+      const <String, Object?>{};
+  final schema = (map['schema'] as Map?)?.cast<String, Object?>();
+  final props = schema?['properties'];
+  if (schema == null ||
+      props is! Map ||
+      props.isEmpty ||
+      props.length > _limits.fields) {
+    throw FormatException('a form has 1 to ${_limits.fields} fields');
+  }
+  for (final key in props.keys) {
+    final name = _identifier(key, 'a field name');
+    if (fixed.containsKey(name)) {
+      throw FormatException('$name is both fixed and a field');
+    }
+  }
+  final form = (map['form'] as Map?)?.cast<String, Object?>();
+  final initial = (map['value'] as Map?)?.cast<String, Object?>();
+  OoFormModel? probe;
+  try {
+    probe = ooFormModel(schema: schema, form: form, value: initial ?? const {});
+  } catch (error) {
+    throw FormatException('invalid guatiao-intake form schema: $error');
+  } finally {
+    probe?.dispose();
   }
 }
 
@@ -1029,105 +1068,252 @@ String showValue(Object? value) => switch (value) {
   _ => revealInvisible(value.toString()),
 };
 
-/// Renders a view, or, when it is not the schema, says so and shows nothing of it.
-class AssistantViewCard extends StatelessWidget {
+/// Renders an A2UI v1.0 view (`dev.coqui.ai6/views/1.0`) through `a2ui_flutter`'s [A2uiSurface]
+/// and AI6's custom [CatalogImplementation] under `material_ui`, or [RefusedView] on rejection.
+class AssistantViewCard extends StatefulWidget {
   const AssistantViewCard({
     required this.json,
+    this.marked = false,
     this.limits = const ViewLimits(),
     this.onOpen,
     this.onSubmit,
-    this.marked = false,
     super.key,
   });
 
   final Object? json;
-
-  /// Whether she built it after reading what an exposed Run wrote, so its text is unverified.
   final bool marked;
-
-  /// The bounds Universal Exports sent with the conversation.
   final ViewLimits limits;
-
-  /// Opens an app page (`app:/<page>?...`).
   final void Function(String link)? onOpen;
-
-  /// Submits the view's form with the person's values.
   final void Function(Map<String, Object?> values)? onSubmit;
 
   @override
-  Widget build(BuildContext context) {
-    final AssistantView view;
-    try {
-      view = AssistantView.parse(json, limits: limits);
-    } on FormatException catch (error) {
-      return RefusedView(reason: error.message);
+  State<AssistantViewCard> createState() => _AssistantViewCardState();
+}
+
+class _AssistantViewCardState extends State<AssistantViewCard> {
+  AssistantView? _compiled;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _rebuild();
+  }
+
+  @override
+  void didUpdateWidget(AssistantViewCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.json, widget.json) ||
+        oldWidget.limits != widget.limits ||
+        oldWidget.marked != widget.marked) {
+      _rebuild();
     }
-    final theme = Theme.of(context);
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Row(
-                spacing: 8,
-                children: [
-                  const EntryKindIcon(EntryKind.view),
-                  Expanded(
-                    child: view.title == null
-                        ? Text(
-                            EntryKind.view.label,
-                            style: theme.textTheme.bodySmall,
-                          )
-                        : Text(
-                            revealInvisible(view.title!),
-                            style: theme.textTheme.titleMedium,
-                          ),
-                  ),
-                ],
-              ),
-            ),
-            if (marked)
+  }
+
+  @override
+  void dispose() {
+    _compiled?.dispose();
+    super.dispose();
+  }
+
+  void _rebuild() {
+    _compiled?.dispose();
+    _compiled = null;
+    _error = null;
+    try {
+      _compiled = AssistantView.compile(
+        widget.json,
+        limits: widget.limits,
+        catalog: _buildCatalog(),
+      );
+    } on FormatException catch (error) {
+      _error = error.message;
+    } on A2uiError catch (error) {
+      _error = error.message;
+    }
+  }
+
+  CatalogImplementation _buildCatalog() => ai6Catalog({
+    'Ai6View': (context, _, props, buildChild) {
+      final theme = Theme.of(context);
+      final title = props.string('title');
+      final children = props.children('children');
+      return Card(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
-                child: Text(
-                  'Built after she read what an exposed Run wrote: its text is '
-                  'unverified.',
-                  key: const ValueKey('view-marked'),
-                  style: theme.textTheme.bodySmall,
+                child: Row(
+                  spacing: 8,
+                  children: [
+                    const EntryKindIcon(EntryKind.view),
+                    Expanded(
+                      child: title == null
+                          ? Text(
+                              EntryKind.view.label,
+                              style: theme.textTheme.bodySmall,
+                            )
+                          : Text(
+                              revealInvisible(title),
+                              style: theme.textTheme.titleMedium,
+                            ),
+                    ),
+                  ],
                 ),
               ),
-            for (final block in view.blocks)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: switch (block) {
-                  TextBlock() => OoMarkdown(
-                    block.markdown,
-                    onOpen: onOpen,
-                    webLinks: false,
-                    selectable: false,
+              if (widget.marked)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    'Built after she read what an exposed Run wrote: its text '
+                    'is unverified.',
+                    key: const ValueKey('view-marked'),
+                    style: theme.textTheme.bodySmall,
                   ),
-                  TableBlock() => AssistantTable(block.columns, block.rows),
-                  KeyValuesBlock() => _PairsView(block.items),
-                  ChartBlock() => ChartView(block),
-                  CardBlock() => _CardView(block, onOpen: onOpen),
-                  TimelineBlock() => _TimelineView(block),
-                  DiffBlock() => _DiffView(block),
-                  FormBlock() => _FormView(block, onSubmit: onSubmit),
-                  ScheduleBlock() => ScheduleView(block, onOpen: onOpen),
-                  GraphBlock() => GraphBlockView(block, onOpen: onOpen),
-                  SvgBlock() => SvgView(block),
-                },
-              ),
-          ],
+                ),
+              for (final child in children)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: KeyedSubtree(
+                    key: NodeKey(child.instanceId),
+                    child: buildChild(child),
+                  ),
+                ),
+            ],
+          ),
         ),
-      ),
-    );
+      );
+    },
+    'Column': (_, _, props, buildChild) {
+      final children = props.children('children');
+      return Column(
+        mainAxisAlignment: _mainAxisAlignment(props.string('justify')),
+        crossAxisAlignment: _crossAxisAlignment(props.string('align')),
+        children: [
+          for (final child in children)
+            KeyedSubtree(
+              key: NodeKey(child.instanceId),
+              child: buildChild(child),
+            ),
+        ],
+      );
+    },
+    'Row': (_, _, props, buildChild) {
+      final children = props.children('children');
+      return Row(
+        spacing: 8,
+        mainAxisAlignment: _mainAxisAlignment(props.string('justify')),
+        crossAxisAlignment: _crossAxisAlignment(props.string('align')),
+        children: [
+          for (final child in children)
+            Expanded(
+              child: KeyedSubtree(
+                key: NodeKey(child.instanceId),
+                child: buildChild(child),
+              ),
+            ),
+        ],
+      );
+    },
+    'Ai6Text': (_, _, props, _) => OoMarkdown(
+      props.string('markdown') ?? '',
+      onOpen: widget.onOpen,
+      webLinks: false,
+      selectable: false,
+    ),
+    'Ai6Table': (_, _, props, _) {
+      final (cols, rows) = _tableFromProps(props);
+      return AssistantTable(cols, rows);
+    },
+    'Ai6KeyValues': (_, _, props, _) => _PairsView(_pairsFromProps(props)),
+    'Ai6Chart': (_, _, props, _) =>
+        ChartView(_withLimits(() => ChartBlock.fromProps(_rawProps(props)))),
+    'Ai6Schedule': (_, _, props, _) => ScheduleView(
+      _withLimits(() => ScheduleBlock.fromProps(_rawProps(props))),
+      onOpen: widget.onOpen,
+    ),
+    'Ai6Graph': (_, _, props, _) => GraphBlockView(
+      _withLimits(() => GraphBlock.fromProps(_rawProps(props))),
+      onOpen: widget.onOpen,
+    ),
+    'Ai6Svg': (_, _, props, _) =>
+        SvgView(_withLimits(() => SvgBlock.fromProps(_rawProps(props)))),
+    'Ai6Card': (_, _, props, _) => _CardView(
+      _withLimits(() => _CardData.fromProps(_rawProps(props))),
+      onOpen: widget.onOpen,
+    ),
+    'Ai6Timeline': (_, _, props, _) =>
+        _TimelineView(_withLimits(() => _parseTimeline(_rawProps(props)))),
+    'Ai6Diff': (_, _, props, _) =>
+        _DiffView(_withLimits(() => _parseDiff(_rawProps(props)))),
+    'Ai6Form': (_, _, props, _) {
+      final raw = _rawProps(props);
+      return _FormView(
+        title: (raw['title'] as String?) ?? '',
+        fixed: (raw['fixed'] as Map?)?.cast<String, Object?>() ?? const {},
+        schema: (raw['schema'] as Map).cast<String, Object?>(),
+        form: (raw['form'] as Map?)?.cast<String, Object?>(),
+        value: (raw['value'] as Map?)?.cast<String, Object?>(),
+        onSubmit: widget.onSubmit,
+      );
+    },
+  });
+
+  T _withLimits<T>(T Function() fn) {
+    final outer = _limits;
+    _limits = widget.limits;
+    try {
+      return fn();
+    } finally {
+      _limits = outer;
+    }
+  }
+
+  Map<String, Object?> _rawProps(ComponentProps props) =>
+      _unwrapMap(props as Map<String, Object?>);
+
+  (List<String>, List<List<Object?>>) _tableFromProps(ComponentProps props) =>
+      _withLimits(() => _parseTable(_rawProps(props)));
+
+  List<(String, Object?)> _pairsFromProps(ComponentProps props) => _withLimits(
+    () => _pairs(
+      _unwrapDeep(props['items']),
+      'a key-value list',
+      widget.limits.items,
+      min: 1,
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    if (_error != null) return RefusedView(reason: _error!);
+    final surface = _compiled?.surface;
+    if (surface == null) {
+      return const RefusedView(reason: 'view surface missing');
+    }
+    return A2uiSurface(surface: surface);
   }
 }
+
+MainAxisAlignment _mainAxisAlignment(String? justify) => switch (justify) {
+  'center' => MainAxisAlignment.center,
+  'end' => MainAxisAlignment.end,
+  'spaceBetween' => MainAxisAlignment.spaceBetween,
+  'spaceAround' => MainAxisAlignment.spaceAround,
+  'spaceEvenly' => MainAxisAlignment.spaceEvenly,
+  _ => MainAxisAlignment.start,
+};
+
+CrossAxisAlignment _crossAxisAlignment(String? align) => switch (align) {
+  'center' => CrossAxisAlignment.center,
+  'end' => CrossAxisAlignment.end,
+  'stretch' => CrossAxisAlignment.stretch,
+  _ => CrossAxisAlignment.start,
+};
 
 /// A view the app would not render, with why.
 class RefusedView extends StatelessWidget {
@@ -1206,23 +1392,23 @@ class _PairsView extends StatelessWidget {
 }
 
 class _CardView extends StatelessWidget {
-  const _CardView(this.block, {this.onOpen});
+  const _CardView(this.card, {this.onOpen});
 
-  final CardBlock block;
+  final _CardData card;
   final void Function(String link)? onOpen;
 
   @override
   Widget build(BuildContext context) {
-    final icon = switch (block.card) {
+    final icon = switch (card.card) {
       'mission' => Icons.assignment_outlined,
       'station' => Icons.hub_outlined,
       _ => Icons.dns_outlined,
     };
-    final name = switch (block.card) {
+    final name = switch (card.card) {
       'mission' =>
-        'Mission ${block.id} · Operation ${OperationNames.of(block.operationId ?? '')}',
-      'station' => 'Station ${block.id}',
-      _ => 'Theater ${block.id}',
+        'Mission ${card.entityId} · Operation ${OperationNames.of(card.operationId ?? '')}',
+      'station' => 'Station ${card.entityId}',
+      _ => 'Theater ${card.entityId}',
     };
     return Card(
       margin: EdgeInsets.zero,
@@ -1231,28 +1417,28 @@ class _CardView extends StatelessWidget {
         title: Text(revealInvisible(name)),
         subtitle: Text(
           [
-            if (block.state != null) revealInvisible(block.state!),
-            for (final (key, value) in block.fields)
+            if (card.state != null) revealInvisible(card.state!),
+            for (final (key, value) in card.fields)
               '${revealInvisible(key)}: ${showValue(value)}',
           ].join(' · '),
         ),
         trailing: const Icon(Icons.open_in_new),
-        onTap: onOpen == null ? null : () => onOpen!(block.link),
+        onTap: onOpen == null ? null : () => onOpen!(card.link),
       ),
     );
   }
 }
 
 class _TimelineView extends StatelessWidget {
-  const _TimelineView(this.block);
+  const _TimelineView(this.items);
 
-  final TimelineBlock block;
+  final List<(double, String, String?)> items;
 
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      for (final (at, label, detail) in block.items)
+      for (final (at, label, detail) in items)
         ListTile(
           dense: true,
           leading: const Icon(Icons.circle, size: 10),
@@ -1317,9 +1503,9 @@ List<(String, String)> diffLines(String before, String after) {
 }
 
 class _DiffView extends StatelessWidget {
-  const _DiffView(this.block);
+  const _DiffView(this.diff);
 
-  final DiffBlock block;
+  final ({String? title, String before, String after}) diff;
 
   @override
   Widget build(BuildContext context) {
@@ -1327,12 +1513,9 @@ class _DiffView extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (block.title != null)
-          Text(
-            revealInvisible(block.title!),
-            style: theme.textTheme.titleSmall,
-          ),
-        for (final (mark, line) in diffLines(block.before, block.after))
+        if (diff.title != null)
+          Text(revealInvisible(diff.title!), style: theme.textTheme.titleSmall),
+        for (final (mark, line) in diffLines(diff.before, diff.after))
           Container(
             color: switch (mark) {
               '-' => theme.colorScheme.errorContainer,
@@ -1350,9 +1533,20 @@ class _DiffView extends StatelessWidget {
 }
 
 class _FormView extends StatefulWidget {
-  const _FormView(this.block, {this.onSubmit});
+  const _FormView({
+    required this.title,
+    required this.fixed,
+    required this.schema,
+    required this.form,
+    required this.value,
+    this.onSubmit,
+  });
 
-  final FormBlock block;
+  final String title;
+  final Map<String, Object?> fixed;
+  final Map<String, Object?> schema;
+  final Map<String, Object?>? form;
+  final Map<String, Object?>? value;
   final void Function(Map<String, Object?> values)? onSubmit;
 
   @override
@@ -1360,57 +1554,53 @@ class _FormView extends StatefulWidget {
 }
 
 class _FormViewState extends State<_FormView> {
-  late final Map<String, TextEditingController> _text = {
-    for (final field in widget.block.fields)
-      if (field.type == 'text' ||
-          field.type == 'number' ||
-          field.type == 'json')
-        field.name: TextEditingController(
-          text: field.value == null
-              ? ''
-              : field.value is String
-              ? field.value as String
-              : jsonEncode(field.value),
-        ),
-  };
-  late final Map<String, Object?> _picked = {
-    for (final field in widget.block.fields)
-      if (field.type == 'boolean')
-        field.name: field.value == true
-      else if (field.type == 'choice')
-        field.name: field.choices.contains(field.value)
-            ? field.value
-            : field.choices.first,
-  };
-  String? _problem;
+  late OoFormModel _model;
+  Map<String, String> _problems = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    _model = ooFormModel(
+      schema: widget.schema,
+      form: widget.form,
+      value: widget.value ?? const {},
+    );
+  }
+
+  @override
+  void didUpdateWidget(_FormView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.schema != widget.schema ||
+        oldWidget.form != widget.form ||
+        oldWidget.value != widget.value) {
+      _model.dispose();
+      _model = ooFormModel(
+        schema: widget.schema,
+        form: widget.form,
+        value: widget.value ?? const {},
+      );
+      _problems = const {};
+    }
+  }
 
   @override
   void dispose() {
-    for (final controller in _text.values) {
-      controller.dispose();
-    }
+    _model.dispose();
     super.dispose();
   }
 
   void _submit() {
-    final values = <String, Object?>{};
-    for (final field in widget.block.fields) {
-      switch (field.type) {
-        case 'number':
-          final number = num.tryParse(_text[field.name]!.text.trim());
-          if (number == null) {
-            setState(() => _problem = '${field.label} must be a number.');
-            return;
-          }
-          values[field.name] = number;
-        case 'text' || 'json':
-          values[field.name] = _text[field.name]!.text;
-        default:
-          values[field.name] = _picked[field.name];
-      }
+    final issues = <String, String>{};
+    final raw = _model.value(issues: issues);
+    if (issues.isNotEmpty) {
+      setState(() => _problems = issues);
+      return;
     }
-    setState(() => _problem = null);
-    widget.onSubmit?.call(values);
+    setState(() => _problems = const {});
+    final submitted = <String, Object?>{
+      for (final entry in raw.entries) entry.key.toString(): entry.value,
+    };
+    widget.onSubmit?.call(submitted);
   }
 
   @override
@@ -1420,48 +1610,17 @@ class _FormViewState extends State<_FormView> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 8,
       children: [
-        Text(
-          revealInvisible(widget.block.title),
-          style: theme.textTheme.titleSmall,
-        ),
-        for (final entry in widget.block.fixed.entries)
+        Text(revealInvisible(widget.title), style: theme.textTheme.titleSmall),
+        for (final entry in widget.fixed.entries)
           Text(
             '${revealInvisible(entry.key)}: ${showValue(entry.value is String || entry.value is num || entry.value is bool || entry.value == null ? entry.value : jsonEncode(entry.value))}',
           ),
-        for (final field in widget.block.fields)
-          switch (field.type) {
-            'boolean' => SwitchListTile(
-              title: Text(revealInvisible(field.label)),
-              value: _picked[field.name] == true,
-              onChanged: (value) => setState(() => _picked[field.name] = value),
-            ),
-            'choice' => DropdownButtonFormField<String>(
-              initialValue: _picked[field.name] as String?,
-              decoration: InputDecoration(
-                labelText: revealInvisible(field.label),
-              ),
-              items: [
-                for (final choice in field.choices)
-                  DropdownMenuItem(
-                    value: choice,
-                    child: Text(revealInvisible(choice)),
-                  ),
-              ],
-              onChanged: (value) => setState(() => _picked[field.name] = value),
-            ),
-            _ => TextField(
-              controller: _text[field.name],
-              maxLines: field.type == 'json' ? null : 1,
-              keyboardType: field.type == 'number'
-                  ? TextInputType.number
-                  : TextInputType.text,
-              decoration: InputDecoration(
-                labelText: revealInvisible(field.label),
-              ),
-            ),
-          },
-        if (_problem != null)
-          Text(_problem!, style: TextStyle(color: theme.colorScheme.error)),
+        OoFormView(key: ObjectKey(_model), model: _model, problems: _problems),
+        if (_problems.isNotEmpty)
+          Text(
+            _problems.values.first,
+            style: TextStyle(color: theme.colorScheme.error),
+          ),
         Align(
           alignment: Alignment.centerRight,
           child: FilledButton.tonal(

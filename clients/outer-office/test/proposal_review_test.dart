@@ -250,9 +250,26 @@ void main() {
                 ),
                 const AssistantViewCard(
                   json: {
-                    'version': 1,
-                    'blocks': [
-                      {'kind': 'text', 'markdown': 'Hello'},
+                    'messages': [
+                      {
+                        'version': '1.0',
+                        'createSurface': {
+                          'surfaceId': 'review_card',
+                          'catalogId': 'dev.coqui.ai6/views/1.0',
+                          'components': [
+                            {
+                              'id': 'root',
+                              'component': 'Ai6View',
+                              'children': ['b0'],
+                            },
+                            {
+                              'id': 'b0',
+                              'component': 'Ai6Text',
+                              'markdown': 'Hello',
+                            },
+                          ],
+                        },
+                      },
                     ],
                   },
                 ),

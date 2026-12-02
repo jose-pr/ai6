@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:a2ui_core/a2ui_core.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/services.dart' show SystemChannels;
 import 'package:flutter_svg/flutter_svg.dart';
@@ -9,6 +10,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:coqui_acp_chat_ui/coqui_acp_chat_ui.dart' show WorkingRow;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:outer_office/assistant/ai6_catalog.dart';
 import 'package:outer_office/assistant/assistant_controller.dart';
 import 'package:outer_office/assistant/assistant_panel.dart';
 import 'package:outer_office/assistant/assistant_view.dart';
@@ -126,10 +128,23 @@ void main() {
     tester,
   ) async {
     final view = {
-      'version': 1,
-      'title': 'After',
-      'blocks': [
-        {'kind': 'text', 'markdown': 'x'},
+      'messages': [
+        {
+          'version': '1.0',
+          'createSurface': {
+            'surfaceId': 'marked_test',
+            'catalogId': ai6CatalogId,
+            'components': [
+              {
+                'id': 'root',
+                'component': 'Ai6View',
+                'title': 'After',
+                'children': ['b0'],
+              },
+              {'id': 'b0', 'component': 'Ai6Text', 'markdown': 'x'},
+            ],
+          },
+        },
       ],
     };
     await showView(tester, view);
@@ -212,8 +227,110 @@ void main() {
     expect(find.text('kind: agents'), findsOneWidget);
     await tester.tap(find.text('Draft a proposal'));
     expect(submitted, [
-      {'definition': '{"priority": 3}'},
+      {
+        'definition': {'priority': 3},
+      },
     ]);
+  });
+
+  testWidgets('dynamic bindings, layouts, and catalog security hold', (
+    tester,
+  ) async {
+    await showView(tester, valid['dynamic_text']);
+    expect(find.text('Live summary'), findsOneWidget);
+    expect(find.textContaining('Station worker has 4 runs.'), findsOneWidget);
+
+    await showView(tester, {
+      'messages': [
+        {
+          'version': '1.0',
+          'createSurface': {
+            'surfaceId': 'layout_surface',
+            'catalogId': ai6CatalogId,
+            'components': [
+              {
+                'id': 'root',
+                'component': 'Ai6View',
+                'children': ['row1'],
+              },
+              {
+                'id': 'row1',
+                'component': 'Row',
+                'children': ['col1', 'txt2'],
+              },
+              {
+                'id': 'col1',
+                'component': 'Column',
+                'children': ['txt1'],
+              },
+              {'id': 'txt1', 'component': 'Ai6Text', 'markdown': 'Left pane'},
+              {'id': 'txt2', 'component': 'Ai6Text', 'markdown': 'Right pane'},
+            ],
+          },
+        },
+      ],
+    });
+    expect(find.textContaining('Left pane'), findsOneWidget);
+    expect(find.textContaining('Right pane'), findsOneWidget);
+
+    await showView(tester, {
+      'messages': [
+        {
+          'version': '1.0',
+          'createSurface': {
+            'surfaceId': 'rpc_surface',
+            'catalogId': ai6CatalogId,
+            'components': [
+              {
+                'id': 'root',
+                'component': 'Ai6View',
+                'children': ['b0'],
+              },
+              {'id': 'b0', 'component': 'Ai6Text', 'markdown': 'hi'},
+            ],
+          },
+        },
+        {
+          'version': '1.0',
+          'callRendererFunction': {
+            'surfaceId': 'rpc_surface',
+            'functionCallId': 'c_1',
+            'callFunction': {
+              '@call': 'formatString',
+              'catalogId': ai6CatalogId,
+              'args': {'value': 'x'},
+            },
+          },
+        },
+      ],
+    });
+    expect(find.text('View refused'), findsOneWidget);
+  });
+
+  test('ai6 catalog matches Rust JSON, stays pure, and never pulls basic_catalog.dart', () {
+    final rustCatalog = jsonDecode(
+      File(
+        '../../crates/universal-exports/src/moneypenny/a2ui/ai6_views_catalog.json',
+      ).readAsStringSync(),
+    ) as Map<String, Object?>;
+    expect(ai6CatalogDocument, rustCatalog);
+    expect(ai6CatalogApi.id, ai6CatalogId);
+    expect(ai6CatalogApi.protocolVersion, A2uiProtocolVersion.v1_0);
+    final functions = ai6PureFunctions();
+    expect(functions.map((f) => f.name), isNot(contains('openUrl')));
+    for (final fn in functions) {
+      expect(fn.allowedCallers, AllowedCallers.rendererOnly, reason: fn.name);
+      expect(fn.requiresUserActivation, isFalse, reason: fn.name);
+    }
+    for (final entity in Directory('lib').listSync(recursive: true)) {
+      if (entity is File && entity.path.endsWith('.dart')) {
+        expect(
+          entity.readAsStringSync(),
+          isNot(contains('basic_catalog.dart')),
+          reason: entity.path,
+        );
+      }
+    }
   });
 
   testWidgets(

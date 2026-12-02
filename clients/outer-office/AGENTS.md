@@ -26,8 +26,10 @@ native windows build their app with `boardThemedApp`.
 - Terminal input requires an explicit user-scoped write lease; keep viewing read-only by default.
 - A window closing only closes the view. It never stops or resumes the Run.
 - Treat API fields as untrusted input and keep terminal bytes separate from lifecycle metadata.
-- Moneypenny's views (`lib/assistant/`) are data in the version 1 view schema, rendered with
-  the app's own widgets: never render model-written HTML, run a script or follow an outside
+- Moneypenny's views (`lib/assistant/`) are A2UI v1.0 payloads validated against AI6's
+  `dev.coqui.ai6/views/1.0` catalog (`lib/assistant/ai6_catalog.dart`) and rendered with
+  `a2ui_flutter`'s `A2uiSurface` and the app's own widgets under `material_ui` (never
+  `basic_catalog.dart`): never render model-written HTML, run a script or follow an outside
   link; a view the parser refuses is shown as refused with its reason. Proposals run only on
   the operator's Confirm. `test/fixtures/assistant_views.json` is shared with the gateway's
   tests: change both sides together.

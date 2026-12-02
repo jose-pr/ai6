@@ -8,6 +8,8 @@ environment:
   flutter: ">=3.51.0-1.0.pre-291"
 
 dependencies:
+  a2ui_core: ^0.10.0
+  a2ui_flutter: ^0.6.0
   flutter:
     sdk: flutter
   cabuya:

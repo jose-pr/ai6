@@ -131,32 +131,47 @@ class DemoAssistantChannel implements AssistantChannel {
         _entry('view', '', {
           'id': 'demo-view',
           'view': {
-            'version': 1,
-            'title': 'The board by Station',
-            'blocks': [
+            'messages': [
               {
-                'kind': 'table',
-                'columns': ['Station', 'Running', 'Capacity', 'Healthy'],
-                'rows': [
-                  ['station-control-01', 2, 4, true],
-                  ['station-remote-02', 0, 4, false],
-                ],
-              },
-              {
-                'kind': 'chart',
-                'chart': 'bar',
-                'title': 'Runs by state',
-                'y_label': 'Runs',
-                'series': [
-                  {
-                    'name': 'Runs',
-                    'points': [
-                      {'x': 'working', 'y': 1},
-                      {'x': 'blocked', 'y': 1},
-                      {'x': 'done', 'y': 1},
-                    ],
-                  },
-                ],
+                'version': '1.0',
+                'createSurface': {
+                  'surfaceId': 'demo_board',
+                  'catalogId': 'dev.coqui.ai6/views/1.0',
+                  'components': [
+                    {
+                      'id': 'root',
+                      'component': 'Ai6View',
+                      'title': 'The board by Station',
+                      'children': ['tbl_stations', 'chart_runs'],
+                    },
+                    {
+                      'id': 'tbl_stations',
+                      'component': 'Ai6Table',
+                      'columns': ['Station', 'Running', 'Capacity', 'Healthy'],
+                      'rows': [
+                        ['station-control-01', 2, 4, true],
+                        ['station-remote-02', 0, 4, false],
+                      ],
+                    },
+                    {
+                      'id': 'chart_runs',
+                      'component': 'Ai6Chart',
+                      'chart': 'bar',
+                      'title': 'Runs by state',
+                      'y_label': 'Runs',
+                      'series': [
+                        {
+                          'name': 'Runs',
+                          'points': [
+                            {'x': 'working', 'y': 1},
+                            {'x': 'blocked', 'y': 1},
+                            {'x': 'done', 'y': 1},
+                          ],
+                        },
+                      ],
+                    },
+                  ],
+                },
               },
             ],
           },
@@ -198,113 +213,137 @@ class DemoAssistantChannel implements AssistantChannel {
   /// Operation G as the sample's second view: its runs as a schedule, where it runs as a
   /// graph, Missions by state and Runs by Station as charts, and a drawing.
   static const Map<String, Object?> _operationG = {
-    'version': 1,
-    'title': 'Operation G',
-    'blocks': [
+    'messages': [
       {
-        'kind': 'schedule',
-        'title': 'Runs of mission-007',
-        'rows': [
-          {
-            'label': 'run 1',
-            'start': '2026-10-29T08:00:00Z',
-            'end': '2026-10-29T08:40:00Z',
-            'state': 'failed',
-            'link': 'app:/missions?operation_id=G&mission_id=mission-007',
-          },
-          {
-            'label': 'run 2',
-            'start': '2026-10-29T08:45:00Z',
-            'end': '2026-10-29T09:30:00Z',
-            'state': 'working',
-          },
-        ],
-      },
-      {
-        'kind': 'graph',
-        'title': 'Where G runs',
-        'nodes': [
-          {'id': 'G', 'label': 'Operation G', 'kind': 'operation'},
-          {
-            'id': 'control',
-            'label': 'station-control-01',
-            'kind': 'station',
-            'state': 'working',
-            'link': 'app:/stations?station_id=station-control-01',
-          },
-          {'id': 'build', 'label': 'build-box', 'kind': 'theater'},
-          {
-            'id': 'mission',
-            'label': 'mission-007',
-            'kind': 'mission',
-            'state': 'blocked',
-          },
-        ],
-        'edges': [
-          {'from': 'G', 'to': 'control'},
-          {'from': 'control', 'to': 'build', 'label': 'ssh'},
-          {'from': 'build', 'to': 'mission'},
-        ],
-      },
-      {
-        'kind': 'chart',
-        'chart': 'bar',
-        'stacked': true,
-        'title': 'Missions by state',
-        'x_label': 'Operation',
-        'series': [
-          {
-            'name': 'done',
-            'points': [
-              {'x': 'G', 'y': 4},
-              {'x': 'L', 'y': 1},
-            ],
-          },
-          {
-            'name': 'working',
-            'points': [
-              {'x': 'G', 'y': 1},
-            ],
-          },
-          {
-            'name': 'blocked',
-            'points': [
-              {'x': 'G', 'y': 1},
-            ],
-          },
-        ],
-      },
-      {
-        'kind': 'chart',
-        'chart': 'pie',
-        'title': 'Runs by Station',
-        'series': [
-          {
-            'name': 'Runs',
-            'points': [
-              {'x': 'station-control-01', 'y': 2},
-              {'x': 'station-remote-02', 'y': 1},
-            ],
-          },
-        ],
-      },
-      {
-        'kind': 'svg',
-        'title': 'station-control-01 hands mission-007 to build-box',
-        'svg':
-            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 80">'
-            '<title>station-control-01 hands mission-007 to build-box</title>'
-            '<rect x="10" y="20" width="80" height="40" rx="6" fill="none" '
-            'stroke="currentColor"/>'
-            '<text x="50" y="45" text-anchor="middle" fill="currentColor" '
-            'font-size="12">control-01</text>'
-            '<line x1="90" y1="40" x2="150" y2="40" stroke="currentColor" '
-            'stroke-width="2"/>'
-            '<rect x="150" y="20" width="80" height="40" rx="6" fill="none" '
-            'stroke="currentColor"/>'
-            '<text x="190" y="45" text-anchor="middle" fill="currentColor" '
-            'font-size="12">build-box</text>'
-            '</svg>',
+        'version': '1.0',
+        'createSurface': {
+          'surfaceId': 'demo_operation_g',
+          'catalogId': 'dev.coqui.ai6/views/1.0',
+          'components': [
+            {
+              'id': 'root',
+              'component': 'Ai6View',
+              'title': 'Operation G',
+              'children': [
+                'sched_runs',
+                'graph_where',
+                'chart_missions',
+                'chart_station_runs',
+                'svg_handoff',
+              ],
+            },
+            {
+              'id': 'sched_runs',
+              'component': 'Ai6Schedule',
+              'title': 'Runs of mission-007',
+              'rows': [
+                {
+                  'label': 'run 1',
+                  'start': '2026-10-29T08:00:00Z',
+                  'end': '2026-10-29T08:40:00Z',
+                  'state': 'failed',
+                  'link': 'app:/missions?operation_id=G&mission_id=mission-007',
+                },
+                {
+                  'label': 'run 2',
+                  'start': '2026-10-29T08:45:00Z',
+                  'end': '2026-10-29T09:30:00Z',
+                  'state': 'working',
+                },
+              ],
+            },
+            {
+              'id': 'graph_where',
+              'component': 'Ai6Graph',
+              'title': 'Where G runs',
+              'nodes': [
+                {'id': 'G', 'label': 'Operation G', 'kind': 'operation'},
+                {
+                  'id': 'control',
+                  'label': 'station-control-01',
+                  'kind': 'station',
+                  'state': 'working',
+                  'link': 'app:/stations?station_id=station-control-01',
+                },
+                {'id': 'build', 'label': 'build-box', 'kind': 'theater'},
+                {
+                  'id': 'mission',
+                  'label': 'mission-007',
+                  'kind': 'mission',
+                  'state': 'blocked',
+                },
+              ],
+              'edges': [
+                {'from': 'G', 'to': 'control'},
+                {'from': 'control', 'to': 'build', 'label': 'ssh'},
+                {'from': 'build', 'to': 'mission'},
+              ],
+            },
+            {
+              'id': 'chart_missions',
+              'component': 'Ai6Chart',
+              'chart': 'bar',
+              'stacked': true,
+              'title': 'Missions by state',
+              'x_label': 'Operation',
+              'series': [
+                {
+                  'name': 'done',
+                  'points': [
+                    {'x': 'G', 'y': 4},
+                    {'x': 'L', 'y': 1},
+                  ],
+                },
+                {
+                  'name': 'working',
+                  'points': [
+                    {'x': 'G', 'y': 1},
+                  ],
+                },
+                {
+                  'name': 'blocked',
+                  'points': [
+                    {'x': 'G', 'y': 1},
+                  ],
+                },
+              ],
+            },
+            {
+              'id': 'chart_station_runs',
+              'component': 'Ai6Chart',
+              'chart': 'pie',
+              'title': 'Runs by Station',
+              'series': [
+                {
+                  'name': 'Runs',
+                  'points': [
+                    {'x': 'station-control-01', 'y': 2},
+                    {'x': 'station-remote-02', 'y': 1},
+                  ],
+                },
+              ],
+            },
+            {
+              'id': 'svg_handoff',
+              'component': 'Ai6Svg',
+              'title': 'station-control-01 hands mission-007 to build-box',
+              'svg':
+                  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 80">'
+                  '<title>station-control-01 hands mission-007 to build-box</title>'
+                  '<rect x="10" y="20" width="80" height="40" rx="6" fill="none" '
+                  'stroke="currentColor"/>'
+                  '<text x="50" y="45" text-anchor="middle" fill="currentColor" '
+                  'font-size="12">control-01</text>'
+                  '<line x1="90" y1="40" x2="150" y2="40" stroke="currentColor" '
+                  'stroke-width="2"/>'
+                  '<rect x="150" y="20" width="80" height="40" rx="6" fill="none" '
+                  'stroke="currentColor"/>'
+                  '<text x="190" y="45" text-anchor="middle" fill="currentColor" '
+                  'font-size="12">build-box</text>'
+                  '</svg>',
+            },
+          ],
+        },
       },
     ],
   };
