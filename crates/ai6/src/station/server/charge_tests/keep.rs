@@ -1329,7 +1329,7 @@ fn wake_degradations(state: &DaemonState) -> Vec<crate::directorates::m::placeme
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_record_carries_the_next_wake_deadline_after_each_turn() {
     let root = tempfile::tempdir().unwrap();
-    let tag = "w1";
+    let tag = "v1";
     let state = station(
         root.path(),
         tag,
@@ -1366,7 +1366,7 @@ async fn the_record_carries_the_next_wake_deadline_after_each_turn() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_charge_with_no_timer_has_no_deadline() {
     let root = tempfile::tempdir().unwrap();
-    let tag = "w2";
+    let tag = "v2";
     let state = station(
         root.path(),
         tag,
@@ -1384,7 +1384,7 @@ async fn a_charge_with_no_timer_has_no_deadline() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_charge_past_its_next_wake_by_wake_missed_after_degrades_the_station_naming_it() {
     let root = tempfile::tempdir().unwrap();
-    let tag = "w3";
+    let tag = "v3";
     // No turn can start (the hour has no room), so the timer wake that falls due is missed.
     let state = station(
         root.path(),
@@ -1416,7 +1416,7 @@ async fn a_charge_past_its_next_wake_by_wake_missed_after_degrades_the_station_n
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_wake_missed_after_of_none_never_flags_the_charge() {
     let root = tempfile::tempdir().unwrap();
-    let tag = "w4";
+    let tag = "v4";
     let state = station(
         root.path(),
         tag,
@@ -1439,7 +1439,7 @@ async fn a_wake_missed_after_of_none_never_flags_the_charge() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn m_is_told_of_a_charge_that_missed_its_wake_while_holding_its_lease() {
     let root = tempfile::tempdir().unwrap();
-    let (tag, station) = ("w5", "stn-w5");
+    let (tag, station) = ("v5", "stn-v5");
     let state = kit(
         root.path(),
         tag,

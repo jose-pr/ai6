@@ -1128,7 +1128,7 @@ async fn a_failing_after_of_none_never_flags_the_charge() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_charge_whose_conversation_reached_its_setting_starts_a_fresh_run_with_its_logbook() {
     let root = tempfile::tempdir().unwrap();
-    let tag = "w9";
+    let tag = "w14";
     let mut state = station(root.path(), tag, "test", "", "");
     let mut limits = state.station.limits().clone();
     limits.harness.compact_at_tokens = crate::Limit::at(1_000);
