@@ -28,8 +28,6 @@ use crate::station::limits::ReviewLimits;
 
 /// The name that means no review, in a [`ReviewChoice`] or a brief.
 pub const NO_REVIEW: &str = "none";
-/// The `Brief.data` key where a brief names a policy per gate.
-pub const BRIEF_REVIEW_KEY: &str = "review";
 /// `blocked_reason` of a Mission waiting on its plan's review.
 pub const PLAN_REASON: &str = "review-plan";
 /// `blocked_reason` of a Mission waiting on its output's review.
@@ -1209,8 +1207,6 @@ pub fn read_vote(text: &str, tail: Limit, reasons: Limit, reason_bytes: Limit) -
 
 /// The `Brief.source` of a reviewer's turn.
 pub const PANEL_SOURCE: &str = "ai6-review";
-/// The `Brief.data` key naming what a reviewer's turn reviews.
-pub const PANEL_DATA_KEY: &str = "mission_review";
 /// What a reviewer's turn's provenance reference starts with.
 const PANEL_REFERENCE: &str = "mission-review:";
 

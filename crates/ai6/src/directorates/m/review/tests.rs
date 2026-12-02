@@ -1155,7 +1155,7 @@ fn a_label_saying_none_is_outside_text_like_any_other() {
 #[test]
 fn a_brief_names_a_policy_in_its_data_and_a_bad_shape_is_refused() {
     let data = |value: serde_json::Value| {
-        serde_json::from_value::<BriefData>(serde_json::json!({ (BRIEF_REVIEW_KEY): value }))
+        serde_json::from_value::<BriefData>(serde_json::json!({ "review": value }))
     };
     assert_eq!(
         choice_in_data(&data(serde_json::json!({ "output": "two" })).unwrap()),

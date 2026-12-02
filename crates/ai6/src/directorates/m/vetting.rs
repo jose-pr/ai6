@@ -40,8 +40,6 @@ pub const CHIEF_OF_STAFF_ROLE: &str = "chief-of-staff";
 pub const PROPOSAL_SOURCE: &str = "ai6-agent-proposal";
 /// The Brief `source` of a Chief of Staff review; such briefs are not vetted themselves.
 pub const REVIEW_SOURCE: &str = "ai6-vetting";
-/// The Brief `data` key naming what a review brief reviews.
-pub const REVIEW_DATA_KEY: &str = "vetting_review";
 
 /// What a check found.
 #[non_exhaustive]

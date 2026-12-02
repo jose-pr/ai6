@@ -262,7 +262,7 @@ Mission's output says reaches a decision only as a `Vote`. The `review` family i
 live; a seat or a choice naming something the global roster lacks makes the configuration invalid.
 
 ```rust
-pub const NO_REVIEW: &str /* "none" */; pub const BRIEF_REVIEW_KEY: &str /* "review" */;
+pub const NO_REVIEW: &str /* "none" */;
 pub const PLAN_REASON: &str /* "review-plan" */; pub const OUTPUT_REASON: &str /* "review-output" */;
 pub const REDO_REASON: &str /* "review-redo" */; pub const DEFAULT_REVIEWER_TIMEOUT_SECS: u64 /* 3600 */;
 #[non_exhaustive] pub enum ReviewGate { Plan, Output } // as_str, reason
@@ -298,7 +298,7 @@ pub fn out_of_budget(policy, turns: u64, tokens: u64) -> bool;
 pub fn read_vote(text: &str, tail: Limit, reasons: Limit, reason_bytes: Limit) -> VoteAnswer;
 ```
 
-A reviewer's turn is a brief AI6 writes (`PANEL_SOURCE` `"ai6-review"`, data key `PANEL_DATA_KEY`
+A reviewer's turn is a brief AI6 writes (`PANEL_SOURCE` `"ai6-review"`, data key
 `"mission_review"`, a `review` provenance whose reference starts `mission-review:`):
 `PanelTarget { mission, gate, iteration, round, seat }` (`new`, `review_id`, `entry`),
 `is_panel_review(&Brief)`, `panel_target(&Brief)`, `panel_brief(&MissionReview, &Reviewer, &PanelTarget,
@@ -4372,7 +4372,6 @@ The Chief of Staff review, for briefs that pass the rules when the Operation has
 
 ```rust
 pub const REVIEW_SOURCE: &str = "ai6-vetting";       // review briefs; never vetted themselves
-pub const REVIEW_DATA_KEY: &str = "vetting_review";  // Brief.data key holding the ReviewTarget
 #[non_exhaustive] pub enum ReviewTarget {            // serde snake_case, deny_unknown_fields
     Brief { key: String, digest: String /* content_digest when queued */ },
     Proposal { id: String },
@@ -5821,7 +5820,6 @@ decision. Review and panel Missions and Missions with no Operation settle done a
 before. A `held` Mission (a role's `require_approval_before_done` unmet) stays `held`.
 
 ```rust
-pub const BRIEF_DELIVERABLES_KEY: &str = "deliverables";   // a brief's `data` key: an array of strings
 #[non_exhaustive] pub enum DeliverableKind { Branch, CommitOn, Comment, Artifact, Approval, File }
     // ALL, as_str() ("branch", "commit_on", "comment", "artifact", "approval", "file"), from_name()
 #[non_exhaustive] pub struct Deliverable { pub kind: DeliverableKind, pub target: Option<String> }

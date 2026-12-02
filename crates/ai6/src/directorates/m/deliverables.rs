@@ -12,9 +12,6 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::directorates::registry::brief_data::BriefData;
 
-/// The key of a brief's `data` that lists its deliverables, an array of strings.
-pub const BRIEF_DELIVERABLES_KEY: &str = "deliverables";
-
 /// What kind of thing a deliverable is, and so how it is read back.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -28,8 +28,6 @@ pub const STATION_REPORT: &str = "station:report";
 pub const BRIEF_COMPARTMENT: &str = "brief:compartment";
 /// What starts the source of a Run that read another Operation's brief or product.
 pub const PRODUCT_PREFIX: &str = "product:";
-/// The Brief `data` key under which a proposal carries its parent's exposure sources.
-pub const BRIEF_EXPOSURE_KEY: &str = "exposure";
 
 /// Tools whose results are untrusted unless the Operation lists others.
 pub const DEFAULT_EXPOSING_TOOLS: [&str; 2] = ["WebFetch", "WebSearch"];
