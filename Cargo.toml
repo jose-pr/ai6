@@ -6,6 +6,7 @@ members = [
     "crates/universal-exports",
     "crates/ai6-diptel",
     "crates/ai6-api",
+    "crates/providers/accounts/*",
     "crates/providers/agents/*",
     "crates/providers/safehouses/*",
     "crates/providers/secrets/*",

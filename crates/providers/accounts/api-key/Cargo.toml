@@ -1,0 +1,30 @@
+[package]
+name = "ai6-account-api-key"
+description = "AI6's account provider for Anthropic API keys, gateway bearer tokens and OpenAI API keys"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+exclude = [".*", "*.local.*"]
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+ai6 = { path = "../../../ai6", default-features = false }
+coqui-acp-api.workspace = true
+coqui-acp-claude.workspace = true
+coqui-acp-codex.workspace = true
+coqui-acp-harness = { workspace = true, features = ["kind"] }
+
+[dev-dependencies]
+ai6 = { path = "../../../ai6", features = ["daemon"] }
+# The suite every account provider is held to, and the readers the usage tests' stand-ins need.
+coqui-acp-api = { workspace = true, features = ["contract", "reader"] }
+guatiao = { workspace = true, features = ["provider", "load"] }
+serde_json.workspace = true
+tempfile.workspace = true
+tracing = "0.1"

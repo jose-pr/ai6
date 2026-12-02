@@ -279,6 +279,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ai6-account-api-key"
+version = "0.1.0"
+dependencies = [
+ "ai6",
+ "coqui-acp-api",
+ "coqui-acp-claude",
+ "coqui-acp-codex",
+ "coqui-acp-harness",
+ "guatiao",
+ "serde_json",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "ai6-agent-acp"
 version = "0.1.0"
 dependencies = [
@@ -1681,11 +1696,16 @@ version = "0.0.0-alpha.0"
 source = "git+https://github.com/Boriken-Dev/coqui-acp?rev=40102daa018dbece34f6a42dcddcd0acd0c5a171#40102daa018dbece34f6a42dcddcd0acd0c5a171"
 dependencies = [
  "agentic-host",
+ "clap",
+ "coqui-acp",
  "guatiao",
  "guatiao-channel",
+ "guatiao-serde",
+ "rustix",
  "serde",
  "serde_json",
  "ureq",
+ "win32job",
 ]
 
 [[package]]
