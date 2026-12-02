@@ -486,7 +486,7 @@ pub universal_exports::RosterRecords::writable: bool
 pub universal_exports::TimelineItem::action: alloc::string::String
 pub universal_exports::TimelineItem::actor: core::option::Option<alloc::string::String>
 pub universal_exports::TimelineItem::at: f64
-pub universal_exports::TimelineItem::detail: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub universal_exports::TimelineItem::detail: ai6::directorates::registry::timeline::TimelineDetail
 pub universal_exports::TimelineItem::handle: core::option::Option<alloc::string::String>
 pub universal_exports::TimelineItem::id: alloc::string::String
 pub universal_exports::TimelineItem::kind: alloc::string::String

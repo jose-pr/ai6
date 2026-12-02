@@ -5697,6 +5697,30 @@ pub fn ai6::directorates::registry::assessments::standing(&dyn ai6::directorates
 pub fn ai6::directorates::registry::assessments::sweep(&dyn ai6::directorates::registry::backend::RegistryBackend, f64, &ai6::directorates::m::reports::ReportSettings) -> core::io::error::Result<ai6::directorates::registry::assessments::Swept>
 pub fn ai6::directorates::registry::assessments::sweep_matching(&dyn ai6::directorates::registry::backend::RegistryBackend, ai6::directorates::registry::reports::ReportFilter, f64, &ai6::directorates::m::reports::ReportSettings) -> core::io::error::Result<ai6::directorates::registry::assessments::Swept>
 pub mod ai6::directorates::registry::assistant_log
+pub enum ai6::directorates::registry::assistant_log::AssistantLogEvent
+pub ai6::directorates::registry::assistant_log::AssistantLogEvent::Error
+pub ai6::directorates::registry::assistant_log::AssistantLogEvent::Legacy
+pub ai6::directorates::registry::assistant_log::AssistantLogEvent::Legacy::data: core::option::Option<ai6::wire::OpaqueJson>
+pub ai6::directorates::registry::assistant_log::AssistantLogEvent::Legacy::kind: alloc::string::String
+pub ai6::directorates::registry::assistant_log::AssistantLogEvent::Meta(core::option::Option<ai6::wire::assistant_events::ConversationMeta>)
+pub ai6::directorates::registry::assistant_log::AssistantLogEvent::Moneypenny
+pub ai6::directorates::registry::assistant_log::AssistantLogEvent::Navigation(core::option::Option<ai6::wire::assistant_events::NavigationEntry>)
+pub ai6::directorates::registry::assistant_log::AssistantLogEvent::Notice(core::option::Option<ai6::wire::assistant_events::NoticeEntry>)
+pub ai6::directorates::registry::assistant_log::AssistantLogEvent::Page(core::option::Option<ai6::wire::assistant_events::PageEntry>)
+pub ai6::directorates::registry::assistant_log::AssistantLogEvent::Permission(core::option::Option<ai6::wire::assistant_events::PermissionCard>)
+pub ai6::directorates::registry::assistant_log::AssistantLogEvent::PermissionStatus(core::option::Option<ai6::wire::assistant_events::PermissionCard>)
+pub ai6::directorates::registry::assistant_log::AssistantLogEvent::Person(core::option::Option<ai6::wire::assistant_events::PersonEntry>)
+pub ai6::directorates::registry::assistant_log::AssistantLogEvent::Proposal(core::option::Option<alloc::boxed::Box<ai6::wire::assistant_events::ProposalCard>>)
+pub ai6::directorates::registry::assistant_log::AssistantLogEvent::ProposalStatus(core::option::Option<alloc::boxed::Box<ai6::wire::assistant_events::ProposalCard>>)
+pub ai6::directorates::registry::assistant_log::AssistantLogEvent::ToolCall(core::option::Option<ai6::wire::assistant_events::ToolCall>)
+pub ai6::directorates::registry::assistant_log::AssistantLogEvent::ToolResult(core::option::Option<ai6::wire::assistant_events::ToolResult>)
+pub ai6::directorates::registry::assistant_log::AssistantLogEvent::Tools
+pub ai6::directorates::registry::assistant_log::AssistantLogEvent::View(core::option::Option<ai6::wire::assistant_events::ViewEntry>)
+impl ai6::directorates::registry::assistant_log::AssistantLogEvent
+pub fn ai6::directorates::registry::assistant_log::AssistantLogEvent::for_log(self, &impl core::ops::function::Fn(&str) -> alloc::string::String) -> Self
+pub fn ai6::directorates::registry::assistant_log::AssistantLogEvent::has_data(&self) -> bool
+impl ai6::directorates::registry::assistant_log::AssistantLogEvent
+pub fn ai6::directorates::registry::assistant_log::AssistantLogEvent::kind(&self) -> &str
 #[non_exhaustive] pub struct ai6::directorates::registry::assistant_log::AssistantConversation
 pub ai6::directorates::registry::assistant_log::AssistantConversation::bytes: u64
 pub ai6::directorates::registry::assistant_log::AssistantConversation::conversation: alloc::string::String
@@ -5708,16 +5732,19 @@ pub ai6::directorates::registry::assistant_log::AssistantConversation::person: a
 pub ai6::directorates::registry::assistant_log::AssistantLogEntry::at: f64
 pub ai6::directorates::registry::assistant_log::AssistantLogEntry::conversation: alloc::string::String
 pub ai6::directorates::registry::assistant_log::AssistantLogEntry::cut_from: core::option::Option<u64>
-pub ai6::directorates::registry::assistant_log::AssistantLogEntry::data: core::option::Option<serde_json::value::Value>
+pub ai6::directorates::registry::assistant_log::AssistantLogEntry::event: ai6::directorates::registry::assistant_log::AssistantLogEvent
 pub ai6::directorates::registry::assistant_log::AssistantLogEntry::id: alloc::string::String
-pub ai6::directorates::registry::assistant_log::AssistantLogEntry::kind: alloc::string::String
 pub ai6::directorates::registry::assistant_log::AssistantLogEntry::person: alloc::string::String
 pub ai6::directorates::registry::assistant_log::AssistantLogEntry::text: alloc::string::String
 pub ai6::directorates::registry::assistant_log::AssistantLogEntry::turn: core::option::Option<ai6::directorates::registry::assistant_log::AssistantTurn>
 impl ai6::directorates::registry::assistant_log::AssistantLogEntry
-pub fn ai6::directorates::registry::assistant_log::AssistantLogEntry::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, f64) -> Self
-pub fn ai6::directorates::registry::assistant_log::AssistantLogEntry::with_data(self, serde_json::value::Value) -> Self
+pub fn ai6::directorates::registry::assistant_log::AssistantLogEntry::kind(&self) -> &str
+pub fn ai6::directorates::registry::assistant_log::AssistantLogEntry::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, ai6::directorates::registry::assistant_log::AssistantLogEvent, impl core::convert::Into<alloc::string::String>, f64) -> Self
 pub fn ai6::directorates::registry::assistant_log::AssistantLogEntry::with_turn(self, ai6::directorates::registry::assistant_log::AssistantTurn) -> Self
+impl serde_core::ser::Serialize for ai6::directorates::registry::assistant_log::AssistantLogEntry
+pub fn ai6::directorates::registry::assistant_log::AssistantLogEntry::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
+impl<'de> serde_core::de::Deserialize<'de> for ai6::directorates::registry::assistant_log::AssistantLogEntry
+pub fn ai6::directorates::registry::assistant_log::AssistantLogEntry::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 #[non_exhaustive] pub struct ai6::directorates::registry::assistant_log::AssistantTurn
 pub ai6::directorates::registry::assistant_log::AssistantTurn::account: core::option::Option<ai6::directorates::registry::accounts::AccountRef>
 pub ai6::directorates::registry::assistant_log::AssistantTurn::agent: core::option::Option<alloc::string::String>
@@ -10013,11 +10040,110 @@ pub fn ai6::directorates::registry::store::FileRegistry::set_station_settings(&s
 pub fn ai6::directorates::registry::store::FileRegistry::station_settings(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::StationSettings>>
 pub fn ai6::directorates::registry::store::FileRegistry::stations(&self, core::time::Duration) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::StationRecord>>
 pub mod ai6::directorates::registry::timeline
+pub enum ai6::directorates::registry::timeline::TimelineDetailKey
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Account
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Agent
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Approval
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Author
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Body
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Brief
+pub ai6::directorates::registry::timeline::TimelineDetailKey::By
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Cable
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Change
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Comment
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Control
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Decision
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Detail
+pub ai6::directorates::registry::timeline::TimelineDetailKey::DraftSha256
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Entry
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Event
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Findings
+pub ai6::directorates::registry::timeline::TimelineDetailKey::From
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Gate
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Handle
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Handler
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Issue
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Item
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Iteration
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Kind
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Manifest
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Missions
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Model
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Named
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Next
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Note
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Other(alloc::string::String)
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Overlay
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Pass
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Policy
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Pool
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Previous
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Proposal
+pub ai6::directorates::registry::timeline::TimelineDetailKey::ProposerRun
+pub ai6::directorates::registry::timeline::TimelineDetailKey::PublishedSha256
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Publisher
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Reason
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Reasons
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Recipients
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Removed
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Report
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Request
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Round
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Run
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Scope
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Seat
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Secrets
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Skipped
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Sleeper
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Source
+pub ai6::directorates::registry::timeline::TimelineDetailKey::State
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Step
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Subject
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Target
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Theater
+pub ai6::directorates::registry::timeline::TimelineDetailKey::To
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Tracker
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Trust
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Until
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Url
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Vote
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Weakening
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Weight
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Why
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Window
+pub ai6::directorates::registry::timeline::TimelineDetailKey::Worst
+impl ai6::directorates::registry::timeline::TimelineDetailKey
+pub fn ai6::directorates::registry::timeline::TimelineDetailKey::as_str(&self) -> &str
+pub fn ai6::directorates::registry::timeline::TimelineDetailKey::from_name(alloc::string::String) -> Self
+impl core::cmp::Eq for ai6::directorates::registry::timeline::TimelineDetailKey
+impl core::cmp::Ord for ai6::directorates::registry::timeline::TimelineDetailKey
+pub fn ai6::directorates::registry::timeline::TimelineDetailKey::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ai6::directorates::registry::timeline::TimelineDetailKey
+pub fn ai6::directorates::registry::timeline::TimelineDetailKey::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for ai6::directorates::registry::timeline::TimelineDetailKey
+pub fn ai6::directorates::registry::timeline::TimelineDetailKey::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::ops::index::Index<ai6::directorates::registry::timeline::TimelineDetailKey> for ai6::directorates::registry::timeline::TimelineDetail
+pub type ai6::directorates::registry::timeline::TimelineDetail::Output = alloc::string::String
+pub fn ai6::directorates::registry::timeline::TimelineDetail::index(&self, ai6::directorates::registry::timeline::TimelineDetailKey) -> &Self::Output
+impl serde_core::ser::Serialize for ai6::directorates::registry::timeline::TimelineDetailKey
+pub fn ai6::directorates::registry::timeline::TimelineDetailKey::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
+impl<'de> serde_core::de::Deserialize<'de> for ai6::directorates::registry::timeline::TimelineDetailKey
+pub fn ai6::directorates::registry::timeline::TimelineDetailKey::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
+pub struct ai6::directorates::registry::timeline::TimelineDetail(_)
+impl ai6::directorates::registry::timeline::TimelineDetail
+pub fn ai6::directorates::registry::timeline::TimelineDetail::get(&self, ai6::directorates::registry::timeline::TimelineDetailKey) -> core::option::Option<&alloc::string::String>
+pub fn ai6::directorates::registry::timeline::TimelineDetail::is_empty(&self) -> bool
+pub fn ai6::directorates::registry::timeline::TimelineDetail::iter(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&ai6::directorates::registry::timeline::TimelineDetailKey, &alloc::string::String)>
+impl core::iter::traits::collect::FromIterator<(ai6::directorates::registry::timeline::TimelineDetailKey, alloc::string::String)> for ai6::directorates::registry::timeline::TimelineDetail
+pub fn ai6::directorates::registry::timeline::TimelineDetail::from_iter<T: core::iter::traits::collect::IntoIterator<Item = (ai6::directorates::registry::timeline::TimelineDetailKey, alloc::string::String)>>(T) -> Self
+impl core::ops::index::Index<ai6::directorates::registry::timeline::TimelineDetailKey> for ai6::directorates::registry::timeline::TimelineDetail
+pub type ai6::directorates::registry::timeline::TimelineDetail::Output = alloc::string::String
+pub fn ai6::directorates::registry::timeline::TimelineDetail::index(&self, ai6::directorates::registry::timeline::TimelineDetailKey) -> &Self::Output
 #[non_exhaustive] pub struct ai6::directorates::registry::timeline::TimelineEvent
 pub ai6::directorates::registry::timeline::TimelineEvent::action: alloc::string::String
 pub ai6::directorates::registry::timeline::TimelineEvent::actor: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::timeline::TimelineEvent::at: f64
-pub ai6::directorates::registry::timeline::TimelineEvent::detail: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub ai6::directorates::registry::timeline::TimelineEvent::detail: ai6::directorates::registry::timeline::TimelineDetail
 pub ai6::directorates::registry::timeline::TimelineEvent::id: alloc::string::String
 pub ai6::directorates::registry::timeline::TimelineEvent::kind: alloc::string::String
 pub ai6::directorates::registry::timeline::TimelineEvent::mission: core::option::Option<alloc::string::String>
@@ -10026,7 +10152,7 @@ pub ai6::directorates::registry::timeline::TimelineEvent::run: core::option::Opt
 pub ai6::directorates::registry::timeline::TimelineEvent::station: core::option::Option<alloc::string::String>
 impl ai6::directorates::registry::timeline::TimelineEvent
 pub fn ai6::directorates::registry::timeline::TimelineEvent::actor(self, impl core::convert::Into<alloc::string::String>) -> Self
-pub fn ai6::directorates::registry::timeline::TimelineEvent::detail(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::timeline::TimelineEvent::detail(self, ai6::directorates::registry::timeline::TimelineDetailKey, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::timeline::TimelineEvent::mission(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::timeline::TimelineEvent::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, f64) -> Self
 pub fn ai6::directorates::registry::timeline::TimelineEvent::run(self, impl core::convert::Into<alloc::string::String>) -> Self
@@ -10770,6 +10896,24 @@ pub ai6::directorates::section_00::hub::HubError::TooManyClients
 impl core::error::Error for ai6::directorates::section_00::hub::HubError
 impl core::fmt::Display for ai6::directorates::section_00::hub::HubError
 pub fn ai6::directorates::section_00::hub::HubError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub enum ai6::directorates::section_00::hub::HubEvent
+pub ai6::directorates::section_00::hub::HubEvent::Accepted(ai6::directorates::section_00::hub::HubAccepted)
+pub ai6::directorates::section_00::hub::HubEvent::Answered(ai6::directorates::section_00::hub::HubAnswer)
+pub ai6::directorates::section_00::hub::HubEvent::Attached(ai6::directorates::section_00::hub::HubAttached)
+pub ai6::directorates::section_00::hub::HubEvent::Closed(ai6::directorates::section_00::hub::HubClosed)
+pub ai6::directorates::section_00::hub::HubEvent::Detached(ai6::directorates::section_00::hub::HubDetached)
+pub ai6::directorates::section_00::hub::HubEvent::Error(ai6::directorates::section_00::hub::HubRefusal)
+pub ai6::directorates::section_00::hub::HubEvent::Event(ai6::directorates::section_00::hub::HubHarnessEvent)
+pub ai6::directorates::section_00::hub::HubEvent::Extension
+pub ai6::directorates::section_00::hub::HubEvent::Extension::data: ai6::wire::OpaqueJson
+pub ai6::directorates::section_00::hub::HubEvent::Extension::kind: alloc::string::String
+pub ai6::directorates::section_00::hub::HubEvent::Interrupted(ai6::directorates::section_00::hub::HubInterrupted)
+pub ai6::directorates::section_00::hub::HubEvent::Permission(ai6::directorates::section_00::hub::HubPermission)
+pub ai6::directorates::section_00::hub::HubEvent::Prompt(ai6::directorates::section_00::hub::HubPrompt)
+pub ai6::directorates::section_00::hub::HubEvent::Ready(ai6::directorates::section_00::hub::HubReady)
+pub ai6::directorates::section_00::hub::HubEvent::Turn(ai6::directorates::section_00::hub::HubTurn)
+impl ai6::directorates::section_00::hub::HubEvent
+pub fn ai6::directorates::section_00::hub::HubEvent::kind(&self) -> &str
 #[non_exhaustive] pub enum ai6::directorates::section_00::hub::HubOp
 pub ai6::directorates::section_00::hub::HubOp::Answer
 pub ai6::directorates::section_00::hub::HubOp::Answer::option: alloc::string::String
@@ -10780,6 +10924,9 @@ pub ai6::directorates::section_00::hub::HubOp::Detach
 pub ai6::directorates::section_00::hub::HubOp::Interrupt
 pub ai6::directorates::section_00::hub::HubOp::Prompt
 pub ai6::directorates::section_00::hub::HubOp::Prompt::text: alloc::string::String
+pub enum ai6::directorates::section_00::hub::HubTurnState
+pub ai6::directorates::section_00::hub::HubTurnState::Begun
+pub ai6::directorates::section_00::hub::HubTurnState::Ended
 pub enum ai6::directorates::section_00::hub::NotQueued
 pub ai6::directorates::section_00::hub::NotQueued::Full
 pub ai6::directorates::section_00::hub::NotQueued::Gone
@@ -10811,6 +10958,21 @@ pub fn ai6::directorates::section_00::hub::FrameStream::recv_timeout(&self, core
 pub fn ai6::directorates::section_00::hub::FrameStream::try_recv(&self) -> core::result::Result<ai6::directorates::section_00::hub::HubFrame, std::sync::mpsc::TryRecvError>
 impl core::ops::drop::Drop for ai6::directorates::section_00::hub::FrameStream
 pub fn ai6::directorates::section_00::hub::FrameStream::drop(&mut self)
+pub struct ai6::directorates::section_00::hub::HubAccepted
+pub ai6::directorates::section_00::hub::HubAccepted::id: u64
+pub struct ai6::directorates::section_00::hub::HubAnswer
+pub ai6::directorates::section_00::hub::HubAnswer::by: core::option::Option<alloc::string::String>
+pub ai6::directorates::section_00::hub::HubAnswer::option: core::option::Option<alloc::string::String>
+pub ai6::directorates::section_00::hub::HubAnswer::reason: core::option::Option<alloc::string::String>
+pub ai6::directorates::section_00::hub::HubAnswer::request: u64
+pub struct ai6::directorates::section_00::hub::HubAttached
+pub ai6::directorates::section_00::hub::HubAttached::client: alloc::string::String
+pub ai6::directorates::section_00::hub::HubAttached::person: alloc::string::String
+pub struct ai6::directorates::section_00::hub::HubChoice
+pub ai6::directorates::section_00::hub::HubChoice::id: alloc::string::String
+pub ai6::directorates::section_00::hub::HubChoice::label: alloc::string::String
+pub struct ai6::directorates::section_00::hub::HubClosed
+pub ai6::directorates::section_00::hub::HubClosed::reason: alloc::string::String
 #[non_exhaustive] pub struct ai6::directorates::section_00::hub::HubCommand
 pub ai6::directorates::section_00::hub::HubCommand::client: alloc::string::String
 pub ai6::directorates::section_00::hub::HubCommand::id: core::option::Option<u64>
@@ -10825,15 +10987,51 @@ pub ai6::directorates::section_00::hub::HubDelivery::station: alloc::string::Str
 pub ai6::directorates::section_00::hub::HubDelivery::target: ai6::directorates::section_00::hub::RunTarget
 impl ai6::directorates::section_00::hub::HubDelivery
 pub fn ai6::directorates::section_00::hub::HubDelivery::new(impl core::convert::Into<alloc::string::String>, ai6::directorates::section_00::hub::RunTarget, alloc::vec::Vec<ai6::directorates::section_00::hub::HubFrame>) -> Self
+pub struct ai6::directorates::section_00::hub::HubDetached
+pub ai6::directorates::section_00::hub::HubDetached::client: alloc::string::String
+pub ai6::directorates::section_00::hub::HubDetached::person: alloc::string::String
 #[non_exhaustive] pub struct ai6::directorates::section_00::hub::HubFrame
 pub ai6::directorates::section_00::hub::HubFrame::at: f64
 pub ai6::directorates::section_00::hub::HubFrame::client: core::option::Option<alloc::string::String>
-pub ai6::directorates::section_00::hub::HubFrame::data: serde_json::value::Value
-pub ai6::directorates::section_00::hub::HubFrame::kind: alloc::string::String
+pub ai6::directorates::section_00::hub::HubFrame::event: ai6::directorates::section_00::hub::HubEvent
 pub ai6::directorates::section_00::hub::HubFrame::seq: u64
 impl ai6::directorates::section_00::hub::HubFrame
-pub fn ai6::directorates::section_00::hub::HubFrame::new(impl core::convert::Into<alloc::string::String>, f64, serde_json::value::Value) -> Self
+pub fn ai6::directorates::section_00::hub::HubFrame::kind(&self) -> &str
+pub fn ai6::directorates::section_00::hub::HubFrame::new(f64, ai6::directorates::section_00::hub::HubEvent) -> Self
 pub fn ai6::directorates::section_00::hub::HubFrame::to(self, impl core::convert::Into<alloc::string::String>) -> Self
+impl serde_core::ser::Serialize for ai6::directorates::section_00::hub::HubFrame
+pub fn ai6::directorates::section_00::hub::HubFrame::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
+impl<'de> serde_core::de::Deserialize<'de> for ai6::directorates::section_00::hub::HubFrame
+pub fn ai6::directorates::section_00::hub::HubFrame::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
+pub struct ai6::directorates::section_00::hub::HubHarnessEvent
+pub ai6::directorates::section_00::hub::HubHarnessEvent::kind: alloc::string::String
+pub ai6::directorates::section_00::hub::HubHarnessEvent::text: core::option::Option<alloc::string::String>
+pub ai6::directorates::section_00::hub::HubHarnessEvent::tools: alloc::vec::Vec<alloc::string::String>
+pub struct ai6::directorates::section_00::hub::HubInterrupted
+pub ai6::directorates::section_00::hub::HubInterrupted::by: alloc::string::String
+pub struct ai6::directorates::section_00::hub::HubPermission
+pub ai6::directorates::section_00::hub::HubPermission::detail: ai6::directorates::section_00::hub::HubPermissionDetail
+pub ai6::directorates::section_00::hub::HubPermission::options: alloc::vec::Vec<ai6::directorates::section_00::hub::HubChoice>
+pub ai6::directorates::section_00::hub::HubPermission::request: u64
+pub ai6::directorates::section_00::hub::HubPermission::tool: alloc::string::String
+pub struct ai6::directorates::section_00::hub::HubPermissionDetail
+pub ai6::directorates::section_00::hub::HubPermissionDetail::input: core::option::Option<ai6::wire::OpaqueJson>
+pub ai6::directorates::section_00::hub::HubPermissionDetail::kind: core::option::Option<alloc::string::String>
+pub struct ai6::directorates::section_00::hub::HubPrompt
+pub ai6::directorates::section_00::hub::HubPrompt::from: alloc::string::String
+pub ai6::directorates::section_00::hub::HubPrompt::text: alloc::string::String
+pub struct ai6::directorates::section_00::hub::HubReady
+pub ai6::directorates::section_00::hub::HubReady::attached: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub ai6::directorates::section_00::hub::HubReady::busy: bool
+pub ai6::directorates::section_00::hub::HubReady::last: u64
+pub struct ai6::directorates::section_00::hub::HubRefusal
+pub ai6::directorates::section_00::hub::HubRefusal::from: core::option::Option<alloc::string::String>
+pub ai6::directorates::section_00::hub::HubRefusal::id: core::option::Option<core::option::Option<u64>>
+pub ai6::directorates::section_00::hub::HubRefusal::reason: alloc::string::String
+pub ai6::directorates::section_00::hub::HubRefusal::refused: core::option::Option<alloc::string::String>
+pub struct ai6::directorates::section_00::hub::HubTurn
+pub ai6::directorates::section_00::hub::HubTurn::by: alloc::string::String
+pub ai6::directorates::section_00::hub::HubTurn::state: ai6::directorates::section_00::hub::HubTurnState
 pub trait ai6::directorates::section_00::hub::RunHub: core::marker::Send + core::marker::Sync
 pub fn ai6::directorates::section_00::hub::RunHub::answer(&self, &ai6::directorates::section_00::hub::RunTarget, &str, &str, u64, &str) -> core::result::Result<(), ai6::directorates::section_00::hub::HubError>
 pub fn ai6::directorates::section_00::hub::RunHub::attach(&self, &ai6::directorates::section_00::hub::RunTarget, &str, &str, core::option::Option<u64>) -> core::result::Result<ai6::directorates::section_00::hub::Attachment, ai6::directorates::section_00::hub::HubError>
@@ -11831,6 +12029,120 @@ pub mod ai6::tls
 pub fn ai6::tls::trusting(&[alloc::vec::Vec<u8>]) -> ureq::tls::TlsConfig
 pub fn ai6::tls::trusting_file(&std::path::Path) -> core::result::Result<ureq::tls::TlsConfig, alloc::string::String>
 pub mod ai6::wire
+pub mod ai6::wire::assistant_events
+pub enum ai6::wire::assistant_events::PageKind
+pub ai6::wire::assistant_events::PageKind::Dashboard
+pub ai6::wire::assistant_events::PageKind::File
+pub ai6::wire::assistant_events::PageKind::Report
+impl ai6::wire::assistant_events::PageKind
+pub fn ai6::wire::assistant_events::PageKind::as_str(self) -> &'static str
+pub fn ai6::wire::assistant_events::PageKind::parse(&str) -> core::option::Option<Self>
+pub enum ai6::wire::assistant_events::PermissionInput
+pub ai6::wire::assistant_events::PermissionInput::External(ai6::wire::OpaqueJson)
+pub ai6::wire::assistant_events::PermissionInput::Text(alloc::string::String)
+impl core::convert::From<core::option::Option<alloc::string::String>> for ai6::wire::assistant_events::PermissionInput
+pub fn ai6::wire::assistant_events::PermissionInput::from(core::option::Option<alloc::string::String>) -> Self
+pub enum ai6::wire::assistant_events::PermissionMode
+pub ai6::wire::assistant_events::PermissionMode::Auto
+pub ai6::wire::assistant_events::PermissionMode::FullAccess
+pub ai6::wire::assistant_events::PermissionMode::Manual
+pub ai6::wire::assistant_events::PermissionMode::Plan
+impl ai6::wire::assistant_events::PermissionMode
+pub fn ai6::wire::assistant_events::PermissionMode::id(self) -> &'static str
+pub enum ai6::wire::assistant_events::PermissionStatus
+pub ai6::wire::assistant_events::PermissionStatus::Allowed
+pub ai6::wire::assistant_events::PermissionStatus::Cancelled
+pub ai6::wire::assistant_events::PermissionStatus::Expired
+pub ai6::wire::assistant_events::PermissionStatus::Pending
+pub ai6::wire::assistant_events::PermissionStatus::Refused
+pub enum ai6::wire::assistant_events::RouteValue
+pub ai6::wire::assistant_events::RouteValue::List(alloc::vec::Vec<alloc::string::String>)
+pub ai6::wire::assistant_events::RouteValue::Text(alloc::string::String)
+pub enum ai6::wire::assistant_events::Runner
+pub ai6::wire::assistant_events::Runner::OwnAgent
+pub ai6::wire::assistant_events::Runner::OwnAgent::link_id: alloc::string::String
+pub ai6::wire::assistant_events::Runner::Pool
+pub struct ai6::wire::assistant_events::ConversationMeta
+pub ai6::wire::assistant_events::ConversationMeta::permission_mode: ai6::wire::assistant_events::PermissionMode
+pub ai6::wire::assistant_events::ConversationMeta::runner: ai6::wire::assistant_events::Runner
+pub ai6::wire::assistant_events::ConversationMeta::seed_recap: core::option::Option<alloc::string::String>
+pub struct ai6::wire::assistant_events::KeptImage
+pub ai6::wire::assistant_events::KeptImage::bytes: u64
+pub ai6::wire::assistant_events::KeptImage::media_type: alloc::string::String
+pub ai6::wire::assistant_events::KeptImage::sha256: alloc::string::String
+pub struct ai6::wire::assistant_events::NavigationEntry
+pub ai6::wire::assistant_events::NavigationEntry::id: alloc::string::String
+pub ai6::wire::assistant_events::NavigationEntry::label: alloc::string::String
+pub ai6::wire::assistant_events::NavigationEntry::marks: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::assistant_events::NavigationEntry::route: ai6::wire::assistant_events::RouteView
+pub struct ai6::wire::assistant_events::NoticeEntry
+pub ai6::wire::assistant_events::NoticeEntry::diff: alloc::string::String
+pub struct ai6::wire::assistant_events::PageEntry
+pub ai6::wire::assistant_events::PageEntry::bytes: u64
+pub ai6::wire::assistant_events::PageEntry::expires_at: core::option::Option<f64>
+pub ai6::wire::assistant_events::PageEntry::feeds: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::assistant_events::PageEntry::id: alloc::string::String
+pub ai6::wire::assistant_events::PageEntry::kind: ai6::wire::assistant_events::PageKind
+pub ai6::wire::assistant_events::PageEntry::marks: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::assistant_events::PageEntry::public: bool
+pub ai6::wire::assistant_events::PageEntry::shares: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::assistant_events::PageEntry::title: alloc::string::String
+pub struct ai6::wire::assistant_events::PermissionCard
+pub ai6::wire::assistant_events::PermissionCard::allow_label: alloc::string::String
+pub ai6::wire::assistant_events::PermissionCard::id: alloc::string::String
+pub ai6::wire::assistant_events::PermissionCard::input: core::option::Option<ai6::wire::assistant_events::PermissionInput>
+pub ai6::wire::assistant_events::PermissionCard::kind: core::option::Option<alloc::string::String>
+pub ai6::wire::assistant_events::PermissionCard::note: core::option::Option<alloc::string::String>
+pub ai6::wire::assistant_events::PermissionCard::reason: core::option::Option<alloc::string::String>
+pub ai6::wire::assistant_events::PermissionCard::refuse_label: alloc::string::String
+pub ai6::wire::assistant_events::PermissionCard::status: ai6::wire::assistant_events::PermissionStatus
+pub ai6::wire::assistant_events::PermissionCard::title: alloc::string::String
+pub struct ai6::wire::assistant_events::PersonEntry
+pub ai6::wire::assistant_events::PersonEntry::images: alloc::vec::Vec<ai6::wire::assistant_events::KeptImage>
+pub struct ai6::wire::assistant_events::ProposalAuthority
+pub ai6::wire::assistant_events::ProposalAuthority::action: core::option::Option<alloc::string::String>
+pub ai6::wire::assistant_events::ProposalAuthority::on: alloc::string::String
+pub ai6::wire::assistant_events::ProposalAuthority::route_decides: core::option::Option<bool>
+impl ai6::wire::assistant_events::ProposalAuthority
+pub fn ai6::wire::assistant_events::ProposalAuthority::action(alloc::string::String, alloc::string::String) -> Self
+pub fn ai6::wire::assistant_events::ProposalAuthority::route(alloc::string::String) -> Self
+pub struct ai6::wire::assistant_events::ProposalCard
+pub ai6::wire::assistant_events::ProposalCard::id: alloc::string::String
+pub ai6::wire::assistant_events::ProposalCard::needs: ai6::wire::assistant_events::ProposalAuthority
+pub ai6::wire::assistant_events::ProposalCard::opens: core::option::Option<alloc::string::String>
+pub ai6::wire::assistant_events::ProposalCard::read: alloc::vec::Vec<ai6::wire::assistant_events::ReadCall>
+pub ai6::wire::assistant_events::ProposalCard::receipt: core::option::Option<ai6::wire::assistant_events::RouteView>
+pub ai6::wire::assistant_events::ProposalCard::request: ai6::wire::assistant_events::ProposedRequest
+pub ai6::wire::assistant_events::ProposalCard::result: core::option::Option<alloc::string::String>
+pub ai6::wire::assistant_events::ProposalCard::status: alloc::string::String
+pub ai6::wire::assistant_events::ProposalCard::summary: alloc::string::String
+pub ai6::wire::assistant_events::ProposalCard::tool: alloc::string::String
+pub struct ai6::wire::assistant_events::ProposedRequest
+pub ai6::wire::assistant_events::ProposedRequest::body: core::option::Option<ai6::wire::OpaqueJson>
+pub ai6::wire::assistant_events::ProposedRequest::method: alloc::string::String
+pub ai6::wire::assistant_events::ProposedRequest::path: alloc::string::String
+pub struct ai6::wire::assistant_events::ReadCall
+pub ai6::wire::assistant_events::ReadCall::ids: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub ai6::wire::assistant_events::ReadCall::tool: alloc::string::String
+pub struct ai6::wire::assistant_events::RouteView(_)
+impl ai6::wire::assistant_events::RouteView
+pub fn ai6::wire::assistant_events::RouteView::new(&str, impl core::iter::traits::collect::IntoIterator<Item = (alloc::string::String, ai6::wire::assistant_events::RouteValue)>) -> Self
+impl guatiao::schema::describe::Schema for ai6::wire::assistant_events::RouteView
+pub fn ai6::wire::assistant_events::RouteView::kind(guatiao::value::alloc::Alloc) -> guatiao::schema::build::KindBuilder
+impl serde_core::ser::Serialize for ai6::wire::assistant_events::RouteView
+pub fn ai6::wire::assistant_events::RouteView::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
+impl<'de> serde_core::de::Deserialize<'de> for ai6::wire::assistant_events::RouteView
+pub fn ai6::wire::assistant_events::RouteView::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
+pub struct ai6::wire::assistant_events::ToolCall
+pub ai6::wire::assistant_events::ToolCall::arguments: ai6::wire::OpaqueJson
+pub struct ai6::wire::assistant_events::ToolResult
+pub ai6::wire::assistant_events::ToolResult::bytes: usize
+pub ai6::wire::assistant_events::ToolResult::error: bool
+pub ai6::wire::assistant_events::ToolResult::ms: u64
+pub struct ai6::wire::assistant_events::ViewEntry
+pub ai6::wire::assistant_events::ViewEntry::id: alloc::string::String
+pub ai6::wire::assistant_events::ViewEntry::marks: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::assistant_events::ViewEntry::view: ai6::wire::OpaqueJson
 pub struct ai6::wire::AgentClearance
 pub ai6::wire::AgentClearance::aliases: alloc::vec::Vec<alloc::string::String>
 pub ai6::wire::AgentClearance::clearance: core::option::Option<alloc::string::String>
@@ -12011,6 +12323,16 @@ pub ai6::wire::ModelFound::pool: core::option::Option<alloc::string::String>
 pub ai6::wire::ModelFound::route: core::option::Option<ai6::directorates::m::roster::RouteRef>
 pub ai6::wire::ModelFound::source: alloc::string::String
 pub ai6::wire::ModelFound::token_cap: core::option::Option<u64>
+pub struct ai6::wire::OpaqueJson(_)
+impl ai6::wire::OpaqueJson
+pub fn ai6::wire::OpaqueJson::capture(impl serde_core::ser::Serialize) -> serde_json::error::Result<Self>
+pub fn ai6::wire::OpaqueJson::decode<T: serde_core::de::DeserializeOwned>(self) -> serde_json::error::Result<T>
+pub fn ai6::wire::OpaqueJson::is_empty_object(&self) -> bool
+pub fn ai6::wire::OpaqueJson::is_null(&self) -> bool
+pub fn ai6::wire::OpaqueJson::is_object(&self) -> bool
+pub fn ai6::wire::OpaqueJson::rewrite_strings(&mut self, &impl core::ops::function::Fn(&str) -> alloc::string::String)
+impl guatiao::schema::describe::Schema for ai6::wire::OpaqueJson
+pub fn ai6::wire::OpaqueJson::kind(guatiao::value::alloc::Alloc) -> guatiao::schema::build::KindBuilder
 pub struct ai6::wire::RunRegistration
 pub ai6::wire::RunRegistration::mission: core::option::Option<ai6::wire::LaunchManifest>
 pub ai6::wire::RunRegistration::mission_id: alloc::string::String
@@ -12096,6 +12418,30 @@ pub ai6::ApprovalStatus::Pending(ai6::directorates::registry::approvals::Approva
 impl ai6::directorates::registry::approvals::ApprovalStatus
 pub fn ai6::directorates::registry::approvals::ApprovalStatus::name(&self) -> &'static str
 pub fn ai6::directorates::registry::approvals::ApprovalStatus::request(&self) -> &ai6::directorates::registry::approvals::ApprovalRequest
+pub enum ai6::AssistantLogEvent
+pub ai6::AssistantLogEvent::Error
+pub ai6::AssistantLogEvent::Legacy
+pub ai6::AssistantLogEvent::Legacy::data: core::option::Option<ai6::wire::OpaqueJson>
+pub ai6::AssistantLogEvent::Legacy::kind: alloc::string::String
+pub ai6::AssistantLogEvent::Meta(core::option::Option<ai6::wire::assistant_events::ConversationMeta>)
+pub ai6::AssistantLogEvent::Moneypenny
+pub ai6::AssistantLogEvent::Navigation(core::option::Option<ai6::wire::assistant_events::NavigationEntry>)
+pub ai6::AssistantLogEvent::Notice(core::option::Option<ai6::wire::assistant_events::NoticeEntry>)
+pub ai6::AssistantLogEvent::Page(core::option::Option<ai6::wire::assistant_events::PageEntry>)
+pub ai6::AssistantLogEvent::Permission(core::option::Option<ai6::wire::assistant_events::PermissionCard>)
+pub ai6::AssistantLogEvent::PermissionStatus(core::option::Option<ai6::wire::assistant_events::PermissionCard>)
+pub ai6::AssistantLogEvent::Person(core::option::Option<ai6::wire::assistant_events::PersonEntry>)
+pub ai6::AssistantLogEvent::Proposal(core::option::Option<alloc::boxed::Box<ai6::wire::assistant_events::ProposalCard>>)
+pub ai6::AssistantLogEvent::ProposalStatus(core::option::Option<alloc::boxed::Box<ai6::wire::assistant_events::ProposalCard>>)
+pub ai6::AssistantLogEvent::ToolCall(core::option::Option<ai6::wire::assistant_events::ToolCall>)
+pub ai6::AssistantLogEvent::ToolResult(core::option::Option<ai6::wire::assistant_events::ToolResult>)
+pub ai6::AssistantLogEvent::Tools
+pub ai6::AssistantLogEvent::View(core::option::Option<ai6::wire::assistant_events::ViewEntry>)
+impl ai6::directorates::registry::assistant_log::AssistantLogEvent
+pub fn ai6::directorates::registry::assistant_log::AssistantLogEvent::for_log(self, &impl core::ops::function::Fn(&str) -> alloc::string::String) -> Self
+pub fn ai6::directorates::registry::assistant_log::AssistantLogEvent::has_data(&self) -> bool
+impl ai6::directorates::registry::assistant_log::AssistantLogEvent
+pub fn ai6::directorates::registry::assistant_log::AssistantLogEvent::kind(&self) -> &str
 #[non_exhaustive] pub enum ai6::Awaiting
 pub ai6::Awaiting::Agent
 pub ai6::Awaiting::Person
@@ -12722,6 +13068,95 @@ pub ai6::ThreadKind::Say
 pub ai6::TierKind::Chief
 pub ai6::TierKind::Global
 pub ai6::TierKind::Operation(alloc::string::String)
+pub enum ai6::TimelineDetailKey
+pub ai6::TimelineDetailKey::Account
+pub ai6::TimelineDetailKey::Agent
+pub ai6::TimelineDetailKey::Approval
+pub ai6::TimelineDetailKey::Author
+pub ai6::TimelineDetailKey::Body
+pub ai6::TimelineDetailKey::Brief
+pub ai6::TimelineDetailKey::By
+pub ai6::TimelineDetailKey::Cable
+pub ai6::TimelineDetailKey::Change
+pub ai6::TimelineDetailKey::Comment
+pub ai6::TimelineDetailKey::Control
+pub ai6::TimelineDetailKey::Decision
+pub ai6::TimelineDetailKey::Detail
+pub ai6::TimelineDetailKey::DraftSha256
+pub ai6::TimelineDetailKey::Entry
+pub ai6::TimelineDetailKey::Event
+pub ai6::TimelineDetailKey::Findings
+pub ai6::TimelineDetailKey::From
+pub ai6::TimelineDetailKey::Gate
+pub ai6::TimelineDetailKey::Handle
+pub ai6::TimelineDetailKey::Handler
+pub ai6::TimelineDetailKey::Issue
+pub ai6::TimelineDetailKey::Item
+pub ai6::TimelineDetailKey::Iteration
+pub ai6::TimelineDetailKey::Kind
+pub ai6::TimelineDetailKey::Manifest
+pub ai6::TimelineDetailKey::Missions
+pub ai6::TimelineDetailKey::Model
+pub ai6::TimelineDetailKey::Named
+pub ai6::TimelineDetailKey::Next
+pub ai6::TimelineDetailKey::Note
+pub ai6::TimelineDetailKey::Other(alloc::string::String)
+pub ai6::TimelineDetailKey::Overlay
+pub ai6::TimelineDetailKey::Pass
+pub ai6::TimelineDetailKey::Policy
+pub ai6::TimelineDetailKey::Pool
+pub ai6::TimelineDetailKey::Previous
+pub ai6::TimelineDetailKey::Proposal
+pub ai6::TimelineDetailKey::ProposerRun
+pub ai6::TimelineDetailKey::PublishedSha256
+pub ai6::TimelineDetailKey::Publisher
+pub ai6::TimelineDetailKey::Reason
+pub ai6::TimelineDetailKey::Reasons
+pub ai6::TimelineDetailKey::Recipients
+pub ai6::TimelineDetailKey::Removed
+pub ai6::TimelineDetailKey::Report
+pub ai6::TimelineDetailKey::Request
+pub ai6::TimelineDetailKey::Round
+pub ai6::TimelineDetailKey::Run
+pub ai6::TimelineDetailKey::Scope
+pub ai6::TimelineDetailKey::Seat
+pub ai6::TimelineDetailKey::Secrets
+pub ai6::TimelineDetailKey::Skipped
+pub ai6::TimelineDetailKey::Sleeper
+pub ai6::TimelineDetailKey::Source
+pub ai6::TimelineDetailKey::State
+pub ai6::TimelineDetailKey::Step
+pub ai6::TimelineDetailKey::Subject
+pub ai6::TimelineDetailKey::Target
+pub ai6::TimelineDetailKey::Theater
+pub ai6::TimelineDetailKey::To
+pub ai6::TimelineDetailKey::Tracker
+pub ai6::TimelineDetailKey::Trust
+pub ai6::TimelineDetailKey::Until
+pub ai6::TimelineDetailKey::Url
+pub ai6::TimelineDetailKey::Vote
+pub ai6::TimelineDetailKey::Weakening
+pub ai6::TimelineDetailKey::Weight
+pub ai6::TimelineDetailKey::Why
+pub ai6::TimelineDetailKey::Window
+pub ai6::TimelineDetailKey::Worst
+impl ai6::directorates::registry::timeline::TimelineDetailKey
+pub fn ai6::directorates::registry::timeline::TimelineDetailKey::as_str(&self) -> &str
+pub fn ai6::directorates::registry::timeline::TimelineDetailKey::from_name(alloc::string::String) -> Self
+impl core::cmp::Eq for ai6::directorates::registry::timeline::TimelineDetailKey
+impl core::cmp::Ord for ai6::directorates::registry::timeline::TimelineDetailKey
+pub fn ai6::directorates::registry::timeline::TimelineDetailKey::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for ai6::directorates::registry::timeline::TimelineDetailKey
+pub fn ai6::directorates::registry::timeline::TimelineDetailKey::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for ai6::directorates::registry::timeline::TimelineDetailKey
+pub fn ai6::directorates::registry::timeline::TimelineDetailKey::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::ops::index::Index<ai6::directorates::registry::timeline::TimelineDetailKey> for ai6::directorates::registry::timeline::TimelineDetail
+pub type ai6::directorates::registry::timeline::TimelineDetail::Output = alloc::string::String
+pub fn ai6::directorates::registry::timeline::TimelineDetail::index(&self, ai6::directorates::registry::timeline::TimelineDetailKey) -> &Self::Output
+impl serde_core::ser::Serialize for ai6::directorates::registry::timeline::TimelineDetailKey
+pub fn ai6::directorates::registry::timeline::TimelineDetailKey::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
+impl<'de> serde_core::de::Deserialize<'de> for ai6::directorates::registry::timeline::TimelineDetailKey
+pub fn ai6::directorates::registry::timeline::TimelineDetailKey::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 #[non_exhaustive] pub enum ai6::VettingScope
 pub ai6::VettingScope::All
 pub ai6::VettingScope::Off
@@ -13412,16 +13847,19 @@ pub fn ai6::AssistantLimits::default() -> Self
 pub ai6::AssistantLogEntry::at: f64
 pub ai6::AssistantLogEntry::conversation: alloc::string::String
 pub ai6::AssistantLogEntry::cut_from: core::option::Option<u64>
-pub ai6::AssistantLogEntry::data: core::option::Option<serde_json::value::Value>
+pub ai6::AssistantLogEntry::event: ai6::directorates::registry::assistant_log::AssistantLogEvent
 pub ai6::AssistantLogEntry::id: alloc::string::String
-pub ai6::AssistantLogEntry::kind: alloc::string::String
 pub ai6::AssistantLogEntry::person: alloc::string::String
 pub ai6::AssistantLogEntry::text: alloc::string::String
 pub ai6::AssistantLogEntry::turn: core::option::Option<ai6::directorates::registry::assistant_log::AssistantTurn>
 impl ai6::directorates::registry::assistant_log::AssistantLogEntry
-pub fn ai6::directorates::registry::assistant_log::AssistantLogEntry::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, f64) -> Self
-pub fn ai6::directorates::registry::assistant_log::AssistantLogEntry::with_data(self, serde_json::value::Value) -> Self
+pub fn ai6::directorates::registry::assistant_log::AssistantLogEntry::kind(&self) -> &str
+pub fn ai6::directorates::registry::assistant_log::AssistantLogEntry::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, ai6::directorates::registry::assistant_log::AssistantLogEvent, impl core::convert::Into<alloc::string::String>, f64) -> Self
 pub fn ai6::directorates::registry::assistant_log::AssistantLogEntry::with_turn(self, ai6::directorates::registry::assistant_log::AssistantTurn) -> Self
+impl serde_core::ser::Serialize for ai6::directorates::registry::assistant_log::AssistantLogEntry
+pub fn ai6::directorates::registry::assistant_log::AssistantLogEntry::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
+impl<'de> serde_core::de::Deserialize<'de> for ai6::directorates::registry::assistant_log::AssistantLogEntry
+pub fn ai6::directorates::registry::assistant_log::AssistantLogEntry::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 #[non_exhaustive] pub struct ai6::AssistantLogLimits
 pub ai6::AssistantLogLimits::entry_bytes: ai6::bounds::Limit
 impl core::default::Default for ai6::directorates::registry::limits::AssistantLogLimits
@@ -17144,11 +17582,21 @@ impl serde_core::ser::Serialize for ai6::bounds::TimeLimit
 pub fn ai6::bounds::TimeLimit::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
 impl<'de> serde_core::de::Deserialize<'de> for ai6::bounds::TimeLimit
 pub fn ai6::bounds::TimeLimit::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
+pub struct ai6::TimelineDetail(_)
+impl ai6::directorates::registry::timeline::TimelineDetail
+pub fn ai6::directorates::registry::timeline::TimelineDetail::get(&self, ai6::directorates::registry::timeline::TimelineDetailKey) -> core::option::Option<&alloc::string::String>
+pub fn ai6::directorates::registry::timeline::TimelineDetail::is_empty(&self) -> bool
+pub fn ai6::directorates::registry::timeline::TimelineDetail::iter(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&ai6::directorates::registry::timeline::TimelineDetailKey, &alloc::string::String)>
+impl core::iter::traits::collect::FromIterator<(ai6::directorates::registry::timeline::TimelineDetailKey, alloc::string::String)> for ai6::directorates::registry::timeline::TimelineDetail
+pub fn ai6::directorates::registry::timeline::TimelineDetail::from_iter<T: core::iter::traits::collect::IntoIterator<Item = (ai6::directorates::registry::timeline::TimelineDetailKey, alloc::string::String)>>(T) -> Self
+impl core::ops::index::Index<ai6::directorates::registry::timeline::TimelineDetailKey> for ai6::directorates::registry::timeline::TimelineDetail
+pub type ai6::directorates::registry::timeline::TimelineDetail::Output = alloc::string::String
+pub fn ai6::directorates::registry::timeline::TimelineDetail::index(&self, ai6::directorates::registry::timeline::TimelineDetailKey) -> &Self::Output
 #[non_exhaustive] pub struct ai6::TimelineEvent
 pub ai6::TimelineEvent::action: alloc::string::String
 pub ai6::TimelineEvent::actor: core::option::Option<alloc::string::String>
 pub ai6::TimelineEvent::at: f64
-pub ai6::TimelineEvent::detail: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub ai6::TimelineEvent::detail: ai6::directorates::registry::timeline::TimelineDetail
 pub ai6::TimelineEvent::id: alloc::string::String
 pub ai6::TimelineEvent::kind: alloc::string::String
 pub ai6::TimelineEvent::mission: core::option::Option<alloc::string::String>
@@ -17157,7 +17605,7 @@ pub ai6::TimelineEvent::run: core::option::Option<alloc::string::String>
 pub ai6::TimelineEvent::station: core::option::Option<alloc::string::String>
 impl ai6::directorates::registry::timeline::TimelineEvent
 pub fn ai6::directorates::registry::timeline::TimelineEvent::actor(self, impl core::convert::Into<alloc::string::String>) -> Self
-pub fn ai6::directorates::registry::timeline::TimelineEvent::detail(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::timeline::TimelineEvent::detail(self, ai6::directorates::registry::timeline::TimelineDetailKey, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::timeline::TimelineEvent::mission(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::timeline::TimelineEvent::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, f64) -> Self
 pub fn ai6::directorates::registry::timeline::TimelineEvent::run(self, impl core::convert::Into<alloc::string::String>) -> Self
