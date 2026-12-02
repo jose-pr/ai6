@@ -996,3 +996,42 @@ fn a_repository_with_no_templates_has_none_and_a_refused_token_is_an_error() {
     let fake = serve(|_| vec![canned(401, BAD_CREDENTIALS)]);
     assert!(provider(&fake.base, "").issue_templates().is_err());
 }
+
+#[test]
+fn a_malformed_field_in_a_reply_is_refused() {
+    let fake = serve(|_| {
+        vec![
+            canned(200, r#"{"archived": "yes", "private": false}"#),
+            canned(200, "[]"),
+        ]
+    });
+    assert!(
+        provider(&fake.base, "").capabilities(None).is_err(),
+        "non-boolean archived must be refused"
+    );
+
+    let fake = serve(|_| {
+        vec![
+            canned(
+                200,
+                r#"[{"id": "not-a-number", "issue_url": "https://api.github.com/repos/o/r/issues/12", "body": "x"}]"#,
+            ),
+            // The author lookup and the review-comment page a well-formed reply would reach, so
+            // the refusal can only come from the comment's own id.
+            canned(
+                200,
+                r#"{"number": 12, "title": "T", "user": {"login": "reporter"}, "updated_at": "t"}"#,
+            ),
+            canned(200, "[]"),
+        ]
+    });
+    assert!(
+        provider(&fake.base, "")
+            .replies(ReplyPoll {
+                items: vec!["o/r#12".to_owned()],
+                since: None,
+            })
+            .is_err(),
+        "non-numeric comment id must be refused"
+    );
+}

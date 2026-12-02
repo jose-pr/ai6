@@ -25,6 +25,7 @@ use ai6::{
     SourceItem, SourcePoll, Tracker, TrackerCapabilities, TrackerIssue, TrackerLink, TrackerPost,
     TrackerUpdate, settled_cursor,
 };
+use serde::{Deserialize, Serialize};
 use url::Url;
 
 /// The provider ID an Operation names under `sources`.
@@ -244,24 +245,24 @@ impl Github {
 
     /// One request, answered with whatever status GitHub gave. Reads go without a token when
     /// none is set (public repositories); any other method needs one.
-    fn send(
+    fn send<B: Serialize + ?Sized>(
         &self,
         method: &str,
         url: &str,
         query: &[(&str, String)],
-        body: Option<&serde_json::Value>,
+        body: Option<&B>,
     ) -> Result<ureq::http::Response<ureq::Body>, ProviderError> {
         self.send_as(JSON_ACCEPT, method, url, query, body)
     }
 
     /// [`Github::send`] asking for the representation `accept` names.
-    fn send_as(
+    fn send_as<B: Serialize + ?Sized>(
         &self,
         accept: &str,
         method: &str,
         url: &str,
         query: &[(&str, String)],
-        body: Option<&serde_json::Value>,
+        body: Option<&B>,
     ) -> Result<ureq::http::Response<ureq::Body>, ProviderError> {
         let mut url = Url::parse(url).map_err(|e| failure(&format!("bad address: {e}")))?;
         for (key, value) in query {
@@ -299,12 +300,12 @@ impl Github {
     }
 
     /// One request whose status must be a success.
-    fn call(
+    fn call<B: Serialize + ?Sized>(
         &self,
         method: &str,
         url: &str,
         query: &[(&str, String)],
-        body: Option<&serde_json::Value>,
+        body: Option<&B>,
     ) -> Result<ureq::http::Response<ureq::Body>, ProviderError> {
         let response = self.send(method, url, query, body)?;
         self.check(&response)?;
@@ -316,14 +317,14 @@ impl Github {
         url: &str,
         query: &[(&str, String)],
     ) -> Result<ureq::http::Response<ureq::Body>, ProviderError> {
-        self.call("GET", url, query, None)
+        self.call("GET", url, query, None::<&()>)
     }
 
-    fn get_json(
+    fn get_json<T: serde::de::DeserializeOwned>(
         &self,
         url: &str,
         query: &[(&str, String)],
-    ) -> Result<serde_json::Value, ProviderError> {
+    ) -> Result<T, ProviderError> {
         read_json(self.get(url, query)?)
     }
 
@@ -406,12 +407,9 @@ impl Github {
             .get("x-oauth-scopes")
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
-        let repo = read_json(response)?;
-        let archived = repo
-            .get("archived")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false);
-        let visibility = match repo.get("private").and_then(serde_json::Value::as_bool) {
+        let repo: RepoDto = read_json(response)?;
+        let archived = repo.archived.unwrap_or(false);
+        let visibility = match repo.private {
             Some(true) => "private",
             Some(false) => "public",
             None => "unknown",
@@ -420,7 +418,7 @@ impl Github {
         let mut url = self.endpoint(&format!("/repos/{}/labels", self.settings.repo));
         let mut first = true;
         for _ in 0..self.settings.max_pages {
-            let mut response = self.get(
+            let response = self.get(
                 &url,
                 &if first {
                     vec![("per_page", self.settings.page_size.to_string())]
@@ -431,14 +429,8 @@ impl Github {
             first = false;
             let next = next_link(response.headers().get("link").and_then(|v| v.to_str().ok()))
                 .filter(|next| same_origin(next, &self.api));
-            let page: Vec<serde_json::Value> = response
-                .body_mut()
-                .read_json()
-                .map_err(|e| failure(&format!("unreadable response: {e}")))?;
-            labels.extend(
-                page.iter()
-                    .filter_map(|label| label.get("name")?.as_str().map(str::to_owned)),
-            );
+            let page: Vec<LabelDto> = read_json(response)?;
+            labels.extend(page.into_iter().map(|label| label.name));
             match next {
                 Some(next) => url = next,
                 None => break,
@@ -453,11 +445,7 @@ impl Github {
             transitions: Vec::new(),
             assign: writes,
             close: writes,
-            create: writes
-                && repo
-                    .get("has_issues")
-                    .and_then(serde_json::Value::as_bool)
-                    .unwrap_or(true),
+            create: writes && repo.has_issues.unwrap_or(true),
             issue_types: Vec::new(),
             priorities: Vec::new(),
             children: "sub_issues".to_owned(),
@@ -477,22 +465,19 @@ impl Github {
         let mut known = self.login.lock().ok()?;
         known
             .get_or_insert_with(|| {
-                self.get_json(&self.endpoint("/user"), &[])
-                    .ok()?
-                    .get("login")?
-                    .as_str()
-                    .map(str::to_owned)
+                self.get_json::<UserDto>(&self.endpoint("/user"), &[])
+                    .ok()
+                    .map(|user| user.login)
             })
             .clone()
     }
 
     /// The issue behind `number`, for the author rule of repliers.
     fn author_of(&self, number: u64) -> Option<String> {
-        self.get_json(&self.issue_url(number), &[])
+        self.get_json::<IssueAuthorDto>(&self.issue_url(number), &[])
             .ok()?
-            .pointer("/user/login")?
-            .as_str()
-            .map(str::to_owned)
+            .user
+            .map(|user| user.login)
     }
 
     fn unsupported(what: &str, can: &str) -> ProviderError {
@@ -539,7 +524,7 @@ impl Github {
         let mut first = true;
         let mut more = false;
         for _ in 0..self.settings.max_pages {
-            let mut response = self.get(&url, if first { &query } else { &[] })?;
+            let response = self.get(&url, if first { &query } else { &[] })?;
             first = false;
             let next = next_link(response.headers().get("link").and_then(|v| v.to_str().ok()))
                 .filter(|next| same_origin(next, &self.api));
@@ -548,13 +533,10 @@ impl Github {
                 .get("x-ratelimit-remaining")
                 .and_then(|value| value.to_str().ok())
                 == Some("0");
-            let page: Vec<serde_json::Value> = response
-                .body_mut()
-                .read_json()
-                .map_err(|e| failure(&format!("unreadable response: {e}")))?;
+            let page: Vec<IssueDto> = read_json(response)?;
             items.extend(
-                page.iter()
-                    .filter_map(|issue| item_of(&self.settings.repo, issue)),
+                page.into_iter()
+                    .map(|issue| item_of(&self.settings.repo, issue)),
             );
             more = next.is_some();
             match next {
@@ -572,7 +554,7 @@ impl Github {
     fn contents(&self, path: &str, raw: bool) -> Result<Option<String>, ProviderError> {
         let url = self.endpoint(&format!("/repos/{}/contents/{path}", self.settings.repo));
         let accept = if raw { RAW_ACCEPT } else { JSON_ACCEPT };
-        let response = self.send_as(accept, "GET", &url, &[], None)?;
+        let response = self.send_as(accept, "GET", &url, &[], None::<&()>)?;
         if response.status().as_u16() == 404 {
             return Ok(None);
         }
@@ -588,20 +570,20 @@ impl Github {
 impl Source for Github {
     fn issue_templates(&self) -> Result<Vec<String>, ProviderError> {
         let mut templates = Vec::new();
-        if let Some(listing) = self.contents(".github/ISSUE_TEMPLATE", false)? {
-            let listing: serde_json::Value =
-                serde_json::from_str(&listing).map_err(|e| failure(&e.to_string()))?;
-            let files = listing
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|entry| {
-                    let path = entry.get("path")?.as_str()?;
-                    let file = entry.get("type")?.as_str()? == "file";
-                    (file && path.to_ascii_lowercase().ends_with(".md")).then_some(path)
-                });
+        let url = self.endpoint(&format!(
+            "/repos/{}/contents/.github/ISSUE_TEMPLATE",
+            self.settings.repo
+        ));
+        let response = self.send_as(JSON_ACCEPT, "GET", &url, &[], None::<&()>)?;
+        if response.status().as_u16() != 404 {
+            self.check(&response)?;
+            let listing: Vec<ContentEntryDto> = read_json(response)?;
+            let files = listing.into_iter().filter_map(|entry| {
+                (entry.kind == "file" && entry.path.to_ascii_lowercase().ends_with(".md"))
+                    .then_some(entry.path)
+            });
             for path in files {
-                templates.extend(self.contents(path, true)?);
+                templates.extend(self.contents(&path, true)?);
             }
         }
         templates.extend(self.contents(".github/ISSUE_TEMPLATE.md", true)?);
@@ -680,7 +662,7 @@ impl Tracker for Github {
                 "GET",
                 &format!("{}/sub_issues", self.issue_url(number)),
                 &[("per_page", "1".to_owned())],
-                None,
+                None::<&()>,
             );
             if probe.is_err() {
                 capabilities.children = "none".to_owned();
@@ -691,9 +673,8 @@ impl Tracker for Github {
 
     fn issue(&self, item: String) -> Result<TrackerIssue, ProviderError> {
         let number = self.number(&item)?;
-        let issue = self.get_json(&self.issue_url(number), &[])?;
-        issue_of(&self.settings.repo, &issue)
-            .ok_or_else(|| failure("GitHub answered with an issue this provider cannot read"))
+        let issue: IssueDto = self.get_json(&self.issue_url(number), &[])?;
+        Ok(issue_of(&self.settings.repo, issue))
     }
 
     fn replies(&self, request: ReplyPoll) -> Result<ReplyBatch, ProviderError> {
@@ -728,37 +709,30 @@ impl Tracker for Github {
             let mut url = self.endpoint(&format!("/repos/{}/{path}", self.settings.repo));
             let mut first = true;
             for _ in 0..self.settings.max_pages {
-                let mut response = self.get(&url, if first { &query } else { &[] })?;
+                let response = self.get(&url, if first { &query } else { &[] })?;
                 first = false;
                 let next = next_link(response.headers().get("link").and_then(|v| v.to_str().ok()))
                     .filter(|next| same_origin(next, &self.api));
-                let page: Vec<serde_json::Value> = response
-                    .body_mut()
-                    .read_json()
-                    .map_err(|e| failure(&format!("unreadable response: {e}")))?;
-                for comment in &page {
-                    let text = |key: &str| comment.get(key).and_then(serde_json::Value::as_str);
-                    if let Some(updated) = text("updated_at")
+                let page: Vec<CommentDto> = read_json(response)?;
+                for comment in page {
+                    if let Some(updated) = comment.updated_at.as_deref()
                         && cursor.as_deref().is_none_or(|current| updated > current)
                     {
                         cursor = Some(updated.to_owned());
                     }
                     let parent = if review {
-                        "pull_request_url"
+                        comment.pull_request_url.as_deref()
                     } else {
-                        "issue_url"
+                        comment.issue_url.as_deref()
                     };
-                    let Some(number) = text(parent).and_then(trailing_number) else {
+                    let Some(number) = parent.and_then(trailing_number) else {
                         continue;
                     };
                     if !wanted.contains(&number) {
                         continue;
                     }
-                    let login = comment
-                        .pointer("/user/login")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default();
-                    let association = text("author_association").unwrap_or_default();
+                    let login = comment.user.map(|user| user.login).unwrap_or_default();
+                    let association = comment.author_association.as_deref().unwrap_or_default();
                     let permitted = self
                         .settings
                         .reply_associations
@@ -768,35 +742,28 @@ impl Tracker for Github {
                             .settings
                             .reply_authors
                             .iter()
-                            .any(|allowed| allowed.eq_ignore_ascii_case(login))
+                            .any(|allowed| allowed.eq_ignore_ascii_case(&login))
                         || issue_authors
                             .entry(number)
                             .or_insert_with(|| self.author_of(number))
                             .as_deref()
-                            .is_some_and(|author| author.eq_ignore_ascii_case(login));
-                    let id = comment
-                        .get("id")
-                        .and_then(serde_json::Value::as_u64)
-                        .map(|id| id.to_string())
-                        .unwrap_or_default();
+                            .is_some_and(|author| author.eq_ignore_ascii_case(&login));
+                    let id = comment.id.to_string();
+                    let mut body = comment.body.unwrap_or_default();
                     // By the marker alone: the token may be a person's, whose replies count. A
                     // review comment has no marker, so the token's own are skipped by default.
-                    let marked = text("body").is_some_and(|body| body.contains(MARKER_PREFIX));
+                    let marked = body.contains(MARKER_PREFIX);
                     let own = marked
                         || (review
                             && self.settings.ignore_own_review_comments
                             && self
                                 .token_login()
-                                .is_some_and(|me| me.eq_ignore_ascii_case(login)));
-                    let mut body = text("body").unwrap_or_default().to_owned();
-                    if review && let Some(file) = text("path") {
-                        let line = comment
-                            .get("line")
-                            .or_else(|| comment.get("original_line"))
-                            .and_then(serde_json::Value::as_u64);
+                                .is_some_and(|me| me.eq_ignore_ascii_case(&login)));
+                    if review && let Some(file) = comment.path {
+                        let line = comment.line.or(comment.original_line);
                         let place = match line {
                             Some(line) => format!("{file}:{line}"),
-                            None => file.to_owned(),
+                            None => file,
                         };
                         body = format!("On {place}:\n{body}");
                     }
@@ -807,12 +774,12 @@ impl Tracker for Github {
                             id
                         },
                         item: format!("{}#{number}", self.settings.repo),
-                        author_id: login.to_owned(),
-                        author: login.to_owned(),
+                        author_id: login.clone(),
+                        author: login,
                         permitted,
                         own,
                         body,
-                        created: text("created_at").unwrap_or_default().to_owned(),
+                        created: comment.created_at.unwrap_or_default(),
                     });
                 }
                 match next {
@@ -830,7 +797,7 @@ impl Tracker for Github {
             return Ok(None);
         }
         let owner = self.settings.repo.split('/').next().unwrap_or_default();
-        let found = self.get_json(
+        let found: Vec<PullSummaryDto> = self.get_json(
             &self.endpoint(&format!("/repos/{}/pulls", self.settings.repo)),
             &[
                 ("head", format!("{owner}:{branch}")),
@@ -839,10 +806,8 @@ impl Tracker for Github {
             ],
         )?;
         Ok(found
-            .as_array()
-            .and_then(|pulls| pulls.first())
-            .and_then(|pull| pull.get("number")?.as_u64())
-            .map(|number| format!("{}#{number}", self.settings.repo)))
+            .first()
+            .map(|pull| format!("{}#{}", self.settings.repo, pull.number)))
     }
 
     fn post(&self, post: TrackerPost) -> Result<PostedComment, ProviderError> {
@@ -861,8 +826,8 @@ impl Tracker for Github {
             .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.'))
             .collect();
         body.push_str(&format!("\n\n{MARKER_PREFIX}{marker} -->"));
-        let payload = serde_json::json!({ "body": body });
-        let comment = match &post.edit {
+        let payload = CommentBodyRequest { body };
+        let comment: PostedCommentDto = match &post.edit {
             Some(id) => {
                 if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
                     return Err(bad_value("a comment ID is a number"));
@@ -885,15 +850,8 @@ impl Tracker for Github {
             )?)?,
         };
         Ok(PostedComment {
-            id: comment
-                .get("id")
-                .and_then(serde_json::Value::as_u64)
-                .map(|id| id.to_string())
-                .ok_or_else(|| failure("GitHub answered without a comment ID"))?,
-            url: comment
-                .get("html_url")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned),
+            id: comment.id.to_string(),
+            url: comment.html_url,
         })
     }
 
@@ -911,7 +869,9 @@ impl Tracker for Github {
                 "POST",
                 &format!("{base}/labels"),
                 &[],
-                Some(&serde_json::json!({ "labels": update.add_labels })),
+                Some(&LabelsRequest {
+                    labels: &update.add_labels,
+                }),
             )?;
         }
         for label in &update.remove_labels {
@@ -919,15 +879,13 @@ impl Tracker for Github {
                 "DELETE",
                 &format!("{base}/labels/{}", encode_segment(label)),
                 &[],
-                None,
+                None::<&()>,
             )?;
             if response.status().as_u16() == 404 {
                 // A label the issue lacks is the state asked for, but a missing issue is not:
                 // GitHub tells them apart only in the message.
-                let answer: serde_json::Value = response.body_mut().read_json().unwrap_or_default();
-                if answer.get("message").and_then(serde_json::Value::as_str)
-                    == Some("Label does not exist")
-                {
+                let answer: Option<ErrorMessageDto> = response.body_mut().read_json().ok();
+                if answer.and_then(|a| a.message).as_deref() == Some("Label does not exist") {
                     continue;
                 }
                 return Err(failure(
@@ -941,7 +899,9 @@ impl Tracker for Github {
                 "POST",
                 &format!("{base}/assignees"),
                 &[],
-                Some(&serde_json::json!({ "assignees": update.add_assignees })),
+                Some(&AssigneesRequest {
+                    assignees: &update.add_assignees,
+                }),
             )?;
         }
         if !update.remove_assignees.is_empty() {
@@ -949,7 +909,9 @@ impl Tracker for Github {
                 "DELETE",
                 &format!("{base}/assignees"),
                 &[],
-                Some(&serde_json::json!({ "assignees": update.remove_assignees })),
+                Some(&AssigneesRequest {
+                    assignees: &update.remove_assignees,
+                }),
             )?;
         }
         match update.state.as_deref() {
@@ -959,7 +921,10 @@ impl Tracker for Github {
                     "PATCH",
                     &base,
                     &[],
-                    Some(&serde_json::json!({ "state": "closed", "state_reason": "completed" })),
+                    Some(&StateUpdateRequest {
+                        state: "closed",
+                        state_reason: Some("completed"),
+                    }),
                 )?;
             }
             Some("open") => {
@@ -967,7 +932,10 @@ impl Tracker for Github {
                     "PATCH",
                     &base,
                     &[],
-                    Some(&serde_json::json!({ "state": "open" })),
+                    Some(&StateUpdateRequest {
+                        state: "open",
+                        state_reason: None,
+                    }),
                 )?;
             }
             Some(other) => {
@@ -993,29 +961,30 @@ impl Tracker for Github {
             .map(|parent| self.number(parent))
             .transpose()?;
         // A label the repository lacks would be created by GitHub: keep the ones it has.
-        let labels: Vec<&String> = spec
+        let labels: Vec<&str> = spec
             .labels
             .iter()
             .filter(|label| capabilities.labels.contains(label))
+            .map(String::as_str)
             .collect();
-        let created = read_json(self.call(
+        let created: IssueDto = read_json(self.call(
             "POST",
             &self.issues_url(),
             &[],
-            Some(&serde_json::json!({
-                "title": spec.title,
-                "body": spec.body,
-                "labels": labels,
-            })),
+            Some(&CreateIssueRequest {
+                title: &spec.title,
+                body: &spec.body,
+                labels,
+            }),
         )?)?;
-        let mut issue = issue_of(&self.settings.repo, &created)
-            .ok_or_else(|| failure("GitHub answered with an issue this provider cannot read"))?;
-        if let (Some(parent), Some(id)) = (parent, created.get("id").and_then(|id| id.as_u64())) {
+        let created_id = created.id;
+        let mut issue = issue_of(&self.settings.repo, created);
+        if let (Some(parent), Some(id)) = (parent, created_id) {
             let attached = self.call(
                 "POST",
                 &format!("{}/sub_issues", self.issue_url(parent)),
                 &[],
-                Some(&serde_json::json!({ "sub_issue_id": id })),
+                Some(&SubIssueRequest { sub_issue_id: id }),
             );
             // Sub-issues are not on every plan; the issue exists either way and the caller
             // links it by reference when it has no parent.
@@ -1035,9 +1004,118 @@ impl Tracker for Github {
     }
 }
 
-fn read_json(
+#[derive(Deserialize)]
+struct RepoDto {
+    archived: Option<bool>,
+    private: Option<bool>,
+    has_issues: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct LabelDto {
+    name: String,
+}
+
+#[derive(Deserialize)]
+struct UserDto {
+    login: String,
+}
+
+#[derive(Deserialize)]
+struct ContentEntryDto {
+    path: String,
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+#[derive(Deserialize)]
+struct IssueAuthorDto {
+    user: Option<UserDto>,
+}
+
+#[derive(Deserialize)]
+struct IssueDto {
+    id: Option<u64>,
+    number: u64,
+    title: String,
+    body: Option<String>,
+    state: Option<String>,
+    html_url: Option<String>,
+    user: Option<UserDto>,
+    labels: Option<Vec<LabelDto>>,
+    assignees: Option<Vec<UserDto>>,
+    parent_issue_url: Option<String>,
+    updated_at: String,
+}
+
+#[derive(Deserialize)]
+struct CommentDto {
+    id: u64,
+    issue_url: Option<String>,
+    pull_request_url: Option<String>,
+    user: Option<UserDto>,
+    author_association: Option<String>,
+    body: Option<String>,
+    path: Option<String>,
+    line: Option<u64>,
+    original_line: Option<u64>,
+    created_at: Option<String>,
+    updated_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PostedCommentDto {
+    id: u64,
+    html_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PullSummaryDto {
+    number: u64,
+}
+
+#[derive(Deserialize)]
+struct ErrorMessageDto {
+    message: Option<String>,
+}
+
+#[derive(Serialize)]
+struct CommentBodyRequest {
+    body: String,
+}
+
+#[derive(Serialize)]
+struct LabelsRequest<'a> {
+    labels: &'a [String],
+}
+
+#[derive(Serialize)]
+struct AssigneesRequest<'a> {
+    assignees: &'a [String],
+}
+
+#[derive(Serialize)]
+struct StateUpdateRequest {
+    state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state_reason: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct CreateIssueRequest<'a> {
+    title: &'a str,
+    body: &'a str,
+    labels: Vec<&'a str>,
+}
+
+#[derive(Serialize)]
+struct SubIssueRequest {
+    sub_issue_id: u64,
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(
     mut response: ureq::http::Response<ureq::Body>,
-) -> Result<serde_json::Value, ProviderError> {
+) -> Result<T, ProviderError> {
     response
         .body_mut()
         .read_json()
@@ -1075,75 +1153,59 @@ fn encode_segment(text: &str) -> String {
     out
 }
 
-fn issue_of(repo: &str, issue: &serde_json::Value) -> Option<TrackerIssue> {
-    let item = item_of(repo, issue)?;
-    let login = |value: &serde_json::Value| value.get("login")?.as_str().map(str::to_owned);
-    Some(TrackerIssue {
+fn issue_of(repo: &str, issue: IssueDto) -> TrackerIssue {
+    let native_id = issue.id.map(|id| id.to_string()).unwrap_or_default();
+    let state = issue.state.clone().unwrap_or_else(|| "open".to_owned());
+    let assignees = issue
+        .assignees
+        .as_ref()
+        .map(|people| people.iter().map(|person| person.login.clone()).collect())
+        .unwrap_or_default();
+    let parent = issue
+        .parent_issue_url
+        .as_deref()
+        .and_then(trailing_number)
+        .map(|number| format!("{repo}#{number}"));
+    let item = item_of(repo, issue);
+    TrackerIssue {
         id: item.id,
-        native_id: issue
-            .get("id")
-            .and_then(serde_json::Value::as_u64)
-            .map(|id| id.to_string())
-            .unwrap_or_default(),
+        native_id,
         title: item.title,
         body: item.body,
-        state: issue
-            .get("state")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("open")
-            .to_owned(),
+        state,
         labels: item.labels,
-        assignees: issue
-            .get("assignees")
-            .and_then(serde_json::Value::as_array)
-            .map(|people| people.iter().filter_map(login).collect())
-            .unwrap_or_default(),
+        assignees,
         url: item.url,
         updated: item.updated,
-        parent: issue
-            .get("parent_issue_url")
-            .and_then(serde_json::Value::as_str)
-            .and_then(trailing_number)
-            .map(|number| format!("{repo}#{number}")),
+        parent,
         author_id: item.author,
         priority: None,
         code: item.code,
         code_tag: item.code_tag,
-    })
+    }
 }
 
 fn bad_value(message: &str) -> ProviderError {
     ProviderError::new(Status::GUATIAO_ERR_BAD_VALUE, message)
 }
 
-fn item_of(repo: &str, issue: &serde_json::Value) -> Option<SourceItem> {
-    let text = |key: &str| issue.get(key).and_then(serde_json::Value::as_str);
-    let number = issue.get("number")?.as_u64()?;
-    Some(SourceItem {
+fn item_of(repo: &str, issue: IssueDto) -> SourceItem {
+    let number = issue.number;
+    SourceItem {
         id: format!("{repo}#{number}"),
-        title: text("title")?.to_owned(),
-        body: text("body").unwrap_or_default().to_owned(),
-        url: text("html_url").map(str::to_owned),
+        title: issue.title,
+        body: issue.body.unwrap_or_default(),
+        url: issue.html_url,
         labels: issue
-            .get("labels")
-            .and_then(serde_json::Value::as_array)
-            .map(|labels| {
-                labels
-                    .iter()
-                    .filter_map(|label| label.get("name")?.as_str().map(str::to_owned))
-                    .collect()
-            })
+            .labels
+            .map(|labels| labels.into_iter().map(|label| label.name).collect())
             .unwrap_or_default(),
-        author: issue
-            .get("user")
-            .and_then(|user| user.get("login"))
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned),
-        updated: text("updated_at")?.to_owned(),
+        author: issue.user.map(|user| user.login),
+        updated: issue.updated_at,
         code: Some(number.to_string()),
         code_tag: Some("gh".to_owned()),
         event: None,
-    })
+    }
 }
 
 /// The `rel="next"` target of an RFC 8288 `Link` header.

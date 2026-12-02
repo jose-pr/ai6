@@ -165,7 +165,7 @@ crates/providers/agents/codex/src/loadout.rs	0	11	0	0	1	0
 crates/providers/agents/codex/src/sandbox.rs	1	13	0	0	2	0
 crates/providers/agents/codex/src/terminal.rs	0	2	0	0	0	0
 crates/providers/agents/codex/src/tools.rs	0	10	0	0	12	0
-crates/providers/sources/github/src/lib.rs	8	30	1	0	25	0
+crates/providers/sources/github/src/lib.rs	0	0	0	0	0	0
 crates/providers/sources/gitlab/src/lib.rs	6	38	0	0	39	0
 crates/providers/sources/jira/src/adf.rs	12	14	0	0	7	0
 crates/providers/sources/jira/src/lib.rs	15	40	0	0	28	0
