@@ -41,6 +41,7 @@ class ViewLimits {
     this.components = 256,
     this.messages = 32,
     this.depth = 16,
+    this.layouts = 48,
     this.identifierBytes = 256,
   });
 
@@ -73,6 +74,7 @@ class ViewLimits {
       components: read('components', 256),
       messages: read('messages', 32),
       depth: read('depth', 16),
+      layouts: read('layouts', 48),
       identifierBytes: read('identifier_bytes', 256),
     );
   }
@@ -104,6 +106,9 @@ class ViewLimits {
 
   /// How deep components nest from the root; the root is at depth 0.
   final int depth;
+
+  /// Layout components (Column and Row) in one view.
+  final int layouts;
 
   /// Bytes of an identifier: a graph node's, a form's field name, an entity ID.
   final int identifierBytes;
@@ -316,6 +321,11 @@ AssistantView _compileInternal(Object? raw, CatalogImplementation catalog) {
     if (state.forms > 1) {
       throw const FormatException('a view has at most one form');
     }
+    if (state.layouts > _limits.layouts) {
+      throw FormatException(
+        'a view has at most ${_limits.layouts} layout components',
+      );
+    }
     final rawTitle = _unwrapDeep(root.props.peek()['title']);
     title = rawTitle is String ? _short(rawTitle, 'title') : null;
   } catch (_) {
@@ -354,6 +364,7 @@ void _checkCatalogRefs(Object? value) {
 
 class _ValidationState {
   int blocks = 0;
+  int layouts = 0;
   int forms = 0;
 }
 
@@ -364,6 +375,9 @@ void _validateNodeTree(
   final type = node.type;
   if (type != 'Ai6View' && type != 'Column' && type != 'Row') {
     state.blocks++;
+  }
+  if (type == 'Column' || type == 'Row') {
+    state.layouts++;
   }
   if (type == 'Ai6Form') {
     state.forms++;

@@ -39,11 +39,6 @@ pub(crate) const PROTOCOL_VERSION: &str = "1.0";
 /// The MCP read tool returning AI6's A2UI v1.0 catalog document.
 pub(crate) const CATALOG_TOOL: &str = "ui_catalog";
 
-pub(crate) const CATALOG_DESCRIPTION: &str = "Read AI6's A2UI v1.0 view catalog document (dev.coqui.ai6/views/1.0): all allowed \
-     components (Ai6View root, Column, Row, Ai6Text, Ai6Table, Ai6KeyValues, Ai6Chart, \
-     Ai6Schedule, Ai6Graph, Ai6Svg, Ai6Card, Ai6Timeline, Ai6Diff, Ai6Form), their strict \
-     JSON schemas, and the pure rendererOnly helper functions.";
-
 const AGENT_TO_RENDERER_SCHEMA: &str = include_str!("a2ui/agent_to_renderer.json");
 const COMMON_TYPES_SCHEMA: &str = include_str!("a2ui/common_types.json");
 const AI6_CATALOG_JSON: &str = include_str!("a2ui/ai6_views_catalog.json");
@@ -236,9 +231,24 @@ impl View {
 }
 
 /// AI6's catalog document as JSON.
-#[cfg(test)]
-pub(crate) fn catalog_json() -> Value {
-    serde_json::from_str(AI6_CATALOG_JSON).expect("ai6_views_catalog.json parses as JSON")
+pub(crate) fn catalog_json() -> &'static Value {
+    static CATALOG: LazyLock<Value> = LazyLock::new(|| {
+        serde_json::from_str(AI6_CATALOG_JSON).expect("ai6_views_catalog.json parses as JSON")
+    });
+    &CATALOG
+}
+
+/// What the `ui_catalog` tool says it reads: the components are those the catalog declares.
+pub(crate) fn catalog_description() -> String {
+    let components: Vec<&str> = catalog_json()["components"]
+        .as_object()
+        .map(|components| components.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    format!(
+        "Read AI6's A2UI v1.0 view catalog document ({CATALOG_ID}): all allowed components \
+         ({}), their strict JSON schemas, and the pure rendererOnly helper functions.",
+        components.join(", ")
+    )
 }
 
 /// MCP `tools/call` output for `ui_catalog`.
@@ -249,22 +259,38 @@ pub(crate) fn catalog_outcome() -> super::tools::Outcome {
     }
 }
 
-/// In-memory Draft 2020-12 URI retriever that serves only `common_types.json` and AI6's
-/// catalog (`catalog.json`), refusing every external URI with no network I/O.
+/// In-memory Draft 2020-12 URI retriever that serves only the schemas embedded here, each at
+/// the `$id` it declares, refusing every other URI with no network I/O. The A2UI message schema
+/// names the catalog as the `catalog.json` beside itself; AI6's catalog is served there too.
 struct CatalogRetriever {
-    common_types: Value,
-    catalog: Value,
+    documents: Vec<(String, Value)>,
 }
 
 impl CatalogRetriever {
     fn embedded() -> Result<Self, String> {
-        let common_types: Value = serde_json::from_str(COMMON_TYPES_SCHEMA)
-            .map_err(|err| format!("common_types.json: {err}"))?;
-        let catalog: Value = serde_json::from_str(AI6_CATALOG_JSON)
-            .map_err(|err| format!("ai6_views_catalog.json: {err}"))?;
+        let schema = |name: &str, text: &str| -> Result<(String, Value), String> {
+            let document: Value =
+                serde_json::from_str(text).map_err(|err| format!("{name}: {err}"))?;
+            let id = document
+                .get("$id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("{name} declares no $id"))?
+                .to_owned();
+            Ok((id, document))
+        };
+        let (message_id, _) = schema("agent_to_renderer.json", AGENT_TO_RENDERER_SCHEMA)?;
+        let (common_id, common_types) = schema("common_types.json", COMMON_TYPES_SCHEMA)?;
+        let (catalog_id, catalog) = schema("ai6_views_catalog.json", AI6_CATALOG_JSON)?;
+        let beside_message = message_id
+            .rsplit_once('/')
+            .map(|(directory, _)| format!("{directory}/catalog.json"))
+            .ok_or_else(|| format!("{message_id} is not a URI with a path"))?;
         Ok(Self {
-            common_types,
-            catalog,
+            documents: vec![
+                (common_id, common_types),
+                (catalog_id, catalog.clone()),
+                (beside_message, catalog),
+            ],
         })
     }
 }
@@ -274,15 +300,11 @@ impl jsonschema::Retrieve for CatalogRetriever {
         &self,
         uri: &jsonschema::Uri<String>,
     ) -> Result<Value, Box<dyn Error + Send + Sync>> {
-        match uri.as_str() {
-            "https://a2ui.org/specification/v1_0/common_types.json" | "common_types.json" => {
-                Ok(self.common_types.clone())
-            }
-            "https://a2ui.org/specification/v1_0/catalog.json"
-            | "https://dev.coqui.ai6/views/1.0/catalog.json"
-            | "catalog.json" => Ok(self.catalog.clone()),
-            other => Err(format!("external URI retrieval is refused: {other}").into()),
-        }
+        self.documents
+            .iter()
+            .find(|(id, _)| id == uri.as_str())
+            .map(|(_, document)| document.clone())
+            .ok_or_else(|| format!("external URI retrieval is refused: {uri}").into())
     }
 }
 
@@ -559,6 +581,7 @@ pub(crate) fn parse(
     let Walk {
         order: reachable_ids,
         content_blocks,
+        layouts,
         forms,
     } = walk_graph("root", &comps, &data_model, limits.depth)?;
 
@@ -574,8 +597,11 @@ pub(crate) fn parse(
     if forms > 1 {
         return Err("a view has at most one form".to_owned());
     }
-    if reachable_ids.len() > limits.blocks.saturating_mul(3).max(limits.blocks) {
-        return Err("a view has too many layout components".to_owned());
+    if layouts > limits.layouts {
+        return Err(format!(
+            "a view has at most {} layout components",
+            limits.layouts
+        ));
     }
 
     // Each reachable component's own rules and limits, canonicalizing SVG in place.
@@ -656,6 +682,7 @@ struct Walk<'a> {
     /// Every reachable component, in the order the walk first reached it.
     order: Vec<&'a str>,
     content_blocks: usize,
+    layouts: usize,
     forms: usize,
 }
 
@@ -678,6 +705,7 @@ fn walk_graph<'a>(
     let mut walk = Walk {
         order: Vec::new(),
         content_blocks: 0,
+        layouts: 0,
         forms: 0,
     };
     let mut visited: HashSet<&str> = HashSet::new();
@@ -722,6 +750,9 @@ fn enter<'a>(
         .ok_or_else(|| format!("missing referenced component {id:?}"))?;
     if !comp.kind.is_container() {
         walk.content_blocks += 1;
+    }
+    if matches!(comp.kind, Kind::Column(_) | Kind::Row(_)) {
+        walk.layouts += 1;
     }
     if matches!(comp.kind, Kind::Ai6Form(_)) {
         walk.forms += 1;
@@ -1496,7 +1527,7 @@ mod tests {
             .expect("catalog_definition.json compiles");
         let catalog = catalog_json();
         let errors: Vec<String> = compiled
-            .iter_errors(&catalog)
+            .iter_errors(catalog)
             .map(|e| format!("{} at {}", e, e.instance_path()))
             .collect();
         assert!(errors.is_empty(), "catalog definition errors: {errors:?}");
@@ -1504,6 +1535,40 @@ mod tests {
         for (name, def) in catalog["functions"].as_object().unwrap() {
             assert_eq!(def["allowedCallers"], "rendererOnly", "{name}");
             assert_eq!(def["requiresUserActivation"], false, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_retriever_serves_each_embedded_schema_at_its_declared_id() {
+        use jsonschema::Retrieve;
+        let retriever = CatalogRetriever::embedded().unwrap();
+        for (text, id) in [
+            (
+                COMMON_TYPES_SCHEMA,
+                "https://a2ui.org/specification/v1_0/common_types.json",
+            ),
+            (
+                AI6_CATALOG_JSON,
+                "https://dev.coqui.ai6/views/1.0/catalog.json",
+            ),
+            (
+                AI6_CATALOG_JSON,
+                "https://a2ui.org/specification/v1_0/catalog.json",
+            ),
+        ] {
+            let served = retriever.retrieve(&id.parse().unwrap()).unwrap();
+            let embedded: Value = serde_json::from_str(text).unwrap();
+            assert_eq!(served, embedded, "{id}");
+        }
+    }
+
+    #[test]
+    fn ui_catalog_names_every_component_of_the_catalog() {
+        let described = catalog_description();
+        let components = catalog_json()["components"].as_object().unwrap();
+        assert!(components.len() >= 14);
+        for name in components.keys() {
+            assert!(described.contains(name.as_str()), "{name} in {described}");
         }
     }
 

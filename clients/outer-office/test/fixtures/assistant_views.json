@@ -2373,6 +2373,56 @@
           }
         ]
       }
+    },
+    {
+      "name": "more layout components than the layouts limit",
+      "reason": "at most 2 layout components",
+      "limits": {
+        "layouts": 2
+      },
+      "view": {
+        "messages": [
+          {
+            "version": "1.0",
+            "createSurface": {
+              "surfaceId": "s",
+              "catalogId": "dev.coqui.ai6/views/1.0",
+              "components": [
+                {
+                  "id": "root",
+                  "component": "Ai6View",
+                  "children": [
+                    "c0",
+                    "c1",
+                    "c2",
+                    "t"
+                  ]
+                },
+                {
+                  "id": "c0",
+                  "component": "Column",
+                  "children": []
+                },
+                {
+                  "id": "c1",
+                  "component": "Column",
+                  "children": []
+                },
+                {
+                  "id": "c2",
+                  "component": "Column",
+                  "children": []
+                },
+                {
+                  "id": "t",
+                  "component": "Ai6Text",
+                  "markdown": "x"
+                }
+              ]
+            }
+          }
+        ]
+      }
     }
   ]
 }

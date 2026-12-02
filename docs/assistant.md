@@ -1028,6 +1028,9 @@ subset or with a nested quantifier, an overlapping alternation or adjacent overl
 the pattern is evaluated; the gateway holds a pattern to the catalog's 256 characters and the app
 says "View refused" with the reason for the rest.
 
+The layout components (`Column`, `Row`) of a view are at most `layouts` (48), in the gateway and
+in the app, and the `ui_catalog` tool's description lists the components the catalog declares.
+
 An SVG drawing holds drawing elements (`svg`, `g`, `defs`, `title`, `desc`, `path`, `rect`,
 `circle`, `ellipse`, `line`, `polyline`, `polygon`, `text`, `tspan`, `linearGradient`,
 `radialGradient`, `stop`, `clipPath`), their geometry and presentation attributes and `id`,

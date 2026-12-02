@@ -103,7 +103,7 @@ pub(crate) fn listed(limits: &views::ViewLimits) -> Value {
         })))
         .chain(std::iter::once(json!({
             "name": views::CATALOG_TOOL,
-            "description": views::CATALOG_DESCRIPTION,
+            "description": views::catalog_description(),
             "inputSchema": tools::object(&[], &[]),
             "annotations": {"readOnlyHint": true, "openWorldHint": false}
         })))
