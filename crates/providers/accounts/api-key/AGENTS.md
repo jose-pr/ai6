@@ -64,5 +64,6 @@ configuration; every key has a default:
   ai6-account-api-key` builds into `target/<profile>/`; run it, not a single test binary built by hand.
 - After renaming or removing a provider library, clean the plugin directory: a Station loads every provider library it
   finds.
-- Today the provider runs beside the Claude Code and Codex built-in providers, which still list these kinds at the
-  pinned coqui-acp revision; a later coqui-acp drops them there, and then only this provider serves them.
+- The Claude Code and Codex built-in providers no longer list these kinds (coqui-acp `c13a92a`): they refuse every call
+  for them with `GUATIAO_ERR_BAD_VALUE`, so this provider is the only one that serves them. Their `accounts::catalog()`,
+  `apply` and `read_limits` still know the kinds, which AI6 uses to apply a key to a Run.
