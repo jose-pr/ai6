@@ -5986,6 +5986,14 @@ mod tests {
     }
 
     #[test]
+    fn the_version_one_station_response_round_trips() {
+        let response =
+            include_str!("../../universal-exports/tests/fixtures/station-board.json").trim_end();
+        let board: StationBoard = serde_json::from_str(response).unwrap();
+        assert_eq!(serde_json::to_string(&board).unwrap(), response);
+    }
+
+    #[test]
     fn a_mission_shows_its_name_and_issue_as_data_and_its_runs_apart() {
         let mission: BoardMission = serde_json::from_value(serde_json::json!({
             "operation_id": "ai6",

@@ -48,6 +48,8 @@ pub mod source_items;
 pub mod sources;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 pub mod sql;
+#[cfg(test)]
+mod station_rows;
 pub mod store;
 #[cfg(test)]
 mod stored_rows;

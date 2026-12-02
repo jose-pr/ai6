@@ -1,0 +1,289 @@
+{
+  "agent_clearances": {
+    "G": {
+      "007": {
+        "clearance": "desk",
+        "configured": "field",
+        "aliases": [
+          "Bond"
+        ],
+        "unreadable": true
+      },
+      "008": {
+        "clearance": "field",
+        "configured": "field",
+        "aliases": []
+      }
+    }
+  },
+  "agent_roles": [
+    {
+      "id": "case",
+      "purpose": "work",
+      "policy": "report"
+    }
+  ],
+  "agents_weakened": [
+    "example"
+  ],
+  "assistant_weakened": [
+    "example"
+  ],
+  "bootstrap_weakened": [
+    "example"
+  ],
+  "cables_weakened": [
+    "example"
+  ],
+  "capacity": 2,
+  "charges": [
+    {
+      "scope": "global",
+      "last_turn_ended": 2.0,
+      "age_secs": 3.0
+    }
+  ],
+  "config": {
+    "revision": "9007199254740993",
+    "needs_restart": [
+      "theater"
+    ]
+  },
+  "controls": {
+    "processed": 2,
+    "failed_back": 1,
+    "heartbeat": 3.0
+  },
+  "declined": {
+    "old": 20.0
+  },
+  "degraded": [
+    {
+      "kind": "source-poll",
+      "subject": "work",
+      "reason": "unreachable"
+    }
+  ],
+  "failed_starts": [
+    {
+      "mission_id": "failed",
+      "operation_id": "G",
+      "agent": "007",
+      "reason": "start failed"
+    }
+  ],
+  "found_libraries": [
+    {
+      "file": "sample.so",
+      "digest": "sha256:library",
+      "kinds": [],
+      "verdict": "unpinned",
+      "signed": false
+    }
+  ],
+  "handlers": [
+    "codex"
+  ],
+  "head_of_station": {
+    "station": "s",
+    "at": 4,
+    "summary": "ready",
+    "findings": []
+  },
+  "host": "h",
+  "intake_non_default": [
+    "example"
+  ],
+  "issues_weakened": [
+    "Operation \"G\" example"
+  ],
+  "labels": {},
+  "models": [
+    {
+      "source": "team/a",
+      "pool": "team",
+      "account": "a",
+      "handler": "codex",
+      "at": 2.0,
+      "options": {
+        "models": {
+          "state": "known",
+          "value": [
+            {
+              "id": "m",
+              "name": null,
+              "description": null,
+              "efforts": [
+                "low"
+              ]
+            }
+          ]
+        },
+        "efforts": {
+          "state": "unknown",
+          "reason": "not said"
+        },
+        "modes": {
+          "state": "not_supported"
+        },
+        "config": {
+          "state": "not_supported"
+        },
+        "sessions": {
+          "state": "not_supported"
+        }
+      }
+    }
+  ],
+  "operation_lineage": {
+    "G": []
+  },
+  "operation_names": {},
+  "operation_policies": {
+    "G": {
+      "operation": "G",
+      "station_labels": {},
+      "stations": [],
+      "theater": null,
+      "checkout": false,
+      "agents": [],
+      "placement": "spread",
+      "scorecard": {
+        "window_days": 3,
+        "small_sample": 2
+      },
+      "retention": {
+        "settled_missions": null,
+        "max_per_pass": 7
+      }
+    }
+  },
+  "operations": [
+    "G"
+  ],
+  "orphaned": [
+    "lost"
+  ],
+  "overlays": [
+    {
+      "name": "tools",
+      "digest": "sha256:tree",
+      "skills": [
+        "check"
+      ],
+      "has_bin": true,
+      "has_python": false,
+      "at": 3.0
+    }
+  ],
+  "peers_weakened": [
+    "example"
+  ],
+  "platform": "linux",
+  "plugins_weakened": [
+    "example"
+  ],
+  "process_id": 7,
+  "providers": [
+    {
+      "id": "pipe",
+      "name": "Pipe",
+      "version": "1",
+      "kinds": [
+        "terminal"
+      ],
+      "schema": {
+        "type": "object"
+      },
+      "digest": "sha256:schema"
+    }
+  ],
+  "queue": [
+    {
+      "mission_id": "queued",
+      "operation_id": "G",
+      "agent": null,
+      "state": "queued",
+      "failures": 1,
+      "retry_in_secs": 5.0,
+      "waiting": null
+    }
+  ],
+  "resource_limits": {
+    "min_free_memory_mb": 100,
+    "max_cpu_percent": 90
+  },
+  "resources": {
+    "cpu_percent": 20.0,
+    "memory_total_mb": 2048,
+    "memory_available_mb": 1024,
+    "sampled_at": 4
+  },
+  "retirements": [
+    {
+      "agent": "008",
+      "retire_on": "2030-01-01",
+      "on_retire": "retired",
+      "status": "retired"
+    }
+  ],
+  "roles": [
+    "execution"
+  ],
+  "runnable_operations": [
+    "G"
+  ],
+  "running": 1,
+  "secrets_weakened": [
+    "example"
+  ],
+  "sessions": {
+    "running": 2,
+    "progressing": 1
+  },
+  "settings_status": [
+    {
+      "class": "configured",
+      "text": "set",
+      "operation": "G"
+    }
+  ],
+  "source_facts": {
+    "G": {
+      "source": {
+        "provider": "git",
+        "web": null,
+        "project": null,
+        "intake_labels": []
+      }
+    }
+  },
+  "source_polls": [
+    {
+      "source": "G/source",
+      "every": 2.0,
+      "last_completed": 3.0,
+      "state": "ok",
+      "failed": null,
+      "cursor_updated": 1.0,
+      "cursor_age_secs": 4.0
+    }
+  ],
+  "theaters": [
+    {
+      "id": "local",
+      "access": "local",
+      "labels": {},
+      "agents": "auto",
+      "egress": "direct"
+    }
+  ],
+  "tls_weakened": [
+    "example"
+  ],
+  "waiting_missions": [
+    "waiting"
+  ],
+  "station": "hq",
+  "seen": 4102444800.0
+}

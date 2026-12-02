@@ -762,3 +762,48 @@ async fn pending_requests_are_capped_per_station_apart_from_the_per_person_cap()
     assert_eq!(refused.len(), 1, "{refused:?}");
     assert!(refused[0].contains("for this Station"), "{refused:?}");
 }
+
+#[tokio::test]
+async fn the_v1_stations_response_keeps_the_same_json() {
+    let served = served_configured(
+        r#"
+        [role.reader]
+        actions = ["station.read", "mission.read"]
+        [[rule]]
+        subject = "person:operator-007"
+        scope = "*"
+        role = "reader"
+        "#,
+        None,
+        None,
+        |gateway| gateway,
+    )
+    .await;
+    let path = served.registry.root().join("stations");
+    std::fs::remove_file(path.join("worker.json")).unwrap();
+    let row = include_str!("../../ai6/src/directorates/registry/fixtures/station-full.json");
+    std::fs::write(path.join("hq.json"), row).unwrap();
+
+    let read = || async {
+        reqwest::Client::new()
+            .get(format!("{}/v1/stations", served.base))
+            .bearer_auth(&served.operator)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .text()
+            .await
+            .unwrap()
+    };
+    let expected = include_str!("../tests/fixtures/station-board.json").trim_end();
+    assert_eq!(read().await, expected);
+    let wrong_shape =
+        include_str!("../../ai6/src/directorates/registry/fixtures/station-malformed.json");
+    std::fs::write(path.join("hq.json"), wrong_shape).unwrap();
+    assert_eq!(
+        read().await,
+        expected.replace(r#""capacity":2"#, r#""capacity":0"#)
+    );
+}
