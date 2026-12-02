@@ -1,6 +1,7 @@
 //! The file-backed Registry store: the brief queue, leases, Station check-ins, the
 //! Headquarters lease, audit records and access tokens.
 
+use crate::TimelineDetailKey;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::fs::{File, OpenOptions};
@@ -3913,15 +3914,18 @@ pub(super) fn cable_sent_event(cable: &Cable) -> TimelineEvent {
     )
     .station(cable.sender_station())
     .actor(cable.sender_agent())
-    .detail("cable", cable.id())
+    .detail(TimelineDetailKey::Cable, cable.id())
     .detail(
-        "scope",
+        TimelineDetailKey::Scope,
         serde_json::to_value(cable.target().scope())
             .ok()
             .and_then(|scope| scope.as_str().map(str::to_owned))
             .unwrap_or_default(),
     )
-    .detail("recipients", cable.recipients().len().to_string());
+    .detail(
+        TimelineDetailKey::Recipients,
+        cable.recipients().len().to_string(),
+    );
     if let Some(mission) = cable.mission_id() {
         event = event.mission(mission);
     }
@@ -5399,8 +5403,8 @@ mod tests {
             ("cable", "sent")
         );
         assert_eq!(events[0].actor.as_deref(), Some("007"));
-        assert_eq!(events[0].detail["cable"], "cable-1");
-        assert_eq!(events[0].detail["recipients"], "1");
+        assert_eq!(events[0].detail[TimelineDetailKey::Cable], "cable-1");
+        assert_eq!(events[0].detail[TimelineDetailKey::Recipients], "1");
         assert!(
             !serde_json::to_string(&events)
                 .unwrap()

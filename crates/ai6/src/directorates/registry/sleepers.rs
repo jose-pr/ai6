@@ -7,6 +7,7 @@
 //! Registry accepts it once. An event Sleeper's key is derived from the event's item and the
 //! revision of it the Source saw, so it fires once per event in the same way.
 
+use crate::TimelineDetailKey;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
@@ -1075,7 +1076,7 @@ impl SleeperStore for FileRegistry {
         self.write_atomic(&self.sleeper_path(operation, name), &bytes)?;
         let event = TimelineEvent::new("sleeper", "authorized", operation, at as f64)
             .actor(authorized_by)
-            .detail("sleeper", name);
+            .detail(TimelineDetailKey::Sleeper, name);
         // The approval stands either way; its timeline entry is a record, not a condition.
         let _ = record_event_locked(self, &event);
         Ok(())
@@ -1101,7 +1102,7 @@ impl SleeperStore for FileRegistry {
             Ok(()) => {
                 if let Ok(at) = unix_time() {
                     let event = TimelineEvent::new("sleeper", "revoked", operation, at)
-                        .detail("sleeper", name);
+                        .detail(TimelineDetailKey::Sleeper, name);
                     let _ = record_event_locked(self, &event);
                 }
                 Ok(true)
@@ -1129,7 +1130,7 @@ impl SleeperStore for FileRegistry {
         let kind = if disabled { "disabled" } else { "enabled" };
         let event = TimelineEvent::new("sleeper", kind, operation, at as f64)
             .actor(by)
-            .detail("sleeper", name);
+            .detail(TimelineDetailKey::Sleeper, name);
         let _ = record_event_locked(self, &event);
         Ok(true)
     }
@@ -2053,7 +2054,10 @@ pub(super) mod tests {
         assert_eq!(
             events
                 .iter()
-                .map(|event| (event.action.as_str(), event.detail["sleeper"].as_str()))
+                .map(|event| (
+                    event.action.as_str(),
+                    event.detail[TimelineDetailKey::Sleeper].as_str()
+                ))
                 .collect::<Vec<_>>(),
             [("authorized", "deps"), ("revoked", "deps")]
         );

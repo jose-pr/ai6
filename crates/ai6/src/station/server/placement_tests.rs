@@ -1,6 +1,7 @@
 //! Briefs that find no place, harnesses that cannot start, a model sweep beside the check-in
 //! beat, and Missions withdrawn, cancelled or retried from outside their Station.
 
+use crate::TimelineDetailKey;
 use std::path::Path;
 
 use guatiao::library::{Object, ProviderError};
@@ -151,8 +152,14 @@ fn waiting_events(state: &DaemonState) -> Vec<TimelineEvent> {
 fn waits_for(state: &DaemonState, key: &str) -> Vec<String> {
     waiting_events(state)
         .into_iter()
-        .filter(|event| event.detail.get("brief").map(String::as_str) == Some(key))
-        .filter_map(|event| event.detail.get("reason").cloned())
+        .filter(|event| {
+            event
+                .detail
+                .get(TimelineDetailKey::Brief)
+                .map(String::as_str)
+                == Some(key)
+        })
+        .filter_map(|event| event.detail.get(TimelineDetailKey::Reason).cloned())
         .collect()
 }
 

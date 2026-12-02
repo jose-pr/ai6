@@ -10,6 +10,7 @@
 //! provenance, placed like any other, started as a Chief of Staff review is. Its final message is
 //! read for a vote and nothing else.
 
+use crate::TimelineDetailKey;
 use std::collections::BTreeMap;
 
 use axum::Json;
@@ -317,8 +318,8 @@ fn open_review(
                     &written,
                     "opened",
                     &[
-                        ("policy", written.policy_name.clone()),
-                        ("iteration", written.iteration.to_string()),
+                        (TimelineDetailKey::Policy, written.policy_name.clone()),
+                        (TimelineDetailKey::Iteration, written.iteration.to_string()),
                     ],
                 );
                 return;
@@ -349,9 +350,9 @@ fn note_choice(state: &DaemonState, mission: &Mission, gate: ReviewGate, applied
             mission_id,
             "ignored",
             &[
-                ("gate", gate.as_str().to_owned()),
-                ("named", text(state, &ignored.named)),
-                ("why", text(state, &ignored.why)),
+                (TimelineDetailKey::Gate, gate.as_str().to_owned()),
+                (TimelineDetailKey::Named, text(state, &ignored.named)),
+                (TimelineDetailKey::Why, text(state, &ignored.why)),
             ],
         );
     }
@@ -387,10 +388,10 @@ fn note_choice(state: &DaemonState, mission: &Mission, gate: ReviewGate, applied
             mission_id,
             "weakened",
             &[
-                ("gate", gate.as_str().to_owned()),
-                ("from", text(state, weakens)),
-                ("to", text(state, chosen)),
-                ("by", text(state, &by)),
+                (TimelineDetailKey::Gate, gate.as_str().to_owned()),
+                (TimelineDetailKey::From, text(state, weakens)),
+                (TimelineDetailKey::To, text(state, chosen)),
+                (TimelineDetailKey::By, text(state, &by)),
             ],
         );
     }
@@ -408,8 +409,8 @@ fn note_refusal(state: &DaemonState, mission: &Mission, gate: ReviewGate, why: &
         mission_id,
         "waiting",
         &[
-            ("gate", gate.as_str().to_owned()),
-            ("why", text(state, why)),
+            (TimelineDetailKey::Gate, gate.as_str().to_owned()),
+            (TimelineDetailKey::Why, text(state, why)),
         ],
     );
 }
@@ -545,7 +546,12 @@ fn round(state: &DaemonState, mission_id: &str, gate: Option<ReviewGate>) -> Opt
                             "ai6: Mission {mission_id:?}: its {gate} review waits for a panel: \
                              {why}"
                         );
-                        record(state, &review, "waiting", &[("why", text(state, &why))]);
+                        record(
+                            state,
+                            &review,
+                            "waiting",
+                            &[(TimelineDetailKey::Why, text(state, &why))],
+                        );
                     }
                 }
                 return None;
@@ -675,7 +681,7 @@ fn round(state: &DaemonState, mission_id: &str, gate: Option<ReviewGate>) -> Opt
         }
     }
     for (action, detail) in then {
-        let details = [("detail", text(state, &detail))];
+        let details = [(TimelineDetailKey::Detail, text(state, &detail))];
         record(
             state,
             &review,
@@ -868,10 +874,10 @@ fn ask(state: &DaemonState, review: &MissionReview, reviewer: &Reviewer) {
         review,
         "asked",
         &[
-            ("agent", text(state, &reviewer.agent)),
-            ("model", text(state, &reviewer.model)),
-            ("seat", reviewer.seat.to_string()),
-            ("round", review.round.to_string()),
+            (TimelineDetailKey::Agent, text(state, &reviewer.agent)),
+            (TimelineDetailKey::Model, text(state, &reviewer.model)),
+            (TimelineDetailKey::Seat, reviewer.seat.to_string()),
+            (TimelineDetailKey::Round, review.round.to_string()),
         ],
     );
 }
@@ -997,13 +1003,13 @@ fn record_vote(state: &DaemonState, target: &PanelTarget, mission: &Mission, ans
                 &review,
                 "vote",
                 &[
-                    ("agent", self::text(state, &agent)),
-                    ("model", self::text(state, &model)),
-                    ("weight", weight.to_string()),
-                    ("round", target.round.to_string()),
-                    ("iteration", target.iteration.to_string()),
-                    ("vote", answer_vote.as_str().to_owned()),
-                    ("reasons", self::text(state, &joined)),
+                    (TimelineDetailKey::Agent, self::text(state, &agent)),
+                    (TimelineDetailKey::Model, self::text(state, &model)),
+                    (TimelineDetailKey::Weight, weight.to_string()),
+                    (TimelineDetailKey::Round, target.round.to_string()),
+                    (TimelineDetailKey::Iteration, target.iteration.to_string()),
+                    (TimelineDetailKey::Vote, answer_vote.as_str().to_owned()),
+                    (TimelineDetailKey::Reasons, self::text(state, &joined)),
                 ],
             );
             audit(
@@ -1589,10 +1595,15 @@ pub(super) fn note_naming(state: &DaemonState, mission_id: &str) {
 }
 
 /// Writes one timeline event of a review.
-fn record(state: &DaemonState, review: &MissionReview, action: &str, details: &[(&str, String)]) {
+fn record(
+    state: &DaemonState,
+    review: &MissionReview,
+    action: &str,
+    details: &[(TimelineDetailKey, String)],
+) {
     let mut all = vec![
-        ("gate", review.gate.as_str().to_owned()),
-        ("iteration", review.iteration.to_string()),
+        (TimelineDetailKey::Gate, review.gate.as_str().to_owned()),
+        (TimelineDetailKey::Iteration, review.iteration.to_string()),
     ];
     all.extend(details.iter().cloned());
     record_event(state, &review.operation, &review.mission_id, action, &all);
@@ -1603,7 +1614,7 @@ fn record_event(
     operation: &str,
     mission_id: &str,
     action: &str,
-    details: &[(&str, String)],
+    details: &[(TimelineDetailKey, String)],
 ) {
     let mut event = TimelineEvent::new(
         REVIEW_EVENT,
@@ -1614,7 +1625,7 @@ fn record_event(
     .station(state.station_id.clone())
     .mission(mission_id);
     for (key, value) in details {
-        event = event.detail(*key, value.clone());
+        event = event.detail(key.clone(), value.clone());
     }
     if let Err(error) = state.intake.record_event(&event) {
         eprintln!("ai6: review timeline event was not recorded: {error}");

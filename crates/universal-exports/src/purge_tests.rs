@@ -2,6 +2,7 @@
 //! is not settled is refused, the audit is written before the effect, and what goes is gone
 //! from the Registry and from the board.
 
+use ai6::TimelineDetailKey;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -230,8 +231,14 @@ async fn a_settled_mission_is_deleted_audited_and_gone_from_the_board() {
         .filter(|event| event.action == "delete.done")
         .collect();
     assert_eq!(events.len(), 1);
-    assert_eq!(events[0].detail["handle"], mission.handle.as_str());
-    assert!(events[0].detail["removed"].contains("runs=1"), "{events:?}");
+    assert_eq!(
+        events[0].detail[TimelineDetailKey::Handle],
+        mission.handle.as_str()
+    );
+    assert!(
+        events[0].detail[TimelineDetailKey::Removed].contains("runs=1"),
+        "{events:?}"
+    );
 }
 
 #[tokio::test]

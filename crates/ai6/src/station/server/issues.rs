@@ -8,6 +8,8 @@
 //! Everything an Agent writes passes [`outbound::check`], and what changes an issue's state or
 //! assignees, or what an exposed Run posts, waits for a person's green ink.
 
+#[cfg(test)]
+use crate::TimelineDetailKey;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -2217,10 +2219,17 @@ mod tests {
                         event.action.as_str(),
                         "comment.reviewed" | "comment.refused"
                     )
-                    && event.detail.get("publisher").map(String::as_str) == Some("relay")
-                    && event.detail.contains_key("draft_sha256")
+                    && event
+                        .detail
+                        .get(TimelineDetailKey::Publisher)
+                        .map(String::as_str)
+                        == Some("relay")
+                    && event.detail.get(TimelineDetailKey::DraftSha256).is_some()
                     && (event.action != "comment.reviewed"
-                        || event.detail.contains_key("published_sha256"))
+                        || event
+                            .detail
+                            .get(TimelineDetailKey::PublishedSha256)
+                            .is_some())
             }),
             "publication decision must audit draft and publisher: {events:?}"
         );

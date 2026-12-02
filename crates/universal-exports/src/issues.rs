@@ -7,6 +7,7 @@
 //! `issue.create`) on the Operation. A person's writes go out under the Operation's identity with
 //! a footer naming them, and need no green ink: the action is the permission.
 
+use ai6::TimelineDetailKey;
 use std::sync::Arc;
 
 use ai6::directorates::m::issues::{IssuePolicy, is_ready_label};
@@ -375,7 +376,7 @@ async fn record(
     };
     let mut event = TimelineEvent::new("issue", action, operation.to_string(), at)
         .actor(format!("person:{}", person.id))
-        .detail("issue", target);
+        .detail(TimelineDetailKey::Issue, target);
     if let Some(mission) = mission {
         event = event.mission(mission.to_owned());
     }
@@ -1126,8 +1127,8 @@ pub(crate) async fn reject(
         )
         .mission(decided.mission_id.clone())
         .actor(format!("person:{}", person.id))
-        .detail("proposal", id)
-        .detail("reason", reason);
+        .detail(TimelineDetailKey::Proposal, id)
+        .detail(TimelineDetailKey::Reason, reason);
         let store = registry.clone();
         blocking(move || {
             let _ = store.record_event(&event);

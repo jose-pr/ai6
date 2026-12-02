@@ -5,6 +5,7 @@
 //! over the panel, so it is audited with the reason and recorded on the Operation's timeline. The
 //! Station holding the Mission acts on it at its next round, as it would on the panel's decision.
 
+use ai6::TimelineDetailKey;
 use std::sync::Arc;
 
 use ai6::directorates::m::review::{ReviewGate, Reviewer, Vote};
@@ -361,8 +362,8 @@ pub(crate) async fn overrule(
     let event = TimelineEvent::new("review", "overruled", operation.to_string(), at)
         .mission(mission_id.as_str())
         .actor(person.id.clone())
-        .detail("gate", gate.as_str())
-        .detail("decision", decision.as_str());
+        .detail(TimelineDetailKey::Gate, gate.as_str())
+        .detail(TimelineDetailKey::Decision, decision.as_str());
     tokio::task::spawn_blocking(move || {
         registry.record_audit(&audit)?;
         let _ = registry.record_event(&event);

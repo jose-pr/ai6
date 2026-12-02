@@ -1,6 +1,7 @@
 //! The harness policy on the Station: whether a Run's harness may load the configuration
 //! its working directory carries.
 
+use crate::TimelineDetailKey;
 use std::path::PathBuf;
 
 use super::DaemonState;
@@ -84,9 +85,9 @@ fn record(
     let mut event = TimelineEvent::new(TIMELINE_KIND, action, operation, state.clock.now() as f64)
         .station(state.station_id.clone())
         .mission(mission_id)
-        .detail("manifest", manifest);
+        .detail(TimelineDetailKey::Manifest, manifest);
     if let Some(reason) = &decision.refused {
-        event = event.detail("reason", reason.clone());
+        event = event.detail(TimelineDetailKey::Reason, reason.clone());
     }
     if let Err(error) = state.intake.record_event(&event) {
         eprintln!("ai6: harness timeline event was not recorded: {error}");
@@ -143,7 +144,7 @@ mod tests {
             .iter()
             .find(|event| event.action == "project-settings-pinned")
             .expect("the match is recorded with its manifest");
-        assert_eq!(pinned.detail["manifest"], pin.to_string());
+        assert_eq!(pinned.detail[TimelineDetailKey::Manifest], pin.to_string());
         let ignored = events
             .iter()
             .find(|event| {
@@ -152,12 +153,12 @@ mod tests {
             })
             .unwrap();
         assert!(
-            ignored.detail["reason"].contains(&format!("expected {pin}")),
+            ignored.detail[TimelineDetailKey::Reason].contains(&format!("expected {pin}")),
             "{:?}",
             ignored.detail
         );
         assert_eq!(
-            ignored.detail["manifest"],
+            ignored.detail[TimelineDetailKey::Manifest],
             refused.manifest.unwrap().to_string()
         );
     }

@@ -7,6 +7,7 @@
 //! before starting), the briefs no Station has taken (with the reason placement last noted on
 //! the timeline), and nothing else. Only what the person may read in an Operation is listed.
 
+use ai6::TimelineDetailKey;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
@@ -94,8 +95,10 @@ fn read(
             let mut reasons = HashMap::new();
             for event in registry.timeline_events(&operation)? {
                 if event.action == "waiting"
-                    && let (Some(key), Some(reason)) =
-                        (event.detail.get("brief"), event.detail.get("reason"))
+                    && let (Some(key), Some(reason)) = (
+                        event.detail.get(TimelineDetailKey::Brief),
+                        event.detail.get(TimelineDetailKey::Reason),
+                    )
                 {
                     reasons.insert(key.clone(), (event.at, reason.clone()));
                 }

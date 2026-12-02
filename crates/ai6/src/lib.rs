@@ -266,7 +266,7 @@ pub use directorates::registry::store::{
     AuditRecord, Brief, BriefSearch, DEFAULT_LEASE, FileRegistry, FiledBrief, HeadquartersLease,
     Lease, LeaseRecovery, MissionProposal, Reentry, StationRecord, StationSettings,
 };
-pub use directorates::registry::timeline::TimelineEvent;
+pub use directorates::registry::timeline::{TimelineDetail, TimelineDetailKey, TimelineEvent};
 pub use directorates::registry::tracker::{
     IssueSpec, PostedComment, REVIEW_REPLY_PREFIX, Reply, ReplyBatch, ReplyPoll, SourceBoard,
     SourceRead, SourceReadAnswer, SourceReadComment, SourceReadItem, Tracker, TrackerCapabilities,

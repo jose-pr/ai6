@@ -1,6 +1,7 @@
 //! The retention purge: what a pass removes, what it audits, how far it goes and which Station
 //! runs it.
 
+use crate::TimelineDetailKey;
 use std::time::Duration;
 
 use super::super::tests::test_state;
@@ -136,8 +137,8 @@ fn old_settled_missions_go_and_newer_or_working_ones_stay(store: &dyn Store) {
         .filter(|event| event.action == "retention.done")
         .collect();
     assert_eq!(events.len(), 1, "{events:?}");
-    assert_eq!(events[0].detail["missions"], "2");
-    assert_eq!(events[0].detail["pass"], audit[0].id);
+    assert_eq!(events[0].detail[TimelineDetailKey::Missions], "2");
+    assert_eq!(events[0].detail[TimelineDetailKey::Pass], audit[0].id);
 
     // The next pass finds nothing and writes nothing.
     tend(&hq, true);

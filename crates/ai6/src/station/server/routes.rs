@@ -7,6 +7,7 @@
 //! place, and the one that loses tries again. A route with no pool gets an account of its own
 //! that hands over nothing, so a limit on it is seen by every Station.
 
+use crate::TimelineDetailKey;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -577,12 +578,12 @@ pub(super) fn record_chosen(
         .station(state.station_id.clone())
         .mission(mission)
         .actor(agent)
-        .detail("handler", route.handler.as_str());
+        .detail(TimelineDetailKey::Handler, route.handler.as_str());
     if let Some(model) = &route.model {
-        event = event.detail("model", model.as_str());
+        event = event.detail(TimelineDetailKey::Model, model.as_str());
     }
     if let Some(pool) = &route.pool {
-        event = event.detail("pool", pool.as_str());
+        event = event.detail(TimelineDetailKey::Pool, pool.as_str());
     }
     if let Err(error) = state.intake.record_event(&event) {
         eprintln!("ai6: route of Mission {mission:?} was not recorded on the timeline: {error}");

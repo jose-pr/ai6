@@ -7,10 +7,11 @@
 //! decisions, Agent role, quarantine and Station settings changes). Live terminal frames
 //! are never part of it.
 
+use ai6::TimelineDetailKey;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use ai6::{AuditRecord, AuthorizationRequest, Authorizer, TimelineEvent};
+use ai6::{AuditRecord, AuthorizationRequest, Authorizer, TimelineDetail, TimelineEvent};
 use ai6_diptel::{MissionId, OperationId};
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -32,7 +33,7 @@ const MISSION_AUDITS: [&str; 6] = [
 
 /// One entry of an Operation's activity timeline: metadata only.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TimelineItem {
     /// Stable identity: `event:<id>` for an activity event, `audit:<id>` for an audit record.
     pub id: String,
@@ -58,12 +59,12 @@ pub struct TimelineItem {
     /// An audit record's target: a Mission, proposal, role, Agent or setting name.
     pub target: Option<String>,
     /// Further safe identifiers and names.
-    pub detail: BTreeMap<String, String>,
+    pub detail: TimelineDetail,
 }
 
 /// One page of a timeline, newest first.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TimelinePage {
     /// The Operation.
     pub operation_id: String,
@@ -112,7 +113,12 @@ fn from_event(event: TimelineEvent, chars: usize) -> TimelineItem {
         detail: event
             .detail
             .iter()
-            .map(|(key, value)| (clean(key, chars), clean(value, chars)))
+            .map(|(key, value)| {
+                (
+                    TimelineDetailKey::from_name(clean(key.as_str(), chars)),
+                    clean(value, chars),
+                )
+            })
             .collect(),
     }
 }
@@ -138,7 +144,7 @@ fn from_audit(record: &AuditRecord, operation: &str, chars: usize) -> TimelineIt
         run_id: None,
         actor: clean_option(Some(&record.actor), chars),
         target: clean_option(Some(&record.target), chars),
-        detail: BTreeMap::new(),
+        detail: TimelineDetail::default(),
     }
 }
 
@@ -210,15 +216,9 @@ pub(crate) async fn operation_timeline(
             .map_err(|_| ApiError::internal())?
             .into_iter()
             .filter(|station| {
-                station
-                    .info()
-                    .get("operations")
-                    .and_then(serde_json::Value::as_array)
-                    .is_some_and(|operations| {
-                        operations
-                            .iter()
-                            .any(|value| value.as_str() == Some(&operation))
-                    })
+                ai6_diptel::station::CheckIn::read(station.info())
+                    .operations
+                    .contains(&operation)
             })
             .map(|station| format!("station:{}", station.station()))
             .collect::<BTreeSet<_>>();
@@ -311,19 +311,19 @@ pub(crate) async fn record_control(gateway: &Gateway, status: &ControlStatus) {
     .station(status.station_id.clone())
     .mission(status.mission_id.clone())
     .actor(status.requested_by.clone())
-    .detail("control", status.control_id.clone());
+    .detail(TimelineDetailKey::Control, status.control_id.clone());
     if let Some(run) = &status.run_id {
         event = event.run(run.clone());
     }
     if let Some(agent) = &status.agent {
-        event = event.detail("agent", agent.clone());
+        event = event.detail(TimelineDetailKey::Agent, agent.clone());
     }
     if let Some(state) = &status.state {
-        event = event.detail("state", state.clone());
+        event = event.detail(TimelineDetailKey::State, state.clone());
     }
     if let Some(reason) = &status.reason {
         event = event.detail(
-            "reason",
+            TimelineDetailKey::Reason,
             clean(reason, gateway.config.unex().timeline.text_chars.or_max()),
         );
     }
@@ -567,5 +567,21 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn version_one_timeline_detail_keeps_its_wire_bytes() {
+        let stored = r#"{"id":"fixed","at":1.0,"kind":"control","action":"cancel.applied","operation":"G","mission":"m-1","detail":{"agent":"ada","control":"c-1","state":"abandoned"}}"#;
+        let event: TimelineEvent = serde_json::from_str(stored).unwrap();
+        assert_eq!(serde_json::to_string(&event).unwrap(), stored);
+
+        let served = served().await;
+        served.registry.record_event(&event).unwrap();
+        let response = timeline(&served, &served.viewer, "?mission=m-1").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let fixture = r#"{"operation_id":"G","items":[{"id":"event:fixed","at":1.0,"kind":"control","action":"cancel.applied","operation_id":"G","station_id":null,"mission_id":"m-1","handle":null,"run_id":null,"actor":null,"target":null,"detail":{"agent":"ada","control":"c-1","state":"abandoned"}}],"next_cursor":null}"#;
+        assert_eq!(response.text().await.unwrap(), fixture);
+        let page: super::TimelinePage = serde_json::from_str(fixture).unwrap();
+        assert_eq!(serde_json::to_string(&page).unwrap(), fixture);
     }
 }

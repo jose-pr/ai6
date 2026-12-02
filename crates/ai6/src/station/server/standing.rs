@@ -4,6 +4,7 @@
 //! supersedes it.
 
 use super::{DaemonState, is_terminal_state, run_hold};
+use crate::TimelineDetailKey;
 use crate::directorates::m::mission::{Mission, MissionState};
 use crate::directorates::m::vetting::sleeper_of;
 use crate::directorates::registry::bona_fides::Origin;
@@ -120,8 +121,8 @@ pub(super) fn resume_from(
     if let Some(operation) = operation {
         let event = TimelineEvent::new("sleeper", action, operation, state.clock.now() as f64)
             .mission(mission_id)
-            .detail("window", run.window.clone())
-            .detail("detail", detail);
+            .detail(TimelineDetailKey::Window, run.window.clone())
+            .detail(TimelineDetailKey::Detail, detail);
         let _ = state.intake.record_event(&event);
     }
     found
@@ -163,9 +164,9 @@ pub(super) fn note_shortened(
     };
     let mut event = TimelineEvent::new(kind, step.word(), operation, state.clock.now() as f64)
         .mission(mission_id)
-        .detail("detail", says);
+        .detail(TimelineDetailKey::Detail, says);
     if let Some(window) = window {
-        event = event.detail("window", window.to_owned());
+        event = event.detail(TimelineDetailKey::Window, window.to_owned());
     }
     let _ = state.intake.record_event(&event);
 }
@@ -253,7 +254,7 @@ pub(super) async fn shorten_seeded(
         if let Some(operation) = operation {
             let event = TimelineEvent::new("ledger", action, operation, state.clock.now() as f64)
                 .mission(mission_id)
-                .detail("detail", detail);
+                .detail(crate::TimelineDetailKey::Detail, detail);
             let _ = state.intake.record_event(&event);
         }
     };
@@ -443,10 +444,10 @@ pub(super) fn attempt_failed(state: &DaemonState, brief: &Brief, outcome: &serde
     )
     .station(state.station_id.clone())
     .mission(brief.key())
-    .detail("sleeper", name)
-    .detail("window", window.to_owned());
+    .detail(TimelineDetailKey::Sleeper, name)
+    .detail(TimelineDetailKey::Window, window.to_owned());
     if !kept.trim().is_empty() {
-        event = event.detail("reason", kept);
+        event = event.detail(TimelineDetailKey::Reason, kept);
     }
     if let Err(error) = state.intake.record_event(&event) {
         eprintln!(
@@ -691,9 +692,9 @@ async fn supersede(state: &DaemonState, attempt: Stalled) {
     let event = TimelineEvent::new("sleeper", "superseded", &attempt.operation, at)
         .station(state.station_id.clone())
         .mission(id)
-        .detail("window", attempt.window.clone())
-        .detail("by", attempt.next.clone())
-        .detail("why", attempt.why.clone());
+        .detail(TimelineDetailKey::Window, attempt.window.clone())
+        .detail(TimelineDetailKey::By, attempt.next.clone())
+        .detail(TimelineDetailKey::Why, attempt.why.clone());
     if let Err(error) = state.intake.record_event(&event) {
         eprintln!("ai6: timeline event of Mission {id:?} was not written: {error}");
     }
@@ -1189,10 +1190,13 @@ mod tests {
         let alerts = told(&state, "attempt-failed");
         assert_eq!(alerts.len(), 1, "one alert for the run");
         assert_eq!(alerts[0].mission.as_deref(), Some(mission.as_str()));
-        assert_eq!(alerts[0].detail["sleeper"], "nightly");
-        assert_eq!(alerts[0].detail["window"], window_label(FIRST));
+        assert_eq!(alerts[0].detail[TimelineDetailKey::Sleeper], "nightly");
+        assert_eq!(
+            alerts[0].detail[TimelineDetailKey::Window],
+            window_label(FIRST)
+        );
         assert!(
-            !alerts[0].detail["reason"].contains("the model refused"),
+            !alerts[0].detail[TimelineDetailKey::Reason].contains("the model refused"),
             "the timeline keeps what a harness says out: {:?}",
             alerts[0].detail
         );
@@ -1269,7 +1273,12 @@ mod tests {
             .unwrap()
             .into_iter()
             .filter(|event| event.kind == "sleeper" && event.mission.as_deref() == Some(&mission))
-            .map(|event| (event.action, event.detail["detail"].clone()))
+            .map(|event| {
+                (
+                    event.action,
+                    event.detail[TimelineDetailKey::Detail].clone(),
+                )
+            })
             .collect();
         assert_eq!(
             said.iter()
@@ -1323,7 +1332,7 @@ mod tests {
         );
         let said = told(&state, "started");
         assert!(
-            said.last().unwrap().detail["detail"].contains("the last run failed"),
+            said.last().unwrap().detail[TimelineDetailKey::Detail].contains("the last run failed"),
             "{said:?}"
         );
         stop(&state);
@@ -1369,7 +1378,7 @@ mod tests {
             .collect();
         assert_eq!(said.len(), 1);
         assert!(
-            !said[0].detail["detail"].contains("could not be resumed"),
+            !said[0].detail[crate::TimelineDetailKey::Detail].contains("could not be resumed"),
             "{said:?}"
         );
         assert!(
@@ -1416,7 +1425,8 @@ mod tests {
         assert_eq!(taken(true), None);
         let said = told(&state, "started");
         assert!(
-            said.last().unwrap().detail["detail"].contains("on the Station"),
+            said.last().unwrap().detail[crate::TimelineDetailKey::Detail]
+                .contains("on the Station"),
             "{said:?}"
         );
         stop(&state);
@@ -1462,7 +1472,7 @@ mod tests {
             None
         );
         let said = told(&state, "started");
-        let detail = &said.last().unwrap().detail["detail"];
+        let detail = &said.last().unwrap().detail[TimelineDetailKey::Detail];
         assert!(detail.contains("1000 tokens, at or past 1000"), "{detail}");
         stop(&state);
     }

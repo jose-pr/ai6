@@ -5,6 +5,7 @@
 //! reported as a weakening, never done quietly.
 
 use super::DaemonState;
+use crate::TimelineDetailKey;
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::directorates::section_00::agent::{AgentHandler, clearance_runs_commands};
 use crate::directorates::section_00::loadout::{LoadoutSupport, RunLoadout};
@@ -87,7 +88,7 @@ pub(super) fn issue(
             )
             .station(state.station_id.clone())
             .mission(mission_id)
-            .detail("reason", line.clone());
+            .detail(TimelineDetailKey::Reason, line.clone());
             if let Err(error) = state.intake.record_event(&event) {
                 eprintln!("ai6: timeline event of Mission {mission_id:?} was not written: {error}");
             }

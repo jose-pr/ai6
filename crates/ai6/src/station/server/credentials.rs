@@ -7,6 +7,7 @@
 //! Mission holds a live green ink approval of a kind it names, once per approval, and its lease
 //! is revoked as soon as that approval expires or is revoked.
 
+use crate::TimelineDetailKey;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -1417,8 +1418,8 @@ pub(super) fn revoke_lapsed(state: &DaemonState) {
             )
             .station(state.station_id.clone())
             .mission(mission.clone())
-            .detail("secrets", names.join(","))
-            .detail("approval", approval.clone());
+            .detail(TimelineDetailKey::Secrets, names.join(","))
+            .detail(TimelineDetailKey::Approval, approval.clone());
             if let Err(error) = state.intake.record_event(&event) {
                 eprintln!("ai6: credential revocation was not recorded on the timeline: {error}");
             }
@@ -1498,9 +1499,9 @@ fn record(
             .station(state.station_id.clone())
             .mission(mission.mission_id.to_string())
             .actor(agent)
-            .detail("secrets", listed);
+            .detail(TimelineDetailKey::Secrets, listed);
     if let Some(approval) = approvals.first() {
-        event = event.detail("approval", approval.clone());
+        event = event.detail(TimelineDetailKey::Approval, approval.clone());
     }
     if let Err(error) = state.intake.record_event(&event) {
         eprintln!("ai6: credential lease was not recorded on the timeline: {error}");

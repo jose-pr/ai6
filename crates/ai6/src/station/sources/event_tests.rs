@@ -2,6 +2,7 @@
 //! Report or a brief of its own, and only an approval of the Sleeper's current definition lets
 //! it.
 
+use crate::TimelineDetailKey;
 use std::sync::Mutex;
 
 use guatiao::library::ProviderError;
@@ -83,7 +84,13 @@ fn timeline(registry: &FileRegistry, action: &str) -> Vec<String> {
         .unwrap()
         .into_iter()
         .filter(|event| event.kind == "sleeper" && event.action == action)
-        .map(|event| event.detail.get("why").cloned().unwrap_or_default())
+        .map(|event| {
+            event
+                .detail
+                .get(TimelineDetailKey::Why)
+                .cloned()
+                .unwrap_or_default()
+        })
         .collect()
 }
 

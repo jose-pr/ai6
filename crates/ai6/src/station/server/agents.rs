@@ -2,6 +2,7 @@
 //! nor retired, the clearance each works at, and counting each Mission's outcome and each
 //! incident charged to its Agent.
 
+use crate::TimelineDetailKey;
 use std::collections::BTreeMap;
 
 use super::promotion::{PROMOTION_RUN, promotion_mission, promotion_target};
@@ -394,7 +395,7 @@ fn tell(state: &DaemonState, mission: &Mission, action: &str, reason: String) {
     let event = TimelineEvent::new("mission", action, operation, state.clock.now() as f64)
         .station(state.station_id.clone())
         .mission(mission_id)
-        .detail("reason", reason);
+        .detail(TimelineDetailKey::Reason, reason);
     if let Err(error) = state.intake.record_event(&event) {
         eprintln!("ai6: timeline event of Mission {mission_id:?} was not written: {error}");
     }
@@ -416,7 +417,7 @@ pub(super) fn note_waiting(state: &DaemonState, mission: &Mission, reason: Optio
     let event = TimelineEvent::new("mission", "waiting", operation, state.clock.now() as f64)
         .station(state.station_id.clone())
         .mission(mission_id)
-        .detail("reason", reason);
+        .detail(TimelineDetailKey::Reason, reason);
     if let Err(error) = state.intake.record_event(&event) {
         eprintln!("ai6: timeline event of Mission {mission_id:?} was not written: {error}");
     }

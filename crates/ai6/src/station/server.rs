@@ -79,6 +79,7 @@ mod vetting;
 #[cfg(feature = "cables-mcp")]
 mod window_delta;
 
+use crate::TimelineDetailKey;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::future::Future;
@@ -2571,7 +2572,7 @@ async fn settle_at_restart(state: &DaemonState, mission_id: &str) -> bool {
         let event = TimelineEvent::new("mission", "dropped", &operation, state.clock.now() as f64)
             .station(state.station_id.clone())
             .mission(mission_id)
-            .detail("reason", why);
+            .detail(TimelineDetailKey::Reason, why);
         let _ = state.intake.record_event(&event);
     }
     true
@@ -3481,8 +3482,8 @@ fn record_configured_start(
     let event = TimelineEvent::new("configured", action, operation, state.clock.now() as f64)
         .station(state.station_id.clone())
         .mission(mission.mission_id.as_str())
-        .detail("theater", theater)
-        .detail("reason", reason);
+        .detail(TimelineDetailKey::Theater, theater)
+        .detail(TimelineDetailKey::Reason, reason);
     if let Err(error) = state.intake.record_event(&event) {
         eprintln!(
             "ai6: timeline event of Mission {:?} was not written: {error}",
@@ -4919,7 +4920,10 @@ fn drop_purged(state: &DaemonState) {
                 TimelineEvent::new("mission", "dropped", operation, state.clock.now() as f64)
                     .station(state.station_id.clone())
                     .mission(id)
-                    .detail("reason", "its brief was deleted from the Registry");
+                    .detail(
+                        TimelineDetailKey::Reason,
+                        "its brief was deleted from the Registry",
+                    );
             if let Err(error) = state.intake.record_event(&event) {
                 eprintln!("ai6: timeline event of Mission {id:?} was not written: {error}");
             }
@@ -4999,7 +5003,7 @@ async fn without_settled(state: &DaemonState, queued: Vec<Mission>) -> Vec<Missi
                 TimelineEvent::new("mission", "dropped", operation, state.clock.now() as f64)
                     .station(state.station_id.clone())
                     .mission(id)
-                    .detail("reason", why.clone());
+                    .detail(TimelineDetailKey::Reason, why.clone());
             if let Err(error) = state.intake.record_event(&event) {
                 eprintln!("ai6: timeline event of Mission {id:?} was not written: {error}");
             }
@@ -15786,7 +15790,7 @@ handler = \"mock-agent\"
             .collect();
         assert_eq!(told.len(), 1);
         assert_eq!(
-            told[0].detail["reason"],
+            told[0].detail[TimelineDetailKey::Reason],
             "rerouted: Agent \"007\" quarantined (turned); moved to 008"
         );
     }
@@ -16218,11 +16222,11 @@ handler = \"mock-agent\"
             .find(|event| event.kind == "configured" && event.action == "placement")
             .expect("automatic placement records its decision");
         assert!(
-            placed.detail["reason"].contains("remote-hands"),
+            placed.detail[TimelineDetailKey::Reason].contains("remote-hands"),
             "{placed:?}"
         );
         assert!(
-            placed.detail["reason"].contains("declared harness"),
+            placed.detail[TimelineDetailKey::Reason].contains("declared harness"),
             "{placed:?}"
         );
     }
@@ -16883,7 +16887,7 @@ handler = \"mock-recorder\"
             .filter(|event| event.kind == "credential")
             .collect();
         assert_eq!(leased.len(), 1);
-        assert_eq!(leased[0].detail["secrets"], "forge-token");
+        assert_eq!(leased[0].detail[TimelineDetailKey::Secrets], "forge-token");
 
         // An approval of another kind does not unlock it; a release approval does, once.
         let now = state.clock.now() as f64;
@@ -16941,8 +16945,8 @@ handler = \"mock-recorder\"
         let leased = state.intake.timeline_events("G").unwrap();
         assert!(leased.iter().any(|event| {
             event.kind == "credential"
-                && event.detail.get("approval") == Some(&release.id)
-                && event.detail["secrets"] == "forge-token,release-token"
+                && event.detail.get(TimelineDetailKey::Approval) == Some(&release.id)
+                && event.detail[TimelineDetailKey::Secrets] == "forge-token,release-token"
         }));
 
         // Single use: the same approval does not lease it again.
@@ -17079,7 +17083,7 @@ handler = \"mock-recorder\"
                     .iter()
                     .any(|event| event.kind == "credential"
                         && event.action == "revoked"
-                        && event.detail.get("approval") == Some(&request.id)),
+                        && event.detail.get(TimelineDetailKey::Approval) == Some(&request.id)),
                 "{lapse}"
             );
         }

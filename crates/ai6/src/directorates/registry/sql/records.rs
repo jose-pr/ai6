@@ -2,6 +2,7 @@
 //! quotas, quarantines, Sleeper authorizations, Station logbooks, the timeline and the
 //! usage ledger.
 
+use crate::TimelineDetailKey;
 use std::io;
 
 use super::db::Tx;
@@ -910,7 +911,7 @@ impl SleeperStore for SqlRegistry {
             .map_err(invalid_data)?;
         let event = TimelineEvent::new("sleeper", "authorized", operation, at as f64)
             .actor(authorized_by)
-            .detail("sleeper", name);
+            .detail(TimelineDetailKey::Sleeper, name);
         self.write(|tx, revision| {
             let replaced: Option<SleeperAuthorization> = tx
                 .query_opt(
@@ -969,8 +970,8 @@ impl SleeperStore for SqlRegistry {
                 &[operation.into(), name.into()],
             )? > 0;
             if removed && let Ok(at) = unix_time() {
-                let event =
-                    TimelineEvent::new("sleeper", "revoked", operation, at).detail("sleeper", name);
+                let event = TimelineEvent::new("sleeper", "revoked", operation, at)
+                    .detail(TimelineDetailKey::Sleeper, name);
                 if event.to_record(&self.current_limits().timeline).is_ok() {
                     insert_event(tx, &event, revision, &self.current_limits().timeline)?;
                 }
@@ -990,7 +991,7 @@ impl SleeperStore for SqlRegistry {
         let kind = if disabled { "disabled" } else { "enabled" };
         let event = TimelineEvent::new("sleeper", kind, operation, at as f64)
             .actor(by)
-            .detail("sleeper", name);
+            .detail(TimelineDetailKey::Sleeper, name);
         self.write(|tx, revision| {
             let approval: Option<SleeperAuthorization> = tx
                 .query_opt(

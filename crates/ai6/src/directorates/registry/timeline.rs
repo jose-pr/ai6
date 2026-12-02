@@ -15,6 +15,177 @@ use serde::{Deserialize, Serialize};
 use super::limits::TimelineLimits;
 use super::store::{FileRegistry, invalid_data};
 
+macro_rules! detail_keys {
+    ($($variant:ident = $name:literal),* $(,)?) => {
+        /// Identifiers and names recorded with an activity event.
+        #[derive(Debug, Clone)]
+        pub enum TimelineDetailKey {
+            $($variant,)*
+            /// A key already stored by another version or shortened for the viewer.
+            Other(String),
+        }
+
+        impl TimelineDetailKey {
+            /// The spelling used in stored events and the timeline response.
+            pub fn as_str(&self) -> &str {
+                match self {
+                    $(Self::$variant => $name,)*
+                    Self::Other(name) => name,
+                }
+            }
+
+            /// Reads one stored key.
+            pub fn from_name(name: String) -> Self {
+                match name.as_str() {
+                    $($name => Self::$variant,)*
+                    _ => Self::Other(name),
+                }
+            }
+        }
+    };
+}
+
+detail_keys! {
+    Account = "account",
+    Agent = "agent",
+    Approval = "approval",
+    Author = "author",
+    Body = "body",
+    Brief = "brief",
+    By = "by",
+    Cable = "cable",
+    Change = "change",
+    Comment = "comment",
+    Control = "control",
+    Decision = "decision",
+    Detail = "detail",
+    DraftSha256 = "draft_sha256",
+    Entry = "entry",
+    Event = "event",
+    Findings = "findings",
+    From = "from",
+    Gate = "gate",
+    Handle = "handle",
+    Handler = "handler",
+    Issue = "issue",
+    Item = "item",
+    Iteration = "iteration",
+    Kind = "kind",
+    Manifest = "manifest",
+    Missions = "missions",
+    Model = "model",
+    Named = "named",
+    Next = "next",
+    Note = "note",
+    Overlay = "overlay",
+    Pass = "pass",
+    Policy = "policy",
+    Pool = "pool",
+    Previous = "previous",
+    Proposal = "proposal",
+    ProposerRun = "proposer_run",
+    PublishedSha256 = "published_sha256",
+    Publisher = "publisher",
+    Reason = "reason",
+    Reasons = "reasons",
+    Recipients = "recipients",
+    Removed = "removed",
+    Report = "report",
+    Request = "request",
+    Round = "round",
+    Run = "run",
+    Scope = "scope",
+    Seat = "seat",
+    Secrets = "secrets",
+    Skipped = "skipped",
+    Sleeper = "sleeper",
+    Source = "source",
+    State = "state",
+    Step = "step",
+    Subject = "subject",
+    Target = "target",
+    Theater = "theater",
+    To = "to",
+    Tracker = "tracker",
+    Trust = "trust",
+    Until = "until",
+    Url = "url",
+    Vote = "vote",
+    Weakening = "weakening",
+    Weight = "weight",
+    Why = "why",
+    Window = "window",
+    Worst = "worst",
+}
+
+impl Serialize for TimelineDetailKey {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for TimelineDetailKey {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(Self::from_name)
+    }
+}
+
+impl PartialEq for TimelineDetailKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for TimelineDetailKey {}
+
+impl PartialOrd for TimelineDetailKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for TimelineDetailKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.as_str().cmp(other.as_str())
+    }
+}
+
+/// The bounded details of a timeline event, in version-one key order.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TimelineDetail(BTreeMap<TimelineDetailKey, String>);
+
+impl TimelineDetail {
+    /// Whether the event has any details.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// One detail by its known key.
+    pub fn get(&self, key: TimelineDetailKey) -> Option<&String> {
+        self.0.get(&key)
+    }
+
+    /// The event's details, by wire key.
+    pub fn iter(&self) -> impl Iterator<Item = (&TimelineDetailKey, &String)> {
+        self.0.iter()
+    }
+}
+
+impl FromIterator<(TimelineDetailKey, String)> for TimelineDetail {
+    fn from_iter<T: IntoIterator<Item = (TimelineDetailKey, String)>>(iter: T) -> Self {
+        Self(iter.into_iter().collect())
+    }
+}
+
+impl std::ops::Index<TimelineDetailKey> for TimelineDetail {
+    type Output = String;
+
+    fn index(&self, key: TimelineDetailKey) -> &Self::Output {
+        &self.0[&key]
+    }
+}
+
 /// One durable activity event.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -45,8 +216,8 @@ pub struct TimelineEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor: Option<String>,
     /// Further safe identifiers and names, at most 8.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub detail: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "TimelineDetail::is_empty")]
+    pub detail: TimelineDetail,
 }
 
 impl TimelineEvent {
@@ -70,7 +241,7 @@ impl TimelineEvent {
             mission: None,
             run: None,
             actor: None,
-            detail: BTreeMap::new(),
+            detail: TimelineDetail::default(),
         }
     }
 
@@ -104,8 +275,8 @@ impl TimelineEvent {
 
     /// Adds one safe detail.
     #[must_use]
-    pub fn detail(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
-        self.detail.insert(key.into(), value.into());
+    pub fn detail(mut self, key: TimelineDetailKey, value: impl Into<String>) -> Self {
+        self.detail.0.insert(key, value.into());
         self
     }
 
@@ -147,11 +318,11 @@ impl TimelineEvent {
         if !text(&self.operation) || optional.into_iter().flatten().any(|value| !text(value)) {
             return invalid("identity");
         }
-        if !limits.detail_entries.allows(self.detail.len())
+        if !limits.detail_entries.allows(self.detail.0.len())
             || self
                 .detail
                 .iter()
-                .any(|(key, value)| !name(key) || !text(value))
+                .any(|(key, value)| !name(key.as_str()) || !text(value))
         {
             return invalid("detail");
         }
@@ -322,7 +493,7 @@ mod tests {
             .run("provider-1");
         let first = TimelineEvent::new("control", "cancel.applied", "G", 1.0)
             .actor("operator-007")
-            .detail("state", "abandoned");
+            .detail(TimelineDetailKey::State, "abandoned");
         registry.record_event(&second).unwrap();
         registry.record_event(&first).unwrap();
         registry
@@ -341,7 +512,8 @@ mod tests {
             TimelineEvent::new("lifecycle", "working", "G", 0.0),
             TimelineEvent::new("lifecycle", "working", "", 1.0),
             TimelineEvent::new("lifecycle", "working", "G", 1.0).mission("m\n1"),
-            TimelineEvent::new("cable", "sent", "G", 1.0).detail("body", "x".repeat(300)),
+            TimelineEvent::new("cable", "sent", "G", 1.0)
+                .detail(TimelineDetailKey::Body, "x".repeat(300)),
         ] {
             assert_eq!(
                 registry.record_event(&event).unwrap_err().kind(),
@@ -350,7 +522,7 @@ mod tests {
         }
         let mut crowded = TimelineEvent::new("cable", "sent", "G", 1.0);
         for index in 0..=TimelineLimits::default().detail_entries.or_max() {
-            crowded = crowded.detail(format!("key{index}"), "value");
+            crowded = crowded.detail(TimelineDetailKey::Other(format!("key{index}")), "value");
         }
         assert!(registry.record_event(&crowded).is_err());
     }

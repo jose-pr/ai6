@@ -460,7 +460,7 @@ pub struct TimelineItem {
     pub run_id: Option<String>,
     pub actor: Option<String>,         // person ID or Agent codename
     pub target: Option<String>,        // an audit record's target
-    pub detail: BTreeMap<String, String>,
+    pub detail: ai6::TimelineDetail,
 }
 ```
 

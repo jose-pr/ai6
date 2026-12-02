@@ -1,6 +1,7 @@
 //! What a Mission's start and resume ask of the overlays: what its Agent's loadout and its
 //! Operation issue, and reporting what was delivered.
 
+use crate::TimelineDetailKey;
 use std::collections::BTreeMap;
 
 use super::{DaemonState, credentials};
@@ -141,9 +142,9 @@ pub(super) fn report(
                 TimelineEvent::new("overlay", "weakened", operation, state.clock.now() as f64)
                     .station(state.station_id.clone())
                     .mission(mission_id)
-                    .detail("overlay", reported.overlay.clone())
-                    .detail("weakening", id)
-                    .detail("subject", subject.clone());
+                    .detail(TimelineDetailKey::Overlay, reported.overlay.clone())
+                    .detail(TimelineDetailKey::Weakening, id)
+                    .detail(TimelineDetailKey::Subject, subject.clone());
             record(state, mission_id, &event);
         }
     }
@@ -165,7 +166,7 @@ pub(super) fn report_change(
         let event = TimelineEvent::new("overlay", "changed", operation, state.clock.now() as f64)
             .station(state.station_id.clone())
             .mission(mission_id)
-            .detail("change", change);
+            .detail(TimelineDetailKey::Change, change);
         record(state, mission_id, &event);
     }
 }

@@ -7,6 +7,7 @@
 //! removed once the Mission is over. A `config-dir` account hands the harness its directory.
 //! Timeline events and messages carry pool and account names, never a credential.
 
+use crate::TimelineDetailKey;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -487,8 +488,8 @@ fn claim_and_hand_over(
             TimelineEvent::new(TIMELINE_KIND, "claimed", operation, now)
                 .mission(mission_id)
                 .actor(agent_id)
-                .detail("account", chosen.account.to_string())
-                .detail("kind", account.kind().as_str()),
+                .detail(TimelineDetailKey::Account, chosen.account.to_string())
+                .detail(TimelineDetailKey::Kind, account.kind().as_str()),
         );
     }
     Ok(lease)
@@ -834,9 +835,9 @@ pub(super) fn reattach(state: &DaemonState, mission: &Mission, run: &RunRecord) 
             state,
             TimelineEvent::new(TIMELINE_KIND, "reclaimed", operation, now)
                 .mission(mission_id)
-                .detail("account", account.to_string())
+                .detail(TimelineDetailKey::Account, account.to_string())
                 .detail(
-                    "note",
+                    TimelineDetailKey::Note,
                     "a re-attached Run keeps its account, even past max_concurrent or a limit",
                 ),
         );
@@ -1189,9 +1190,9 @@ pub(super) fn on_limit(
             state,
             TimelineEvent::new(TIMELINE_KIND, "limited", operation, now as f64)
                 .mission(mission_id)
-                .detail("account", account.to_string())
-                .detail("until", until.to_string())
-                .detail("next", next),
+                .detail(TimelineDetailKey::Account, account.to_string())
+                .detail(TimelineDetailKey::Until, until.to_string())
+                .detail(TimelineDetailKey::Next, next),
         );
     }
     (rotation, Some(waits_on))
@@ -1336,8 +1337,8 @@ fn note(state: &DaemonState, key: &str, operation_id: &str, reason: &str, seen: 
             operation_id,
             state.clock.now() as f64,
         )
-        .detail("brief", key)
-        .detail("reason", kept),
+        .detail(TimelineDetailKey::Brief, key)
+        .detail(TimelineDetailKey::Reason, kept),
     );
 }
 
@@ -2092,9 +2093,9 @@ pool = \"two\"
             .filter(|event| event.kind == "route" && event.action == "chosen")
             .collect();
         assert_eq!(chosen.len(), 2, "the timeline says which route each took");
-        assert_eq!(chosen[0].detail["model"], "name-two");
-        assert_eq!(chosen[0].detail["pool"], "two");
-        assert_eq!(chosen[1].detail["model"], "name-one");
+        assert_eq!(chosen[0].detail[TimelineDetailKey::Model], "name-two");
+        assert_eq!(chosen[0].detail[TimelineDetailKey::Pool], "two");
+        assert_eq!(chosen[1].detail[TimelineDetailKey::Model], "name-one");
     }
 
     #[tokio::test]
@@ -2573,7 +2574,7 @@ secret = "two-b"
         start_mission_by_id(&state, "route-move").await;
         wait_for_state(&state, "route-move", MissionState::Parked).await;
         assert_eq!(
-            events(&state, "limited")[0].detail["next"],
+            events(&state, "limited")[0].detail[TimelineDetailKey::Next],
             "resume on another account"
         );
         assert!(account(&state, "one", "a").limited_until.is_some());
@@ -2903,7 +2904,7 @@ secrets = ["second"]
         );
         let claimed = events(&state, "claimed");
         assert_eq!(claimed.len(), 1);
-        assert_eq!(claimed[0].detail["account"], "team/alpha");
+        assert_eq!(claimed[0].detail[TimelineDetailKey::Account], "team/alpha");
         assert!(
             !serde_json::to_string(&state.intake.timeline_events("G").unwrap())
                 .unwrap()
@@ -2983,7 +2984,7 @@ secret = "rotate-b"
             "parked only until the next scheduler pass"
         );
         assert_eq!(
-            events(&state, "limited")[0].detail["next"],
+            events(&state, "limited")[0].detail[TimelineDetailKey::Next],
             "resume on another account"
         );
         schedule_parked_once(&state).await;
@@ -3105,7 +3106,7 @@ secret = "codex-b"
             Some(AccountRef::new("codex-team", "b"))
         );
         assert_eq!(
-            events(&state, "limited")[0].detail["next"],
+            events(&state, "limited")[0].detail[TimelineDetailKey::Next],
             "new run on another account"
         );
         until_released(&state).await;
@@ -3423,7 +3424,7 @@ secret = "codex-b"
         let waiting = events(&state, "waiting");
         assert_eq!(waiting.len(), 1);
         assert_eq!(
-            waiting[0].detail["reason"],
+            waiting[0].detail[TimelineDetailKey::Reason],
             format!(
                 "no account with headroom in pools team; the first limit resets at \
                  {POOLED_RESET} (Unix seconds)"
@@ -3552,7 +3553,7 @@ secret = "race-only"
         );
         let reclaimed = events(&state, "reclaimed");
         assert_eq!(reclaimed.len(), 1);
-        assert!(reclaimed[0].detail["note"].contains("past max_concurrent"));
+        assert!(reclaimed[0].detail[TimelineDetailKey::Note].contains("past max_concurrent"));
     }
 
     #[tokio::test]
@@ -3574,7 +3575,7 @@ env = "MOCK_CONFIG_DIR"
         start_mission_by_id(&state, "pooled-mixed").await;
         wait_for_state(&state, "pooled-mixed", MissionState::Queued).await;
         assert_eq!(
-            events(&state, "limited")[0].detail["next"],
+            events(&state, "limited")[0].detail[TimelineDetailKey::Next],
             "new run on another account",
             "b's directory holds none of a's transcript"
         );

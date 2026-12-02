@@ -11,6 +11,7 @@
 //! left for a person. With more than one request waiting for the Mission, a bare comment cannot
 //! say which, so it decides none of them.
 
+use crate::TimelineDetailKey;
 use std::time::Duration;
 
 use crate::directorates::m::approvals::DEFAULT_APPROVAL_TTL;
@@ -94,11 +95,11 @@ pub(crate) fn settle(
     let note = |action: &str, detail: String| {
         let event = TimelineEvent::new(TIMELINE_KIND, action, &link.operation, now)
             .mission(link.mission_id.clone())
-            .detail("tracker", instance.to_owned())
-            .detail("item", reply.item.clone())
-            .detail("comment", reply.id.clone())
-            .detail("author", reply.author_id.clone())
-            .detail("detail", detail);
+            .detail(TimelineDetailKey::Tracker, instance.to_owned())
+            .detail(TimelineDetailKey::Item, reply.item.clone())
+            .detail(TimelineDetailKey::Comment, reply.id.clone())
+            .detail(TimelineDetailKey::Author, reply.author_id.clone())
+            .detail(TimelineDetailKey::Detail, detail);
         let _ = registry.record_event(&event);
     };
     let refuse = |why: &str| {

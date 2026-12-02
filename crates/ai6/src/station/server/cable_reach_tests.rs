@@ -10,6 +10,7 @@
     )
 )]
 
+use crate::TimelineDetailKey;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 use std::sync::Mutex;
@@ -612,8 +613,11 @@ async fn a_theater_with_no_way_to_the_cable_endpoint_refuses_field_mode_unless_i
         .find(|event| event.kind == "configured" && event.action == "cables")
         .expect("optional Cables is recorded on the Mission");
     assert!(
-        cables.detail["reason"].contains("without Cables"),
+        cables.detail[TimelineDetailKey::Reason].contains("without Cables"),
         "{cables:?}"
     );
-    assert!(cables.detail["reason"].contains("`forward`"), "{cables:?}");
+    assert!(
+        cables.detail[TimelineDetailKey::Reason].contains("`forward`"),
+        "{cables:?}"
+    );
 }

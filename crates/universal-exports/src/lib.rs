@@ -92,6 +92,7 @@ mod unstarted;
 mod unstarted_tests;
 mod verdicts;
 
+use ai6::TimelineDetailKey;
 use core::future::Future;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -4188,8 +4189,8 @@ async fn rename_user_mission(
     let event = TimelineEvent::new("control", "rename.done", operation_id.to_string(), at)
         .mission(renamed.mission_id.clone())
         .actor(person.id)
-        .detail("handle", renamed.handle.clone())
-        .detail("previous", named.handle.clone());
+        .detail(TimelineDetailKey::Handle, renamed.handle.clone())
+        .detail(TimelineDetailKey::Previous, named.handle.clone());
     tokio::task::spawn_blocking(move || {
         registry.record_audit(&audit)?;
         registry.record_event(&event)

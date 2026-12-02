@@ -26,6 +26,7 @@ mod safe_houses;
 mod survey;
 
 #[cfg(feature = "cables-mcp")]
+use crate::TimelineDetailKey;
 use crate::directorates::registry::logbook::StationFinding;
 use crate::directorates::registry::logbook::StationReport;
 #[cfg(feature = "cables-mcp")]
@@ -162,10 +163,13 @@ impl Desk {
             state.clock.now() as f64,
         )
         .station(state.station_id.clone())
-        .detail("findings", report.findings.len().to_string())
+        .detail(
+            TimelineDetailKey::Findings,
+            report.findings.len().to_string(),
+        )
         .actor(self.agent.clone());
         if let Some(worst) = report.worst() {
-            event = event.detail("worst", worst.as_str());
+            event = event.detail(TimelineDetailKey::Worst, worst.as_str());
         }
         if let Err(error) = state.intake.record_event(&event) {
             eprintln!("ai6: Head of Station report event was not recorded: {error}");

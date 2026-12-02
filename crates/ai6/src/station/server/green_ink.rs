@@ -6,6 +6,7 @@
 //! Run that ended its turn while it waited. A request nobody decides expires as refused; a
 //! person may re-arm it, and the Mission waits for it again.
 
+use crate::TimelineDetailKey;
 use std::sync::Arc;
 
 use axum::Json;
@@ -1616,9 +1617,9 @@ fn record_event(state: &DaemonState, request: &ApprovalRequest, action: &str, ac
     .mission(request.mission.to_string())
     .run(request.run.to_string())
     .actor(actor)
-    .detail("request", request.id.clone())
-    .detail("step", request.scope.kind.clone())
-    .detail("target", request.scope.target.clone());
+    .detail(TimelineDetailKey::Request, request.id.clone())
+    .detail(TimelineDetailKey::Step, request.scope.kind.clone())
+    .detail(TimelineDetailKey::Target, request.scope.target.clone());
     if let Err(error) = state.intake.record_event(&event) {
         eprintln!("ai6: green ink timeline event was not recorded: {error}");
     }

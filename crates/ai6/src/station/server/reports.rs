@@ -11,6 +11,7 @@
 //! Station started it. What it reads is fenced as data; a Report from another Operation marks the
 //! Run exposed as that Operation's product.
 
+use crate::TimelineDetailKey;
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::Mutex;
@@ -434,7 +435,7 @@ impl ReportDesk {
         .station(state.station_id.clone())
         .mission(mission)
         .actor(reader.agent.clone())
-        .detail("report", report.id.clone());
+        .detail(TimelineDetailKey::Report, report.id.clone());
         if let Err(error) = state.intake.record_event(&event) {
             eprintln!("ai6: a filed report's event was not recorded: {error}");
         }

@@ -2446,13 +2446,13 @@ pub struct TimelineEvent {
     pub operation: String,                  // whose timeline shows it
     pub station: Option<String>, pub mission: Option<String>,
     pub run: Option<String>, pub actor: Option<String>,
-    pub detail: BTreeMap<String, String>,   // at most detail_entries (8) safe names and IDs
+    pub detail: TimelineDetail,            // at most detail_entries (8) safe names and IDs
 }
 impl TimelineEvent {
     pub fn new(kind, action, operation, at: f64) -> Self;
     pub fn station(self, ..) -> Self; pub fn mission(self, ..) -> Self;
     pub fn run(self, ..) -> Self; pub fn actor(self, ..) -> Self;
-    pub fn detail(self, key, value) -> Self;
+    pub fn detail(self, key: TimelineDetailKey, value: impl Into<String>) -> Self;
 }
 ```
 

@@ -6,6 +6,7 @@
 //! Station alone holds tracker tokens and calls the Tracker; each call is stamped with the
 //! election term, so a Station that takes over can tell what the last one left half sent.
 
+use crate::TimelineDetailKey;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
@@ -255,14 +256,14 @@ pub(crate) fn audit(registry: &dyn RegistryBackend, what: &str, entry: &OutboxEn
     )
     .mission(entry.mission_id.clone())
     .actor(entry.actor.clone())
-    .detail("tracker", entry.tracker.clone())
-    .detail("item", entry.item.clone())
-    .detail("entry", entry.id.clone());
+    .detail(TimelineDetailKey::Tracker, entry.tracker.clone())
+    .detail(TimelineDetailKey::Item, entry.item.clone())
+    .detail(TimelineDetailKey::Entry, entry.id.clone());
     if let Some(url) = entry.result.as_ref().and_then(|result| result.url.clone()) {
-        event = event.detail("url", url);
+        event = event.detail(TimelineDetailKey::Url, url);
     }
     if let Some(error) = &entry.error {
-        event = event.detail("reason", error.clone());
+        event = event.detail(TimelineDetailKey::Reason, error.clone());
     }
     if matches!(what, "reviewed" | "refused")
         && let (Some(publisher), Some(draft)) = (
@@ -277,10 +278,13 @@ pub(crate) fn audit(registry: &dyn RegistryBackend, what: &str, entry: &OutboxEn
                 .collect()
         };
         event = event
-            .detail("publisher", publisher)
-            .detail("draft_sha256", hex(draft.as_bytes()));
+            .detail(TimelineDetailKey::Publisher, publisher)
+            .detail(TimelineDetailKey::DraftSha256, hex(draft.as_bytes()));
         if what == "reviewed" {
-            event = event.detail("published_sha256", hex(entry.body.as_bytes()));
+            event = event.detail(
+                TimelineDetailKey::PublishedSha256,
+                hex(entry.body.as_bytes()),
+            );
         }
     }
     let _ = registry.record_event(&event);
@@ -295,9 +299,9 @@ fn timeline_note(
 ) {
     let event = TimelineEvent::new(TIMELINE_KIND, action, &entry.operation, now)
         .mission(entry.mission_id.clone())
-        .detail("tracker", entry.tracker.clone())
-        .detail("item", entry.item.clone())
-        .detail("detail", detail.to_owned());
+        .detail(TimelineDetailKey::Tracker, entry.tracker.clone())
+        .detail(TimelineDetailKey::Item, entry.item.clone())
+        .detail(TimelineDetailKey::Detail, detail.to_owned());
     let _ = registry.record_event(&event);
 }
 
@@ -455,9 +459,9 @@ pub(crate) fn poll_replies(
                                 now,
                             )
                             .mission(link.mission_id.clone())
-                            .detail("tracker", setup.name.clone())
-                            .detail("item", reply.item.clone())
-                            .detail("author", reply.author.clone());
+                            .detail(TimelineDetailKey::Tracker, setup.name.clone())
+                            .detail(TimelineDetailKey::Item, reply.item.clone())
+                            .detail(TimelineDetailKey::Author, reply.author.clone());
                             let _ = registry.record_event(&event);
                         }
                         Ok(false) => {}
@@ -590,8 +594,8 @@ fn link_review_pulls(
                     let event =
                         TimelineEvent::new(TIMELINE_KIND, "review_linked", &operation.id, now)
                             .mission(mission.to_owned())
-                            .detail("tracker", setup.name.clone())
-                            .detail("item", stored.item.clone());
+                            .detail(TimelineDetailKey::Tracker, setup.name.clone())
+                            .detail(TimelineDetailKey::Item, stored.item.clone());
                     let _ = registry.record_event(&event);
                 }
                 Err(error) => eprintln!("ai6: pull request {} not linked: {error}", link.name()),

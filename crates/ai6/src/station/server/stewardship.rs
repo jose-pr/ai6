@@ -11,6 +11,7 @@
 //! account, and no Run already running is touched.
 
 use super::{DaemonState, agents, medical, observations};
+use crate::TimelineDetailKey;
 use crate::bounds::Limit;
 use crate::directorates::m::approvals::ActionScope;
 use crate::directorates::m::placement::AgentFacts;
@@ -308,8 +309,8 @@ fn apply(
     audit(state, "agent.hold.applied", by, &operation.id, &target, now);
     let event = TimelineEvent::new(TIMELINE_KIND, "applied", &operation.id, now)
         .actor(by)
-        .detail("agent", agent)
-        .detail("target", target);
+        .detail(TimelineDetailKey::Agent, agent)
+        .detail(TimelineDetailKey::Target, target);
     if let Err(error) = state.intake.record_event(&event) {
         eprintln!("ai6: hold timeline event was not written: {error}");
     }
@@ -323,9 +324,9 @@ fn event(state: &DaemonState, request: &ApprovalRequest, action: &str, actor: &s
         state.clock.now() as f64,
     )
     .actor(actor)
-    .detail("agent", &request.agent)
-    .detail("target", &request.scope.target)
-    .detail("request", &request.id);
+    .detail(TimelineDetailKey::Agent, &request.agent)
+    .detail(TimelineDetailKey::Target, &request.scope.target)
+    .detail(TimelineDetailKey::Request, &request.id);
     if let Err(error) = state.intake.record_event(&event) {
         eprintln!("ai6: hold timeline event was not written: {error}");
     }

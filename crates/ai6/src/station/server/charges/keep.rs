@@ -7,6 +7,7 @@
 //! exist. A Station's charge reads state, never an Operation's text (that crosses an Operation),
 //! and decides no Operation's outcome: a Mission waiting to be verified is its 00's.
 
+use crate::TimelineDetailKey;
 use serde_json::{Value, json};
 
 use super::super::{DaemonState, unix_now};
@@ -221,7 +222,7 @@ impl AreaDesk {
             .mission(view.mission.clone())
             .actor(self.actor())
             .detail(
-                "reason",
+                TimelineDetailKey::Reason,
                 detail.chars().take(self.text_chars()).collect::<String>(),
             );
         let _ = self.state.intake.record_event(&event);

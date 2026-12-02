@@ -1,6 +1,7 @@
 //! A Station's side of harness logins kept sealed in the Registry: the key it opens them with, the
 //! homes it writes them to, and what it does when a revision moves or a harness renews.
 
+use crate::TimelineDetailKey;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -546,8 +547,8 @@ pub(super) fn tell(state: &DaemonState, notice: &LoginNotice) {
     for operation in operations {
         let event = TimelineEvent::new(TIMELINE_KIND, event_action, operation, now)
             .station(state.station_id.clone())
-            .detail("account", notice.account.to_string())
-            .detail("note", notice.text.as_str());
+            .detail(TimelineDetailKey::Account, notice.account.to_string())
+            .detail(TimelineDetailKey::Note, notice.text.as_str());
         if let Err(error) = state.intake.record_event(&event) {
             eprintln!("ai6: account event was not recorded: {error}");
         }

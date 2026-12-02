@@ -11,6 +11,7 @@
 //! When the Operation configures the `chief-of-staff` role, an untrusted brief that passes
 //! waits for a review; with no reviewer available it is held rather than placed unreviewed.
 
+use crate::TimelineDetailKey;
 use crate::directorates::registry::sources::SOURCE_BRIEF_PREFIX;
 use crate::station::limits::VettingLimits;
 use crate::station::probes;
@@ -581,14 +582,22 @@ impl<'a> Round<'a> {
                         read.passed_missions.insert(mission.clone());
                     }
                     if event.at >= window
-                        && event.detail.get("trust").map(String::as_str) == Some("untrusted")
+                        && event
+                            .detail
+                            .get(TimelineDetailKey::Trust)
+                            .map(String::as_str)
+                            == Some("untrusted")
                     {
-                        let source = event.detail.get("source").cloned().unwrap_or_default();
+                        let source = event
+                            .detail
+                            .get(TimelineDetailKey::Source)
+                            .cloned()
+                            .unwrap_or_default();
                         read.passed.push((event.at, source));
                     }
                 }
                 "reviewing" if event.at >= window => {
-                    if let Some(run) = event.detail.get("proposer_run") {
+                    if let Some(run) = event.detail.get(TimelineDetailKey::ProposerRun) {
                         read.proposal_reviews.push((event.at, run.clone()));
                     }
                 }
@@ -1360,7 +1369,7 @@ fn record_target(
     .mission(detail_text(state, reviewed))
     .actor(detail_text(state, reviewer));
     if !vetting.findings.is_empty() {
-        event = event.detail("findings", vetting.summary());
+        event = event.detail(TimelineDetailKey::Findings, vetting.summary());
     }
     if let Err(error) = state.intake.record_event(&event) {
         eprintln!("ai6: vetting timeline event was not recorded: {error}");
@@ -1380,7 +1389,7 @@ fn record_proposal_review(state: &DaemonState, operation: &Operation, proposal: 
     .mission(detail_text(state, &proposal.id))
     .actor(detail_text(state, &proposal.proposer_agent_id))
     .detail(
-        "proposer_run",
+        TimelineDetailKey::ProposerRun,
         detail_text(state, proposal.proposer_run_id.as_str()),
     );
     if let Err(error) = state.intake.record_event(&event) {
@@ -1492,10 +1501,10 @@ pub(super) fn record(
     )
     .station(state.station_id.clone())
     .mission(mission_id)
-    .detail("source", detail_text(state, &brief.source))
-    .detail("trust", trust);
+    .detail(TimelineDetailKey::Source, detail_text(state, &brief.source))
+    .detail(TimelineDetailKey::Trust, trust);
     if let Some(vetting) = vetting.filter(|vetting| !vetting.findings.is_empty()) {
-        event = event.detail("findings", vetting.summary());
+        event = event.detail(TimelineDetailKey::Findings, vetting.summary());
     }
     if let Err(error) = state.intake.record_event(&event) {
         eprintln!("ai6: vetting timeline event was not recorded: {error}");

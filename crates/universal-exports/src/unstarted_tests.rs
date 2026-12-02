@@ -1,6 +1,7 @@
 //! Missions with no Run yet are listed with where they stand, for a person who may read
 //! their Operation and nobody else.
 
+use ai6::TimelineDetailKey;
 use std::collections::BTreeMap;
 
 use ai6::directorates::registry::backend::*;
@@ -72,8 +73,8 @@ async fn queued_waiting_retrying_and_failed_missions_are_listed_with_their_reaso
         .registry
         .record_event(
             &TimelineEvent::new("account", "waiting", "G", 1_000.0)
-                .detail("brief", brief.key())
-                .detail("reason", "every place that fits is taken"),
+                .detail(TimelineDetailKey::Brief, brief.key())
+                .detail(TimelineDetailKey::Reason, "every place that fits is taken"),
         )
         .unwrap();
 

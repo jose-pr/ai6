@@ -1,6 +1,7 @@
 //! Overlays reaching a Mission's Run through the Station: what its handler is given, what a
 //! commit holds, and what makes the Mission wait.
 
+use crate::TimelineDetailKey;
 use std::path::Path;
 use std::process::Command;
 
@@ -338,7 +339,7 @@ async fn a_resume_gets_the_same_digests_or_the_change_is_on_the_timeline() {
         .into_iter()
         .find(|event| event.action == "changed" && event.kind == "overlay")
         .unwrap();
-    assert!(event.detail["change"].contains(&pin_of(&other).to_string()));
+    assert!(event.detail[TimelineDetailKey::Change].contains(&pin_of(&other).to_string()));
     state.stopping.store(true, Ordering::Release);
     release_store(&root.path().join("state"));
 }
@@ -750,7 +751,7 @@ mod theater {
             .unwrap()
             .into_iter()
             .filter(|event| event.kind == "overlay" && event.action == "weakened")
-            .map(|event| event.detail["weakening"].clone())
+            .map(|event| event.detail[TimelineDetailKey::Weakening].clone())
             .collect();
         assert!(
             weakened.iter().any(|id| id == "network-not-enforced"),
@@ -859,7 +860,7 @@ mod theater {
             .unwrap()
             .into_iter()
             .filter(|event| event.kind == "overlay" && event.action == "weakened")
-            .map(|event| event.detail["weakening"].clone())
+            .map(|event| event.detail[TimelineDetailKey::Weakening].clone())
             .collect();
         for id in ["deps-network", "unlocked-dependencies"] {
             assert!(
@@ -913,7 +914,11 @@ mod theater {
             .into_iter()
             .any(|event| {
                 event.kind == "overlay"
-                    && event.detail.get("weakening").map(String::as_str) == Some("env-script")
+                    && event
+                        .detail
+                        .get(TimelineDetailKey::Weakening)
+                        .map(String::as_str)
+                        == Some("env-script")
             });
         assert!(reported);
         release_store(&root.path().join("state"));

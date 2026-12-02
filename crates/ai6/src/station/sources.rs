@@ -8,6 +8,7 @@
 //! Registry, so a Station that takes over the Headquarters lease resumes where the last
 //! one stopped. Authorized sleepers queue their briefs from the same pass.
 
+use crate::TimelineDetailKey;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -456,12 +457,12 @@ fn fire_event_sleepers(
         };
         let tell = |action: &str, why: Option<&str>| {
             let mut entry = TimelineEvent::new("sleeper", action, operation, now)
-                .detail("sleeper", order.name)
-                .detail("window", fired.label())
-                .detail("event", format!("{instance}:{event}"))
-                .detail("item", item.id.clone());
+                .detail(TimelineDetailKey::Sleeper, order.name)
+                .detail(TimelineDetailKey::Window, fired.label())
+                .detail(TimelineDetailKey::Event, format!("{instance}:{event}"))
+                .detail(TimelineDetailKey::Item, item.id.clone());
             if let Some(why) = why {
-                entry = entry.detail("why", why);
+                entry = entry.detail(TimelineDetailKey::Why, why);
             }
             if let Err(error) = registry.record_event(&entry) {
                 eprintln!(
@@ -1165,9 +1166,9 @@ fn reopen_with(
     let event = TimelineEvent::new("source", "reopened", operation, now)
         .mission(mission)
         .actor("m")
-        .detail("tracker", provider.to_owned())
-        .detail("item", item.id.clone())
-        .detail("reason", why.to_owned());
+        .detail(TimelineDetailKey::Tracker, provider.to_owned())
+        .detail(TimelineDetailKey::Item, item.id.clone())
+        .detail(TimelineDetailKey::Reason, why.to_owned());
     let _ = registry.record_event(&event);
     true
 }
@@ -1647,10 +1648,10 @@ struct Order<'a> {
 impl Order<'_> {
     fn tell(&self, action: &str, window: String, why: Option<&str>) {
         let mut event = TimelineEvent::new("sleeper", action, self.operation, self.now as f64)
-            .detail("sleeper", self.name)
-            .detail("window", window);
+            .detail(TimelineDetailKey::Sleeper, self.name)
+            .detail(TimelineDetailKey::Window, window);
         if let Some(why) = why {
-            event = event.detail("why", why);
+            event = event.detail(TimelineDetailKey::Why, why);
         }
         if let Err(error) = self.registry.record_event(&event) {
             eprintln!(
@@ -3404,12 +3405,12 @@ title = \"Update dependencies\"
             .filter(|event| {
                 event.kind == "sleeper"
                     && event.action == "revised"
-                    && event.detail["why"].starts_with("agent pin changed")
+                    && event.detail[TimelineDetailKey::Why].starts_with("agent pin changed")
             })
             .collect();
         assert_eq!(told.len(), 1, "told once");
         assert_eq!(
-            told[0].detail["why"],
+            told[0].detail[TimelineDetailKey::Why],
             "agent pin changed to 009; takes effect at the next run"
         );
         assert_eq!(third.agent.as_deref(), Some("008"));
@@ -3545,7 +3546,12 @@ title = \"Update dependencies\"
             .unwrap()
             .into_iter()
             .filter(|event| event.kind == "sleeper" && event.action == "skipped")
-            .map(|event| (event.detail["window"].clone(), event.detail["why"].clone()))
+            .map(|event| {
+                (
+                    event.detail[TimelineDetailKey::Window].clone(),
+                    event.detail[TimelineDetailKey::Why].clone(),
+                )
+            })
             .collect()
     }
 
@@ -3573,7 +3579,7 @@ title = \"Update dependencies\"
             .unwrap()
             .into_iter()
             .filter(|event| event.kind == "sleeper" && event.action == "late")
-            .map(|event| event.detail["window"].clone())
+            .map(|event| event.detail[TimelineDetailKey::Window].clone())
             .collect();
         assert_eq!(late, [window_label(MARK + 3 * DAY)]);
         assert_eq!(
@@ -4932,7 +4938,7 @@ mod reopen_tests {
             .unwrap()
             .into_iter()
             .filter(|event| event.kind == "source" && event.action == "reopened")
-            .map(|event| event.detail["reason"].clone())
+            .map(|event| event.detail[TimelineDetailKey::Reason].clone())
             .collect()
     }
 

@@ -1,5 +1,6 @@
 //! The Station's side of Medical: recording what Runs consume and enforcing budgets.
 
+use crate::TimelineDetailKey;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
@@ -676,7 +677,7 @@ fn reroute(state: &DaemonState, mission: &Mission, reason: &str) {
         let event = TimelineEvent::new("mission", "rerouted", operation, state.clock.now() as f64)
             .station(state.station_id.clone())
             .mission(mission_id)
-            .detail("reason", told);
+            .detail(TimelineDetailKey::Reason, told);
         if let Err(error) = state.intake.record_event(&event) {
             eprintln!("ai6: timeline event of Mission {mission_id:?} was not written: {error}");
         }

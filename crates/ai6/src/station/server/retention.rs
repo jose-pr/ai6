@@ -8,6 +8,7 @@
 //! [`PurgeStore::delete_mission`]: spend is kept and a tombstone is left, as for any delete. Only
 //! the elected Headquarters Station purges, so two Stations never run a pass at once.
 
+use crate::TimelineDetailKey;
 use std::collections::BTreeMap;
 
 use super::DaemonState;
@@ -77,16 +78,16 @@ pub(super) fn tend(state: &DaemonState, is_headquarters: bool) {
         let mut event = TimelineEvent::new("control", "retention.done", &operation, now)
             .station(station)
             .actor(format!("station:{station}"))
-            .detail("pass", &record.id)
-            .detail("missions", removal.missions.to_string())
-            .detail("skipped", removal.skipped.to_string());
+            .detail(TimelineDetailKey::Pass, &record.id)
+            .detail(TimelineDetailKey::Missions, removal.missions.to_string())
+            .detail(TimelineDetailKey::Skipped, removal.skipped.to_string());
         if !removal.counts.is_empty() {
             let counts: Vec<String> = removal
                 .counts
                 .iter()
                 .map(|(kind, count)| format!("{kind}={count}"))
                 .collect();
-            event = event.detail("removed", counts.join(","));
+            event = event.detail(TimelineDetailKey::Removed, counts.join(","));
         }
         if let Err(error) = state.intake.record_event(&event) {
             eprintln!("ai6: retention result of {operation:?} was not recorded: {error}");

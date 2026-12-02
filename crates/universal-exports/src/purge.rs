@@ -8,6 +8,7 @@
 //! named. What went is written to the Operation's timeline afterwards; the audit log and the
 //! timeline are never deleted.
 
+use ai6::TimelineDetailKey;
 use std::collections::BTreeMap;
 
 use ai6::RetentionPolicy;
@@ -215,8 +216,8 @@ async fn delete_one(
     )
     .mission(uid.clone())
     .actor(person.id.clone())
-    .detail("handle", named.handle.clone())
-    .detail("removed", counts(&removed));
+    .detail(TimelineDetailKey::Handle, named.handle.clone())
+    .detail(TimelineDetailKey::Removed, counts(&removed));
     let store = registry.clone();
     tokio::task::spawn_blocking(move || store.record_event(&event))
         .await
@@ -289,8 +290,8 @@ pub(crate) async fn delete_run(
     )
     .mission(record.mission_id.clone())
     .actor(person.id.clone())
-    .detail("run", record.id.clone())
-    .detail("removed", counts(&removed));
+    .detail(TimelineDetailKey::Run, record.id.clone())
+    .detail(TimelineDetailKey::Removed, counts(&removed));
     let store = registry.clone();
     tokio::task::spawn_blocking(move || store.record_event(&event))
         .await

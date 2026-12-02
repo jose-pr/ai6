@@ -8,6 +8,7 @@
 //! Neither is implied by `mission.create` or `mission.control`. Each change
 //! is audited with the step it concerns, never the Agent's reason.
 
+use ai6::TimelineDetailKey;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -465,9 +466,9 @@ pub(crate) async fn rearm(
         .mission(reopened.mission.to_string())
         .run(reopened.run.to_string())
         .actor(person.id)
-        .detail("request", reopened.id.clone())
-        .detail("step", reopened.scope.kind.clone())
-        .detail("target", reopened.scope.target.clone());
+        .detail(TimelineDetailKey::Request, reopened.id.clone())
+        .detail(TimelineDetailKey::Step, reopened.scope.kind.clone())
+        .detail(TimelineDetailKey::Target, reopened.scope.target.clone());
     // A timeline entry that fails is left out; the audit record and the request stand.
     let _ = tokio::task::spawn_blocking(move || registry.record_event(&event)).await;
     Ok(Json(reopened))
@@ -661,9 +662,12 @@ pub(crate) async fn answer(
         .mission(approval.request.mission.to_string())
         .run(approval.request.run.to_string())
         .actor(person.id)
-        .detail("request", approval.request.id.clone())
-        .detail("step", approval.request.scope.kind.clone())
-        .detail("target", approval.request.scope.target.clone());
+        .detail(TimelineDetailKey::Request, approval.request.id.clone())
+        .detail(TimelineDetailKey::Step, approval.request.scope.kind.clone())
+        .detail(
+            TimelineDetailKey::Target,
+            approval.request.scope.target.clone(),
+        );
     let _ = tokio::task::spawn_blocking(move || registry.record_event(&timeline)).await;
     Ok(Json(approval))
 }
@@ -796,9 +800,9 @@ async fn speak(
         .mission(amended.mission.to_string())
         .run(amended.run.to_string())
         .actor(person.id)
-        .detail("request", amended.id.clone())
-        .detail("step", amended.scope.kind.clone())
-        .detail("target", amended.scope.target.clone());
+        .detail(TimelineDetailKey::Request, amended.id.clone())
+        .detail(TimelineDetailKey::Step, amended.scope.kind.clone())
+        .detail(TimelineDetailKey::Target, amended.scope.target.clone());
     // A timeline entry that fails is left out; the audit record and the request stand.
     let _ = tokio::task::spawn_blocking(move || registry.record_event(&timeline)).await;
     Ok(Json(amended))

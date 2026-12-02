@@ -11,6 +11,7 @@
 //! What a ledger holds of a tool call is what the handler's event says: the tool's name, not
 //! its input. A handler's own record (the Run context) keeps the rest.
 
+use crate::TimelineDetailKey;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Instant;
@@ -462,7 +463,7 @@ pub(super) fn new_run_start(
     if let Some(operation) = operation {
         let event = TimelineEvent::new("ledger", "seeded", operation, state.clock.now() as f64)
             .mission(mission)
-            .detail("detail", said);
+            .detail(TimelineDetailKey::Detail, said);
         let _ = state.intake.record_event(&event);
     }
     start

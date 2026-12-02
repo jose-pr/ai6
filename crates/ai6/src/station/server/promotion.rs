@@ -13,6 +13,7 @@
 //! a person's signature.
 
 use super::{DaemonState, agents, medical};
+use crate::TimelineDetailKey;
 use crate::directorates::m::approvals::ActionScope;
 use crate::directorates::m::promotion::{CLEARANCE_KIND, PromotionSubject};
 use crate::directorates::m::roster::{Operation, Retirement};
@@ -377,9 +378,9 @@ fn record_event(state: &DaemonState, request: &ApprovalRequest, action: &str, ac
         state.clock.now() as f64,
     )
     .actor(actor)
-    .detail("agent", &request.agent)
-    .detail("target", &request.scope.target)
-    .detail("request", &request.id);
+    .detail(TimelineDetailKey::Agent, &request.agent)
+    .detail(TimelineDetailKey::Target, &request.scope.target)
+    .detail(TimelineDetailKey::Request, &request.id);
     if let Err(error) = state.intake.record_event(&event) {
         eprintln!("ai6: clearance timeline event was not written: {error}");
     }
