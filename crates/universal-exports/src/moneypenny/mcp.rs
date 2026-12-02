@@ -10,6 +10,7 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{actions, knowledge, page_tools, routes, tools, views};
@@ -73,53 +74,91 @@ fn navigate_schema(limits: &views::ViewLimits) -> Value {
     )
 }
 
+/// One tool as `tools/list` lists it.
+#[derive(Serialize)]
+struct ListedTool<D: Serialize, S: Serialize> {
+    name: &'static str,
+    description: D,
+    #[serde(rename = "inputSchema")]
+    input_schema: S,
+    annotations: ToolAnnotations,
+}
+
+/// What a tool tells the harness about its effects.
+#[derive(Serialize)]
+struct ToolAnnotations {
+    #[serde(rename = "readOnlyHint")]
+    read_only: bool,
+    #[serde(rename = "destructiveHint", skip_serializing_if = "Option::is_none")]
+    destructive: Option<bool>,
+    #[serde(rename = "openWorldHint")]
+    open_world: bool,
+}
+
+/// A tool's `tools/list` entry; `destructive` is left out of a read-only tool's.
+fn entry(
+    name: &'static str,
+    description: impl Serialize,
+    input_schema: impl Serialize,
+    read_only: bool,
+    destructive: Option<bool>,
+) -> Value {
+    serde_json::to_value(ListedTool {
+        name,
+        description,
+        input_schema,
+        annotations: ToolAnnotations {
+            read_only,
+            destructive,
+            open_world: false,
+        },
+    })
+    .expect("a tool entry serializes")
+}
+
 /// The tools as `tools/list` lists them, by name: the read tools, `show`, `navigate` and the
 /// `propose_*` tools, which only record a proposal.
 pub(crate) fn listed(limits: &views::ViewLimits) -> Value {
-    let mut tools: Vec<Value> = tools::read_tools()
+    let mut tools: Vec<_> = tools::read_tools()
         .iter()
-        .map(|tool| {
-            json!({
-                "name": tool.name,
-                "description": tool.description,
-                "inputSchema": tool.schema(),
-                "annotations": {"readOnlyHint": true, "openWorldHint": false}
-            })
-        })
+        .map(|tool| entry(tool.name, tool.description, tool.schema(), true, None))
         .chain(actions::write_tools().iter().map(|tool| {
-            json!({
-                "name": tool.name,
-                "description": tool.description,
-                "inputSchema": tool.schema(),
-                "annotations": {"readOnlyHint": false, "destructiveHint": false,
-                                "openWorldHint": false}
-            })
+            entry(
+                tool.name,
+                tool.description,
+                tool.schema(),
+                false,
+                Some(false),
+            )
         }))
-        .chain(std::iter::once(json!({
-            "name": "show",
-            "description": format!("{SHOW} {}", routes::describe()),
-            "inputSchema": views::schema(limits),
-            "annotations": {"readOnlyHint": true, "openWorldHint": false}
-        })))
-        .chain(std::iter::once(json!({
-            "name": views::CATALOG_TOOL,
-            "description": views::catalog_description(),
-            "inputSchema": tools::object(&[], &[]),
-            "annotations": {"readOnlyHint": true, "openWorldHint": false}
-        })))
-        .chain(std::iter::once(json!({
-            "name": "navigate",
-            "description": format!("{NAVIGATE} {}", routes::describe()),
-            "inputSchema": navigate_schema(limits),
-            "annotations": {"readOnlyHint": true, "openWorldHint": false}
-        })))
-        .chain(std::iter::once(json!({
-            "name": actions::SHARED_CHANGE,
-            "description": actions::SHARED_CHANGE_DESCRIPTION,
-            "inputSchema": actions::shared_change_schema(),
-            "annotations": {"readOnlyHint": false, "destructiveHint": false,
-                            "openWorldHint": false}
-        })))
+        .chain(std::iter::once(entry(
+            "show",
+            format!("{SHOW} {}", routes::describe()),
+            views::schema(limits),
+            true,
+            None,
+        )))
+        .chain(std::iter::once(entry(
+            views::CATALOG_TOOL,
+            views::catalog_description(),
+            tools::object(&[], &[]),
+            true,
+            None,
+        )))
+        .chain(std::iter::once(entry(
+            "navigate",
+            format!("{NAVIGATE} {}", routes::describe()),
+            navigate_schema(limits),
+            true,
+            None,
+        )))
+        .chain(std::iter::once(entry(
+            actions::SHARED_CHANGE,
+            actions::SHARED_CHANGE_DESCRIPTION,
+            actions::shared_change_schema(),
+            false,
+            Some(false),
+        )))
         .chain(
             [
                 (
@@ -160,13 +199,7 @@ pub(crate) fn listed(limits: &views::ViewLimits) -> Value {
                 ),
             ]
             .map(|(name, description, schema, read_only)| {
-                json!({
-                    "name": name,
-                    "description": description,
-                    "inputSchema": schema,
-                    "annotations": {"readOnlyHint": read_only, "destructiveHint": false,
-                                    "openWorldHint": false}
-                })
+                entry(name, description, schema, read_only, Some(false))
             }),
         )
         .collect();
