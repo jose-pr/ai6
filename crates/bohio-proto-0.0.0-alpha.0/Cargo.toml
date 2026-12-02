@@ -1,4 +1,4 @@
-# bohio/crates/bohio-proto at 3a2f562438bc767bdfb5a78690904ca4647c8d2c, with what it inherits written out.
+# bohio/crates/bohio-proto at f3a5ab3176b21411144075f0fcc9a2825b94d205, with what it inherits written out.
 [package]
 name = "bohio-proto"
 description = "The Bohío wire protocol: message types and their CBOR codec, with no I/O"

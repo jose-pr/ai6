@@ -1,4 +1,4 @@
-# coqui-access/crates/coqui-access at 6125fecffa76416742a7f7e951d0d3d7a100a29f, with what it inherits written out.
+# coqui-access/crates/coqui-access at e22320f2de5e4e4334e39bb7718fe7d5a70fdeec, with what it inherits written out.
 [package]
 name = "coqui-access"
 description = "Authentication, directory, authorization and account-management kinds, and the models that cross them"
@@ -17,15 +17,15 @@ rev = "c1875f8276bd6366c38e9133fdb1181a0ffbaaad"
 features = ["derive"]
 [dependencies.guatiao]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "2f78cff38fe7c98a8f5262df6db7056b9ee33e25"
+rev = "8f0941ad481c9f6ffabaac32515c860729d8d31f"
 features = ["provider"]
 [dev-dependencies]
 [dev-dependencies.guatiao]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "2f78cff38fe7c98a8f5262df6db7056b9ee33e25"
+rev = "8f0941ad481c9f6ffabaac32515c860729d8d31f"
 features = ["provider", "load"]
 [dev-dependencies.guatiao-serde]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "2f78cff38fe7c98a8f5262df6db7056b9ee33e25"
+rev = "8f0941ad481c9f6ffabaac32515c860729d8d31f"
 default-features = false
 features = ["json"]
