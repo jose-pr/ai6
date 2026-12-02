@@ -2,6 +2,8 @@
 //! nor retired, the clearance each works at, and counting each Mission's outcome and each
 //! incident charged to its Agent.
 
+use std::collections::BTreeMap;
+
 use super::promotion::{PROMOTION_RUN, promotion_mission, promotion_target};
 use super::{DaemonState, medical};
 use crate::directorates::m::mission::{Mission, MissionState};
@@ -456,17 +458,19 @@ pub(super) fn retirements(roster: &Roster, now: i64) -> Vec<serde_json::Value> {
 /// one, with its aliases, for the check-in: `{OPERATION: {AGENT: {clearance, configured,
 /// aliases, unreadable?}}}`. A grant that cannot be read shows `desk` and `unreadable: true`,
 /// as the Station works the Agent.
-pub(super) fn clearances(state: &DaemonState) -> serde_json::Value {
+pub(super) fn clearances(
+    state: &DaemonState,
+) -> BTreeMap<String, BTreeMap<String, crate::wire::AgentClearance>> {
     let now = state.clock.now();
     // One read of every grant: a read for each Agent in each Operation costs a round trip apiece.
     let reads = state.intake.clearance_grant_reads();
     if let Err(error) = &reads {
         eprintln!("ai6: clearance grants unreadable: {error}");
     }
-    let mut operations = serde_json::Map::new();
+    let mut operations = BTreeMap::new();
     for operation in state.roster.operations() {
         let posted = state.roster.agents_for_operation(&operation.id);
-        let mut agents = serde_json::Map::new();
+        let mut agents = BTreeMap::new();
         for agent in posted.unwrap_or_default() {
             let read = match &reads {
                 Ok(reads) => match reads.get(&(operation.id.clone(), agent.id.clone())) {
@@ -486,19 +490,17 @@ pub(super) fn clearances(state: &DaemonState) -> serde_json::Value {
                 Some(grant) => grant.clone().filter(|grant| is_backed(state, grant)),
                 None => Some(unreadable(state, &operation.id, &agent.id)),
             };
-            let mut entry = serde_json::json!({
-                "clearance": agent.effective_clearance(operation, grant.as_ref(), now),
-                "configured": agent.clearance,
-                "aliases": agent.aliases,
-            });
-            if read.is_none() {
-                entry["unreadable"] = serde_json::json!(true);
-            }
-            agents.insert(agent.id.clone(), entry);
+            let entry = crate::wire::AgentClearance {
+                clearance: Some(agent.effective_clearance(operation, grant.as_ref(), now)),
+                configured: Some(agent.clearance),
+                aliases: agent.aliases,
+                unreadable: read.is_none(),
+            };
+            agents.insert(agent.id, entry);
         }
-        operations.insert(operation.id.clone(), serde_json::Value::Object(agents));
+        operations.insert(operation.id.clone(), agents);
     }
-    serde_json::Value::Object(operations)
+    operations
 }
 
 /// Logs each Agent whose retirement is due or near at `now`.

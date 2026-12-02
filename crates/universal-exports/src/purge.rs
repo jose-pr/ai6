@@ -357,14 +357,8 @@ fn retention_of(
         .stations(std::time::Duration::MAX)?
         .into_iter()
         .find(|station| station.station() == headquarters.station())
-        .and_then(|station| {
-            station
-                .info()
-                .get("operation_policies")?
-                .get(operation)?
-                .get("retention")
-                .and_then(|policy| serde_json::from_value(policy.clone()).ok())
-        })
+        .and_then(|station| ai6::wire::CheckIn::operation_policy(station.info(), operation))
+        .map(|policy| policy.retention)
         .unwrap_or_default())
 }
 

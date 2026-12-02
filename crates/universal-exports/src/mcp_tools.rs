@@ -256,17 +256,9 @@ pub(crate) async fn overlays(
             .stations(Duration::MAX)
             .map_err(|_| ApiError::internal())?
         {
-            let Some(held) = station
-                .info()
-                .get("overlays")
-                .and_then(serde_json::Value::as_array)
-            else {
+            let Some(overlays) = ai6::wire::CheckIn::overlays(station.info()) else {
                 continue;
             };
-            let overlays = held
-                .iter()
-                .filter_map(|entry| serde_json::from_value::<OverlayReport>(entry.clone()).ok())
-                .collect();
             stations.push(StationOverlays {
                 station: station.station().to_owned(),
                 overlays,

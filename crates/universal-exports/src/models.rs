@@ -53,17 +53,10 @@ pub(crate) async fn list(
             .map_err(|_| ApiError::internal())?;
         let mut reports = Vec::new();
         for station in stations {
-            let Some(found) = station
-                .info()
-                .get("models")
-                .and_then(serde_json::Value::as_array)
-            else {
-                continue;
-            };
-            for found in found {
+            for found in ai6::wire::CheckIn::models(station.info()) {
                 reports.push(StationModels {
                     station: station.station().to_owned(),
-                    found: found.clone(),
+                    found,
                 });
             }
         }

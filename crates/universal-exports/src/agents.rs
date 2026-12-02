@@ -144,7 +144,11 @@ impl AgentView {
 
 /// What the Headquarters Station's check-in says of the roster.
 #[derive(Default)]
-struct Headquarters(BTreeMap<String, serde_json::Value>);
+struct Headquarters {
+    retirements: Vec<serde_json::Value>,
+    policies: BTreeMap<String, ai6::OperationPolicy>,
+    clearances: BTreeMap<String, BTreeMap<String, ai6::wire::AgentClearance>>,
+}
 
 impl Headquarters {
     fn read(registry: &dyn RegistryBackend) -> Result<Self, ApiError> {
@@ -157,125 +161,101 @@ impl Headquarters {
         Ok(stations
             .into_iter()
             .find(|station| station.station() == headquarters.station())
-            .map(|station| Self(station.info().clone()))
+            .map(|station| Self {
+                policies: ai6::wire::CheckIn::operation_policies(station.info())
+                    .unwrap_or_default(),
+                clearances: ai6::wire::CheckIn::agent_clearances(station.info()),
+                retirements: station
+                    .info()
+                    .get("retirements")
+                    .and_then(serde_json::Value::as_array)
+                    .cloned()
+                    .unwrap_or_default(),
+            })
             .unwrap_or_default())
     }
 
     /// The scorecard settings the check-in says `operation` has; the defaults before it has
     /// checked in.
     fn scorecard_policy(&self, operation: &str) -> ScorecardPolicy {
-        self.0
-            .get("operation_policies")
-            .and_then(|policies| policies.get(operation))
-            .and_then(|policy| policy.get("scorecard"))
-            .and_then(|policy| serde_json::from_value(policy.clone()).ok())
+        self.policies
+            .get(operation)
+            .map(|policy| policy.scorecard)
             .unwrap_or_default()
     }
 
-    /// The Agents posted to `operation`.
+    /// The Agents posted to the Operation.
     fn posted(&self, operation: &str) -> Vec<String> {
-        self.0
-            .get("operation_policies")
-            .and_then(|policies| policies.get(operation))
-            .and_then(|policy| policy.get("agents"))
-            .and_then(serde_json::Value::as_array)
-            .map(|agents| {
-                agents
-                    .iter()
-                    .filter_map(|agent| agent.get("id").and_then(serde_json::Value::as_str))
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.policies
+            .get(operation)
+            .into_iter()
+            .flat_map(|policy| &policy.agents)
+            .map(|agent| agent.id.clone())
+            .collect()
     }
 
-    /// How the check-in's roster says the Agent reaches its model in `operation`.
+    /// How the check-in's roster says the Agent reaches its model in the Operation.
     fn routes(&self, operation: &str, agent: &str) -> Vec<AgentRoute> {
-        let text = |entry: &serde_json::Value, name: &str| {
-            entry
-                .get(name)
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        };
-        self.0
-            .get("operation_policies")
-            .and_then(|policies| policies.get(operation))
-            .and_then(|policy| policy.get("agents"))
-            .and_then(serde_json::Value::as_array)
+        self.policies
+            .get(operation)
             .into_iter()
-            .flatten()
-            .filter(|entry| entry.get("id").and_then(serde_json::Value::as_str) == Some(agent))
+            .flat_map(|policy| &policy.agents)
+            .filter(|entry| entry.id == agent)
             .flat_map(|entry| {
-                let listed = entry
-                    .get("routes")
-                    .and_then(serde_json::Value::as_array)
-                    .filter(|routes| !routes.is_empty());
-                match listed {
-                    Some(routes) => routes.as_slice(),
-                    None => std::slice::from_ref(entry),
+                if entry.routes.is_empty() {
+                    vec![AgentRoute {
+                        handler: entry.handler.clone(),
+                        model: entry.model.clone(),
+                        pool: None,
+                    }]
+                } else {
+                    entry
+                        .routes
+                        .iter()
+                        .map(|route| AgentRoute {
+                            handler: Some(route.handler.clone()),
+                            model: route.model.clone(),
+                            pool: route.pool.clone(),
+                        })
+                        .collect()
                 }
-            })
-            .map(|entry| AgentRoute {
-                handler: text(entry, "handler"),
-                model: text(entry, "model"),
-                pool: text(entry, "pool"),
             })
             .collect()
     }
 
-    /// The clearance the Agent works at in `operation` and its configured one.
+    /// The clearance the Agent works at in the Operation and its configured one.
     fn clearance(&self, operation: &str, agent: &str) -> (Option<String>, Option<String>) {
-        let entry = self
-            .0
-            .get("agent_clearances")
-            .and_then(|operations| operations.get(operation))
-            .and_then(|agents| agents.get(agent));
-        let field = |name: &str| {
-            entry
-                .and_then(|entry| entry.get(name))
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        };
-        (field("clearance"), field("configured"))
+        self.clearances
+            .get(operation)
+            .and_then(|agents| agents.get(agent))
+            .map(|entry| (entry.clearance.clone(), entry.configured.clone()))
+            .unwrap_or_default()
     }
 
-    /// The codename `name` stands for in `operation`: a posted Agent's codename, or the one
-    /// whose aliases include it alone.
+    /// The codename stands for a posted Agent's codename or a unique alias.
     fn codename(&self, operation: &str, name: &str) -> Option<String> {
-        let agents = self
-            .0
-            .get("agent_clearances")
-            .and_then(|operations| operations.get(operation))
-            .and_then(serde_json::Value::as_object)?;
+        let agents = self.clearances.get(operation)?;
         if agents.contains_key(name) {
             return Some(name.to_owned());
         }
-        let mut matches = agents.iter().filter(|(_, entry)| {
-            entry
-                .get("aliases")
-                .and_then(serde_json::Value::as_array)
-                .is_some_and(|aliases| aliases.iter().any(|alias| alias.as_str() == Some(name)))
-        });
+        let mut matches = agents
+            .iter()
+            .filter(|(_, entry)| entry.aliases.iter().any(|alias| alias == name));
         let (codename, _) = matches.next()?;
         matches.next().is_none().then(|| codename.clone())
     }
 
-    /// Whether the check-in says the Agent's grant in `operation` could not be read.
+    /// Whether the check-in says the Agent's grant in the Operation could not be read.
     fn unreadable(&self, operation: &str, agent: &str) -> bool {
-        self.0
-            .get("agent_clearances")
-            .and_then(|operations| operations.get(operation))
+        self.clearances
+            .get(operation)
             .and_then(|agents| agents.get(agent))
-            .and_then(|entry| entry.get("unreadable"))
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false)
+            .is_some_and(|entry| entry.unreadable)
     }
 
     /// The Agent's retirement notice, if the check-in lists one.
     fn retirement(&self, agent: &str) -> Option<RetirementNotice> {
-        self.0
-            .get("retirements")
-            .and_then(serde_json::Value::as_array)?
+        self.retirements
             .iter()
             .find(|notice| notice.get("agent").and_then(serde_json::Value::as_str) == Some(agent))
             .and_then(|notice| serde_json::from_value(notice.clone()).ok())

@@ -12,24 +12,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ai6::directorates::registry::backend::*;
+use ai6::wire::CheckIn;
 use ai6::{Authorizer as _, Person};
 
 use crate::compartments::CompartmentAccess;
 use crate::tree::{OperationTree, operation_request};
 pub use ai6::wire::BoardPending;
 
-use crate::{ApiError, BoardMission, BoardQueueEntry, Gateway};
-
-/// What a check-in lists of a Mission that failed before it started.
-#[derive(Debug, Clone, serde::Deserialize)]
-struct FailedStart {
-    mission_id: String,
-    operation_id: String,
-    #[serde(default)]
-    agent: Option<String>,
-    #[serde(default)]
-    reason: Option<String>,
-}
+use crate::{ApiError, BoardMission, Gateway};
 
 fn pending_mission(
     operation: &str,
@@ -139,13 +129,10 @@ fn read(
     for station in &stations {
         let seen = station.seen();
         let info = station.info();
-        let failed = info
-            .get("failed_starts")
-            .and_then(serde_json::Value::as_array)
+        for entry in CheckIn::failed_starts(info)
             .into_iter()
-            .flatten()
-            .filter_map(|entry| serde_json::from_value::<FailedStart>(entry.clone()).ok());
-        for entry in failed.filter(|entry| may_read(&entry.operation_id)) {
+            .filter(|entry| may_read(&entry.operation_id))
+        {
             let pending = BoardPending {
                 state: "failed".to_owned(),
                 kind: "failed".to_owned(),
@@ -161,13 +148,10 @@ fn read(
             let (index, mission) = pending_mission(&entry.operation_id, &entry.mission_id, pending);
             found.entry(index).or_insert(mission);
         }
-        let queue = info
-            .get("queue")
-            .and_then(serde_json::Value::as_array)
+        for entry in CheckIn::queue(info)
             .into_iter()
-            .flatten()
-            .filter_map(|entry| serde_json::from_value::<BoardQueueEntry>(entry.clone()).ok());
-        for entry in queue.filter(|entry| may_read(&entry.operation_id)) {
+            .filter(|entry| may_read(&entry.operation_id))
+        {
             let kind = if entry.state == "recovering" {
                 "recovering"
             } else if entry.failures > 0 || entry.retry_in_secs.is_some() {

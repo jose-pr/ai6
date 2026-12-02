@@ -59,9 +59,7 @@ pub(crate) struct Wanted {
 
 /// The catalog a Station last published, empty when it publishes none.
 pub(crate) fn published(info: &BTreeMap<String, serde_json::Value>) -> Vec<ProviderEntry> {
-    info.get("providers")
-        .and_then(|value| serde_json::from_value(value.clone()).ok())
-        .unwrap_or_default()
+    ai6::wire::CheckIn::providers(info)
 }
 
 /// `GET /v1/user/stations/{id}/providers`: needs `station.read` on the Station; the gateway's

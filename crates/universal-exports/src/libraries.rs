@@ -129,9 +129,7 @@ pub(crate) fn published(
     info: &std::collections::BTreeMap<String, serde_json::Value>,
     name_bytes: ai6::Limit,
 ) -> Vec<FoundLibrary> {
-    info.get("found_libraries")
-        .and_then(|value| serde_json::from_value::<Vec<FoundLibrary>>(value.clone()).ok())
-        .unwrap_or_default()
+    ai6::wire::CheckIn::found_libraries(info)
         .into_iter()
         .filter(|library| well_formed(library, name_bytes))
         .collect()

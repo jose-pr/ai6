@@ -1260,11 +1260,12 @@ async fn a_queue_entry_is_reloaded_and_then_dropped_by_its_station() {
     assert!(state.retry_after.lock().unwrap().contains_key(&key));
     let listed = queue_entries(&state);
     assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0]["mission_id"], key.as_str());
-    assert_eq!(listed[0]["failures"], 1);
+    assert_eq!(listed[0].mission_id, key.as_str());
+    assert_eq!(listed[0].failures, 1);
     assert!(
-        listed[0]["waiting"]
-            .as_str()
+        listed[0]
+            .waiting
+            .as_deref()
             .is_some_and(|said| !said.is_empty()),
         "the entry says why its start failed: {:?}",
         listed[0]
@@ -1296,8 +1297,8 @@ async fn a_queue_entry_is_reloaded_and_then_dropped_by_its_station() {
     assert!(queue_entries(&state).is_empty());
     let failed = failed_start_entries(&state);
     assert_eq!(failed.len(), 1);
-    assert_eq!(failed[0]["mission_id"], key.as_str());
-    assert!(failed[0]["reason"].as_str().unwrap().contains("dropped"));
+    assert_eq!(failed[0].mission_id, key.as_str());
+    assert!(failed[0].reason.as_deref().unwrap().contains("dropped"));
     assert!(schedule_intake_once(&state));
     assert_eq!(
         state.intake.filed_brief(&key).unwrap().unwrap().state,

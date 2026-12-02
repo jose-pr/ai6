@@ -25,11 +25,8 @@ mod safe_houses;
 #[cfg(feature = "cables-mcp")]
 mod survey;
 
-use std::collections::BTreeMap;
-
 #[cfg(feature = "cables-mcp")]
 use crate::directorates::registry::logbook::StationFinding;
-#[cfg(feature = "cables-mcp")]
 use crate::directorates::registry::logbook::StationReport;
 #[cfg(feature = "cables-mcp")]
 use crate::directorates::registry::timeline::TimelineEvent;
@@ -38,9 +35,6 @@ use super::DaemonState;
 
 #[cfg(feature = "cables-mcp")]
 pub(super) use report::StationState;
-
-/// The check-in key that carries a Station's latest Head of Station report.
-pub(super) const CHECK_IN_KEY: &str = "head_of_station";
 
 /// How long a Run has made no progress, and whether that counts as a stall: it has been quiet for
 /// `quiet_after` while working, or its own watchdog judged the Mission stalled.
@@ -61,18 +55,17 @@ pub(super) fn quiet_of(
     (quiet, stalled)
 }
 
-/// Adds this Station's latest Head of Station report to its check-in.
-pub(super) fn check_in(state: &DaemonState, info: &mut BTreeMap<String, serde_json::Value>) {
+/// The latest Head of Station report to include at check-in.
+pub(super) fn latest_report(state: &DaemonState) -> Option<StationReport> {
     match state.intake.logbook(&state.station_id) {
-        Ok(logbook) => {
-            if let Some(latest) = logbook.last() {
-                info.insert(CHECK_IN_KEY.to_owned(), serde_json::json!(latest));
-            }
+        Ok(mut logbook) => logbook.pop(),
+        Err(error) => {
+            eprintln!(
+                "ai6: the logbook of Station {:?} is unreadable: {error}",
+                state.station_id
+            );
+            None
         }
-        Err(error) => eprintln!(
-            "ai6: the logbook of Station {:?} is unreadable: {error}",
-            state.station_id
-        ),
     }
 }
 
@@ -275,10 +268,9 @@ fn station_scope(state: &DaemonState) -> String {
 
 #[cfg(all(test, feature = "cables-mcp"))]
 pub(super) mod tests {
+    use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
-
-    use std::collections::BTreeMap;
 
     use super::super::tests::{start_mission_by_id, test_state, wait_for_state};
     use super::*;
@@ -493,7 +485,7 @@ pub(super) mod tests {
             .into_iter()
             .find(|record| record.station() == "test")
             .unwrap();
-        let published = &record.info()[CHECK_IN_KEY];
+        let published = &record.info()["head_of_station"];
         assert_eq!(
             published["summary"],
             "One safe house holds unexported work."

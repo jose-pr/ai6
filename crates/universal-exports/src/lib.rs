@@ -111,6 +111,7 @@ use ai6::{
 
 /// How a brief's provenance names the gateway as the place it was accepted.
 const GATEWAY_RECEIVER: &str = "universal-exports";
+use ai6::wire::CheckIn;
 use ai6_diptel::{
     FrameReceiver, IncomingFrame, LifecycleEvent, MissionId, OperationId, RunId, RunState,
     TerminalData, TerminalDirection, TerminalResize, lifecycle_frames, resize_frames,
@@ -3033,9 +3034,7 @@ fn board_station(
         resources: info
             .get("resources")
             .and_then(|value| serde_json::from_value(value.clone()).ok()),
-        config: info
-            .get("config")
-            .and_then(|value| serde_json::from_value(value.clone()).ok()),
+        config: CheckIn::config(info),
         issues_weakened: check_in
             .issues_weakened
             .into_iter()
@@ -3046,15 +3045,7 @@ fn board_station(
             })
             .collect(),
         peers_weakened: check_in.peers_weakened,
-        settings_status: info
-            .get("settings_status")
-            .and_then(|value| {
-                serde_json::from_value::<Vec<ai6::station::settings_status::SettingsNotice>>(
-                    value.clone(),
-                )
-                .ok()
-            })
-            .unwrap_or_default()
+        settings_status: CheckIn::settings_status(info)
             .into_iter()
             .filter(|notice| {
                 notice
@@ -3070,19 +3061,10 @@ fn board_station(
         assistant_weakened: check_in.assistant_weakened,
         cables_weakened: check_in.cables_weakened,
         secrets_weakened: check_in.secrets_weakened,
-        head_of_station: info
-            .get("head_of_station")
-            .and_then(|value| serde_json::from_value(value.clone()).ok()),
-        degraded: info
-            .get("degraded")
-            .and_then(|value| serde_json::from_value(value.clone()).ok())
-            .unwrap_or_default(),
-        queue: info
-            .get("queue")
-            .and_then(serde_json::Value::as_array)
+        head_of_station: CheckIn::head_of_station(info),
+        degraded: CheckIn::degraded(info),
+        queue: CheckIn::queue(info)
             .into_iter()
-            .flatten()
-            .filter_map(|entry| serde_json::from_value::<BoardQueueEntry>(entry.clone()).ok())
             .filter(|entry| operations.contains(&entry.operation_id))
             .collect(),
     }
@@ -3693,13 +3675,8 @@ fn published_policy<'a>(
     headquarters: Option<&str>,
     operation: &str,
 ) -> Option<(&'a ai6::StationRecord, ai6::OperationPolicy)> {
-    let published = |record: &ai6::StationRecord| {
-        record
-            .info()
-            .get("operation_policies")
-            .and_then(|policies| policies.get(operation))
-            .and_then(|policy| serde_json::from_value::<ai6::OperationPolicy>(policy.clone()).ok())
-    };
+    let published =
+        |record: &ai6::StationRecord| CheckIn::operation_policy(record.info(), operation);
     headquarters
         .and_then(|station| records.iter().find(|record| record.station() == station))
         .and_then(|record| published(record).map(|policy| (record, policy)))
@@ -5919,15 +5896,9 @@ async fn list_user_agent_roles(
             if let Some(station) = stations
                 .iter()
                 .find(|station| station.station() == headquarters.station())
-                && let Some(values) = station
-                    .info()
-                    .get("agent_roles")
-                    .and_then(serde_json::Value::as_array)
             {
-                for value in values {
-                    if let Ok(role) = serde_json::from_value::<AgentRole>(value.clone())
-                        && role.validate().is_ok()
-                    {
+                for role in CheckIn::agent_roles(station.info()).into_iter().flatten() {
+                    if role.validate().is_ok() {
                         roles.insert(role.id.clone(), (role, false));
                     }
                 }

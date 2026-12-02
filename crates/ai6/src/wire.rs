@@ -12,6 +12,10 @@
 //! attribute leaves out when empty or absent carries `#[map(default)]` (or is an `Option`),
 //! which is what keeps the schema from requiring it.
 
+mod check_in;
+
+pub use check_in::{AgentClearance, CheckIn, FailedStart};
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};

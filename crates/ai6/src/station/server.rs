@@ -2981,16 +2981,19 @@ fn publish_station_check_in(state: &DaemonState) {
         .collect::<Vec<_>>();
     let agent_roles = state.roster.roles().cloned().collect::<Vec<_>>();
     let mut info = BTreeMap::new();
-    let mut check_in = ai6_diptel::station::CheckIn {
-        host: Some(host.clone()),
-        platform: Some(std::env::consts::OS.to_owned()),
-        process_id: Some(std::process::id()),
+    let mut check_in = crate::wire::CheckIn {
+        common: ai6_diptel::station::CheckIn {
+            host: Some(host.clone()),
+            platform: Some(std::env::consts::OS.to_owned()),
+            process_id: Some(std::process::id()),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let catalog_bytes = state.station.limits().scheduler.role_catalog_bytes;
     match serde_json::to_vec(&agent_roles) {
         Ok(encoded) if catalog_bytes.allows(encoded.len()) => {
-            info.insert("agent_roles".to_owned(), serde_json::json!(agent_roles));
+            check_in.agent_roles = Some(agent_roles);
         }
         Ok(_) => eprintln!(
             "ai6: warning: Station role catalog exceeds the {catalog_bytes}-byte check-in budget \
@@ -3004,7 +3007,7 @@ fn publish_station_check_in(state: &DaemonState) {
         "waiting_missions".to_owned(),
         serde_json::json!(waiting_missions(state).unwrap_or_default()),
     );
-    check_in.runnable_operations = runnable.clone();
+    check_in.common.runnable_operations = runnable.clone();
     // Every roster Operation's ancestors, nearest first, so Universal Exports can authorize
     // down the tree of Operations without a roster of its own.
     let lineage: BTreeMap<String, Vec<String>> = state
@@ -3024,7 +3027,7 @@ fn publish_station_check_in(state: &DaemonState) {
         .collect();
     match serde_json::to_vec(&lineage) {
         Ok(encoded) if catalog_bytes.allows(encoded.len()) => {
-            check_in.operation_lineage = Some(lineage);
+            check_in.common.operation_lineage = Some(lineage);
         }
         Ok(_) => eprintln!(
             "ai6: warning: the Operation tree exceeds the {catalog_bytes}-byte check-in budget \
@@ -3034,7 +3037,7 @@ fn publish_station_check_in(state: &DaemonState) {
         Err(error) => eprintln!("ai6: could not encode the Operation tree: {error}"),
     }
     // The names Operations are called by, for the people reading the board.
-    check_in.operation_names = state
+    check_in.common.operation_names = state
         .roster
         .operations()
         .filter_map(|operation| Some((operation.id.clone(), operation.name.clone()?)))
@@ -3049,7 +3052,7 @@ fn publish_station_check_in(state: &DaemonState) {
     let sources = published_source_facts(state, &served);
     match serde_json::to_vec(&sources) {
         Ok(encoded) if catalog_bytes.allows(encoded.len()) => {
-            check_in.source_facts = Some(sources);
+            check_in.common.source_facts = Some(sources);
         }
         Ok(_) => eprintln!(
             "ai6: warning: the Source facts exceed the {catalog_bytes}-byte check-in budget \
@@ -3061,16 +3064,15 @@ fn publish_station_check_in(state: &DaemonState) {
         "retirements".to_owned(),
         serde_json::json!(agents::retirements(&state.roster, state.clock.now())),
     );
-    info.insert("agent_clearances".to_owned(), agents::clearances(state));
-    info.insert("models".to_owned(), serde_json::json!(state.models.found()));
-    info.insert(
-        "overlays".to_owned(),
-        serde_json::json!(overlay_desk::stored_report(state)),
-    );
-    info.insert(
-        "config".to_owned(),
-        serde_json::json!(state.config.status()),
-    );
+    check_in.agent_clearances = agents::clearances(state);
+    check_in.models = state
+        .models
+        .found()
+        .into_iter()
+        .map(|report| serde_json::json!(report))
+        .collect();
+    check_in.overlays = Some(overlay_desk::stored_report(state));
+    check_in.config = Some(state.config.status());
     let policies: BTreeMap<String, OperationPolicy> = state
         .roster
         .operations()
@@ -3082,7 +3084,7 @@ fn publish_station_check_in(state: &DaemonState) {
         .collect();
     match serde_json::to_vec(&policies) {
         Ok(encoded) if catalog_bytes.allows(encoded.len()) => {
-            info.insert("operation_policies".to_owned(), serde_json::json!(policies));
+            check_in.operation_policies = Some(policies);
         }
         Ok(_) => eprintln!(
             "ai6: warning: Station placement policies exceed the {catalog_bytes}-byte check-in budget \
@@ -3090,12 +3092,9 @@ fn publish_station_check_in(state: &DaemonState) {
         ),
         Err(error) => eprintln!("ai6: could not encode Station placement policies: {error}"),
     }
-    info.insert("providers".to_owned(), provider_catalog(state));
-    info.insert("found_libraries".to_owned(), found_libraries(state));
-    let degraded = health::degradations(state);
-    if !degraded.is_empty() {
-        info.insert("degraded".to_owned(), serde_json::json!(degraded));
-    }
+    check_in.providers = provider_catalog(state);
+    check_in.found_libraries = found_libraries(state);
+    check_in.degraded = health::degradations(state);
     health::check_in_facts(state, &mut info);
     let mut theaters = state
         .transports
@@ -3111,40 +3110,37 @@ fn publish_station_check_in(state: &DaemonState) {
         declined: BTreeMap::new(),
     }
     .write_to(&mut info);
-    check_in.roles = roles.iter().map(|role| (*role).to_owned()).collect();
-    check_in.capacity = if state.station.roles.contains(&StationRole::Execution) {
+    check_in.common.roles = roles.iter().map(|role| (*role).to_owned()).collect();
+    check_in.common.capacity = if state.station.roles.contains(&StationRole::Execution) {
         state.mission_capacity()
     } else {
         0
     };
-    check_in.running = active_runs;
-    check_in.labels = labels;
-    check_in.operations = operations;
-    check_in.handlers = Some(available_handlers(state));
+    check_in.common.running = active_runs;
+    check_in.common.labels = labels;
+    check_in.common.operations = operations;
+    check_in.common.handlers = Some(available_handlers(state));
     if state.cables.cross_operation() == CrossOperation::StationGrants {
-        check_in.cables_weakened = vec!["cross_operation = \"station_grants\"".to_owned()];
+        check_in.common.cables_weakened = vec!["cross_operation = \"station_grants\"".to_owned()];
     }
-    check_in.tls_weakened = state.station.tls_weakened.clone();
+    check_in.common.tls_weakened = state.station.tls_weakened.clone();
     if let Some(vault) = state.station.credentials.accounts.logins.vault() {
-        check_in.secrets_weakened = vault.weakenings(unix_now());
+        check_in.common.secrets_weakened = vault.weakenings(unix_now());
     }
-    check_in.bootstrap_weakened = state.station.bootstrap_weakened.clone();
-    check_in.peers_weakened = state.station.limits().peers.weakenings();
-    check_in.issues_weakened = crate::station::issues::weakenings(&state.roster);
-    check_in.agents_weakened = agents::handler_weakenings(&state.plugins, &state.roster);
-    check_in.plugins_weakened = state.plugins.scan_summary().weakened.clone();
+    check_in.common.bootstrap_weakened = state.station.bootstrap_weakened.clone();
+    check_in.common.peers_weakened = state.station.limits().peers.weakenings();
+    check_in.common.issues_weakened = crate::station::issues::weakenings(&state.roster);
+    check_in.common.agents_weakened = agents::handler_weakenings(&state.plugins, &state.roster);
+    check_in.common.plugins_weakened = state.plugins.scan_summary().weakened.clone();
     #[cfg(feature = "publisher")]
     {
-        check_in.assistant_weakened = assistant::weakenings(&state.roster);
+        check_in.common.assistant_weakened = assistant::weakenings(&state.roster);
     }
+    check_in.settings_status = state.config.settings_status().into_iter().collect();
+    check_in.queue = queue_entries(state);
+    check_in.failed_starts = failed_start_entries(state);
+    check_in.head_of_station = head_of_station::latest_report(state);
     check_in.write_to(&mut info);
-    let settings_status = state.config.settings_status();
-    if !settings_status.is_empty() {
-        info.insert(
-            "settings_status".to_owned(),
-            serde_json::json!(settings_status),
-        );
-    }
     let intake_non_default = crate::station::sources::intake_non_defaults(&state.roster);
     if !intake_non_default.is_empty() {
         info.insert(
@@ -3152,15 +3148,6 @@ fn publish_station_check_in(state: &DaemonState) {
             serde_json::json!(intake_non_default),
         );
     }
-    let queue = queue_entries(state);
-    if !queue.is_empty() {
-        info.insert("queue".to_owned(), serde_json::json!(queue));
-    }
-    let failed_starts = failed_start_entries(state);
-    if !failed_starts.is_empty() {
-        info.insert("failed_starts".to_owned(), serde_json::json!(failed_starts));
-    }
-    head_of_station::check_in(state, &mut info);
     if let Err(error) = state.intake.check_in(&state.station_id, info) {
         eprintln!("ai6: Station check-in failed: {error}");
     }
@@ -4220,31 +4207,30 @@ fn station_terminal(state: &DaemonState, stdio: HarnessStdio) -> Result<String, 
 /// The providers this Station has loaded, with the schema and form of each one's configuration.
 /// Past `[scheduler] provider_catalog_bytes` the schemas and forms are left out and each entry
 /// keeps its digest, so Universal Exports still lists what is loaded.
-fn provider_catalog(state: &DaemonState) -> serde_json::Value {
+fn provider_catalog(state: &DaemonState) -> Vec<crate::providers::ProviderEntry> {
     let budget = state.station.limits().scheduler.provider_catalog_bytes;
     let entries = state.plugins.catalog();
     match serde_json::to_vec(&entries) {
-        Ok(encoded) if budget.allows(encoded.len()) => serde_json::json!(entries),
+        Ok(encoded) if budget.allows(encoded.len()) => entries,
         Ok(_) => {
             eprintln!(
                 "ai6: the provider catalog exceeds the {budget}-byte check-in budget                  ([scheduler] provider_catalog_bytes); schemas and forms are left out"
             );
-            let bare: Vec<_> = entries
+            entries
                 .into_iter()
                 .map(crate::providers::ProviderEntry::without_schema)
-                .collect();
-            serde_json::json!(bare)
+                .collect()
         }
         Err(error) => {
             eprintln!("ai6: could not encode the provider catalog: {error}");
-            serde_json::json!([])
+            Vec::new()
         }
     }
 }
 
 /// The libraries this Station found and did not load, for a person to approve. Past
 /// `[scheduler] found_libraries` the rest are left out.
-fn found_libraries(state: &DaemonState) -> serde_json::Value {
+fn found_libraries(state: &DaemonState) -> Vec<crate::providers::FoundLibrary> {
     let limit = state.station.limits().scheduler.found_libraries;
     let found = &state.plugins.scan_summary().found;
     if !limit.allows(found.len()) {
@@ -4254,7 +4240,7 @@ fn found_libraries(state: &DaemonState) -> serde_json::Value {
             found.len()
         );
     }
-    serde_json::json!(found.iter().take(limit.or_max()).collect::<Vec<_>>())
+    found.iter().take(limit.or_max()).cloned().collect()
 }
 
 fn available_handlers(state: &DaemonState) -> Vec<String> {
@@ -4790,7 +4776,7 @@ fn backoff_delay(base: Duration, most: Duration, failures: u32) -> Duration {
 
 /// The entries of this Station's own queue as its check-in lists them: Missions waiting to start
 /// and those waiting to be resumed after a restart.
-fn queue_entries(state: &DaemonState) -> Vec<serde_json::Value> {
+fn queue_entries(state: &DaemonState) -> Vec<crate::wire::BoardQueueEntry> {
     let recovering = state
         .startup_recovery
         .lock()
@@ -4819,17 +4805,20 @@ fn queue_entries(state: &DaemonState) -> Vec<serde_json::Value> {
                 .ok()
                 .and_then(|retries| retries.get(&id).copied())
                 .map(|at| at.saturating_duration_since(now).as_secs_f64());
-            Some(serde_json::json!({
-                "mission_id": id,
-                "operation_id": operation,
-                "agent": mission.agent_id,
-                "state": if recovering { "recovering" } else { "queued" },
-                "failures": tries.get(&(daemon_key(state), id.clone())).copied().unwrap_or(0),
-                "retry_in_secs": retry_in,
-                "waiting": mission.waiting.or_else(|| {
-                    reasons.get(&(daemon_key(state), id.clone())).cloned()
-                }),
-            }))
+            Some(crate::wire::BoardQueueEntry {
+                failures: tries
+                    .get(&(daemon_key(state), id.clone()))
+                    .copied()
+                    .unwrap_or(0),
+                waiting: mission
+                    .waiting
+                    .or_else(|| reasons.get(&(daemon_key(state), id.clone())).cloned()),
+                mission_id: id,
+                operation_id: operation,
+                agent: mission.agent_id,
+                state: if recovering { "recovering" } else { "queued" }.to_owned(),
+                retry_in_secs: retry_in,
+            })
         })
         .collect()
 }
@@ -4837,7 +4826,7 @@ fn queue_entries(state: &DaemonState) -> Vec<serde_json::Value> {
 /// The Missions of this Station's book that failed before any harness started, as its check-in
 /// lists them, at most as many as `[registry.limits.briefs] records` allows: the Registry's
 /// brief for each is filed failed and the app has no Run to show them by.
-fn failed_start_entries(state: &DaemonState) -> Vec<serde_json::Value> {
+fn failed_start_entries(state: &DaemonState) -> Vec<crate::wire::FailedStart> {
     let Ok(missions) = state.missions.lock() else {
         return Vec::new();
     };
@@ -4852,12 +4841,12 @@ fn failed_start_entries(state: &DaemonState) -> Vec<serde_json::Value> {
                 && mission.failure.is_some()
         })
         .filter_map(|mission| {
-            Some(serde_json::json!({
-                "mission_id": mission.mission_id.as_str(),
-                "operation_id": mission.operation_id.clone()?,
-                "agent": mission.agent_id,
-                "reason": mission.failure,
-            }))
+            Some(crate::wire::FailedStart {
+                mission_id: mission.mission_id.to_string(),
+                operation_id: mission.operation_id?,
+                agent: mission.agent_id,
+                reason: mission.failure,
+            })
         })
         .take(room)
         .collect()
