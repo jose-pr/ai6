@@ -1106,6 +1106,25 @@ and forward UDP from the public HTTPS origin to the WebTransport listener.
 the opt-in at startup. A browser falls back to the link over WebSocket when the
 WebTransport path is unavailable.
 
+**Risk of `webtransport = true`.** QUIC's default flow-control windows let a WebTransport
+session that has not yet proven its key buffer about 250 MB before the gateway's own limits
+apply, and the transport library does not yet bound its streams or expose QUIC's transport
+limits. The `browser_unproven_*` limits count links, not the bytes each holds, so they do not
+cover this. Leave WebTransport off on a gateway that strangers can reach until
+coqui-transport-web bounds its streams.
+
+A browser link must prove its key and name its sign-in within `browser_proof_wait` seconds of
+its first byte, one deadline for the whole of it. Links that have not yet done so draw on their
+own budget (`browser_unproven_links`, and `browser_unproven_per_address` for one client
+address), so they never take a place from a proven link (`browser_links`,
+`browser_links_per_sign_in`). Raising any of these is reported as a weakening. The link's
+message size is the largest any protocol on it needs; each protocol's own smaller limit is
+enforced on its stream, and a message over it ends that stream alone. A sign-in that already
+holds `browser_keys_per_sign_in` keys drops its oldest when it pairs another, and the drop is
+audited (`browser_link.evict`, as is each new key, `browser_link.pair`, resource
+`sign-in:ID`). When a browser's link is refused or fails for any reason, the app uses the plain
+Run and chat routes.
+
 Replicas behind a single origin use the same protected `browser_link_identity`
 file and share the Registry so that pairing survives reconnects.
 
@@ -1150,9 +1169,12 @@ pending_per_station = 8
 | `compartment_audit` | 60 | **Between audit records of a compartment read.** Seconds between audit records of one person's reads of one resource allowed only by one compartment; the app polls, so `0` writes one for every read. |
 | `socket_buffer_bytes` | 256 KiB | **Smallest socket write buffer.** Bytes the write buffer of a browser's socket holds at least, whatever `frame_bytes` (it holds twice that when that is more). |
 | `browser_keys_per_sign_in` | 16 | **Browser keys per sign-in.** Browser Noise keys one sign-in may pair. |
-| `browser_links` | 64 | **Browser links at once.** Browser links served at once, including links proving their keys. |
+| `browser_links` | 64 | **Proven browser links at once.** Browser links served at once that have proven a paired key. |
+| `browser_unproven_links` | 8 | **Unproven browser links at once.** Browser links held at once that have not yet proven a paired key. They never take a place from a proven link, so strangers cannot starve a signed-in browser. |
+| `browser_unproven_per_address` | 2 | **Unproven browser links per address.** Unproven browser links one client address may hold at once. Behind a front proxy the address is the one `client_address_header` names. |
+| `browser_links_per_sign_in` | 4 | **Browser links per sign-in.** Proven browser links one sign-in may hold at once. |
+| `browser_proof_wait` | 10 | **A browser link must prove itself within.** Seconds a browser link has, from its first byte, to prove its key and name its sign-in before it is dropped; one deadline for the whole of it. Longer is looser. |
 | `browser_streams` | 8 | **Streams per browser link.** Streams one browser link can open at once. |
-| `browser_message_bytes` | 32 MiB | **Largest browser-link message.** Bytes of one application message on a browser link, before fragmentation. |
 <!-- schema:record.unex.gateway:end -->
 
 `[controls]`

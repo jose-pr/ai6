@@ -395,11 +395,6 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     ),
     ("GET", "/v1/user/models", Cover::Tool("models")),
     (
-        "POST",
-        "/v1/user/link-keys",
-        Cover::Exempt("pairs the browser's private link identity to its own sign-in"),
-    ),
-    (
         "GET",
         "/v1/user/moneypenny",
         Cover::Exempt(

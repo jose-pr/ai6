@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Browser links have a budget of their own before they prove a paired key (`browser_unproven_links`, `browser_unproven_per_address`), one deadline for the whole proof (`browser_proof_wait`) and a limit per sign-in (`browser_links_per_sign_in`); proven links count against `browser_links` alone. The app uses the plain routes whenever the link cannot be opened. Pairing a key moved to `POST /v1/auth/link-keys`, needs the session cookie of a cookie sign-in, and is audited; a sign-in past `browser_keys_per_sign_in` drops its oldest key, audited, rather than refusing. The link's message size is the largest any protocol needs (`browser_message_bytes` is gone). A Station keeps at most `replay_events_per_run` and `replay_bytes_per_run` of one Run's events for replay. `docs/configuration.md` states the WebTransport risk.
 - Browsers with X25519 share one Noise link to Universal Exports for Run terminals,
   Run attachments, and Moneypenny. The link normally runs over WebSocket, with
   WebTransport available by deployment opt-in. The browser's paired key ends with

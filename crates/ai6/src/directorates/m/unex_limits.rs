@@ -142,18 +142,33 @@ pub struct UnexGatewayLimits {
     #[schema(title = "Browser keys per sign-in")]
     #[map(default = UnexGatewayLimits::default().browser_keys_per_sign_in)]
     pub browser_keys_per_sign_in: Limit,
-    /// Browser links served at once, including links proving their keys.
-    #[schema(title = "Browser links at once")]
+    /// Browser links served at once that have proven a paired key.
+    #[schema(title = "Proven browser links at once")]
     #[map(default = UnexGatewayLimits::default().browser_links)]
     pub browser_links: Limit,
+    /// Browser links held at once that have not yet proven a paired key. They never take a
+    /// place from a proven link, so strangers cannot starve a signed-in browser.
+    #[schema(title = "Unproven browser links at once")]
+    #[map(default = UnexGatewayLimits::default().browser_unproven_links)]
+    pub browser_unproven_links: Limit,
+    /// Unproven browser links one client address may hold at once. Behind a front proxy the
+    /// address is the one `client_address_header` names.
+    #[schema(title = "Unproven browser links per address")]
+    #[map(default = UnexGatewayLimits::default().browser_unproven_per_address)]
+    pub browser_unproven_per_address: Limit,
+    /// Proven browser links one sign-in may hold at once.
+    #[schema(title = "Browser links per sign-in")]
+    #[map(default = UnexGatewayLimits::default().browser_links_per_sign_in)]
+    pub browser_links_per_sign_in: Limit,
+    /// Seconds a browser link has, from its first byte, to prove its key and name its sign-in
+    /// before it is dropped; one deadline for the whole of it. Longer is looser.
+    #[schema(title = "A browser link must prove itself within")]
+    #[map(default = UnexGatewayLimits::default().browser_proof_wait)]
+    pub browser_proof_wait: Seconds,
     /// Streams one browser link can open at once.
     #[schema(title = "Streams per browser link")]
     #[map(default = UnexGatewayLimits::default().browser_streams)]
     pub browser_streams: Limit,
-    /// Bytes of one application message on a browser link, before fragmentation.
-    #[schema(title = "Largest browser-link message", format = "bytes")]
-    #[map(default = UnexGatewayLimits::default().browser_message_bytes)]
-    pub browser_message_bytes: Limit,
 }
 
 impl Default for UnexGatewayLimits {
@@ -182,8 +197,11 @@ impl Default for UnexGatewayLimits {
             socket_buffer_bytes: Limit::at(256 * KIB),
             browser_keys_per_sign_in: Limit::at(16),
             browser_links: Limit::at(64),
+            browser_unproven_links: Limit::at(8),
+            browser_unproven_per_address: Limit::at(2),
+            browser_links_per_sign_in: Limit::at(4),
+            browser_proof_wait: Seconds::new(10),
             browser_streams: Limit::at(8),
-            browser_message_bytes: Limit::at(32 * MIB),
         }
     }
 }
@@ -624,7 +642,18 @@ impl UnexLimits {
                 ("scrollback_events", gateway.scrollback_events),
                 ("frame_bytes", gateway.frame_bytes),
                 ("input_frames_per_second", gateway.input_frames_per_second),
-                ("browser_message_bytes", gateway.browser_message_bytes),
+                ("browser_keys_per_sign_in", gateway.browser_keys_per_sign_in),
+                ("browser_links", gateway.browser_links),
+                ("browser_unproven_links", gateway.browser_unproven_links),
+                (
+                    "browser_unproven_per_address",
+                    gateway.browser_unproven_per_address,
+                ),
+                (
+                    "browser_links_per_sign_in",
+                    gateway.browser_links_per_sign_in,
+                ),
+                ("browser_streams", gateway.browser_streams),
             ],
         )?;
         for (key, value) in [
@@ -639,6 +668,7 @@ impl UnexLimits {
             ("attach_token_ttl", gateway.attach_token_ttl),
             ("write_lease_ttl", gateway.write_lease_ttl),
             ("access_token_ttl", gateway.access_token_ttl),
+            ("browser_proof_wait", gateway.browser_proof_wait),
         ] {
             if value.0.is_zero() {
                 return Err(format!("gateway.{key}: more than 0"));

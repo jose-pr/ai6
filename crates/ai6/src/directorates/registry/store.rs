@@ -352,12 +352,13 @@ impl MissionProposal {
 }
 
 /// The scopes an audit record's `resource` may use.
-const AUDIT_RESOURCE_KINDS: [&str; 5] = [
+const AUDIT_RESOURCE_KINDS: [&str; 6] = [
     "station:",
     "config:",
     "operation:",
     "mission:",
     "compartment:",
+    "sign-in:",
 ];
 
 /// Metadata-only audit event stored in the shared file-backed Registry.
@@ -2875,9 +2876,14 @@ pub trait AccessTokenStore {
     /// cookie, or an active bearer token whose sign-in, when it has one, stands too.
     fn login_by_id(&self, token_id: &str) -> io::Result<Option<crate::AccessTokenRecord>>;
 
-    /// Pairs a Noise peer to an active sign-in. Returns false if the sign-in has ended.
+    /// Pairs a Noise peer to an active sign-in. `None` when the sign-in has ended; a sign-in holding `limit` keys drops its oldest.
     /// The change shares the sign-in's record and lock with renewal and revocation.
-    fn pair_browser_key(&self, sign_in: &str, peer: &str, limit: usize) -> io::Result<bool>;
+    fn pair_browser_key(
+        &self,
+        sign_in: &str,
+        peer: &str,
+        limit: usize,
+    ) -> io::Result<Option<crate::BrowserKeyPairing>>;
 
     /// Revokes a token or session cookie by its public UUID, returning false when unknown or
     /// already revoked. A token of a sign-in takes that sign-in with it, and so every other
@@ -2901,20 +2907,25 @@ pub trait AccessTokenStore {
 }
 
 impl AccessTokenStore for FileRegistry {
-    fn pair_browser_key(&self, sign_in: &str, peer: &str, limit: usize) -> io::Result<bool> {
+    fn pair_browser_key(
+        &self,
+        sign_in: &str,
+        peer: &str,
+        limit: usize,
+    ) -> io::Result<Option<crate::BrowserKeyPairing>> {
         validate_token_id(sign_in)?;
         let _registry_lock = self.lock()?;
         let path = self.access_token_path(sign_in);
         let Some(mut record) = self.stored_access_token(&path, sign_in)? else {
-            return Ok(false);
+            return Ok(None);
         };
         if record.sign_in().is_some() || !record.active_at(unix_time()?) {
-            return Ok(false);
+            return Ok(None);
         }
         if record.has_browser_key(peer) {
-            return Ok(true);
+            return Ok(Some(crate::BrowserKeyPairing::default()));
         }
-        record.pair_browser_key(peer, limit)?;
+        let paired = record.pair_browser_key(peer, limit)?;
         let bytes = serde_json::to_vec(&record).map_err(io::Error::other)?;
         if !self
             .current_limits()
@@ -2928,7 +2939,7 @@ impl AccessTokenStore for FileRegistry {
             ));
         }
         self.write_atomic(&path, &bytes)?;
-        Ok(true)
+        Ok(Some(paired))
     }
 
     fn revoke_person_logins(&self, person_id: &str, keep: &[String]) -> io::Result<usize> {
@@ -4482,6 +4493,7 @@ mod tests {
         an_access_token_is_extended_never_shortened,
         a_session_cookie_is_no_bearer_and_revoking_ends_its_whole_sign_in,
         a_sign_ins_steps_stay_with_its_token_and_cookie_through_an_extension,
+        a_sign_in_past_its_key_limit_drops_its_oldest_key,
     );
 
     fn operation_agent_role_overrides_are_validated_and_isolated(store: &dyn Store) {
@@ -5680,6 +5692,58 @@ mod tests {
         assert!(
             crate::SignInFactor::try_new("", None, None).is_err(),
             "a step names its method"
+        );
+    }
+
+    fn a_sign_in_past_its_key_limit_drops_its_oldest_key(store: &dyn Store) {
+        let registry = store.handle();
+        let now = unix_time().unwrap();
+        let sign_in = "a1111111-1111-4111-8111-111111111111";
+        registry
+            .store_access_token(
+                &crate::AccessTokenRecord::try_new(
+                    sign_in,
+                    "0".repeat(64),
+                    "person-007",
+                    now,
+                    now + 3_600.0,
+                    None,
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let key = |byte: char| format!("sha256:{}", byte.to_string().repeat(64));
+        let (first, second, third) = (key('a'), key('b'), key('c'));
+        for peer in [&first, &second] {
+            let paired = registry
+                .pair_browser_key(sign_in, peer, 2)
+                .unwrap()
+                .unwrap();
+            assert!(paired.added && paired.evicted.is_empty());
+        }
+        let again = registry
+            .pair_browser_key(sign_in, &first, 2)
+            .unwrap()
+            .unwrap();
+        assert!(
+            !again.added && again.evicted.is_empty(),
+            "a key already paired costs no room"
+        );
+        let paired = registry
+            .pair_browser_key(sign_in, &third, 2)
+            .unwrap()
+            .unwrap();
+        assert_eq!(paired.evicted, std::slice::from_ref(&first));
+        let record = registry.login_by_id(sign_in).unwrap().unwrap();
+        assert!(!record.has_browser_key(&first));
+        assert!(record.has_browser_key(&second) && record.has_browser_key(&third));
+        let none = registry.pair_browser_key(sign_in, &first, 0).unwrap_err();
+        assert_eq!(none.kind(), io::ErrorKind::StorageFull);
+        assert!(
+            registry
+                .pair_browser_key("b1111111-1111-4111-8111-111111111111", &first, 2)
+                .unwrap()
+                .is_none()
         );
     }
 

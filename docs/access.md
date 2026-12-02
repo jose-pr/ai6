@@ -682,7 +682,7 @@ every request under `/v1/` the proxy must:
 
 - set `X-Forwarded-Proto: https`, replacing what the client sent, and pass `Origin` unchanged:
   `POST /v1/auth/login`, `POST /v1/auth/renew`, `POST /v1/auth/resume`, `POST /v1/attach`,
-  `POST /v1/user/link-keys` and
+  `POST /v1/auth/link-keys` (a cookie sign-in must send its `ai6_session` cookie too) and
   `/v1/socket/` answer `403` otherwise, and an app whose renewals are refused that way is signed out
   when its token ends;
 - pass `Cookie` and `Set-Cookie` as they are, which proxies do unless told otherwise;

@@ -8374,9 +8374,77 @@
                   }
                 }
               ],
-              "title": "Browser links at once",
-              "description": "Browser links served at once, including links proving their keys.",
+              "title": "Proven browser links at once",
+              "description": "Browser links served at once that have proven a paired key.",
               "default": 64
+            },
+            "browser_unproven_links": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Unproven browser links at once",
+              "description": "Browser links held at once that have not yet proven a paired key. They never take a place from a proven link, so strangers cannot starve a signed-in browser.",
+              "default": 8
+            },
+            "browser_unproven_per_address": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Unproven browser links per address",
+              "description": "Unproven browser links one client address may hold at once. Behind a front proxy the address is the one `client_address_header` names.",
+              "default": 2
+            },
+            "browser_links_per_sign_in": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Browser links per sign-in",
+              "description": "Proven browser links one sign-in may hold at once.",
+              "default": 4
+            },
+            "browser_proof_wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A browser link must prove itself within",
+              "description": "Seconds a browser link has, from its first byte, to prove its key and name its sign-in before it is dropped; one deadline for the whole of it. Longer is looser.",
+              "default": 10.0
             },
             "browser_streams": {
               "anyOf": [
@@ -8397,27 +8465,6 @@
               "title": "Streams per browser link",
               "description": "Streams one browser link can open at once.",
               "default": 8
-            },
-            "browser_message_bytes": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                {
-                  "type": "string",
-                  "enum": [
-                    "none"
-                  ],
-                  "x-enum-labels": {
-                    "none": "No limit"
-                  }
-                }
-              ],
-              "format": "bytes",
-              "title": "Largest browser-link message",
-              "description": "Bytes of one application message on a browser link, before fragmentation.",
-              "default": 33554432
             }
           },
           "additionalProperties": false,
@@ -8447,8 +8494,11 @@
             "socket_buffer_bytes": 262144,
             "browser_keys_per_sign_in": 16,
             "browser_links": 64,
-            "browser_streams": 8,
-            "browser_message_bytes": 33554432
+            "browser_unproven_links": 8,
+            "browser_unproven_per_address": 2,
+            "browser_links_per_sign_in": 4,
+            "browser_proof_wait": 10.0,
+            "browser_streams": 8
           }
         },
         "controls": {

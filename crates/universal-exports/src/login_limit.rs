@@ -214,7 +214,7 @@ fn unmapped(address: IpAddr) -> IpAddr {
 
 /// What a try is counted against for an address: itself, or for IPv6 the /64 network it is in,
 /// since whoever has one address there has all of them.
-fn network(address: IpAddr) -> IpAddr {
+pub(crate) fn network(address: IpAddr) -> IpAddr {
     match address {
         IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
             Some(v4) => IpAddr::V4(v4),

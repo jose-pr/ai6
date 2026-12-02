@@ -76,7 +76,7 @@ pub use directorates::m::harness::{
     ProjectSettings,
 };
 pub use directorates::m::identity::{
-    AccessTokenRecord, InvalidIdentity, MissionId, RunId, SignInFactor,
+    AccessTokenRecord, BrowserKeyPairing, InvalidIdentity, MissionId, RunId, SignInFactor,
 };
 pub use directorates::m::issues::{
     PublishedSource, PublishedSources, SOURCE_FACTS_KEY, SourcePage, published_facts,

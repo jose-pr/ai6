@@ -94,6 +94,16 @@ impl SignInFactor {
     }
 }
 
+/// What pairing a browser key changed on its sign-in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BrowserKeyPairing {
+    /// Whether the key is new to the sign-in; a key already paired changes nothing.
+    pub added: bool,
+    /// The oldest keys the sign-in dropped to make room, oldest first; empty when none went.
+    pub evicted: Vec<String>,
+}
+
 /// Shared metadata for one host-issued device token; it never contains the bearer secret.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -178,7 +188,13 @@ impl AccessTokenRecord {
         self.browser_keys.iter().any(|key| key == peer)
     }
 
-    pub(crate) fn pair_browser_key(&mut self, peer: &str, limit: usize) -> std::io::Result<()> {
+    /// Pairs `peer`. A sign-in already holding `limit` keys drops its oldest one to make room,
+    /// and the result names it.
+    pub(crate) fn pair_browser_key(
+        &mut self,
+        peer: &str,
+        limit: usize,
+    ) -> std::io::Result<BrowserKeyPairing> {
         if !peer.starts_with("sha256:")
             || !peer
                 .parse::<coqui_peer::PeerId>()
@@ -189,16 +205,22 @@ impl AccessTokenRecord {
                 "invalid Noise peer ID",
             ));
         }
+        let mut paired = BrowserKeyPairing::default();
         if !self.has_browser_key(peer) {
-            if self.browser_keys.len() >= limit {
+            if limit == 0 {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::StorageFull,
-                    "sign-in has too many browser keys",
+                    "sign-in may pair no browser keys",
                 ));
             }
+            if self.browser_keys.len() >= limit {
+                let excess = self.browser_keys.len() + 1 - limit;
+                paired.evicted = self.browser_keys.drain(..excess).collect();
+            }
             self.browser_keys.push(peer.to_owned());
+            paired.added = true;
         }
-        Ok(())
+        Ok(paired)
     }
 
     /// The same record as a sign-in's session cookie. [`find_access_token`] never answers with

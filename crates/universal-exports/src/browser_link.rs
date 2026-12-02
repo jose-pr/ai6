@@ -1,11 +1,13 @@
 //! A browser's Noise link. The authenticated HTTP request records the peer ID on the sign-in;
 //! the encrypted link then names that sign-in and proves possession of the paired key.
 
+use std::collections::HashMap;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use axum::extract::State;
@@ -31,7 +33,7 @@ const SIGN_IN_BYTES: usize = 36; // Canonical UUID, sent as the first sealed mes
 
 pub(crate) struct BrowserLinks {
     proof: Proof,
-    open: Arc<AtomicUsize>,
+    admission: Arc<Mutex<Admission>>,
     webtransport: bool,
 }
 
@@ -52,7 +54,7 @@ impl Gateway {
             .build()?;
         self.browser_links = Some(Arc::new(BrowserLinks {
             proof,
-            open: Arc::default(),
+            admission: Arc::default(),
             webtransport,
         }));
         Ok(self)
@@ -84,7 +86,7 @@ impl Gateway {
             .spawn(move || {
                 let mut limits = Limits::default();
                 limits.max_message = record_bytes();
-                limits.handshake = gateway.config.unex().attach.hello_timeout.0;
+                limits.handshake = gateway.config.unex().gateway.browser_proof_wait.0;
                 let listener = coqui_transport_web::webtransport::Listener::builder(address, tls)
                     .origins(vec![gateway.public_origin().to_owned()])
                     .limits(limits)
@@ -103,7 +105,7 @@ impl Gateway {
                         Err(Failure::Timeout) => continue,
                         Err(_) => break,
                     };
-                    let Some(place) = links.admit(&gateway) else {
+                    let Some(place) = links.admit(&gateway, pending.peer_addr().ip()) else {
                         continue;
                     };
                     let (gateway, links, runtime, stopping) = (
@@ -113,9 +115,8 @@ impl Gateway {
                         Arc::clone(&stopping),
                     );
                     spawn_link(move || {
-                        let _place = place;
                         if let Ok(channel) = pending.handshake() {
-                            run(&channel, gateway, &links, &runtime, &stopping);
+                            run(&channel, gateway, &links, &runtime, &stopping, place);
                             channel.close();
                         }
                     });
@@ -155,29 +156,106 @@ impl Drop for BrowserWebTransport {
 }
 
 impl BrowserLinks {
-    fn admit(&self, gateway: &Gateway) -> Option<Place> {
-        let count = gateway.config.unex().gateway.browser_links.or_max();
-        let mut open = self.open.load(Ordering::Relaxed);
-        while open < count {
-            match self.open.compare_exchange_weak(
-                open,
-                open + 1,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => return Some(Place(Arc::clone(&self.open))),
-                Err(current) => open = current,
-            }
+    /// A place among the links that have proved nothing yet, or `None` when the gateway holds
+    /// as many as `browser_unproven_links` allows, or `address` holds as many as
+    /// `browser_unproven_per_address` does. The link has `browser_proof_wait` from now to
+    /// prove itself.
+    fn admit(&self, gateway: &Gateway, address: IpAddr) -> Option<Unproven> {
+        let limits = &gateway.config.unex().gateway;
+        let address = crate::login_limit::network(address);
+        let mut held = held(&self.admission);
+        let at_address = held.addresses.get(&address).copied().unwrap_or(0);
+        if !limits.browser_unproven_links.allows(held.unproven + 1)
+            || !limits.browser_unproven_per_address.allows(at_address + 1)
+        {
+            return None;
         }
-        None
+        held.unproven += 1;
+        *held.addresses.entry(address).or_default() += 1;
+        Some(Unproven {
+            admission: Arc::clone(&self.admission),
+            address,
+            deadline: Instant::now() + limits.browser_proof_wait.0,
+        })
+    }
+
+    /// The place of a link that has proved a paired key and named its sign-in, or `None` when
+    /// `browser_links` or `browser_links_per_sign_in` is used up. Proven links never share a
+    /// budget with unproven ones.
+    fn prove(&self, gateway: &Gateway, sign_in: &str) -> Option<Proven> {
+        let limits = &gateway.config.unex().gateway;
+        let mut held = held(&self.admission);
+        let of_sign_in = held.sign_ins.get(sign_in).copied().unwrap_or(0);
+        if !limits.browser_links.allows(held.proven + 1)
+            || !limits.browser_links_per_sign_in.allows(of_sign_in + 1)
+        {
+            return None;
+        }
+        held.proven += 1;
+        *held.sign_ins.entry(sign_in.to_owned()).or_default() += 1;
+        Some(Proven {
+            admission: Arc::clone(&self.admission),
+            sign_in: sign_in.to_owned(),
+        })
     }
 }
 
-struct Place(Arc<AtomicUsize>);
+/// What the gateway holds open for browser links. One lock, so a check and its count agree.
+#[derive(Default)]
+struct Admission {
+    proven: usize,
+    unproven: usize,
+    addresses: HashMap<IpAddr, usize>,
+    sign_ins: HashMap<String, usize>,
+}
 
-impl Drop for Place {
+fn held(admission: &Mutex<Admission>) -> MutexGuard<'_, Admission> {
+    admission.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The place of a link that has not yet proved a paired key, with the one deadline that
+/// covers everything it must do before it does.
+struct Unproven {
+    admission: Arc<Mutex<Admission>>,
+    address: IpAddr,
+    deadline: Instant,
+}
+
+impl Unproven {
+    fn left(&self) -> Duration {
+        self.deadline.saturating_duration_since(Instant::now())
+    }
+}
+
+impl Drop for Unproven {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::Relaxed);
+        let mut held = held(&self.admission);
+        held.unproven = held.unproven.saturating_sub(1);
+        if let Some(count) = held.addresses.get_mut(&self.address) {
+            *count -= 1;
+            if *count == 0 {
+                held.addresses.remove(&self.address);
+            }
+        }
+    }
+}
+
+/// The place of a link that proved its key, held while it serves.
+struct Proven {
+    admission: Arc<Mutex<Admission>>,
+    sign_in: String,
+}
+
+impl Drop for Proven {
+    fn drop(&mut self) {
+        let mut held = held(&self.admission);
+        held.proven = held.proven.saturating_sub(1);
+        if let Some(count) = held.sign_ins.get_mut(&self.sign_in) {
+            *count -= 1;
+            if *count == 0 {
+                held.sign_ins.remove(&self.sign_in);
+            }
+        }
     }
 }
 
@@ -217,37 +295,86 @@ pub(crate) async fn pair(
         .ok_or_else(ApiError::unavailable)?;
     let token = bearer(&headers)?;
     let record = token_record(&gateway, token).await?;
-    person_by_id(&gateway, record.person_id().to_owned()).await?;
+    let person = person_by_id(&gateway, record.person_id().to_owned()).await?;
     let sign_in = root_id(&record).to_owned();
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    require_session_cookie(&registry, &headers, &sign_in).await?;
     let limit = gateway
         .config
         .unex()
         .gateway
         .browser_keys_per_sign_in
         .or_max();
-    let id = sign_in.clone();
-    let paired =
-        tokio::task::spawn_blocking(move || registry.pair_browser_key(&id, &pair.peer, limit))
+    let (id, peer) = (sign_in.clone(), pair.peer.clone());
+    let write = registry.clone();
+    let paired = tokio::task::spawn_blocking(move || write.pair_browser_key(&id, &peer, limit))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::InvalidInput => ApiError::bad_request(),
+            _ => ApiError::internal(),
+        })?
+        .ok_or_else(ApiError::unauthorized)?;
+    let actor = crate::actor_of(&person);
+    let mut events = Vec::new();
+    for gone in &paired.evicted {
+        events.push(("browser_link.evict", gone.clone()));
+    }
+    if paired.added {
+        events.push(("browser_link.pair", pair.peer.clone()));
+    }
+    for (action, target) in events {
+        let audit = ai6::AuditRecord {
+            id: Uuid::new_v4().to_string(),
+            actor: actor.clone(),
+            action: action.to_owned(),
+            operation: String::new(),
+            resource: Some(format!("sign-in:{sign_in}")),
+            target,
+            at: unix_timestamp()?,
+        };
+        let registry = registry.clone();
+        tokio::task::spawn_blocking(move || registry.record_audit(&audit))
             .await
             .map_err(|_| ApiError::internal())?
-            .map_err(|error| match error.kind() {
-                io::ErrorKind::InvalidInput => ApiError::bad_request(),
-                io::ErrorKind::StorageFull => ApiError::refused(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    "sign-in has too many browser keys".into(),
-                ),
-                _ => ApiError::internal(),
-            })?;
-    if !paired {
-        return Err(ApiError::unauthorized());
+            .map_err(|_| ApiError::internal())?;
     }
     Ok(Json(Paired {
         sign_in,
         peer: links.proof.peer_id().to_string(),
         webtransport: links.webtransport,
-        max_message: message_bytes(&gateway.config.unex().gateway),
+        max_message: message_bytes(&gateway),
     }))
+}
+
+/// A sign-in that holds a session cookie pairs a key only with that cookie in hand, so a
+/// bearer taken from the page cannot pair the thief's key. The cookie is HttpOnly and scoped
+/// to `/v1/auth`, which is why pairing lives there.
+async fn require_session_cookie(
+    registry: &Arc<dyn RegistryBackend>,
+    headers: &HeaderMap,
+    sign_in: &str,
+) -> Result<(), ApiError> {
+    let (root, id) = (registry.clone(), sign_in.to_owned());
+    let root = tokio::task::spawn_blocking(move || root.login_by_id(&id))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|_| ApiError::internal())?
+        .ok_or_else(ApiError::unauthorized)?;
+    if !root.is_session_cookie() {
+        return Ok(());
+    }
+    let value = session_cookie(headers).ok_or_else(ApiError::unauthorized)?;
+    let digest = session_cookie_digest(value);
+    let found = registry.clone();
+    let cookie = tokio::task::spawn_blocking(move || found.find_session_cookie(&digest))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|_| ApiError::internal())?;
+    match cookie {
+        Some(cookie) if cookie.token_id() == sign_in => Ok(()),
+        _ => Err(ApiError::unauthorized()),
+    }
 }
 
 fn root_id(record: &ai6::AccessTokenRecord) -> &str {
@@ -328,9 +455,29 @@ fn record_bytes() -> usize {
         .max(auth::MAX_PROOF_MESSAGE)
 }
 
-fn message_bytes(limits: &ai6::UnexGatewayLimits) -> usize {
+/// The most one Attach message may carry on a link.
+fn attach_bytes(gateway: &Gateway) -> usize {
+    gateway.config.unex().attach.socket_bytes.or_max()
+}
+
+/// The most one Run message may carry on a link.
+fn run_bytes(gateway: &Gateway) -> usize {
+    gateway.config.limits.max_frame_bytes
+}
+
+/// The link's message size: the largest any protocol on it needs, which the mux holds for
+/// every stream. Each protocol's own, smaller, limit is enforced when its stream opens.
+fn message_bytes(gateway: &Gateway) -> usize {
     // Credit in the shared stream protocol is expressed in u32 bytes.
-    limits.browser_message_bytes.or_max().min(u32::MAX as usize)
+    [
+        attach_bytes(gateway),
+        run_bytes(gateway),
+        moneypenny::socket_limit(gateway),
+    ]
+    .into_iter()
+    .max()
+    .unwrap_or_default()
+    .min(u32::MAX as usize)
 }
 
 fn mux_record_bytes() -> usize {
@@ -341,6 +488,7 @@ fn mux_record_bytes() -> usize {
 
 pub(crate) async fn socket(
     State(gateway): State<Gateway>,
+    connection: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
@@ -349,7 +497,11 @@ pub(crate) async fn socket(
         .browser_links
         .clone()
         .ok_or_else(ApiError::unavailable)?;
-    let place = links.admit(&gateway).ok_or_else(ApiError::unavailable)?;
+    let address = connection.map(|Extension(ConnectInfo(address))| address);
+    let source = gateway.resume_guard().source(&headers, address);
+    let place = links
+        .admit(&gateway, source)
+        .ok_or_else(ApiError::unavailable)?;
     let bound = record_bytes();
     let buffer = gateway.config.unex().gateway.socket_buffer_bytes.or_max();
     Ok(upgrade
@@ -362,14 +514,20 @@ pub(crate) async fn socket(
                 socket,
                 bound.max(limits.gateway.socket_buffer_bytes.or_max()),
             );
-            if !channel.first_message(limits.attach.hello_timeout.0).await {
+            if !channel.first_message(place.left()).await {
                 channel.close();
                 return;
             }
             let runtime = Handle::current();
             spawn_link(move || {
-                let _place = place;
-                run(&channel, gateway, &links, &runtime, &AtomicBool::new(false));
+                run(
+                    &channel,
+                    gateway,
+                    &links,
+                    &runtime,
+                    &AtomicBool::new(false),
+                    place,
+                );
                 channel.close();
             });
         }))
@@ -391,18 +549,19 @@ fn run<C: Channel>(
     links: &BrowserLinks,
     runtime: &Handle,
     stop: &AtomicBool,
+    unproven: Unproven,
 ) {
     let Some(registry) = gateway.registry.clone() else {
         return;
     };
     let limits = gateway.config.unex();
-    let wait = limits.attach.hello_timeout.0;
-    let Ok(proven) = auth::prove(&links.proof, channel, wait, mux_record_bytes()) else {
+    // One deadline covers the proof, the sign-in selector and the check of the paired key.
+    let Ok(proven) = auth::prove(&links.proof, channel, unproven.left(), mux_record_bytes()) else {
         return;
     };
     let peer = proven.peer.to_string();
     let sealed = Sealed::new(channel, proven.session);
-    let Ok(Some(sign_in)) = sealed.receive(Some(wait)) else {
+    let Ok(Some(sign_in)) = sealed.receive(Some(unproven.left())) else {
         return;
     };
     if sign_in.len() != SIGN_IN_BYTES {
@@ -416,20 +575,29 @@ fn run<C: Channel>(
         sign_in,
         peer,
     });
+    let paired = runtime
+        .block_on(async { tokio::time::timeout(unproven.left(), binding.person(&gateway)).await });
+    if !matches!(paired, Ok(Ok(_))) {
+        return;
+    }
+    let Some(_place) = links.prove(&gateway, &binding.sign_in) else {
+        return;
+    };
+    drop(unproven);
     let recheck = limits.attach.recheck_every.0;
     let sealed = sealed
         .with_check(|| {
             !stop.load(Ordering::Relaxed) && binding.active().is_ok_and(|record| record.is_some())
         })
         .with_check_every(recheck);
-    if runtime.block_on(binding.person(&gateway)).is_err() || sealed.send(b"ok").is_err() {
+    if sealed.send(b"ok").is_err() {
         return;
     }
     let mut options = Options::default();
     let streams = limits.gateway.browser_streams.or_max();
     options.limits.max_streams = streams;
     options.limits.max_per_protocol = streams;
-    options.limits.max_message = message_bytes(&limits.gateway);
+    options.limits.max_message = message_bytes(&gateway);
     options.recheck = recheck;
     let (terminal_gateway, terminal_binding, terminal_runtime) =
         (gateway.clone(), Arc::clone(&binding), runtime.clone());
@@ -439,7 +607,7 @@ fn run<C: Channel>(
             DIPTEL,
             Box::new(move |stream, open| {
                 if open.metadata == b"attach" {
-                    let max = terminal_gateway.config.unex().attach.socket_bytes.or_max();
+                    let max = attach_bytes(&terminal_gateway);
                     with_stream(stream, max, true, |socket| {
                         terminal_runtime.block_on(crate::run_attach::attached(
                             socket,
@@ -463,19 +631,14 @@ fn run<C: Channel>(
                     return;
                 };
                 let run = attachment.run_id.clone();
-                with_stream(
-                    stream,
-                    terminal_gateway.config.limits.max_frame_bytes,
-                    false,
-                    |socket| {
-                        terminal_runtime.block_on(serve_socket(
-                            socket,
-                            terminal_gateway.clone(),
-                            attachment,
-                            run,
-                        ))
-                    },
-                );
+                with_stream(stream, run_bytes(&terminal_gateway), false, |socket| {
+                    terminal_runtime.block_on(serve_socket(
+                        socket,
+                        terminal_gateway.clone(),
+                        attachment,
+                        run,
+                    ))
+                });
             }),
         )
         .with(
@@ -578,6 +741,9 @@ fn with_stream(stream: &dyn LinkStream, max: usize, text: bool, body: impl FnOnc
         scope.spawn(move || {
             while let Ok(Some(bytes)) = stream.receive(None) {
                 let message = if bytes.len() > max {
+                    // The link carries the largest message any protocol needs; this one's own
+                    // limit is what its stream may send.
+                    stream.close_with(CloseReason::Broken, "message exceeds the protocol's limit");
                     Err(())
                 } else if text {
                     String::from_utf8(bytes)
