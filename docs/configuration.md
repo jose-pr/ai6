@@ -1700,6 +1700,7 @@ Turning `redact_issued_secrets` off is reported as a weakening when the Station 
 | `seed_bytes` | 384 KiB | **Ledger given to a new Run.** Bytes of a Mission's ledger a new Run is given, its newest whole turns after the latest compaction summary; the rest is left out, said so in the loss report, and the Run is asked to compact first. `none` gives it the whole current context. |
 | `seed_new_runs` | `true` | **Start new Runs from the ledger.** Whether a Run that continues a lost one, moves to another route or is moved by a person starts from the Mission's ledger. Off, it gets the hand-off note alone. |
 | `compact_first` | `true` | **Compact a seeded Run first.** Whether a Run started from a ledger larger than `seed_bytes` is asked to compact as its first turn, with the harness's own command, before it takes its brief. Off, it starts with the newest turns and the brief at once, and its context says the rest was left out. |
+| `bytes_per_token` | 4 | **Ledger bytes per token.** Bytes of ledger text the Station counts as one token when it tells a seeded Run's compaction how large the history is. History text runs about four bytes to a token in English and fewer in other scripts and in code; a smaller value counts a larger history. |
 <!-- schema:record.station.ledger:end -->
 
 `[peers]`: how other Stations pair with this one, and how the peer listener bounds its

@@ -144,7 +144,7 @@ this order:
    and start a fresh Run, handing it the logbook as its summary, as for a Run that cannot be
    resumed. A charge whose harness is not running (after a restart) starts there too.
 
-A charge's standing Run is kept in a Run ledger of its own, as a Mission's Runs are (`[ledger] keep`). A fresh Run that takes over from one that ended is given that ledger, replayed or resumed from a transcript its handler writes, as a Mission's new Run is (see [Run ledger](missions.md#run-ledger)), and the logbook as well.
+An Operation's charge's standing Run is kept in a Run ledger of its own, as a Mission's Runs are (`[ledger] keep`), under a key no Mission can have, and its secrets are replaced as a Mission's are. A Station's charge and M's charge serve no Operation to own a ledger, so they keep none and start over from the logbook alone. A fresh Run that takes over from one that ended is given that ledger, replayed or resumed from a transcript its handler writes, as a Mission's new Run is (see [Run ledger](missions.md#run-ledger)), and the logbook as well.
 
 The logbook says which step ran (`compacted`, `cleared` or `renewed`), with the tokens before and
 after, and why the steps before it did not do. `[harness] compaction` chooses where the order

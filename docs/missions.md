@@ -1056,16 +1056,26 @@ and starts the same way. What was done goes on the Operation's timeline (`ledger
 `[ledger] seed_new_runs` off leaves the hand-off note alone; the Antigravity CLI has no writer
 for its transcript yet, so its Runs always do.
 
-A Claude Code or Codex Run whose harness runs beside its handler (this host, or a field runner on
-its Theater) does not get the replay: its handler writes the harness's own transcript from the
-ledger (Claude Code's project transcript, a Codex rollout; earlier tool calls with their input
-and output, by the standard tool table where the target has an equivalent, as a note where it
-has none) and starts by resuming it. The note after it lists what did not carry over. When the
-window left turns out and `[ledger] compact_first` is on (the default), the Run is asked to
+A Claude Code or Codex Run whose harness runs beside its handler on this host, working in its own
+way and in a home that may take a new transcript, does not get the replay: its handler writes the
+harness's own transcript from the ledger (Claude Code's project transcript, a Codex rollout) and
+starts by resuming it. What the ledger holds of a tool call is its title, so the transcript has
+the call by its name and none of its input or output. Only the part of the ledger that fits
+`[ledger] seed_bytes` is sent to the handler. The note after it lists what did not carry over.
+When the window left turns out and `[ledger] compact_first` is on (the default) and the Station
+does not start every conversation fresh (`[harness] compaction = "fresh"`), the Run is asked to
 compact as its first turn, with the harness's own command, and takes its brief once that is
-done; off, or for a handler that cannot compact, the note asks the Run to compact itself. A
-harness that runs on a remote Theater away from its handler (no field runner) gets the replay as
-context, as every other handler does.
+done. When that fails, or `compact_first` is off, or the handler cannot compact, the Run starts
+with its brief and a note to compact itself; the size it counts the history at is
+`[ledger] bytes_per_token` bytes to the token.
+
+The replay is what every other Run gets: a harness on a Theater away from its handler, a Run in
+remote-hands mode (Codex is handed a Theater's environment only when a thread starts new, so a
+thread resumed from a transcript would run its commands on the Station), and a Run whose
+account's home is another person's `config-dir` login that the Mission's earlier Runs did not
+use (nothing is written into it). For the same reason a Codex Run in remote-hands mode is never
+resumed: a standing window starts a new Run, and says so on the timeline. A ledger is read only
+by a Run of the Operation it belongs to. A start that fails removes the transcript it wrote.
 
 The work survives only if it was **checkpointed**. With `workspace.settings.checkpoint_remote` set
 (see [Operations](operations.md#workspace)), the Station saves each running Run's safe
