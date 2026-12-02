@@ -454,6 +454,15 @@ pub(crate) struct Route {
 }
 
 impl Route {
+    /// A route to `page` with these fields, checked as a parsed one is.
+    pub(crate) fn at(
+        page: Page,
+        fields: Vec<(&'static str, Field)>,
+        limits: Limits,
+    ) -> Result<Self, String> {
+        Self::checked(page, fields, limits)
+    }
+
     /// Parses and checks the JSON form.
     pub(crate) fn from_json(json: &Value, limits: Limits) -> Result<Self, String> {
         const NOT_A_ROUTE: &str = "a route is an object naming its page";

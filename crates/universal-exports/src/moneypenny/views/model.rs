@@ -1,0 +1,728 @@
+//! A2UI v1.0 messages as the types AI6's catalog (`dev.coqui.ai6/views/1.0`) allows.
+//!
+//! A payload is checked against the catalog's JSON Schema first and only then read into these
+//! types, so a field the catalog does not name cannot be here. What stays untyped is open by
+//! definition: the data model (any JSON, typed by the paths that read it), a form's
+//! guatiao-intake documents (`schema`, `form`, `value`, `fixed`, which guatiao owns) and a
+//! vendor extension's payload.
+
+use std::borrow::Cow;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Number, Value};
+
+/// A view: the messages of one surface, in order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct View {
+    pub(crate) messages: Vec<Message>,
+}
+
+/// The A2UI protocol version a message names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Version {
+    #[serde(rename = "1.0")]
+    V1_0,
+}
+
+/// One message to the renderer; a view holds the three kinds that build a surface.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Message {
+    pub(crate) version: Version,
+    #[serde(flatten)]
+    pub(crate) body: MessageBody,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum MessageBody {
+    CreateSurface(CreateSurface),
+    UpdateComponents(UpdateComponents),
+    UpdateDataModel(UpdateDataModel),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CreateSurface {
+    pub(crate) surface_id: String,
+    pub(crate) catalog_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) send_data_model: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) components: Option<Vec<Component>>,
+    /// The initial data model: any JSON object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) data_model: Option<Map<String, Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) metadata: Option<Metadata>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UpdateComponents {
+    pub(crate) surface_id: String,
+    pub(crate) components: Vec<Component>,
+}
+
+/// Sets, or with a `null` value deletes, what a JSON Pointer names in the data model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UpdateDataModel {
+    pub(crate) surface_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) path: Option<String>,
+    /// Any JSON; it is the value of the data model at `path`.
+    #[serde(default)]
+    pub(crate) value: Value,
+}
+
+/// Vendor extensions of a surface or a component.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Metadata {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) extensions: Option<Map<String, Value>>,
+}
+
+/// A component: what every one carries, and what its kind adds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Component {
+    pub(crate) id: String,
+    #[serde(
+        rename = "@catalogId",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) catalog_id: Option<String>,
+    #[serde(
+        rename = "@accessibility",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) accessibility: Option<Accessibility>,
+    #[serde(rename = "@metadata", default, skip_serializing_if = "Option::is_none")]
+    pub(crate) metadata: Option<Metadata>,
+    #[serde(flatten)]
+    pub(crate) kind: Kind,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Accessibility {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) label: Option<Dynamic<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) description: Option<Dynamic<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) live: Option<Live>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) hidden: Option<Dynamic<bool>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Live {
+    Off,
+    Polite,
+    Assertive,
+}
+
+/// What a component is, tagged by its `component` field.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "component")]
+pub(crate) enum Kind {
+    Ai6View(ViewRoot),
+    Column(Layout),
+    Row(Layout),
+    Ai6Text(Text),
+    Ai6Table(Table),
+    Ai6KeyValues(KeyValues),
+    Ai6Chart(Chart),
+    Ai6Schedule(Schedule),
+    Ai6Graph(Graph),
+    Ai6Svg(Svg),
+    Ai6Card(Card),
+    Ai6Timeline(Timeline),
+    Ai6Diff(Diff),
+    Ai6Form(Form),
+}
+
+impl Kind {
+    /// The children a container names, if it is one.
+    pub(crate) fn children(&self) -> Option<&Children> {
+        match self {
+            Self::Ai6View(view) => Some(&view.children),
+            Self::Column(layout) | Self::Row(layout) => Some(&layout.children),
+            _ => None,
+        }
+    }
+
+    /// The name the `component` field gives it.
+    pub(crate) fn name(&self) -> &'static str {
+        match self {
+            Self::Ai6View(_) => "Ai6View",
+            Self::Column(_) => "Column",
+            Self::Row(_) => "Row",
+            Self::Ai6Text(_) => "Ai6Text",
+            Self::Ai6Table(_) => "Ai6Table",
+            Self::Ai6KeyValues(_) => "Ai6KeyValues",
+            Self::Ai6Chart(_) => "Ai6Chart",
+            Self::Ai6Schedule(_) => "Ai6Schedule",
+            Self::Ai6Graph(_) => "Ai6Graph",
+            Self::Ai6Svg(_) => "Ai6Svg",
+            Self::Ai6Card(_) => "Ai6Card",
+            Self::Ai6Timeline(_) => "Ai6Timeline",
+            Self::Ai6Diff(_) => "Ai6Diff",
+            Self::Ai6Form(_) => "Ai6Form",
+        }
+    }
+
+    /// Whether this component only arranges others (a Column or a Row) or is the root.
+    pub(crate) fn is_container(&self) -> bool {
+        matches!(self, Self::Ai6View(_) | Self::Column(_) | Self::Row(_))
+    }
+}
+
+/// The root of a view.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ViewRoot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) title: Option<Dynamic<String>>,
+    pub(crate) children: Children,
+}
+
+/// A Column or a Row.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Layout {
+    pub(crate) children: Children,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) justify: Option<Justify>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) align: Option<Align>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Justify {
+    Start,
+    Center,
+    End,
+    SpaceBetween,
+    SpaceAround,
+    SpaceEvenly,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Align {
+    Start,
+    Center,
+    End,
+    Stretch,
+}
+
+/// The components a container holds: named ones, or one prototype repeated for each item of a
+/// list in the data model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Children {
+    List(Vec<String>),
+    Template(Template),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Template {
+    pub(crate) component_id: String,
+    pub(crate) path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Text {
+    pub(crate) markdown: Dynamic<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Table {
+    /// The column headers; each is plain text.
+    pub(crate) columns: Dynamic<Vec<String>>,
+    pub(crate) rows: Dynamic<Vec<Vec<Dynamic<Scalar>>>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct KeyValues {
+    pub(crate) items: Dynamic<Vec<KeyValue>>,
+}
+
+/// A labelled scalar.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct KeyValue {
+    pub(crate) key: Dynamic<String>,
+    pub(crate) value: Dynamic<Scalar>,
+}
+
+/// Text, a number, true, false or null.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Scalar {
+    Null,
+    Bool(bool),
+    Number(Number),
+    Text(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Chart {
+    pub(crate) chart: ChartKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) stacked: Option<Dynamic<bool>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) title: Option<Dynamic<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) x_label: Option<Dynamic<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) y_label: Option<Dynamic<String>>,
+    pub(crate) series: Dynamic<Vec<Series>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ChartKind {
+    Bar,
+    Line,
+    Pie,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Series {
+    pub(crate) name: Dynamic<String>,
+    pub(crate) points: Vec<Point>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Point {
+    pub(crate) x: Dynamic<Scalar>,
+    pub(crate) y: Dynamic<Number>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Schedule {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) title: Option<Dynamic<String>>,
+    pub(crate) rows: Dynamic<Vec<ScheduleRow>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ScheduleRow {
+    pub(crate) label: Dynamic<String>,
+    pub(crate) start: Dynamic<ScheduleTime>,
+    pub(crate) end: Dynamic<ScheduleTime>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) state: Option<Dynamic<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) link: Option<Dynamic<String>>,
+}
+
+/// An RFC 3339 time or a number on the schedule's axis.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum ScheduleTime {
+    Text(String),
+    Number(Number),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Graph {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) title: Option<Dynamic<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) layout: Option<GraphLayout>,
+    pub(crate) nodes: Dynamic<Vec<GraphNode>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) edges: Option<Dynamic<Vec<GraphEdge>>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum GraphLayout {
+    Layered,
+    Tree,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct GraphNode {
+    pub(crate) id: String,
+    pub(crate) label: Dynamic<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) kind: Option<NodeKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) state: Option<Dynamic<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) link: Option<Dynamic<String>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum NodeKind {
+    Operation,
+    Station,
+    Theater,
+    Mission,
+    Run,
+    Agent,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct GraphEdge {
+    pub(crate) from: String,
+    pub(crate) to: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) label: Option<Dynamic<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Svg {
+    pub(crate) title: Dynamic<String>,
+    /// The drawing; the gateway holds it in the canonical form of `svg::sanitize`.
+    pub(crate) svg: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Card {
+    pub(crate) card: CardKind,
+    pub(crate) entity_id: String,
+    #[serde(
+        rename = "operation_id",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) operation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) state: Option<Dynamic<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) fields: Option<Dynamic<Vec<KeyValue>>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum CardKind {
+    Mission,
+    Station,
+    Theater,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Timeline {
+    pub(crate) items: Dynamic<Vec<TimelineItem>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct TimelineItem {
+    /// Unix seconds.
+    pub(crate) at: Dynamic<Number>,
+    pub(crate) label: Dynamic<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) detail: Option<Dynamic<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Diff {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) title: Option<Dynamic<String>>,
+    pub(crate) before: Dynamic<String>,
+    pub(crate) after: Dynamic<String>,
+}
+
+/// A draft of one `propose_*` tool's input. `schema`, `form`, `value` and `fixed` are
+/// guatiao-intake documents, which guatiao reads and checks.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Form {
+    pub(crate) tool: String,
+    pub(crate) title: Dynamic<String>,
+    pub(crate) schema: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) form: Option<Map<String, Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) value: Option<Map<String, Value>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) fixed: Option<Map<String, Value>>,
+}
+
+/// A value a field takes: written out, read from the data model at a path, or computed by a
+/// pure catalog function.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Dynamic<T> {
+    Path(Binding),
+    Call(Box<FunctionCall>),
+    Literal(T),
+}
+
+/// `{"@path": POINTER}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Binding {
+    #[serde(rename = "@path")]
+    pub(crate) path: String,
+}
+
+/// What a [`Dynamic`] comes to at the gateway.
+enum Resolved<'a, T: Clone> {
+    /// Written out in the view.
+    Literal(&'a T),
+    /// Read from the data model.
+    Bound(T),
+    /// Computed by the renderer, or a path with nothing at it: not known here.
+    Unknown,
+}
+
+impl<'a, T: Clone> Resolved<'a, T> {
+    /// The value when it is known.
+    pub(crate) fn known(self) -> Option<Cow<'a, T>> {
+        match self {
+            Self::Literal(value) => Some(Cow::Borrowed(value)),
+            Self::Bound(value) => Some(Cow::Owned(value)),
+            Self::Unknown => None,
+        }
+    }
+}
+
+impl<T: Clone + DeserializeOwned> Dynamic<T> {
+    /// The value in `model`, when it is known here. A bound value of the wrong type is an
+    /// error: the renderer would refuse it.
+    pub(crate) fn get(&self, model: &DataModel) -> Result<Option<Cow<'_, T>>, String> {
+        self.resolve(model).map(Resolved::known)
+    }
+
+    fn resolve(&self, model: &DataModel) -> Result<Resolved<'_, T>, String> {
+        match self {
+            Self::Literal(value) => Ok(Resolved::Literal(value)),
+            Self::Call(_) => Ok(Resolved::Unknown),
+            Self::Path(binding) => match model.lookup(&binding.path)? {
+                None => Ok(Resolved::Unknown),
+                Some(found) => serde_json::from_value::<T>(found.clone())
+                    .map(Resolved::Bound)
+                    .map_err(|_| {
+                        format!(
+                            "the value at {:?} is not what its field takes",
+                            binding.path
+                        )
+                    }),
+            },
+        }
+    }
+}
+
+/// `{"@call": NAME, "args": {...}, "catalogId"?: ID}`: a pure function of the catalog.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct FunctionCall {
+    #[serde(rename = "catalogId", default, skip_serializing_if = "Option::is_none")]
+    pub(crate) catalog_id: Option<String>,
+    #[serde(flatten)]
+    pub(crate) function: Function,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "@call")]
+pub(crate) enum Function {
+    #[serde(rename = "required")]
+    Required { args: ValueArg },
+    #[serde(rename = "regex")]
+    Regex { args: RegexArgs },
+    #[serde(rename = "length")]
+    Length { args: LengthArgs },
+    #[serde(rename = "numeric")]
+    Numeric { args: NumericArgs },
+    #[serde(rename = "email")]
+    Email { args: TextArg },
+    #[serde(rename = "formatString")]
+    FormatString { args: TextArg },
+    #[serde(rename = "formatNumber")]
+    FormatNumber { args: FormatNumberArgs },
+    #[serde(rename = "formatCurrency")]
+    FormatCurrency { args: FormatCurrencyArgs },
+    #[serde(rename = "formatDate")]
+    FormatDate { args: FormatDateArgs },
+    #[serde(rename = "pluralize")]
+    Pluralize { args: PluralizeArgs },
+    #[serde(rename = "and")]
+    And { args: BooleansArg },
+    #[serde(rename = "or")]
+    Or { args: BooleansArg },
+    #[serde(rename = "not")]
+    Not { args: BooleanArg },
+    /// The index of the current item of a template.
+    #[serde(rename = "@index")]
+    Index {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        args: Option<IndexArgs>,
+    },
+}
+
+/// The one argument of a function that takes any value.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ValueArg {
+    pub(crate) value: Dynamic<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct TextArg {
+    pub(crate) value: Dynamic<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct BooleanArg {
+    pub(crate) value: Dynamic<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct BooleansArg {
+    pub(crate) values: Vec<Dynamic<bool>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct RegexArgs {
+    pub(crate) value: Dynamic<String>,
+    pub(crate) pattern: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct LengthArgs {
+    pub(crate) value: Dynamic<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) min: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) max: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct NumericArgs {
+    pub(crate) value: Dynamic<Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) min: Option<Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) max: Option<Number>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct FormatNumberArgs {
+    pub(crate) value: Dynamic<Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) decimals: Option<Dynamic<Number>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) grouping: Option<Dynamic<bool>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct FormatCurrencyArgs {
+    pub(crate) value: Dynamic<Number>,
+    pub(crate) currency: Dynamic<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) decimals: Option<Dynamic<Number>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) grouping: Option<Dynamic<bool>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct FormatDateArgs {
+    pub(crate) value: Dynamic<Value>,
+    pub(crate) format: Dynamic<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct PluralizeArgs {
+    pub(crate) value: Dynamic<Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) zero: Option<Dynamic<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) one: Option<Dynamic<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) two: Option<Dynamic<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) few: Option<Dynamic<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) many: Option<Dynamic<String>>,
+    pub(crate) other: Dynamic<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct IndexArgs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) offset: Option<Dynamic<Number>>,
+}
+
+/// The data model of a surface: a JSON object, changed by `updateDataModel`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct DataModel(Value);
+
+impl DataModel {
+    pub(crate) fn new(initial: Option<&Map<String, Value>>) -> Self {
+        Self(Value::Object(initial.cloned().unwrap_or_default()))
+    }
+
+    /// What the RFC 6901 pointer names, when it names something here.
+    pub(crate) fn lookup(&self, pointer: &str) -> Result<Option<&Value>, String> {
+        if pointer.is_empty() || pointer == "/" {
+            return Ok(Some(&self.0));
+        }
+        let Some(rest) = pointer.strip_prefix('/') else {
+            return Ok(None);
+        };
+        let mut at = &self.0;
+        for raw in rest.split('/') {
+            let segment = raw.replace("~1", "/").replace("~0", "~");
+            at = match at {
+                Value::Object(map) => match map.get(&segment) {
+                    Some(next) => next,
+                    None => return Ok(None),
+                },
+                Value::Array(list) => {
+                    match segment.parse::<usize>().ok().and_then(|at| list.get(at)) {
+                        Some(next) => next,
+                        None => return Ok(None),
+                    }
+                }
+                _ => return Ok(None),
+            };
+        }
+        Ok(Some(at))
+    }
+
+    /// Applies `updateDataModel` onto the model.
+    #[allow(clippy::unnecessary_wraps)]
+    pub(crate) fn apply(&mut self, update: &UpdateDataModel) -> Result<(), String> {
+        let path = update.path.as_deref().unwrap_or("/");
+        let value = update.value.clone();
+        if path.is_empty() || path == "/" {
+            if value.is_object() {
+                self.0 = value;
+            }
+            return Ok(());
+        }
+        let Some(rest) = path.strip_prefix('/') else {
+            return Ok(());
+        };
+        let segments: Vec<String> = rest
+            .split('/')
+            .map(|segment| segment.replace("~1", "/").replace("~0", "~"))
+            .collect();
+        let mut current = &mut self.0;
+        for segment in &segments[..segments.len() - 1] {
+            if !current.is_object() {
+                *current = Value::Object(Map::new());
+            }
+            let map = current.as_object_mut().expect("object just ensured");
+            current = map
+                .entry(segment.clone())
+                .or_insert_with(|| Value::Object(Map::new()));
+        }
+        let last = &segments[segments.len() - 1];
+        if let Some(map) = current.as_object_mut() {
+            if value.is_null() {
+                map.remove(last);
+            } else {
+                map.insert(last.clone(), value);
+            }
+        }
+        Ok(())
+    }
+}

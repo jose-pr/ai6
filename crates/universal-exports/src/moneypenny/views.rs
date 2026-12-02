@@ -9,16 +9,24 @@
 //! a view runs scripts or fetches from outside the app; all catalog functions are pure and
 //! `rendererOnly`.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
+use self::model::{
+    CardKind, Chart, ChartKind, Children, Component, DataModel, Dynamic, Form, Function, Graph,
+    GraphEdge, GraphLayout, KeyValue, Kind, Message, MessageBody, Scalar, ScheduleRow,
+    ScheduleTime,
+};
 use super::checks::{identifier, short_within};
-use super::routes::{self, Route};
+use super::routes::{self, Field, Page, Route};
 use super::{actions, svg};
+
+mod model;
 
 /// The A2UI catalog identifier this gateway serves and accepts.
 pub(crate) const CATALOG_ID: &str = "dev.coqui.ai6/views/1.0";
@@ -177,59 +185,42 @@ impl ViewLimits {
         short_within(what, text, self.short_bytes)
     }
 
-    fn scalar(&self, what: &str, value: &Value) -> Result<(), String> {
+    fn scalar(&self, what: &str, value: &Scalar) -> Result<(), String> {
         match value {
-            Value::Null | Value::Bool(_) => Ok(()),
-            Value::Number(number) if number.as_f64().is_some_and(f64::is_finite) => Ok(()),
-            Value::String(text) => self.short(what, text),
-            _ => Err(format!(
-                "{what} must be text, a number, true, false or null"
-            )),
+            Scalar::Null | Scalar::Bool(_) => Ok(()),
+            Scalar::Number(number) if number.as_f64().is_some_and(f64::is_finite) => Ok(()),
+            Scalar::Text(text) => self.short(what, text),
+            Scalar::Number(_) => Err(format!("{what} must be a finite number")),
         }
     }
 }
 
-/// A validated A2UI v1.0 view payload (`{"messages": [...]}`), stored verbatim as
-/// `entry.data["view"]` with any SVG canonicalized in place.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub(crate) struct View(pub(crate) Value);
+pub(crate) use model::View;
 
 impl View {
-    /// The surface root's literal title, if `Ai6View.title` is a string.
+    /// The surface root's title, when it is text known here.
     pub(crate) fn title(&self) -> Option<String> {
-        let messages = self.0.get("messages")?.as_array()?;
-        let mut data_model = Value::Object(Map::new());
-        let mut root_title: Option<&Value> = None;
-        for msg in messages {
-            if let Some(cs) = msg.get("createSurface").and_then(Value::as_object) {
-                if let Some(dm) = cs.get("dataModel") {
-                    data_model = dm.clone();
+        let mut data_model = DataModel::new(None);
+        let mut title: Option<&Dynamic<String>> = None;
+        for message in &self.messages {
+            match &message.body {
+                MessageBody::CreateSurface(create) => {
+                    data_model = DataModel::new(create.data_model.as_ref());
                 }
-                if let Some(comps) = cs.get("components").and_then(Value::as_array) {
-                    for comp in comps {
-                        if comp.get("id").and_then(Value::as_str) == Some("root") {
-                            root_title = comp.get("title");
-                        }
-                    }
+                MessageBody::UpdateDataModel(update) => {
+                    let _ = data_model.apply(update);
                 }
+                MessageBody::UpdateComponents(_) => {}
             }
-            if let Some(uc) = msg.get("updateComponents").and_then(Value::as_object)
-                && let Some(comps) = uc.get("components").and_then(Value::as_array)
-            {
-                for comp in comps {
-                    if comp.get("id").and_then(Value::as_str) == Some("root") {
-                        root_title = comp.get("title");
-                    }
+            for comp in defined_by(message) {
+                if comp.id == "root"
+                    && let Kind::Ai6View(root) = &comp.kind
+                {
+                    title = root.title.as_ref();
                 }
-            }
-            if let Some(udm) = msg.get("updateDataModel").and_then(Value::as_object) {
-                apply_data_model_update(&mut data_model, udm);
             }
         }
-        root_title
-            .and_then(|v| resolve_value(v, &data_model))
-            .and_then(|v| v.as_str().map(str::to_owned))
+        title?.get(&data_model).ok().flatten().map(Cow::into_owned)
     }
 }
 
@@ -302,148 +293,84 @@ fn is_uax31_identifier(text: &str) -> bool {
     !text.is_empty() && UAX31_ID.is_match(text)
 }
 
-/// Checks hidden Unicode characters recursively in any JSON string values.
-fn check_no_control_or_bidi(what: &str, value: &Value) -> Result<(), String> {
-    match value {
-        Value::String(s) => {
-            if s.chars().any(|c| {
-                ('\u{202A}'..='\u{202E}').contains(&c) || ('\u{2066}'..='\u{2069}').contains(&c)
-            }) {
-                return Err(format!(
-                    "{what} contains forbidden bidirectional control characters"
-                ));
-            }
-            Ok(())
-        }
-        Value::Array(items) => {
-            for item in items {
-                check_no_control_or_bidi(what, item)?;
-            }
-            Ok(())
-        }
-        Value::Object(map) => {
-            for (k, v) in map {
-                if k.chars().any(|c| {
-                    ('\u{202A}'..='\u{202E}').contains(&c) || ('\u{2066}'..='\u{2069}').contains(&c)
-                }) {
+fn has_bidi_control(text: &str) -> bool {
+    text.chars()
+        .any(|c| ('\u{202A}'..='\u{202E}').contains(&c) || ('\u{2066}'..='\u{2069}').contains(&c))
+}
+
+/// Reads every object, key and string of `message` once, without recursion: no hidden
+/// bidirectional control character, and no catalog but AI6's.
+fn scan(what: &str, message: &Value) -> Result<(), String> {
+    let mut pending = vec![message];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::String(text) => {
+                if has_bidi_control(text) {
                     return Err(format!(
-                        "{what} key contains forbidden bidirectional control characters"
+                        "{what} contains forbidden bidirectional control characters"
                     ));
                 }
-                check_no_control_or_bidi(what, v)?;
             }
-            Ok(())
+            Value::Array(items) => pending.extend(items),
+            Value::Object(map) => {
+                for (key, value) in map {
+                    if has_bidi_control(key) {
+                        return Err(format!(
+                            "{what} key contains forbidden bidirectional control characters"
+                        ));
+                    }
+                    if matches!(key.as_str(), "catalogId" | "@catalogId")
+                        && let Some(catalog) = value.as_str()
+                        && catalog != CATALOG_ID
+                    {
+                        return Err(format!("{key} must be {CATALOG_ID:?}, not {catalog:?}"));
+                    }
+                    pending.push(value);
+                }
+            }
+            _ => {}
         }
-        _ => Ok(()),
+    }
+    Ok(())
+}
+
+/// Where a component is defined: the message, and its place in that message's list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Loc {
+    message: usize,
+    index: usize,
+}
+
+/// The components a message defines.
+fn defined_by(message: &Message) -> &[Component] {
+    match &message.body {
+        MessageBody::CreateSurface(create) => create.components.as_deref().unwrap_or_default(),
+        MessageBody::UpdateComponents(update) => &update.components,
+        MessageBody::UpdateDataModel(_) => &[],
     }
 }
 
-/// Applies an RFC 6901 pointer from `updateDataModel` onto `root`.
-fn apply_data_model_update(root: &mut Value, update: &Map<String, Value>) {
-    let path = update.get("path").and_then(Value::as_str).unwrap_or("/");
-    let val = update.get("value").cloned().unwrap_or(Value::Null);
-    if path.is_empty() || path == "/" {
-        if val.is_object() {
-            *root = val;
-        }
-        return;
-    }
-    let Some(rest) = path.strip_prefix('/') else {
-        return;
+fn component_mut(messages: &mut [Message], at: Loc) -> &mut Component {
+    let list: &mut [Component] = match &mut messages[at.message].body {
+        MessageBody::CreateSurface(create) => create.components.as_deref_mut().unwrap_or_default(),
+        MessageBody::UpdateComponents(update) => &mut update.components,
+        MessageBody::UpdateDataModel(_) => &mut [],
     };
-    let segments: Vec<String> = rest
-        .split('/')
-        .map(|s| s.replace("~1", "/").replace("~0", "~"))
-        .collect();
-    if segments.is_empty() {
-        return;
-    }
-    let mut current = root;
-    for seg in &segments[..segments.len() - 1] {
-        if !current.is_object() {
-            *current = Value::Object(Map::new());
-        }
-        let map = current.as_object_mut().expect("object just ensured");
-        current = map
-            .entry(seg.clone())
-            .or_insert_with(|| Value::Object(Map::new()));
-    }
-    let last = &segments[segments.len() - 1];
-    if let Some(map) = current.as_object_mut() {
-        if val.is_null() {
-            map.remove(last);
-        } else {
-            map.insert(last.clone(), val);
-        }
-    }
+    &mut list[at.index]
 }
 
-fn pointer_lookup<'a>(root: &'a Value, pointer: &str) -> Option<&'a Value> {
-    if pointer.is_empty() || pointer == "/" {
-        return Some(root);
-    }
-    let rest = pointer.strip_prefix('/')?;
-    let mut cur = root;
-    for raw in rest.split('/') {
-        let seg = raw.replace("~1", "/").replace("~0", "~");
-        match cur {
-            Value::Object(map) => cur = map.get(&seg)?,
-            Value::Array(list) => {
-                let idx: usize = seg.parse().ok()?;
-                cur = list.get(idx)?;
-            }
-            _ => return None,
-        }
-    }
-    Some(cur)
-}
-
-/// Resolves a literal or `{"@path": ...}` against `data_model`. Returns `None` for `@call`
-/// expressions (which evaluate dynamically on the renderer).
-fn resolve_value(raw: &Value, data_model: &Value) -> Option<Value> {
-    let Some(obj) = raw.as_object() else {
-        return Some(raw.clone());
-    };
-    if let Some(path) = obj.get("@path").and_then(Value::as_str) {
-        return pointer_lookup(data_model, path).cloned();
-    }
-    if obj.contains_key("@call") {
-        return None;
-    }
-    Some(raw.clone())
-}
-
-/// Walks every nested JSON object validating catalogId constraints and function call rules.
-fn check_catalog_refs_and_calls(value: &Value) -> Result<(), String> {
-    match value {
-        Value::Array(items) => {
-            for item in items {
-                check_catalog_refs_and_calls(item)?;
-            }
-            Ok(())
-        }
-        Value::Object(map) => {
-            if let Some(cat) = map.get("catalogId").and_then(Value::as_str)
-                && cat != CATALOG_ID
-            {
-                return Err(format!("catalogId must be {CATALOG_ID:?}, not {cat:?}"));
-            }
-            if let Some(cat) = map.get("@catalogId").and_then(Value::as_str)
-                && cat != CATALOG_ID
-            {
-                return Err(format!("@catalogId must be {CATALOG_ID:?}, not {cat:?}"));
-            }
-            for v in map.values() {
-                check_catalog_refs_and_calls(v)?;
-            }
-            Ok(())
-        }
-        _ => Ok(()),
-    }
+/// How many components `message` defines, read from the JSON before it is typed.
+fn components_defined(message: &Value) -> usize {
+    ["createSurface", "updateComponents"]
+        .iter()
+        .filter_map(|key| message.get(key)?.get("components")?.as_array())
+        .map(Vec::len)
+        .sum()
 }
 
 /// Parses and validates an A2UI v1.0 view payload (`{"messages": [...]}`). Links and cards are
-/// checked against `route`; any SVG is sanitized and canonicalized in place.
+/// checked against `route`; any SVG is sanitized and canonicalized in place. The view it gives
+/// is normalized: the final definition of each component, every one reachable from the root.
 pub(crate) fn parse(
     input: &Value,
     limits: &ViewLimits,
@@ -480,16 +407,11 @@ pub(crate) fn parse(
         .as_ref()
         .map_err(|err| format!("internal validator error: {err}"))?;
 
-    let mut payload = input.clone();
-    let messages = payload["messages"]
-        .as_array_mut()
-        .expect("messages array checked above");
+    let mut messages: Vec<Message> = Vec::with_capacity(raw_messages.len());
+    let mut surface_id: Option<&str> = None;
+    let mut data_model = DataModel::new(None);
 
-    let mut surface_id: Option<String> = None;
-    let mut data_model = Value::Object(Map::new());
-    let mut seen_create = false;
-
-    for (index, msg) in messages.iter().enumerate() {
+    for (index, msg) in raw_messages.iter().enumerate() {
         let obj = msg
             .as_object()
             .ok_or_else(|| format!("message {index}: must be an object"))?;
@@ -529,115 +451,82 @@ pub(crate) fn parse(
                 format!("message {index} at {path}: does not match A2UI schema: {error}")
             });
         }
-        check_no_control_or_bidi(&format!("message {index}"), msg)?;
-        check_catalog_refs_and_calls(msg)?;
+        scan(&format!("message {index}"), msg)?;
+        let message: Message =
+            serde_json::from_value(msg.clone()).map_err(|err| format!("message {index}: {err}"))?;
 
-        if let Some(cs) = obj.get("createSurface").and_then(Value::as_object) {
-            if seen_create {
-                return Err(format!(
-                    "message {index}: only one createSurface message is allowed per view"
-                ));
-            }
-            seen_create = true;
-            let sid = cs["surfaceId"].as_str().unwrap_or_default();
-            if sid.is_empty() {
-                return Err(format!("message {index}: surfaceId must not be empty"));
-            }
-            match cs.get("catalogId").and_then(Value::as_str) {
-                Some(CATALOG_ID) => {}
-                Some(other) => {
+        match &message.body {
+            MessageBody::CreateSurface(create) => {
+                if surface_id.is_some() {
                     return Err(format!(
-                        "message {index}: catalogId must be {CATALOG_ID:?}, not {other:?}"
+                        "message {index}: only one createSurface message is allowed per view"
                     ));
                 }
-                None => {
+                if create.surface_id.is_empty() {
+                    return Err(format!("message {index}: surfaceId must not be empty"));
+                }
+                if create.catalog_id != CATALOG_ID {
                     return Err(format!(
-                        "message {index}: createSurface.catalogId must be {CATALOG_ID:?}"
+                        "message {index}: catalogId must be {CATALOG_ID:?}, not {:?}",
+                        create.catalog_id
                     ));
                 }
+                surface_id = obj["createSurface"]["surfaceId"].as_str();
+                data_model = DataModel::new(create.data_model.as_ref());
             }
-            surface_id = Some(sid.to_owned());
-            if let Some(dm) = cs.get("dataModel") {
-                data_model = dm.clone();
+            MessageBody::UpdateComponents(update) => {
+                same_surface(index, surface_id, &update.surface_id)?;
             }
-        } else if let Some(uc) = obj.get("updateComponents").and_then(Value::as_object) {
-            let sid = uc["surfaceId"].as_str().unwrap_or_default();
-            if !seen_create || surface_id.as_deref() != Some(sid) {
-                return Err(format!(
-                    "message {index}: surfaceId {sid:?} must match a prior createSurface"
-                ));
+            MessageBody::UpdateDataModel(update) => {
+                same_surface(index, surface_id, &update.surface_id)?;
+                data_model
+                    .apply(update)
+                    .map_err(|reason| format!("message {index}: {reason}"))?;
             }
-        } else if let Some(udm) = obj.get("updateDataModel").and_then(Value::as_object) {
-            let sid = udm["surfaceId"].as_str().unwrap_or_default();
-            if !seen_create || surface_id.as_deref() != Some(sid) {
-                return Err(format!(
-                    "message {index}: surfaceId {sid:?} must match a prior createSurface"
-                ));
-            }
-            apply_data_model_update(&mut data_model, udm);
         }
+        messages.push(message);
     }
 
-    if !seen_create {
+    if surface_id.is_none() {
         return Err("messages must start with createSurface".to_owned());
     }
 
-    // Collect mutable references/locations of components cleanly via a component map built by
-    // message index and component index, checking UAX #31 ids and no duplicate ids within a list.
-    let mut comp_locs: HashMap<String, (usize, bool, usize)> = HashMap::new();
-    let mut comp_order: Vec<String> = Vec::new();
-    for (m_idx, msg) in messages.iter().enumerate() {
-        let (is_create, list) = if let Some(list) = msg
-            .get("createSurface")
-            .and_then(|c| c.get("components"))
-            .and_then(Value::as_array)
-        {
-            (true, list)
-        } else if let Some(list) = msg
-            .get("updateComponents")
-            .and_then(|u| u.get("components"))
-            .and_then(Value::as_array)
-        {
-            (false, list)
-        } else {
-            continue;
-        };
-        let mut seen_in_msg = HashSet::new();
-        for (c_idx, comp) in list.iter().enumerate() {
-            let id = comp["id"].as_str().unwrap_or_default();
+    // The final definition of each component, by id. Ids are UAX #31 identifiers and appear
+    // once in a message.
+    let mut finals: HashMap<&str, Loc> = HashMap::new();
+    let mut first_seen: Vec<&str> = Vec::new();
+    for (message, parsed) in messages.iter().enumerate() {
+        let mut in_message = HashSet::new();
+        for (index, comp) in defined_by(parsed).iter().enumerate() {
+            let id = comp.id.as_str();
             if !is_uax31_identifier(id) {
                 return Err(format!(
                     "component id {id:?} must be a valid UAX #31 identifier"
                 ));
             }
-            if !seen_in_msg.insert(id.to_owned()) {
-                return Err(format!("duplicate component id {id:?} in message {m_idx}"));
+            if !in_message.insert(id) {
+                return Err(format!(
+                    "duplicate component id {id:?} in message {message}"
+                ));
             }
-            if !comp_locs.contains_key(id) {
-                comp_order.push(id.to_owned());
+            if finals.insert(id, Loc { message, index }).is_none() {
+                first_seen.push(id);
             }
-            comp_locs.insert(id.to_owned(), (m_idx, is_create, c_idx));
         }
     }
 
-    if !comp_locs.contains_key("root") {
+    if !finals.contains_key("root") {
         return Err("a view must define a \"root\" component".to_owned());
     }
-
-    // Check component graph composition rules (root is Ai6View, cycles, missing refs, limits.blocks, single Ai6Form).
-    let comp_snapshot: HashMap<String, Value> = comp_locs
+    let comps: HashMap<&str, &Component> = finals
         .iter()
-        .map(|(id, &(m_idx, is_create, c_idx))| {
-            let c = get_component_ref(messages, m_idx, is_create, c_idx).clone();
-            (id.clone(), c)
-        })
+        .map(|(&id, &at)| (id, &defined_by(&messages[at.message])[at.index]))
         .collect();
-
-    let root = &comp_snapshot["root"];
-    let root_kind = root["component"].as_str().unwrap_or_default();
-    if root_kind != "Ai6View" {
+    let root = comps["root"];
+    if !matches!(root.kind, Kind::Ai6View(_)) {
         return Err(format!(
-            "root component must be \"Ai6View\", not {root_kind:?}"
+            "root component must be \"Ai6View\", not {:?}",
+            root.kind.name()
         ));
     }
 
@@ -645,14 +534,11 @@ pub(crate) fn parse(
         order: reachable_ids,
         content_blocks,
         forms,
-    } = walk_graph("root", &comp_snapshot, &data_model, limits.depth)?;
+    } = walk_graph("root", &comps, &data_model, limits.depth)?;
 
     // What is not reachable from the root is never shown, so it is never checked either.
-    let reachable: HashSet<&str> = reachable_ids.iter().map(String::as_str).collect();
-    if let Some(orphan) = comp_order
-        .iter()
-        .find(|id| !reachable.contains(id.as_str()))
-    {
+    let reachable: HashSet<&str> = reachable_ids.iter().copied().collect();
+    if let Some(orphan) = first_seen.iter().find(|id| !reachable.contains(*id)) {
         return Err(format!("component {orphan:?} is not reachable from root"));
     }
 
@@ -666,201 +552,194 @@ pub(crate) fn parse(
         return Err("a view has too many layout components".to_owned());
     }
 
-    // Validate each reachable component's semantic rules & limits, canonicalizing SVG in place.
-    for id in &reachable_ids {
-        let (m_idx, is_create, c_idx) = comp_locs[id];
-        let comp = get_component_mut(messages, m_idx, is_create, c_idx);
-        validate_component(comp, &data_model, &limits, route)
-            .map_err(|reason| format!("component {id:?}: {reason}"))?;
+    // Each reachable component's own rules and limits, canonicalizing SVG in place.
+    let to_check: Vec<(String, Loc)> = reachable_ids
+        .iter()
+        .map(|id| ((*id).to_owned(), finals[id]))
+        .collect();
+    let finals: HashMap<String, Loc> = finals
+        .into_iter()
+        .map(|(id, at)| (id.to_owned(), at))
+        .collect();
+    drop(comps);
+    for (id, at) in &to_check {
+        validate_component(
+            &mut component_mut(&mut messages, *at).kind,
+            &data_model,
+            &limits,
+            route,
+        )
+        .map_err(|reason| format!("component {id:?}: {reason}"))?;
     }
 
-    keep_final_definitions(messages, &comp_locs);
+    keep_final_definitions(&mut messages, &finals);
+    let view = View { messages };
 
     // Canonical SVG may differ in size from what she sent.
-    let size = serde_json::to_vec(&payload).map_or(usize::MAX, |bytes| bytes.len());
+    let size = serde_json::to_vec(&view).map_or(usize::MAX, |bytes| bytes.len());
     if size > limits.view_bytes {
         return Err(format!("a view is at most {} bytes", limits.view_bytes));
     }
+    Ok(view)
+}
 
-    Ok(View(payload))
+/// An update names the surface the view created.
+fn same_surface(index: usize, created: Option<&str>, named: &str) -> Result<(), String> {
+    if created == Some(named) {
+        Ok(())
+    } else {
+        Err(format!(
+            "message {index}: surfaceId {named:?} must match a prior createSurface"
+        ))
+    }
 }
 
 /// Drops every definition a later message replaced, and the messages and lists that leaves
-/// empty, so the view holds exactly the components the app shows: what `comp_locs` names.
-fn keep_final_definitions(
-    messages: &mut Vec<Value>,
-    finals: &HashMap<String, (usize, bool, usize)>,
-) {
-    for (m_idx, msg) in messages.iter_mut().enumerate() {
-        for (key, is_create) in [("createSurface", true), ("updateComponents", false)] {
-            let Some(body) = msg.get_mut(key).and_then(Value::as_object_mut) else {
-                continue;
-            };
-            let Some(list) = body.get_mut("components").and_then(Value::as_array_mut) else {
-                continue;
-            };
-            let mut c_idx = 0;
-            list.retain(|comp| {
-                let id = comp["id"].as_str().unwrap_or_default();
-                let keep = finals.get(id) == Some(&(m_idx, is_create, c_idx));
-                c_idx += 1;
-                keep
-            });
-            if list.is_empty() {
-                body.remove("components");
-            }
+/// empty, so the view holds exactly the components the app shows: those `finals` names.
+fn keep_final_definitions(messages: &mut Vec<Message>, finals: &HashMap<String, Loc>) {
+    for (message, parsed) in messages.iter_mut().enumerate() {
+        let list = match &mut parsed.body {
+            MessageBody::CreateSurface(create) => match create.components.as_mut() {
+                Some(list) => list,
+                None => continue,
+            },
+            MessageBody::UpdateComponents(update) => &mut update.components,
+            MessageBody::UpdateDataModel(_) => continue,
+        };
+        let mut index = 0;
+        list.retain(|comp| {
+            let keep = finals.get(&comp.id) == Some(&Loc { message, index });
+            index += 1;
+            keep
+        });
+        if let MessageBody::CreateSurface(create) = &mut parsed.body
+            && create.components.as_ref().is_some_and(Vec::is_empty)
+        {
+            create.components = None;
         }
     }
     // A components update with no components is not a message.
-    messages.retain(|msg| {
-        msg.get("updateComponents")
-            .is_none_or(|body| body.get("components").is_some())
+    messages.retain(|parsed| match &parsed.body {
+        MessageBody::UpdateComponents(update) => !update.components.is_empty(),
+        _ => true,
     });
 }
 
-/// How many components `message` defines.
-fn components_defined(message: &Value) -> usize {
-    ["createSurface", "updateComponents"]
-        .iter()
-        .filter_map(|key| message.get(key)?.get("components")?.as_array())
-        .map(Vec::len)
-        .sum()
-}
-
-fn get_component_ref(messages: &[Value], m_idx: usize, is_create: bool, c_idx: usize) -> &Value {
-    if is_create {
-        &messages[m_idx]["createSurface"]["components"][c_idx]
-    } else {
-        &messages[m_idx]["updateComponents"]["components"][c_idx]
-    }
-}
-
-fn get_component_mut(
-    messages: &mut [Value],
-    m_idx: usize,
-    is_create: bool,
-    c_idx: usize,
-) -> &mut Value {
-    if is_create {
-        &mut messages[m_idx]["createSurface"]["components"][c_idx]
-    } else {
-        &mut messages[m_idx]["updateComponents"]["components"][c_idx]
-    }
-}
-
 /// What the walk from the root found.
-struct Walk {
+struct Walk<'a> {
     /// Every reachable component, in the order the walk first reached it.
-    order: Vec<String>,
+    order: Vec<&'a str>,
     content_blocks: usize,
     forms: usize,
 }
 
 /// One component the walk is inside of, and the children it has yet to visit.
-struct Frame {
-    id: String,
-    children: Vec<String>,
+struct Frame<'a> {
+    id: &'a str,
+    children: Vec<&'a str>,
     next: usize,
 }
 
 /// Walks the component graph from `root` without recursion, so a long chain cannot overflow the
-/// stack, and refuses a chain deeper than `max_depth` (the root is at depth 0).
-fn walk_graph(
-    root: &str,
-    comps: &HashMap<String, Value>,
-    data_model: &Value,
+/// stack, and refuses a chain deeper than `max_depth` (the root is at depth 0) and a component
+/// two parents share.
+fn walk_graph<'a>(
+    root: &'a str,
+    comps: &HashMap<&'a str, &'a Component>,
+    data_model: &DataModel,
     max_depth: usize,
-) -> Result<Walk, String> {
+) -> Result<Walk<'a>, String> {
     let mut walk = Walk {
         order: Vec::new(),
         content_blocks: 0,
         forms: 0,
     };
-    let mut visited: HashSet<String> = HashSet::new();
-    let mut on_path: HashSet<String> = HashSet::new();
-    let mut frames: Vec<Frame> = Vec::new();
-    visited.insert(root.to_owned());
-    on_path.insert(root.to_owned());
+    let mut visited: HashSet<&str> = HashSet::new();
+    let mut on_path: HashSet<&str> = HashSet::new();
+    let mut frames: Vec<Frame<'a>> = Vec::new();
+    visited.insert(root);
+    on_path.insert(root);
     frames.push(enter(root, comps, data_model, &mut walk)?);
     while let Some(frame) = frames.last_mut() {
-        let Some(child) = frame.children.get(frame.next).cloned() else {
-            on_path.remove(&frame.id);
+        let Some(&child) = frame.children.get(frame.next) else {
+            on_path.remove(frame.id);
             frames.pop();
             continue;
         };
         frame.next += 1;
-        if on_path.contains(&child) {
+        if on_path.contains(child) {
             return Err(format!("component graph contains a cycle at {child:?}"));
         }
-        if !visited.insert(child.clone()) {
+        if !visited.insert(child) {
             return Err(format!("component {child:?} is used more than once"));
         }
         if frames.len() > max_depth {
             return Err(format!("components nest at most {max_depth} deep"));
         }
-        on_path.insert(child.clone());
-        let entered = enter(&child, comps, data_model, &mut walk)?;
+        on_path.insert(child);
+        let entered = enter(child, comps, data_model, &mut walk)?;
         frames.push(entered);
     }
     Ok(walk)
 }
 
 /// Counts the component `id` and lists the components it names as children.
-fn enter(
-    id: &str,
-    comps: &HashMap<String, Value>,
-    data_model: &Value,
-    walk: &mut Walk,
-) -> Result<Frame, String> {
-    walk.order.push(id.to_owned());
+fn enter<'a>(
+    id: &'a str,
+    comps: &HashMap<&'a str, &'a Component>,
+    data_model: &DataModel,
+    walk: &mut Walk<'a>,
+) -> Result<Frame<'a>, String> {
+    walk.order.push(id);
     let comp = comps
         .get(id)
         .ok_or_else(|| format!("missing referenced component {id:?}"))?;
-    let kind = comp["component"].as_str().unwrap_or_default();
-    if !matches!(kind, "Ai6View" | "Column" | "Row") {
+    if !comp.kind.is_container() {
         walk.content_blocks += 1;
     }
-    if kind == "Ai6Form" {
+    if matches!(comp.kind, Kind::Ai6Form(_)) {
         walk.forms += 1;
     }
     let mut children = Vec::new();
-    match comp.get("children") {
-        Some(Value::Array(ids)) => {
+    match comp.kind.children() {
+        Some(Children::List(ids)) => {
             for child in ids {
-                let cid = child.as_str().unwrap_or_default();
-                let child_comp = comps
-                    .get(cid)
-                    .ok_or_else(|| format!("component {id:?} references missing child {cid:?}"))?;
-                if child_comp["component"].as_str() == Some("Ai6View") {
+                let named: &'a Component = comps.get(child.as_str()).copied().ok_or_else(|| {
+                    format!("component {id:?} references missing child {child:?}")
+                })?;
+                if matches!(named.kind, Kind::Ai6View(_)) {
                     return Err("Ai6View may only appear as root".to_owned());
                 }
-                children.push(cid.to_owned());
+                children.push(named.id.as_str());
             }
         }
-        Some(Value::Object(tpl)) => {
-            let cid = tpl["componentId"].as_str().unwrap_or_default();
-            let child_comp = comps.get(cid).ok_or_else(|| {
-                format!("template in {id:?} references missing component {cid:?}")
-            })?;
-            if child_comp["component"].as_str() == Some("Ai6View") {
+        Some(Children::Template(template)) => {
+            let named: &'a Component = comps
+                .get(template.component_id.as_str())
+                .copied()
+                .ok_or_else(|| {
+                    format!(
+                        "template in {id:?} references missing component {:?}",
+                        template.component_id
+                    )
+                })?;
+            if matches!(named.kind, Kind::Ai6View(_)) {
                 return Err("Ai6View may only appear as root".to_owned());
             }
-            let count = tpl
-                .get("path")
-                .and_then(Value::as_str)
-                .and_then(|p| pointer_lookup(data_model, p))
+            let count = data_model
+                .lookup(&template.path)?
                 .and_then(Value::as_array)
                 .map_or(0, Vec::len);
             // The template defines one prototype component; count instances for the block limit.
             if count > 1 {
                 walk.content_blocks += count - 1;
             }
-            children.push(cid.to_owned());
+            children.push(named.id.as_str());
         }
-        _ => {}
+        None => {}
     }
     Ok(Frame {
-        id: id.to_owned(),
+        id,
         children,
         next: 0,
     })
@@ -869,256 +748,197 @@ fn enter(
 /// Checks Markdown text, resolving static values or validating `formatString` template literals
 /// so outside links cannot slip in.
 fn check_dynamic_markdown(
-    raw: &Value,
-    data_model: &Value,
+    raw: &Dynamic<String>,
+    data_model: &DataModel,
     limits: &ViewLimits,
     route: routes::Limits,
 ) -> Result<(), String> {
-    if let Some(obj) = raw.as_object()
-        && let Some("formatString") = obj.get("@call").and_then(Value::as_str)
-    {
-        if let Some(tpl) = obj.get("args").and_then(|a| a.get("value")) {
-            return check_dynamic_markdown(tpl, data_model, limits, route);
+    if let Dynamic::Call(call) = raw {
+        if let Function::FormatString { args } = &call.function {
+            return check_dynamic_markdown(&args.value, data_model, limits, route);
         }
         return Ok(());
     }
-    if let Some(resolved) = resolve_value(raw, data_model)
-        && let Some(markdown) = resolved.as_str()
-    {
+    if let Some(markdown) = raw.get(data_model)? {
         if markdown.trim().is_empty() || markdown.len() > limits.text_bytes {
             return Err(format!("text is 1 to {} bytes", limits.text_bytes));
         }
-        return links_stay_in_the_app(markdown, route);
+        return links_stay_in_the_app(&markdown, route);
     }
     Ok(())
 }
 
+/// A short text, when it is known here.
+fn check_short(
+    raw: &Dynamic<String>,
+    what: &str,
+    data_model: &DataModel,
+    limits: &ViewLimits,
+) -> Result<(), String> {
+    if let Some(text) = raw.get(data_model)? {
+        limits.short(what, &text)?;
+    }
+    Ok(())
+}
+
+/// A short text that may be absent.
 fn check_optional_short(
-    map: &Map<String, Value>,
-    key: &str,
+    raw: Option<&Dynamic<String>>,
     what: &str,
-    data_model: &Value,
+    data_model: &DataModel,
     limits: &ViewLimits,
 ) -> Result<(), String> {
-    if let Some(raw) = map.get(key)
-        && let Some(resolved) = resolve_value(raw, data_model)
-        && let Some(text) = resolved.as_str()
-    {
-        limits.short(what, text)?;
-    }
-    Ok(())
-}
-
-fn check_dynamic_short(
-    raw: &Value,
-    what: &str,
-    data_model: &Value,
-    limits: &ViewLimits,
-) -> Result<(), String> {
-    if let Some(resolved) = resolve_value(raw, data_model)
-        && let Some(text) = resolved.as_str()
-    {
-        limits.short(what, text)?;
-    }
-    Ok(())
+    raw.map_or(Ok(()), |raw| check_short(raw, what, data_model, limits))
 }
 
 fn check_pairs_value(
-    raw: &Value,
-    data_model: &Value,
+    raw: &Dynamic<Vec<KeyValue>>,
+    data_model: &DataModel,
     limits: &ViewLimits,
     min: usize,
     max: usize,
     what: &str,
 ) -> Result<(), String> {
-    let Some(resolved) = resolve_value(raw, data_model) else {
+    let Some(items) = raw.get(data_model)? else {
         return Ok(());
-    };
-    let Some(items) = resolved.as_array() else {
-        return Err(format!("{what} items must be a list"));
     };
     if items.len() < min || items.len() > max {
         return Err(format!("{what} has {min} to {max} items"));
     }
-    for item in items {
-        let key_val = item
-            .get("key")
-            .and_then(|k| resolve_value(k, data_model))
-            .unwrap_or(Value::Null);
-        let key = key_val
-            .as_str()
+    for item in items.iter() {
+        let key = item
+            .key
+            .get(data_model)?
             .ok_or_else(|| "a key must be text".to_owned())?;
-        limits.short("a key", key)?;
-        if let Some(val_raw) = item.get("value")
-            && let Some(val) = resolve_value(val_raw, data_model)
-        {
-            limits.scalar("a value", &val)?;
+        limits.short("a key", &key)?;
+        if let Some(value) = item.value.get(data_model)? {
+            limits.scalar("a value", &value)?;
         }
     }
     Ok(())
 }
 
 fn validate_component(
-    comp: &mut Value,
-    data_model: &Value,
+    kind: &mut Kind,
+    data_model: &DataModel,
     limits: &ViewLimits,
     route: routes::Limits,
 ) -> Result<(), String> {
-    let map = comp
-        .as_object()
-        .ok_or_else(|| "component must be an object".to_owned())?;
-    let kind = map
-        .get("component")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-
-    match kind.as_str() {
-        "Ai6View" => {
-            check_optional_short(map, "title", "title", data_model, limits)?;
-            Ok(())
+    match kind {
+        Kind::Ai6View(view) => {
+            check_optional_short(view.title.as_ref(), "title", data_model, limits)
         }
-        "Column" | "Row" => Ok(()),
-        "Ai6Text" => check_dynamic_markdown(&map["markdown"], data_model, limits, route),
-        "Ai6Table" => {
-            let cols = resolve_value(&map["columns"], data_model);
-            let col_len = if let Some(cols_val) = cols {
-                let cols_arr = cols_val
-                    .as_array()
-                    .ok_or_else(|| "columns must be an array".to_owned())?;
-                if cols_arr.is_empty() || cols_arr.len() > limits.columns {
+        Kind::Column(_) | Kind::Row(_) => Ok(()),
+        Kind::Ai6Text(text) => check_dynamic_markdown(&text.markdown, data_model, limits, route),
+        Kind::Ai6Table(table) => {
+            let col_len = if let Some(columns) = table.columns.get(data_model)? {
+                if columns.is_empty() || columns.len() > limits.columns {
                     return Err(format!("a table has 1 to {} columns", limits.columns));
                 }
-                for col in cols_arr {
-                    let s = col
-                        .as_str()
-                        .ok_or_else(|| "a column must be text".to_owned())?;
-                    limits.short("a column", s)?;
+                for column in columns.iter() {
+                    limits.short("a column", column)?;
                 }
-                Some(cols_arr.len())
+                Some(columns.len())
             } else {
                 None
             };
-            if let Some(rows_val) = resolve_value(&map["rows"], data_model) {
-                let rows = rows_val
-                    .as_array()
-                    .ok_or_else(|| "rows must be an array".to_owned())?;
+            if let Some(rows) = table.rows.get(data_model)? {
                 if rows.len() > limits.rows {
                     return Err(format!("a table has at most {} rows", limits.rows));
                 }
-                for row in rows {
-                    let cells = row
-                        .as_array()
-                        .ok_or_else(|| "a row must be an array".to_owned())?;
+                for cells in rows.iter() {
                     if let Some(expected) = col_len
                         && cells.len() != expected
                     {
                         return Err("every row has one cell per column".to_owned());
                     }
                     for cell in cells {
-                        if let Some(val) = resolve_value(cell, data_model) {
-                            limits.scalar("a cell", &val)?;
+                        if let Some(value) = cell.get(data_model)? {
+                            limits.scalar("a cell", &value)?;
                         }
                     }
                 }
             }
             Ok(())
         }
-        "Ai6KeyValues" => check_pairs_value(
-            &map["items"],
+        Kind::Ai6KeyValues(list) => check_pairs_value(
+            &list.items,
             data_model,
             limits,
             1,
             limits.items,
             "a key-value list",
         ),
-        "Ai6Chart" => {
-            let chart = map["chart"].as_str().unwrap_or_default();
-            let stacked = map
-                .get("stacked")
-                .and_then(|v| resolve_value(v, data_model))
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            for label_key in ["title", "x_label", "y_label"] {
-                check_optional_short(map, label_key, "a chart label", data_model, limits)?;
+        Kind::Ai6Chart(chart) => {
+            let stacked = match &chart.stacked {
+                Some(stacked) => stacked.get(data_model)?.is_some_and(|stacked| *stacked),
+                None => false,
+            };
+            for label in [&chart.title, &chart.x_label, &chart.y_label] {
+                check_optional_short(label.as_ref(), "a chart label", data_model, limits)?;
             }
-            chart_bounds(chart, stacked, &map["series"], data_model, limits)
+            chart_bounds(chart, stacked, data_model, limits)
         }
-        "Ai6Schedule" => {
-            check_optional_short(map, "title", "title", data_model, limits)?;
-            schedule_bounds(&map["rows"], data_model, limits, route)
+        Kind::Ai6Schedule(schedule) => {
+            check_optional_short(schedule.title.as_ref(), "title", data_model, limits)?;
+            schedule_bounds(&schedule.rows, data_model, limits, route)
         }
-        "Ai6Graph" => {
-            check_optional_short(map, "title", "title", data_model, limits)?;
-            let layout = map.get("layout").and_then(Value::as_str);
-            let edges = map.get("edges");
-            graph_bounds(&map["nodes"], edges, layout, data_model, limits, route)
+        Kind::Ai6Graph(graph) => {
+            check_optional_short(graph.title.as_ref(), "title", data_model, limits)?;
+            graph_bounds(graph, data_model, limits, route)
         }
-        "Ai6Svg" => {
-            if let Some(title) =
-                resolve_value(&map["title"], data_model).and_then(|v| v.as_str().map(str::to_owned))
-            {
+        Kind::Ai6Svg(drawing) => {
+            if let Some(title) = drawing.title.get(data_model)? {
                 limits.short("title", &title)?;
                 if title.trim().is_empty() {
                     return Err("an SVG has a title".to_owned());
                 }
             }
-            let raw_svg = map["svg"]
-                .as_str()
-                .ok_or_else(|| "svg must be a string".to_owned())?;
-            let clean = svg::sanitize(raw_svg, limits)?;
-            comp["svg"] = Value::String(clean);
+            drawing.svg = svg::sanitize(&drawing.svg, limits)?;
             Ok(())
         }
-        "Ai6Card" => {
-            let card = map["card"].as_str().unwrap_or_default();
-            if !matches!(card, "mission" | "station" | "theater") {
-                return Err("card is mission, station or theater".to_owned());
-            }
-            let entity_id = map["entityId"].as_str().unwrap_or_default();
-            identifier("entityId", entity_id)?;
-            let op = map.get("operation_id").and_then(Value::as_str);
-            if let Some(operation) = op {
+        Kind::Ai6Card(card) => {
+            identifier("entityId", &card.entity_id)?;
+            if let Some(operation) = &card.operation_id {
                 identifier("operation_id", operation)?;
             }
-            if card == "mission" && op.is_none() {
+            if card.card == CardKind::Mission && card.operation_id.is_none() {
                 return Err("a Mission card names its operation_id".to_owned());
             }
-            card_route(card, entity_id, op, route)?;
-            check_optional_short(map, "state", "state", data_model, limits)?;
-            if let Some(fields) = map.get("fields") {
+            card_route(
+                card.card,
+                &card.entity_id,
+                card.operation_id.as_deref(),
+                route,
+            )?;
+            check_optional_short(card.state.as_ref(), "state", data_model, limits)?;
+            if let Some(fields) = &card.fields {
                 check_pairs_value(fields, data_model, limits, 0, limits.fields, "a card")?;
             }
             Ok(())
         }
-        "Ai6Timeline" => {
-            let Some(items_val) = resolve_value(&map["items"], data_model) else {
+        Kind::Ai6Timeline(timeline) => {
+            let Some(items) = timeline.items.get(data_model)? else {
                 return Ok(());
             };
-            let items = items_val
-                .as_array()
-                .ok_or_else(|| "items must be an array".to_owned())?;
             if items.is_empty() || items.len() > limits.items {
                 return Err(format!("a timeline has 1 to {} items", limits.items));
             }
-            for item in items {
-                if let Some(at) = resolve_value(&item["at"], data_model).and_then(|v| v.as_f64())
+            for item in items.iter() {
+                if let Some(at) = item.at.get(data_model)?.and_then(|at| at.as_f64())
                     && (!at.is_finite() || at < 0.0)
                 {
                     return Err("at is Unix seconds".to_owned());
                 }
-                check_dynamic_short(&item["label"], "a label", data_model, limits)?;
-                if let Some(detail) = item.get("detail") {
-                    check_dynamic_short(detail, "a detail", data_model, limits)?;
-                }
+                check_short(&item.label, "a label", data_model, limits)?;
+                check_optional_short(item.detail.as_ref(), "a detail", data_model, limits)?;
             }
             Ok(())
         }
-        "Ai6Diff" => {
-            check_optional_short(map, "title", "title", data_model, limits)?;
-            for side in ["before", "after"] {
-                if let Some(resolved) = resolve_value(&map[side], data_model)
-                    && let Some(text) = resolved.as_str()
+        Kind::Ai6Diff(diff) => {
+            check_optional_short(diff.title.as_ref(), "title", data_model, limits)?;
+            for side in [&diff.before, &diff.after] {
+                if let Some(text) = side.get(data_model)?
                     && text.len() > limits.diff_bytes
                 {
                     return Err(format!(
@@ -1129,17 +949,12 @@ fn validate_component(
             }
             Ok(())
         }
-        "Ai6Form" => validate_form(map, data_model, limits),
-        other => Err(format!("unknown component {other:?}")),
+        Kind::Ai6Form(form) => validate_form(form, data_model, limits),
     }
 }
 
-fn validate_form(
-    map: &Map<String, Value>,
-    data_model: &Value,
-    limits: &ViewLimits,
-) -> Result<(), String> {
-    let tool = map["tool"].as_str().unwrap_or_default();
+fn validate_form(form: &Form, data_model: &DataModel, limits: &ViewLimits) -> Result<(), String> {
+    let tool = form.tool.as_str();
     if !actions::write_tools()
         .iter()
         .any(|write| write.name == tool)
@@ -1148,25 +963,22 @@ fn validate_form(
             "a form drafts one of the propose_* tools, not {tool:?}"
         ));
     }
-    if let Some(title) =
-        resolve_value(&map["title"], data_model).and_then(|v| v.as_str().map(str::to_owned))
-    {
+    if let Some(title) = form.title.get(data_model)? {
         limits.short("title", &title)?;
         if title.trim().is_empty() {
             return Err("a form has a title".to_owned());
         }
     }
-    let fixed = map.get("fixed").and_then(Value::as_object);
-    if let Some(fixed_map) = fixed {
-        for value in fixed_map.values() {
+    if let Some(fixed) = &form.fixed {
+        for value in fixed.values() {
             if serde_json::to_vec(value).map_or(usize::MAX, |bytes| bytes.len()) > limits.text_bytes
             {
                 return Err("a fixed value is too long".to_owned());
             }
         }
     }
-    let schema_json = &map["schema"];
-    let props = schema_json
+    let props = form
+        .schema
         .get("properties")
         .and_then(Value::as_object)
         .ok_or_else(|| "a form's schema must declare object properties".to_owned())?;
@@ -1175,19 +987,19 @@ fn validate_form(
     }
     for name in props.keys() {
         identifier("a field name", name)?;
-        if fixed.is_some_and(|f| f.contains_key(name)) {
+        if form.fixed.as_ref().is_some_and(|f| f.contains_key(name)) {
             return Err(format!("{name} is both fixed and a field"));
         }
     }
 
-    let g_schema = guatiao_serde::from_serde(schema_json.clone())
+    let g_schema = guatiao_serde::from_serde(Value::Object(form.schema.clone()))
         .map_err(|err| format!("form schema is not a guatiao value: {err}"))?;
     let schema_ref = guatiao::schema::read::SchemaRef::new(&g_schema)
         .ok_or_else(|| "form schema is not a valid guatiao-intake schema".to_owned())?;
     let generated = guatiao_intake::for_schema(schema_ref, guatiao::Alloc::rust())
         .map_err(|err| format!("form schema cannot generate an intake form: {err}"))?;
-    if let Some(form_json) = map.get("form") {
-        let g_form = guatiao_serde::from_serde(form_json.clone())
+    if let Some(layout) = &form.form {
+        let g_form = guatiao_serde::from_serde(Value::Object(layout.clone()))
             .map_err(|err| format!("form layout is not a guatiao value: {err}"))?;
         let form_ref = guatiao_intake::FormRef::new(&g_form)
             .ok_or_else(|| "form layout is not a valid guatiao-intake form".to_owned())?;
@@ -1201,45 +1013,39 @@ fn validate_form(
 }
 
 fn chart_bounds(
-    chart: &str,
+    chart: &Chart,
     stacked: bool,
-    series_raw: &Value,
-    data_model: &Value,
+    data_model: &DataModel,
     limits: &ViewLimits,
 ) -> Result<(), String> {
-    if !matches!(chart, "bar" | "line" | "pie") {
-        return Err("chart is bar, line or pie".to_owned());
-    }
-    if stacked && chart != "bar" {
+    let kind = chart.chart;
+    if stacked && kind != ChartKind::Bar {
         return Err("only a bar chart is stacked".to_owned());
     }
-    let Some(series_val) = resolve_value(series_raw, data_model) else {
+    let Some(series) = chart.series.get(data_model)? else {
         return Ok(());
     };
-    let series = series_val
-        .as_array()
-        .ok_or_else(|| "series must be an array".to_owned())?;
     if series.is_empty() || series.len() > limits.series {
         return Err(format!("a chart has 1 to {} series", limits.series));
     }
-    for line in series {
-        check_dynamic_short(&line["name"], "a series name", data_model, limits)?;
-        let points = line["points"]
-            .as_array()
-            .ok_or_else(|| "points must be an array".to_owned())?;
-        if points.is_empty() || points.len() > limits.points {
+    for line in series.iter() {
+        check_short(&line.name, "a series name", data_model, limits)?;
+        if line.points.is_empty() || line.points.len() > limits.points {
             return Err(format!("a series has 1 to {} points", limits.points));
         }
         let mut seen = HashSet::new();
-        for point in points {
-            if let Some(x) = resolve_value(&point["x"], data_model) {
+        for point in &line.points {
+            if let Some(x) = point.x.get(data_model)? {
                 limits.scalar("x", &x)?;
-                if chart != "line" && !seen.insert(x.to_string()) {
-                    return Err(format!("a series names each x once, not {x} twice"));
+                if kind != ChartKind::Line
+                    && !seen.insert(serde_json::to_string(&*x).unwrap_or_default())
+                {
+                    let shown = serde_json::to_string(&*x).unwrap_or_default();
+                    return Err(format!("a series names each x once, not {shown} twice"));
                 }
             }
-            if let Some(y_val) = resolve_value(&point["y"], data_model) {
-                let y = y_val
+            if let Some(y) = point.y.get(data_model)? {
+                let y = y
                     .as_f64()
                     .filter(|v| v.is_finite())
                     .ok_or_else(|| "y must be a finite number".to_owned())?;
@@ -1249,18 +1055,17 @@ fn chart_bounds(
             }
         }
     }
-    if chart == "pie" {
+    if kind == ChartKind::Pie {
         let [only] = series.as_slice() else {
             return Err("a pie has one series".to_owned());
         };
-        let points = only["points"].as_array().expect("checked");
-        if points.len() > limits.pie_slices {
+        if only.points.len() > limits.pie_slices {
             return Err(format!("a pie has at most {} slices", limits.pie_slices));
         }
         let mut any_positive = false;
-        for point in points {
-            if let Some(y_val) = resolve_value(&point["y"], data_model) {
-                let y = y_val.as_f64().unwrap_or(0.0);
+        for point in &only.points {
+            if let Some(y) = point.y.get(data_model)? {
+                let y = y.as_f64().unwrap_or(0.0);
                 if y < 0.0 {
                     return Err("a pie's values are 0 or more".to_owned());
                 }
@@ -1288,17 +1093,17 @@ pub(crate) fn rfc3339(text: &str) -> Option<f64> {
     Some(at.unix_timestamp() as f64 + f64::from(at.nanosecond()) / 1e9)
 }
 
-fn moment(value: &Value) -> Result<(bool, f64), String> {
+/// A time of a schedule: whether it is an RFC 3339 time, and its Unix seconds or number.
+fn moment(value: &ScheduleTime) -> Result<(bool, f64), String> {
     match value {
-        Value::String(text) => rfc3339(text)
+        ScheduleTime::Text(text) => rfc3339(text)
             .map(|at| (true, at))
             .ok_or_else(|| format!("{text:?} is not an RFC 3339 time")),
-        Value::Number(number) => number
+        ScheduleTime::Number(number) => number
             .as_f64()
             .filter(|at| at.is_finite())
             .map(|at| (false, at))
             .ok_or_else(|| "a time is a finite number".to_owned()),
-        _ => Err("start and end are RFC 3339 times or numbers".to_owned()),
     }
 }
 
@@ -1338,61 +1143,53 @@ fn app_link(
         .map_err(|reason| format!("{what} is not an app route: {reason}"))
 }
 
+/// The page a card opens.
 fn card_route(
-    card: &str,
+    card: CardKind,
     id: &str,
     operation_id: Option<&str>,
     route: routes::Limits,
 ) -> Result<Route, String> {
-    let json = match card {
-        "mission" => json!({
-            "page": "missions", "operation_id": operation_id, "mission_id": id
-        }),
-        "station" => json!({"page": "stations", "station_id": id}),
-        _ => json!({"page": "stations", "tab": "theaters"}),
+    let text = |name, value: &str| (name, Field::Text(value.to_owned()));
+    let (page, fields) = match (card, operation_id) {
+        (CardKind::Mission, Some(operation)) => (
+            Page::Missions,
+            vec![text("operation_id", operation), text("mission_id", id)],
+        ),
+        (CardKind::Mission, None) => {
+            return Err("a Mission card names its operation_id".to_owned());
+        }
+        (CardKind::Station, _) => (Page::Stations, vec![text("station_id", id)]),
+        (CardKind::Theater, _) => (Page::Stations, vec![text("tab", "theaters")]),
     };
-    Route::from_json(&json, route)
+    Route::at(page, fields, route)
 }
 
 fn schedule_bounds(
-    rows_raw: &Value,
-    data_model: &Value,
+    rows: &Dynamic<Vec<ScheduleRow>>,
+    data_model: &DataModel,
     limits: &ViewLimits,
     route: routes::Limits,
 ) -> Result<(), String> {
-    let Some(rows_val) = resolve_value(rows_raw, data_model) else {
+    let Some(rows) = rows.get(data_model)? else {
         return Ok(());
     };
-    let rows = rows_val
-        .as_array()
-        .ok_or_else(|| "rows must be an array".to_owned())?;
     if rows.is_empty() || rows.len() > limits.schedule_rows {
         return Err(format!("a schedule has 1 to {} rows", limits.schedule_rows));
     }
     let mut times = None;
-    for row in rows {
-        let label = resolve_value(&row["label"], data_model)
-            .and_then(|v| v.as_str().map(str::to_owned))
-            .unwrap_or_default();
+    for row in rows.iter() {
+        let label = row.label.get(data_model)?.unwrap_or_default();
         limits.short("a label", &label)?;
-        if let Some(state_raw) = row.get("state")
-            && let Some(state_val) = resolve_value(state_raw, data_model)
-            && let Some(state) = state_val.as_str()
+        check_optional_short(row.state.as_ref(), "state", data_model, limits)?;
+        if let Some(link) = &row.link
+            && let Some(link) = link.get(data_model)?
         {
-            limits.short("state", state)?;
+            app_link("a link", &link, limits, route)?;
         }
-        if let Some(link_raw) = row.get("link")
-            && let Some(link_val) = resolve_value(link_raw, data_model)
-            && let Some(link) = link_val.as_str()
-        {
-            app_link("a link", link, limits, route)?;
-        }
-        if let (Some(start_val), Some(end_val)) = (
-            resolve_value(&row["start"], data_model),
-            resolve_value(&row["end"], data_model),
-        ) {
-            let (start_is_time, start) = moment(&start_val)?;
-            let (end_is_time, end) = moment(&end_val)?;
+        if let (Some(start), Some(end)) = (row.start.get(data_model)?, row.end.get(data_model)?) {
+            let (start_is_time, start) = moment(&start)?;
+            let (end_is_time, end) = moment(&end)?;
             if start_is_time != end_is_time || *times.get_or_insert(start_is_time) != start_is_time
             {
                 return Err("a schedule's times are all RFC 3339 times or all numbers".to_owned());
@@ -1406,72 +1203,43 @@ fn schedule_bounds(
 }
 
 fn graph_bounds(
-    nodes_raw: &Value,
-    edges_raw: Option<&Value>,
-    layout: Option<&str>,
-    data_model: &Value,
+    graph: &Graph,
+    data_model: &DataModel,
     limits: &ViewLimits,
     route: routes::Limits,
 ) -> Result<(), String> {
-    if !matches!(layout, None | Some("layered" | "tree")) {
-        return Err("layout is layered or tree".to_owned());
-    }
-    let Some(nodes_val) = resolve_value(nodes_raw, data_model) else {
+    let tree = graph.layout == Some(GraphLayout::Tree);
+    let Some(nodes) = graph.nodes.get(data_model)? else {
         return Ok(());
     };
-    let nodes = nodes_val
-        .as_array()
-        .ok_or_else(|| "nodes must be an array".to_owned())?;
     if nodes.is_empty() || nodes.len() > limits.graph_nodes {
         return Err(format!("a graph has 1 to {} nodes", limits.graph_nodes));
     }
-    let edges_val = edges_raw.and_then(|raw| resolve_value(raw, data_model));
-    let edges = match edges_val.as_ref() {
-        Some(v) => v
-            .as_array()
-            .ok_or_else(|| "edges must be an array".to_owned())?
-            .as_slice(),
-        None => &[],
+    let edges = match &graph.edges {
+        Some(edges) => edges.get(data_model)?,
+        None => None,
     };
+    let edges: &[GraphEdge] = edges.as_deref().map_or(&[], Vec::as_slice);
     if edges.len() > limits.graph_edges {
         return Err(format!("a graph has at most {} edges", limits.graph_edges));
     }
     let mut ids = HashSet::new();
-    for node in nodes {
-        let id = node["id"].as_str().unwrap_or_default();
-        identifier("a node id", id)?;
-        if !ids.insert(id.to_owned()) {
-            return Err(format!("the node id {id:?} is used twice"));
+    for node in nodes.iter() {
+        identifier("a node id", &node.id)?;
+        if !ids.insert(node.id.as_str()) {
+            return Err(format!("the node id {:?} is used twice", node.id));
         }
-        check_dynamic_short(&node["label"], "a node label", data_model, limits)?;
-        if let Some(kind) = node.get("kind").and_then(Value::as_str)
-            && !matches!(
-                kind,
-                "operation" | "station" | "theater" | "mission" | "run" | "agent" | "other"
-            )
+        check_short(&node.label, "a node label", data_model, limits)?;
+        check_optional_short(node.state.as_ref(), "state", data_model, limits)?;
+        if let Some(link) = &node.link
+            && let Some(link) = link.get(data_model)?
         {
-            return Err(
-                "a node's kind is operation, station, theater, mission, run, agent or other"
-                    .to_owned(),
-            );
-        }
-        if let Some(state_raw) = node.get("state")
-            && let Some(state) = resolve_value(state_raw, data_model)
-            && let Some(s) = state.as_str()
-        {
-            limits.short("state", s)?;
-        }
-        if let Some(link_raw) = node.get("link")
-            && let Some(link) = resolve_value(link_raw, data_model)
-            && let Some(s) = link.as_str()
-        {
-            app_link("a link", s, limits, route)?;
+            app_link("a link", &link, limits, route)?;
         }
     }
     let mut parents: HashMap<&str, &str> = HashMap::new();
     for edge in edges {
-        let from = edge["from"].as_str().unwrap_or_default();
-        let to = edge["to"].as_str().unwrap_or_default();
+        let (from, to) = (edge.from.as_str(), edge.to.as_str());
         for end in [from, to] {
             if !ids.contains(end) {
                 return Err(format!("an edge names an unknown node {end:?}"));
@@ -1480,17 +1248,15 @@ fn graph_bounds(
         if from == to {
             return Err(format!("an edge joins two nodes, not {from:?} to itself"));
         }
-        if let Some(label_raw) = edge.get("label") {
-            check_dynamic_short(label_raw, "an edge label", data_model, limits)?;
-        }
-        if layout == Some("tree") && parents.insert(to, from).is_some() {
+        check_optional_short(edge.label.as_ref(), "an edge label", data_model, limits)?;
+        if tree && parents.insert(to, from).is_some() {
             return Err(format!(
                 "in a tree each node has at most one parent; {to:?} has two"
             ));
         }
     }
     for start in &ids {
-        let mut at = start.as_str();
+        let mut at = *start;
         for _ in 0..nodes.len() {
             match parents.get(at) {
                 Some(parent) => at = parent,
@@ -1503,59 +1269,34 @@ fn graph_bounds(
     }
     let roots = nodes
         .iter()
-        .filter(|node| !parents.contains_key(node["id"].as_str().unwrap_or_default()))
+        .filter(|node| !parents.contains_key(node.id.as_str()))
         .count();
-    if layout == Some("tree") && roots != 1 {
+    if tree && roots != 1 {
         return Err(format!("a tree has one root, not {roots}"));
     }
     Ok(())
 }
 
-/// Builds the input of the `propose_*` tool of a view's one form from its `fixed` values and
-/// the submitted values. `parse` keeps only the final definition of each component, every one
-/// reachable from the root, and at most one form: the one here is the one the person is shown.
+/// Builds the input of the `propose_*` tool of a view's one form from its `fixed` values and the
+/// submitted values. The view is normalized, so the form is the one the person is shown.
 pub(crate) fn form_input(
     view: &View,
     values: &Map<String, Value>,
 ) -> Result<(String, Value), String> {
-    let messages = view
-        .0
-        .get("messages")
-        .and_then(Value::as_array)
-        .ok_or("the view has no messages")?;
-    let mut form_comp: Option<&Value> = None;
-    for msg in messages {
-        for list in [
-            msg.get("createSurface")
-                .and_then(|c| c.get("components"))
-                .and_then(Value::as_array),
-            msg.get("updateComponents")
-                .and_then(|u| u.get("components"))
-                .and_then(Value::as_array),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            for comp in list {
-                if comp.get("component").and_then(Value::as_str) == Some("Ai6Form") {
-                    form_comp = Some(comp);
-                }
-            }
-        }
-    }
-    let form = form_comp.ok_or("the view has no form")?;
-    let tool = form["tool"]
-        .as_str()
-        .ok_or("the form names no tool")?
-        .to_owned();
-    let mut input = form
-        .get("fixed")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+    let form = view
+        .messages
+        .iter()
+        .flat_map(defined_by)
+        .find_map(|comp| match &comp.kind {
+            Kind::Ai6Form(form) => Some(form),
+            _ => None,
+        })
+        .ok_or("the view has no form")?;
+    let tool = form.tool.clone();
+    let mut input = form.fixed.clone().unwrap_or_default();
     let props = form
-        .get("schema")
-        .and_then(|s| s.get("properties"))
+        .schema
+        .get("properties")
         .and_then(Value::as_object)
         .ok_or("the form schema has no properties")?;
 
@@ -1746,6 +1487,11 @@ mod tests {
         for (name, view) in fixture["valid"].as_object().unwrap() {
             let parsed = parse(view);
             assert!(parsed.is_ok(), "{name}: {parsed:?}");
+            assert_eq!(
+                &serde_json::to_value(parsed.unwrap()).unwrap(),
+                view,
+                "{name}: the typed view writes back what she sent"
+            );
         }
     }
 
@@ -1802,7 +1548,8 @@ mod tests {
             }]
         });
         let view = parse(&payload).unwrap();
-        let svg = view.0["messages"][0]["createSurface"]["components"][1]["svg"]
+        let written = serde_json::to_value(&view).unwrap();
+        let svg = written["messages"][0]["createSurface"]["components"][1]["svg"]
             .as_str()
             .unwrap();
         assert_eq!(
@@ -1810,11 +1557,14 @@ mod tests {
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><title>t</title>\
              <rect width=\"5\" height=\"5\"/></svg>"
         );
-        let again = parse(&view.0).unwrap();
+        let again = parse(&written).unwrap();
         assert_eq!(again, view);
         let fixture = fixture();
         let shown = parse(&fixture["valid"]["svg"]).unwrap();
-        assert_eq!(shown.0, fixture["valid"]["svg"]);
+        assert_eq!(
+            serde_json::to_value(&shown).unwrap(),
+            fixture["valid"]["svg"]
+        );
     }
 
     #[test]
@@ -2027,5 +1777,22 @@ mod tests {
             !serde_json::to_string(&view).unwrap().contains("mallory"),
             "the superseded definition is dropped from the view"
         );
+    }
+
+    #[test]
+    fn a_value_read_from_the_data_model_is_what_its_field_takes() {
+        let view = |value: Value| {
+            json!({"messages": [{"version": "1.0", "createSurface": {
+                "surfaceId": "s", "catalogId": CATALOG_ID,
+                "dataModel": {"n": value},
+                "components": [
+                    {"id": "root", "component": "Ai6View", "children": ["t"]},
+                    {"id": "t", "component": "Ai6Text", "markdown": {"@path": "/n"}}
+                ]
+            }}]})
+        };
+        assert!(parse(&view(json!("Hello"))).is_ok());
+        let refused = parse(&view(json!(7))).unwrap_err();
+        assert!(refused.contains("is not what its field takes"), "{refused}");
     }
 }
