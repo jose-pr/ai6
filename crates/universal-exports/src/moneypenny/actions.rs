@@ -215,12 +215,7 @@ impl Proposal {
             request: ProposedRequest {
                 method: self.draft.call.method.as_str().to_owned(),
                 path: self.draft.call.path.clone(),
-                body: self
-                    .draft
-                    .call
-                    .body
-                    .as_ref()
-                    .and_then(|body| OpaqueJson::capture(body).ok()),
+                body: self.draft.call.body.clone(),
             },
             needs: self.needs(),
             status: self.status.to_owned(),
@@ -412,7 +407,7 @@ fn hidden_text(text: &str, at: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn post(path: String, body: Option<Value>) -> Call {
+fn post(path: String, body: Option<OpaqueJson>) -> Call {
     Call {
         method: Method::POST,
         path,
@@ -510,8 +505,13 @@ fn plan_with<A, T: Into<Planned>>(
 mod more;
 
 /// A body the route reads, as the JSON a draft carries.
-fn body_of<T: Serialize>(body: &T) -> Option<Value> {
-    Some(serde_json::to_value(body).expect("a request body is written as JSON"))
+/// `value` captured as the body a draft forwards.
+fn opaque(value: impl Serialize) -> OpaqueJson {
+    OpaqueJson::capture(value).expect("a request body is written as JSON")
+}
+
+fn body_of<T: Serialize>(body: &T) -> Option<OpaqueJson> {
+    Some(opaque(body))
 }
 
 /// `value` as the compact JSON a summary shows.
@@ -1178,12 +1178,13 @@ static WRITE_TOOLS: &[WriteTool] = &[
             let operation = checked_id(&input.operation_id, "operation_id")?;
             let key = checked_id(&input.key, "key")?;
             let decision = input.decision.as_str();
-            let body = matches!(input.decision, HeldBriefDecision::Refuse).then(|| {
-                serde_json::to_value(ReasonBody {
-                    reason: input.reason.as_deref(),
+            let body = matches!(input.decision, HeldBriefDecision::Refuse)
+                .then(|| {
+                    body_of(&ReasonBody {
+                        reason: input.reason.as_deref(),
+                    })
                 })
-                .expect("a reason is written as JSON")
-            });
+                .flatten();
             Ok(Draft {
                 summary: format!("{decision} held brief {key} in Operation {operation}"),
                 call: post(
@@ -1349,7 +1350,7 @@ static WRITE_TOOLS: &[WriteTool] = &[
                         encode(mission),
                         encode(issue)
                     ),
-                    Some(body),
+                    Some(opaque(body)),
                 ),
                 scope: Scope::Operation(operation.to_owned()),
                 action: "issue.update",
@@ -1472,7 +1473,7 @@ static WRITE_TOOLS: &[WriteTool] = &[
                 call: Call {
                     method: Method::PUT,
                     path: format!("/v1/user/roster/{}/{}", encode(kind), encode(key)),
-                    body: Some(definition),
+                    body: Some(opaque(definition)),
                 },
                 scope: Scope::Resource("config:roster".to_owned()),
                 action: "roster.manage",
@@ -1518,7 +1519,7 @@ static WRITE_TOOLS: &[WriteTool] = &[
                 call: Call {
                     method: Method::PUT,
                     path: format!("/v1/user/stations/{}/settings", encode(station)),
-                    body: Some(body),
+                    body: Some(opaque(body)),
                 },
                 scope: Scope::Resource(format!("station:{station}")),
                 action: "station.configure",
@@ -1593,10 +1594,10 @@ mod tests {
             .unwrap();
         assert_eq!(
             draft.call.body,
-            Some(json!({"rules": [
+            Some(opaque(json!({"rules": [
                 {"subject": "ann", "role": "reviewer", "propagte": true},
                 {"scope": "operation:P", "role": "chief"},
-            ]}))
+            ]})))
         );
     }
 
@@ -1757,7 +1758,9 @@ mod tests {
             .unwrap();
         assert_eq!(
             control.call.body,
-            Some(json!({"action": "cancel", "idempotency_key": "p-7"}))
+            Some(opaque(
+                json!({"action": "cancel", "idempotency_key": "p-7"})
+            ))
         );
     }
 

@@ -67,7 +67,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, broadcast};
@@ -78,6 +78,19 @@ use crate::{
     unix_timestamp,
 };
 use store::{Bounds, Conversation, Entry, EntryData, Event, Pending, Role, Store, Usage};
+
+/// The request body of a commit proposal.
+#[derive(Serialize)]
+struct CommitBody<'a> {
+    message: &'a str,
+    files: &'a std::collections::BTreeMap<String, Option<String>>,
+}
+
+/// The digest a publish proposal's request names.
+#[derive(Deserialize)]
+struct Published {
+    digest: String,
+}
 
 /// Moneypenny's settings: which Agent she is and how much the gateway keeps.
 #[derive(Debug, Clone, PartialEq)]
@@ -491,32 +504,6 @@ fn digest(token: &str) -> String {
         .collect()
 }
 
-/// `value` as JSON with every object's keys in order, so equal values digest alike.
-fn canonical(value: &Value) -> String {
-    match value {
-        Value::Object(fields) => {
-            let mut keys: Vec<&String> = fields.keys().collect();
-            keys.sort();
-            let fields: Vec<String> = keys
-                .into_iter()
-                .map(|key| {
-                    format!(
-                        "{}:{}",
-                        Value::String(key.clone()),
-                        canonical(&fields[key.as_str()])
-                    )
-                })
-                .collect();
-            format!("{{{}}}", fields.join(","))
-        }
-        Value::Array(items) => {
-            let items: Vec<String> = items.iter().map(canonical).collect();
-            format!("[{}]", items.join(","))
-        }
-        other => other.to_string(),
-    }
-}
-
 /// What a confirmed request came to.
 struct Executed {
     /// What AI6 answered, as data.
@@ -539,7 +526,7 @@ fn confirmed_target(conversation_id: &str, proposal: &actions::Proposal) -> Stri
         .call
         .body
         .as_ref()
-        .map_or_else(|| "null".to_owned(), canonical);
+        .map_or_else(|| "null".to_owned(), ai6::wire::OpaqueJson::canonical);
     let reads = serde_json::to_string(&proposal.evidence.read).unwrap_or_default();
     let names: Vec<&str> = proposal
         .evidence
@@ -1418,8 +1405,8 @@ impl Assistant {
                         || (proposal.status == "pending" && now - proposal.created_at <= ttl))
             })
             .filter_map(|proposal| {
-                let digest = proposal.draft.call.body.as_ref()?["digest"].as_str()?;
-                Some((proposal.draft.call.path.clone(), digest.to_owned()))
+                let published: Published = proposal.draft.call.body.clone()?.decode().ok()?;
+                Some((proposal.draft.call.path.clone(), published.digest))
             })
             .collect();
         store.retain_drafts(|id, digest| {
@@ -2561,10 +2548,13 @@ fn commit_proposal(
                 method: axum::http::Method::from_bytes(b"COMMIT")
                     .unwrap_or(axum::http::Method::POST),
                 path: target,
-                body: Some(json!({
-                    "message": commit.message,
-                    "files": commit.change.files,
-                })),
+                body: Some(
+                    ai6::wire::OpaqueJson::capture(CommitBody {
+                        message: &commit.message,
+                        files: &commit.change.files,
+                    })
+                    .expect("a commit is written as JSON"),
+                ),
             },
             scope,
             action: needs,

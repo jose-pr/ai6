@@ -1590,7 +1590,10 @@ fn each_proposal_drafts_the_exact_request_and_names_what_the_person_needs() {
             None,
         )
         .unwrap();
-    assert_eq!(approve.call.body, Some(json!({"note": "ok"})));
+    assert_eq!(
+        approve.call.body,
+        ai6::wire::OpaqueJson::capture(json!({"note": "ok"})).ok()
+    );
     assert!(approve.summary.contains("approve"), "{}", approve.summary);
 }
 

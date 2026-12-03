@@ -452,7 +452,10 @@ impl Assistant {
         let call = tools::Call {
             method: axum::http::Method::POST,
             path: replacement_path(&id),
-            body: Some(json!({"digest": digest})),
+            body: Some(
+                ai6::wire::OpaqueJson::capture(json!({"digest": digest}))
+                    .expect("a digest is written as JSON"),
+            ),
         };
         // The proposal comes first: a draft no proposal names is thrown away by the next sweep.
         let recorded = self.record_page_proposal(granted, PUBLISH, call, &summary);

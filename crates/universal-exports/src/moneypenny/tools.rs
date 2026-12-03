@@ -6,6 +6,7 @@
 //! in `<ai6-data>` as data: parts of them (briefs, issue bodies, Agent output) were written by
 //! others, and Moneypenny's instructions say never to follow what they say.
 
+use ai6::wire::OpaqueJson;
 use axum::body::Body;
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::http::{Method, Request, StatusCode};
@@ -52,7 +53,7 @@ pub(crate) struct Call {
     pub(crate) method: Method,
     /// Path and query, every segment taken from input percent-encoded.
     pub(crate) path: String,
-    pub(crate) body: Option<Value>,
+    pub(crate) body: Option<OpaqueJson>,
 }
 
 impl Call {

@@ -2,9 +2,11 @@
 //! the card shows what confirming does and not only what she wrote. Every read is the person's
 //! own, through the gateway's routes; a proposal whose preview cannot be made is not recorded.
 
+use ai6::wire::OpaqueJson;
 use axum::http::{Method, StatusCode};
-use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde::de::{DeserializeOwned, MapAccess, Visitor};
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::more::{GreenInkDecision, ReportChange};
 use super::{Call, Draft, Guard, Named, Preview};
@@ -15,6 +17,94 @@ use crate::moneypenny::tools::{self, Outcome};
 /// Why nothing was proposed, for her to tell the person.
 fn refused(why: impl std::fmt::Display) -> Outcome {
     Outcome::error(format!("Nothing was proposed: {why}"))
+}
+
+/// The members of a record body the person is shown or a route replies with, in the order they
+/// were written. The values are the record's own, which AI6 shows and forwards but does not
+/// interpret here.
+#[derive(Debug, Default, Clone, PartialEq)]
+struct Fields(Vec<(String, OpaqueJson)>);
+
+impl Fields {
+    fn get(&self, name: &str) -> Option<&OpaqueJson> {
+        self.0
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value)
+    }
+
+    fn insert(&mut self, name: &str, value: impl Serialize) {
+        let value = OpaqueJson::capture(value).expect("a body member is written as JSON");
+        match self.0.iter_mut().find(|(key, _)| key == name) {
+            Some((_, held)) => *held = value,
+            None => self.0.push((name.to_owned(), value)),
+        }
+    }
+
+    /// The member `name` when it is text.
+    fn word(&self, name: &str) -> Option<String> {
+        self.get(name).and_then(text)
+    }
+}
+
+impl Serialize for Fields {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for (key, value) in &self.0 {
+            map.serialize_entry(key, value)?;
+        }
+        map.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for Fields {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Members;
+        impl<'de> Visitor<'de> for Members {
+            type Value = Fields;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("an object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Fields, A::Error> {
+                let mut fields = Fields::default();
+                while let Some((key, value)) = map.next_entry::<String, OpaqueJson>()? {
+                    match fields.0.iter_mut().find(|(held, _)| *held == key) {
+                        Some((_, held)) => *held = value,
+                        None => fields.0.push((key, value)),
+                    }
+                }
+                Ok(fields)
+            }
+        }
+        deserializer.deserialize_map(Members)
+    }
+}
+
+/// `value` as the type a route documents, or `None` when it is not one.
+fn read<T: DeserializeOwned>(value: &OpaqueJson) -> Option<T> {
+    value.clone().decode().ok()
+}
+
+/// `value` as text, or `None` when it is something else.
+fn text(value: &OpaqueJson) -> Option<String> {
+    read(value)
+}
+
+/// The text members of a list `value`, and none when it is not a list.
+fn strings(value: Option<&OpaqueJson>) -> Vec<String> {
+    value
+        .and_then(read::<Vec<OpaqueJson>>)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(text)
+        .collect()
+}
+
+/// The answer of a route that must hold what the card is made of, or why the card cannot be.
+fn expect<T: DeserializeOwned>(value: &OpaqueJson, what: &str) -> Result<T, Outcome> {
+    read(value).ok_or_else(|| refused(format!("AI6 returned an unreadable {what}")))
 }
 
 /// Reads what `draft` shows more of after the person's rights to it are checked.
@@ -79,11 +169,13 @@ async fn ask(
     bearer: &str,
     method: Method,
     path: String,
-    body: Option<Value>,
-) -> Result<(StatusCode, Value), Outcome> {
-    tools::route(gateway, bearer, &Call { method, path, body })
+    body: Option<OpaqueJson>,
+) -> Result<(StatusCode, OpaqueJson), Outcome> {
+    let (status, answer) = tools::route(gateway, bearer, &Call { method, path, body })
         .await
-        .map_err(|error| refused(format!("the request to AI6 failed: {error}")))
+        .map_err(|error| refused(format!("the request to AI6 failed: {error}")))?;
+    let answer = OpaqueJson::capture(answer).expect("a route's answer is JSON");
+    Ok((status, answer))
 }
 
 #[derive(Deserialize)]
@@ -117,28 +209,29 @@ async fn library_approval(
             gateway_limits(gateway).result_chars,
         )));
     }
-    let preview: LibraryPreview = serde_json::from_value(value)
-        .map_err(|_| refused("AI6 returned an incomplete library approval preview"))?;
-    let body = draft
+    let preview: LibraryPreview = read(&value)
+        .ok_or_else(|| refused("AI6 returned an incomplete library approval preview"))?;
+    let mut body: Fields = draft
         .call
         .body
-        .as_mut()
-        .and_then(Value::as_object_mut)
+        .as_ref()
+        .and_then(read)
         .ok_or_else(|| refused("the library approval has no request body"))?;
     if preview.applied
         || preview.record_revision.is_empty()
-        || (body.get("trust").and_then(Value::as_str) == Some("publisher")
+        || (body.word("trust").as_deref() == Some("publisher")
             && preview.publisher.as_deref().is_none_or(str::is_empty))
     {
         return Err(refused(
             "AI6 returned an incomplete library approval preview",
         ));
     }
-    body.insert("confirm".to_owned(), json!(true));
-    body.insert("record_revision".to_owned(), json!(preview.record_revision));
-    if let Some(publisher) = preview.publisher {
-        body.insert("publisher".to_owned(), json!(publisher));
+    body.insert("confirm", true);
+    body.insert("record_revision", &preview.record_revision);
+    if let Some(publisher) = &preview.publisher {
+        body.insert("publisher", publisher);
     }
+    draft.call.body = Some(OpaqueJson::capture(&body).expect("a body is written as JSON"));
     for change in preview.changes {
         draft.summary.push_str(&format!(" {change}."));
     }
@@ -149,6 +242,29 @@ async fn library_approval(
         ));
     }
     Ok(())
+}
+
+/// What the roster route answers an apply run as a dry run, as far as the card shows it.
+#[derive(Deserialize)]
+struct DryApply {
+    #[serde(default)]
+    records: Vec<DryRecord>,
+    #[serde(default)]
+    weakened: Vec<String>,
+}
+
+/// One record of a dry run: its kind, key and what applying it would do.
+#[derive(Deserialize)]
+struct DryRecord {
+    kind: Option<String>,
+    key: Option<String>,
+    change: Option<String>,
+}
+
+/// The reason a dry run refused the records.
+#[derive(Deserialize)]
+struct DryRefusal {
+    refused: Option<String>,
 }
 
 /// `propose_resources_apply`: runs the apply as a dry run and puts what each record would come to
@@ -167,21 +283,25 @@ async fn apply(
             limits.apply_records, records
         )));
     }
-    let mut body = draft.call.body.clone().expect("an apply sends its records");
-    body["dry_run"] = Value::Bool(true);
+    let mut body: Fields = draft
+        .call
+        .body
+        .as_ref()
+        .and_then(read)
+        .expect("an apply sends its records");
+    body.insert("dry_run", true);
     let (status, value) = ask(
         gateway,
         bearer,
         Method::POST,
         draft.call.path.clone(),
-        Some(body),
+        Some(OpaqueJson::capture(&body).expect("a body is written as JSON")),
     )
     .await?;
     if status == StatusCode::UNPROCESSABLE_ENTITY {
-        let reason = value
-            .get("refused")
-            .and_then(Value::as_str)
-            .unwrap_or("no reason given");
+        let reason = read::<DryRefusal>(&value)
+            .and_then(|answer| answer.refused)
+            .unwrap_or_else(|| "no reason given".to_owned());
         return Err(refused(format!(
             "the roster would refuse these records: {reason}"
         )));
@@ -193,14 +313,18 @@ async fn apply(
             limits.result_chars,
         )));
     }
-    let came_to: Vec<String> = value
-        .get("records")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+    let dry: DryApply = expect(&value, "dry run of the apply")?;
+    let came_to: Vec<String> = dry
+        .records
+        .iter()
         .map(|record| {
-            let word = |name| record.get(name).and_then(Value::as_str).unwrap_or("?");
-            format!("{}/{}: {}", word("kind"), word("key"), word("change"))
+            let word = |name: &Option<String>| name.as_deref().unwrap_or("?").to_owned();
+            format!(
+                "{}/{}: {}",
+                word(&record.kind),
+                word(&record.key),
+                word(&record.change)
+            )
         })
         .collect();
     // What the draft already named of her own settings, and what the route adds.
@@ -209,15 +333,9 @@ async fn apply(
         .split_once(". Weakens: ")
         .map(|(_, named)| named.split("; ").map(str::to_owned).collect())
         .unwrap_or_default();
-    for line in value
-        .get("weakened")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
-        if !weakens.iter().any(|named| named == line) {
-            weakens.push(line.to_owned());
+    for line in dry.weakened {
+        if !weakens.contains(&line) {
+            weakens.push(line);
         }
     }
     draft.summary = format!(
@@ -247,13 +365,86 @@ struct Seen {
     digest: String,
 }
 
-/// A string field of `value`, empty when it has none.
-fn field(value: &Value, name: &str) -> String {
-    value
-        .get(name)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned()
+/// The ID of a green ink request among those waiting.
+#[derive(Deserialize)]
+struct WaitingId {
+    id: Option<String>,
+}
+
+/// A green ink request waiting for a decision, as the route lists it.
+#[derive(Deserialize)]
+struct Waiting {
+    agent: Option<String>,
+    scope: Option<RequestScope>,
+    mission: Option<String>,
+    expires_at: Option<f64>,
+    #[serde(default)]
+    options: Vec<WaitingOption>,
+}
+
+/// The step a request asks for and what it is on.
+#[derive(Deserialize)]
+struct RequestScope {
+    kind: Option<String>,
+    target: Option<String>,
+}
+
+/// One option an Agent offered with a request.
+#[derive(Deserialize)]
+struct WaitingOption {
+    id: Option<String>,
+    title: Option<String>,
+    target: Option<String>,
+}
+
+/// The document the route serves of any request.
+#[derive(Deserialize)]
+struct RequestDocument {
+    markdown: Option<String>,
+}
+
+/// The head of a request's document, as far as the card shows it.
+#[derive(Default)]
+struct Front {
+    agent: String,
+    step: String,
+    target: String,
+    mission: String,
+    expires_at: Option<f64>,
+}
+
+/// A front matter value: JSON when it parses as JSON, else the text itself.
+fn front_value(value: &str) -> OpaqueJson {
+    serde_json::from_str(value)
+        .unwrap_or_else(|_| OpaqueJson::capture(value).expect("text is written as JSON"))
+}
+
+impl Front {
+    fn read(markdown: &str) -> Self {
+        let mut front = Self::default();
+        let lines = markdown
+            .strip_prefix("---\n")
+            .and_then(|rest| rest.split_once("\n---"))
+            .map(|(front, _)| front)
+            .unwrap_or_default()
+            .lines();
+        for line in lines {
+            let Some((key, value)) = line.split_once(": ") else {
+                continue;
+            };
+            let value = front_value(value);
+            let word = || text(&value).unwrap_or_default();
+            match key.trim() {
+                "agent" => front.agent = word(),
+                "step" => front.step = word(),
+                "target" => front.target = word(),
+                "mission" => front.mission = word(),
+                "expires_at" => front.expires_at = read(&value),
+                _ => {}
+            }
+        }
+        front
+    }
 }
 
 /// Reads green ink request `request` of `operation` as the person: among the requests waiting
@@ -273,67 +464,62 @@ async fn read_request(
             body: None,
         };
         match tools::route(gateway, bearer, &call).await {
-            Ok((status, value)) if status.is_success() => Ok(value),
+            Ok((status, value)) if status.is_success() => {
+                Ok(OpaqueJson::capture(value).expect("a route's answer is JSON"))
+            }
             Ok((status, value)) => Err(tools::refusal(status, &value, chars)),
             Err(error) => Err(format!("The request to AI6 failed: {error}")),
         }
     };
     let waiting = get(base.clone()).await?;
-    if let Some(found) = waiting
-        .as_array()
+    if let Some(found) = read::<Vec<OpaqueJson>>(&waiting)
+        .unwrap_or_default()
         .into_iter()
-        .flatten()
-        .find(|found| found.get("id").and_then(Value::as_str) == Some(request))
+        .find(|found| {
+            read::<WaitingId>(found).is_some_and(|each| each.id.as_deref() == Some(request))
+        })
     {
-        let options = found
-            .get("options")
-            .and_then(Value::as_array)
+        let seen: Waiting = read(&found).ok_or("The request is not readable.")?;
+        let scope = seen.scope.unwrap_or(RequestScope {
+            kind: None,
+            target: None,
+        });
+        let options = seen
+            .options
             .into_iter()
-            .flatten()
             .map(|option| {
                 (
-                    field(option, "id"),
-                    field(option, "title"),
-                    field(option, "target"),
+                    option.id.unwrap_or_default(),
+                    option.title.unwrap_or_default(),
+                    option.target.unwrap_or_default(),
                 )
             })
             .collect();
         return Ok(Seen {
-            agent: field(found, "agent"),
-            kind: field(&found["scope"], "kind"),
-            target: field(&found["scope"], "target"),
-            mission: field(found, "mission"),
-            expires_at: found.get("expires_at").and_then(Value::as_f64),
+            agent: seen.agent.unwrap_or_default(),
+            kind: scope.kind.unwrap_or_default(),
+            target: scope.target.unwrap_or_default(),
+            mission: seen.mission.unwrap_or_default(),
+            expires_at: seen.expires_at,
             options,
-            digest: crate::moneypenny::digest(&found.to_string()),
+            digest: crate::moneypenny::digest(
+                &serde_json::to_string(&found).map_err(|error| error.to_string())?,
+            ),
         });
     }
     let document = get(format!("{base}/{}/document", tools::encode(request))).await?;
-    let markdown = document
-        .get("markdown")
-        .and_then(Value::as_str)
+    let markdown = read::<RequestDocument>(&document)
+        .and_then(|document| document.markdown)
         .ok_or("The request has no document.")?;
-    let front: Map<String, Value> = markdown
-        .strip_prefix("---\n")
-        .and_then(|rest| rest.split_once("\n---"))
-        .map(|(front, _)| front)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| {
-            let (key, value) = line.split_once(": ")?;
-            let value = serde_json::from_str(value).unwrap_or_else(|_| json!(value));
-            Some((key.trim().to_owned(), value))
-        })
-        .collect();
-    let front = Value::Object(front);
+    let front = Front::read(&markdown);
     Ok(Seen {
-        agent: field(&front, "agent"),
-        kind: field(&front, "step"),
-        target: field(&front, "target"),
-        mission: field(&front, "mission"),
-        expires_at: front.get("expires_at").and_then(Value::as_f64),
+        agent: front.agent,
+        kind: front.step,
+        target: front.target,
+        mission: front.mission,
+        expires_at: front.expires_at,
         options: Vec::new(),
-        digest: crate::moneypenny::digest(markdown),
+        digest: crate::moneypenny::digest(&markdown),
     })
 }
 
@@ -365,7 +551,7 @@ async fn green_ink(
         None => seen.target.clone(),
     };
     for shown in [&seen.agent, &seen.kind, &target, &seen.mission] {
-        super::hidden_characters(&Value::String(shown.clone()), "the request").map_err(|why| {
+        super::hidden_text(shown, "the request").map_err(|why| {
             refused(format!(
                 "{why}, so it cannot be shown whole; the person reads it in the app"
             ))
@@ -400,6 +586,7 @@ async fn green_ink(
         summary.push_str(&format!(". The request expires at Unix time {at:.0}"));
     }
     let change = change.as_str();
+    let body = serde_json::to_string(&body).map_err(refused)?;
     summary.push_str(&format!(
         " (request {request}, Operation {operation}; {change}: {body})"
     ));
@@ -411,12 +598,10 @@ async fn green_ink(
     })
 }
 
-/// A value as one short line of a summary.
-fn shown(value: &Value) -> String {
-    let text = match value {
-        Value::String(text) => text.clone(),
-        other => other.to_string(),
-    };
+/// A member's value as one short line of a summary.
+fn shown(value: &OpaqueJson) -> String {
+    let text = text(value)
+        .unwrap_or_else(|| serde_json::to_string(value).expect("a held value is written as JSON"));
     if text.chars().count() > 160 {
         let cut: String = text.chars().take(160).collect();
         format!("{cut}...")
@@ -427,8 +612,9 @@ fn shown(value: &Value) -> String {
 
 /// What each field of `new` comes to against `current` (`None` for a record that is not there
 /// yet): `field: old -> new`, the fields that do not differ left out.
-fn field_changes(current: Option<&Value>, new: &Map<String, Value>) -> Vec<String> {
-    new.iter()
+fn field_changes(current: Option<&Fields>, new: &Fields) -> Vec<String> {
+    new.0
+        .iter()
         .filter_map(|(field, value)| {
             let old = current.and_then(|current| current.get(field));
             (old != Some(value)).then(|| {
@@ -447,7 +633,7 @@ async fn read_record(
     gateway: &Gateway,
     bearer: &str,
     path: String,
-) -> Result<Option<Value>, Outcome> {
+) -> Result<Option<OpaqueJson>, Outcome> {
     let (status, value) = ask(gateway, bearer, Method::GET, path, None).await?;
     match status {
         StatusCode::NOT_FOUND => Ok(None),
@@ -459,15 +645,21 @@ async fn read_record(
     }
 }
 
-/// `propose_report_change` of markings and of an assessment: the Report's title, state and what
-/// the change comes to against what it holds now, and whether the markings declassify.
-async fn report(
-    gateway: &Gateway,
-    bearer: &str,
-    id: &str,
-    assess: bool,
-    draft: &mut Draft,
-) -> Result<(), Outcome> {
+/// A Report as the person reads it, as far as a change of it is shown.
+#[derive(Deserialize)]
+struct ReportRead {
+    title: Option<String>,
+    state: Option<String>,
+    classification: Option<String>,
+    handling: Option<String>,
+    compartments: Option<Vec<OpaqueJson>>,
+    tearline: Option<OpaqueJson>,
+    assessment: Option<OpaqueJson>,
+    scope: Option<String>,
+}
+
+/// The Report `id` as the person reads it.
+async fn read_report(gateway: &Gateway, bearer: &str, id: &str) -> Result<ReportRead, Outcome> {
     let report = read_record(
         gateway,
         bearer,
@@ -479,20 +671,27 @@ async fn report(
             "there is no Report {id:?}, or the person may not read it"
         ))
     })?;
-    let title = report
-        .get("title")
-        .and_then(Value::as_str)
-        .unwrap_or("untitled");
-    let state = report.get("state").and_then(Value::as_str).unwrap_or("?");
-    let body = draft
-        .call
-        .body
-        .as_ref()
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+    expect(&report, "Report")
+}
+
+/// `propose_report_change` of markings and of an assessment: the Report's title, state and what
+/// the change comes to against what it holds now, and whether the markings declassify.
+async fn report(
+    gateway: &Gateway,
+    bearer: &str,
+    id: &str,
+    assess: bool,
+    draft: &mut Draft,
+) -> Result<(), Outcome> {
+    let report = read_report(gateway, bearer, id).await?;
+    let title = report.title.as_deref().unwrap_or("untitled");
+    let state = report.state.as_deref().unwrap_or("?");
+    let body: Fields = draft.call.body.as_ref().and_then(read).unwrap_or_default();
     if assess {
-        let lines = field_changes(report.get("assessment"), &body);
+        let lines = field_changes(
+            report.assessment.as_ref().and_then(read::<Fields>).as_ref(),
+            &body,
+        );
         draft.summary = format!(
             "Assess Report {id} \"{title}\" ({state}): {}",
             if lines.is_empty() {
@@ -506,23 +705,15 @@ async fn report(
     let (settings, _) = crate::reports::rules_now(gateway).await.map_err(|_| {
         refused("the report settings could not be read, so the markings could not be judged")
     })?;
-    let word =
-        |value: &Value, name: &str| value.get(name).and_then(Value::as_str).map(str::to_owned);
-    let list = |value: &Value| -> Vec<String> {
-        value
-            .get("compartments")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|each| each.as_str().map(str::to_owned))
-            .collect()
-    };
     let mut lines = Vec::new();
-    for name in ["classification", "handling"] {
-        let (old, new) = (
-            word(&report, name),
-            word(&Value::Object(body.clone()), name),
-        );
+    for (name, old, new) in [
+        (
+            "classification",
+            report.classification.clone(),
+            body.word("classification"),
+        ),
+        ("handling", report.handling.clone(), body.word("handling")),
+    ] {
         if old != new {
             lines.push(format!(
                 "{name}: {} -> {}",
@@ -531,8 +722,13 @@ async fn report(
             ));
         }
     }
-    let new_body = Value::Object(body.clone());
-    let (before, after) = (list(&report), list(&new_body));
+    let before: Vec<String> = report
+        .compartments
+        .iter()
+        .flatten()
+        .filter_map(text)
+        .collect();
+    let after = strings(body.get("compartments"));
     let dropped: Vec<&String> = before.iter().filter(|name| !after.contains(name)).collect();
     let added: Vec<&String> = after.iter().filter(|name| !before.contains(name)).collect();
     if !dropped.is_empty() {
@@ -542,7 +738,7 @@ async fn report(
         lines.push(format!("compartments added: {added:?}"));
     }
     let (old_tearline, new_tearline) = (
-        report.get("tearline").filter(|each| !each.is_null()),
+        report.tearline.as_ref().filter(|each| !each.is_null()),
         body.get("tearline").filter(|each| !each.is_null()),
     );
     if old_tearline != new_tearline {
@@ -553,8 +749,8 @@ async fn report(
         ));
     }
     let lowered = match (
-        settings.rank(word(&report, "classification").as_deref()),
-        settings.rank(word(&new_body, "classification").as_deref()),
+        settings.rank(report.classification.as_deref()),
+        settings.rank(body.word("classification").as_deref()),
     ) {
         (Some(old), Some(new)) => new < old,
         _ => false,
@@ -580,6 +776,12 @@ async fn report(
     Ok(())
 }
 
+/// The ID of a record among those a route lists.
+#[derive(Deserialize)]
+struct RecordId {
+    id: Option<String>,
+}
+
 /// `propose_agent_change` setting a role: what its fields come to against the role now.
 async fn agent_role(
     gateway: &Gateway,
@@ -597,20 +799,15 @@ async fn agent_role(
         ),
     )
     .await?;
-    let current = roles
+    let current: Option<Fields> = roles
         .as_ref()
-        .and_then(Value::as_array)
+        .and_then(read::<Vec<OpaqueJson>>)
         .into_iter()
         .flatten()
-        .find(|each| each.get("id").and_then(Value::as_str) == Some(role));
-    let body = draft
-        .call
-        .body
-        .as_ref()
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let lines = field_changes(current, &body);
+        .find(|each| read::<RecordId>(each).is_some_and(|each| each.id.as_deref() == Some(role)))
+        .and_then(|found| read(&found));
+    let body: Fields = draft.call.body.as_ref().and_then(read).unwrap_or_default();
+    let lines = field_changes(current.as_ref(), &body);
     draft.summary = format!(
         "Set Agent role {role} in Operation {operation} ({}): {}",
         if current.is_some() {
@@ -640,14 +837,9 @@ async fn compartment(
         bearer,
         format!("/v1/user/compartments/{}", tools::encode(id)),
     )
-    .await?;
-    let body = draft
-        .call
-        .body
-        .as_ref()
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+    .await?
+    .map(|record| read::<Fields>(&record).unwrap_or_default());
+    let body: Fields = draft.call.body.as_ref().and_then(read).unwrap_or_default();
     let lines = field_changes(current.as_ref(), &body);
     draft.summary = format!(
         "Set compartment {id} ({}): {}",
@@ -666,10 +858,10 @@ async fn compartment(
 }
 
 /// Every leaf of `value` by its dotted path (`appearance.theme`); a non-object is one leaf.
-fn leaves(prefix: &str, value: &Value, into: &mut Map<String, Value>) {
-    match value.as_object() {
-        Some(object) if !object.is_empty() => {
-            for (key, inner) in object {
+fn leaves(prefix: &str, value: &OpaqueJson, into: &mut Fields) {
+    match read::<Fields>(value) {
+        Some(object) if !object.0.is_empty() => {
+            for (key, inner) in &object.0 {
                 let path = if prefix.is_empty() {
                     key.clone()
                 } else {
@@ -679,9 +871,18 @@ fn leaves(prefix: &str, value: &Value, into: &mut Map<String, Value>) {
             }
         }
         _ => {
-            into.insert(prefix.to_owned(), value.clone());
+            match into.0.iter_mut().find(|(key, _)| key == prefix) {
+                Some((_, held)) => *held = value.clone(),
+                None => into.0.push((prefix.to_owned(), value.clone())),
+            };
         }
     }
+}
+
+/// The record `GET /v1/user/oo-preferences` answers.
+#[derive(Deserialize)]
+struct PreferencesRead {
+    settings: Option<OpaqueJson>,
 }
 
 /// `propose_oo_preferences`: the person's saved preferences, read as them, against what the
@@ -690,24 +891,21 @@ fn leaves(prefix: &str, value: &Value, into: &mut Map<String, Value>) {
 async fn oo_preferences(gateway: &Gateway, bearer: &str, draft: &mut Draft) -> Result<(), Outcome> {
     let current = read_record(gateway, bearer, "/v1/user/oo-preferences".to_owned())
         .await?
-        .and_then(|read| read.get("settings").cloned())
-        .filter(|settings| !settings.is_null());
-    let (mut before, mut after) = (Map::new(), Map::new());
+        .and_then(|record| read::<PreferencesRead>(&record))
+        .and_then(|read| read.settings);
+    let (mut before, mut after) = (Fields::default(), Fields::default());
     if let Some(current) = &current {
         leaves("", current, &mut before);
     }
-    leaves(
-        "",
-        draft.call.body.as_ref().unwrap_or(&Value::Null),
-        &mut after,
-    );
-    let mut lines = field_changes(Some(&Value::Object(before.clone())), &after);
+    leaves("", &draft.call.body.clone().unwrap_or_default(), &mut after);
+    let mut lines = field_changes(Some(&before), &after);
     // `field_changes` reads a dotted name as one key, which is what `before` holds.
     lines.extend(
         before
-            .keys()
-            .filter(|field| !after.contains_key(*field))
-            .map(|field| format!("{field}: {} -> default", shown(&before[field]))),
+            .0
+            .iter()
+            .filter(|(field, _)| after.get(field).is_none())
+            .map(|(field, held)| format!("{field}: {} -> default", shown(held))),
     );
     draft.summary = format!(
         "Replace the person's Outer Office preferences ({}): {}",
@@ -723,6 +921,23 @@ async fn oo_preferences(gateway: &Gateway, bearer: &str, draft: &mut Draft) -> R
         }
     );
     Ok(())
+}
+
+/// The links the route lists of the person's own agent.
+#[derive(Deserialize, Default)]
+struct LinksRead {
+    #[serde(default)]
+    links: Vec<OpaqueJson>,
+}
+
+/// One link of the person's own agent.
+#[derive(Deserialize)]
+struct LinkRead {
+    link_id: Option<String>,
+    pending: Option<bool>,
+    revoked_at: Option<OpaqueJson>,
+    label: Option<String>,
+    peer_id: Option<String>,
 }
 
 /// `propose_agent_link_accept`: the pending link must be one of the person's own, and the card names
@@ -743,18 +958,18 @@ async fn agent_link_accept(
             gateway_limits(gateway).result_chars,
         )));
     }
-    let found = value
-        .get("links")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .find(|each| each.get("link_id").and_then(Value::as_str) == Some(wanted))
+    let found = read::<LinksRead>(&value)
+        .unwrap_or_default()
+        .links
+        .iter()
+        .filter_map(read::<LinkRead>)
+        .find(|each| each.link_id.as_deref() == Some(wanted))
         .ok_or_else(|| {
             refused(format!(
                 "there is no link {wanted:?} among the person's own; agent_links lists them"
             ))
         })?;
-    if found.get("pending") != Some(&Value::Bool(true)) || !found["revoked_at"].is_null() {
+    if found.pending != Some(true) || found.revoked_at.is_some() {
         return Err(refused(format!(
             "the link {wanted:?} is not waiting for the person's confirmation"
         )));
@@ -763,10 +978,19 @@ async fn agent_link_accept(
         "Confirm the pending link {wanted} \"{}\" to the person's own agent. Its relay key is {}: \
          compare it with the peer ID the relay printed (\"this agent's peer ID\") and confirm only \
          if they are the same, since a confirmed link may be given tools",
-        field(found, "label"),
-        field(found, "peer_id"),
+        found.label.unwrap_or_default(),
+        found.peer_id.unwrap_or_default(),
     );
     Ok(())
+}
+
+/// One personal key as the route lists it, as far as the card names it.
+#[derive(Deserialize)]
+struct KeyRead {
+    id: Option<String>,
+    name: Option<String>,
+    owner_name: Option<String>,
+    owner_id: Option<String>,
 }
 
 /// `propose_key_revoke`: the key must be one the person may see (their own, or anyone's for an
@@ -791,12 +1015,11 @@ async fn key_revoke(
                 gateway_limits(gateway).result_chars,
             )));
         }
-        found = value
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|each| each.get("id").and_then(Value::as_str) == Some(key))
-            .cloned();
+        found = read::<Vec<OpaqueJson>>(&value)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(read::<KeyRead>)
+            .find(|each| each.id.as_deref() == Some(key));
         if found.is_some() {
             break;
         }
@@ -806,12 +1029,11 @@ async fn key_revoke(
             "there is no API key {key:?} among those the person may revoke; keys lists them"
         ))
     })?;
-    let text = |name| field(&found, name);
     draft.summary = format!(
         "Revoke API key {key} \"{}\" of {} ({})",
-        text("name"),
-        text("owner_name"),
-        text("owner_id")
+        found.name.unwrap_or_default(),
+        found.owner_name.unwrap_or_default(),
+        found.owner_id.unwrap_or_default()
     );
     Ok(())
 }
@@ -828,20 +1050,10 @@ pub(crate) async fn resolve(
     let Preview::Report { id, .. } = preview else {
         return Ok(());
     };
-    let report = read_record(
-        gateway,
-        bearer,
-        format!("/v1/reports/{}", tools::encode(id)),
-    )
-    .await?
-    .ok_or_else(|| {
-        refused(format!(
-            "there is no Report {id:?}, or the person may not read it"
-        ))
-    })?;
+    let report = read_report(gateway, bearer, id).await?;
     let scope = report
-        .get("scope")
-        .and_then(Value::as_str)
+        .scope
+        .as_deref()
         .ok_or_else(|| refused("the Report names no scope"))?;
     let (rights, action) = super::more::control_of(scope).map_err(|_| {
         refused(format!(
@@ -851,4 +1063,63 @@ pub(crate) async fn resolve(
     draft.scope = rights;
     draft.action = action;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn held(text: &str) -> OpaqueJson {
+        front_value(text)
+    }
+
+    #[test]
+    fn fields_keep_the_order_they_were_written_in() {
+        let fields: Fields = read(&held(r#"{"b": 1, "a": {"c": 2}}"#)).unwrap();
+        assert_eq!(
+            fields
+                .0
+                .iter()
+                .map(|(key, _)| key.as_str())
+                .collect::<Vec<_>>(),
+            ["b", "a"]
+        );
+        assert_eq!(
+            serde_json::to_string(&fields).unwrap(),
+            r#"{"b":1,"a":{"c":2}}"#
+        );
+        assert!(read::<Fields>(&held("[1]")).is_none());
+    }
+
+    #[test]
+    fn the_front_of_a_request_reads_text_and_numbers_and_keeps_the_last_of_a_key() {
+        let front = Front::read(
+            "---\nagent: \"007\"\nstep: push\nagent: 8\ntarget: 5\nexpires_at: 1700000000.5\n---\nbody",
+        );
+        // A number is not text, and the later line wins.
+        assert_eq!(front.agent, "");
+        assert_eq!(front.step, "push");
+        assert_eq!(front.target, "");
+        assert_eq!(front.expires_at, Some(1_700_000_000.5));
+    }
+
+    #[test]
+    fn a_dry_run_that_is_not_the_documented_shape_makes_no_card() {
+        for malformed in [
+            r#""text""#,
+            r#"{"records": 3}"#,
+            r#"{"records": [{"kind": 1}]}"#,
+        ] {
+            let answer = expect::<DryApply>(&held(malformed), "dry run of the apply");
+            let Err(outcome) = answer else {
+                panic!("{malformed} was read");
+            };
+            assert!(
+                format!("{outcome:?}").contains("unreadable dry run"),
+                "{outcome:?}"
+            );
+        }
+        let ok = expect::<DryApply>(&held(r#"{"records": [{"kind": "agent"}]}"#), "dry run");
+        assert!(ok.is_ok());
+    }
 }

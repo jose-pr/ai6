@@ -18,11 +18,11 @@ use serde_json::Value;
 
 use super::{
     Call, Draft, GreenInkPreview, Named, Planned, Preview, ROUTE_DECIDES, Scope, ToolInteger,
-    WriteTool, assistant_record, body_of, mcp, plan_with, post, shown,
+    WriteTool, assistant_record, body_of, mcp, opaque, plan_with, post, shown,
 };
 use crate::moneypenny::tools::{RosterKind, checked_id, checked_optional_id, encode, need};
 
-fn put(path: String, body: Option<Value>) -> Call {
+fn put(path: String, body: Option<OpaqueJson>) -> Call {
     Call {
         method: Method::PUT,
         path,
@@ -1362,7 +1362,7 @@ pub(super) static MORE: &[WriteTool] = &[
             let body = input.body.0.clone().into_json();
             let draft = Draft {
                 summary: "Replace the person's Outer Office preferences".to_owned(),
-                call: put("/v1/user/oo-preferences".to_owned(), Some(body)),
+                call: put("/v1/user/oo-preferences".to_owned(), Some(opaque(body))),
                 scope: Scope::Resource("config:accounts".to_owned()),
                 action: ROUTE_DECIDES,
             };
@@ -1639,7 +1639,7 @@ pub(super) static MORE: &[WriteTool] = &[
 mod tests {
     use serde_json::json;
 
-    use super::MORE;
+    use super::{MORE, opaque};
 
     #[test]
     fn open_request_bodies_reach_the_gateway_as_supplied() {
@@ -1672,7 +1672,7 @@ mod tests {
                 .unwrap()
                 .draft(&input, "p1", None)
                 .unwrap();
-            assert_eq!(draft.call.body, Some(body), "{tool}");
+            assert_eq!(draft.call.body, Some(opaque(body)), "{tool}");
         }
     }
 
@@ -1685,6 +1685,9 @@ mod tests {
                 None,
             )
             .unwrap();
-        assert_eq!(draft.call.body, Some(json!({"note":"data:;base64,QQ=="})));
+        assert_eq!(
+            draft.call.body,
+            Some(opaque(json!({"note":"data:;base64,QQ=="})))
+        );
     }
 }

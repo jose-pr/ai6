@@ -30,6 +30,13 @@ impl OpaqueJson {
         &self.0
     }
 
+    /// The payload as compact JSON with every object's keys in sorted order, so equal payloads
+    /// digest alike.
+    #[must_use]
+    pub fn canonical(&self) -> String {
+        canonical(&self.0)
+    }
+
     /// Whether the external payload was JSON null.
     pub fn is_null(&self) -> bool {
         self.0.is_null()
@@ -68,5 +75,31 @@ impl OpaqueJson {
 impl guatiao::Schema for OpaqueJson {
     fn kind(alloc: guatiao::Alloc) -> guatiao::schema::KindBuilder {
         guatiao::schema::KindBuilder::any_in(alloc)
+    }
+}
+
+// typed-boundary: free-form External protocol and tool content
+fn canonical(value: &serde_json::Value) -> String {
+    match value {
+        Object(fields) => {
+            let mut keys: Vec<&String> = fields.keys().collect();
+            keys.sort();
+            let members: Vec<String> = keys
+                .into_iter()
+                .map(|key| {
+                    format!(
+                        "{}:{}",
+                        JsonString(key.clone()),
+                        canonical(&fields[key.as_str()])
+                    )
+                })
+                .collect();
+            format!("{{{}}}", members.join(","))
+        }
+        Array(items) => {
+            let items: Vec<String> = items.iter().map(canonical).collect();
+            format!("[{}]", items.join(","))
+        }
+        other => other.to_string(),
     }
 }

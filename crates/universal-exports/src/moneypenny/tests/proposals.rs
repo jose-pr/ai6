@@ -483,7 +483,7 @@ fn a_library_approval_preview_names_its_trust_and_rejects_model_supplied_confirm
     );
     assert_eq!(
         pin.call.body,
-        Some(json!({"file": "a.so", "digest": "d", "trust": "pin"}))
+        ai6::wire::OpaqueJson::capture(json!({"file": "a.so", "digest": "d", "trust": "pin"})).ok()
     );
     assert!(draft("unsigned").is_err());
     for refused in [

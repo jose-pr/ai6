@@ -212,7 +212,9 @@ fn propose(
             call: Call {
                 method: Method::from_bytes(b"CABLE").unwrap_or(Method::POST),
                 path: cable.target.clone(),
-                body: Some(shown),
+                body: Some(
+                    ai6::wire::OpaqueJson::capture(&shown).expect("a cable is written as JSON"),
+                ),
             },
             scope: Scope::Operation(cable.operation.clone()),
             action: "cable.send",

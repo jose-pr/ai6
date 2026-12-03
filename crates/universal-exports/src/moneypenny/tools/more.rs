@@ -2,6 +2,7 @@
 //! route as the person, so the route's own authorization decides, and says what it needs.
 //! [`super::read_tools`] merges them with the first set, sorted by name.
 
+use ai6::wire::OpaqueJson;
 use axum::http::Method;
 use guatiao::{FromValue, Schema};
 use serde::Serialize;
@@ -493,7 +494,7 @@ pub(super) static MORE: &[ReadTool] = &[
                         method: Method::POST,
                         path: "/v1/user/principals".to_owned(),
                         body: Some(
-                            serde_json::to_value(PrincipalIds { ids })
+                            OpaqueJson::capture(PrincipalIds { ids })
                                 .expect("IDs are written as JSON"),
                         ),
                     },
@@ -631,7 +632,7 @@ mod tests {
     use serde_json::{Value, json};
 
     /// The one request the tool `name` makes for `input`, or why it refuses.
-    fn call(name: &str, input: Value) -> Result<(Method, String, Option<Value>), String> {
+    fn call(name: &str, input: Value) -> Result<(Method, String, Option<OpaqueJson>), String> {
         let tool = read_tools().iter().find(|tool| tool.name == name).unwrap();
         let call = coqui_acp_api::mcp::ToolCall::raw(name, serde_json::from_value(input).unwrap());
         match tool.prepare(&call, routes::Limits::default())?.plan {
@@ -708,7 +709,10 @@ mod tests {
             (method, path.as_str()),
             (Method::POST, "/v1/user/principals")
         );
-        assert_eq!(body, Some(json!({"ids": ["a", "b"]})));
+        assert_eq!(
+            body,
+            Some(OpaqueJson::capture(json!({"ids": ["a", "b"]})).unwrap())
+        );
         assert!(call("principals", json!({"ids": [], "q": "x"})).is_err());
     }
 
