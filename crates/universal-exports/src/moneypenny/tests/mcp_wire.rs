@@ -479,3 +479,31 @@ async fn show_names_the_member_of_a_malformed_typed_argument() {
         "{text}"
     );
 }
+
+#[tokio::test]
+async fn navigate_names_the_member_of_a_malformed_typed_argument() {
+    let served = served(AssistantConfig::default()).await;
+    let (_app, job) = accepted(&served, &served.viewer, "Hello.").await;
+    let reply = called(
+        &served,
+        &job.mcp_token,
+        "navigate",
+        r#"{"to":{"page":"missions"},"label":7}"#,
+    )
+    .await;
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains("the arguments of navigate:") && text.contains("label"),
+        "{text}"
+    );
+
+    let reply = called(
+        &served,
+        &job.mcp_token,
+        "navigate",
+        r#"{"to":{"page":"overview"},"label":"data:;base64,QQ=="}"#,
+    )
+    .await;
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+}

@@ -23,6 +23,7 @@ use guatiao::value::types::{Map as HeldMap, Value as Held};
 use guatiao::{FromValue, Schema};
 use serde::Serialize;
 use serde::de::IgnoredAny;
+#[cfg(test)]
 use serde_json::Value;
 
 use super::{actions, knowledge, page_tools, routes, tools, views};
@@ -190,32 +191,6 @@ fn carry<T: Serialize>(value: &T) -> Carried {
         .expect("a schema or annotations are JSON and carry")
 }
 
-/// The `navigate` tool's input schema: the route in its JSON form, flat (see
-/// [`routes::schema`]), and a label.
-fn navigate_schema(limits: &views::ViewLimits) -> Value {
-    let mut label = tools::text("Why this page, in a few words; the app titles the card itself.");
-    label["maxLength"] = Value::from(limits.navigate_label_bytes);
-    tools::object(
-        &[("to", routes::schema()), ("label", label)],
-        &["to", "label"],
-    )
-}
-
-/// A tool's `tools/list` entry; `destructive` is left out of a read-only tool's.
-pub(super) fn entry(
-    name: &'static str,
-    description: impl Into<String>,
-    input_schema: impl Serialize,
-    read_only: bool,
-    destructive: Option<bool>,
-) -> ToolInfo {
-    annotated(
-        ToolInfo::new(name, description, carry(&input_schema)),
-        read_only,
-        destructive,
-    )
-}
-
 pub(super) fn taking<A: Schema>(
     name: &'static str,
     description: impl Into<String>,
@@ -325,12 +300,9 @@ pub(crate) fn listed(limits: &views::ViewLimits) -> ToolList {
             limits,
         )))
         .chain(std::iter::once(views::catalog_listing()))
-        .chain(std::iter::once(entry(
-            "navigate",
+        .chain(std::iter::once(routes::navigate_listing(
             format!("{NAVIGATE} {}", routes::describe()),
-            navigate_schema(limits),
-            true,
-            None,
+            limits.navigate_label_bytes,
         )))
         .chain(std::iter::once(actions::shared_change_listing()))
         .chain(knowledge::listings())
@@ -607,12 +579,6 @@ pub(super) fn call_with(name: &str, input: &impl Serialize) -> Result<ToolCall, 
     Ok(ToolCall::raw(name, arguments))
 }
 
-/// The arguments of `call`, an object, as the open value a tool's own reader takes.
-pub(super) fn input_of(call: &ToolCall) -> Result<Value, String> {
-    let arguments = call.arguments.as_ref().ok_or("the call has no arguments")?;
-    serde_json::to_value(arguments).map_err(|why| format!("the arguments of {}: {why}", call.name))
-}
-
 /// `POST /v1/moneypenny/mcp`.
 pub(crate) async fn endpoint(
     State(gateway): State<Gateway>,
@@ -791,10 +757,7 @@ pub(crate) async fn endpoint(
             } else if name == views::CATALOG_TOOL {
                 views::read_catalog(&call)
             } else if name == "navigate" {
-                match input_of(&call) {
-                    Ok(input) => assistant.navigate(&granted, &input),
-                    Err(why) => return Ok(said(id, why, true)),
-                }
+                assistant.navigate(&granted, &call)
             } else if name == actions::SHARED_CHANGE {
                 assistant.propose_shared(&gateway, &granted, &call).await
             } else {

@@ -8,9 +8,18 @@
 //! pages and fields. The app's `OoRoute` parses the same forms and gives the same reasons;
 //! `clients/outer-office/test/fixtures/assistant_routes.json` holds the cases both test.
 
+use std::collections::BTreeMap;
+
+use ai6::wire::OpaqueJson;
+use coqui_acp_api::mcp::{ToolCall, ToolInfo};
+use guatiao::schema::{KindBuilder, SchemaDoc};
+use guatiao::value::types::Value as Held;
+use guatiao::{Alloc, FromValue, Kinds, List, MapError, Schema};
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::{Value, json};
 
-use super::checks::identifier;
+use super::checks::{identifier, short_within};
+use super::mcp;
 use super::tools::Call;
 
 /// The longest `text` filter by default, in bytes.
@@ -465,44 +474,7 @@ impl Route {
 
     /// Parses and checks the JSON form.
     pub(crate) fn from_json(json: &Value, limits: Limits) -> Result<Self, String> {
-        const NOT_A_ROUTE: &str = "a route is an object naming its page";
-        let object = json.as_object().ok_or(NOT_A_ROUTE)?;
-        let page = Page::named(
-            object
-                .get("page")
-                .and_then(Value::as_str)
-                .ok_or(NOT_A_ROUTE)?,
-        )?;
-        // Sorted, so that of several faults both parsers name the same one first.
-        let mut keys: Vec<&String> = object.keys().filter(|key| *key != "page").collect();
-        keys.sort();
-        let mut fields = Vec::new();
-        for key in keys {
-            let value = &object[key];
-            let (name, kind) = page.field(key)?;
-            let field = match (kind, value) {
-                (Kind::States, Value::Array(items)) => Field::States(
-                    items
-                        .iter()
-                        .map(|item| item.as_str().map(str::to_owned))
-                        .collect::<Option<_>>()
-                        .ok_or("state is a list of board states")?,
-                ),
-                (Kind::States, _) => return Err("state is a list of board states".to_owned()),
-                (Kind::List, Value::Array(items)) => Field::List(
-                    items
-                        .iter()
-                        .map(|item| item.as_str().map(str::to_owned))
-                        .collect::<Option<_>>()
-                        .ok_or_else(|| format!("{name} is a list of identifiers"))?,
-                ),
-                (Kind::List, _) => return Err(format!("{name} is a list of identifiers")),
-                (_, Value::String(text)) => Field::Text(text.clone()),
-                (_, _) => return Err(format!("{name} is a string")),
-            };
-            fields.push((name, field));
-        }
-        Self::checked(page, fields, limits)
+        RouteFields::read(BTreeMap::deserialize(json)).and_then(|route| route.checked(limits))
     }
 
     /// The checked route used by conversation entries and receipts.
@@ -786,63 +758,179 @@ impl Route {
     }
 }
 
-/// The JSON form as one flat JSON Schema object: `page` and every field of any page, each
-/// optional. Which fields a page takes, and the rest of the rules, are [`Route::from_json`]'s.
-pub(crate) fn schema() -> Value {
-    let mut properties = serde_json::Map::new();
-    let pages: Vec<&str> = Page::ALL
-        .into_iter()
-        .filter(|page| *page != Page::Roster)
-        .map(Page::name)
-        .collect();
-    properties.insert(
-        "page".to_owned(),
-        serde_json::json!({"type": "string", "enum": pages, "description": "The page."}),
-    );
-    for page in Page::ALL.into_iter().filter(|page| *page != Page::Roster) {
+/// The flat route fields are interpreted against their page. A field such as `state` takes
+/// a list on Missions and a string on Runs.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RouteMember {
+    Text(String),
+    List(Vec<String>),
+    Malformed(IgnoredAny),
+}
+
+struct RouteFields {
+    page: Page,
+    fields: Vec<(&'static str, Field)>,
+}
+
+impl RouteFields {
+    fn read(object: serde_json::Result<BTreeMap<String, RouteMember>>) -> Result<Self, String> {
+        const NOT_A_ROUTE: &str = "a route is an object naming its page";
+        let mut object = object.map_err(|_| NOT_A_ROUTE)?;
+        let Some(RouteMember::Text(page)) = object.remove("page") else {
+            return Err(NOT_A_ROUTE.to_owned());
+        };
+        let page = Page::named(&page)?;
+        // The app also checks fields in sorted order so both parsers name the same fault first.
+        let mut fields = Vec::new();
+        for (key, value) in object {
+            let (name, kind) = page.field(&key)?;
+            let field = match (kind, value) {
+                (Kind::States, RouteMember::List(items)) => Field::States(items),
+                (Kind::States, _) => return Err("state is a list of board states".to_owned()),
+                (Kind::List, RouteMember::List(items)) => Field::List(items),
+                (Kind::List, _) => return Err(format!("{name} is a list of identifiers")),
+                (_, RouteMember::Text(text)) => Field::Text(text),
+                (_, _) => return Err(format!("{name} is a string")),
+            };
+            fields.push((name, field));
+        }
+        Ok(Self { page, fields })
+    }
+
+    fn checked(self, limits: Limits) -> Result<Route, String> {
+        Route::checked(self.page, self.fields, limits)
+    }
+}
+
+/// The MCP boundary retains the route's own diagnostic, which the app shares with route links.
+struct RouteArgument(Result<RouteFields, String>);
+
+impl FromValue for RouteArgument {
+    const KINDS: Kinds = Kinds::ANY;
+
+    fn from_value(value: &Held) -> Result<Self, MapError> {
+        let body = OpaqueJson::capture(guatiao_serde::Serializable::new(
+            value,
+            guatiao_serde::Presentation::default(),
+        ))
+        .map_err(|why| MapError::bad_value(why.to_string()))?;
+        Ok(Self(RouteFields::read(body.decode())))
+    }
+}
+
+impl Schema for RouteArgument {
+    fn kind(alloc: Alloc) -> KindBuilder {
+        KindBuilder::map_in(alloc, Vec::new())
+    }
+}
+
+#[derive(FromValue, Schema)]
+#[map(deny_unknown_fields)]
+struct NavigateArgs {
+    to: RouteArgument,
+    /// Why this page, in a few words; the app titles the card itself.
+    label: String,
+}
+
+pub(super) fn navigation(
+    call: &ToolCall,
+    limits: Limits,
+    label_bytes: usize,
+) -> Result<(Route, String), String> {
+    let args = mcp::json_text_call(call)?.arguments::<NavigateArgs>()?;
+    let route = args.to.0?.checked(limits)?;
+    if args.label.trim().is_empty() {
+        return Err("the label is empty".to_owned());
+    }
+    short_within("the label", &args.label, label_bytes)?;
+    Ok((route, args.label))
+}
+
+pub(super) fn navigate_listing(description: String, label_bytes: usize) -> ToolInfo {
+    mcp::taking_with::<NavigateArgs>("navigate", description, true, None, |schema| {
+        *schema.property_mut("to").expect("navigate takes a route") = route_schema();
+        let label = schema
+            .property_mut("label")
+            .expect("navigate takes a label");
+        label
+            .set_extra("maxLength", label_bytes as u64)
+            .expect("maxLength is editable");
+    })
+}
+
+fn schema_type(kind: &str) -> SchemaDoc {
+    let mut schema = SchemaDoc::new();
+    schema.set_extra("type", kind).expect("type is editable");
+    schema
+}
+
+fn words(values: impl IntoIterator<Item = &'static str>) -> List {
+    let mut list = List::new();
+    for value in values {
+        list.try_push(value).expect("schema words are writable");
+    }
+    list
+}
+
+fn enum_schema(values: impl IntoIterator<Item = &'static str>) -> SchemaDoc {
+    let mut schema = schema_type("string");
+    schema
+        .set_extra("enum", words(values))
+        .expect("enum is editable");
+    schema
+}
+
+/// The listing is a single object with every page's fields. The route reader enforces
+/// which fields and enum values a page takes.
+fn route_schema() -> SchemaDoc {
+    let pages = Page::ALL.into_iter().filter(|page| *page != Page::Roster);
+    let mut schema = schema_type("object");
+    schema
+        .set_extra("additionalProperties", false)
+        .expect("additionalProperties is editable");
+    let mut page_property = enum_schema(pages.clone().map(Page::name));
+    page_property.set_description(Some("The page."));
+    schema.insert_property("page", page_property, true);
+
+    let mut choices = BTreeMap::<&str, Vec<&str>>::new();
+    for page in pages {
         for (name, kind) in page.fields() {
-            let schema = match kind {
-                Kind::Identifier | Kind::Text => serde_json::json!({"type": "string"}),
-                // `state` is a list on Missions and one state on Runs.
-                Kind::States | Kind::OneOf(_) if *name == "state" => serde_json::json!({
-                    "type": ["array", "string"],
-                    "items": {"type": "string", "enum": STATES},
-                    "description": "Missions: a list of board states; Runs: one."
-                }),
-                Kind::States | Kind::List => {
-                    serde_json::json!({"type": "array", "items": {"type": "string"}})
+            let property = match kind {
+                Kind::Identifier | Kind::Text => schema_type("string"),
+                Kind::States | Kind::OneOf(_) if *name == "state" => {
+                    let mut state = SchemaDoc::new();
+                    state
+                        .set_extra("type", words(["array", "string"]))
+                        .expect("type is editable");
+                    state.set_items(enum_schema(STATES));
+                    state.set_description(Some("Missions: a list of board states; Runs: one."));
+                    state
                 }
-                Kind::OneOf(words) => {
-                    // A name such as `tab` takes other words on another page: list them all.
-                    let mut all: Vec<String> = properties
-                        .get(*name)
-                        .and_then(|known| known["enum"].as_array())
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect();
-                    for word in *words {
-                        if !all.iter().any(|known| known == word) {
-                            all.push((*word).to_owned());
+                Kind::States | Kind::List => {
+                    let mut list = schema_type("array");
+                    list.set_items(schema_type("string"));
+                    list
+                }
+                Kind::OneOf(values) => {
+                    let all = choices.entry(name).or_default();
+                    for value in *values {
+                        if !all.contains(value) {
+                            all.push(value);
                         }
                     }
-                    properties.insert(
-                        (*name).to_owned(),
-                        serde_json::json!({"type": "string", "enum": all}),
-                    );
                     continue;
                 }
             };
-            properties.entry((*name).to_owned()).or_insert(schema);
+            if schema.property(name).is_none() {
+                schema.insert_property(name, property, false);
+            }
         }
     }
-    serde_json::json!({
-        "type": "object",
-        "properties": properties,
-        "required": ["page"],
-        "additionalProperties": false
-    })
+    for (name, values) in choices {
+        schema.insert_property(name, enum_schema(values), false);
+    }
+    schema
 }
 
 /// The link form and every page with its fields, for Moneypenny.

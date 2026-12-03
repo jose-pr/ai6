@@ -93,23 +93,6 @@ impl Outcome {
     }
 }
 
-pub(crate) fn object(properties: &[(&str, Value)], required: &[&str]) -> Value {
-    let properties: Map<String, Value> = properties
-        .iter()
-        .map(|(name, schema)| ((*name).to_owned(), schema.clone()))
-        .collect();
-    json!({
-        "type": "object",
-        "properties": properties,
-        "required": required,
-        "additionalProperties": false
-    })
-}
-
-pub(crate) fn text(description: &str) -> Value {
-    json!({"type": "string", "description": description})
-}
-
 pub(crate) fn checked_id<'a>(value: &'a str, name: &str) -> Result<&'a str, String> {
     if ai6::directorates::section_00::assistant::valid_identity(value) {
         Ok(value)

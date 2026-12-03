@@ -2240,11 +2240,18 @@ impl Assistant {
         }
     }
 
-    /// Offers the person an app page, when `input` is `{"to": ROUTE, "label": TEXT}` with a
-    /// valid route; otherwise tells her why and offers nothing. It changes nothing, so it is
-    /// not audited.
-    pub(crate) fn navigate(&self, granted: &Granted, input: &Value) -> tools::Outcome {
-        let (route, label) = match navigation(input, &self.config()) {
+    /// Offers the person an app page when its route and label are valid.
+    pub(crate) fn navigate(
+        &self,
+        granted: &Granted,
+        call: &coqui_acp_api::mcp::ToolCall,
+    ) -> tools::Outcome {
+        let config = self.config();
+        let (route, label) = match routes::navigation(
+            call,
+            config.route_limits(),
+            config.views.navigate_label_bytes,
+        ) {
             Ok(navigation) => navigation,
             Err(reason) => {
                 return tools::Outcome::error(format!("Navigation refused: {reason}"));
@@ -2690,31 +2697,6 @@ pub(crate) fn recap_with_heading(
 fn page_line(route: &Value, limits: routes::Limits) -> Option<String> {
     let route = routes::Route::from_json(route, limits).ok()?;
     Some(format!("[App page: {}]", route.to_uri()))
-}
-
-/// The input of `navigate`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Navigate {
-    to: Value,
-    label: String,
-}
-
-/// The route and label of a `navigate` input: exactly `{"to": ROUTE, "label": TEXT}`, the
-/// route valid within `config`'s route limits and the label within `navigate_label_bytes`.
-fn navigation(input: &Value, config: &AssistantConfig) -> Result<(routes::Route, String), String> {
-    let navigate: Navigate = serde_json::from_value(input.clone())
-        .map_err(|_| "navigate takes exactly {\"to\": {\"page\": ...}, \"label\": \"...\"}")?;
-    let route = routes::Route::from_json(&navigate.to, config.route_limits())?;
-    if navigate.label.trim().is_empty() {
-        return Err("the label is empty".to_owned());
-    }
-    checks::short_within(
-        "the label",
-        &navigate.label,
-        config.views.navigate_label_bytes,
-    )?;
-    Ok((route, navigate.label))
 }
 
 fn cut(text: &str, limit: usize) -> String {

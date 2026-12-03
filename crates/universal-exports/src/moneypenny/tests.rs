@@ -2163,11 +2163,11 @@ async fn navigate_offers_each_valid_route_and_refuses_each_invalid_one_with_its_
     for (input, reason) in [
         (
             json!({"to": {"page": "overview"}}),
-            "navigate takes exactly {\"to\": {\"page\": ...}, \"label\": \"...\"}",
+            "the arguments of navigate:",
         ),
         (
             json!({"to": {"page": "overview"}, "label": "x", "open": true}),
-            "navigate takes exactly {\"to\": {\"page\": ...}, \"label\": \"...\"}",
+            "the arguments of navigate:",
         ),
         (
             json!({"to": {"page": "overview"}, "label": "  "}),
@@ -2179,10 +2179,10 @@ async fn navigate_offers_each_valid_route_and_refuses_each_invalid_one_with_its_
         ),
     ] {
         let refused = call_tool(&served, token, "navigate", input.clone()).await;
-        assert_eq!(
-            refused["content"][0]["text"],
-            format!("Navigation refused: {reason}"),
-            "{input}"
+        let text = refused["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.starts_with(&format!("Navigation refused: {reason}")),
+            "{input}: {text}"
         );
     }
 
