@@ -1,0 +1,102 @@
+== limited with hosts and scripts
+--restricted
+--tools
+Read,Write,Edit,Glob,Grep,Bash,WebFetch
+--permission-mode
+dontAsk
+--disallowedTools
+PowerShell,NotebookEdit,WebSearch,Task,Agent,TodoWrite,Skill,Edit(**/.*),Edit(**/.*/**)
+--allowedTools
+mcp__moneypenny,Read,Glob,Grep,Edit(/personal/**),Bash(no-such-interpreter *),WebFetch(domain:docs.python.org),WebFetch(domain:*.pypi.org)
+--setting-sources
+user
+--strict-mcp-config
+--mcp-config
+{"mcpServers":{"moneypenny":{"type":"http","url":"${AI6_MONEYPENNY_MCP_URL}","headers":{"Authorization":"Bearer ${AI6_MONEYPENNY_MCP_TOKEN}"}}}}
+--settings
+{"sandbox":{"enabled":true,"failIfUnavailable":true,"autoAllowBashIfSandboxed":false,"allowUnsandboxedCommands":false,"filesystem":{"allowWrite":["/work/conv/personal"],"denyWrite":["/work/conv/shared","/work/conv/AGENTS.md","/work/conv/.claude","/work/conv/.git","/work/conv/personal/.git"],"denyRead":["/","/etc/ai6","/usr/local/etc","/usr/etc","<home>/.local/state/AI6","<exe-dir>"],"allowRead":["/work/conv","/usr","/bin","/sbin","/lib","/lib64","/etc/ld.so.cache","/etc/ld.so.conf","/etc/ld.so.conf.d","/etc/ssl","/etc/pki","/etc/crypto-policies","/etc/ca-certificates","/etc/localtime","/etc/hosts","/etc/resolv.conf","/etc/nsswitch.conf","/etc/host.conf","/etc/gai.conf","/etc/services","/etc/protocols","/etc/passwd","/etc/group","/etc/alternatives","/dev/null","/dev/zero","/dev/random","/dev/urandom","/dev/tty","/tmp/claude-http-*.sock","/tmp/srt-mux-*.sock","/work/conv.tmp/claude-http-*.sock","/work/conv.tmp/srt-mux-*.sock"]},"network":{"allowedDomains":["docs.python.org","*.pypi.org"],"deniedDomains":[],"strictAllowlist":true},"credentials":{"envVars":[{"name":"AI6_GREEN_INK_GATE","mode":"deny"},{"name":"AI6_MONEYPENNY_MCP_TOKEN","mode":"deny"},{"name":"AI6_MONEYPENNY_MCP_URL","mode":"deny"},{"name":"ANTHROPIC_API_KEY","mode":"deny"},{"name":"ANTHROPIC_AUTH_TOKEN","mode":"deny"},{"name":"CLAUDE_CODE_OAUTH_TOKEN","mode":"deny"},{"name":"CLAUDE_CODE_TMPDIR","mode":"deny"},{"name":"CLAUDE_CONFIG_DIR","mode":"deny"}],"files":[{"path":"/work/conv.config","mode":"deny"}]}},"permissions":{"blockReadsOutsideWorkingDirectories":true},"disableAllHooks":false,"hooks":{"PreToolUse":[{"matcher":"WebFetch","hooks":[{"type":"command","command":"/opt/ai6/bin/ai6","args":["assistant","web-gate","--hosts","docs.python.org,*.pypi.org"],"timeout":60,"onFailure":"block"}]}]}}
+== open with a deny list and scripts
+--restricted
+--tools
+Read,Write,Edit,Glob,Grep,Bash,WebFetch,WebSearch
+--permission-mode
+dontAsk
+--disallowedTools
+PowerShell,NotebookEdit,Task,Agent,TodoWrite,Skill,Edit(**/.*),Edit(**/.*/**)
+--allowedTools
+mcp__moneypenny,Read,Glob,Grep,Edit(/personal/**),Bash(no-such-interpreter *),WebFetch(domain:*),WebSearch
+--setting-sources
+user
+--strict-mcp-config
+--mcp-config
+{"mcpServers":{"moneypenny":{"type":"http","url":"${AI6_MONEYPENNY_MCP_URL}","headers":{"Authorization":"Bearer ${AI6_MONEYPENNY_MCP_TOKEN}"}}}}
+--settings
+{"sandbox":{"enabled":true,"failIfUnavailable":true,"autoAllowBashIfSandboxed":false,"allowUnsandboxedCommands":false,"filesystem":{"allowWrite":["/work/conv/personal"],"denyWrite":["/work/conv/shared","/work/conv/AGENTS.md","/work/conv/.claude","/work/conv/.git","/work/conv/personal/.git"],"denyRead":["/","/etc/ai6","/usr/local/etc","/usr/etc","<home>/.local/state/AI6","<exe-dir>"],"allowRead":["/work/conv","/usr","/bin","/sbin","/lib","/lib64","/etc/ld.so.cache","/etc/ld.so.conf","/etc/ld.so.conf.d","/etc/ssl","/etc/pki","/etc/crypto-policies","/etc/ca-certificates","/etc/localtime","/etc/hosts","/etc/resolv.conf","/etc/nsswitch.conf","/etc/host.conf","/etc/gai.conf","/etc/services","/etc/protocols","/etc/passwd","/etc/group","/etc/alternatives","/dev/null","/dev/zero","/dev/random","/dev/urandom","/dev/tty","/tmp/claude-http-*.sock","/tmp/srt-mux-*.sock","/work/conv.tmp/claude-http-*.sock","/work/conv.tmp/srt-mux-*.sock"]},"network":{"allowedDomains":["*"],"deniedDomains":["169.254.169.254","192.0.2.7","[fd00:ec2::254]","metadata.google.internal"],"strictAllowlist":true},"credentials":{"envVars":[{"name":"AI6_GREEN_INK_GATE","mode":"deny"},{"name":"AI6_MONEYPENNY_MCP_TOKEN","mode":"deny"},{"name":"AI6_MONEYPENNY_MCP_URL","mode":"deny"},{"name":"ANTHROPIC_API_KEY","mode":"deny"},{"name":"ANTHROPIC_AUTH_TOKEN","mode":"deny"},{"name":"CLAUDE_CODE_OAUTH_TOKEN","mode":"deny"},{"name":"CLAUDE_CODE_TMPDIR","mode":"deny"},{"name":"CLAUDE_CONFIG_DIR","mode":"deny"}],"files":[{"path":"/work/conv.config","mode":"deny"}]}},"permissions":{"blockReadsOutsideWorkingDirectories":true},"disableAllHooks":false,"hooks":{"PreToolUse":[{"matcher":"WebFetch","hooks":[{"type":"command","command":"/opt/ai6/bin/ai6","args":["assistant","web-gate","--deny","metadata,192.0.2.7"],"timeout":60,"onFailure":"block"}]}]}}
+== unsandboxed scripts
+--restricted
+--tools
+Read,Write,Edit,Glob,Grep,Bash,WebFetch
+--permission-mode
+dontAsk
+--disallowedTools
+PowerShell,NotebookEdit,WebSearch,Task,Agent,TodoWrite,Skill,Edit(**/.*),Edit(**/.*/**)
+--allowedTools
+mcp__moneypenny,Read,Glob,Grep,Edit(/personal/**),Bash(no-such-interpreter *),WebFetch(domain:docs.python.org)
+--setting-sources
+user
+--strict-mcp-config
+--mcp-config
+{"mcpServers":{"moneypenny":{"type":"http","url":"${AI6_MONEYPENNY_MCP_URL}","headers":{"Authorization":"Bearer ${AI6_MONEYPENNY_MCP_TOKEN}"}}}}
+--settings
+{"sandbox":{"enabled":false},"permissions":{"blockReadsOutsideWorkingDirectories":true},"disableAllHooks":false,"hooks":{"PreToolUse":[{"matcher":"WebFetch","hooks":[{"type":"command","command":"/opt/ai6/bin/ai6","args":["assistant","web-gate","--hosts","docs.python.org"],"timeout":60,"onFailure":"block"}]}]}}
+== denied with scripts and skills
+--restricted
+--tools
+Read,Write,Edit,Glob,Grep,Bash,Skill
+--permission-mode
+dontAsk
+--disallowedTools
+PowerShell,NotebookEdit,WebFetch,WebSearch,Task,Agent,TodoWrite,Edit(**/.*),Edit(**/.*/**)
+--allowedTools
+mcp__moneypenny,Read,Glob,Grep,Edit(/personal/**),Bash(no-such-interpreter *),Skill(ai6:write)
+--setting-sources
+user
+--strict-mcp-config
+--mcp-config
+{"mcpServers":{"moneypenny":{"type":"http","url":"${AI6_MONEYPENNY_MCP_URL}","headers":{"Authorization":"Bearer ${AI6_MONEYPENNY_MCP_TOKEN}"}}}}
+--plugin-dir
+/o/skills
+--settings
+{"sandbox":{"enabled":true,"failIfUnavailable":true,"autoAllowBashIfSandboxed":false,"allowUnsandboxedCommands":false,"filesystem":{"allowWrite":["/work/conv/personal"],"denyWrite":["/work/conv/shared","/work/conv/AGENTS.md","/work/conv/.claude","/work/conv/.git","/work/conv/personal/.git"],"denyRead":["/","/etc/ai6","/usr/local/etc","/usr/etc","<home>/.local/state/AI6","<exe-dir>"],"allowRead":["/work/conv","/usr","/bin","/sbin","/lib","/lib64","/etc/ld.so.cache","/etc/ld.so.conf","/etc/ld.so.conf.d","/etc/ssl","/etc/pki","/etc/crypto-policies","/etc/ca-certificates","/etc/localtime","/etc/hosts","/etc/resolv.conf","/etc/nsswitch.conf","/etc/host.conf","/etc/gai.conf","/etc/services","/etc/protocols","/etc/passwd","/etc/group","/etc/alternatives","/dev/null","/dev/zero","/dev/random","/dev/urandom","/dev/tty","/tmp/claude-http-*.sock","/tmp/srt-mux-*.sock","/work/conv.tmp/claude-http-*.sock","/work/conv.tmp/srt-mux-*.sock"]},"network":{"allowedDomains":[],"deniedDomains":[],"strictAllowlist":true},"credentials":{"envVars":[{"name":"AI6_GREEN_INK_GATE","mode":"deny"},{"name":"AI6_MONEYPENNY_MCP_TOKEN","mode":"deny"},{"name":"AI6_MONEYPENNY_MCP_URL","mode":"deny"},{"name":"ANTHROPIC_API_KEY","mode":"deny"},{"name":"ANTHROPIC_AUTH_TOKEN","mode":"deny"},{"name":"CLAUDE_CODE_OAUTH_TOKEN","mode":"deny"},{"name":"CLAUDE_CODE_TMPDIR","mode":"deny"},{"name":"CLAUDE_CONFIG_DIR","mode":"deny"}],"files":[{"path":"/work/conv.config","mode":"deny"}]}},"permissions":{"blockReadsOutsideWorkingDirectories":true},"disableSkillShellExecution":true}
+== limited without scripts
+--restricted
+--tools
+Read,Write,Edit,Glob,Grep,WebFetch
+--permission-mode
+dontAsk
+--disallowedTools
+Bash,PowerShell,NotebookEdit,WebSearch,Task,Agent,TodoWrite,Skill,Edit(**/.*),Edit(**/.*/**)
+--allowedTools
+mcp__moneypenny,Read,Glob,Grep,Edit(/personal/**),WebFetch(domain:docs.python.org)
+--setting-sources
+user
+--strict-mcp-config
+--mcp-config
+{"mcpServers":{"moneypenny":{"type":"http","url":"${AI6_MONEYPENNY_MCP_URL}","headers":{"Authorization":"Bearer ${AI6_MONEYPENNY_MCP_TOKEN}"}}}}
+--settings
+{"disableAllHooks":false,"hooks":{"PreToolUse":[{"matcher":"WebFetch","hooks":[{"type":"command","command":"/opt/ai6/bin/ai6","args":["assistant","web-gate","--hosts","docs.python.org"],"timeout":60,"onFailure":"block"}]}]}}
+== denied without scripts
+--restricted
+--tools
+Read,Write,Edit,Glob,Grep
+--permission-mode
+dontAsk
+--disallowedTools
+Bash,PowerShell,NotebookEdit,WebFetch,WebSearch,Task,Agent,TodoWrite,Skill,Edit(**/.*),Edit(**/.*/**)
+--allowedTools
+mcp__moneypenny,Read,Glob,Grep,Edit(/personal/**)
+--setting-sources
+user
+--strict-mcp-config
+--mcp-config
+{"mcpServers":{"moneypenny":{"type":"http","url":"${AI6_MONEYPENNY_MCP_URL}","headers":{"Authorization":"Bearer ${AI6_MONEYPENNY_MCP_TOKEN}"}}}}

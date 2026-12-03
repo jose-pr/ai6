@@ -8,6 +8,9 @@ ai6::guatiao::providers!(ClaudeHandler);
 mod loadout;
 mod terminal;
 
+#[cfg(test)]
+mod fixed;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -167,6 +170,15 @@ fn claude_record(query: &RunRecordQuery) -> Option<RunRecordFile> {
 
 /// The efforts `--effort` takes (Claude Code 2.1.318); a model takes them only where it says so.
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// The `initialize` control request that makes Claude Code list its models.
+fn models_request() -> Value {
+    json!({
+        "type": "control_request",
+        "request_id": MODELS_REQUEST,
+        "request": {"subtype": "initialize"}
+    })
+}
 
 /// The models in Claude Code's answer to `initialize`, as `coqui_acp_claude` reads them; unknown
 /// when the answer has none. The answer's `account` is never read.
@@ -406,11 +418,7 @@ impl AgentHandler for ClaudeHandler {
             &environment,
             wait,
             |harness| {
-                harness.send(&json!({
-                    "type": "control_request",
-                    "request_id": MODELS_REQUEST,
-                    "request": {"subtype": "initialize"}
-                }))?;
+                harness.send(&models_request())?;
                 harness.next_where(|line| {
                     line["type"] == "control_response"
                         && line["response"]["request_id"] == MODELS_REQUEST

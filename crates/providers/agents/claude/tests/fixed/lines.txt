@@ -1,0 +1,432 @@
+== {"type":"system","subtype":"init","session_id":"s-1","model":"m"}
+event Some(AgentEvent { kind: "system", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 115, 121, 115, 116, 101, 109, 34, 44, 34, 115, 117, 98, 116, 121, 112, 101, 34, 58, 34, 105, 110, 105, 116, 34, 44, 34, 115, 101, 115, 115, 105, 111, 110, 95, 105, 100, 34, 58, 34, 115, 45, 49, 34, 44, 34, 109, 111, 100, 101, 108, 34, 58, 34, 109, 34, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"assistant","message":{"content":[{"type":"text","text":"hello"}]}}
+event Some(AgentEvent { kind: "text", text: Some("hello"), data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 97, 115, 115, 105, 115, 116, 97, 110, 116, 34, 44, 34, 109, 101, 115, 115, 97, 103, 101, 34, 58, 123, 34, 99, 111, 110, 116, 101, 110, 116, 34, 58, 91, 123, 34, 116, 121, 112, 101, 34, 58, 34, 116, 101, 120, 116, 34, 44, 34, 116, 101, 120, 116, 34, 58, 34, 104, 101, 108, 108, 111, 34, 125, 93, 125, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"assistant","message":{"content":[{"type":"text","text":"a"},{"type":"tool_use","name":"Read"},{"type":"server_tool_use","name":"advisor"},{"type":"mcp_tool_use","name":"echo"},{"type":"tool_use"},{"name":"x"},"text",7,null]}}
+event Some(AgentEvent { kind: "tool", text: Some("a"), data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 97, 115, 115, 105, 115, 116, 97, 110, 116, 34, 44, 34, 109, 101, 115, 115, 97, 103, 101, 34, 58, 123, 34, 99, 111, 110, 116, 101, 110, 116, 34, 58, 91, 123, 34, 116, 121, 112, 101, 34, 58, 34, 116, 101, 120, 116, 34, 44, 34, 116, 101, 120, 116, 34, 58, 34, 97, 34, 125, 44, 123, 34, 116, 121, 112, 101, 34, 58, 34, 116, 111, 111, 108, 95, 117, 115, 101, 34, 44, 34, 110, 97, 109, 101, 34, 58, 34, 82, 101, 97, 100, 34, 125, 44, 123, 34, 116, 121, 112, 101, 34, 58, 34, 115, 101, 114, 118, 101, 114, 95, 116, 111, 111, 108, 95, 117, 115, 101, 34, 44, 34, 110, 97, 109, 101, 34, 58, 34, 97, 100, 118, 105, 115, 111, 114, 34, 125, 44, 123, 34, 116, 121, 112, 101, 34, 58, 34, 109, 99, 112, 95, 116, 111, 111, 108, 95, 117, 115, 101, 34, 44, 34, 110, 97, 109, 101, 34, 58, 34, 101, 99, 104, 111, 34, 125, 44, 123, 34, 116, 121, 112, 101, 34, 58, 34, 116, 111, 111, 108, 95, 117, 115, 101, 34, 125, 44, 123, 34, 110, 97, 109, 101, 34, 58, 34, 120, 34, 125, 44, 34, 116, 101, 120, 116, 34, 44, 55, 44, 110, 117, 108, 108, 93, 125, 125]), limit: None, tools: ["Read", "server_tool_use:advisor", "mcp_tool_use:echo", ""], report: None })
+session None
+denials None
+blocks ["server_tool_use:advisor", "mcp_tool_use:echo", "untyped:x", "untyped", "untyped", "untyped"]
+quota []
+report None
+tools ["Read", "server_tool_use:advisor", "mcp_tool_use:echo", ""]
+== {"type":"assistant","message":{"content":"plain"}}
+event Some(AgentEvent { kind: "text", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 97, 115, 115, 105, 115, 116, 97, 110, 116, 34, 44, 34, 109, 101, 115, 115, 97, 103, 101, 34, 58, 123, 34, 99, 111, 110, 116, 101, 110, 116, 34, 58, 34, 112, 108, 97, 105, 110, 34, 125, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"assistant","message":"nope"}
+event Some(AgentEvent { kind: "text", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 97, 115, 115, 105, 115, 116, 97, 110, 116, 34, 44, 34, 109, 101, 115, 115, 97, 103, 101, 34, 58, 34, 110, 111, 112, 101, 34, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"assistant","message":{"content":[{"type":"thinking","thinking":"hm"},{"type":"web_search_tool_result"},{"type":"x","name":"y"},{"type":3}]}}
+event Some(AgentEvent { kind: "text", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 97, 115, 115, 105, 115, 116, 97, 110, 116, 34, 44, 34, 109, 101, 115, 115, 97, 103, 101, 34, 58, 123, 34, 99, 111, 110, 116, 101, 110, 116, 34, 58, 91, 123, 34, 116, 121, 112, 101, 34, 58, 34, 116, 104, 105, 110, 107, 105, 110, 103, 34, 44, 34, 116, 104, 105, 110, 107, 105, 110, 103, 34, 58, 34, 104, 109, 34, 125, 44, 123, 34, 116, 121, 112, 101, 34, 58, 34, 119, 101, 98, 95, 115, 101, 97, 114, 99, 104, 95, 116, 111, 111, 108, 95, 114, 101, 115, 117, 108, 116, 34, 125, 44, 123, 34, 116, 121, 112, 101, 34, 58, 34, 120, 34, 44, 34, 110, 97, 109, 101, 34, 58, 34, 121, 34, 125, 44, 123, 34, 116, 121, 112, 101, 34, 58, 51, 125, 93, 125, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks ["web_search_tool_result", "x:y", "untyped"]
+quota []
+report None
+tools []
+== {"type":"stream_event","event":{"delta":{"text":"delta"}}}
+event Some(AgentEvent { kind: "text", text: Some("delta"), data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 115, 116, 114, 101, 97, 109, 95, 101, 118, 101, 110, 116, 34, 44, 34, 101, 118, 101, 110, 116, 34, 58, 123, 34, 100, 101, 108, 116, 97, 34, 58, 123, 34, 116, 101, 120, 116, 34, 58, 34, 100, 101, 108, 116, 97, 34, 125, 125, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"stream_event","event":{"delta":"no"}}
+event Some(AgentEvent { kind: "text", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 115, 116, 114, 101, 97, 109, 95, 101, 118, 101, 110, 116, 34, 44, 34, 101, 118, 101, 110, 116, 34, 58, 123, 34, 100, 101, 108, 116, 97, 34, 58, 34, 110, 111, 34, 125, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"stream_event","event":7}
+event Some(AgentEvent { kind: "text", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 115, 116, 114, 101, 97, 109, 95, 101, 118, 101, 110, 116, 34, 44, 34, 101, 118, 101, 110, 116, 34, 58, 55, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"result","result":"done","usage":{"input_tokens":1,"output_tokens":2,"cache_read_input_tokens":3,"cache_creation_input_tokens":4},"total_cost_usd":0.0123}
+event Some(AgentEvent { kind: "completed", text: Some("done"), data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 114, 101, 115, 117, 108, 116, 34, 44, 34, 114, 101, 115, 117, 108, 116, 34, 58, 34, 100, 111, 110, 101, 34, 44, 34, 117, 115, 97, 103, 101, 34, 58, 123, 34, 105, 110, 112, 117, 116, 95, 116, 111, 107, 101, 110, 115, 34, 58, 49, 44, 34, 111, 117, 116, 112, 117, 116, 95, 116, 111, 107, 101, 110, 115, 34, 58, 50, 44, 34, 99, 97, 99, 104, 101, 95, 114, 101, 97, 100, 95, 105, 110, 112, 117, 116, 95, 116, 111, 107, 101, 110, 115, 34, 58, 51, 44, 34, 99, 97, 99, 104, 101, 95, 99, 114, 101, 97, 116, 105, 111, 110, 95, 105, 110, 112, 117, 116, 95, 116, 111, 107, 101, 110, 115, 34, 58, 52, 125, 44, 34, 116, 111, 116, 97, 108, 95, 99, 111, 115, 116, 95, 117, 115, 100, 34, 58, 48, 46, 48, 49, 50, 51, 125]), limit: None, tools: [], report: Some(UsageReport { supported: true, unsupported_because: None, sources: [], account: None, revision: 0, observed_at: 0, buckets: [], limit: None, spend: Some(Spend { session_id: "", input: 1, output: 2, cache_read: 3, cache_write: 4, reasoning: None, cost_micro_usd: Some(12300), by_model: [] }) }) })
+session None
+denials None
+blocks []
+quota []
+report Some(UsageReport { supported: true, unsupported_because: None, sources: [], account: None, revision: 0, observed_at: 0, buckets: [], limit: None, spend: Some(Spend { session_id: "", input: 1, output: 2, cache_read: 3, cache_write: 4, reasoning: None, cost_micro_usd: Some(12300), by_model: [] }) })
+tools []
+== {"type":"result","result":"done","usage":{"input_tokens":1.5,"output_tokens":-2,"cache_read_input_tokens":"3"},"total_cost_usd":2}
+event Some(AgentEvent { kind: "completed", text: Some("done"), data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 114, 101, 115, 117, 108, 116, 34, 44, 34, 114, 101, 115, 117, 108, 116, 34, 58, 34, 100, 111, 110, 101, 34, 44, 34, 117, 115, 97, 103, 101, 34, 58, 123, 34, 105, 110, 112, 117, 116, 95, 116, 111, 107, 101, 110, 115, 34, 58, 49, 46, 53, 44, 34, 111, 117, 116, 112, 117, 116, 95, 116, 111, 107, 101, 110, 115, 34, 58, 45, 50, 44, 34, 99, 97, 99, 104, 101, 95, 114, 101, 97, 100, 95, 105, 110, 112, 117, 116, 95, 116, 111, 107, 101, 110, 115, 34, 58, 34, 51, 34, 125, 44, 34, 116, 111, 116, 97, 108, 95, 99, 111, 115, 116, 95, 117, 115, 100, 34, 58, 50, 125]), limit: None, tools: [], report: Some(UsageReport { supported: true, unsupported_because: None, sources: [], account: None, revision: 0, observed_at: 0, buckets: [], limit: None, spend: Some(Spend { session_id: "", input: 0, output: 0, cache_read: 0, cache_write: 0, reasoning: None, cost_micro_usd: Some(2000000), by_model: [] }) }) })
+session None
+denials None
+blocks []
+quota []
+report Some(UsageReport { supported: true, unsupported_because: None, sources: [], account: None, revision: 0, observed_at: 0, buckets: [], limit: None, spend: Some(Spend { session_id: "", input: 0, output: 0, cache_read: 0, cache_write: 0, reasoning: None, cost_micro_usd: Some(2000000), by_model: [] }) })
+tools []
+== {"type":"result","result":"done","usage":null}
+event Some(AgentEvent { kind: "completed", text: Some("done"), data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 114, 101, 115, 117, 108, 116, 34, 44, 34, 114, 101, 115, 117, 108, 116, 34, 58, 34, 100, 111, 110, 101, 34, 44, 34, 117, 115, 97, 103, 101, 34, 58, 110, 117, 108, 108, 125]), limit: None, tools: [], report: Some(UsageReport { supported: true, unsupported_because: None, sources: [], account: None, revision: 0, observed_at: 0, buckets: [], limit: None, spend: Some(Spend { session_id: "", input: 0, output: 0, cache_read: 0, cache_write: 0, reasoning: None, cost_micro_usd: None, by_model: [] }) }) })
+session None
+denials None
+blocks []
+quota []
+report Some(UsageReport { supported: true, unsupported_because: None, sources: [], account: None, revision: 0, observed_at: 0, buckets: [], limit: None, spend: Some(Spend { session_id: "", input: 0, output: 0, cache_read: 0, cache_write: 0, reasoning: None, cost_micro_usd: None, by_model: [] }) })
+tools []
+== {"type":"result","result":"done","usage":7,"total_cost_usd":"x"}
+event Some(AgentEvent { kind: "completed", text: Some("done"), data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 114, 101, 115, 117, 108, 116, 34, 44, 34, 114, 101, 115, 117, 108, 116, 34, 58, 34, 100, 111, 110, 101, 34, 44, 34, 117, 115, 97, 103, 101, 34, 58, 55, 44, 34, 116, 111, 116, 97, 108, 95, 99, 111, 115, 116, 95, 117, 115, 100, 34, 58, 34, 120, 34, 125]), limit: None, tools: [], report: Some(UsageReport { supported: true, unsupported_because: None, sources: [], account: None, revision: 0, observed_at: 0, buckets: [], limit: None, spend: Some(Spend { session_id: "", input: 0, output: 0, cache_read: 0, cache_write: 0, reasoning: None, cost_micro_usd: None, by_model: [] }) }) })
+session None
+denials None
+blocks []
+quota []
+report Some(UsageReport { supported: true, unsupported_because: None, sources: [], account: None, revision: 0, observed_at: 0, buckets: [], limit: None, spend: Some(Spend { session_id: "", input: 0, output: 0, cache_read: 0, cache_write: 0, reasoning: None, cost_micro_usd: None, by_model: [] }) })
+tools []
+== {"type":"result","result":"done","total_cost_usd":null}
+event Some(AgentEvent { kind: "completed", text: Some("done"), data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 114, 101, 115, 117, 108, 116, 34, 44, 34, 114, 101, 115, 117, 108, 116, 34, 58, 34, 100, 111, 110, 101, 34, 44, 34, 116, 111, 116, 97, 108, 95, 99, 111, 115, 116, 95, 117, 115, 100, 34, 58, 110, 117, 108, 108, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"result","subtype":"error_max_turns","errors":["one","two",3]}
+event Some(AgentEvent { kind: "failed", text: Some("one\ntwo"), data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 114, 101, 115, 117, 108, 116, 34, 44, 34, 115, 117, 98, 116, 121, 112, 101, 34, 58, 34, 101, 114, 114, 111, 114, 95, 109, 97, 120, 95, 116, 117, 114, 110, 115, 34, 44, 34, 101, 114, 114, 111, 114, 115, 34, 58, 91, 34, 111, 110, 101, 34, 44, 34, 116, 119, 111, 34, 44, 51, 93, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"result","subtype":"success","is_error":true,"result":"not logged in"}
+event Some(AgentEvent { kind: "failed", text: Some("not logged in"), data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 114, 101, 115, 117, 108, 116, 34, 44, 34, 115, 117, 98, 116, 121, 112, 101, 34, 58, 34, 115, 117, 99, 99, 101, 115, 115, 34, 44, 34, 105, 115, 95, 101, 114, 114, 111, 114, 34, 58, 116, 114, 117, 101, 44, 34, 114, 101, 115, 117, 108, 116, 34, 58, 34, 110, 111, 116, 32, 108, 111, 103, 103, 101, 100, 32, 105, 110, 34, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"result","subtype":"success","is_error":"yes","errors":"x"}
+event Some(AgentEvent { kind: "completed", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 114, 101, 115, 117, 108, 116, 34, 44, 34, 115, 117, 98, 116, 121, 112, 101, 34, 58, 34, 115, 117, 99, 99, 101, 115, 115, 34, 44, 34, 105, 115, 95, 101, 114, 114, 111, 114, 34, 58, 34, 121, 101, 115, 34, 44, 34, 101, 114, 114, 111, 114, 115, 34, 58, 34, 120, 34, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"result","subtype":"error_during_execution","result":7,"errors":[]}
+event Some(AgentEvent { kind: "failed", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 114, 101, 115, 117, 108, 116, 34, 44, 34, 115, 117, 98, 116, 121, 112, 101, 34, 58, 34, 101, 114, 114, 111, 114, 95, 100, 117, 114, 105, 110, 103, 95, 101, 120, 101, 99, 117, 116, 105, 111, 110, 34, 44, 34, 114, 101, 115, 117, 108, 116, 34, 58, 55, 44, 34, 101, 114, 114, 111, 114, 115, 34, 58, 91, 93, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"result","result":"ok","permission_denials":[{"tool_name":"Bash","tool_input":{"command":"ls","path":"/p"}},{"tool_name":"Read","tool_input":{"file_path":"/f"}},{"tool_name":"Bash","tool_input":{"command":7,"url":"u"}},{"tool_name":"Edit","tool_input":"x"},{"tool_name":"Skip"},{"tool_input":{"path":"/q"}},3]}
+event Some(AgentEvent { kind: "completed", text: Some("ok"), data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 114, 101, 115, 117, 108, 116, 34, 44, 34, 114, 101, 115, 117, 108, 116, 34, 58, 34, 111, 107, 34, 44, 34, 112, 101, 114, 109, 105, 115, 115, 105, 111, 110, 95, 100, 101, 110, 105, 97, 108, 115, 34, 58, 91, 123, 34, 116, 111, 111, 108, 95, 110, 97, 109, 101, 34, 58, 34, 66, 97, 115, 104, 34, 44, 34, 116, 111, 111, 108, 95, 105, 110, 112, 117, 116, 34, 58, 123, 34, 99, 111, 109, 109, 97, 110, 100, 34, 58, 34, 108, 115, 34, 44, 34, 112, 97, 116, 104, 34, 58, 34, 47, 112, 34, 125, 125, 44, 123, 34, 116, 111, 111, 108, 95, 110, 97, 109, 101, 34, 58, 34, 82, 101, 97, 100, 34, 44, 34, 116, 111, 111, 108, 95, 105, 110, 112, 117, 116, 34, 58, 123, 34, 102, 105, 108, 101, 95, 112, 97, 116, 104, 34, 58, 34, 47, 102, 34, 125, 125, 44, 123, 34, 116, 111, 111, 108, 95, 110, 97, 109, 101, 34, 58, 34, 66, 97, 115, 104, 34, 44, 34, 116, 111, 111, 108, 95, 105, 110, 112, 117, 116, 34, 58, 123, 34, 99, 111, 109, 109, 97, 110, 100, 34, 58, 55, 44, 34, 117, 114, 108, 34, 58, 34, 117, 34, 125, 125, 44, 123, 34, 116, 111, 111, 108, 95, 110, 97, 109, 101, 34, 58, 34, 69, 100, 105, 116, 34, 44, 34, 116, 111, 111, 108, 95, 105, 110, 112, 117, 116, 34, 58, 34, 120, 34, 125, 44, 123, 34, 116, 111, 111, 108, 95, 110, 97, 109, 101, 34, 58, 34, 83, 107, 105, 112, 34, 125, 44, 123, 34, 116, 111, 111, 108, 95, 105, 110, 112, 117, 116, 34, 58, 123, 34, 112, 97, 116, 104, 34, 58, 34, 47, 113, 34, 125, 125, 44, 51, 93, 125]), limit: None, tools: [], report: None })
+session None
+denials Some(AgentEvent { kind: "denied", text: Some("Bash, Read, Edit, Skip"), data: Some([91, 123, 34, 116, 111, 111, 108, 34, 58, 34, 66, 97, 115, 104, 34, 44, 34, 116, 97, 114, 103, 101, 116, 34, 58, 34, 47, 112, 34, 125, 44, 123, 34, 116, 111, 111, 108, 34, 58, 34, 82, 101, 97, 100, 34, 44, 34, 116, 97, 114, 103, 101, 116, 34, 58, 34, 47, 102, 34, 125, 44, 123, 34, 116, 111, 111, 108, 34, 58, 34, 66, 97, 115, 104, 34, 44, 34, 116, 97, 114, 103, 101, 116, 34, 58, 34, 117, 34, 125, 44, 123, 34, 116, 111, 111, 108, 34, 58, 34, 69, 100, 105, 116, 34, 44, 34, 116, 97, 114, 103, 101, 116, 34, 58, 110, 117, 108, 108, 125, 44, 123, 34, 116, 111, 111, 108, 34, 58, 34, 83, 107, 105, 112, 34, 44, 34, 116, 97, 114, 103, 101, 116, 34, 58, 110, 117, 108, 108, 125, 93]), limit: None, tools: [], report: None })
+blocks []
+quota []
+report None
+tools []
+== {"type":"result","result":"ok","permission_denials":{"tool_name":"Bash"}}
+event Some(AgentEvent { kind: "completed", text: Some("ok"), data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 114, 101, 115, 117, 108, 116, 34, 44, 34, 114, 101, 115, 117, 108, 116, 34, 58, 34, 111, 107, 34, 44, 34, 112, 101, 114, 109, 105, 115, 115, 105, 111, 110, 95, 100, 101, 110, 105, 97, 108, 115, 34, 58, 123, 34, 116, 111, 111, 108, 95, 110, 97, 109, 101, 34, 58, 34, 66, 97, 115, 104, 34, 125, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"result","result":"ok","permission_denials":[]}
+event Some(AgentEvent { kind: "completed", text: Some("ok"), data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 114, 101, 115, 117, 108, 116, 34, 44, 34, 114, 101, 115, 117, 108, 116, 34, 58, 34, 111, 107, 34, 44, 34, 112, 101, 114, 109, 105, 115, 115, 105, 111, 110, 95, 100, 101, 110, 105, 97, 108, 115, 34, 58, 91, 93, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"five_hour","utilization":0.42,"resetsAt":1790000000,"status":"allowed_warning"}}
+event Some(AgentEvent { kind: "rate_limit_event", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 114, 97, 116, 101, 95, 108, 105, 109, 105, 116, 95, 101, 118, 101, 110, 116, 34, 44, 34, 114, 97, 116, 101, 95, 108, 105, 109, 105, 116, 95, 105, 110, 102, 111, 34, 58, 123, 34, 114, 97, 116, 101, 76, 105, 109, 105, 116, 84, 121, 112, 101, 34, 58, 34, 102, 105, 118, 101, 95, 104, 111, 117, 114, 34, 44, 34, 117, 116, 105, 108, 105, 122, 97, 116, 105, 111, 110, 34, 58, 48, 46, 52, 50, 44, 34, 114, 101, 115, 101, 116, 115, 65, 116, 34, 58, 49, 55, 57, 48, 48, 48, 48, 48, 48, 48, 44, 34, 115, 116, 97, 116, 117, 115, 34, 58, 34, 97, 108, 108, 111, 119, 101, 100, 95, 119, 97, 114, 110, 105, 110, 103, 34, 125, 125]), limit: None, tools: [], report: Some(UsageReport { supported: true, unsupported_because: None, sources: [], account: None, revision: 0, observed_at: 0, buckets: [Bucket { id: "five_hour", label: None, group: None, models: Unknown, model_names: [], unit: Permille, used: Some(420), limit: Some(1000), remaining: None, refill: FixedWindow { length: None, resets_at: Some(1790000000) }, status: Warning, observed_at: 0, source: Reported, evidence: None }], limit: None, spend: None }) })
+session None
+denials None
+blocks []
+quota [Bucket { id: "five_hour", label: None, group: None, models: Unknown, model_names: [], unit: Permille, used: Some(420), limit: Some(1000), remaining: None, refill: FixedWindow { length: None, resets_at: Some(1790000000) }, status: Warning, observed_at: 0, source: Reported, evidence: None }]
+report Some(UsageReport { supported: true, unsupported_because: None, sources: [], account: None, revision: 0, observed_at: 0, buckets: [Bucket { id: "five_hour", label: None, group: None, models: Unknown, model_names: [], unit: Permille, used: Some(420), limit: Some(1000), remaining: None, refill: FixedWindow { length: None, resets_at: Some(1790000000) }, status: Warning, observed_at: 0, source: Reported, evidence: None }], limit: None, spend: None })
+tools []
+== {"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"seven_day","utilization":1.5,"resetsAt":1790000000000,"status":"rejected"}}
+event Some(AgentEvent { kind: "limit", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 114, 97, 116, 101, 95, 108, 105, 109, 105, 116, 95, 101, 118, 101, 110, 116, 34, 44, 34, 114, 97, 116, 101, 95, 108, 105, 109, 105, 116, 95, 105, 110, 102, 111, 34, 58, 123, 34, 114, 97, 116, 101, 76, 105, 109, 105, 116, 84, 121, 112, 101, 34, 58, 34, 115, 101, 118, 101, 110, 95, 100, 97, 121, 34, 44, 34, 117, 116, 105, 108, 105, 122, 97, 116, 105, 111, 110, 34, 58, 49, 46, 53, 44, 34, 114, 101, 115, 101, 116, 115, 65, 116, 34, 58, 49, 55, 57, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 44, 34, 115, 116, 97, 116, 117, 115, 34, 58, 34, 114, 101, 106, 101, 99, 116, 101, 100, 34, 125, 125]), limit: Some(LimitHit { bucket: Some("seven_day"), resets_at: Some(1790000000), retry_after: None, source: Reported, text: None, observed_at: 0, kind: Some(UsageQuota), continuable: Some(true), text_ids: [], text_indexes: [] }), tools: [], report: Some(UsageReport { supported: true, unsupported_because: None, sources: [], account: None, revision: 0, observed_at: 0, buckets: [Bucket { id: "seven_day", label: None, group: None, models: Unknown, model_names: [], unit: Permille, used: None, limit: None, remaining: None, refill: FixedWindow { length: None, resets_at: Some(1790000000) }, status: Exhausted, observed_at: 0, source: Reported, evidence: None }], limit: None, spend: None }) })
+session None
+denials None
+blocks []
+quota [Bucket { id: "seven_day", label: None, group: None, models: Unknown, model_names: [], unit: Permille, used: None, limit: None, remaining: None, refill: FixedWindow { length: None, resets_at: Some(1790000000) }, status: Exhausted, observed_at: 0, source: Reported, evidence: None }]
+report Some(UsageReport { supported: true, unsupported_because: None, sources: [], account: None, revision: 0, observed_at: 0, buckets: [Bucket { id: "seven_day", label: None, group: None, models: Unknown, model_names: [], unit: Permille, used: None, limit: None, remaining: None, refill: FixedWindow { length: None, resets_at: Some(1790000000) }, status: Exhausted, observed_at: 0, source: Reported, evidence: None }], limit: None, spend: None })
+tools []
+== {"type":"rate_limit_event","rate_limit_info":{"utilization":"x","resetsAt":1.5,"status":"allowed"}}
+event Some(AgentEvent { kind: "rate_limit_event", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 114, 97, 116, 101, 95, 108, 105, 109, 105, 116, 95, 101, 118, 101, 110, 116, 34, 44, 34, 114, 97, 116, 101, 95, 108, 105, 109, 105, 116, 95, 105, 110, 102, 111, 34, 58, 123, 34, 117, 116, 105, 108, 105, 122, 97, 116, 105, 111, 110, 34, 58, 34, 120, 34, 44, 34, 114, 101, 115, 101, 116, 115, 65, 116, 34, 58, 49, 46, 53, 44, 34, 115, 116, 97, 116, 117, 115, 34, 58, 34, 97, 108, 108, 111, 119, 101, 100, 34, 125, 125]), limit: None, tools: [], report: Some(UsageReport { supported: true, unsupported_because: None, sources: [], account: None, revision: 0, observed_at: 0, buckets: [Bucket { id: "unknown", label: None, group: None, models: Unknown, model_names: [], unit: Permille, used: None, limit: None, remaining: None, refill: FixedWindow { length: None, resets_at: None }, status: Ok, observed_at: 0, source: Reported, evidence: None }], limit: None, spend: None }) })
+session None
+denials None
+blocks []
+quota [Bucket { id: "unknown", label: None, group: None, models: Unknown, model_names: [], unit: Permille, used: None, limit: None, remaining: None, refill: FixedWindow { length: None, resets_at: None }, status: Ok, observed_at: 0, source: Reported, evidence: None }]
+report Some(UsageReport { supported: true, unsupported_because: None, sources: [], account: None, revision: 0, observed_at: 0, buckets: [Bucket { id: "unknown", label: None, group: None, models: Unknown, model_names: [], unit: Permille, used: None, limit: None, remaining: None, refill: FixedWindow { length: None, resets_at: None }, status: Ok, observed_at: 0, source: Reported, evidence: None }], limit: None, spend: None })
+tools []
+== {"type":"rate_limit_event","rate_limit_info":7}
+event Some(AgentEvent { kind: "rate_limit_event", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 114, 97, 116, 101, 95, 108, 105, 109, 105, 116, 95, 101, 118, 101, 110, 116, 34, 44, 34, 114, 97, 116, 101, 95, 108, 105, 109, 105, 116, 95, 105, 110, 102, 111, 34, 58, 55, 125]), limit: None, tools: [], report: Some(UsageReport { supported: true, unsupported_because: None, sources: [], account: None, revision: 0, observed_at: 0, buckets: [Bucket { id: "unknown", label: None, group: None, models: Unknown, model_names: [], unit: Permille, used: None, limit: None, remaining: None, refill: FixedWindow { length: None, resets_at: None }, status: Unknown, observed_at: 0, source: Reported, evidence: None }], limit: None, spend: None }) })
+session None
+denials None
+blocks []
+quota [Bucket { id: "unknown", label: None, group: None, models: Unknown, model_names: [], unit: Permille, used: None, limit: None, remaining: None, refill: FixedWindow { length: None, resets_at: None }, status: Unknown, observed_at: 0, source: Reported, evidence: None }]
+report Some(UsageReport { supported: true, unsupported_because: None, sources: [], account: None, revision: 0, observed_at: 0, buckets: [Bucket { id: "unknown", label: None, group: None, models: Unknown, model_names: [], unit: Permille, used: None, limit: None, remaining: None, refill: FixedWindow { length: None, resets_at: None }, status: Unknown, observed_at: 0, source: Reported, evidence: None }], limit: None, spend: None })
+tools []
+== {"type":"rate_limit_event","rate_limit_info":null}
+event Some(AgentEvent { kind: "rate_limit_event", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 114, 97, 116, 101, 95, 108, 105, 109, 105, 116, 95, 101, 118, 101, 110, 116, 34, 44, 34, 114, 97, 116, 101, 95, 108, 105, 109, 105, 116, 95, 105, 110, 102, 111, 34, 58, 110, 117, 108, 108, 125]), limit: None, tools: [], report: Some(UsageReport { supported: true, unsupported_because: None, sources: [], account: None, revision: 0, observed_at: 0, buckets: [Bucket { id: "unknown", label: None, group: None, models: Unknown, model_names: [], unit: Permille, used: None, limit: None, remaining: None, refill: FixedWindow { length: None, resets_at: None }, status: Unknown, observed_at: 0, source: Reported, evidence: None }], limit: None, spend: None }) })
+session None
+denials None
+blocks []
+quota [Bucket { id: "unknown", label: None, group: None, models: Unknown, model_names: [], unit: Permille, used: None, limit: None, remaining: None, refill: FixedWindow { length: None, resets_at: None }, status: Unknown, observed_at: 0, source: Reported, evidence: None }]
+report Some(UsageReport { supported: true, unsupported_because: None, sources: [], account: None, revision: 0, observed_at: 0, buckets: [Bucket { id: "unknown", label: None, group: None, models: Unknown, model_names: [], unit: Permille, used: None, limit: None, remaining: None, refill: FixedWindow { length: None, resets_at: None }, status: Unknown, observed_at: 0, source: Reported, evidence: None }], limit: None, spend: None })
+tools []
+== {"type":"rate_limit_event"}
+event Some(AgentEvent { kind: "rate_limit_event", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 114, 97, 116, 101, 95, 108, 105, 109, 105, 116, 95, 101, 118, 101, 110, 116, 34, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"system","subtype":"api_retry","error":"hi"}
+event Some(AgentEvent { kind: "system", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 115, 121, 115, 116, 101, 109, 34, 44, 34, 115, 117, 98, 116, 121, 112, 101, 34, 58, 34, 97, 112, 105, 95, 114, 101, 116, 114, 121, 34, 44, 34, 101, 114, 114, 111, 114, 34, 58, 34, 104, 105, 34, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"error","error":"boom"}
+event Some(AgentEvent { kind: "failed", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 101, 114, 114, 111, 114, 34, 44, 34, 101, 114, 114, 111, 114, 34, 58, 34, 98, 111, 111, 109, 34, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"user","message":{"role":"user"}}
+event None
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"control_response","response":{"subtype":"error","error":"no turn"}}
+event Some(AgentEvent { kind: "control_response", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 99, 111, 110, 116, 114, 111, 108, 95, 114, 101, 115, 112, 111, 110, 115, 101, 34, 44, 34, 114, 101, 115, 112, 111, 110, 115, 101, 34, 58, 123, 34, 115, 117, 98, 116, 121, 112, 101, 34, 58, 34, 101, 114, 114, 111, 114, 34, 44, 34, 101, 114, 114, 111, 114, 34, 58, 34, 110, 111, 32, 116, 117, 114, 110, 34, 125, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"control_response","response":{"subtype":"error","error":7}}
+event Some(AgentEvent { kind: "control_response", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 99, 111, 110, 116, 114, 111, 108, 95, 114, 101, 115, 112, 111, 110, 115, 101, 34, 44, 34, 114, 101, 115, 112, 111, 110, 115, 101, 34, 58, 123, 34, 115, 117, 98, 116, 121, 112, 101, 34, 58, 34, 101, 114, 114, 111, 114, 34, 44, 34, 101, 114, 114, 111, 114, 34, 58, 55, 125, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"control_response","response":{"subtype":"success"}}
+event Some(AgentEvent { kind: "control_response", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 99, 111, 110, 116, 114, 111, 108, 95, 114, 101, 115, 112, 111, 110, 115, 101, 34, 44, 34, 114, 101, 115, 112, 111, 110, 115, 101, 34, 58, 123, 34, 115, 117, 98, 116, 121, 112, 101, 34, 58, 34, 115, 117, 99, 99, 101, 115, 115, 34, 125, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"control_response","response":"x"}
+event Some(AgentEvent { kind: "control_response", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 99, 111, 110, 116, 114, 111, 108, 95, 114, 101, 115, 112, 111, 110, 115, 101, 34, 44, 34, 114, 101, 115, 112, 111, 110, 115, 101, 34, 58, 34, 120, 34, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"control_response"}
+event Some(AgentEvent { kind: "control_response", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 99, 111, 110, 116, 114, 111, 108, 95, 114, 101, 115, 112, 111, 110, 115, 101, 34, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":9000,"post_tokens":1200}}
+event Some(AgentEvent { kind: "system", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 115, 121, 115, 116, 101, 109, 34, 44, 34, 115, 117, 98, 116, 121, 112, 101, 34, 58, 34, 99, 111, 109, 112, 97, 99, 116, 95, 98, 111, 117, 110, 100, 97, 114, 121, 34, 44, 34, 99, 111, 109, 112, 97, 99, 116, 95, 109, 101, 116, 97, 100, 97, 116, 97, 34, 58, 123, 34, 116, 114, 105, 103, 103, 101, 114, 34, 58, 34, 97, 117, 116, 111, 34, 44, 34, 112, 114, 101, 95, 116, 111, 107, 101, 110, 115, 34, 58, 57, 48, 48, 48, 44, 34, 112, 111, 115, 116, 95, 116, 111, 107, 101, 110, 115, 34, 58, 49, 50, 48, 48, 125, 125]), limit: None, tools: [], report: None })
+session Some(AgentEvent { kind: "compacted", text: None, data: Some([123, 34, 116, 114, 105, 103, 103, 101, 114, 34, 58, 34, 97, 117, 116, 111, 34, 44, 34, 116, 111, 107, 101, 110, 115, 95, 98, 101, 102, 111, 114, 101, 34, 58, 57, 48, 48, 48, 44, 34, 116, 111, 107, 101, 110, 115, 95, 97, 102, 116, 101, 114, 34, 58, 49, 50, 48, 48, 125]), limit: None, tools: [], report: None })
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":3,"pre_tokens":"9","post_tokens":-1}}
+event Some(AgentEvent { kind: "system", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 115, 121, 115, 116, 101, 109, 34, 44, 34, 115, 117, 98, 116, 121, 112, 101, 34, 58, 34, 99, 111, 109, 112, 97, 99, 116, 95, 98, 111, 117, 110, 100, 97, 114, 121, 34, 44, 34, 99, 111, 109, 112, 97, 99, 116, 95, 109, 101, 116, 97, 100, 97, 116, 97, 34, 58, 123, 34, 116, 114, 105, 103, 103, 101, 114, 34, 58, 51, 44, 34, 112, 114, 101, 95, 116, 111, 107, 101, 110, 115, 34, 58, 34, 57, 34, 44, 34, 112, 111, 115, 116, 95, 116, 111, 107, 101, 110, 115, 34, 58, 45, 49, 125, 125]), limit: None, tools: [], report: None })
+session Some(AgentEvent { kind: "compacted", text: None, data: Some([123, 125]), limit: None, tools: [], report: None })
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"system","subtype":"compact_boundary","compact_metadata":7}
+event Some(AgentEvent { kind: "system", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 115, 121, 115, 116, 101, 109, 34, 44, 34, 115, 117, 98, 116, 121, 112, 101, 34, 58, 34, 99, 111, 109, 112, 97, 99, 116, 95, 98, 111, 117, 110, 100, 97, 114, 121, 34, 44, 34, 99, 111, 109, 112, 97, 99, 116, 95, 109, 101, 116, 97, 100, 97, 116, 97, 34, 58, 55, 125]), limit: None, tools: [], report: None })
+session Some(AgentEvent { kind: "compacted", text: None, data: Some([123, 125]), limit: None, tools: [], report: None })
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"system","subtype":"compact_boundary"}
+event Some(AgentEvent { kind: "system", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 115, 121, 115, 116, 101, 109, 34, 44, 34, 115, 117, 98, 116, 121, 112, 101, 34, 58, 34, 99, 111, 109, 112, 97, 99, 116, 95, 98, 111, 117, 110, 100, 97, 114, 121, 34, 125]), limit: None, tools: [], report: None })
+session Some(AgentEvent { kind: "compacted", text: None, data: Some([123, 125]), limit: None, tools: [], report: None })
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"system","subtype":"status","compact_result":"failed","compact_error":"too big"}
+event Some(AgentEvent { kind: "system", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 115, 121, 115, 116, 101, 109, 34, 44, 34, 115, 117, 98, 116, 121, 112, 101, 34, 58, 34, 115, 116, 97, 116, 117, 115, 34, 44, 34, 99, 111, 109, 112, 97, 99, 116, 95, 114, 101, 115, 117, 108, 116, 34, 58, 34, 102, 97, 105, 108, 101, 100, 34, 44, 34, 99, 111, 109, 112, 97, 99, 116, 95, 101, 114, 114, 111, 114, 34, 58, 34, 116, 111, 111, 32, 98, 105, 103, 34, 125]), limit: None, tools: [], report: None })
+session Some(AgentEvent { kind: "compact_failed", text: Some("too big"), data: Some([123, 125]), limit: None, tools: [], report: None })
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"system","subtype":"status","compact_result":"failed"}
+event Some(AgentEvent { kind: "system", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 115, 121, 115, 116, 101, 109, 34, 44, 34, 115, 117, 98, 116, 121, 112, 101, 34, 58, 34, 115, 116, 97, 116, 117, 115, 34, 44, 34, 99, 111, 109, 112, 97, 99, 116, 95, 114, 101, 115, 117, 108, 116, 34, 58, 34, 102, 97, 105, 108, 101, 100, 34, 125]), limit: None, tools: [], report: None })
+session Some(AgentEvent { kind: "compact_failed", text: Some("Claude Code did not compact the conversation"), data: Some([123, 125]), limit: None, tools: [], report: None })
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"system","subtype":"status","compact_result":"failed","compact_error":4}
+event Some(AgentEvent { kind: "system", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 115, 121, 115, 116, 101, 109, 34, 44, 34, 115, 117, 98, 116, 121, 112, 101, 34, 58, 34, 115, 116, 97, 116, 117, 115, 34, 44, 34, 99, 111, 109, 112, 97, 99, 116, 95, 114, 101, 115, 117, 108, 116, 34, 58, 34, 102, 97, 105, 108, 101, 100, 34, 44, 34, 99, 111, 109, 112, 97, 99, 116, 95, 101, 114, 114, 111, 114, 34, 58, 52, 125]), limit: None, tools: [], report: None })
+session Some(AgentEvent { kind: "compact_failed", text: Some("Claude Code did not compact the conversation"), data: Some([123, 125]), limit: None, tools: [], report: None })
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"system","subtype":"status","compact_result":"ok"}
+event Some(AgentEvent { kind: "system", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 115, 121, 115, 116, 101, 109, 34, 44, 34, 115, 117, 98, 116, 121, 112, 101, 34, 58, 34, 115, 116, 97, 116, 117, 115, 34, 44, 34, 99, 111, 109, 112, 97, 99, 116, 95, 114, 101, 115, 117, 108, 116, 34, 58, 34, 111, 107, 34, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"conversation_reset","trigger":"clear"}
+event Some(AgentEvent { kind: "conversation_reset", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 99, 111, 110, 118, 101, 114, 115, 97, 116, 105, 111, 110, 95, 114, 101, 115, 101, 116, 34, 44, 34, 116, 114, 105, 103, 103, 101, 114, 34, 58, 34, 99, 108, 101, 97, 114, 34, 125]), limit: None, tools: [], report: None })
+session Some(AgentEvent { kind: "cleared", text: None, data: Some([123, 34, 116, 114, 105, 103, 103, 101, 114, 34, 58, 34, 99, 108, 101, 97, 114, 34, 125]), limit: None, tools: [], report: None })
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"conversation_reset"}
+event Some(AgentEvent { kind: "conversation_reset", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 99, 111, 110, 118, 101, 114, 115, 97, 116, 105, 111, 110, 95, 114, 101, 115, 101, 116, 34, 125]), limit: None, tools: [], report: None })
+session Some(AgentEvent { kind: "cleared", text: None, data: Some([123, 125]), limit: None, tools: [], report: None })
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"conversation_reset","trigger":1}
+event Some(AgentEvent { kind: "conversation_reset", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 99, 111, 110, 118, 101, 114, 115, 97, 116, 105, 111, 110, 95, 114, 101, 115, 101, 116, 34, 44, 34, 116, 114, 105, 103, 103, 101, 114, 34, 58, 49, 125]), limit: None, tools: [], report: None })
+session Some(AgentEvent { kind: "cleared", text: None, data: Some([123, 125]), limit: None, tools: [], report: None })
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":4}
+event Some(AgentEvent { kind: "event", text: None, data: Some([123, 34, 116, 121, 112, 101, 34, 58, 52, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"subtype":"x"}
+event Some(AgentEvent { kind: "event", text: None, data: Some([123, 34, 115, 117, 98, 116, 121, 112, 101, 34, 58, 34, 120, 34, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {}
+event Some(AgentEvent { kind: "event", text: None, data: Some([123, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== [1,2]
+event Some(AgentEvent { kind: "event", text: None, data: Some([91, 49, 44, 50, 93]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== "text"
+event Some(AgentEvent { kind: "event", text: None, data: Some([34, 116, 101, 120, 116, 34]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== null
+event Some(AgentEvent { kind: "event", text: None, data: Some([110, 117, 108, 108]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"result","result":"You've hit your limit · resets 3am"}
+event Some(AgentEvent { kind: "completed", text: Some("You've hit your limit · resets 3am"), data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 114, 101, 115, 117, 108, 116, 34, 44, 34, 114, 101, 115, 117, 108, 116, 34, 58, 34, 89, 111, 117, 39, 118, 101, 32, 104, 105, 116, 32, 121, 111, 117, 114, 32, 108, 105, 109, 105, 116, 32, 194, 183, 32, 114, 101, 115, 101, 116, 115, 32, 51, 97, 109, 34, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []
+== {"type":"assistant","error":"rate_limit","message":{"content":[{"type":"text","text":"You've hit your limit · resets 3am"}]}}
+event Some(AgentEvent { kind: "text", text: Some("You've hit your limit · resets 3am"), data: Some([123, 34, 116, 121, 112, 101, 34, 58, 34, 97, 115, 115, 105, 115, 116, 97, 110, 116, 34, 44, 34, 101, 114, 114, 111, 114, 34, 58, 34, 114, 97, 116, 101, 95, 108, 105, 109, 105, 116, 34, 44, 34, 109, 101, 115, 115, 97, 103, 101, 34, 58, 123, 34, 99, 111, 110, 116, 101, 110, 116, 34, 58, 91, 123, 34, 116, 121, 112, 101, 34, 58, 34, 116, 101, 120, 116, 34, 44, 34, 116, 101, 120, 116, 34, 58, 34, 89, 111, 117, 39, 118, 101, 32, 104, 105, 116, 32, 121, 111, 117, 114, 32, 108, 105, 109, 105, 116, 32, 194, 183, 32, 114, 101, 115, 101, 116, 115, 32, 51, 97, 109, 34, 125, 93, 125, 125]), limit: None, tools: [], report: None })
+session None
+denials None
+blocks []
+quota []
+report None
+tools []

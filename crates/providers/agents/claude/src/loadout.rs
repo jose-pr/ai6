@@ -456,4 +456,55 @@ mod tests {
         go(&mut argv, &loadout, false).unwrap();
         assert!(value_after(&argv, "--disallowedTools").contains("mcp__files__delete"));
     }
+
+    /// The flags a loadout adds are fixed, with and without the settings a Mission's Run holds.
+    #[test]
+    fn the_flags_a_loadout_adds_are_fixed() {
+        let mut text = String::new();
+        let sandboxed = RunLoadout {
+            mcp_servers: vec![files(&["delete", "move"]), {
+                let mut other = files(&[]);
+                other.name = "notes".to_owned();
+                other
+            }],
+            sandbox: Some(profile(
+                &["/work", "/scratch/a", "/work/sub"],
+                &["/etc/shared"],
+                &["docs.example", "*.pypi.org"],
+            )),
+            accepted: vec![ACCEPT_MCP_DENY.to_owned()],
+            ..RunLoadout::default()
+        };
+        let closed = RunLoadout {
+            sandbox: Some(profile(&["/work"], &[], &[])),
+            ..RunLoadout::default()
+        };
+        let mut gated = vec!["claude".to_owned()];
+        let environment = BTreeMap::from([
+            (
+                "AI6_CABLE_MCP_URL".to_owned(),
+                "http://127.0.0.1:43210/mcp".to_owned(),
+            ),
+            ("AI6_CABLE_MCP_TOKEN".to_owned(), "cable-token".to_owned()),
+            (
+                ai6::directorates::section_00::gate::GATE_PROGRAM_ENV.to_owned(),
+                "/opt/ai6/bin/ai6".to_owned(),
+            ),
+        ]);
+        super::super::add_mission_settings(&mut gated, &environment, &Default::default());
+        for (name, argv, loadout) in [
+            ("bare argv, servers and a sandbox", vec!["claude".to_owned()], &sandboxed),
+            ("gated argv, servers and a sandbox", gated.clone(), &sandboxed),
+            ("gated argv, a sandbox with nothing outside", gated, &closed),
+            ("the usual flags", field_argv(), &sandboxed),
+        ] {
+            let mut argv = argv;
+            go(&mut argv, loadout, false).unwrap();
+            text.push_str(&format!("== {name}\n"));
+            for arg in &argv {
+                text.push_str(&format!("{arg}\n"));
+            }
+        }
+        crate::fixed::golden("loadout_flags.txt", &text);
+    }
 }

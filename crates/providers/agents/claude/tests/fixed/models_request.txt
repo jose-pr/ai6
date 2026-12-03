@@ -1,0 +1,1 @@
+{"type":"control_request","request_id":"ai6-models","request":{"subtype":"initialize"}}

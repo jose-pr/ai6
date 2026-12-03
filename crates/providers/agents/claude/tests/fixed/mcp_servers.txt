@@ -1,0 +1,20 @@
+== none
+== cables
+--mcp-config
+{"mcpServers":{"ai6-cables":{"type":"http","url":"${AI6_CABLE_MCP_URL}","headers":{"Authorization":"Bearer ${AI6_CABLE_MCP_TOKEN}"}}}}
+== theater
+--mcp-config
+{"mcpServers":{"ai6-theater":{"type":"http","url":"${AI6_THEATER_MCP_URL}","headers":{"Authorization":"Bearer ${AI6_THEATER_MCP_TOKEN}"}}}}
+== both
+--mcp-config
+{"mcpServers":{"ai6-cables":{"type":"http","url":"${AI6_CABLE_MCP_URL}","headers":{"Authorization":"Bearer ${AI6_CABLE_MCP_TOKEN}"}},"ai6-theater":{"type":"http","url":"${AI6_THEATER_MCP_URL}","headers":{"Authorization":"Bearer ${AI6_THEATER_MCP_TOKEN}"}}}}
+== answer only
+--restricted
+--tools=
+--disallowedTools
+Bash,PowerShell,Edit,Write,NotebookEdit,Read,Glob,Grep,WebFetch,WebSearch,Task,Agent,TodoWrite,mcp__*
+--setting-sources
+user
+--strict-mcp-config
+--mcp-config
+{"mcpServers":{}}
