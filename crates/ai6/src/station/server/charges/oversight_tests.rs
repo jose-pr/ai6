@@ -250,6 +250,78 @@ fn the_board_the_timeline_the_holds_and_the_approvals_are_the_operations_own() {
     assert_eq!(of_mission["approvals"][0]["decision"], Value::Null);
 }
 
+#[test]
+fn every_read_answers_in_its_recorded_text() {
+    use crate::directorates::registry::approvals::Ruling;
+    let root = tempfile::tempdir().unwrap();
+    let state = station(root.path());
+    filed(&state, "G-1", "G", "008", Some("done"));
+    filed(&state, "G-2", "G", "009", None);
+    let held = filed(&state, "G-3", "G", "008", None);
+    state
+        .intake
+        .hold_brief(
+            "G",
+            &held.key(),
+            &Vetting::from_findings(vec![Finding::new(FindingKind::Duplicate, "twice")]),
+            5.0,
+        )
+        .unwrap();
+    for (mission, at) in [("G-1", 1.0), ("G-2", 3.0)] {
+        state
+            .intake
+            .record_event(&TimelineEvent::new("lifecycle", "done", "G", at).mission(mission))
+            .unwrap();
+    }
+    let now = state.clock.now() as f64;
+    let mut ids = Vec::new();
+    for target in ["PR 1", "PR 2"] {
+        let request = ApprovalRequest::try_new(
+            "G",
+            crate::directorates::m::identity::MissionId::try_new("G-2").unwrap(),
+            crate::directorates::m::identity::RunId::try_new("run-1").unwrap(),
+            "009",
+            crate::directorates::m::approvals::ActionScope::try_new("merge", target).unwrap(),
+            "ready",
+            target,
+            &Default::default(),
+        )
+        .unwrap()
+        .expiring(now, std::time::Duration::from_secs(3_600));
+        state.intake.request_approval(&request).unwrap();
+        ids.push(request.id.clone());
+    }
+    state
+        .intake
+        .decide_approval("G", &ids[0], &Ruling::approve("alice", 10.0, 20.0))
+        .unwrap();
+    let desk = desk(&state);
+    let mut text = String::new();
+    for (name, answer) in [
+        ("search", desk.search(Find::default())),
+        ("mission", desk.mission("G-1")),
+        ("attempts", desk.attempts("G-2")),
+        ("held", desk.held(None)),
+        ("timeline", desk.timeline(None, None)),
+        ("approvals", desk.approvals(None)),
+        ("mission approvals", desk.approvals(Some("G-2"))),
+    ] {
+        text.push_str(&format!("== {name}\n{}\n", answer.unwrap()));
+    }
+    let mut limits = state.station.limits().clone();
+    limits.oversight.text_bytes = crate::Limit::at(10);
+    let mut state = state;
+    state.station = state.station.clone().with_limits(limits);
+    text.push_str(&format!(
+        "== cut\n{}\n",
+        self::desk(&state).mission("G-1").unwrap()
+    ));
+    crate::golden::check(
+        "oversight_replies.txt",
+        &crate::golden::mask(&text, &["id", "requested_at", "expires_at"]),
+    );
+}
+
 mod over_mcp {
     use rmcp::ServiceExt;
     use rmcp::model::{CallToolRequestParams, ContentBlock};

@@ -1,0 +1,179 @@
+== search
+<ai6-data tool="search_missions">
+{
+  "missions": [
+    {
+      "mission": "G-3",
+      "operation": "G",
+      "state": "held",
+      "role": null,
+      "agent": "008",
+      "attempts": 0,
+      "created": "",
+      "blocked": "held",
+      "handle": "G-3",
+      "title_untrusted": "title of G-3"
+    },
+    {
+      "mission": "G-2",
+      "operation": "G",
+      "state": "new",
+      "role": null,
+      "agent": "009",
+      "attempts": 0,
+      "created": "",
+      "handle": "G-2",
+      "title_untrusted": "title of G-2"
+    },
+    {
+      "mission": "G-1",
+      "operation": "G",
+      "state": "done",
+      "role": null,
+      "agent": "008",
+      "attempts": 0,
+      "created": "",
+      "handle": "G-1",
+      "title_untrusted": "title of G-1"
+    }
+  ],
+  "more": false
+}
+</ai6-data>
+== mission
+<ai6-data tool="mission">
+{
+  "mission": "G-1",
+  "operation": "G",
+  "state": "done",
+  "role": null,
+  "agent": "008",
+  "attempts": 0,
+  "created": "",
+  "handle": "G-1",
+  "title_untrusted": "title of G-1",
+  "brief_untrusted": "the brief of G-1",
+  "url": null,
+  "outcome_untrusted": "{\"state\":\"done\",\"summary\":\"done\"}"
+}
+</ai6-data>
+== attempts
+<ai6-data tool="mission_attempts">
+{
+  "mission": "G-2",
+  "attempts": []
+}
+</ai6-data>
+== held
+<ai6-data tool="held_briefs">
+{
+  "held": [
+    {
+      "mission": "G-3",
+      "handle": "G-3",
+      "title_untrusted": "title of G-3",
+      "source": "manual",
+      "held_at": 5.0,
+      "kinds": [
+        "Duplicate"
+      ]
+    }
+  ],
+  "more": false
+}
+</ai6-data>
+== timeline
+<ai6-data tool="timeline">
+{
+  "events": [
+    {
+      "id": "<masked>",
+      "at": 3.0,
+      "kind": "lifecycle",
+      "action": "done",
+      "operation": "G",
+      "mission": "G-2"
+    },
+    {
+      "id": "<masked>",
+      "at": 1.0,
+      "kind": "lifecycle",
+      "action": "done",
+      "operation": "G",
+      "mission": "G-1"
+    }
+  ],
+  "more": false
+}
+</ai6-data>
+== approvals
+<ai6-data tool="approvals">
+{
+  "pending": [
+    {
+      "id": "<masked>",
+      "mission": "G-2",
+      "agent": "009",
+      "kind": "merge",
+      "target": "PR 2",
+      "requested_at": "<masked>",
+      "expires_at": "<masked>"
+    }
+  ]
+}
+</ai6-data>
+== mission approvals
+<ai6-data tool="approvals">
+{
+  "mission": "G-2",
+  "approvals": [
+    {
+      "id": "<masked>",
+      "mission": "G-2",
+      "agent": "009",
+      "kind": "merge",
+      "target": "PR 1",
+      "requested_at": "<masked>",
+      "expires_at": "<masked>",
+      "decision": "approved",
+      "signer": "alice",
+      "at": 10.0
+    },
+    {
+      "id": "<masked>",
+      "mission": "G-2",
+      "agent": "009",
+      "kind": "merge",
+      "target": "PR 2",
+      "requested_at": "<masked>",
+      "expires_at": "<masked>",
+      "decision": null
+    }
+  ]
+}
+</ai6-data>
+== cut
+<ai6-data tool="mission">
+{
+  "mission": "G-1",
+  "operation": "G",
+  "state": "done",
+  "role": null,
+  "agent": "008",
+  "attempts": 0,
+  "created": "",
+  "handle": "G-1",
+  "title_untrusted": "title of G-1",
+  "brief_untrusted": {
+    "text": "the brief ",
+    "cut": true,
+    "bytes": 16
+  },
+  "url": null,
+  "outcome_untrusted": {
+    "text": "{\"state\":\"",
+    "cut": true,
+    "bytes": 33
+  }
+}
+</ai6-data>
