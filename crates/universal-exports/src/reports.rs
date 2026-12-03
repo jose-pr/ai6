@@ -41,6 +41,7 @@ use ai6::directorates::registry::knowledge::ReportQuery;
 use ai6::directorates::registry::reports::{
     ReportClearance, ReportFiler, ReportFilter, ReportScope, ReportState, is_known_kind,
 };
+use ai6::wire::assistant_events::RouteView;
 use ai6::{
     AuditRecord, AuthorizationRequest, Authorizer, CompartmentAction, CompartmentResource, Person,
 };
@@ -48,9 +49,10 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::compartments::CompartmentAccess;
+use crate::moneypenny::routes::{Field, Page};
 use crate::refused::{Refused, refused, refused_with};
 use crate::tree::{OperationTree, operation_request, resource_request};
 use crate::{
@@ -981,8 +983,10 @@ pub(crate) async fn unassessed(
         .iter()
         .take(keep)
         .map(|report| {
-            let route = json!({"page": "reports", "report_id": report.id});
-            let (route, link) = crate::attention::page_link(&route);
+            let (route, link) = crate::attention::page_at(
+                Page::Reports,
+                vec![("report_id", Field::Text(report.id.clone()))],
+            );
             UnassessedItem {
                 created: report.created,
                 id: report.id.clone(),
@@ -1048,7 +1052,7 @@ struct UnassessedItem {
     kind: Option<String>,
     link: Option<String>,
     priority: Option<String>,
-    route: Option<Value>,
+    route: Option<RouteView>,
     scope: String,
     severity: Option<String>,
     sight: String,

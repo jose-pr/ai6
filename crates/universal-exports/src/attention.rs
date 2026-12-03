@@ -18,7 +18,9 @@ use axum::http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::moneypenny::routes::{Limits, Route};
+use ai6::wire::assistant_events::RouteView;
+
+use crate::moneypenny::routes::{Field, Limits, Page, Route};
 use crate::{
     ApiError, BoardMission, BoardStation, Gateway, MissionsQuery, StationBoard, UserAuditQuery,
     bearer, green_ink, held, resolve_user, unix_timestamp,
@@ -98,7 +100,7 @@ struct Item {
     /// Where a change to what the Station refused is reviewed and saved: the record editor on
     /// that Station's own records.
     #[serde(skip_serializing_if = "Option::is_none")]
-    editor: Option<Value>,
+    editor: Option<RouteView>,
     /// The same page as a link in text.
     #[serde(skip_serializing_if = "Option::is_none")]
     editor_link: Option<String>,
@@ -108,8 +110,12 @@ impl Item {
     /// Marks the item as a Station's refusal of `reason`, with the editor for its records.
     fn refusal(mut self, reason: &str, station: &str) -> Self {
         self.revision = revision_of(reason).map(str::to_owned);
-        let (editor, editor_link) = page_link(
-            &json!({"page": "stations", "station_id": station, "section": "configuration"}),
+        let (editor, editor_link) = page_at(
+            Page::Stations,
+            vec![
+                ("station_id", Field::Text(station.to_owned())),
+                ("section", Field::Text("configuration".to_owned())),
+            ],
         );
         self.editor = editor;
         self.editor_link = editor_link;
@@ -958,6 +964,20 @@ pub(crate) fn page_link(route: &Value) -> (Option<Value>, Option<String>) {
     });
     match checked {
         Ok(route) => (Some(route.to_json()), Some(route.to_uri())),
+        Err(_) => (None, None),
+    }
+}
+
+/// [`page_link`] for a route built from typed fields: the page with `fields`, or the page alone
+/// when a value is one a route does not take.
+pub(crate) fn page_at(
+    page: Page,
+    fields: Vec<(&'static str, Field)>,
+) -> (Option<RouteView>, Option<String>) {
+    match Route::at(page, fields, Limits::default())
+        .or_else(|_| Route::at(page, Vec::new(), Limits::default()))
+    {
+        Ok(route) => (Some(route.view()), Some(route.to_uri())),
         Err(_) => (None, None),
     }
 }

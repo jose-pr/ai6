@@ -261,14 +261,12 @@ fn text_fields<'a>(
         .collect()
 }
 
-/// The Charges page route of a charge as the gateway lists it.
-fn charge_page(charge: &Value) -> Value {
-    let scope = charge["scope"].as_str().unwrap_or_default();
-    match scope.split_once(':') {
-        Some(("operation", id)) => json!({"page": "charges", "operation_id": id}),
-        Some(("station", id)) => json!({"page": "charges", "station_id": id}),
-        _ => json!({"page": "charges", "charge": "m"}),
-    }
+/// Gives a listed item the page that shows it, as `route` and as `link` in text; both are null
+/// when no page takes it.
+fn link_to(item: &mut Value, page: routes::Page, fields: Vec<(&'static str, routes::Field)>) {
+    let (route, link) = crate::attention::page_at(page, fields);
+    item["route"] = serde_json::to_value(route).unwrap_or_default();
+    item["link"] = serde_json::to_value(link).unwrap_or_default();
 }
 
 /// A read tool's work, prepared before any route is called.
@@ -340,6 +338,9 @@ macro_rules! read_tool {
 }
 
 mod more;
+
+#[cfg(test)]
+mod shaped_links_tests;
 
 /// Every read tool, sorted by name so the list is the same on every call.
 pub(crate) fn read_tools() -> &'static [ReadTool] {
@@ -706,10 +707,9 @@ static READ_TOOLS: &[ReadTool] = &[
                 charges
                     .into_iter()
                     .map(|mut charge| {
-                        let route = charge_page(&charge);
-                        let (route, link) = crate::attention::page_link(&route);
-                        charge["route"] = json!(route);
-                        charge["link"] = json!(link);
+                        let scope = charge["scope"].as_str().unwrap_or_default();
+                        let field = routes::charge_scope(scope);
+                        link_to(&mut charge, routes::Page::Charges, vec![field]);
                         charge
                     })
                     .collect(),
@@ -1055,14 +1055,17 @@ static READ_TOOLS: &[ReadTool] = &[
             let mut value = value;
             if let Some(sleepers) = value.get_mut("sleepers").and_then(Value::as_array_mut) {
                 for sleeper in sleepers {
-                    let route = json!({
-                        "page": "sleepers",
-                        "operation_id": operation,
-                        "sleeper": sleeper["name"],
-                    });
-                    let (route, link) = crate::attention::page_link(&route);
-                    sleeper["route"] = json!(route);
-                    sleeper["link"] = json!(link);
+                    // A name that is not text names no sleeper: the page alone opens.
+                    let fields = sleeper["name"]
+                        .as_str()
+                        .map(|name| {
+                            vec![
+                                ("operation_id", routes::Field::Text(operation.to_owned())),
+                                ("sleeper", routes::Field::Text(name.to_owned())),
+                            ]
+                        })
+                        .unwrap_or_default();
+                    link_to(sleeper, routes::Page::Sleepers, fields);
                 }
             }
             value

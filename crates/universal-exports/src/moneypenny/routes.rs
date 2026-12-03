@@ -16,7 +16,7 @@ use guatiao::schema::{KindBuilder, SchemaDoc};
 use guatiao::value::types::Value as Held;
 use guatiao::{Alloc, FromValue, Kinds, List, MapError, Schema};
 use serde::{Deserialize, de::IgnoredAny};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::checks::{identifier, short_within};
 use super::mcp;
@@ -1001,18 +1001,30 @@ pub(crate) fn opens(tool: &str, call: &Call) -> Option<Route> {
         .collect::<Result<_, _>>()
         .ok()?;
     let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
-    let route = match (tool, parts.as_slice()) {
+    let text = |name: &'static str, value: &str| (name, Field::Text(value.to_owned()));
+    let (page, fields) = match (tool, parts.as_slice()) {
         ("propose_roster_edit" | "propose_roster_removal", ["v1", "user", "roster", kind, key]) => {
             match *kind {
-                "operations" => {
-                    json!({"page": "operations", "operation_id": key, "tab": "configuration"})
-                }
-                "agents" => json!({"page": "agents", "agent": key, "tab": "configuration"}),
-                "roles" => json!({"page": "agents", "section": "role_configuration", "key": key}),
-                "covers" => json!({"page": "system_settings", "section": "covers", "key": key}),
-                "assistant" => {
-                    json!({"page": "system_settings", "section": "assistant", "key": key})
-                }
+                "operations" => (
+                    Page::Operations,
+                    vec![text("operation_id", key), text("tab", "configuration")],
+                ),
+                "agents" => (
+                    Page::Agents,
+                    vec![text("agent", key), text("tab", "configuration")],
+                ),
+                "roles" => (
+                    Page::Agents,
+                    vec![text("section", "role_configuration"), text("key", key)],
+                ),
+                "covers" => (
+                    Page::SystemSettings,
+                    vec![text("section", "covers"), text("key", key)],
+                ),
+                "assistant" => (
+                    Page::SystemSettings,
+                    vec![text("section", "assistant"), text("key", key)],
+                ),
                 _ => return None,
             }
         }
@@ -1025,13 +1037,21 @@ pub(crate) fn opens(tool: &str, call: &Call) -> Option<Route> {
                 operation,
                 "class-authorizations",
             ],
-        ) => json!({"page": "green_ink", "tab": "classes", "operation_id": operation}),
+        ) => (
+            Page::GreenInk,
+            vec![text("tab", "classes"), text("operation_id", operation)],
+        ),
         (
             "propose_held_brief_decision",
             ["v1", "user", "operations", operation, "held-briefs", key, _],
-        ) => json!({
-            "page": "briefings", "tab": "held", "operation_id": operation, "item_id": key
-        }),
+        ) => (
+            Page::Briefings,
+            vec![
+                text("tab", "held"),
+                text("operation_id", operation),
+                text("item_id", key),
+            ],
+        ),
         (
             "propose_mission_proposal_decision",
             [
@@ -1043,10 +1063,14 @@ pub(crate) fn opens(tool: &str, call: &Call) -> Option<Route> {
                 proposal,
                 _,
             ],
-        ) => json!({
-            "page": "briefings", "tab": "proposals", "operation_id": operation,
-            "item_id": proposal
-        }),
+        ) => (
+            Page::Briefings,
+            vec![
+                text("tab", "proposals"),
+                text("operation_id", operation),
+                text("item_id", proposal),
+            ],
+        ),
         (
             "propose_issue_link" | "propose_issue_comment" | "propose_issue_update",
             [
@@ -1059,10 +1083,14 @@ pub(crate) fn opens(tool: &str, call: &Call) -> Option<Route> {
                 "issues",
                 ..,
             ],
-        ) => json!({"page": "missions", "operation_id": operation, "mission_id": mission}),
-        ("propose_issue_create", ["v1", "user", "operations", operation, "issues"]) => {
-            json!({"page": "briefings", "tab": "proposals", "operation_id": operation})
-        }
+        ) => (
+            Page::Missions,
+            vec![text("operation_id", operation), text("mission_id", mission)],
+        ),
+        ("propose_issue_create", ["v1", "user", "operations", operation, "issues"]) => (
+            Page::Briefings,
+            vec![text("tab", "proposals"), text("operation_id", operation)],
+        ),
         (
             "propose_issue_proposal_decision",
             [
@@ -1074,13 +1102,21 @@ pub(crate) fn opens(tool: &str, call: &Call) -> Option<Route> {
                 proposal,
                 _,
             ],
-        ) => json!({
-            "page": "briefings", "tab": "proposals", "operation_id": operation,
-            "item_id": proposal
-        }),
-        ("propose_mission", ["v1", "user", "operations", operation, "missions"]) => {
-            json!({"page": "missions", "operation_id": operation, "state": ["queued"]})
-        }
+        ) => (
+            Page::Briefings,
+            vec![
+                text("tab", "proposals"),
+                text("operation_id", operation),
+                text("item_id", proposal),
+            ],
+        ),
+        ("propose_mission", ["v1", "user", "operations", operation, "missions"]) => (
+            Page::Missions,
+            vec![
+                text("operation_id", operation),
+                ("state", Field::States(vec!["queued".to_owned()])),
+            ],
+        ),
         (
             "propose_mission_control",
             [
@@ -1092,17 +1128,17 @@ pub(crate) fn opens(tool: &str, call: &Call) -> Option<Route> {
                 mission,
                 "actions",
             ],
-        ) => json!({"page": "missions", "operation_id": operation, "mission_id": mission}),
+        ) => (
+            Page::Missions,
+            vec![text("operation_id", operation), text("mission_id", mission)],
+        ),
         ("propose_charge_wake" | "propose_charge_change", ["v1", "user", "charges", scope, _]) => {
-            match scope.split_once(':') {
-                Some(("operation", id)) => json!({"page": "charges", "operation_id": id}),
-                Some(("station", id)) => json!({"page": "charges", "station_id": id}),
-                _ => json!({"page": "charges", "charge": "m"}),
-            }
+            (Page::Charges, vec![charge_scope(scope)])
         }
-        ("propose_station_settings", ["v1", "user", "stations", station, "settings"]) => {
-            json!({"page": "stations", "station_id": station, "tab": "settings"})
-        }
+        ("propose_station_settings", ["v1", "user", "stations", station, "settings"]) => (
+            Page::Stations,
+            vec![text("station_id", station), text("tab", "settings")],
+        ),
         ("propose_station_pairing", ["v1", "user", "stations", "pairing", ..]) => {
             let station = call
                 .path
@@ -1115,26 +1151,37 @@ pub(crate) fn opens(tool: &str, call: &Call) -> Option<Route> {
                 .map(|value| decode("station_id", value))
                 .transpose()
                 .ok()?;
-            match station {
-                Some(station) => {
-                    json!({"page": "stations", "station_id": station, "tab": "pairing"})
-                }
-                None => json!({"page": "stations", "tab": "pairing"}),
+            let mut fields = Vec::new();
+            if let Some(station) = &station {
+                fields.push(text("station_id", station));
             }
+            fields.push(text("tab", "pairing"));
+            (Page::Stations, fields)
         }
         ("propose_access_change", ["v1", "user", "access", change, ..]) => {
-            json!({"page": "access", "tab": access_tab(change)})
+            (Page::Access, vec![text("tab", access_tab(change))])
         }
         (
             "propose_access_change",
             ["v1", "user", "operations", operation, "access", change, ..],
-        ) => json!({"page": "access", "tab": access_tab(change), "operation_id": operation}),
+        ) => (
+            Page::Access,
+            vec![
+                text("tab", access_tab(change)),
+                text("operation_id", operation),
+            ],
+        ),
         ("propose_account_change", ["v1", "user", "accounts", ..]) => {
-            json!({"page": "access", "tab": "accounts"})
+            (Page::Access, vec![text("tab", "accounts")])
         }
-        ("propose_agent_change", ["v1", "user", "operations", operation, "agent-roles", role]) => {
-            json!({"page": "agents", "tab": "roles", "operation_id": operation, "role": role})
-        }
+        ("propose_agent_change", ["v1", "user", "operations", operation, "agent-roles", role]) => (
+            Page::Agents,
+            vec![
+                text("tab", "roles"),
+                text("operation_id", operation),
+                text("role", role),
+            ],
+        ),
         (
             "propose_agent_change",
             [
@@ -1146,7 +1193,10 @@ pub(crate) fn opens(tool: &str, call: &Call) -> Option<Route> {
                 agent,
                 ..,
             ],
-        ) => json!({"page": "agents", "operation_id": operation, "agent": agent}),
+        ) => (
+            Page::Agents,
+            vec![text("operation_id", operation), text("agent", agent)],
+        ),
         (
             "propose_class_authorization_revoke",
             [
@@ -1157,9 +1207,12 @@ pub(crate) fn opens(tool: &str, call: &Call) -> Option<Route> {
                 "class-authorizations",
                 _,
             ],
-        ) => json!({"page": "green_ink", "tab": "classes", "operation_id": operation}),
+        ) => (
+            Page::GreenInk,
+            vec![text("tab", "classes"), text("operation_id", operation)],
+        ),
         ("propose_compartment_change", ["v1", "user", "compartments", id, ..]) => {
-            json!({"page": "compartments", "compartment_id": id})
+            (Page::Compartments, vec![text("compartment_id", id)])
         }
         (
             "propose_green_ink",
@@ -1172,18 +1225,22 @@ pub(crate) fn opens(tool: &str, call: &Call) -> Option<Route> {
                 request,
                 _,
             ],
-        ) => json!({"page": "green_ink", "operation_id": operation, "request_id": request}),
-        ("propose_library_approval", ["v1", "user", "stations", station, ..]) => {
-            json!({"page": "stations", "station_id": station, "tab": "overview"})
-        }
+        ) => (
+            Page::GreenInk,
+            vec![text("operation_id", operation), text("request_id", request)],
+        ),
+        ("propose_library_approval", ["v1", "user", "stations", station, ..]) => (
+            Page::Stations,
+            vec![text("station_id", station), text("tab", "overview")],
+        ),
         ("propose_mission_backfill", ["v1", "user", "operations", operation, ..]) => {
-            json!({"page": "missions", "operation_id": operation})
+            (Page::Missions, vec![text("operation_id", operation)])
         }
         ("propose_mission_delete", ["v1", "user", "operations", operation, "missions", ..]) => {
-            json!({"page": "missions", "operation_id": operation})
+            (Page::Missions, vec![text("operation_id", operation)])
         }
         ("propose_mcp_tools", ["v1", "user", "mcp", name, "tools"]) => {
-            json!({"page": "mcp_servers", "key": name})
+            (Page::McpServers, vec![text("key", name)])
         }
         (
             "propose_mission_decision",
@@ -1196,28 +1253,42 @@ pub(crate) fn opens(tool: &str, call: &Call) -> Option<Route> {
                 mission,
                 ..,
             ],
-        ) => json!({"page": "missions", "operation_id": operation, "mission_id": mission}),
+        ) => (
+            Page::Missions,
+            vec![text("operation_id", operation), text("mission_id", mission)],
+        ),
         ("propose_pool_change", ["v1", "user", "operations", operation, "pools", ..]) => {
-            json!({"page": "pools", "operation_id": operation})
+            (Page::Pools, vec![text("operation_id", operation)])
         }
         ("propose_pool_change", ["v1", "user", "assistant", "pools", ..]) => {
-            json!({"page": "pools"})
+            (Page::Pools, Vec::new())
         }
         ("propose_report_change", ["v1", "reports", "clearances", ..]) => {
-            json!({"page": "reports"})
+            (Page::Reports, Vec::new())
         }
         ("propose_report_change", ["v1", "reports", report, ..]) => {
-            json!({"page": "reports", "report_id": report})
+            (Page::Reports, vec![text("report_id", report)])
         }
         ("propose_resources_apply", ["v1", "user", "resources", "apply"]) => {
-            json!({"page": "system_settings"})
+            (Page::SystemSettings, Vec::new())
         }
-        ("propose_sleeper", ["v1", "user", "operations", operation, "sleepers", name, _]) => {
-            json!({"page": "sleepers", "operation_id": operation, "sleeper": name})
-        }
+        ("propose_sleeper", ["v1", "user", "operations", operation, "sleepers", name, _]) => (
+            Page::Sleepers,
+            vec![text("operation_id", operation), text("sleeper", name)],
+        ),
         _ => return None,
     };
-    Route::from_json(&route, Limits::default()).ok()
+    Route::at(page, fields, Limits::default()).ok()
+}
+
+/// The field of the Charges page that names the charge `scope`: an Operation's, a Station's, or
+/// M's own.
+pub(crate) fn charge_scope(scope: &str) -> (&'static str, Field) {
+    match scope.split_once(':') {
+        Some(("operation", id)) => ("operation_id", Field::Text(id.to_owned())),
+        Some(("station", id)) => ("station_id", Field::Text(id.to_owned())),
+        _ => ("charge", Field::Text("m".to_owned())),
+    }
 }
 
 /// The tab of the access page that shows a change of `part` of a policy; the delegation cap
@@ -1384,6 +1455,156 @@ mod tests {
                 .to_json()["text"],
             "a+b",
             "a plus sign is itself"
+        );
+    }
+
+    /// Every write tool's request and the page it opens, as the link and the JSON route; the
+    /// file holds what `opens` answered before routes were built from typed fields.
+    #[test]
+    fn a_write_tool_opens_the_page_the_fixture_records() {
+        let long = "x".repeat(600);
+        let long_path = format!("/v1/user/operations/{long}/missions");
+        let cases: Vec<(&str, String)> = [
+            ("propose_roster_edit", "/v1/user/roster/operations/G"),
+            ("propose_roster_removal", "/v1/user/roster/operations/a%26b"),
+            ("propose_roster_edit", "/v1/user/roster/agents/007"),
+            ("propose_roster_edit", "/v1/user/roster/roles/case-officer"),
+            ("propose_roster_edit", "/v1/user/roster/covers/c1"),
+            ("propose_roster_edit", "/v1/user/roster/assistant/the_one"),
+            ("propose_roster_edit", "/v1/user/roster/nothing/x"),
+            (
+                "propose_class_authorization",
+                "/v1/user/operations/G/class-authorizations",
+            ),
+            (
+                "propose_held_brief_decision",
+                "/v1/user/operations/G/held-briefs/K1/approve",
+            ),
+            (
+                "propose_mission_proposal_decision",
+                "/v1/user/operations/G/mission-proposals/P1/accept",
+            ),
+            (
+                "propose_issue_link",
+                "/v1/user/operations/G/missions/M1/issues/links",
+            ),
+            (
+                "propose_issue_comment",
+                "/v1/user/operations/G/missions/M1/issues/1/comments",
+            ),
+            (
+                "propose_issue_update",
+                "/v1/user/operations/G/missions/M1/issues/1",
+            ),
+            ("propose_issue_create", "/v1/user/operations/G/issues"),
+            (
+                "propose_issue_proposal_decision",
+                "/v1/user/operations/G/issue-proposals/P2/reject",
+            ),
+            ("propose_mission", "/v1/user/operations/G/missions"),
+            (
+                "propose_mission_control",
+                "/v1/user/operations/G/missions/M1/actions",
+            ),
+            ("propose_charge_wake", "/v1/user/charges/operation%3AG/wake"),
+            ("propose_charge_change", "/v1/user/charges/station%3AS1/x"),
+            ("propose_charge_change", "/v1/user/charges/m/x"),
+            ("propose_station_settings", "/v1/user/stations/S1/settings"),
+            (
+                "propose_station_pairing",
+                "/v1/user/stations/pairing/code?station=S1",
+            ),
+            ("propose_station_pairing", "/v1/user/stations/pairing/code"),
+            (
+                "propose_station_pairing",
+                "/v1/user/stations/pairing/code?station=%ZZ",
+            ),
+            ("propose_access_change", "/v1/user/access/rules/0"),
+            ("propose_access_change", "/v1/user/access/limits"),
+            (
+                "propose_access_change",
+                "/v1/user/operations/G/access/rules/1",
+            ),
+            (
+                "propose_access_change",
+                "/v1/user/operations/G/access/roles/viewer",
+            ),
+            ("propose_account_change", "/v1/user/accounts/007"),
+            (
+                "propose_agent_change",
+                "/v1/user/operations/G/agent-roles/lead",
+            ),
+            (
+                "propose_agent_change",
+                "/v1/user/operations/G/agents/007/pause",
+            ),
+            (
+                "propose_agent_change",
+                "/v1/user/operations/G/quarantine/007",
+            ),
+            (
+                "propose_class_authorization_revoke",
+                "/v1/user/operations/G/class-authorizations/c1",
+            ),
+            (
+                "propose_compartment_change",
+                "/v1/user/compartments/KESTREL/members",
+            ),
+            (
+                "propose_green_ink",
+                "/v1/user/operations/G/green-ink/R1/answer",
+            ),
+            (
+                "propose_library_approval",
+                "/v1/user/stations/S1/libraries/x",
+            ),
+            ("propose_mission_backfill", "/v1/user/operations/G/backfill"),
+            (
+                "propose_mission_delete",
+                "/v1/user/operations/G/missions/M1",
+            ),
+            ("propose_mcp_tools", "/v1/user/mcp/files/tools"),
+            (
+                "propose_mission_decision",
+                "/v1/user/operations/G/missions/M1/verdict",
+            ),
+            ("propose_pool_change", "/v1/user/operations/G/pools/p1"),
+            ("propose_pool_change", "/v1/user/assistant/pools/p1"),
+            ("propose_report_change", "/v1/reports/clearances/c1"),
+            ("propose_report_change", "/v1/reports/R1/read"),
+            ("propose_resources_apply", "/v1/user/resources/apply"),
+            ("propose_sleeper", "/v1/user/operations/G/sleepers/nap/wake"),
+            ("propose_mission", "/v1/user/operations/G%2F1/missions"),
+            ("propose_mission", "/v1/user/operations/G%ZZ/missions"),
+            ("propose_something_else", "/v1/user/operations/G/missions"),
+        ]
+        .into_iter()
+        .map(|(tool, path)| (tool, path.to_owned()))
+        .chain([("propose_mission", long_path)])
+        .collect();
+        let mut lines = String::new();
+        for (tool, path) in cases {
+            let call = Call {
+                method: axum::http::Method::POST,
+                path: path.clone(),
+                body: None,
+            };
+            let path: String = path.chars().take(60).collect();
+            match opens(tool, &call) {
+                Some(route) => {
+                    lines.push_str(&format!(
+                        "{tool} {path} => {} {}\n",
+                        route.to_uri(),
+                        route.to_json()
+                    ));
+                }
+                None => lines.push_str(&format!("{tool} {path} => none\n")),
+            }
+        }
+        assert_eq!(
+            lines,
+            include_str!("../../tests/fixtures/opens_routes.txt"),
+            "{lines}"
         );
     }
 

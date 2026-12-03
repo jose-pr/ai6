@@ -1,0 +1,50 @@
+propose_roster_edit /v1/user/roster/operations/G => app:/operations?operation_id=G&tab=configuration {"page":"operations","operation_id":"G","tab":"configuration"}
+propose_roster_removal /v1/user/roster/operations/a%26b => app:/operations?operation_id=a%26b&tab=configuration {"page":"operations","operation_id":"a&b","tab":"configuration"}
+propose_roster_edit /v1/user/roster/agents/007 => app:/agents?tab=configuration&agent=007 {"page":"agents","tab":"configuration","agent":"007"}
+propose_roster_edit /v1/user/roster/roles/case-officer => app:/agents?section=role_configuration&key=case-officer {"page":"agents","section":"role_configuration","key":"case-officer"}
+propose_roster_edit /v1/user/roster/covers/c1 => app:/system_settings?section=covers&key=c1 {"page":"system_settings","section":"covers","key":"c1"}
+propose_roster_edit /v1/user/roster/assistant/the_one => app:/system_settings?section=assistant&key=the_one {"page":"system_settings","section":"assistant","key":"the_one"}
+propose_roster_edit /v1/user/roster/nothing/x => none
+propose_class_authorization /v1/user/operations/G/class-authorizations => app:/green_ink?tab=classes&operation_id=G {"page":"green_ink","tab":"classes","operation_id":"G"}
+propose_held_brief_decision /v1/user/operations/G/held-briefs/K1/approve => app:/briefings?tab=held&operation_id=G&item_id=K1 {"page":"briefings","tab":"held","operation_id":"G","item_id":"K1"}
+propose_mission_proposal_decision /v1/user/operations/G/mission-proposals/P1/accept => app:/briefings?tab=proposals&operation_id=G&item_id=P1 {"page":"briefings","tab":"proposals","operation_id":"G","item_id":"P1"}
+propose_issue_link /v1/user/operations/G/missions/M1/issues/links => app:/missions?operation_id=G&mission_id=M1 {"page":"missions","operation_id":"G","mission_id":"M1"}
+propose_issue_comment /v1/user/operations/G/missions/M1/issues/1/comments => app:/missions?operation_id=G&mission_id=M1 {"page":"missions","operation_id":"G","mission_id":"M1"}
+propose_issue_update /v1/user/operations/G/missions/M1/issues/1 => app:/missions?operation_id=G&mission_id=M1 {"page":"missions","operation_id":"G","mission_id":"M1"}
+propose_issue_create /v1/user/operations/G/issues => app:/briefings?tab=proposals&operation_id=G {"page":"briefings","tab":"proposals","operation_id":"G"}
+propose_issue_proposal_decision /v1/user/operations/G/issue-proposals/P2/reject => app:/briefings?tab=proposals&operation_id=G&item_id=P2 {"page":"briefings","tab":"proposals","operation_id":"G","item_id":"P2"}
+propose_mission /v1/user/operations/G/missions => app:/missions?operation_id=G&state=queued {"page":"missions","operation_id":"G","state":["queued"]}
+propose_mission_control /v1/user/operations/G/missions/M1/actions => app:/missions?operation_id=G&mission_id=M1 {"page":"missions","operation_id":"G","mission_id":"M1"}
+propose_charge_wake /v1/user/charges/operation%3AG/wake => app:/charges?operation_id=G {"page":"charges","operation_id":"G"}
+propose_charge_change /v1/user/charges/station%3AS1/x => app:/charges?station_id=S1 {"page":"charges","station_id":"S1"}
+propose_charge_change /v1/user/charges/m/x => app:/charges?charge=m {"page":"charges","charge":"m"}
+propose_station_settings /v1/user/stations/S1/settings => app:/stations?station_id=S1&tab=settings {"page":"stations","station_id":"S1","tab":"settings"}
+propose_station_pairing /v1/user/stations/pairing/code?station=S1 => app:/stations?station_id=S1&tab=pairing {"page":"stations","station_id":"S1","tab":"pairing"}
+propose_station_pairing /v1/user/stations/pairing/code => app:/stations?tab=pairing {"page":"stations","tab":"pairing"}
+propose_station_pairing /v1/user/stations/pairing/code?station=%ZZ => none
+propose_access_change /v1/user/access/rules/0 => app:/access?tab=rules {"page":"access","tab":"rules"}
+propose_access_change /v1/user/access/limits => app:/access?tab=roles {"page":"access","tab":"roles"}
+propose_access_change /v1/user/operations/G/access/rules/1 => app:/access?tab=rules&operation_id=G {"page":"access","tab":"rules","operation_id":"G"}
+propose_access_change /v1/user/operations/G/access/roles/viewer => app:/access?tab=roles&operation_id=G {"page":"access","tab":"roles","operation_id":"G"}
+propose_account_change /v1/user/accounts/007 => app:/access?tab=accounts {"page":"access","tab":"accounts"}
+propose_agent_change /v1/user/operations/G/agent-roles/lead => app:/agents?tab=roles&operation_id=G&role=lead {"page":"agents","tab":"roles","operation_id":"G","role":"lead"}
+propose_agent_change /v1/user/operations/G/agents/007/pause => app:/agents?operation_id=G&agent=007 {"page":"agents","operation_id":"G","agent":"007"}
+propose_agent_change /v1/user/operations/G/quarantine/007 => app:/agents?operation_id=G&agent=007 {"page":"agents","operation_id":"G","agent":"007"}
+propose_class_authorization_revoke /v1/user/operations/G/class-authorizations/c1 => app:/green_ink?tab=classes&operation_id=G {"page":"green_ink","tab":"classes","operation_id":"G"}
+propose_compartment_change /v1/user/compartments/KESTREL/members => app:/compartments?compartment_id=KESTREL {"page":"compartments","compartment_id":"KESTREL"}
+propose_green_ink /v1/user/operations/G/green-ink/R1/answer => app:/green_ink?operation_id=G&request_id=R1 {"page":"green_ink","operation_id":"G","request_id":"R1"}
+propose_library_approval /v1/user/stations/S1/libraries/x => app:/stations?station_id=S1&tab=overview {"page":"stations","station_id":"S1","tab":"overview"}
+propose_mission_backfill /v1/user/operations/G/backfill => app:/missions?operation_id=G {"page":"missions","operation_id":"G"}
+propose_mission_delete /v1/user/operations/G/missions/M1 => app:/missions?operation_id=G {"page":"missions","operation_id":"G"}
+propose_mcp_tools /v1/user/mcp/files/tools => app:/mcp_servers?key=files {"page":"mcp_servers","key":"files"}
+propose_mission_decision /v1/user/operations/G/missions/M1/verdict => app:/missions?operation_id=G&mission_id=M1 {"page":"missions","operation_id":"G","mission_id":"M1"}
+propose_pool_change /v1/user/operations/G/pools/p1 => app:/pools?operation_id=G {"page":"pools","operation_id":"G"}
+propose_pool_change /v1/user/assistant/pools/p1 => app:/pools {"page":"pools"}
+propose_report_change /v1/reports/clearances/c1 => app:/reports {"page":"reports"}
+propose_report_change /v1/reports/R1/read => app:/reports?report_id=R1 {"page":"reports","report_id":"R1"}
+propose_resources_apply /v1/user/resources/apply => app:/system_settings {"page":"system_settings"}
+propose_sleeper /v1/user/operations/G/sleepers/nap/wake => app:/sleepers?operation_id=G&sleeper=nap {"page":"sleepers","operation_id":"G","sleeper":"nap"}
+propose_mission /v1/user/operations/G%2F1/missions => app:/missions?operation_id=G%2F1&state=queued {"page":"missions","operation_id":"G/1","state":["queued"]}
+propose_mission /v1/user/operations/G%ZZ/missions => none
+propose_something_else /v1/user/operations/G/missions => none
+propose_mission /v1/user/operations/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx => none
