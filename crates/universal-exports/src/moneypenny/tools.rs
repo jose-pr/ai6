@@ -73,26 +73,6 @@ enum Plan {
     Guide(&'static str),
 }
 
-/// Shapes a route's answer for a tool's input.
-type Shape = fn(Value, &Map<String, Value>, routes::Limits) -> Value;
-
-/// A tool as Moneypenny sees it, and how it runs.
-pub(crate) struct Tool {
-    pub(crate) name: &'static str,
-    pub(crate) description: &'static str,
-    schema: fn() -> Value,
-    plan: fn(&Map<String, Value>, routes::Limits) -> Result<Plan, String>,
-    /// Shapes a route's answer for the input (a filter), before it is wrapped.
-    post: Option<Shape>,
-}
-
-impl Tool {
-    /// The JSON Schema of the tool's input.
-    pub(crate) fn schema(&self) -> Value {
-        (self.schema)()
-    }
-}
-
 /// What a tool call gives back to Moneypenny.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Outcome {
@@ -135,10 +115,6 @@ pub(crate) fn operation() -> (&'static str, Value) {
         "operation_id",
         text("The Operation, as the board or profile names it."),
     )
-}
-
-fn limit(description: &str) -> Value {
-    json!({"type": "integer", "description": description})
 }
 
 pub(crate) fn string<'a>(input: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
@@ -242,8 +218,6 @@ fn charge_page(charge: &Value) -> Value {
     }
 }
 
-mod more;
-
 /// A read tool's work, prepared before any route is called.
 struct Prepared {
     plan: Plan,
@@ -254,13 +228,10 @@ type Prepare = fn(&ToolCall, routes::Limits) -> Result<Prepared, String>;
 type ShapeFor<A> = fn(Value, &A, routes::Limits) -> Value;
 
 #[derive(Clone, Copy)]
-enum Arguments {
-    Typed {
-        listing: fn(&ReadTool) -> ToolInfo,
-        prepare: Prepare,
-        validate: fn(&ToolCall) -> Result<(), String>,
-    },
-    Legacy(&'static Tool),
+struct Arguments {
+    listing: fn(&ReadTool) -> ToolInfo,
+    prepare: Prepare,
+    validate: fn(&ToolCall) -> Result<(), String>,
 }
 
 #[derive(Clone, Copy)]
@@ -272,12 +243,7 @@ pub(crate) struct ReadTool {
 
 impl ReadTool {
     pub(crate) fn listing(&self) -> ToolInfo {
-        match self.arguments {
-            Arguments::Typed { listing, .. } => listing(self),
-            Arguments::Legacy(tool) => {
-                mcp::entry(tool.name, tool.description, tool.schema(), true, None)
-            }
-        }
+        (self.arguments.listing)(self)
     }
 
     #[cfg(test)]
@@ -286,27 +252,11 @@ impl ReadTool {
     }
 
     pub(crate) fn validate(&self, call: &ToolCall) -> Result<(), String> {
-        match self.arguments {
-            Arguments::Typed { validate, .. } => validate(call),
-            Arguments::Legacy(tool) => check(&tool.schema(), &mcp::input_of(call)?, "input"),
-        }
+        (self.arguments.validate)(call)
     }
 
     fn prepare(&self, call: &ToolCall, limits: routes::Limits) -> Result<Prepared, String> {
-        match self.arguments {
-            Arguments::Typed { prepare, .. } => prepare(call, limits),
-            Arguments::Legacy(tool) => {
-                let input = mcp::input_of(call)?;
-                check(&tool.schema(), &input, "input")?;
-                let input = input.as_object().expect("checked object");
-                let plan = (tool.plan)(input, limits)?;
-                let post = tool.post.map(|post| {
-                    let input = input.clone();
-                    Box::new(move |value| post(value, &input, limits)) as _
-                });
-                Ok(Prepared { plan, post })
-            }
-        }
+        (self.arguments.prepare)(call, limits)
     }
 }
 
@@ -327,7 +277,7 @@ macro_rules! read_tool {
         ReadTool {
             name: $name,
             description: $description,
-            arguments: Arguments::Typed {
+            arguments: Arguments {
                 listing: |tool| mcp::taking::<$args>(tool.name, tool.description, true, None),
                 prepare: |call, limits| prepare::<$args>(call, limits, $plan, $post),
                 validate: |call| mcp::arguments::<$args>(call).map(|_| ()),
@@ -336,17 +286,12 @@ macro_rules! read_tool {
     };
 }
 
+mod more;
+
 /// Every read tool, sorted by name so the list is the same on every call.
 pub(crate) fn read_tools() -> &'static [ReadTool] {
     static ALL: std::sync::LazyLock<Vec<ReadTool>> = std::sync::LazyLock::new(|| {
-        let mut all: Vec<ReadTool> = more::MORE
-            .iter()
-            .map(|tool| ReadTool {
-                name: tool.name,
-                description: tool.description,
-                arguments: Arguments::Legacy(tool),
-            })
-            .collect();
+        let mut all: Vec<ReadTool> = more::MORE.to_vec();
         all.extend_from_slice(READ_TOOLS);
         all.sort_by_key(|tool| tool.name);
         all

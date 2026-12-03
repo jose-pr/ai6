@@ -380,3 +380,28 @@ async fn page_tools_name_the_member_of_a_malformed_typed_argument() {
         );
     }
 }
+
+#[tokio::test]
+async fn more_read_tools_name_the_member_of_a_malformed_typed_argument() {
+    let served = served(AssistantConfig::default()).await;
+    let (_app, job) = accepted(&served, &served.viewer, "Hello.").await;
+    for (tool, input, member) in [
+        ("run", r#"{"run_id":7}"#, "run_id"),
+        ("document", r#"{"of":"nothing"}"#, "of"),
+        ("mission_search", r#"{"limit":-1}"#, "limit"),
+        ("principals", r#"{"ids":["a",7]}"#, "ids"),
+        (
+            "agents",
+            r#"{"operation_id":"G","scorecard":null}"#,
+            "scorecard",
+        ),
+    ] {
+        let reply = called(&served, &job.mcp_token, tool, input).await;
+        assert_eq!(reply["result"]["isError"], true, "{tool}: {reply}");
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.contains(&format!("the arguments of {tool}:")) && text.contains(member),
+            "{tool}: {text}"
+        );
+    }
+}
