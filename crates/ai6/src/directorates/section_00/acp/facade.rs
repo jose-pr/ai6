@@ -1,17 +1,29 @@
 //! The ACP agent side over an [`AgentHandler`]: [`AcpFacade`].
 
+use agent_client_protocol::schema::v1::{
+    AuthMethod, AuthMethodAgent, AuthenticateRequest, AuthenticateResponse, CancelNotification,
+    CloseSessionRequest, CloseSessionResponse, ContentBlock, ContentChunk, Cost,
+    CreateElicitationRequest, CreateElicitationResponse, ElicitationFormMode, ElicitationSchema,
+    ElicitationSessionScope, InitializeRequest, LoadSessionResponse, NewSessionRequest,
+    NewSessionResponse, PromptRequest, PromptResponse, ResumeSessionRequest, SessionNotification,
+    SessionUpdate, StopReason, ToolCall, ToolCallStatus, UsageUpdate,
+};
 use agent_client_protocol::{
     Agent, Client, ConnectTo, ConnectionTo, Error, Responder, UntypedMessage,
     on_receive_notification, on_receive_request,
 };
 use guatiao::library::{Object, ProviderError};
-use serde_json::{Map, Value, json};
+use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::{EVENT_NOTIFICATION, EVENTS_CAPABILITY, LAUNCH_META_KEY, LaunchMeta, ResumeMeta};
+use super::meta::sdk_meta;
+use super::{
+    AcpExtras, EVENT_NOTIFICATION, EventNotice, LaunchMeta, ResumeMeta, initialize_reply,
+    launch_of, read_params,
+};
 use crate::directorates::q::terminal::AgentTerminal;
 use crate::directorates::section_00::agent::AgentHandler;
 use coqui_acp_provider::{
@@ -23,7 +35,7 @@ pub type TerminalFactory =
     Arc<dyn Fn() -> Result<Object<dyn AgentTerminal>, ProviderError> + Send + Sync>;
 
 /// Judges the `_meta` of an `authenticate` request.
-pub type Credential = dyn Fn(&Map<String, Value>) -> bool + Send + Sync;
+pub type Credential = dyn Fn(&AcpExtras) -> bool + Send + Sync;
 
 /// A method every client must authenticate with before it opens or resumes a run.
 #[derive(Clone)]
@@ -55,7 +67,7 @@ struct Operation {
     launch: Mutex<Option<LaunchMeta>>,
     run: Mutex<Option<Arc<Object<dyn AgentSession>>>>,
     /// `session/prompt` calls the current turn has yet to answer.
-    pending: Mutex<Vec<Responder<Value>>>,
+    pending: Mutex<Vec<Responder<PromptResponse>>>,
     sink: Mutex<Option<ConnectionTo<Client>>>,
     client_elicits: bool,
     stop: AtomicBool,
@@ -127,8 +139,8 @@ impl AcpFacade {
         &self,
         session_id: &str,
         message: &str,
-        requested_schema: Value,
-    ) -> Option<Result<Value, String>> {
+        requested_schema: ElicitationSchema,
+    ) -> Option<Result<CreateElicitationResponse, String>> {
         let op = self
             .inner
             .operations
@@ -139,18 +151,13 @@ impl AcpFacade {
             return None;
         }
         let cx = op.sink.lock().ok().and_then(|sink| sink.clone())?;
-        let request = match UntypedMessage::new(
-            "elicitation/create",
-            json!({
-                "sessionId": session_id,
-                "mode": "form",
-                "message": message,
-                "requestedSchema": requested_schema,
-            }),
-        ) {
-            Ok(req) => req,
-            Err(error) => return Some(Err(error.to_string())),
-        };
+        let request = CreateElicitationRequest::new(
+            ElicitationFormMode::new(
+                ElicitationSessionScope::new(session_id.to_owned()),
+                requested_schema,
+            ),
+            message,
+        );
         Some(
             futures::executor::block_on(cx.send_request(request).block_task())
                 .map_err(|error| error.to_string()),
@@ -173,7 +180,7 @@ impl AcpFacade {
                         .name("ai6-facade")
                         .on_receive_request(
                             async move |message: UntypedMessage,
-                                        responder: Responder<Value>,
+                                        responder: Responder,
                                         cx: ConnectionTo<Client>| {
                                 handle_request(
                                     &for_requests,
@@ -201,41 +208,33 @@ impl AcpFacade {
     }
 }
 
-fn text_of(params: &Value) -> String {
+pub(crate) fn prompt_text(params: PromptRequest) -> String {
     params
-        .get("prompt")
-        .and_then(Value::as_array)
-        .map(|blocks| {
-            blocks
-                .iter()
-                .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
-                .filter_map(|block| block.get("text").and_then(Value::as_str))
-                .collect::<Vec<_>>()
-                .join("\n\n")
+        .prompt
+        .into_iter()
+        .filter_map(|block| match block {
+            ContentBlock::Text(text) => Some(text.text),
+            _ => None,
         })
-        .unwrap_or_default()
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
-fn meta_of<T: serde::de::DeserializeOwned>(params: &Value) -> Result<T, Error> {
-    let raw = params
-        .get("_meta")
-        .and_then(|meta| meta.get(LAUNCH_META_KEY))
-        .ok_or_else(|| {
-            Error::invalid_params().data(format!("the request needs _meta[{LAUNCH_META_KEY}]"))
-        })?;
-    serde_json::from_value(raw.clone())
-        .map_err(|error| Error::invalid_params().data(format!("{LAUNCH_META_KEY}: {error}")))
+pub(crate) fn reply<T: Serialize>(responder: Responder, response: Result<T, Error>) {
+    let response = response.and_then(|value| {
+        serde_json::to_value(value).map_err(|error| Error::internal_error().data(error.to_string()))
+    });
+    let _ = match response {
+        Ok(value) => responder.respond(value),
+        Err(error) => responder.respond_with_error(error),
+    };
 }
 
 fn failure(error: &ProviderError) -> Error {
     Error::internal_error().data(error.to_string())
 }
 
-fn operation(inner: &Inner, params: &Value) -> Result<Arc<Operation>, Error> {
-    let id = params
-        .get("sessionId")
-        .and_then(Value::as_str)
-        .ok_or_else(Error::invalid_params)?;
+fn operation(inner: &Inner, id: &str) -> Result<Arc<Operation>, Error> {
     inner
         .operations
         .lock()
@@ -246,41 +245,55 @@ fn operation(inner: &Inner, params: &Value) -> Result<Arc<Operation>, Error> {
 
 fn handle_request(
     inner: &Arc<Inner>,
-    authenticated: &Arc<AtomicBool>,
-    client_elicits: &Arc<AtomicBool>,
+    authenticated: &AtomicBool,
+    client_elicits: &AtomicBool,
     message: UntypedMessage,
-    responder: Responder<Value>,
+    responder: Responder,
     cx: ConnectionTo<Client>,
 ) {
-    let method = message.method().to_owned();
-    let params = message.params().clone();
-    let outcome = match method.as_str() {
-        "initialize" => Ok(initialize(inner, client_elicits, &params)),
-        "authenticate" => authenticate(inner, authenticated, &params),
-        _ if !authenticated.load(Ordering::SeqCst) => Err(Error::auth_required()),
-        "session/new" => new_run(inner, client_elicits.load(Ordering::SeqCst), &params, &cx),
-        "session/prompt" => {
-            return prompt(inner, &params, responder, cx);
+    match message.method() {
+        "initialize" => {
+            let declares_form = read_params::<InitializeRequest>(&message)
+                .ok()
+                .and_then(|request| request.client_capabilities.elicitation)
+                .is_some_and(|elicitation| elicitation.form.is_some());
+            client_elicits.store(declares_form, Ordering::SeqCst);
+            let methods = inner
+                .auth
+                .iter()
+                .map(|auth| {
+                    AuthMethod::Agent(AuthMethodAgent::new(auth.method.clone(), auth.name.clone()))
+                })
+                .collect();
+            reply(responder, Ok(initialize_reply("ai6", methods)));
         }
-        "session/resume" | "session/load" => {
-            return resume(inner, &params, responder, cx);
+        "authenticate" => reply(responder, authenticate(inner, authenticated, &message)),
+        _ if !authenticated.load(Ordering::SeqCst) => {
+            let _ = responder.respond_with_error(Error::auth_required());
         }
-        "session/close" => {
-            return close(inner, &params, responder);
+        "session/new" => reply(
+            responder,
+            read_params(&message).and_then(|params| {
+                new_run(inner, client_elicits.load(Ordering::SeqCst), params, &cx)
+            }),
+        ),
+        "session/prompt" => prompt(inner, &message, responder.cast(), cx),
+        "session/resume" | "session/load" => resume(inner, &message, responder.cast(), cx),
+        "session/close" => close(inner, &message, responder.cast()),
+        _ => {
+            let _ = responder.respond_with_error(Error::method_not_found());
         }
-        _ => Err(Error::method_not_found()),
-    };
-    let _ = match outcome {
-        Ok(value) => responder.respond(value),
-        Err(error) => responder.respond_with_error(error),
-    };
+    }
 }
 
 fn handle_notification(inner: &Arc<Inner>, message: &UntypedMessage) {
     if message.method() != "session/cancel" {
         return;
     }
-    let Ok(operation) = operation(inner, message.params()) else {
+    let Ok(cancel) = read_params::<CancelNotification>(message) else {
+        return;
+    };
+    let Ok(operation) = operation(inner, &cancel.session_id.0) else {
         return;
     };
     std::thread::spawn(move || {
@@ -288,44 +301,39 @@ fn handle_notification(inner: &Arc<Inner>, message: &UntypedMessage) {
             let _ = run.interrupt();
         }
         answer_all(&operation, |responder| {
-            responder.respond(json!({"stopReason": "cancelled"}))
+            responder.respond(PromptResponse::new(StopReason::Cancelled))
         });
     });
 }
 
-fn initialize(inner: &Inner, client_elicits: &AtomicBool, params: &Value) -> Value {
-    let declares_form = params
-        .pointer("/clientCapabilities/elicitation/form")
-        .is_some_and(Value::is_object);
-    client_elicits.store(declares_form, Ordering::SeqCst);
-    let methods = inner
-        .auth
-        .iter()
-        .map(|auth| json!({"id": auth.method, "name": auth.name}))
-        .collect::<Vec<_>>();
-    json!({
-        "protocolVersion": 1,
-        "agentCapabilities": {
-            "loadSession": true,
-            "promptCapabilities": {},
-            "mcpCapabilities": {"http": false, "sse": false},
-            "sessionCapabilities": {"resume": {}, "close": {}},
-            "_meta": {EVENTS_CAPABILITY: true},
-        },
-        "authMethods": methods,
-        "agentInfo": {"name": "ai6", "version": env!("CARGO_PKG_VERSION")},
-    })
-}
-
-fn authenticate(inner: &Inner, authenticated: &AtomicBool, params: &Value) -> Result<Value, Error> {
+fn authenticate(
+    inner: &Inner,
+    authenticated: &AtomicBool,
+    message: &UntypedMessage,
+) -> Result<AuthenticateResponse, Error> {
     let Some(auth) = &inner.auth else {
-        return Ok(json!({}));
+        return Ok(AuthenticateResponse::new());
     };
-    let method = params.get("methodId").and_then(Value::as_str);
-    let meta = params.get("_meta").and_then(Value::as_object);
-    if method == Some(auth.method.as_str()) && meta.is_some_and(|meta| (auth.check)(meta)) {
+    let accepted = read_params::<AuthenticateRequest>(message)
+        .ok()
+        .is_some_and(|request| {
+            request.method_id.0.as_ref() == auth.method
+                && request
+                    .meta
+                    .and_then(|meta| {
+                        meta.into_iter()
+                            .map(|(key, raw)| {
+                                crate::wire::OpaqueJson::capture(raw)
+                                    .ok()
+                                    .map(|body| (key, body))
+                            })
+                            .collect::<Option<AcpExtras>>()
+                    })
+                    .is_some_and(|extras| (auth.check)(&extras))
+        });
+    if accepted {
         authenticated.store(true, Ordering::SeqCst);
-        Ok(json!({}))
+        Ok(AuthenticateResponse::new())
     } else {
         Err(Error::auth_required().data("the credential was not accepted"))
     }
@@ -334,15 +342,11 @@ fn authenticate(inner: &Inner, authenticated: &AtomicBool, params: &Value) -> Re
 fn new_run(
     inner: &Arc<Inner>,
     client_elicits: bool,
-    params: &Value,
+    params: NewSessionRequest,
     cx: &ConnectionTo<Client>,
-) -> Result<Value, Error> {
-    let launch: LaunchMeta = meta_of(params)?;
-    let cwd = params
-        .get("cwd")
-        .and_then(Value::as_str)
-        .ok_or_else(Error::invalid_params)?
-        .to_owned();
+) -> Result<NewSessionResponse, Error> {
+    let launch: LaunchMeta = launch_of(params.meta.as_ref())?;
+    let cwd = params.cwd.to_string_lossy().into_owned();
     let id = uuid::Uuid::new_v4().to_string();
     let operation = Arc::new(Operation {
         id: id.clone(),
@@ -359,23 +363,25 @@ fn new_run(
         .lock()
         .map_err(|_| Error::internal_error())?
         .insert(id.clone(), operation);
-    Ok(json!({"sessionId": id}))
+    Ok(NewSessionResponse::new(id))
 }
 
 fn prompt(
     inner: &Arc<Inner>,
-    params: &Value,
-    responder: Responder<Value>,
+    message: &UntypedMessage,
+    responder: Responder<PromptResponse>,
     cx: ConnectionTo<Client>,
 ) {
-    let operation = match operation(inner, params) {
-        Ok(operation) => operation,
+    let (operation, params) = match read_params::<PromptRequest>(message)
+        .and_then(|params| Ok((operation(inner, &params.session_id.0)?, params)))
+    {
+        Ok(parsed) => parsed,
         Err(error) => {
             let _ = responder.respond_with_error(error);
             return;
         }
     };
-    let text = text_of(params);
+    let text = prompt_text(params);
     if let Ok(mut sink) = operation.sink.lock() {
         *sink = Some(cx);
     }
@@ -488,19 +494,16 @@ fn hold(inner: &Inner, run: &Arc<Object<dyn AgentSession>>) -> Result<Vec<AgentE
 
 fn resume(
     inner: &Arc<Inner>,
-    params: &Value,
-    responder: Responder<Value>,
+    message: &UntypedMessage,
+    responder: Responder<LoadSessionResponse>,
     cx: ConnectionTo<Client>,
 ) {
     let inner = inner.clone();
-    let params = params.clone();
+    let params = read_params::<ResumeSessionRequest>(message);
     std::thread::spawn(move || {
         let outcome = (|| {
-            let id = params
-                .get("sessionId")
-                .and_then(Value::as_str)
-                .ok_or_else(Error::invalid_params)?
-                .to_owned();
+            let params = params?;
+            let id = params.session_id.0.to_string();
             if let Some(live) = inner
                 .operations
                 .lock()
@@ -510,20 +513,16 @@ fn resume(
                 if let Ok(mut sink) = live.sink.lock() {
                     *sink = Some(cx.clone());
                 }
-                return Ok(json!({}));
+                return Ok(LoadSessionResponse::new());
             }
-            let mut meta: ResumeMeta = meta_of(&params)?;
+            let mut meta: ResumeMeta = launch_of(params.meta.as_ref())?;
             // Under a gate its message goes once the hook is in force, as the first message of a start does.
             let held = if inner.gate.is_some() {
                 meta.message.take()
             } else {
                 None
             };
-            let cwd = params
-                .get("cwd")
-                .and_then(Value::as_str)
-                .ok_or_else(Error::invalid_params)?
-                .to_owned();
+            let cwd = params.cwd.to_string_lossy().into_owned();
             let terminal = (inner.terminal)().map_err(|error| failure(&error))?;
             let run = inner
                 .handler
@@ -551,7 +550,7 @@ fn resume(
                 run.send_message(AgentMessage { text })
                     .map_err(|error| failure(&error))?;
             }
-            Ok(json!({}))
+            Ok(LoadSessionResponse::new())
         })();
         let _ = match outcome {
             Ok(value) => responder.respond(value),
@@ -560,8 +559,10 @@ fn resume(
     });
 }
 
-fn close(inner: &Arc<Inner>, params: &Value, responder: Responder<Value>) {
-    let operation = match operation(inner, params) {
+fn close(inner: &Arc<Inner>, message: &UntypedMessage, responder: Responder<CloseSessionResponse>) {
+    let operation = match read_params::<CloseSessionRequest>(message)
+        .and_then(|params| operation(inner, &params.session_id.0))
+    {
         Ok(operation) => operation,
         Err(error) => {
             let _ = responder.respond_with_error(error);
@@ -577,16 +578,19 @@ fn close(inner: &Arc<Inner>, params: &Value, responder: Responder<Value>) {
             operations.remove(&operation.id);
         }
         answer_all(&operation, |responder| {
-            responder.respond(json!({"stopReason": "cancelled"}))
+            responder.respond(PromptResponse::new(StopReason::Cancelled))
         });
         let _ = match closed {
-            Ok(()) => responder.respond(json!({})),
+            Ok(()) => responder.respond(CloseSessionResponse::new()),
             Err(error) => responder.respond_with_error(failure(&error)),
         };
     });
 }
 
-fn answer_all(operation: &Operation, answer: impl Fn(Responder<Value>) -> Result<(), Error>) {
+fn answer_all(
+    operation: &Operation,
+    answer: impl Fn(Responder<PromptResponse>) -> Result<(), Error>,
+) {
     let pending = operation
         .pending
         .lock()
@@ -653,30 +657,31 @@ fn attach(
 
 /// A terminal event answers the prompts waiting on the turn.
 fn end_turn(operation: &Operation, provider: &Option<String>, event: &AgentEvent) {
-    let meta = json!({"providerId": provider});
-    match event.kind.as_str() {
-        "completed" => answer_all(operation, |responder| {
-            responder.respond(json!({"stopReason": "end_turn", "_meta": meta}))
-        }),
-        LIMIT_EVENT => answer_all(operation, |responder| {
-            responder.respond(json!({"stopReason": "refusal", "_meta": meta}))
-        }),
-        CANCELLED_EVENT => answer_all(operation, |responder| {
-            responder.respond(json!({"stopReason": "cancelled", "_meta": meta}))
-        }),
-        "blocked" if event.text.as_deref() == Some(TURN_CANCELLED) => {
-            answer_all(operation, |responder| {
-                responder.respond(json!({"stopReason": "cancelled", "_meta": meta}))
-            });
-        }
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct TurnMeta<'a> {
+        provider_id: Option<&'a str>,
+    }
+    let reason = match event.kind.as_str() {
+        "completed" => StopReason::EndTurn,
+        LIMIT_EVENT => StopReason::Refusal,
+        CANCELLED_EVENT => StopReason::Cancelled,
+        "blocked" if event.text.as_deref() == Some(TURN_CANCELLED) => StopReason::Cancelled,
         "failed" | "blown" => {
             let text = event.text.clone().unwrap_or_else(|| event.kind.clone());
             answer_all(operation, |responder| {
                 responder.respond_with_error(Error::internal_error().data(text.clone()))
             });
+            return;
         }
-        _ => {}
-    }
+        _ => return,
+    };
+    let meta = sdk_meta(&TurnMeta {
+        provider_id: provider.as_deref(),
+    })
+    .expect("provider metadata serializes");
+    let response = PromptResponse::new(reason).meta(meta);
+    answer_all(operation, |responder| responder.respond(response.clone()));
 }
 
 /// Sends `event` as [`EVENT_NOTIFICATION`] and as the standard updates ACP has for it; no
@@ -685,56 +690,44 @@ fn notify(operation: &Operation, provider: &Option<String>, event: Option<&Agent
     let Some(cx) = operation.sink.lock().ok().and_then(|sink| sink.clone()) else {
         return;
     };
-    let send = |method: &str, params: Value| {
-        if let Ok(message) = UntypedMessage::new(method, params) {
-            let _ = cx.send_notification(message);
-        }
-    };
-    send(
+    if let Ok(message) = UntypedMessage::new(
         EVENT_NOTIFICATION,
-        json!({
-            "sessionId": operation.id,
-            "providerId": provider,
-            "event": event,
-        }),
-    );
+        EventNotice {
+            session_id: &operation.id,
+            provider_id: provider.as_deref(),
+            event,
+        },
+    ) {
+        let _ = cx.send_notification(message);
+    }
     let Some(event) = event else {
         return;
     };
-    let update = |update: Value| json!({"sessionId": operation.id, "update": update});
+    let send = |update| {
+        let _ = cx.send_notification(SessionNotification::new(operation.id.clone(), update));
+    };
     if event.kind == "text"
         && let Some(text) = &event.text
     {
-        send(
-            "session/update",
-            update(json!({
-                "sessionUpdate": "agent_message_chunk",
-                "content": {"type": "text", "text": text},
-            })),
-        );
+        send(SessionUpdate::AgentMessageChunk(ContentChunk::new(
+            ContentBlock::from(text.clone()),
+        )));
     }
     for tool in &event.tools {
-        send(
-            "session/update",
-            update(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": uuid::Uuid::new_v4().to_string(),
-                "title": tool,
-                "status": "in_progress",
-            })),
-        );
+        send(SessionUpdate::ToolCall(
+            ToolCall::new(uuid::Uuid::new_v4().to_string(), tool.clone())
+                .status(ToolCallStatus::InProgress),
+        ));
     }
     if let Some(usage) = crate::directorates::medical::usage::spend_of(event)
         && let Some(cost) = usage.cost_micro_usd.filter(|cost| *cost > 0)
     {
-        send(
-            "session/update",
-            update(json!({
-                "sessionUpdate": "usage_update",
-                "used": usage.input + usage.output + usage.cache_read + usage.cache_write,
-                "size": 0,
-                "cost": {"amount": cost as f64 / 1_000_000.0, "currency": "USD"},
-            })),
-        );
+        send(SessionUpdate::UsageUpdate(
+            UsageUpdate::new(
+                usage.input + usage.output + usage.cache_read + usage.cache_write,
+                0,
+            )
+            .cost(Cost::new(cost as f64 / 1_000_000.0, "USD")),
+        ));
     }
 }

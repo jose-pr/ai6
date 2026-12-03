@@ -90,6 +90,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - The field runner reports invalid handler settings when a launch supplies a non-object
   configuration. A null or omitted configuration still selects the provider defaults.
+- The ACP facade and field runner return invalid-parameters errors for malformed prompt
+  bodies, such as a string in place of the list of content blocks.
 
 - A gateway token (`anthropic-auth-token`) account's rate limits are read from the address its Runs send requests to (`ANTHROPIC_BASE_URL`, or the account's `base_url`), never from Anthropic's own; a token that names no address is not read and says `no endpoint`. A Codex key is read from its `openai_base_url` the same way.
 - A script library may not declare `account_provider` (the kind is handed an account's credential): it is refused under every profile that checks, with the reason; only a native library serves it.

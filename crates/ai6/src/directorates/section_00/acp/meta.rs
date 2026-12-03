@@ -3,6 +3,13 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use agent_client_protocol::schema::ProtocolVersion;
+use agent_client_protocol::schema::v1::{
+    AuthMethod, Implementation, McpCapabilities, Meta, SessionCapabilities,
+    SessionCloseCapabilities, SessionResumeCapabilities,
+};
+use agent_client_protocol::{Error, UntypedMessage};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::LAUNCH_META_KEY;
@@ -428,4 +435,80 @@ impl AcpMeta {
     pub fn resume(&mut self, resume: ResumeMeta) {
         self.launch = Some(LaunchExtension::Resume(Box::new(resume)));
     }
+}
+
+/// Materializes typed metadata for the SDK's namespaced extension map.
+pub(crate) fn sdk_meta(value: &impl Serialize) -> serde_json::Result<Meta> {
+    Meta::deserialize(serde_json::to_value(value)?)
+}
+
+pub(crate) fn launch_of<T: DeserializeOwned>(meta: Option<&Meta>) -> Result<T, Error> {
+    let raw = meta
+        .and_then(|meta| meta.get(LAUNCH_META_KEY))
+        .ok_or_else(|| {
+            Error::invalid_params().data(format!("the request needs _meta[{LAUNCH_META_KEY}]"))
+        })?;
+    T::deserialize(raw)
+        .map_err(|error| Error::invalid_params().data(format!("{LAUNCH_META_KEY}: {error}")))
+}
+
+/// Parses an SDK envelope at the dispatch point for its method.
+pub(crate) fn read_params<T: DeserializeOwned>(message: &UntypedMessage) -> Result<T, Error> {
+    T::deserialize(message.params())
+        .map_err(|error| Error::invalid_params().data(error.to_string()))
+}
+
+/// The facade and runner advertise the same ACP capabilities. The SDK includes
+/// additional default capability fields, so the wire view selects the original
+/// fields while using SDK types for the capabilities that go on the wire.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct InitializeReply {
+    protocol_version: ProtocolVersion,
+    agent_capabilities: Capabilities,
+    auth_methods: Vec<AuthMethod>,
+    agent_info: Implementation,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Capabilities {
+    load_session: bool,
+    prompt_capabilities: NoPromptCapabilities,
+    mcp_capabilities: McpCapabilities,
+    session_capabilities: SessionCapabilities,
+    #[serde(rename = "_meta")]
+    meta: AcpMeta,
+}
+
+#[derive(Serialize)]
+struct NoPromptCapabilities {}
+
+pub(crate) fn initialize_reply(name: &str, auth_methods: Vec<AuthMethod>) -> InitializeReply {
+    InitializeReply {
+        protocol_version: ProtocolVersion::V1,
+        agent_capabilities: Capabilities {
+            load_session: true,
+            prompt_capabilities: NoPromptCapabilities {},
+            mcp_capabilities: McpCapabilities::new(),
+            session_capabilities: SessionCapabilities::new()
+                .resume(SessionResumeCapabilities::new())
+                .close(SessionCloseCapabilities::new()),
+            meta: AcpMeta {
+                events: Some(true),
+                ..AcpMeta::default()
+            },
+        },
+        auth_methods,
+        agent_info: Implementation::new(name, env!("CARGO_PKG_VERSION")),
+    }
+}
+
+/// The part of the AI6 event notification sent for both a start marker and a Run event.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EventNotice<'a> {
+    pub session_id: &'a str,
+    pub provider_id: Option<&'a str>,
+    pub event: Option<&'a coqui_acp_provider::AgentEvent>,
 }

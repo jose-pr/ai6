@@ -380,6 +380,34 @@ fn typed_boundary_runner_rejects_non_object_handler_settings() {
 }
 
 #[test]
+fn typed_boundary_facade_rejects_a_malformed_prompt_before_start() {
+    let (facade, log) = facade(vec![event("completed", None)]);
+    let (agent_end, client_end) = duplex();
+    facade.serve(agent_end);
+    let meta = serde_json::to_value(LaunchMeta::from_start(&start())).unwrap();
+    let result =
+        futures::executor::block_on(Client.builder().connect_with(client_end, async move |cx| {
+            let opened = raw_call(
+                &cx,
+                "session/new",
+                json!({"cwd":"/work", "mcpServers":[], "_meta":{LAUNCH_META_KEY:meta}}),
+            )
+            .await?;
+            raw_call(
+                &cx,
+                "session/prompt",
+                json!({"sessionId":opened["sessionId"], "prompt":"invalid"}),
+            )
+            .await
+        }));
+    assert_eq!(
+        result.expect_err("the malformed prompt was accepted").code,
+        agent_client_protocol::ErrorCode::InvalidParams,
+    );
+    assert!(log.starts.lock().unwrap().is_empty());
+}
+
+#[test]
 fn typed_boundary_metadata_retains_peer_keys_and_handler_settings() {
     use ai6::directorates::section_00::acp::{AcpMeta, HandlerSpec, LaunchExtension};
 
@@ -1271,7 +1299,15 @@ fn elicit_once(
                         "properties": {"env": {"type": "string", "enum": ["staging", "prod"]}},
                         "required": ["env"]
                     });
-                    let _ = done_tx.send(asking.elicit_form(&id, "Deploy target?", schema));
+                    let _ = done_tx.send(
+                        asking
+                            .elicit_form(
+                                &id,
+                                "Deploy target?",
+                                serde_json::from_value(schema).unwrap(),
+                            )
+                            .map(|result| result.map(|value| serde_json::to_value(value).unwrap())),
+                    );
                 });
                 Ok(done.await.unwrap())
             })
