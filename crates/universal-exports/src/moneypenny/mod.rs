@@ -54,6 +54,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use ai6::wire::OpaqueJson;
 use ai6::{
     AssistantChange, AssistantCommand, AssistantCommit, AssistantEvent, AssistantGatewayLimits,
     AssistantJob, AssistantLimits, AssistantReach, AssistantReport, AssistantSettings,
@@ -68,7 +69,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, broadcast};
 use uuid::Uuid;
@@ -84,6 +85,21 @@ use store::{Bounds, Conversation, Entry, EntryData, Event, Pending, Role, Store,
 struct CommitBody<'a> {
     message: &'a str,
     files: &'a std::collections::BTreeMap<String, Option<String>>,
+}
+
+/// The Missions page route of a Mission a confirmed proposal queued.
+#[derive(Serialize)]
+struct MissionPage<'a> {
+    page: &'static str,
+    operation_id: &'a str,
+    mission_id: &'a str,
+}
+
+/// Whether the person holds `cable.send` and `cable.read`, as the Station is told.
+#[derive(Serialize)]
+pub(crate) struct CableStanding {
+    send: bool,
+    read: bool,
 }
 
 /// The digest a publish proposal's request names.
@@ -511,7 +527,7 @@ struct Executed {
     /// A new password, which only the app is told.
     secret: Option<String>,
     /// The page a queued Mission reopens.
-    receipt: Option<Value>,
+    receipt: Option<OpaqueJson>,
     /// Whether the route answered `200` and held the change instead of making it.
     held: bool,
 }
@@ -858,7 +874,7 @@ impl Assistant {
         conversation_id: &str,
         person_id: &str,
         text: &str,
-        route: Option<&Value>,
+        route: Option<&OpaqueJson>,
         images: &[images::AppImage],
     ) -> Result<(), (&'static str, String)> {
         // A job carries the message whole or not at all: the smaller bound applies.
@@ -2125,16 +2141,25 @@ impl Assistant {
         )
         .await?;
         match tools::route(gateway, token, &proposal.draft.call).await {
-            Ok((status, mut value)) if status.is_success() => {
+            Ok((status, value)) if status.is_success() => {
+                let value = OpaqueJson::capture(value).expect("a route's answer is JSON");
+                let mut answer = value.clone().decode::<tools::Fields>().ok();
                 // A password made for an account goes to the person's app only, never into
                 // what she reads.
                 let secret = (proposal.tool == "propose_account_change")
-                    .then(|| value.as_object_mut()?.remove("secret"))
+                    .then(|| answer.as_mut()?.remove("secret"))
                     .flatten()
-                    .and_then(|secret| secret.as_str().map(str::to_owned));
+                    .and_then(|secret| tools::text(&secret));
+                let value = answer.as_ref().map_or(value, |answer| {
+                    OpaqueJson::capture(answer).expect("members are written as JSON")
+                });
                 // A route that answers 200 with `applied: false` held the change: a preview, not a
                 // change.
-                let held = value.get("applied").and_then(Value::as_bool) == Some(false);
+                let held = answer
+                    .as_ref()
+                    .and_then(|answer| answer.get("applied"))
+                    .and_then(tools::read::<bool>)
+                    == Some(false);
                 let shown = format!(
                     "AI6 answered {}{}: {}",
                     status.as_u16(),
@@ -2148,9 +2173,15 @@ impl Assistant {
                 // The Mission is named by what AI6 answered, never by what she wrote.
                 let receipt = (proposal.tool == "propose_mission")
                     .then(|| {
-                        let mission = value.get("mission_id")?.as_str()?;
-                        let operation = value.get("operation_id")?.as_str()?;
-                        Some(json!({"page": "missions", "operation_id": operation, "mission_id": mission}))
+                        let mission = answer.as_ref()?.get("mission_id").and_then(tools::text)?;
+                        let operation =
+                            answer.as_ref()?.get("operation_id").and_then(tools::text)?;
+                        OpaqueJson::capture(MissionPage {
+                            page: "missions",
+                            operation_id: &operation,
+                            mission_id: &mission,
+                        })
+                        .ok()
                     })
                     .flatten();
                 Ok(Executed {
@@ -2684,8 +2715,8 @@ pub(crate) fn recap_with_heading(
 
 /// The line that tells Moneypenny which app page the person was on when they sent a message:
 /// the route in its link form, percent-encoded, or nothing when it is not a route.
-fn page_line(route: &Value, limits: routes::Limits) -> Option<String> {
-    let route = routes::Route::from_json(route, limits).ok()?;
+fn page_line(route: &OpaqueJson, limits: routes::Limits) -> Option<String> {
+    let route = routes::Route::from_opaque(route, limits).ok()?;
     Some(format!("[App page: {}]", route.to_uri()))
 }
 
@@ -2875,7 +2906,7 @@ enum FromApp {
     Message {
         text: String,
         #[serde(default)]
-        route: Option<Value>,
+        route: Option<OpaqueJson>,
         #[serde(default)]
         images: Vec<images::AppImage>,
     },
@@ -3248,7 +3279,7 @@ pub(crate) async fn cable_standing(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Query(query): Query<StandingQuery>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Json<CableStanding>, ApiError> {
     gateway.authenticate_station(bearer(&headers)?)?;
     let assistant = gateway.assistant().ok_or_else(ApiError::not_found)?;
     assistant.run_by(&query.station, &query.conversation)?;
@@ -3268,7 +3299,7 @@ pub(crate) async fn cable_standing(
             .cable_permissions(&gateway, &query.conversation, &query.operation)
             .await
     };
-    Ok(Json(json!({"send": send, "read": read})))
+    Ok(Json(CableStanding { send, read }))
 }
 
 #[derive(Deserialize)]

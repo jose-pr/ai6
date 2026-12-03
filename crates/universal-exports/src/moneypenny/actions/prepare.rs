@@ -4,92 +4,18 @@
 
 use ai6::wire::OpaqueJson;
 use axum::http::{Method, StatusCode};
-use serde::de::{DeserializeOwned, MapAccess, Visitor};
-use serde::ser::SerializeMap;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
 use super::more::{GreenInkDecision, ReportChange};
 use super::{Call, Draft, Guard, Named, Preview};
 use crate::Gateway;
 use crate::moneypenny::gateway_limits;
-use crate::moneypenny::tools::{self, Outcome};
+use crate::moneypenny::tools::{self, Fields, Outcome, read, text};
 
 /// Why nothing was proposed, for her to tell the person.
 fn refused(why: impl std::fmt::Display) -> Outcome {
     Outcome::error(format!("Nothing was proposed: {why}"))
-}
-
-/// The members of a record body the person is shown or a route replies with, in the order they
-/// were written. The values are the record's own, which AI6 shows and forwards but does not
-/// interpret here.
-#[derive(Debug, Default, Clone, PartialEq)]
-struct Fields(Vec<(String, OpaqueJson)>);
-
-impl Fields {
-    fn get(&self, name: &str) -> Option<&OpaqueJson> {
-        self.0
-            .iter()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value)
-    }
-
-    fn insert(&mut self, name: &str, value: impl Serialize) {
-        let value = OpaqueJson::capture(value).expect("a body member is written as JSON");
-        match self.0.iter_mut().find(|(key, _)| key == name) {
-            Some((_, held)) => *held = value,
-            None => self.0.push((name.to_owned(), value)),
-        }
-    }
-
-    /// The member `name` when it is text.
-    fn word(&self, name: &str) -> Option<String> {
-        self.get(name).and_then(text)
-    }
-}
-
-impl Serialize for Fields {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(Some(self.0.len()))?;
-        for (key, value) in &self.0 {
-            map.serialize_entry(key, value)?;
-        }
-        map.end()
-    }
-}
-
-impl<'de> Deserialize<'de> for Fields {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Members;
-        impl<'de> Visitor<'de> for Members {
-            type Value = Fields;
-
-            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str("an object")
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Fields, A::Error> {
-                let mut fields = Fields::default();
-                while let Some((key, value)) = map.next_entry::<String, OpaqueJson>()? {
-                    match fields.0.iter_mut().find(|(held, _)| *held == key) {
-                        Some((_, held)) => *held = value,
-                        None => fields.0.push((key, value)),
-                    }
-                }
-                Ok(fields)
-            }
-        }
-        deserializer.deserialize_map(Members)
-    }
-}
-
-/// `value` as the type a route documents, or `None` when it is not one.
-fn read<T: DeserializeOwned>(value: &OpaqueJson) -> Option<T> {
-    value.clone().decode().ok()
-}
-
-/// `value` as text, or `None` when it is something else.
-fn text(value: &OpaqueJson) -> Option<String> {
-    read(value)
 }
 
 /// The text members of a list `value`, and none when it is not a list.

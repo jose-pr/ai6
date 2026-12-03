@@ -477,6 +477,11 @@ impl Route {
         RouteFields::read(BTreeMap::deserialize(json)).and_then(|route| route.checked(limits))
     }
 
+    /// Parses and checks a route carried as an opaque payload.
+    pub(crate) fn from_opaque(json: &OpaqueJson, limits: Limits) -> Result<Self, String> {
+        RouteFields::read(json.clone().decode()).and_then(|route| route.checked(limits))
+    }
+
     /// The checked route used by conversation entries and receipts.
     pub(crate) fn view(&self) -> ai6::wire::assistant_events::RouteView {
         use ai6::wire::assistant_events::{RouteValue, RouteView};

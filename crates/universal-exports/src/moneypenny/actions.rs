@@ -79,7 +79,7 @@ pub(crate) struct Proposal {
     pub(crate) result: Option<String>,
     /// The Mission a confirmed `propose_mission` queued, as a Missions route: the receipt
     /// that reopens it. Set only from the answer of the request the person confirmed.
-    pub(crate) receipt: Option<Value>,
+    pub(crate) receipt: Option<OpaqueJson>,
     /// A commit a Station makes once the person confirms, in place of `draft.call`, which then
     /// only describes it.
     pub(crate) work: Option<ai6::AssistantCommit>,
@@ -200,7 +200,7 @@ impl Proposal {
     pub(crate) fn shown(&self) -> ai6::wire::assistant_events::ProposalCard {
         use ai6::wire::assistant_events::{ProposalCard, ProposedRequest};
         let receipt = self.receipt.as_ref().and_then(|receipt| {
-            super::routes::Route::from_json(receipt, super::routes::Limits::default()).ok()
+            super::routes::Route::from_opaque(receipt, super::routes::Limits::default()).ok()
         });
         let opens = receipt
             .as_ref()
