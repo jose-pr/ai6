@@ -6,7 +6,11 @@
 
 ai6::guatiao::providers!(AcpHandler);
 
-use agent_client_protocol::schema::v1::{HttpHeader, McpServer, McpServerHttp, McpServerStdio};
+use agent_client_protocol::schema::v1::{
+    HttpHeader, McpServer, McpServerHttp, McpServerStdio, SessionConfigKind, SessionConfigOption,
+    SessionConfigOptionCategory, SessionConfigSelectOption, SessionConfigSelectOptions,
+    SessionModeState,
+};
 use std::collections::BTreeMap;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -53,6 +57,7 @@ pub struct AcpSettings {
     /// A table passed beside AI6's launch data as `session/new._meta` (an adapter's options).
     #[schema(section = "agent")]
     #[map(with = ::ai6::guatiao_serde::adapt::object, default)]
+    // typed-boundary: free-form an adapter's own `session/new._meta` keys, sent on unchanged
     pub meta: Map<String, Value>,
     /// The config option id for the model; default: the option of category `model`, else `model`.
     #[schema(section = "agent")]
@@ -413,6 +418,7 @@ impl AcpHandler {
                 launch.loadout,
                 launch.working_directory,
             )?,
+            // typed-boundary: free-form the same `_meta` table, handed to the protocol's own type
             meta: serde::Deserialize::deserialize(serde_json::Value::Object(settings.meta.clone()))
                 .map_err(|error| refuse(format!("invalid ACP metadata: {error}")))?,
             model: launch.model.cloned(),
@@ -475,33 +481,54 @@ fn wait_of(ms: u64) -> Option<Duration> {
     (ms != UNBOUNDED_MS).then(|| Duration::from_millis(ms))
 }
 
-/// One value of a select option, from its entry's `value`, `name` and `description`.
-fn choice_of(entry: &Value) -> Option<ChoiceInfo> {
-    Some(ChoiceInfo {
-        id: entry["value"].as_str()?.to_owned(),
-        name: entry["name"].as_str().map(str::to_owned),
-        description: entry["description"].as_str().map(str::to_owned),
-    })
+/// One value of a select option.
+fn choice_of(entry: &SessionConfigSelectOption) -> ChoiceInfo {
+    ChoiceInfo {
+        id: entry.value.0.to_string(),
+        name: Some(entry.name.clone()),
+        description: entry.description.clone(),
+    }
 }
 
 /// The values of a select option, from its values or its groups'.
-fn values_of(option: &Value) -> Vec<ChoiceInfo> {
-    option["options"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .flat_map(|entry| match entry["options"].as_array() {
-            Some(group) => group.iter().filter_map(choice_of).collect(),
-            None => choice_of(entry).into_iter().collect::<Vec<_>>(),
-        })
-        .collect()
+fn values_of(option: &SessionConfigOption) -> Vec<ChoiceInfo> {
+    let SessionConfigKind::Select(select) = &option.kind else {
+        return Vec::new();
+    };
+    match &select.options {
+        SessionConfigSelectOptions::Ungrouped(entries) => entries.iter().map(choice_of).collect(),
+        SessionConfigSelectOptions::Grouped(groups) => groups
+            .iter()
+            .flat_map(|group| group.options.iter().map(choice_of))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Whether `option` is a select of `category`.
+fn selects(option: &SessionConfigOption, category: &SessionConfigOptionCategory) -> bool {
+    matches!(option.kind, SessionConfigKind::Select(_))
+        && option.category.as_ref() == Some(category)
 }
 
 /// The select option of `category`, the first the agent lists.
-fn option_of<'a>(options: &'a [Value], category: &str) -> Option<&'a Value> {
-    options
-        .iter()
-        .find(|option| option["category"] == category && option["type"] == "select")
+fn option_of<'a>(
+    options: &'a [SessionConfigOption],
+    category: &SessionConfigOptionCategory,
+) -> Option<&'a SessionConfigOption> {
+    options.iter().find(|option| selects(option, category))
+}
+
+/// A category as the handler names it.
+fn category_name(category: &SessionConfigOptionCategory) -> Option<String> {
+    match category {
+        SessionConfigOptionCategory::Mode => Some("mode".to_owned()),
+        SessionConfigOptionCategory::Model => Some("model".to_owned()),
+        SessionConfigOptionCategory::ModelConfig => Some("model_config".to_owned()),
+        SessionConfigOptionCategory::ThoughtLevel => Some("thought_level".to_owned()),
+        SessionConfigOptionCategory::Other(name) => Some(name.clone()),
+        _ => None,
+    }
 }
 
 /// Models, efforts and other options, as [`options_of`] reads them.
@@ -514,8 +541,8 @@ type OptionParts = (
 /// The models, efforts and other options among the options an agent listed. An agent that lists
 /// its options and has none of a category leaves that part unknown, with a reason: only the
 /// agent's own `NotSupported` is passed on as not supported.
-fn options_of(options: &[Value]) -> OptionParts {
-    let models = match option_of(options, "model") {
+fn options_of(options: &[SessionConfigOption]) -> OptionParts {
+    let models = match option_of(options, &SessionConfigOptionCategory::Model) {
         Some(option) => Answer::known(
             values_of(option)
                 .into_iter()
@@ -529,30 +556,27 @@ fn options_of(options: &[Value]) -> OptionParts {
         ),
         None => Answer::unknown("the agent offers no model to choose before a Run"),
     };
-    let efforts = match option_of(options, "thought_level") {
+    let efforts = match option_of(options, &SessionConfigOptionCategory::ThoughtLevel) {
         Some(option) => Answer::known(values_of(option)),
         None => Answer::unknown("the agent offers no effort to choose before a Run"),
     };
     let config = options
         .iter()
         .filter(|option| {
-            !(option["type"] == "select"
-                && (option["category"] == "model" || option["category"] == "thought_level"))
+            !(selects(option, &SessionConfigOptionCategory::Model)
+                || selects(option, &SessionConfigOptionCategory::ThoughtLevel))
         })
-        .filter_map(|option| {
-            let current = match &option["currentValue"] {
-                Value::String(text) => Some(text.clone()),
-                Value::Bool(flag) => Some(flag.to_string()),
+        .map(|option| ConfigInfo {
+            id: option.id.0.to_string(),
+            name: option.name.clone(),
+            description: option.description.clone(),
+            category: option.category.as_ref().and_then(category_name),
+            current: match &option.kind {
+                SessionConfigKind::Select(select) => Some(select.current_value.0.to_string()),
+                SessionConfigKind::Boolean(flag) => Some(flag.current_value.to_string()),
                 _ => None,
-            };
-            Some(ConfigInfo {
-                id: option["id"].as_str()?.to_owned(),
-                name: option["name"].as_str()?.to_owned(),
-                description: option["description"].as_str().map(str::to_owned),
-                category: option["category"].as_str().map(str::to_owned),
-                current,
-                values: values_of(option),
-            })
+            },
+            values: values_of(option),
         })
         .collect();
     (models, efforts, Answer::known(config))
@@ -567,36 +591,31 @@ fn passed<T, U>(answer: coqui_acp::Answer<T>, known: impl FnOnce(T) -> U) -> Ans
     }
 }
 
-/// The modes of the agent's `SessionModeState`, read as the JSON it serialises to.
-fn modes_of(state: &agent_client_protocol::schema::v1::SessionModeState) -> Vec<ChoiceInfo> {
-    let state = serde_json::to_value(state).unwrap_or(Value::Null);
-    state["availableModes"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|mode| {
-            Some(ChoiceInfo {
-                id: mode["id"].as_str()?.to_owned(),
-                name: mode["name"].as_str().map(str::to_owned),
-                description: mode["description"].as_str().map(str::to_owned),
-            })
+/// The modes of the agent's `SessionModeState`.
+fn modes_of(state: &SessionModeState) -> Vec<ChoiceInfo> {
+    state
+        .available_modes
+        .iter()
+        .map(|mode| ChoiceInfo {
+            id: mode.id.0.to_string(),
+            name: Some(mode.name.clone()),
+            description: mode.description.clone(),
         })
         .collect()
 }
 
-/// The sessions of the agent's `session/list`, read as the JSON they serialise to.
+/// The sessions of the agent's `session/list`.
 fn sessions_of(list: &coqui_acp::SessionList) -> SessionList {
     SessionList {
         sessions: list
             .sessions
             .iter()
             .filter_map(|session| {
-                let session = serde_json::to_value(session).ok()?;
                 Some(SessionInfo {
-                    id: session["sessionId"].as_str()?.to_owned(),
-                    title: session["title"].as_str().map(str::to_owned),
-                    directory: session["cwd"].as_str().map(str::to_owned),
-                    updated_at: session["updatedAt"].as_str().map(str::to_owned),
+                    id: session.session_id.0.to_string(),
+                    title: session.title.clone(),
+                    directory: Some(session.cwd.to_str()?.to_owned()),
+                    updated_at: session.updated_at.clone(),
                 })
             })
             .collect(),
@@ -607,12 +626,7 @@ fn sessions_of(list: &coqui_acp::SessionList) -> SessionList {
 /// What the agent said, as the handler gives it: each part keeps the outcome the agent gave.
 fn start_options_of(described: coqui_acp::Description) -> StartOptions {
     let (models, efforts, config) = match described.options {
-        coqui_acp::Answer::Known(options) => options_of(
-            &options
-                .iter()
-                .filter_map(|option| serde_json::to_value(option).ok())
-                .collect::<Vec<_>>(),
-        ),
+        coqui_acp::Answer::Known(options) => options_of(&options),
         coqui_acp::Answer::Unknown(reason) => (
             Answer::unknown(reason.clone()),
             Answer::unknown(reason.clone()),
@@ -972,7 +986,7 @@ mod option_tests {
 
     #[test]
     fn options_and_modes_are_read_as_recorded() {
-        let (models, efforts, config) = super::options_of(&listed().iter().map(|option| serde_json::to_value(option).unwrap()).collect::<Vec<_>>());
+        let (models, efforts, config) = super::options_of(&listed());
         let modes: SessionModeState = serde_json::from_value(json!({
             "currentModeId": "ask",
             "availableModes": [
@@ -984,7 +998,8 @@ mod option_tests {
             "models: {models:#?}\nefforts: {efforts:#?}\nconfig: {config:#?}\nmodes: {:#?}\n",
             modes_of(&modes)
         );
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/options.txt");
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/options.txt");
         if std::env::var_os("AI6_BLESS").is_some() {
             std::fs::write(&path, &text).unwrap();
         }
