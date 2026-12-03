@@ -15,6 +15,8 @@ use crate::directorates::registry::suite::{Store, TestRegistry, backend_tests};
 
 const NOW: f64 = 1_790_000_000.0;
 const FILE: &str = ".fake/auth.json";
+const FIXTURE_LOGIN: &[u8] =
+    b"{ \"expiry\": 1790000000123, \"accountId\": \"fixture\", \"extras\": [null, true] }\n";
 /// Never to be seen anywhere but in a login file and in what a Station opens.
 const PLANTED: &str = "planted-refresh-0451";
 
@@ -36,8 +38,6 @@ fn typed_boundary_sealed_login_fixture() {
     use crate::directorates::registry::sealed::SealedStore;
     use crate::directorates::registry::store::FileRegistry;
 
-    const LOGIN: &[u8] =
-        b"{ \"expiry\": 1790000000123, \"accountId\": \"fixture\", \"extras\": [null, true] }\n";
     let root = tempfile::tempdir().unwrap();
     let registry = Arc::new(FileRegistry::open(root.path().join("registry")));
     let key = Arc::new(SealingKey::generate());
@@ -50,7 +50,7 @@ fn typed_boundary_sealed_login_fixture() {
     let vault = Vault::new(registry, "fixture", key).with_trust(Trust::unsigned());
     let home = root.path().join("harness");
     std::fs::create_dir_all(home.join(".fake")).unwrap();
-    std::fs::write(home.join(FILE), LOGIN).unwrap();
+    std::fs::write(home.join(FILE), FIXTURE_LOGIN).unwrap();
     add_login(
         &vault,
         &reference(),
@@ -68,7 +68,34 @@ fn typed_boundary_sealed_login_fixture() {
     // Sealed boxes are randomized. Compare every byte of what was actually encrypted.
     assert_eq!(opened.value.as_bytes(), fixture.trim_end().as_bytes());
     let files = LoginFiles::from_value(&opened.value).unwrap();
-    assert_eq!(files.get(FILE), Some(LOGIN));
+    assert_eq!(files.get(FILE), Some(FIXTURE_LOGIN));
+    assert_eq!(files.expires_at(), Some(1_790_000_000.123));
+}
+
+#[test]
+fn typed_boundary_opens_original_sealed_login_record() {
+    use crate::directorates::registry::store::FileRegistry;
+
+    let root = tempfile::tempdir().unwrap();
+    let key_file = root.path().join("fixed-test-key");
+    let encoded = base64::engine::general_purpose::STANDARD.encode([42; 32]);
+    crate::directorates::q::sealing::create_private_file(&key_file, encoded.as_bytes()).unwrap();
+    let key = Arc::new(SealingKey::open_existing(&key_file).unwrap());
+    let sealed = root.path().join("sealed");
+    std::fs::create_dir(&sealed).unwrap();
+    std::fs::write(
+        sealed.join("login%2Ffake%2Fshared.json"),
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/typed_acp_login_sealed.json"
+        )),
+    )
+    .unwrap();
+    let vault = Vault::new(Arc::new(FileRegistry::open(root.path())), "fixture", key);
+    let opened = vault.open(&sealed_name(&reference())).unwrap();
+    assert_eq!(opened.revision, 1);
+    let files = LoginFiles::from_value(&opened.value).unwrap();
+    assert_eq!(files.get(FILE), Some(FIXTURE_LOGIN));
     assert_eq!(files.expires_at(), Some(1_790_000_000.123));
 }
 
