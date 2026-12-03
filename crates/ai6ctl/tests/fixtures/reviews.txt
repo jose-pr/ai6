@@ -1,0 +1,24 @@
+$ reviews show --operation G G-1
+sent: GET /v1/user/operations/G/missions/G-1/reviews 
+ok: true
+stdout: "output\tstandard\tperson\titeration 2\tround 1\tsent back 1\tturns 3\ttokens 1200\n  why\ttwo models needed�\n  seat 0\t003\tweight 2 veto\tclaude\n  seat 1\t004\tweight 1\tcodex\n  1.1\t003\tredo\tweight 2\tclaude\ttoo wide; no� tests\n  1.1\t004\tabsent\tweight 1\tcodex\t\n  overruled by operator-007: pass, fine\nplan\tlight\treviewing\titeration 1\tround 1\tsent back 0\tturns 0\ttokens 0\n"
+stderr: ""
+
+$ reviews overrule --operation G G-1 --gate plan --decision pass --reason ok "fine"
+sent: POST /v1/user/operations/G/missions/G-1/reviews/plan/overrule {"decision":"pass","reason":"ok \"fine\""}
+ok: true
+stdout: "plan\tlight\tpassed\titeration 1\tround 1\tsent back 0\tturns 0\ttokens 0\n  why\toperator-007 decided: ok\n  overruled by operator-007: pass, ok\n"
+stderr: ""
+
+$ reviews overrule --operation G G-1 --decision redo --reason 
+sent: POST /v1/user/operations/G/missions/G-1/reviews/output/overrule {"decision":"redo","reason":""}
+ok: false
+stdout: ""
+stderr: "ai6ctl: Universal Exports returned HTTP 400 Bad Request: an overrule gives its reason\n"
+
+$ reviews overrule --operation G G-1 --decision bogus --reason x
+sent: POST /v1/user/operations/G/missions/G-1/reviews/output/overrule {"decision":"bogus","reason":"x"}
+ok: false
+stdout: ""
+stderr: "ai6ctl: Universal Exports returned HTTP 400 Bad Request: an overrule gives its reason\n"
+

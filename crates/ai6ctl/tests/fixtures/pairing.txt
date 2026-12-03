@@ -1,0 +1,90 @@
+$ stations pair invite
+sent: POST /v1/user/stations/pairing/invite {"address":null,"label":null,"station_id":null,"uses":1,"valid_for":"1h"}
+ok: true
+stdout: "Station hq: invitation inv-1 for 2 use(s), good for 30m.\nHand this link to the joining Station's operator by a channel only they can read; whoever holds it before it is used up or expires can join:\nai6-join:abc@host:1\nThere: ai6 peer join LINK\n"
+stderr: ""
+
+$ stations pair invite --station hq --uses 2 --valid-for 30m --label worker 2 --address host:1
+sent: POST /v1/user/stations/pairing/invite?station=hq {"address":"host:1","label":"worker 2","station_id":"hq","uses":2,"valid_for":"30m"}
+ok: true
+stdout: "Station hq: invitation inv-1 for 2 use(s), good for 30m.\nHand this link to the joining Station's operator by a channel only they can read; whoever holds it before it is used up or expires can join:\nai6-join:abc@host:1\nThere: ai6 peer join LINK\n"
+stderr: ""
+
+$ stations pair invite --uses 0
+sent: 
+ok: false
+stdout: ""
+stderr: "ai6ctl: --uses must be at least 1\n"
+
+$ stations pair invite --valid-for soon
+sent: 
+ok: false
+stdout: ""
+stderr: "ai6ctl: \"soon\" is not a time: write 90, 30m, 24h or 7d\n"
+
+$ stations pair pin
+sent: POST /v1/user/stations/pairing/pin 
+ok: true
+stdout: "Station hq: PIN 123456 (3 tries). Type it at the joining Station: ai6 peer join --pin PIN ADDRESS\n"
+stderr: ""
+
+$ stations pair pin --clear
+sent: DELETE /v1/user/stations/pairing/pin 
+ok: true
+stdout: "The shown PIN is withdrawn.\n"
+stderr: ""
+
+$ stations pair pending
+sent: GET /v1/user/stations/pairing 
+ok: true
+stdout: "Station hq (sha256:bb) pairs by: invitation on, device flow off, PIN on, listening on 0.0.0.0:7000.\nA PIN is currently active (expires at 50).\nPIN slot 1: Station sha256:cc from 203.0.113.9:4001\n  weakened: pin\n"
+stderr: ""
+
+$ stations pair pending
+sent: GET /v1/user/stations/pairing 
+ok: true
+stdout: "Station hq has no peer listener active (set [station.peers] listen).\n"
+stderr: ""
+
+$ stations pair pending
+sent: GET /v1/user/stations/pairing 
+ok: false
+stdout: ""
+stderr: "ai6ctl: Universal Exports returned an unexpected pairing answer\n"
+
+$ stations pair pending ABCD-1234
+sent: POST /v1/user/stations/pairing/devices/inspect {"code":"ABCD-1234"}
+ok: true
+stdout: "A Station waits with that code:\n  Station  sha256:aa\n  Station record  hq\n  from     203.0.113.9:4000\n  label    \"worker�\" (the joiner's own claim: it proves nothing)\nUse ai6ctl stations pair approve CODE --peer-id ID or deny CODE.\n"
+stderr: ""
+
+$ stations pair approve ABCD-1234 --peer-id sha256:aa
+sent: POST /v1/user/stations/pairing/devices/approve {"code":"ABCD-1234","expected_peer_id":"sha256:aa"}
+ok: true
+stdout: "Approved:\n  Station  sha256:aa\n  Station record  hq\n  from     203.0.113.9:4000\n  label    \"worker�\" (the joiner's own claim: it proves nothing)\n"
+stderr: ""
+
+$ stations pair --station hq approve ABCD-1234 --peer-id sha256:zz
+sent: POST /v1/user/stations/pairing/devices/approve?station=hq {"code":"ABCD-1234","expected_peer_id":"sha256:zz"}
+ok: false
+stdout: ""
+stderr: "ai6ctl: Universal Exports returned HTTP 409 Conflict: another joiner waits\n"
+
+$ stations pair deny ABCD-1234
+sent: POST /v1/user/stations/pairing/devices/deny {"code":"ABCD-1234"}
+ok: true
+stdout: "Denied:\n  Station  sha256:aa\n  Station record  hq\n  from     203.0.113.9:4000\n  label    \"worker�\" (the joiner's own claim: it proves nothing)\n"
+stderr: ""
+
+$ stations pair submit --slot 2
+sent: POST /v1/user/stations/pairing/submit {"pin":"654321","slot":2,"station_id":null}
+ok: true
+stdout: "PIN accepted for waiting slot.\n"
+stderr: ""
+
+$ stations pair --station hq submit
+sent: POST /v1/user/stations/pairing/submit?station=hq {"pin":"777","slot":null,"station_id":"hq"}
+ok: true
+stdout: "PIN accepted for waiting slot.\n"
+stderr: ""
+

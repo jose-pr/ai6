@@ -1,0 +1,60 @@
+$ login --name alice
+sent: POST /v1/auth/login {"name":"alice","secret":"pw \"1\""}
+ok: true
+stdout: "tok-1\n"
+stderr: ""
+
+$ login --name alice
+sent: POST /v1/auth/login {"name":"alice","secret":"pw"}|POST /v1/auth/login {"method":"totp","pending":"p1","secret":"123456"}
+ok: true
+stdout: "tok-1\n"
+stderr: ""
+
+$ login --name alice --recovery
+sent: POST /v1/auth/login {"name":"alice","secret":"pw"}
+ok: false
+stdout: ""
+stderr: "ai6ctl: the gateway offers totp as the next step, not recovery_code\n"
+
+$ login --name alice
+sent: POST /v1/auth/login {"name":"alice","secret":"wrong"}
+ok: false
+stdout: ""
+stderr: "ai6ctl: Universal Exports returned HTTP 401 Unauthorized: not accepted�\n"
+
+$ login --name alice
+sent: POST /v1/auth/login {"name":"alice","secret":"pw"}
+ok: false
+stdout: ""
+stderr: "ai6ctl: the gateway issued no token\n"
+
+$ login --name alice
+sent: POST /v1/auth/login {"name":"alice","secret":"pw"}
+ok: false
+stdout: ""
+stderr: "ai6ctl: the gateway asked for another step without a pending sign-in\n"
+
+$ factors status
+sent: GET /v1/user/factors 
+ok: true
+stdout: "configured\ttrue\nenrolled\tfalse\nenrolling\ttrue\nmay enrol\ttrue\n"
+stderr: ""
+
+$ factors enrol
+sent: POST /v1/user/factors/totp 
+ok: true
+stdout: "otpauth://totp/x?secret=ABC\nrecovery\taaaa\nrecovery\tbbbb\n"
+stderr: "shown once; then run `ai6ctl factors confirm` and enter the app's code\n"
+
+$ factors confirm 123456
+sent: POST /v1/user/factors/totp/confirm {"code":"123456"}
+ok: true
+stdout: "second factor enrolled\n"
+stderr: ""
+
+$ factors reset p-1
+sent: DELETE /v1/user/access/factors/p-1 
+ok: true
+stdout: "p-1: second factor removed\n"
+stderr: ""
+
