@@ -972,6 +972,25 @@ Cable is stored (action `cable.send`, you as actor, her Agent and the audience i
 refusals too), and a Cable whose record cannot be written is not sent; then by Universal
 Exports (`moneypenny.cable.sent`, you as actor, the conversation and the Cable).
 
+### On your own agent
+
+A conversation on [your own agent](#your-own-agent) has no Station, so no `cables` server. Her MCP endpoint
+offers three tools there instead, and on no other conversation (a pool conversation's tool list does not
+carry them, and a call to one is "no such tool"):
+
+- `cable_discover` (`operation`) lists the Agents of that Operation you may address;
+- `cable_read` (`operation`, `limit`) reads the Cables delivered to her conversation there;
+- `propose_cable` (`operation`, `scope`, `target`, `body`, `ttl_seconds`) proposes a Cable and sends nothing.
+
+They go through the Registry's relay as `moneypenny for <your person>`, under the same `cables` record, and
+Universal Exports asks the same grants (`cable.send` for a proposal and discovery, `cable.read` for a read)
+at every call, so a permission lost mid-conversation stops the next call; an Operation you hold nothing in
+and one that does not exist are refused alike. A proposal is shown to you whole and sent only when you
+confirm: your permission is checked again, the confirmation is audited (`moneypenny.confirmed`), the relay
+sends it once (`cable.send`, you as actor), and then `moneypenny.cable.sent` is written. An operator's `cables`
+record is still deny by default: she needs a grant to discover and send, and the Agents a receive grant.
+Her guides are served as MCP prompts and resources on every conversation, an own agent's included.
+
 ## What she reads, and what that gives up
 
 Exposure is for [a Mission's Run](medical.md#exposure), an Agent doing work. A conversation
