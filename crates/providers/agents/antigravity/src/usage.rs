@@ -13,9 +13,58 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use ai6::wire::OpaqueJson;
 use ai6::{Bucket, UsageReport, UsageSource};
+use coqui_acp_api::jsonrpc::Request;
 use coqui_acp_harness::antigravity::{AcpModel, AgyQuota, ReadError, ReadLimits};
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+
+use crate::run::{Field, ObjectFields};
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct QuotaReply {
+    id: Field<u64>,
+    // agy's error is printed as sent, including any data and extensions.
+    error: Field<OpaqueJson>,
+    result: Field<ObjectFields<QuotaSession>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct QuotaSession {
+    models: Field<ObjectFields<Models>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Models {
+    available_models: Field<Vec<Field<ObjectFields<Model>>>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Model {
+    model_id: Field<String>,
+    name: Field<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Initialize {
+    protocol_version: u8,
+    client_capabilities: ClientCapabilities,
+}
+
+#[derive(Serialize)]
+struct ClientCapabilities {}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NewSession {
+    cwd: String,
+    mcp_servers: [(); 0],
+}
 
 /// The agy processes of live Runs, by the home directory their account lives in.
 static LIVE: Mutex<Vec<(String, u32)>> = Mutex::new(Vec::new());
@@ -151,18 +200,24 @@ fn lines_of(stdout: std::process::ChildStdout) -> Receiver<String> {
     receiver
 }
 
-fn answer(lines: &Receiver<String>, id: u64, deadline: Instant) -> Result<Value, String> {
+fn answer(lines: &Receiver<String>, id: u64, deadline: Instant) -> Result<QuotaReply, String> {
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         match lines.recv_timeout(left) {
             Ok(line) => {
-                let Ok(value) = serde_json::from_str::<Value>(&line) else {
+                let Ok(reply) = serde_json::from_str::<OpaqueJson>(&line)
+                    .and_then(OpaqueJson::decode::<ObjectFields<QuotaReply>>)
+                else {
                     continue;
                 };
-                if value.get("id").and_then(Value::as_u64) == Some(id) {
-                    return match value.get("error") {
-                        Some(error) => Err(format!("agy refused: {error}")),
-                        None => Ok(value),
+                let reply = reply.0;
+                if reply.id.read == Some(id) {
+                    return match &reply.error.read {
+                        Some(error) => Err(format!(
+                            "agy refused: {}",
+                            serde_json::to_string(error).expect("the harness error is JSON"),
+                        )),
+                        None => Ok(reply),
                     };
                 }
             }
@@ -175,15 +230,18 @@ fn answer(lines: &Receiver<String>, id: u64, deadline: Instant) -> Result<Value,
 }
 
 /// The models `session/new` listed.
-pub(crate) fn models_of(answer: &Value) -> Vec<AcpModel> {
+fn models_of(answer: &QuotaReply) -> Vec<AcpModel> {
     answer
-        .pointer("/result/models/availableModels")
-        .and_then(Value::as_array)
+        .result
+        .object()
+        .and_then(|session| session.models.object())
+        .and_then(|models| models.available_models.read.as_ref())
         .into_iter()
         .flatten()
         .filter_map(|model| {
-            let id = model.get("modelId")?.as_str()?;
-            let name = model.get("name").and_then(Value::as_str).unwrap_or(id);
+            let model = model.object()?;
+            let id = model.model_id.text()?;
+            let name = model.name.text().unwrap_or(id);
             Some(AcpModel::new(id, name))
         })
         .collect()
@@ -224,17 +282,9 @@ fn read_started(
         return Err("agy has no standard input or output".to_owned());
     };
     let lines = lines_of(stdout);
-    let mut send = |value: Value| {
-        let mut line = value.to_string();
-        line.push('\n');
-        stdin
-            .write_all(line.as_bytes())
-            .and_then(|()| stdin.flush())
-            .map_err(|error| format!("agy could not be written to: {error}"))
-    };
-    send(initialize_request())?;
+    send(&mut stdin, &initialize_request())?;
     answer(&lines, 1, deadline)?;
-    send(new_session_request(directory))?;
+    send(&mut stdin, &new_session_request(directory))?;
     let models = models_of(&answer(&lines, 2, deadline)?);
     let mut quota = AgyQuota::new(limits_within(
         deadline.saturating_duration_since(Instant::now()),
@@ -251,14 +301,35 @@ fn read_started(
     Err(format!("agy's quota was not read: {last}"))
 }
 
-fn initialize_request() -> Value {
-    json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
-        "params": {"protocolVersion": 1, "clientCapabilities": {}}})
+fn send(stdin: &mut impl Write, request: &impl Serialize) -> Result<(), String> {
+    let mut line = serde_json::to_vec(request).map_err(|error| error.to_string())?;
+    line.push(b'\n');
+    stdin
+        .write_all(&line)
+        .and_then(|()| stdin.flush())
+        .map_err(|error| format!("agy could not be written to: {error}"))
 }
 
-fn new_session_request(directory: &std::path::Path) -> Value {
-    json!({"jsonrpc": "2.0", "id": 2, "method": "session/new",
-        "params": {"cwd": directory.display().to_string(), "mcpServers": []}})
+fn initialize_request() -> Request<Initialize> {
+    Request::new(
+        1_i64,
+        "initialize",
+        Initialize {
+            protocol_version: 1,
+            client_capabilities: ClientCapabilities {},
+        },
+    )
+}
+
+fn new_session_request(directory: &std::path::Path) -> Request<NewSession> {
+    Request::new(
+        2_i64,
+        "session/new",
+        NewSession {
+            cwd: directory.display().to_string(),
+            mcp_servers: [],
+        },
+    )
 }
 
 #[cfg(test)]
@@ -267,17 +338,19 @@ mod tests {
 
     #[test]
     fn fixed_wire_quota_requests() {
-        let actual = format!(
-            "{}\n{}\n",
-            initialize_request(),
-            new_session_request(std::path::Path::new("workspace")),
-        );
+        let mut actual = Vec::new();
+        send(&mut actual, &initialize_request()).unwrap();
+        send(
+            &mut actual,
+            &new_session_request(std::path::Path::new("workspace")),
+        )
+        .unwrap();
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixed/quota.txt");
         if std::env::var_os("AI6_BLESS").is_some() {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, &actual).unwrap();
         }
-        assert_eq!(std::fs::read_to_string(path).unwrap(), actual);
+        assert_eq!(std::fs::read(path).unwrap(), actual);
     }
 
     #[test]
@@ -311,15 +384,19 @@ mod tests {
 
     #[test]
     fn the_models_agy_lists_become_the_ones_a_bucket_is_matched_to() {
-        let answer = json!({"result": {"models": {"availableModels": [
+        let answer = serde_json::from_str::<QuotaReply>(
+            r#"{"result": {"models": {"availableModels": [
             {"modelId": "gemini-4-argon", "name": "Gemini 4 Argon"},
-            {"modelId": "claude-x"}
-        ]}}});
+            {"modelId": "claude-x", "name": false},
+            {"modelId": 12, "name": "ignored"}
+        ]}}}"#,
+        )
+        .unwrap();
         let models = models_of(&answer);
         assert_eq!(models.len(), 2);
         assert_eq!(models[0], AcpModel::new("gemini-4-argon", "Gemini 4 Argon"));
         assert_eq!(models[1], AcpModel::new("claude-x", "claude-x"));
-        assert!(models_of(&json!({})).is_empty());
+        assert!(models_of(&QuotaReply::default()).is_empty());
     }
 
     #[test]

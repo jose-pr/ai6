@@ -328,6 +328,7 @@ name = "ai6-agent-antigravity"
 version = "0.1.0"
 dependencies = [
  "ai6",
+ "coqui-acp-api",
  "coqui-acp-harness",
  "serde",
  "serde_json",
