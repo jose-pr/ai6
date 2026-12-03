@@ -2591,33 +2591,56 @@ fn path_of(environment: &BTreeMap<String, String>) -> Option<&str> {
 }
 
 /// The manifest of the plugin that lays out the Run's skills.
+#[derive(serde::Serialize)]
+struct PluginManifest {
+    name: &'static str,
+    description: &'static str,
+}
+
 fn plugin_manifest() -> String {
-    serde_json::json!({
-        "name": crate::directorates::m::assistant::SKILLS_PLUGIN,
-        "description": "The skills of the overlays AI6 issued to this Run",
+    serde_json::to_string(&PluginManifest {
+        name: crate::directorates::m::assistant::SKILLS_PLUGIN,
+        description: "The skills of the overlays AI6 issued to this Run",
     })
-    .to_string()
+    .unwrap_or_default()
 }
 
 /// A setup record as the Station keeps it: `{"digest": ..., "phase": ...}`.
+#[derive(serde::Serialize)]
+struct StoredSetup<'a> {
+    digest: &'a str,
+    phase: &'static str,
+}
+
 fn setup_record_to(record: Option<&SetupRecord>) -> Result<Vec<u8>, serde_json::Error> {
-    serde_json::to_vec_pretty(
-        &record.map(
-            |record| serde_json::json!({"digest": record.digest, "phase": record.phase.name()}),
-        ),
-    )
+    serde_json::to_vec_pretty(&record.map(|record| StoredSetup {
+        digest: &record.digest,
+        phase: record.phase.name(),
+    }))
+}
+
+/// One member of a stored setup record: the text it holds, or something else.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum StoredMember {
+    Text(String),
+    Other(serde::de::IgnoredAny),
 }
 
 /// The record `setup_record_to` wrote; `None` for anything else, which is no record.
 fn setup_record_from(bytes: &[u8]) -> Option<SetupRecord> {
-    let value: Data = serde_json::from_slice(bytes).ok()?;
-    let phase = match value.get("phase")?.as_str()? {
+    let mut stored: BTreeMap<String, StoredMember> = serde_json::from_slice(bytes).ok()?;
+    let text = |stored: &mut BTreeMap<String, StoredMember>, name: &str| match stored.remove(name) {
+        Some(StoredMember::Text(text)) => Some(text),
+        _ => None,
+    };
+    let phase = match text(&mut stored, "phase")?.as_str() {
         "install" => Phase::Install,
         "sync" => Phase::Sync,
         "remove" => Phase::Remove,
         _ => return None,
     };
-    Some(SetupRecord::new(value.get("digest")?.as_str()?, phase))
+    Some(SetupRecord::new(&text(&mut stored, "digest")?, phase))
 }
 
 /// Refuses a copy of an overlay inside the working directory, where a commit could hold it.
