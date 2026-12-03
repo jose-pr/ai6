@@ -1,0 +1,138 @@
+models: Known {
+    value: [
+        ModelInfo {
+            id: "fast",
+            name: Some(
+                "Fast",
+            ),
+            description: Some(
+                "quick",
+            ),
+            efforts: [],
+        },
+        ModelInfo {
+            id: "deep",
+            name: Some(
+                "Deep",
+            ),
+            description: None,
+            efforts: [],
+        },
+    ],
+}
+efforts: Known {
+    value: [
+        ChoiceInfo {
+            id: "low",
+            name: Some(
+                "Low",
+            ),
+            description: None,
+        },
+        ChoiceInfo {
+            id: "high",
+            name: Some(
+                "High",
+            ),
+            description: Some(
+                "more",
+            ),
+        },
+    ],
+}
+config: Known {
+    value: [
+        ConfigInfo {
+            id: "mode",
+            name: "Mode",
+            description: Some(
+                "how it works",
+            ),
+            category: Some(
+                "mode",
+            ),
+            current: Some(
+                "plan",
+            ),
+            values: [
+                ChoiceInfo {
+                    id: "plan",
+                    name: Some(
+                        "Plan",
+                    ),
+                    description: None,
+                },
+            ],
+        },
+        ConfigInfo {
+            id: "verbose",
+            name: "Verbose",
+            description: None,
+            category: None,
+            current: Some(
+                "true",
+            ),
+            values: [],
+        },
+        ConfigInfo {
+            id: "quiet",
+            name: "Quiet",
+            description: None,
+            category: Some(
+                "model",
+            ),
+            current: Some(
+                "false",
+            ),
+            values: [],
+        },
+        ConfigInfo {
+            id: "custom",
+            name: "Custom",
+            description: None,
+            category: Some(
+                "x_custom",
+            ),
+            current: Some(
+                "z",
+            ),
+            values: [
+                ChoiceInfo {
+                    id: "z",
+                    name: Some(
+                        "Z",
+                    ),
+                    description: None,
+                },
+            ],
+        },
+        ConfigInfo {
+            id: "bare",
+            name: "Bare",
+            description: None,
+            category: None,
+            current: Some(
+                "q",
+            ),
+            values: [],
+        },
+    ],
+}
+modes: [
+    ChoiceInfo {
+        id: "ask",
+        name: Some(
+            "Ask",
+        ),
+        description: Some(
+            "asks first",
+        ),
+    },
+    ChoiceInfo {
+        id: "code",
+        name: Some(
+            "Code",
+        ),
+        description: None,
+    },
+]

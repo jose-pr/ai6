@@ -936,3 +936,58 @@ unconfined_desk = true
         );
     }
 }
+
+#[cfg(test)]
+mod option_tests {
+    use agent_client_protocol::schema::v1::{SessionConfigOption, SessionModeState};
+    use serde_json::json;
+
+    use super::*;
+
+    /// What an agent lists, in the wire form the protocol writes it.
+    fn listed() -> Vec<SessionConfigOption> {
+        serde_json::from_value(json!([
+            {"id": "model", "name": "Model", "category": "model", "type": "select",
+             "currentValue": "fast", "options": [
+                {"value": "fast", "name": "Fast", "description": "quick"},
+                {"value": "deep", "name": "Deep"}]},
+            {"id": "tier", "name": "Tier", "category": "model", "type": "select",
+             "currentValue": "a", "options": [
+                {"group": "g1", "name": "One", "options": [
+                    {"value": "a", "name": "A"}, {"value": "b", "name": "B", "description": "bee"}]},
+                {"group": "g2", "name": "Two", "options": [{"value": "c", "name": "C"}]}]},
+            {"id": "effort", "name": "Effort", "category": "thought_level", "type": "select",
+             "currentValue": "low", "options": [
+                {"value": "low", "name": "Low"}, {"value": "high", "name": "High", "description": "more"}]},
+            {"id": "mode", "name": "Mode", "description": "how it works", "category": "mode",
+             "type": "select", "currentValue": "plan", "options": [{"value": "plan", "name": "Plan"}]},
+            {"id": "verbose", "name": "Verbose", "type": "boolean", "currentValue": true},
+            {"id": "quiet", "name": "Quiet", "category": "model", "type": "boolean", "currentValue": false},
+            {"id": "custom", "name": "Custom", "category": "x_custom", "type": "select",
+             "currentValue": "z", "options": [{"value": "z", "name": "Z"}]},
+            {"id": "bare", "name": "Bare", "type": "select", "currentValue": "q", "options": []}
+        ]))
+        .unwrap()
+    }
+
+    #[test]
+    fn options_and_modes_are_read_as_recorded() {
+        let (models, efforts, config) = super::options_of(&listed().iter().map(|option| serde_json::to_value(option).unwrap()).collect::<Vec<_>>());
+        let modes: SessionModeState = serde_json::from_value(json!({
+            "currentModeId": "ask",
+            "availableModes": [
+                {"id": "ask", "name": "Ask", "description": "asks first"},
+                {"id": "code", "name": "Code"}]
+        }))
+        .unwrap();
+        let text = format!(
+            "models: {models:#?}\nefforts: {efforts:#?}\nconfig: {config:#?}\nmodes: {:#?}\n",
+            modes_of(&modes)
+        );
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/options.txt");
+        if std::env::var_os("AI6_BLESS").is_some() {
+            std::fs::write(&path, &text).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+    }
+}
