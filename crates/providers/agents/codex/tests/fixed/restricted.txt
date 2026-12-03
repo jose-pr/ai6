@@ -1,0 +1,360 @@
+nothing {"method":"item/agentMessage/delta","params":{"delta":"hello"}}
+  None
+nothing {"method":"item/agentMessage/delta","params":{"delta":7}}
+  None
+nothing {"method":"item/completed","params":{"item":{"type":"agentMessage","text":"whole"}}}
+  None
+nothing {"method":"item/completed","params":{"item":{"type":"agentMessage","text":7},"delta":"d"}}
+  None
+nothing {"method":"item/started","params":{"item":{"type":"commandExecution","id":"c1","command":"ls -l"}}}
+  Some("a \"commandExecution\" item")
+nothing {"method":"item/started","params":{"item":{"type":"fileChange","id":"f1","changes":[{"path":"a.rs"},{"path":"b.rs"},{"path":4},{},"x"]}}}
+  Some("a \"fileChange\" item")
+nothing {"method":"item/started","params":{"item":{"type":"webSearch","id":"w1"}}}
+  Some("a \"webSearch\" item")
+nothing {"method":"item/started","params":{"item":{"type":"mcpToolCall","tool":"board","server":"moneypenny"}}}
+  Some("the tool \"board\" of MCP server \"moneypenny\"")
+nothing {"method":"item/started","params":{"item":{"type":"dynamicToolCall","tool":7}}}
+  Some("a \"dynamicToolCall\" item")
+nothing {"method":"item/started","params":{"item":{"type":"mcpToolCall"}}}
+  Some("the tool \"\" of MCP server \"\"")
+nothing {"method":"item/started","params":{"item":"junk"}}
+  Some("a \"\" item")
+nothing {"method":"item/started","params":7}
+  Some("a \"\" item")
+nothing {"method":"item/started"}
+  Some("a \"\" item")
+nothing {"method":"item/completed","params":{"item":{"type":"contextCompaction"}}}
+  None
+nothing {"id":9,"method":"item/commandExecution/requestApproval","params":{"itemId":"c1","command":"ls"}}
+  Some("a \"item/commandExecution/requestApproval\" request")
+nothing {"id":10,"method":"item/fileChange/requestApproval","params":{"itemId":"f1"}}
+  Some("a \"item/fileChange/requestApproval\" request")
+nothing {"id":11,"method":"item/tool/requestUserInput","params":{}}
+  Some("a \"item/tool/requestUserInput\" request")
+nothing {"id":"s","method":"account/chatgptAuthTokens/refresh"}
+  None
+nothing {"id":2,"result":{"ok":true}}
+  None
+nothing {"method":"turn/completed","params":{}}
+  None
+nothing {"method":"turn/completed","params":{"turn":{"error":{"message":"turn said"}}}}
+  None
+nothing {"method":"turn/failed","params":{"error":{"message":"params said"}}}
+  None
+nothing {"method":"turn/failed","params":{"turn":{"error":{"message":9}},"error":{"message":"hidden"}}}
+  None
+nothing {"method":"turn/failed","params":{"turn":{"error":"x"},"error":{"message":"second"}}}
+  None
+nothing {"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"last":{"inputTokens":100,"cachedInputTokens":30,"outputTokens":20,"totalTokens":120},"total":{"inputTokens":9999}}}}
+  None
+nothing {"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"last":{"inputTokens":10,"cachedInputTokens":30,"outputTokens":-1,"totalTokens":1.5}}}}
+  None
+nothing {"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"last":7}}}
+  None
+nothing {"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"last":null}}}
+  None
+nothing {"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"total":{"inputTokens":1}}}}
+  None
+nothing {"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":42.5,"windowDurationMins":300,"resetsAt":1790000000},"secondary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":1790500000}}}}
+  None
+nothing {"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":100.0,"windowDurationMins":60,"resetsAt":1790000100},"secondary":{"usedPercent":150,"resetsAt":1790000200}}}}
+  None
+nothing {"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":"x","windowDurationMins":1.5,"resetsAt":1.5},"secondary":7}}}
+  None
+nothing {"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"windowDurationMins":-5,"usedPercent":-3},"secondary":{"usedPercent":1e3,"windowDurationMins":18446744073709551615}}}}
+  None
+nothing {"method":"account/rateLimits/updated","params":{"rateLimits":7}}
+  None
+nothing {"method":"account/rateLimits/updated","params":{}}
+  None
+nothing {"method":"error","params":{"error":{"message":"You've hit your usage limit.","codexErrorInfo":"usageLimitExceeded","resetsAt":1790000000},"willRetry":false}}
+  None
+nothing {"method":"error","params":{"error":{"message":"too many requests, try again in 90 seconds","codexErrorInfo":"rate_limit_exceeded"}}}
+  None
+nothing {"method":"error","params":{"error":{"message":"boom"},"willRetry":true}}
+  None
+nothing {"method":7,"params":{}}
+  None
+nothing {"method":"unknown/thing","params":{"x":1}}
+  None
+nothing {"params":{}}
+  None
+nothing {}
+  None
+nothing [1,2]
+  None
+nothing "text"
+  None
+nothing null
+  None
+server {"method":"item/agentMessage/delta","params":{"delta":"hello"}}
+  None
+server {"method":"item/agentMessage/delta","params":{"delta":7}}
+  None
+server {"method":"item/completed","params":{"item":{"type":"agentMessage","text":"whole"}}}
+  None
+server {"method":"item/completed","params":{"item":{"type":"agentMessage","text":7},"delta":"d"}}
+  None
+server {"method":"item/started","params":{"item":{"type":"commandExecution","id":"c1","command":"ls -l"}}}
+  Some("a \"commandExecution\" item")
+server {"method":"item/started","params":{"item":{"type":"fileChange","id":"f1","changes":[{"path":"a.rs"},{"path":"b.rs"},{"path":4},{},"x"]}}}
+  Some("a \"fileChange\" item")
+server {"method":"item/started","params":{"item":{"type":"webSearch","id":"w1"}}}
+  Some("a \"webSearch\" item")
+server {"method":"item/started","params":{"item":{"type":"mcpToolCall","tool":"board","server":"moneypenny"}}}
+  None
+server {"method":"item/started","params":{"item":{"type":"dynamicToolCall","tool":7}}}
+  Some("a \"dynamicToolCall\" item")
+server {"method":"item/started","params":{"item":{"type":"mcpToolCall"}}}
+  Some("the tool \"\" of MCP server \"\"")
+server {"method":"item/started","params":{"item":"junk"}}
+  Some("a \"\" item")
+server {"method":"item/started","params":7}
+  Some("a \"\" item")
+server {"method":"item/started"}
+  Some("a \"\" item")
+server {"method":"item/completed","params":{"item":{"type":"contextCompaction"}}}
+  None
+server {"id":9,"method":"item/commandExecution/requestApproval","params":{"itemId":"c1","command":"ls"}}
+  Some("a \"item/commandExecution/requestApproval\" request")
+server {"id":10,"method":"item/fileChange/requestApproval","params":{"itemId":"f1"}}
+  Some("a \"item/fileChange/requestApproval\" request")
+server {"id":11,"method":"item/tool/requestUserInput","params":{}}
+  Some("a \"item/tool/requestUserInput\" request")
+server {"id":"s","method":"account/chatgptAuthTokens/refresh"}
+  None
+server {"id":2,"result":{"ok":true}}
+  None
+server {"method":"turn/completed","params":{}}
+  None
+server {"method":"turn/completed","params":{"turn":{"error":{"message":"turn said"}}}}
+  None
+server {"method":"turn/failed","params":{"error":{"message":"params said"}}}
+  None
+server {"method":"turn/failed","params":{"turn":{"error":{"message":9}},"error":{"message":"hidden"}}}
+  None
+server {"method":"turn/failed","params":{"turn":{"error":"x"},"error":{"message":"second"}}}
+  None
+server {"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"last":{"inputTokens":100,"cachedInputTokens":30,"outputTokens":20,"totalTokens":120},"total":{"inputTokens":9999}}}}
+  None
+server {"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"last":{"inputTokens":10,"cachedInputTokens":30,"outputTokens":-1,"totalTokens":1.5}}}}
+  None
+server {"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"last":7}}}
+  None
+server {"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"last":null}}}
+  None
+server {"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"total":{"inputTokens":1}}}}
+  None
+server {"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":42.5,"windowDurationMins":300,"resetsAt":1790000000},"secondary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":1790500000}}}}
+  None
+server {"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":100.0,"windowDurationMins":60,"resetsAt":1790000100},"secondary":{"usedPercent":150,"resetsAt":1790000200}}}}
+  None
+server {"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":"x","windowDurationMins":1.5,"resetsAt":1.5},"secondary":7}}}
+  None
+server {"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"windowDurationMins":-5,"usedPercent":-3},"secondary":{"usedPercent":1e3,"windowDurationMins":18446744073709551615}}}}
+  None
+server {"method":"account/rateLimits/updated","params":{"rateLimits":7}}
+  None
+server {"method":"account/rateLimits/updated","params":{}}
+  None
+server {"method":"error","params":{"error":{"message":"You've hit your usage limit.","codexErrorInfo":"usageLimitExceeded","resetsAt":1790000000},"willRetry":false}}
+  None
+server {"method":"error","params":{"error":{"message":"too many requests, try again in 90 seconds","codexErrorInfo":"rate_limit_exceeded"}}}
+  None
+server {"method":"error","params":{"error":{"message":"boom"},"willRetry":true}}
+  None
+server {"method":7,"params":{}}
+  None
+server {"method":"unknown/thing","params":{"x":1}}
+  None
+server {"params":{}}
+  None
+server {}
+  None
+server [1,2]
+  None
+server "text"
+  None
+server null
+  None
+commands {"method":"item/agentMessage/delta","params":{"delta":"hello"}}
+  None
+commands {"method":"item/agentMessage/delta","params":{"delta":7}}
+  None
+commands {"method":"item/completed","params":{"item":{"type":"agentMessage","text":"whole"}}}
+  None
+commands {"method":"item/completed","params":{"item":{"type":"agentMessage","text":7},"delta":"d"}}
+  None
+commands {"method":"item/started","params":{"item":{"type":"commandExecution","id":"c1","command":"ls -l"}}}
+  None
+commands {"method":"item/started","params":{"item":{"type":"fileChange","id":"f1","changes":[{"path":"a.rs"},{"path":"b.rs"},{"path":4},{},"x"]}}}
+  Some("a \"fileChange\" item")
+commands {"method":"item/started","params":{"item":{"type":"webSearch","id":"w1"}}}
+  Some("a \"webSearch\" item")
+commands {"method":"item/started","params":{"item":{"type":"mcpToolCall","tool":"board","server":"moneypenny"}}}
+  Some("the tool \"board\" of MCP server \"moneypenny\"")
+commands {"method":"item/started","params":{"item":{"type":"dynamicToolCall","tool":7}}}
+  Some("a \"dynamicToolCall\" item")
+commands {"method":"item/started","params":{"item":{"type":"mcpToolCall"}}}
+  Some("the tool \"\" of MCP server \"\"")
+commands {"method":"item/started","params":{"item":"junk"}}
+  Some("a \"\" item")
+commands {"method":"item/started","params":7}
+  Some("a \"\" item")
+commands {"method":"item/started"}
+  Some("a \"\" item")
+commands {"method":"item/completed","params":{"item":{"type":"contextCompaction"}}}
+  None
+commands {"id":9,"method":"item/commandExecution/requestApproval","params":{"itemId":"c1","command":"ls"}}
+  Some("a \"item/commandExecution/requestApproval\" request")
+commands {"id":10,"method":"item/fileChange/requestApproval","params":{"itemId":"f1"}}
+  Some("a \"item/fileChange/requestApproval\" request")
+commands {"id":11,"method":"item/tool/requestUserInput","params":{}}
+  Some("a \"item/tool/requestUserInput\" request")
+commands {"id":"s","method":"account/chatgptAuthTokens/refresh"}
+  None
+commands {"id":2,"result":{"ok":true}}
+  None
+commands {"method":"turn/completed","params":{}}
+  None
+commands {"method":"turn/completed","params":{"turn":{"error":{"message":"turn said"}}}}
+  None
+commands {"method":"turn/failed","params":{"error":{"message":"params said"}}}
+  None
+commands {"method":"turn/failed","params":{"turn":{"error":{"message":9}},"error":{"message":"hidden"}}}
+  None
+commands {"method":"turn/failed","params":{"turn":{"error":"x"},"error":{"message":"second"}}}
+  None
+commands {"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"last":{"inputTokens":100,"cachedInputTokens":30,"outputTokens":20,"totalTokens":120},"total":{"inputTokens":9999}}}}
+  None
+commands {"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"last":{"inputTokens":10,"cachedInputTokens":30,"outputTokens":-1,"totalTokens":1.5}}}}
+  None
+commands {"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"last":7}}}
+  None
+commands {"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"last":null}}}
+  None
+commands {"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"total":{"inputTokens":1}}}}
+  None
+commands {"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":42.5,"windowDurationMins":300,"resetsAt":1790000000},"secondary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":1790500000}}}}
+  None
+commands {"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":100.0,"windowDurationMins":60,"resetsAt":1790000100},"secondary":{"usedPercent":150,"resetsAt":1790000200}}}}
+  None
+commands {"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":"x","windowDurationMins":1.5,"resetsAt":1.5},"secondary":7}}}
+  None
+commands {"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"windowDurationMins":-5,"usedPercent":-3},"secondary":{"usedPercent":1e3,"windowDurationMins":18446744073709551615}}}}
+  None
+commands {"method":"account/rateLimits/updated","params":{"rateLimits":7}}
+  None
+commands {"method":"account/rateLimits/updated","params":{}}
+  None
+commands {"method":"error","params":{"error":{"message":"You've hit your usage limit.","codexErrorInfo":"usageLimitExceeded","resetsAt":1790000000},"willRetry":false}}
+  None
+commands {"method":"error","params":{"error":{"message":"too many requests, try again in 90 seconds","codexErrorInfo":"rate_limit_exceeded"}}}
+  None
+commands {"method":"error","params":{"error":{"message":"boom"},"willRetry":true}}
+  None
+commands {"method":7,"params":{}}
+  None
+commands {"method":"unknown/thing","params":{"x":1}}
+  None
+commands {"params":{}}
+  None
+commands {}
+  None
+commands [1,2]
+  None
+commands "text"
+  None
+commands null
+  None
+files {"method":"item/agentMessage/delta","params":{"delta":"hello"}}
+  None
+files {"method":"item/agentMessage/delta","params":{"delta":7}}
+  None
+files {"method":"item/completed","params":{"item":{"type":"agentMessage","text":"whole"}}}
+  None
+files {"method":"item/completed","params":{"item":{"type":"agentMessage","text":7},"delta":"d"}}
+  None
+files {"method":"item/started","params":{"item":{"type":"commandExecution","id":"c1","command":"ls -l"}}}
+  Some("a \"commandExecution\" item")
+files {"method":"item/started","params":{"item":{"type":"fileChange","id":"f1","changes":[{"path":"a.rs"},{"path":"b.rs"},{"path":4},{},"x"]}}}
+  None
+files {"method":"item/started","params":{"item":{"type":"webSearch","id":"w1"}}}
+  Some("a \"webSearch\" item")
+files {"method":"item/started","params":{"item":{"type":"mcpToolCall","tool":"board","server":"moneypenny"}}}
+  Some("the tool \"board\" of MCP server \"moneypenny\"")
+files {"method":"item/started","params":{"item":{"type":"dynamicToolCall","tool":7}}}
+  Some("a \"dynamicToolCall\" item")
+files {"method":"item/started","params":{"item":{"type":"mcpToolCall"}}}
+  Some("the tool \"\" of MCP server \"\"")
+files {"method":"item/started","params":{"item":"junk"}}
+  Some("a \"\" item")
+files {"method":"item/started","params":7}
+  Some("a \"\" item")
+files {"method":"item/started"}
+  Some("a \"\" item")
+files {"method":"item/completed","params":{"item":{"type":"contextCompaction"}}}
+  None
+files {"id":9,"method":"item/commandExecution/requestApproval","params":{"itemId":"c1","command":"ls"}}
+  Some("a \"item/commandExecution/requestApproval\" request")
+files {"id":10,"method":"item/fileChange/requestApproval","params":{"itemId":"f1"}}
+  None
+files {"id":11,"method":"item/tool/requestUserInput","params":{}}
+  Some("a \"item/tool/requestUserInput\" request")
+files {"id":"s","method":"account/chatgptAuthTokens/refresh"}
+  None
+files {"id":2,"result":{"ok":true}}
+  None
+files {"method":"turn/completed","params":{}}
+  None
+files {"method":"turn/completed","params":{"turn":{"error":{"message":"turn said"}}}}
+  None
+files {"method":"turn/failed","params":{"error":{"message":"params said"}}}
+  None
+files {"method":"turn/failed","params":{"turn":{"error":{"message":9}},"error":{"message":"hidden"}}}
+  None
+files {"method":"turn/failed","params":{"turn":{"error":"x"},"error":{"message":"second"}}}
+  None
+files {"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"last":{"inputTokens":100,"cachedInputTokens":30,"outputTokens":20,"totalTokens":120},"total":{"inputTokens":9999}}}}
+  None
+files {"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"last":{"inputTokens":10,"cachedInputTokens":30,"outputTokens":-1,"totalTokens":1.5}}}}
+  None
+files {"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"last":7}}}
+  None
+files {"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"last":null}}}
+  None
+files {"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"total":{"inputTokens":1}}}}
+  None
+files {"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":42.5,"windowDurationMins":300,"resetsAt":1790000000},"secondary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":1790500000}}}}
+  None
+files {"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":100.0,"windowDurationMins":60,"resetsAt":1790000100},"secondary":{"usedPercent":150,"resetsAt":1790000200}}}}
+  None
+files {"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":"x","windowDurationMins":1.5,"resetsAt":1.5},"secondary":7}}}
+  None
+files {"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"windowDurationMins":-5,"usedPercent":-3},"secondary":{"usedPercent":1e3,"windowDurationMins":18446744073709551615}}}}
+  None
+files {"method":"account/rateLimits/updated","params":{"rateLimits":7}}
+  None
+files {"method":"account/rateLimits/updated","params":{}}
+  None
+files {"method":"error","params":{"error":{"message":"You've hit your usage limit.","codexErrorInfo":"usageLimitExceeded","resetsAt":1790000000},"willRetry":false}}
+  None
+files {"method":"error","params":{"error":{"message":"too many requests, try again in 90 seconds","codexErrorInfo":"rate_limit_exceeded"}}}
+  None
+files {"method":"error","params":{"error":{"message":"boom"},"willRetry":true}}
+  None
+files {"method":7,"params":{}}
+  None
+files {"method":"unknown/thing","params":{"x":1}}
+  None
+files {"params":{}}
+  None
+files {}
+  None
+files [1,2]
+  None
+files "text"
+  None
+files null
+  None

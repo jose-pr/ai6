@@ -1,0 +1,32 @@
+{"id":3,"result":{"data":[{"id":"t1","name":"A name","preview":"p","cwd":"/work","updatedAt":1790000000},{"id":"t2","preview":"only a preview","updatedAt":"2026-12-03T10:00:00Z"},{"id":"t3","name":"","preview":"","cwd":7,"updatedAt":1.5},{"id":4,"name":"no text id"},{"name":"no id"},{"id":"t5","updatedAt":null},{"id":"t6","updatedAt":[1]},"junk"],"nextCursor":"more"}} None
+  Known { value: SessionList { sessions: [SessionInfo { id: "t1", title: Some("A name"), directory: Some("/work"), updated_at: Some("1790000000") }, SessionInfo { id: "t2", title: Some("only a preview"), directory: None, updated_at: Some("2026-12-03T10:00:00Z") }, SessionInfo { id: "t3", title: None, directory: None, updated_at: Some("1.5") }, SessionInfo { id: "t5", title: None, directory: None, updated_at: None }, SessionInfo { id: "t6", title: None, directory: None, updated_at: None }], incomplete: Some("Codex has more threads than its first page") } }
+{"id":3,"result":{"data":[{"id":"t1","name":"A name","preview":"p","cwd":"/work","updatedAt":1790000000},{"id":"t2","preview":"only a preview","updatedAt":"2026-12-03T10:00:00Z"},{"id":"t3","name":"","preview":"","cwd":7,"updatedAt":1.5},{"id":4,"name":"no text id"},{"name":"no id"},{"id":"t5","updatedAt":null},{"id":"t6","updatedAt":[1]},"junk"],"nextCursor":"more"}} Some("0.166.0")
+  Known { value: SessionList { sessions: [SessionInfo { id: "t1", title: Some("A name"), directory: Some("/work"), updated_at: Some("1790000000") }, SessionInfo { id: "t2", title: Some("only a preview"), directory: None, updated_at: Some("2026-12-03T10:00:00Z") }, SessionInfo { id: "t3", title: None, directory: None, updated_at: Some("1.5") }, SessionInfo { id: "t5", title: None, directory: None, updated_at: None }, SessionInfo { id: "t6", title: None, directory: None, updated_at: None }], incomplete: Some("Codex has more threads than its first page") } }
+{"id":3,"result":{"data":[],"nextCursor":""}} None
+  Known { value: SessionList { sessions: [], incomplete: None } }
+{"id":3,"result":{"data":[],"nextCursor":""}} Some("0.166.0")
+  Known { value: SessionList { sessions: [], incomplete: None } }
+{"id":3,"result":{"data":[{"id":"t1"}],"nextCursor":7}} None
+  Known { value: SessionList { sessions: [SessionInfo { id: "t1", title: None, directory: None, updated_at: None }], incomplete: None } }
+{"id":3,"result":{"data":[{"id":"t1"}],"nextCursor":7}} Some("0.166.0")
+  Known { value: SessionList { sessions: [SessionInfo { id: "t1", title: None, directory: None, updated_at: None }], incomplete: None } }
+{"error":{"code":-32601,"message":"no such method"}} None
+  Unknown { reason: "this Codex did not list its threads: no such method" }
+{"error":{"code":-32601,"message":"no such method"}} Some("0.166.0")
+  Unknown { reason: "Codex 0.166.0 did not list its threads: no such method" }
+{"error":{"code":-32601}} None
+  Unknown { reason: "this Codex did not list its threads: no list" }
+{"error":{"code":-32601}} Some("0.166.0")
+  Unknown { reason: "Codex 0.166.0 did not list its threads: no list" }
+{"id":3,"result":{"data":{}}} None
+  Unknown { reason: "this Codex did not list its threads: no list" }
+{"id":3,"result":{"data":{}}} Some("0.166.0")
+  Unknown { reason: "Codex 0.166.0 did not list its threads: no list" }
+{"id":3,"result":7} None
+  Unknown { reason: "this Codex did not list its threads: no list" }
+{"id":3,"result":7} Some("0.166.0")
+  Unknown { reason: "Codex 0.166.0 did not list its threads: no list" }
+{} None
+  Unknown { reason: "this Codex did not list its threads: no list" }
+{} Some("0.166.0")
+  Unknown { reason: "Codex 0.166.0 did not list its threads: no list" }

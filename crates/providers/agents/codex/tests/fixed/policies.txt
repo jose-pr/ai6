@@ -1,0 +1,36 @@
+no station answer_only=false None desk=false: sandbox=null approvalPolicy=null config=null
+no station answer_only=false None desk=true: sandbox="read-only" approvalPolicy="untrusted" config=null
+no station answer_only=false Sandboxed desk=false: sandbox=null approvalPolicy=null config=null
+no station answer_only=false Sandboxed desk=true: sandbox="read-only" approvalPolicy="untrusted" config=null
+no station answer_only=false Unsandboxed desk=false: sandbox=null approvalPolicy=null config=null
+no station answer_only=false Unsandboxed desk=true: sandbox="read-only" approvalPolicy="untrusted" config=null
+no station answer_only=true None desk=false: sandbox="read-only" approvalPolicy="never" config={"web_search":"disabled"}
+no station answer_only=true None desk=true: sandbox="read-only" approvalPolicy="never" config={"web_search":"disabled"}
+no station answer_only=true Sandboxed desk=false: sandbox=null approvalPolicy="never" config={"web_search":"disabled"}
+no station answer_only=true Sandboxed desk=true: sandbox=null approvalPolicy="never" config={"web_search":"disabled"}
+no station answer_only=true Unsandboxed desk=false: sandbox="danger-full-access" approvalPolicy="never" config={"web_search":"disabled"}
+no station answer_only=true Unsandboxed desk=true: sandbox="danger-full-access" approvalPolicy="never" config={"web_search":"disabled"}
+gated answer_only=false None desk=false: sandbox=null approvalPolicy="untrusted" config=null
+gated answer_only=false None desk=true: sandbox="read-only" approvalPolicy="untrusted" config=null
+gated answer_only=false Sandboxed desk=false: sandbox=null approvalPolicy="untrusted" config=null
+gated answer_only=false Sandboxed desk=true: sandbox="read-only" approvalPolicy="untrusted" config=null
+gated answer_only=false Unsandboxed desk=false: sandbox=null approvalPolicy="untrusted" config=null
+gated answer_only=false Unsandboxed desk=true: sandbox="read-only" approvalPolicy="untrusted" config=null
+gated answer_only=true None desk=false: sandbox="read-only" approvalPolicy="never" config={"web_search":"disabled"}
+gated answer_only=true None desk=true: sandbox="read-only" approvalPolicy="never" config={"web_search":"disabled"}
+gated answer_only=true Sandboxed desk=false: sandbox=null approvalPolicy="never" config={"web_search":"disabled"}
+gated answer_only=true Sandboxed desk=true: sandbox=null approvalPolicy="never" config={"web_search":"disabled"}
+gated answer_only=true Unsandboxed desk=false: sandbox="danger-full-access" approvalPolicy="never" config={"web_search":"disabled"}
+gated answer_only=true Unsandboxed desk=true: sandbox="danger-full-access" approvalPolicy="never" config={"web_search":"disabled"}
+remote hands answer_only=false None desk=false: sandbox="read-only" approvalPolicy="never" config=null
+remote hands answer_only=false None desk=true: sandbox="read-only" approvalPolicy="never" config=null
+remote hands answer_only=false Sandboxed desk=false: sandbox="read-only" approvalPolicy="never" config=null
+remote hands answer_only=false Sandboxed desk=true: sandbox="read-only" approvalPolicy="never" config=null
+remote hands answer_only=false Unsandboxed desk=false: sandbox="read-only" approvalPolicy="never" config=null
+remote hands answer_only=false Unsandboxed desk=true: sandbox="read-only" approvalPolicy="never" config=null
+remote hands answer_only=true None desk=false: sandbox="read-only" approvalPolicy="never" config={"web_search":"disabled"}
+remote hands answer_only=true None desk=true: sandbox="read-only" approvalPolicy="never" config={"web_search":"disabled"}
+remote hands answer_only=true Sandboxed desk=false: sandbox=null approvalPolicy="never" config={"web_search":"disabled"}
+remote hands answer_only=true Sandboxed desk=true: sandbox=null approvalPolicy="never" config={"web_search":"disabled"}
+remote hands answer_only=true Unsandboxed desk=false: sandbox="danger-full-access" approvalPolicy="never" config={"web_search":"disabled"}
+remote hands answer_only=true Unsandboxed desk=true: sandbox="danger-full-access" approvalPolicy="never" config={"web_search":"disabled"}

@@ -10,6 +10,9 @@ mod sandbox;
 mod terminal;
 mod tools;
 
+#[cfg(test)]
+mod fixed_tests;
+
 pub use tools::{KEPT_FEATURES, TOOL_CHECK_ENV};
 
 use std::collections::{HashMap, VecDeque};
@@ -128,6 +131,35 @@ fn sessions_of(answer: &Value, version: Option<&str>) -> Answer<SessionList> {
             .filter(|cursor| !cursor.is_empty())
             .map(|_| "Codex has more threads than its first page".to_owned()),
     })
+}
+
+/// The requests that list what Codex can start with, as the app server takes them.
+fn listing_initialize() -> Value {
+    json!({
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "clientInfo": { "name": "ai6", "version": env!("CARGO_PKG_VERSION") },
+            "capabilities": {}
+        }
+    })
+}
+
+fn listing_initialized() -> Value {
+    json!({ "method": "initialized", "params": {} })
+}
+
+fn listing_models() -> Value {
+    json!({ "id": 2, "method": "model/list", "params": {} })
+}
+
+fn listing_threads() -> Value {
+    json!({ "id": 3, "method": "thread/list", "params": {} })
+}
+
+/// The parameters of `thread/compact/start`: the thread and nothing else.
+fn compact_params(thread: &str) -> Value {
+    json!({ "threadId": thread })
 }
 
 /// What Codex can start with: its models and their efforts from `model/list`, the harness-neutral
@@ -336,19 +368,12 @@ impl AgentHandler for CodexHandler {
             &environment,
             start + request * 2,
             |harness| {
-                harness.send(&json!({
-                    "id": 1,
-                    "method": "initialize",
-                    "params": {
-                        "clientInfo": { "name": "ai6", "version": env!("CARGO_PKG_VERSION") },
-                        "capabilities": {}
-                    }
-                }))?;
+                harness.send(&listing_initialize())?;
                 let initialized = harness.next_where(|line| line["id"] == 1)?;
-                harness.send(&json!({ "method": "initialized", "params": {} }))?;
-                harness.send(&json!({ "id": 2, "method": "model/list", "params": {} }))?;
+                harness.send(&listing_initialized())?;
+                harness.send(&listing_models())?;
                 let models = harness.next_where(|line| line["id"] == 2)?;
-                harness.send(&json!({ "id": 3, "method": "thread/list", "params": {} }))?;
+                harness.send(&listing_threads())?;
                 // A Codex that does not know the method answers an error with no id.
                 let threads = harness.next_where(|line| {
                     line["id"] == 3 || (line["id"].is_null() && line["error"].is_object())
@@ -1868,7 +1893,7 @@ impl AgentSession for CodexRun {
                 self.session
                     .request(
                         "thread/compact/start",
-                        json!({"threadId": self.session.thread()}),
+                        compact_params(&self.session.thread()),
                         self.request_wait,
                     )
                     .map(drop)
