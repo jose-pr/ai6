@@ -1398,7 +1398,7 @@ pub ai6::directorates::m::config::StationRuntime::partial_line_bytes: core::opti
 pub ai6::directorates::m::config::StationRuntime::peers: ai6::station::limits::PeerLimits
 pub ai6::directorates::m::config::StationRuntime::placement: ai6::station::limits::PlacementLimits
 pub ai6::directorates::m::config::StationRuntime::probes: ai6::station::limits::ProbeLimits
-pub ai6::directorates::m::config::StationRuntime::providers: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
+pub ai6::directorates::m::config::StationRuntime::providers: alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::provider_settings::ChosenSettings>
 pub ai6::directorates::m::config::StationRuntime::provision: ai6::station::limits::ProvisionLimits
 pub ai6::directorates::m::config::StationRuntime::publisher: ai6::station::limits::PublisherLimits
 pub ai6::directorates::m::config::StationRuntime::recovery: ai6::station::limits::RecoveryLimits
@@ -2637,7 +2637,7 @@ pub ai6::directorates::m::roster::Agent::description: alloc::string::String
 pub ai6::directorates::m::roster::Agent::effort: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::roster::Agent::env: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub ai6::directorates::m::roster::Agent::handler: core::option::Option<alloc::string::String>
-pub ai6::directorates::m::roster::Agent::handler_settings: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub ai6::directorates::m::roster::Agent::handler_settings: ai6::provider_settings::ChosenSettings
 pub ai6::directorates::m::roster::Agent::id: alloc::string::String
 pub ai6::directorates::m::roster::Agent::limits: ai6::directorates::medical::watchdog::WatchdogOverrides
 pub ai6::directorates::m::roster::Agent::max_concurrent: core::option::Option<usize>
@@ -2699,7 +2699,7 @@ pub fn ai6::directorates::m::roster::AgentRole::with_review(self, ai6::directora
 pub ai6::directorates::m::roster::AgentRoute::effort: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::roster::AgentRoute::env: ai6::directorates::q::RunEnv
 pub ai6::directorates::m::roster::AgentRoute::handler: alloc::string::String
-pub ai6::directorates::m::roster::AgentRoute::handler_settings: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub ai6::directorates::m::roster::AgentRoute::handler_settings: ai6::provider_settings::ChosenSettings
 pub ai6::directorates::m::roster::AgentRoute::model: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::roster::AgentRoute::pool: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::roster::AgentRoute::priority: i64
@@ -3593,7 +3593,7 @@ pub struct ai6::directorates::q::ephemeral::MadeTheater
 pub ai6::directorates::q::ephemeral::MadeTheater::created_at: u64
 pub ai6::directorates::q::ephemeral::MadeTheater::mission: alloc::string::String
 pub ai6::directorates::q::ephemeral::MadeTheater::name: alloc::string::String
-pub ai6::directorates::q::ephemeral::MadeTheater::settings: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub ai6::directorates::q::ephemeral::MadeTheater::settings: ai6::provider_settings::ChosenSettings
 pub ai6::directorates::q::ephemeral::MadeTheater::template: alloc::string::String
 pub ai6::directorates::q::ephemeral::MadeTheater::transport: alloc::string::String
 pub struct ai6::directorates::q::ephemeral::MadeTheaters
@@ -11513,11 +11513,9 @@ pub fn ai6::provider_settings::ChosenSettings::to_value_in(&self, guatiao::value
 impl<'de> serde_core::de::Deserialize<'de> for ai6::provider_settings::ChosenSettings
 pub fn ai6::provider_settings::ChosenSettings::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 pub const ai6::provider_settings::AGENT_SECTION: &str
-pub fn ai6::provider_settings::check_agent_settings(&str, &serde_json::value::Value, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::result::Result<(), alloc::string::String>
+pub fn ai6::provider_settings::check_agent_settings<'a>(&str, &serde_json::value::Value, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::provider_settings::check_settings(&str, &guatiao::value::value::Value, &guatiao::value::value::Value) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::provider_settings::settings_from_text<T: guatiao::value::convert::FromValue>(&str) -> core::result::Result<T, alloc::string::String>
-pub fn ai6::provider_settings::settings_of<T: guatiao::value::convert::FromValue>(&serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::result::Result<T, alloc::string::String>
-pub fn ai6::provider_settings::settings_value(&serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::result::Result<guatiao::value::value::Value, alloc::string::String>
 pub fn ai6::provider_settings::table_value(&toml::table::Table) -> core::result::Result<guatiao::value::value::Value, alloc::string::String>
 pub mod ai6::providers
 pub struct ai6::providers::FoundLibrary
@@ -11908,7 +11906,7 @@ pub ai6::station::limits::StationLimits::oversight: ai6::station::limits::Oversi
 pub ai6::station::limits::StationLimits::peers: ai6::station::limits::PeerLimits
 pub ai6::station::limits::StationLimits::placement: ai6::station::limits::PlacementLimits
 pub ai6::station::limits::StationLimits::probes: ai6::station::limits::ProbeLimits
-pub ai6::station::limits::StationLimits::providers: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
+pub ai6::station::limits::StationLimits::providers: alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::provider_settings::ChosenSettings>
 pub ai6::station::limits::StationLimits::provision: ai6::station::limits::ProvisionLimits
 pub ai6::station::limits::StationLimits::publisher: ai6::station::limits::PublisherLimits
 pub ai6::station::limits::StationLimits::recovery: ai6::station::limits::RecoveryLimits
@@ -12160,7 +12158,7 @@ pub fn ai6::station::plugins::Plugins::credential_variables(&self, &str, core::o
 pub fn ai6::station::plugins::Plugins::directories(&self) -> alloc::vec::Vec<ai6::station::plugins::ProviderInfo>
 pub fn ai6::station::plugins::Plugins::directory(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn coqui_access::kind::Directory>, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::handler(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::section_00::agent::AgentHandler>, ai6::station::plugins::PluginBuildError>
-pub fn ai6::station::plugins::Plugins::handler_with(&self, &str, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::section_00::agent::AgentHandler>, ai6::station::plugins::PluginBuildError>
+pub fn ai6::station::plugins::Plugins::handler_with(&self, &str, &ai6::provider_settings::ChosenSettings) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::section_00::agent::AgentHandler>, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::handlers(&self) -> alloc::vec::Vec<ai6::station::plugins::ProviderInfo>
 pub fn ai6::station::plugins::Plugins::has_provider(&self, &str) -> bool
 pub fn ai6::station::plugins::Plugins::safehouse(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6_api::safehouse::SafeHouseProvider>, ai6::station::plugins::PluginBuildError>
@@ -12187,7 +12185,7 @@ pub fn ai6::station::plugins::Plugins::tracker_with(&self, &str, &ai6::provider_
 pub fn ai6::station::plugins::Plugins::trackers(&self) -> alloc::vec::Vec<ai6::station::plugins::ProviderInfo>
 pub fn ai6::station::plugins::Plugins::transport_sources(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<ai6::directorates::q::host::Sources, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::transports(&self) -> alloc::vec::Vec<ai6::station::plugins::ProviderInfo>
-pub fn ai6::station::plugins::Plugins::with_provider_configs(self, alloc::collections::btree::map::BTreeMap<alloc::string::String, guatiao::value::value::Value>) -> Self
+pub fn ai6::station::plugins::Plugins::with_provider_configs(self, alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::provider_settings::ChosenSettings>) -> Self
 pub struct ai6::station::plugins::ProviderInfo
 pub ai6::station::plugins::ProviderInfo::id: alloc::string::String
 pub ai6::station::plugins::ProviderInfo::name: alloc::string::String
@@ -12201,7 +12199,6 @@ pub fn ai6::station::plugins::PublisherSigner::sign(&self, &std::path::Path) -> 
 pub fn ai6::station::plugins::check_libraries(&[std::path::PathBuf], &ai6::directorates::registry::bona_fides::PinSet) -> ai6::station::plugins::PluginScanSummary
 pub fn ai6::station::plugins::log_scan(&ai6::station::plugins::PluginScanSummary)
 pub fn ai6::station::plugins::pin_entry(&std::path::Path) -> core::io::error::Result<ai6::directorates::registry::bona_fides::LibraryPin>
-pub fn ai6::station::plugins::provider_configs(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::result::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, guatiao::value::value::Value>, alloc::string::String>
 pub fn ai6::station::plugins::publisher_entry(&std::path::Path, ai6::directorates::registry::bona_fides::PublisherKey) -> core::io::error::Result<ai6::directorates::registry::bona_fides::LibraryPin>
 pub mod ai6::station::publisher
 #[non_exhaustive] pub enum ai6::station::publisher::PublisherError
@@ -12235,14 +12232,14 @@ pub fn ai6::station::runner::RunnerConfig::with_limits(self, ai6::station::limit
 pub fn ai6::station::runner::RunnerConfig::with_listen(self, core::net::socket_addr::SocketAddr) -> Self
 pub fn ai6::station::runner::RunnerConfig::with_plugin_paths(self, impl core::iter::traits::collect::IntoIterator<Item = std::path::PathBuf>) -> Self
 pub fn ai6::station::runner::RunnerConfig::with_plugin_policy(self, ai6::station::plugins::PluginPolicy) -> Self
-pub fn ai6::station::runner::RunnerConfig::with_provider_configs(self, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> Self
+pub fn ai6::station::runner::RunnerConfig::with_provider_configs(self, alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::provider_settings::ChosenSettings>) -> Self
 pub fn ai6::station::runner::RunnerConfig::with_terminal(self, impl core::convert::Into<alloc::string::String>) -> Self
 #[non_exhaustive] pub struct ai6::station::runner::RunnerHandoff
-pub ai6::station::runner::RunnerHandoff::providers: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
+pub ai6::station::runner::RunnerHandoff::providers: alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::provider_settings::ChosenSettings>
 pub ai6::station::runner::RunnerHandoff::runner: ai6::station::limits::RunnerLimits
 impl ai6::station::runner::RunnerHandoff
 pub fn ai6::station::runner::RunnerHandoff::in_state_dir(&std::path::Path) -> core::io::error::Result<Self>
-pub fn ai6::station::runner::RunnerHandoff::new(ai6::station::limits::RunnerLimits, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> Self
+pub fn ai6::station::runner::RunnerHandoff::new(ai6::station::limits::RunnerLimits, alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::provider_settings::ChosenSettings>) -> Self
 pub fn ai6::station::runner::RunnerHandoff::parse(&[u8]) -> core::io::error::Result<Self>
 pub fn ai6::station::runner::RunnerHandoff::read(&std::path::Path) -> core::io::error::Result<Self>
 pub fn ai6::station::runner::RunnerHandoff::to_json_bytes(&self) -> core::io::error::Result<alloc::vec::Vec<u8>>
@@ -13760,7 +13757,7 @@ pub ai6::Agent::description: alloc::string::String
 pub ai6::Agent::effort: core::option::Option<alloc::string::String>
 pub ai6::Agent::env: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub ai6::Agent::handler: core::option::Option<alloc::string::String>
-pub ai6::Agent::handler_settings: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub ai6::Agent::handler_settings: ai6::provider_settings::ChosenSettings
 pub ai6::Agent::id: alloc::string::String
 pub ai6::Agent::limits: ai6::directorates::medical::watchdog::WatchdogOverrides
 pub ai6::Agent::max_concurrent: core::option::Option<usize>
@@ -13914,7 +13911,7 @@ pub fn ai6::directorates::registry::limits::AgentRoleLimits::default() -> Self
 pub ai6::AgentRoute::effort: core::option::Option<alloc::string::String>
 pub ai6::AgentRoute::env: ai6::directorates::q::RunEnv
 pub ai6::AgentRoute::handler: alloc::string::String
-pub ai6::AgentRoute::handler_settings: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub ai6::AgentRoute::handler_settings: ai6::provider_settings::ChosenSettings
 pub ai6::AgentRoute::model: core::option::Option<alloc::string::String>
 pub ai6::AgentRoute::pool: core::option::Option<alloc::string::String>
 pub ai6::AgentRoute::priority: i64
@@ -15981,7 +15978,7 @@ pub struct ai6::MadeTheater
 pub ai6::MadeTheater::created_at: u64
 pub ai6::MadeTheater::mission: alloc::string::String
 pub ai6::MadeTheater::name: alloc::string::String
-pub ai6::MadeTheater::settings: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub ai6::MadeTheater::settings: ai6::provider_settings::ChosenSettings
 pub ai6::MadeTheater::template: alloc::string::String
 pub ai6::MadeTheater::transport: alloc::string::String
 pub struct ai6::MadeTheaters
@@ -17958,7 +17955,7 @@ pub ai6::StationRuntime::partial_line_bytes: core::option::Option<ai6::bounds::L
 pub ai6::StationRuntime::peers: ai6::station::limits::PeerLimits
 pub ai6::StationRuntime::placement: ai6::station::limits::PlacementLimits
 pub ai6::StationRuntime::probes: ai6::station::limits::ProbeLimits
-pub ai6::StationRuntime::providers: alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
+pub ai6::StationRuntime::providers: alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::provider_settings::ChosenSettings>
 pub ai6::StationRuntime::provision: ai6::station::limits::ProvisionLimits
 pub ai6::StationRuntime::publisher: ai6::station::limits::PublisherLimits
 pub ai6::StationRuntime::recovery: ai6::station::limits::RecoveryLimits
