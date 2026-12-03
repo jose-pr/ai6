@@ -34,7 +34,9 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use coqui_acp_api::{jsonrpc::Carried, mcp::ToolCall};
 use coqui_peer::PeerId;
+use guatiao::{FromValue, Schema};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::Sha256;
@@ -60,11 +62,59 @@ pub(crate) use ai6::wire::assistant_events::PageKind as Kind;
 
 /// A live read a dashboard declares: the page asks for `data/{name}` and the gateway runs
 /// the read tool `tool` with the fixed `input` as the page's viewer.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, FromValue, Schema)]
+#[map(deny_unknown_fields)]
 pub(crate) struct Feed {
+    /// What the page asks for as data/NAME.
     pub(crate) name: String,
+    /// A read tool.
     pub(crate) tool: String,
-    pub(crate) input: Value,
+    /// Its fixed input.
+    input: FeedArguments,
+}
+
+/// The arguments of the read tool named by a feed, decoded by that tool.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+struct FeedArguments(Carried);
+
+impl FromValue for FeedArguments {
+    const KINDS: guatiao::Kinds = guatiao::Kinds::MAP;
+
+    fn from_value(input: &guatiao::Value) -> Result<Self, guatiao::MapError> {
+        <&guatiao::Map>::try_from(input)?;
+        Ok(Self(Carried::new(input.clone())))
+    }
+}
+
+impl Schema for FeedArguments {
+    fn kind(alloc: guatiao::Alloc) -> guatiao::schema::KindBuilder {
+        use guatiao::schema::{Extras as _, KindBuilder, vocab};
+        KindBuilder::any_in(alloc).extra(
+            vocab::TYPE,
+            guatiao::Text::new_in(alloc, vocab::TYPE_OBJECT).map(guatiao::Value::from),
+        )
+    }
+}
+
+impl Feed {
+    fn call(&self) -> ToolCall {
+        ToolCall::raw(&self.tool, self.input.0.clone())
+    }
+
+    fn input_json(&self) -> String {
+        serde_json::to_string(&self.input).expect("a dashboard feed's input is JSON")
+    }
+}
+
+/// The read arguments that determine the scope a feed may serve.
+#[derive(FromValue)]
+struct FeedScopeArgs {
+    operation_id: Option<String>,
+    scope: Option<String>,
+    subject: Option<String>,
+    action: Option<String>,
+    resource: Option<String>,
 }
 
 /// One stored file of a page.
@@ -220,19 +270,6 @@ pub(crate) fn classify(path: &str) -> Serve {
         "woff2" => Serve::Asset("font/woff2"),
         "wasm" => Serve::Asset("application/wasm"),
         _ => Serve::Attachment,
-    }
-}
-
-/// The inline formats of `publish_page`'s `content`, with the file name each becomes.
-pub(crate) fn inline_name(format: &str) -> Option<&'static str> {
-    match format {
-        "html" => Some("index.html"),
-        "markdown" => Some("index.md"),
-        "text" => Some("page.txt"),
-        "csv" => Some("page.csv"),
-        "json" => Some("page.json"),
-        "svg" => Some("page.svg"),
-        _ => None,
     }
 }
 
@@ -2152,7 +2189,7 @@ fn frame_html(
         let reads = page
             .feeds
             .iter()
-            .map(|feed| format!("{} {}", escape(&feed.tool), escape(&feed.input.to_string())))
+            .map(|feed| format!("{} {}", escape(&feed.tool), escape(&feed.input_json())))
             .collect::<Vec<_>>()
             .join("; ");
         if asking {
@@ -2425,7 +2462,7 @@ async fn feed(
         );
     }
     let stand_in = gateway.stand_in(&viewer.id);
-    match tools::read(&gateway, stand_in.token(), &feed.tool, &feed.input).await {
+    match tools::read_call(&gateway, stand_in.token(), &feed.call()).await {
         Ok(tools::Fetched::Value(data)) => {
             reply(StatusCode::OK, json!({"data": data, "at": now()}))
         }
@@ -2531,7 +2568,7 @@ async fn confirm(
         let names = page
             .feeds
             .iter()
-            .map(|feed| format!("{} {}", feed.tool, feed.input))
+            .map(|feed| format!("{} {}", feed.tool, feed.input_json()))
             .collect::<Vec<_>>()
             .join("; ");
         if super::audit(
@@ -2615,21 +2652,24 @@ async fn public_file(
 /// read tool that lists what its caller may see answers `200` with an empty list to a person who
 /// holds nothing, so a feed must name where it reads.
 fn feed_scope(feed: &Feed) -> Result<(&'static str, String), String> {
-    let text = |key: &str| {
-        feed.input
-            .get(key)
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
+    let input = feed
+        .input
+        .0
+        .read::<FeedScopeArgs>()
+        .map_err(|why| format!("feed {}: could not read its scope: {why}", feed.name))?;
+    let operation = |action: &'static str| {
+        input
+            .operation_id
+            .as_ref()
+            .filter(|id| !id.is_empty())
+            .map(|id| (action, id.clone()))
     };
-    let operation = |action: &'static str| text("operation_id").map(|id| (action, id.to_owned()));
     let found = match feed.tool.as_str() {
         "audit" | "timeline" => operation("audit.read"),
         // With `subject`, `action` and `resource` the tool checks someone else's access to
         // another resource, which `operation_id` does not name.
         "access"
-            if ["subject", "action", "resource"]
-                .iter()
-                .any(|key| feed.input.get(key).is_some()) =>
+            if input.subject.is_some() || input.action.is_some() || input.resource.is_some() =>
         {
             None
         }
@@ -2644,7 +2684,9 @@ fn feed_scope(feed: &Feed) -> Result<(&'static str, String), String> {
         | "mission_proposals"
         | "missions"
         | "reports" => operation("mission.read"),
-        "charges" => text("scope")
+        "charges" => input
+            .scope
+            .as_deref()
             .and_then(|scope| scope.strip_prefix("operation:"))
             .map(|id| ("mission.read", id.to_owned())),
         _ => None,
@@ -2703,7 +2745,7 @@ pub(crate) async fn author_runs_feeds(
     let stand_in = gateway.stand_in(person);
     for feed in feeds {
         author_holds(gateway, &author, feed).await?;
-        if let Err(failed) = tools::read(gateway, stand_in.token(), &feed.tool, &feed.input).await {
+        if let Err(failed) = tools::read_call(gateway, stand_in.token(), &feed.call()).await {
             return Err(match failed.status {
                 Some(StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED | StatusCode::NOT_FOUND) => {
                     format!(
@@ -2758,7 +2800,7 @@ pub(crate) fn check_feeds(feeds: &[Feed], limits: &AssistantPageLimits) -> Resul
                 feed.tool
             ));
         };
-        tools::check(&tool.schema(), &feed.input, "input")
+        tool.validate(&feed.call())
             .map_err(|problem| format!("feed {}: {problem}", feed.name))?;
         feed_scope(feed)?;
     }

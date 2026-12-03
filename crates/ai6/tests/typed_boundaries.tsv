@@ -170,11 +170,11 @@ crates/universal-exports/src/moneypenny/log.rs	0	0	0	0	0	0
 crates/universal-exports/src/moneypenny/mcp.rs	0	3	0	0	0	0
 crates/universal-exports/src/moneypenny/mod.rs	3	18	0	0	3	0
 crates/universal-exports/src/moneypenny/own_agent.rs	17	17	0	0	0	0
-crates/universal-exports/src/moneypenny/page_tools.rs	8	13	0	0	1	0
-crates/universal-exports/src/moneypenny/pages.rs	16	7	0	0	1	0
+crates/universal-exports/src/moneypenny/page_tools.rs	4	5	0	0	0	0
+crates/universal-exports/src/moneypenny/pages.rs	16	5	0	0	0	0
 crates/universal-exports/src/moneypenny/routes.rs	44	15	0	0	2	0
 crates/universal-exports/src/moneypenny/store.rs	0	0	0	0	0	0
-crates/universal-exports/src/moneypenny/tools.rs	12	42	0	0	2	0
+crates/universal-exports/src/moneypenny/tools.rs	12	40	0	0	2	0
 crates/universal-exports/src/moneypenny/tools/more.rs	6	6	0	0	4	0
 crates/universal-exports/src/oo_preferences.rs	1	1	0	0	0	0
 crates/universal-exports/src/principals.rs	0	2	0	0	0	0

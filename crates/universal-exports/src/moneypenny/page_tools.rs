@@ -12,13 +12,16 @@ use axum::body::Body;
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use coqui_acp_api::mcp::{ToolCall, ToolInfo};
+use guatiao::{FromValue, Schema};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::actions;
+use super::mcp::{self, NoArguments};
 use super::pages::{self, Feed, Kind, Page, PageStore, Prepared, Serve, classify};
 use super::store::{Entry, Role};
-use super::tools::{self, Outcome, check, object, text};
+use super::tools::{self, Outcome};
 use super::{Assistant, Granted, assistant_settings, audit, cut, now};
 use crate::{ApiError, Gateway, bearer, resolve_signed_in};
 
@@ -52,52 +55,120 @@ pub(crate) const UNPUBLISH_DESCRIPTION: &str = "Delete a page you published, by 
 pub(crate) const LIST_DESCRIPTION: &str = "List the person's pages: id, kind, title, size and \
     expiry.";
 
-/// The input of `publish_page`.
-pub(crate) fn publish_schema() -> Value {
-    object(
-        &[
-            (
-                "kind",
-                json!({"type": "string", "enum": ["dashboard", "report", "file"]}),
-            ),
-            ("title", text("What the page is, in a few words.")),
-            (
-                "path",
-                text("A file or directory under personal/ or scratch/."),
-            ),
-            ("content", text("One inline text file, instead of a path.")),
-            (
-                "format",
-                json!({"type": "string",
-                       "enum": ["html", "markdown", "text", "csv", "json", "svg"]}),
-            ),
-            ("entry", text("A bundle's first page (default index.html).")),
-            (
-                "replace",
-                text("The id of your earlier page this one replaces."),
-            ),
-            (
-                "feeds",
-                json!({"type": "array", "items": object(
-                    &[
-                        ("name", text("What the page asks for as data/NAME.")),
-                        ("tool", text("A read tool.")),
-                        ("input", json!({"type": "object", "description": "Its fixed input."})),
-                    ],
-                    &["name", "tool", "input"],
-                )}),
-            ),
-        ],
-        &["kind", "title"],
-    )
+#[derive(FromValue, Schema)]
+#[map(deny_unknown_fields)]
+struct PublishArgs {
+    kind: PublishKind,
+    /// What the page is, in a few words.
+    title: String,
+    /// A file or directory under personal/ or scratch/.
+    path: Option<String>,
+    /// One inline text file, instead of a path.
+    content: Option<String>,
+    format: Option<InlineFormat>,
+    /// A bundle's first page (default index.html).
+    entry: Option<String>,
+    /// The id of your earlier page this one replaces.
+    replace: Option<String>,
+    feeds: Option<Vec<Feed>>,
 }
 
-pub(crate) fn unpublish_schema() -> Value {
-    object(&[("id", text("The page's id."))], &["id"])
+struct PublishKind(Kind);
+
+impl FromValue for PublishKind {
+    const KINDS: guatiao::Kinds = guatiao::Kinds::STRING;
+
+    fn from_value(value: &guatiao::Value) -> Result<Self, guatiao::MapError> {
+        let kind = <&str>::try_from(value)?;
+        Kind::parse(kind)
+            .map(Self)
+            .ok_or_else(|| guatiao::MapError::bad_value("dashboard, report or file"))
+    }
 }
 
-pub(crate) fn list_schema() -> Value {
-    object(&[], &[])
+impl Schema for PublishKind {
+    fn kind(alloc: guatiao::Alloc) -> guatiao::schema::KindBuilder {
+        Kind::kind(alloc)
+    }
+}
+
+#[derive(Clone, Copy, FromValue, Schema)]
+#[map(rename_all = "lowercase")]
+enum InlineFormat {
+    Html,
+    Markdown,
+    Text,
+    Csv,
+    Json,
+    Svg,
+}
+
+impl InlineFormat {
+    fn file_name(self) -> &'static str {
+        match self {
+            Self::Html => "index.html",
+            Self::Markdown => "index.md",
+            Self::Text => "page.txt",
+            Self::Csv => "page.csv",
+            Self::Json => "page.json",
+            Self::Svg => "page.svg",
+        }
+    }
+}
+
+#[derive(FromValue, Schema)]
+#[map(deny_unknown_fields)]
+struct UnpublishArgs {
+    /// The page's id.
+    id: String,
+}
+
+pub(super) fn listings() -> [ToolInfo; 3] {
+    [
+        mcp::taking_with::<PublishArgs>(
+            PUBLISH,
+            PUBLISH_DESCRIPTION,
+            false,
+            Some(false),
+            |schema| {
+                // The page record labels its kinds for display. The tool lists just their names.
+                schema
+                    .property_mut("kind")
+                    .expect("publishing takes a kind")
+                    .remove_extra(guatiao::schema::vocab::X_ENUM_LABELS);
+            },
+        ),
+        mcp::taking::<UnpublishArgs>(UNPUBLISH, UNPUBLISH_DESCRIPTION, false, Some(false)),
+        mcp::taking::<NoArguments>(LIST, LIST_DESCRIPTION, true, Some(false)),
+    ]
+}
+
+pub(super) async fn run(
+    assistant: &Assistant,
+    gateway: &Gateway,
+    granted: &Granted,
+    call: &ToolCall,
+) -> Outcome {
+    match call.name.as_str() {
+        PUBLISH if gateway.pages.is_none() => refused("this gateway keeps no pages"),
+        UNPUBLISH if gateway.pages.is_none() => Outcome::error("This gateway keeps no pages."),
+        PUBLISH => match mcp::arguments(call).and_then(|args| {
+            mcp::check_hidden_text(call)?;
+            Ok(args)
+        }) {
+            Ok(args) => assistant.publish_page(gateway, granted, args).await,
+            Err(why) => Outcome::invalid_input(why),
+        },
+        UNPUBLISH => match mcp::arguments(call) {
+            Ok(args) => assistant.unpublish_page(gateway, granted, args).await,
+            Err(why) => Outcome::invalid_input(why),
+        },
+        LIST => match call.arguments::<NoArguments>() {
+            Ok(args) => assistant.list_pages(gateway, granted, args).await,
+            Err(why) => Outcome::error(why),
+        },
+        _ => Outcome::error("There is no such page tool."),
+    }
 }
 
 fn refused(reason: impl Into<String>) -> Outcome {
@@ -108,21 +179,15 @@ impl Assistant {
     /// Runs `publish_page`: checks the input against the quotas, takes the files (inline, or
     /// from the Station's upload), audits, then stores the page and shows the person its card.
     #[allow(clippy::too_many_lines)]
-    pub(crate) async fn publish_page(
+    async fn publish_page(
         &self,
         gateway: &Gateway,
         granted: &Granted,
-        input: &Value,
+        input: PublishArgs,
     ) -> Outcome {
         let Some(store) = gateway.pages.clone() else {
             return refused("this gateway keeps no pages");
         };
-        if let Err(problem) = check(&publish_schema(), input, "input") {
-            return Outcome::error(format!("INVALID_INPUT: {problem}"));
-        }
-        if let Err(problem) = super::actions::hidden_characters(input, "input") {
-            return Outcome::error(format!("INVALID_INPUT: {problem}"));
-        }
         let Ok(settings) = assistant_settings(gateway).await else {
             return refused("the roster could not be read");
         };
@@ -130,11 +195,8 @@ impl Assistant {
         let Ok(person) = resolve_signed_in(gateway, &granted.bearer).await else {
             return refused("the person's sign-in has ended");
         };
-        let field = |name: &str| input.get(name).and_then(Value::as_str);
-        let Some(kind) = field("kind").and_then(Kind::parse) else {
-            return refused("kind is dashboard, report or file");
-        };
-        let title = field("title").unwrap_or_default().trim().to_owned();
+        let kind = input.kind.0;
+        let title = input.title.trim().to_owned();
         if title.is_empty()
             || !limits.title_chars.allows(title.chars().count())
             || title.chars().any(char::is_control)
@@ -144,13 +206,7 @@ impl Assistant {
                 limits.title_chars
             ));
         }
-        let feeds: Vec<Feed> = match input.get("feeds") {
-            None => Vec::new(),
-            Some(value) => match serde_json::from_value(value.clone()) {
-                Ok(feeds) => feeds,
-                Err(_) => return refused("feeds is a list of {name, tool, input}"),
-            },
-        };
+        let feeds = input.feeds.unwrap_or_default();
         if kind != Kind::Dashboard && !feeds.is_empty() {
             return refused(format!(
                 "a {} has no feeds; only a dashboard reads live data",
@@ -168,7 +224,7 @@ impl Assistant {
             return refused(reason);
         }
         // The page this one replaces keeps its id, shares and card.
-        let previous = match field("replace") {
+        let previous = match input.replace.as_deref() {
             None => None,
             Some(id) => match store.get(id) {
                 Some(page) if page.person_id == person.id => Some(page),
@@ -176,33 +232,34 @@ impl Assistant {
             },
         };
         // The files.
-        let files: BTreeMap<String, Vec<u8>> = match (field("path"), field("content")) {
-            (Some(path), None) => {
-                let digest = page_call_digest(path);
-                match store
-                    .claim(&granted.conversation_id, &digest, limits.upload_wait.0)
-                    .await
-                {
-                    Ok(files) => files,
-                    Err(reason) => return refused(reason),
+        let files: BTreeMap<String, Vec<u8>> =
+            match (input.path.as_deref(), input.content.as_deref()) {
+                (Some(path), None) => {
+                    let digest = page_call_digest(path);
+                    match store
+                        .claim(&granted.conversation_id, &digest, limits.upload_wait.0)
+                        .await
+                    {
+                        Ok(files) => files,
+                        Err(reason) => return refused(reason),
+                    }
                 }
-            }
-            (None, Some(content)) => {
-                let Some(name) = field("format").and_then(pages::inline_name) else {
-                    return refused(
-                        "content needs a format: html, markdown, text, csv, json or svg",
-                    );
-                };
-                if !limits.inline_bytes.allows(content.len()) {
-                    return refused(format!(
-                        "inline content is at most {} bytes; write a file and give its path",
-                        limits.inline_bytes
-                    ));
+                (None, Some(content)) => {
+                    let Some(name) = input.format.map(InlineFormat::file_name) else {
+                        return refused(
+                            "content needs a format: html, markdown, text, csv, json or svg",
+                        );
+                    };
+                    if !limits.inline_bytes.allows(content.len()) {
+                        return refused(format!(
+                            "inline content is at most {} bytes; write a file and give its path",
+                            limits.inline_bytes
+                        ));
+                    }
+                    BTreeMap::from([(name.to_owned(), content.as_bytes().to_vec())])
                 }
-                BTreeMap::from([(name.to_owned(), content.as_bytes().to_vec())])
-            }
-            _ => return refused("give a path or content, not both and not neither"),
-        };
+                _ => return refused("give a path or content, not both and not neither"),
+            };
         for (path, bytes) in &files {
             if matches!(
                 classify(path),
@@ -215,7 +272,7 @@ impl Assistant {
         if kind == Kind::File && files.len() != 1 {
             return refused("a file page is one file; publish a dashboard or report for a bundle");
         }
-        let entry = match field("entry") {
+        let entry = match input.entry.as_deref() {
             Some(entry) => entry.to_owned(),
             None if files.contains_key("index.html") => "index.html".to_owned(),
             None if files.len() == 1 => files.keys().next().cloned().unwrap_or_default(),
@@ -459,19 +516,16 @@ impl Assistant {
     }
 
     /// Runs `unpublish_page`.
-    pub(crate) async fn unpublish_page(
+    async fn unpublish_page(
         &self,
         gateway: &Gateway,
         granted: &Granted,
-        input: &Value,
+        input: UnpublishArgs,
     ) -> Outcome {
         let Some(store) = gateway.pages.clone() else {
             return Outcome::error("This gateway keeps no pages.");
         };
-        if let Err(problem) = check(&unpublish_schema(), input, "input") {
-            return Outcome::error(format!("INVALID_INPUT: {problem}"));
-        }
-        let id = input["id"].as_str().unwrap_or_default();
+        let id = input.id.as_str();
         let Ok(person) = resolve_signed_in(gateway, &granted.bearer).await else {
             return Outcome::error("The person's sign-in has ended.");
         };
@@ -522,18 +576,14 @@ impl Assistant {
     }
 
     /// Runs `pages`: the person's pages.
-    pub(crate) async fn list_pages(&self, gateway: &Gateway, granted: &Granted) -> Outcome {
+    async fn list_pages(&self, gateway: &Gateway, granted: &Granted, _: NoArguments) -> Outcome {
         let Some(store) = gateway.pages.clone() else {
             return Outcome::error("This gateway keeps no pages.");
         };
         let pages = store.of(&granted.person_id);
-        let list: Vec<Value> = pages.iter().map(Page::summary).collect();
+        let list: Vec<_> = pages.iter().map(Page::entry).collect();
         Outcome {
-            text: tools::wrap(
-                "pages",
-                &Value::Array(list),
-                self.config().gateway.result_chars,
-            ),
+            text: tools::wrap("pages", &list, self.config().gateway.result_chars),
             is_error: false,
         }
     }

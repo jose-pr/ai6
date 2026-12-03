@@ -220,15 +220,26 @@ pub(super) fn taking<A: Schema>(
     read_only: bool,
     destructive: Option<bool>,
 ) -> ToolInfo {
-    let tool = ToolInfo::taking::<A>(name, description).expect("a tool has a schema");
-    annotated(compatible_schema(tool), read_only, destructive)
+    taking_with::<A>(name, description, read_only, destructive, |_| {})
 }
 
-fn compatible_schema(tool: ToolInfo) -> ToolInfo {
+pub(super) fn taking_with<A: Schema>(
+    name: &'static str,
+    description: impl Into<String>,
+    read_only: bool,
+    destructive: Option<bool>,
+    edit: impl FnOnce(&mut SchemaDoc),
+) -> ToolInfo {
+    let tool = ToolInfo::taking::<A>(name, description).expect("a tool has a schema");
+    annotated(compatible_schema(tool, edit), read_only, destructive)
+}
+
+fn compatible_schema(tool: ToolInfo, edit: impl FnOnce(&mut SchemaDoc)) -> ToolInfo {
     let mut schema = tool
         .schema()
         .expect("the derived tool schema is a document");
     schema.remove_extra(vocab::SCHEMA);
+    edit(&mut schema);
     let optional: Vec<_> = schema
         .properties()
         .filter(|(name, _)| !schema.is_required(name))
@@ -339,31 +350,7 @@ pub(crate) fn listed(limits: &views::ViewLimits) -> ToolList {
             Some(false),
         )))
         .chain(knowledge::listings())
-        .chain(
-            [
-                (
-                    page_tools::PUBLISH,
-                    page_tools::PUBLISH_DESCRIPTION,
-                    page_tools::publish_schema(),
-                    false,
-                ),
-                (
-                    page_tools::UNPUBLISH,
-                    page_tools::UNPUBLISH_DESCRIPTION,
-                    page_tools::unpublish_schema(),
-                    false,
-                ),
-                (
-                    page_tools::LIST,
-                    page_tools::LIST_DESCRIPTION,
-                    page_tools::list_schema(),
-                    true,
-                ),
-            ]
-            .map(|(name, description, schema, read_only)| {
-                entry(name, description, schema, read_only, Some(false))
-            }),
-        )
+        .chain(page_tools::listings())
         .collect();
     tools.sort_by(|a, b| a.name.cmp(&b.name));
     ToolList::new(tools)
@@ -768,6 +755,11 @@ pub(crate) async fn endpoint(
                 let outcome = tools::run(&gateway, &granted.bearer, &call).await;
                 assistant.note_read(&granted.conversation_id, name, tools::identifiers(&call));
                 outcome
+            } else if matches!(
+                name,
+                page_tools::PUBLISH | page_tools::UNPUBLISH | page_tools::LIST
+            ) {
+                page_tools::run(&assistant, &gateway, &granted, &call).await
             } else {
                 let input = match input_of(&call) {
                     Ok(input) => input,
@@ -782,15 +774,6 @@ pub(crate) async fn endpoint(
                     }
                 } else if name == "navigate" {
                     assistant.navigate(&granted, &input)
-                } else if name == page_tools::PUBLISH {
-                    assistant.publish_page(&gateway, &granted, &input).await
-                } else if name == page_tools::UNPUBLISH {
-                    assistant.unpublish_page(&gateway, &granted, &input).await
-                } else if name == page_tools::LIST {
-                    match call.arguments::<NoArguments>() {
-                        Ok(NoArguments {}) => assistant.list_pages(&gateway, &granted).await,
-                        Err(why) => tools::Outcome::error(why),
-                    }
                 } else if name == actions::SHARED_CHANGE {
                     assistant.propose_shared(&gateway, &granted, &input).await
                 } else if let Some(tool) = write {

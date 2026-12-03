@@ -144,10 +144,6 @@ fn the_format_table_serves_text_as_text_and_the_unknown_as_a_download() {
     for download in ["report.pdf", "a.exe", "noextension", "a.zip", "x.svgz"] {
         assert_eq!(classify(download), Serve::Attachment, "{download}");
     }
-    for format in ["html", "markdown", "text", "csv", "json", "svg"] {
-        assert!(inline_name(format).is_some(), "{format}");
-    }
-    assert!(inline_name("pdf").is_none());
 }
 
 #[test]
@@ -620,7 +616,7 @@ fn feeds_are_read_tools_with_valid_input_distinct_names_and_a_cap() {
     let feed = |name: &str, tool: &str, input: Value| Feed {
         name: name.to_owned(),
         tool: tool.to_owned(),
-        input,
+        input: FeedArguments(serde_json::from_value(input).unwrap()),
     };
     assert!(
         check_feeds(

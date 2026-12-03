@@ -9,7 +9,6 @@
 use axum::body::Body;
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::http::{Method, Request, StatusCode};
-use coqui_acp_api::jsonrpc::Carried;
 use coqui_acp_api::mcp::{ToolCall, ToolInfo};
 use guatiao::{FromValue, Schema};
 use serde_json::{Map, Value, json};
@@ -259,6 +258,7 @@ enum Arguments {
     Typed {
         listing: fn(&ReadTool) -> ToolInfo,
         prepare: Prepare,
+        validate: fn(&ToolCall) -> Result<(), String>,
     },
     Legacy(&'static Tool),
 }
@@ -280,8 +280,16 @@ impl ReadTool {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn schema(&self) -> Value {
         serde_json::to_value(self.listing().input_schema).expect("a tool schema is JSON")
+    }
+
+    pub(crate) fn validate(&self, call: &ToolCall) -> Result<(), String> {
+        match self.arguments {
+            Arguments::Typed { validate, .. } => validate(call),
+            Arguments::Legacy(tool) => check(&tool.schema(), &mcp::input_of(call)?, "input"),
+        }
     }
 
     fn prepare(&self, call: &ToolCall, limits: routes::Limits) -> Result<Prepared, String> {
@@ -322,6 +330,7 @@ macro_rules! read_tool {
             arguments: Arguments::Typed {
                 listing: |tool| mcp::taking::<$args>(tool.name, tool.description, true, None),
                 prepare: |call, limits| prepare::<$args>(call, limits, $plan, $post),
+                validate: |call| mcp::arguments::<$args>(call).map(|_| ()),
             },
         }
     };
@@ -1358,25 +1367,12 @@ impl Failed {
     }
 }
 
-/// Reads with the read tool `name` and `input` as the holder of `bearer`: the schema is
-/// checked first and the routes are the person's own.
-pub(crate) async fn read(
+/// Reads with the named tool as the holder of `bearer`.
+pub(crate) async fn read_call(
     gateway: &Gateway,
     bearer: &str,
-    name: &str,
-    input: &Value,
+    call: &ToolCall,
 ) -> Result<Fetched, Failed> {
-    let arguments =
-        guatiao_serde::from_serde(input).map_err(|error| Failed::invalid(error.to_string()))?;
-    read_call(
-        gateway,
-        bearer,
-        &ToolCall::raw(name, Carried::new(arguments)),
-    )
-    .await
-}
-
-async fn read_call(gateway: &Gateway, bearer: &str, call: &ToolCall) -> Result<Fetched, Failed> {
     let name = call.name.as_str();
     let Some(tool) = read_tools().iter().find(|tool| tool.name == name) else {
         return Err(Failed {

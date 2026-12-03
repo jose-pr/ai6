@@ -352,3 +352,31 @@ async fn report_tools_name_the_member_of_a_malformed_typed_argument() {
         );
     }
 }
+
+#[tokio::test]
+async fn page_tools_name_the_member_of_a_malformed_typed_argument() {
+    let served = served(AssistantConfig::default()).await;
+    let (_app, job) = accepted(&served, &served.viewer, "Hello.").await;
+    for (tool, input, members) in [
+        (
+            "publish_page",
+            r#"{"kind":"dashboard","title":"Status","feeds":[{"name":"board","tool":"missions","input":7}]}"#,
+            &["feeds", "input"][..],
+        ),
+        (
+            "publish_page",
+            r#"{"kind":"file","title":"Status","format":null}"#,
+            &["format"][..],
+        ),
+        ("unpublish_page", r#"{"id":7}"#, &["id"][..]),
+    ] {
+        let reply = called(&served, &job.mcp_token, tool, input).await;
+        assert_eq!(reply["result"]["isError"], true, "{tool}: {reply}");
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.contains(&format!("the arguments of {tool}:"))
+                && members.iter().all(|member| text.contains(member)),
+            "{tool}: {text}"
+        );
+    }
+}
