@@ -243,6 +243,7 @@ mod tests {
     use crate::directorates::m::identity::{MissionId, RunId};
     use crate::directorates::m::scorecard::{self, Judgment, ScorecardPolicy};
     use crate::directorates::registry::approvals::{ApprovalRequest, Ruling};
+    use crate::directorates::registry::runs::RunRecord;
 
     /// Agents that finish at once with `All good.`, for a role that requires a decision and for
     /// one that does not.
@@ -251,6 +252,27 @@ mod tests {
          [role.writer]\npurpose = \"Writes\"\npolicy = \"Write it.\"\n\
          [agent.007]\nhandler = \"mock-verdict\"\nmodel = \"clear\"\n\
          roles = [\"releaser\", \"writer\"]\n";
+
+    /// Waits for the Run record to carry the `held` result. The Mission's state turns `held`
+    /// first and the record is mirrored just after, so a read between the two sees no result.
+    async fn wait_for_held_result(state: &DaemonState, mission_id: &str) -> RunRecord {
+        tokio::time::timeout(std::time::Duration::from_secs(60), async {
+            loop {
+                let record = state.intake.latest_run(mission_id).unwrap();
+                if let Some(record) = record
+                    && record
+                        .result
+                        .as_ref()
+                        .is_some_and(|result| result.state == "held")
+                {
+                    return record;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the held Run's record was not mirrored in time")
+    }
 
     fn mission_for(state: &DaemonState, name: &str, role: &str) -> String {
         let mission_id = format!("verdict-{name}-{}", std::process::id());
@@ -417,7 +439,7 @@ mod tests {
             .cloned()
             .unwrap();
         assert_eq!(mission.blocked_reason.as_deref(), Some(NO_APPROVAL_REASON));
-        let record = state.intake.latest_run(&mission_id).unwrap().unwrap();
+        let record = wait_for_held_result(&state, &mission_id).await;
         let result = record.result.clone().unwrap();
         assert_eq!(
             (result.state.as_str(), result.reason.as_deref()),
