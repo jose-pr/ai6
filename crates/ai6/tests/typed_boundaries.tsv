@@ -22,7 +22,6 @@ crates/ai6/src/directorates/registry/runs.rs	0	1	0	0	0	0
 crates/ai6/src/directorates/registry/store.rs	2	3	0	0	1	0
 crates/ai6/src/directorates/section_00/acp/client.rs	2	17	0	0	4	0
 crates/ai6/src/directorates/section_00/acp/facade.rs	21	34	0	0	9	0
-crates/ai6/src/directorates/section_00/acp/gate_decider.rs	16	33	1	0	2	0
 crates/ai6/src/directorates/section_00/acp/meta.rs	0	4	0	0	0	0
 crates/ai6/src/directorates/section_00/agent.rs	0	4	0	0	0	0
 crates/ai6/src/directorates/section_00/gate.rs	0	8	2	0	5	0

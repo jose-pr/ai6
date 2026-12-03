@@ -6,7 +6,12 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use serde_json::{Map, Value, json};
+use guatiao::schema::{SchemaDoc, vocab};
+use guatiao::{List, Map, Value};
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Serialize};
+
+use crate::directorates::registry::approvals::{ApprovalAnswers, ApprovalForm};
 
 use super::{
     Elicitation, ElicitationAnswer, ElicitationFieldKind, Elicitor, PermissionDecider,
@@ -39,18 +44,36 @@ impl GateDecider {
     }
 }
 
-/// The command line an `execute` request names: a string `command`, or an argument vector.
-fn command_of(input: &Value) -> Option<String> {
-    let command = input.get("command").or_else(|| input.get("cmd"))?;
-    match command {
-        Value::String(text) if !text.trim().is_empty() => Some(text.clone()),
-        Value::Array(parts) => {
-            let parts: Option<Vec<&str>> = parts.iter().map(Value::as_str).collect();
-            parts
-                .filter(|parts| !parts.is_empty())
-                .map(|parts| parts.join(" "))
+/// The shell command input each harness supplies, with the original alternate key.
+#[derive(Deserialize)]
+struct ExecuteInput {
+    #[serde(default)]
+    command: CommandLine,
+    #[serde(default)]
+    cmd: CommandLine,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(untagged)]
+enum CommandLine {
+    Text(String),
+    Parts(Vec<String>),
+    Invalid(IgnoredAny),
+    #[default]
+    Missing,
+}
+
+impl ExecuteInput {
+    fn command(self) -> Option<String> {
+        let command = match self.command {
+            CommandLine::Missing => self.cmd,
+            command => command,
+        };
+        match command {
+            CommandLine::Text(text) if !text.trim().is_empty() => Some(text),
+            CommandLine::Parts(parts) if !parts.is_empty() => Some(parts.join(" ")),
+            _ => None,
         }
-        _ => None,
     }
 }
 
@@ -59,7 +82,12 @@ impl PermissionDecider for GateDecider {
         if request.kind.as_deref() != Some("execute") {
             return PermissionDecision::Allow;
         }
-        let Some(command) = request.raw_input.as_ref().and_then(command_of) else {
+        let Some(command) = request
+            .raw_input
+            .as_ref()
+            .and_then(|input| ExecuteInput::deserialize(input).ok())
+            .and_then(ExecuteInput::command)
+        else {
             return PermissionDecision::Deny(
                 "Green ink: the request names no command, so it is held.".to_owned(),
             );
@@ -73,145 +101,158 @@ impl PermissionDecider for GateDecider {
 
 /// Converts an ACP [`Elicitation`] into a JSON Schema object suitable for `ask_person` and
 /// `guatiao-intake` forms; returns `None` if any field is of an unsupported kind.
-pub fn elicitation_to_schema(request: &Elicitation) -> Option<Value> {
-    let mut properties = Map::new();
-    let mut required = Vec::new();
+pub fn elicitation_to_schema(request: &Elicitation) -> Option<ApprovalForm> {
+    let mut root = Map::new();
+    root.set(vocab::TYPE, "object");
+    root.set(vocab::PROPERTIES, Map::new());
+    let mut schema = SchemaDoc::from_value(&root.into()).ok()?;
+    schema.set_title(request.title.as_deref());
+    schema.set_description(request.description.as_deref());
     for field in &request.fields {
-        let mut prop = Map::new();
-        if let Some(title) = &field.title {
-            prop.insert("title".to_owned(), Value::String(title.clone()));
-        }
-        if let Some(description) = &field.description {
-            prop.insert("description".to_owned(), Value::String(description.clone()));
-        }
-        match &field.kind {
-            ElicitationFieldKind::Text {
-                min_length,
-                max_length,
-                format,
-                default,
-            } => {
-                prop.insert("type".to_owned(), Value::String("string".to_owned()));
-                if let Some(min) = min_length {
-                    prop.insert("minLength".to_owned(), json!(min));
-                }
-                if let Some(max) = max_length {
-                    prop.insert("maxLength".to_owned(), json!(max));
-                }
-                if let Some(fmt) = format {
-                    prop.insert("format".to_owned(), Value::String(fmt.clone()));
-                }
-                if let Some(def) = default {
-                    prop.insert("default".to_owned(), Value::String(def.clone()));
-                }
-            }
-            ElicitationFieldKind::Choice { options, default } => {
-                prop.insert("type".to_owned(), Value::String("string".to_owned()));
-                let one_of: Vec<Value> = options
-                    .iter()
-                    .map(|opt| {
-                        let mut item = json!({ "const": opt.value, "title": opt.title });
-                        if let Some(desc) = &opt.description {
-                            item["description"] = Value::String(desc.clone());
-                        }
-                        item
-                    })
-                    .collect();
-                prop.insert("oneOf".to_owned(), Value::Array(one_of));
-                if let Some(def) = default {
-                    prop.insert("default".to_owned(), Value::String(def.clone()));
-                }
-            }
-            ElicitationFieldKind::Choices {
-                options,
-                min_items,
-                max_items,
-                default,
-            } => {
-                prop.insert("type".to_owned(), Value::String("array".to_owned()));
-                let any_of: Vec<Value> = options
-                    .iter()
-                    .map(|opt| {
-                        let mut item = json!({ "const": opt.value, "title": opt.title });
-                        if let Some(desc) = &opt.description {
-                            item["description"] = Value::String(desc.clone());
-                        }
-                        item
-                    })
-                    .collect();
-                prop.insert(
-                    "items".to_owned(),
-                    json!({ "type": "string", "anyOf": any_of }),
-                );
-                if let Some(min) = min_items {
-                    prop.insert("minItems".to_owned(), json!(min));
-                }
-                if let Some(max) = max_items {
-                    prop.insert("maxItems".to_owned(), json!(max));
-                }
-                if let Some(def) = default {
-                    prop.insert("default".to_owned(), json!(def));
-                }
-            }
-            ElicitationFieldKind::Number {
-                minimum,
-                maximum,
-                default,
-            } => {
-                prop.insert("type".to_owned(), Value::String("number".to_owned()));
-                if let Some(min) = minimum {
-                    prop.insert("minimum".to_owned(), json!(min));
-                }
-                if let Some(max) = maximum {
-                    prop.insert("maximum".to_owned(), json!(max));
-                }
-                if let Some(def) = default {
-                    prop.insert("default".to_owned(), json!(def));
-                }
-            }
-            ElicitationFieldKind::Integer {
-                minimum,
-                maximum,
-                default,
-            } => {
-                prop.insert("type".to_owned(), Value::String("integer".to_owned()));
-                if let Some(min) = minimum {
-                    prop.insert("minimum".to_owned(), json!(min));
-                }
-                if let Some(max) = maximum {
-                    prop.insert("maximum".to_owned(), json!(max));
-                }
-                if let Some(def) = default {
-                    prop.insert("default".to_owned(), json!(def));
-                }
-            }
-            ElicitationFieldKind::Boolean { default } => {
-                prop.insert("type".to_owned(), Value::String("boolean".to_owned()));
-                if let Some(def) = default {
-                    prop.insert("default".to_owned(), json!(def));
-                }
-            }
-            _ => return None,
-        }
-        properties.insert(field.name.clone(), Value::Object(prop));
-        if field.required {
-            required.push(Value::String(field.name.clone()));
-        }
+        let mut member = field_schema(&field.kind)?;
+        member.set_title(field.title.as_deref());
+        member.set_description(field.description.as_deref());
+        schema.insert_property(&field.name, member, field.required);
     }
-    let mut schema = Map::new();
-    schema.insert("type".to_owned(), Value::String("object".to_owned()));
-    if let Some(title) = &request.title {
-        schema.insert("title".to_owned(), Value::String(title.clone()));
+    keyword(&mut schema, vocab::ADDITIONAL_PROPERTIES, false);
+    Some(schema.into())
+}
+
+fn keyword(schema: &mut SchemaDoc, key: &str, value: impl Into<Value>) {
+    schema
+        .set_extra(key, value)
+        .expect("an unreserved schema keyword");
+}
+
+fn typed_schema(kind: &str) -> SchemaDoc {
+    let mut schema = SchemaDoc::new();
+    keyword(&mut schema, vocab::TYPE, kind);
+    schema
+}
+
+fn optional(schema: &mut SchemaDoc, key: &str, value: Option<impl Into<Value>>) {
+    if let Some(value) = value {
+        keyword(schema, key, value);
     }
-    if let Some(desc) = &request.description {
-        schema.insert("description".to_owned(), Value::String(desc.clone()));
+}
+
+fn choices(options: &[super::ElicitationChoice]) -> Option<List> {
+    options
+        .iter()
+        .map(|option| {
+            let mut choice = SchemaDoc::new();
+            keyword(&mut choice, vocab::CONST, option.value.as_str());
+            choice.set_title(Some(&option.title));
+            choice.set_description(option.description.as_deref());
+            choice.to_value().ok()
+        })
+        .collect()
+}
+
+fn field_schema(kind: &ElicitationFieldKind) -> Option<SchemaDoc> {
+    Some(match kind {
+        ElicitationFieldKind::Text {
+            min_length,
+            max_length,
+            format,
+            default,
+        } => {
+            let mut schema = typed_schema("string");
+            optional(&mut schema, vocab::MIN_LENGTH, *min_length);
+            optional(&mut schema, vocab::MAX_LENGTH, *max_length);
+            optional(&mut schema, vocab::FORMAT, format.as_deref());
+            optional(&mut schema, vocab::DEFAULT, default.as_deref());
+            schema
+        }
+        ElicitationFieldKind::Choice { options, default } => {
+            let mut schema = typed_schema("string");
+            keyword(&mut schema, vocab::ONE_OF, choices(options)?);
+            optional(&mut schema, vocab::DEFAULT, default.as_deref());
+            schema
+        }
+        ElicitationFieldKind::Choices {
+            options,
+            min_items,
+            max_items,
+            default,
+        } => {
+            let mut schema = typed_schema("array");
+            let mut items = typed_schema("string");
+            keyword(&mut items, vocab::ANY_OF, choices(options)?);
+            schema.set_items(items);
+            optional(&mut schema, vocab::MIN_ITEMS, *min_items);
+            optional(&mut schema, vocab::MAX_ITEMS, *max_items);
+            optional(
+                &mut schema,
+                "default",
+                default
+                    .as_ref()
+                    .map(|items| items.iter().map(String::as_str).collect::<List>()),
+            );
+            schema
+        }
+        ElicitationFieldKind::Number {
+            minimum,
+            maximum,
+            default,
+        } => {
+            let mut schema = typed_schema("number");
+            // The JSON encoder wrote non-finite numbers as null.
+            let finite = |number: f64| Value::try_from(number).unwrap_or_else(|_| Value::null());
+            optional(&mut schema, vocab::MINIMUM, minimum.map(finite));
+            optional(&mut schema, vocab::MAXIMUM, maximum.map(finite));
+            optional(&mut schema, vocab::DEFAULT, default.map(finite));
+            schema
+        }
+        ElicitationFieldKind::Integer {
+            minimum,
+            maximum,
+            default,
+        } => {
+            let mut schema = typed_schema("integer");
+            optional(&mut schema, vocab::MINIMUM, *minimum);
+            optional(&mut schema, vocab::MAXIMUM, *maximum);
+            optional(&mut schema, vocab::DEFAULT, *default);
+            schema
+        }
+        ElicitationFieldKind::Boolean { default } => {
+            let mut schema = typed_schema("boolean");
+            optional(&mut schema, vocab::DEFAULT, *default);
+            schema
+        }
+        _ => return None,
+    })
+}
+
+#[derive(Serialize)]
+struct AskPerson {
+    title: String,
+    form: ApprovalForm,
+    reason: String,
+    idempotency_key: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+enum QuestionReply {
+    Approved { answers: ApprovalAnswers },
+    Pending,
+    Rejected,
+    Expired,
+}
+
+fn read_reply(text: &str) -> Option<ElicitationAnswer> {
+    match serde_json::from_str::<QuestionReply>(text) {
+        Ok(QuestionReply::Pending) => None,
+        Ok(QuestionReply::Rejected) => Some(ElicitationAnswer::Decline),
+        Ok(QuestionReply::Approved { answers }) => Some(
+            serde_json::to_value(answers)
+                .and_then(serde_json::Map::deserialize)
+                .map(ElicitationAnswer::Accept)
+                .unwrap_or(ElicitationAnswer::Cancel),
+        ),
+        _ => Some(ElicitationAnswer::Cancel),
     }
-    schema.insert("properties".to_owned(), Value::Object(properties));
-    if !required.is_empty() {
-        schema.insert("required".to_owned(), Value::Array(required));
-    }
-    schema.insert("additionalProperties".to_owned(), Value::Bool(false));
-    Some(Value::Object(schema))
 }
 
 /// Bridges an ACP agent's `elicitation/create` (form mode) to the Station's `ask_person` tool
@@ -252,12 +293,12 @@ impl Elicitor for GateElicitor {
             request.session_id,
             request.tool_call_id.as_deref().unwrap_or("form")
         );
-        let args = json!({
-            "title": title,
-            "form": form,
-            "reason": reason,
-            "idempotency_key": key,
-        });
+        let args = AskPerson {
+            title,
+            form,
+            reason,
+            idempotency_key: key,
+        };
         loop {
             let Ok(text) = self.client.call_tool("ask_person", &args) else {
                 return ElicitationAnswer::Cancel;
@@ -267,25 +308,6 @@ impl Elicitor for GateElicitor {
             }
             std::thread::sleep(Duration::from_millis(200));
         }
-    }
-}
-
-fn read_reply(text: &str) -> Option<ElicitationAnswer> {
-    let Ok(answer) = serde_json::from_str::<Value>(text) else {
-        return Some(ElicitationAnswer::Cancel);
-    };
-    match answer.get("status").and_then(Value::as_str) {
-        Some("approved") => Some(
-            answer
-                .get("answers")
-                .and_then(Value::as_object)
-                .map_or(ElicitationAnswer::Cancel, |map| {
-                    ElicitationAnswer::Accept(map.clone())
-                }),
-        ),
-        Some("rejected") => Some(ElicitationAnswer::Decline),
-        Some("pending") => None,
-        _ => Some(ElicitationAnswer::Cancel),
     }
 }
 
