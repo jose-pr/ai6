@@ -1,0 +1,66 @@
+$ sleeper list G
+sent: GET /v1/user/operations/G/sleepers 
+ok: true
+stdout: "SLEEPER\tTRIGGER\tENABLED\tAUTHORIZATION\tNEXT\tLAST\tLAST_MISSION\tLAST_STATE\ndeps\t0 3 * * *\tyes\tauthorized\t20270115T0800Z\t20261025T0300Z\tG-4\tdone\ntidy�\tsource:gh:push\tno\twaiting\t-\t-\t-\t-\n"
+stderr: ""
+
+$ sleeper authorize G deps
+sent: POST /v1/user/operations/G/sleepers/deps/authorize {}
+ok: true
+stdout: "SLEEPER\tSTATE\tWINDOW\ndeps\tenabled\t\n"
+stderr: ""
+
+$ sleeper fire G deps
+sent: POST /v1/user/operations/G/sleepers/deps/fire {"supersede":false}
+ok: true
+stdout: "SLEEPER\tSTATE\tWINDOW\ndeps\tfired\tmanual-1\n"
+stderr: ""
+
+$ sleeper fire G deps --supersede
+sent: POST /v1/user/operations/G/sleepers/deps/fire {"supersede":true}
+ok: true
+stdout: "SLEEPER\tSTATE\tWINDOW\ndeps\tfired\tmanual-1\n"
+stderr: ""
+
+$ quarantine list --operation G
+sent: GET /v1/user/operations/G/quarantine 
+ok: true
+stdout: "AGENT\tSCOPE\tBY\tAT\tREASON\tMISSIONS\n007\tG\toperator-007\t10.5\tloop�\tuid-1,uid-2\n008\t(all)\tstation:hq\t11\tall\t\n"
+stderr: ""
+
+$ quarantine list
+sent: GET /v1/user/quarantine 
+ok: true
+stdout: "AGENT\tSCOPE\tBY\tAT\tREASON\tMISSIONS\n007\tG\toperator-007\t10.5\tloop�\tuid-1,uid-2\n008\t(all)\tstation:hq\t11\tall\t\n"
+stderr: ""
+
+$ quarantine lift 007 --reason fixed --operation G
+sent: POST /v1/user/operations/G/quarantine/007/release {"reason":"fixed"}
+ok: true
+stdout: "AGENT\tLIFTED\tMISSIONS\n007\tyes\t2\n"
+stderr: ""
+
+$ quarantine lift 007 --reason fixed --all
+sent: POST /v1/user/quarantine/007/release {"reason":"fixed"}
+ok: true
+stdout: "AGENT\tLIFTED\tMISSIONS\n007\tyes\t2\n"
+stderr: ""
+
+$ charge acknowledge operation:G
+sent: POST /v1/user/charges/operation:G/acknowledge 
+ok: true
+stdout: "CHARGE\tACKNOWLEDGED\noperation:G\tyes\n"
+stderr: ""
+
+$ charge wake operation:G
+sent: POST /v1/user/charges/operation:G/wake 
+ok: true
+stdout: "CHARGE\tWAKE\noperation:G\trequested\n"
+stderr: ""
+
+$ charge restart operation:G
+sent: POST /v1/user/charges/operation:G/restart 
+ok: true
+stdout: "CHARGE\tRESTART\noperation:G\trequested\n"
+stderr: ""
+

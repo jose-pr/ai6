@@ -1,0 +1,84 @@
+$ missions create --operation G --title T --prompt P
+sent: POST /v1/user/operations/G/missions {"prompt":"P","stations":[],"tags":[],"title":"T"}
+ok: true
+stdout: "G-1� (uid-1) queued\n"
+stderr: ""
+
+$ missions create --operation G --title T --prompt P --agent 003 --role reviewer --tag a --tag b --station hq --deliverable report --deliverable pull-request:main --handle mine
+sent: POST /v1/user/operations/G/missions {"agent_id":"003","deliverables":["report","pull-request:main"],"handle":"mine","prompt":"P","role":"reviewer","stations":["hq"],"tags":["a","b"],"title":"T"}
+ok: true
+stdout: "G-1� (uid-1) queued\n"
+stderr: ""
+
+$ missions create --operation G --title T --prompt P --issue gh:o/r#1
+sent: POST /v1/user/operations/G/missions {"issue":{"item":"o/r#1","tracker":"gh"},"prompt":"P","stations":[],"tags":[],"title":"T"}
+ok: true
+stdout: "G-1� (uid-1) queued\n"
+stderr: ""
+
+$ missions create --operation G --title T --prompt P --create-issue gh --issue-title Fix --issue-body Body
+sent: POST /v1/user/operations/G/missions {"create_issue":{"body":"Body","title":"Fix","tracker":"gh"},"prompt":"P","stations":[],"tags":[],"title":"T"}
+ok: true
+stdout: "waiting for its ticket: issue proposal ip-9\n"
+stderr: ""
+
+$ missions create --operation G --title  --prompt P
+sent: POST /v1/user/operations/G/missions {"prompt":"P","stations":[],"tags":[],"title":""}
+ok: false
+stdout: ""
+stderr: "ai6ctl: Universal Exports returned HTTP 400 Bad Request: a title is 1 to 200 characters�\n"
+
+$ missions create --operation G --title T --prompt P --issue nocolon
+sent: 
+ok: false
+stdout: ""
+stderr: "ai6ctl: --issue \"nocolon\" is not TRACKER:ITEM\n"
+
+$ missions rename uid-1 fix --operation G
+sent: POST /v1/user/operations/G/missions/uid-1/rename {"handle":"fix"}
+ok: true
+stdout: "uid-1: G-1 is now fix\n"
+stderr: ""
+
+$ missions verify uid-1 redispatch --reason r --amend a --operation G
+sent: POST /v1/user/operations/G/missions/uid-1/verify {"amendment":"a","decision":"redispatch","reason":"r"}
+ok: true
+stdout: "uid-1 run 2: redispatch by operator-007\n"
+stderr: ""
+
+$ missions verify uid-1 done --reason r --operation G
+sent: POST /v1/user/operations/G/missions/uid-1/verify {"decision":"done","reason":"r"}
+ok: true
+stdout: "uid-1 run 2: redispatch by operator-007\n"
+stderr: ""
+
+$ missions verdict uid-1 disputed --note why --operation G
+sent: POST /v1/user/operations/G/missions/uid-1/verdict {"note":"why","verdict":"disputed"}
+ok: true
+stdout: "uid-1 run 1: disputed by operator-007\n"
+stderr: ""
+
+$ missions verdict uid-1 confirmed --operation G
+sent: POST /v1/user/operations/G/missions/uid-1/verdict {"verdict":"confirmed"}
+ok: true
+stdout: "uid-1 run 1: disputed by operator-007\n"
+stderr: ""
+
+$ mission settle uid-1 --reason gone dark --operation G
+sent: POST /v1/user/operations/G/missions/uid-1/settle {"reason":"gone dark"}
+ok: true
+stdout: "MISSION\tSTATION\tSTATE\nuid-1\thq\tfailed\n"
+stderr: ""
+
+$ agents --operation G lower 003 desk --reason noisy --expires-in-secs 60
+sent: PUT /v1/user/operations/G/agents/003/clearance {"clearance":"desk","expires_in_secs":60,"reason":"noisy"}
+ok: true
+stdout: "003: held at desk in G\n"
+stderr: ""
+
+$ agents --operation G lower 003 desk --reason noisy
+sent: PUT /v1/user/operations/G/agents/003/clearance {"clearance":"desk","expires_in_secs":null,"reason":"noisy"}
+ok: true
+stdout: "003: held at desk in G\n"
+stderr: ""
+

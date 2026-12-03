@@ -1,0 +1,66 @@
+$ pages list
+sent: GET /v1/user/pages 
+ok: true
+stdout: "p1\thtml\t120\t1800000000\tReport�\t-\np2\tmarkdown\t8\tremembered\tNotes\talice\n"
+stderr: ""
+
+$ pages open p1
+sent: POST /v1/user/pages/p1/open {"network":null}
+ok: true
+stdout: "https://pages.example/p1?t=x\n"
+stderr: ""
+
+$ pages open p1 --network own
+sent: POST /v1/user/pages/p1/open {"network":"own"}
+ok: true
+stdout: "https://pages.example/p1?t=x\n"
+stderr: ""
+
+$ pages open p2
+sent: POST /v1/user/pages/p2/open {"network":null}
+ok: false
+stdout: ""
+stderr: "ai6ctl: no such page�\n"
+
+$ pages remember p1
+sent: POST /v1/user/pages/p1/remember {"remember":true}
+ok: true
+stdout: "p1: remembered\n"
+stderr: ""
+
+$ pages forget p1
+sent: POST /v1/user/pages/p1/remember {"remember":false}
+ok: true
+stdout: "p1: will expire\n"
+stderr: ""
+
+$ pages share p1 alice bob
+sent: PUT /v1/user/pages/p1/shares {"subjects":["alice","bob"]}
+ok: true
+stdout: "p1: shared with alice bob�\n"
+stderr: ""
+
+$ pages share p1
+sent: PUT /v1/user/pages/p1/shares {"subjects":[]}
+ok: true
+stdout: "p1: shared with nobody\n"
+stderr: ""
+
+$ pages public p1 on
+sent: PUT /v1/user/pages/p1/public {"on":true}
+ok: true
+stdout: "p1: public at https://pages.example/p/abc\n"
+stderr: ""
+
+$ pages public p1 off
+sent: PUT /v1/user/pages/p1/public {"on":false}
+ok: true
+stdout: "p1: no public link\n"
+stderr: ""
+
+$ pages rm p1
+sent: DELETE /v1/user/pages/p1 
+ok: true
+stdout: "p1: deleted\n"
+stderr: ""
+

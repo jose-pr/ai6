@@ -1,0 +1,12 @@
+$ operations show G
+sent: GET /v1/user/profile 
+ok: true
+stdout: "operation\tG\nparent\troot\nactions\tmission.read\n"
+stderr: ""
+
+$ operations show G --effective
+sent: GET /v1/user/profile |GET /v1/user/roster/operation/G/effective 
+ok: true
+stdout: "operation\tG\nparent\troot\nactions\tmission.read\nlineage\troot > G\ninherit\ttrue\ngreen_ink.expires = 30\tfrom root\ngreen_ink.kinds = [\"push\"]\town\nlabel = \"x\\u0007\"\town\npath = \"/srv/g\"\town\n"
+stderr: ""
+

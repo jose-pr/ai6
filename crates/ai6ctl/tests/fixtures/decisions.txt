@@ -1,0 +1,84 @@
+$ green-ink approve req-1 --operation G
+sent: POST /v1/user/operations/G/green-ink/req-1/approve {}
+ok: true
+stdout: "REQUEST\tSTEP\tTARGET\tDECISION\tSIGNER\tEXPIRES_UNIX\tREVOKED_BY\nreq-1\tpush\torigin:main\tapproved\toperator-007\t9\t-\n"
+stderr: ""
+
+$ green-ink approve req-1 --operation G --expires-in 60 --note go ahead --option allow
+sent: POST /v1/user/operations/G/green-ink/req-1/approve {"expires_in_secs":60,"note":"go ahead","option":"allow"}
+ok: true
+stdout: "REQUEST\tSTEP\tTARGET\tDECISION\tSIGNER\tEXPIRES_UNIX\tREVOKED_BY\nreq-1\tpush\torigin:main\tapproved\toperator-007\t9\t-\n"
+stderr: ""
+
+$ green-ink reject req-1 --operation G
+sent: POST /v1/user/operations/G/green-ink/req-1/reject {}
+ok: true
+stdout: "REQUEST\tSTEP\tTARGET\tDECISION\tSIGNER\tEXPIRES_UNIX\tREVOKED_BY\nreq-1\tpush\torigin:main\tapproved\toperator-007\t9\t-\n"
+stderr: ""
+
+$ green-ink reject req-1 --operation G --reason no
+sent: POST /v1/user/operations/G/green-ink/req-1/reject {"reason":"no"}
+ok: true
+stdout: "REQUEST\tSTEP\tTARGET\tDECISION\tSIGNER\tEXPIRES_UNIX\tREVOKED_BY\nreq-1\tpush\torigin:main\tapproved\toperator-007\t9\t-\n"
+stderr: ""
+
+$ green-ink revoke req-1 --operation G
+sent: POST /v1/user/operations/G/green-ink/req-1/revoke {}
+ok: true
+stdout: "REQUEST\tSTEP\tTARGET\tDECISION\tSIGNER\tEXPIRES_UNIX\tREVOKED_BY\nreq-1\tpush\torigin:main\tapproved\toperator-007\t9\t-\n"
+stderr: ""
+
+$ green-ink revoke req-1 --operation G --reason changed
+sent: POST /v1/user/operations/G/green-ink/req-1/revoke {"reason":"changed"}
+ok: true
+stdout: "REQUEST\tSTEP\tTARGET\tDECISION\tSIGNER\tEXPIRES_UNIX\tREVOKED_BY\nreq-1\tpush\torigin:main\tapproved\toperator-007\t9\t-\n"
+stderr: ""
+
+$ green-ink rearm req-1 --operation G
+sent: POST /v1/user/operations/G/green-ink/req-1/rearm {}
+ok: true
+stdout: "REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRES_UNIX\tREASON\nreq-1\tM\t003\tpush\torigin:main\t5\tpush it\n"
+stderr: ""
+
+$ green-ink rearm req-1 --operation G --expires-in 30 --note again
+sent: POST /v1/user/operations/G/green-ink/req-1/rearm {"expires_in_secs":30,"note":"again"}
+ok: true
+stdout: "REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRES_UNIX\tREASON\nreq-1\tM\t003\tpush\torigin:main\t5\tpush it\n"
+stderr: ""
+
+$ class-authorizations grant G push --target origin:* --expires-in 60
+sent: POST /v1/user/operations/G/class-authorizations {"agents":[],"expires_in_secs":60,"kinds":["push"],"proposed_roles":[],"roles":[],"target_pattern":"origin:*"}
+ok: true
+stdout: "CLASS\tKINDS\tTARGET\tAGENTS\tROLES\tCLEARANCE\tUSES\tEXPIRES_UNIX\tSTATE\nc1\tpush\torigin:*\t003\t-\tfield\t1/3\t4000000000\tlive\n"
+stderr: ""
+
+$ class-authorizations grant G push proposal --target origin:* --expires-in 60 --agent 003 --role reviewer --proposed-role writer --clearance-min desk --max-uses 3
+sent: POST /v1/user/operations/G/class-authorizations {"agents":["003"],"clearance_min":"desk","expires_in_secs":60,"kinds":["push","proposal"],"max_uses":3,"proposed_roles":["writer"],"roles":["reviewer"],"target_pattern":"origin:*"}
+ok: true
+stdout: "CLASS\tKINDS\tTARGET\tAGENTS\tROLES\tCLEARANCE\tUSES\tEXPIRES_UNIX\tSTATE\nc1\tpush\torigin:*\t003\t-\tfield\t1/3\t4000000000\tlive\n"
+stderr: ""
+
+$ held-briefs release k1 --operation G
+sent: POST /v1/user/operations/G/held-briefs/k1/release {}
+ok: true
+stdout: "k1\treleased\n"
+stderr: ""
+
+$ held-briefs refuse k1 --operation G
+sent: POST /v1/user/operations/G/held-briefs/k1/refuse {}
+ok: true
+stdout: "k1\treleased\n"
+stderr: ""
+
+$ held-briefs refuse k1 --operation G --reason off topic
+sent: POST /v1/user/operations/G/held-briefs/k1/refuse {"reason":"off topic"}
+ok: true
+stdout: "k1\treleased\n"
+stderr: ""
+
+$ pools --operation G add-station team acct hq
+sent: POST /v1/user/operations/G/pools/team/acct/login/stations {"station":"hq"}
+ok: true
+stdout: "team/acct: asked a Station holding the login to seal it to hq\n"
+stderr: ""
+

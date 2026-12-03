@@ -1,0 +1,66 @@
+$ issues link gh-1 --mission M --operation G
+sent: POST /v1/user/operations/G/missions/M/issues {"issue":"gh-1"}
+ok: true
+stdout: "gh-1\tlinked\n"
+stderr: ""
+
+$ issues link gh-1 --mission M --operation G --relation child
+sent: POST /v1/user/operations/G/missions/M/issues {"issue":"gh-1","relation":"child"}
+ok: true
+stdout: "gh-1\tlinked\n"
+stderr: ""
+
+$ issues comment gh-1 --mission M --operation G --body done "now"
+sent: POST /v1/user/operations/G/missions/M/issues/gh-1/comments {"body":"done \"now\""}
+ok: true
+stdout: "gh-1\tlinked\n"
+stderr: ""
+
+$ issues update gh-1 --mission M --operation G
+sent: POST /v1/user/operations/G/missions/M/issues/gh-1/update {"add_assignees":[],"add_labels":[],"close":false,"remove_assignees":[],"remove_labels":[],"reopen":false}
+ok: true
+stdout: "gh-1\tlinked\n"
+stderr: ""
+
+$ issues update gh-1 --mission M --operation G --add-label a --remove-label b --transition Done --close --add-assignee x --remove-assignee y
+sent: POST /v1/user/operations/G/missions/M/issues/gh-1/update {"add_assignees":["x"],"add_labels":["a"],"close":true,"remove_assignees":["y"],"remove_labels":["b"],"reopen":false,"transition":"Done"}
+ok: true
+stdout: "gh-1\tlinked\n"
+stderr: ""
+
+$ issues create gh --operation G --title T
+sent: POST /v1/user/operations/G/issues {"body":"","issue_type":null,"labels":[],"mission":null,"parent":null,"priority":null,"title":"T","tracker":"gh"}
+ok: true
+stdout: "gh-1\tlinked\n"
+stderr: ""
+
+$ issues create gh --operation G --title T --body B --label l --issue-type bug --priority high --parent gh:o/r#1 --mission M
+sent: POST /v1/user/operations/G/issues {"body":"B","issue_type":"bug","labels":["l"],"mission":"M","parent":"gh:o/r#1","priority":"high","title":"T","tracker":"gh"}
+ok: true
+stdout: "gh-1\tlinked\n"
+stderr: ""
+
+$ issue-proposals approve ip-1 --operation G
+sent: POST /v1/user/operations/G/issue-proposals/ip-1/approve {"mark_ready":false}
+ok: true
+stdout: "ip-1\tapproved\n"
+stderr: ""
+
+$ issue-proposals approve ip-1 --operation G --mark-ready
+sent: POST /v1/user/operations/G/issue-proposals/ip-1/approve {"mark_ready":true}
+ok: true
+stdout: "ip-1\tapproved\n"
+stderr: ""
+
+$ issue-proposals reject ip-1 --operation G
+sent: POST /v1/user/operations/G/issue-proposals/ip-1/reject {}
+ok: true
+stdout: "ip-1\tapproved\n"
+stderr: ""
+
+$ issue-proposals reject ip-1 --operation G --reason dup
+sent: POST /v1/user/operations/G/issue-proposals/ip-1/reject {"reason":"dup"}
+ok: true
+stdout: "ip-1\tapproved\n"
+stderr: ""
+
