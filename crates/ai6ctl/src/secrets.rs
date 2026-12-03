@@ -9,9 +9,12 @@ use std::time::{Duration, Instant};
 
 use clap::{Args, Subcommand};
 use reqwest::{Client, Method, Url};
-use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
-use crate::access::{exchange, list, text, url};
+use ai6::directorates::q::sealing::SecretRequest;
+use ai6::wire::secrets::{SecretAccepted, SecretAnswer, SecretListing, SecretState};
+
+use crate::access::{exchange_typed, url};
 use crate::plain;
 
 /// How long to wait for a Station to answer.
@@ -125,12 +128,12 @@ fn value_from_stdin() -> Result<String, String> {
     Ok(value)
 }
 
-fn pins(pins: &[String]) -> Result<serde_json::Map<String, Value>, String> {
+fn pins(pins: &[String]) -> Result<BTreeMap<String, String>, String> {
     pins.iter()
         .map(|pin| {
             pin.split_once('=')
                 .filter(|(station, fingerprint)| !station.is_empty() && !fingerprint.is_empty())
-                .map(|(station, fingerprint)| (station.to_owned(), json!(fingerprint)))
+                .map(|(station, fingerprint)| (station.to_owned(), fingerprint.to_owned()))
                 .ok_or_else(|| "--pin takes STATION=FINGERPRINT".to_owned())
         })
         .collect()
@@ -146,29 +149,37 @@ pub(crate) async fn run(
         let (client, server, token) = (client.clone(), server.clone(), token.to_owned());
         async move {
             let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
-            exchange(
+            exchange_typed::<SecretAnswer>(
                 &client,
                 &token,
                 Method::GET,
                 url(&server, &segments)?,
                 None,
-                None,
+                None::<&()>,
             )
             .await
         }
     };
     let (body, wait) = match command {
         SecretCommand::List => {
-            let listed = get(vec!["secrets".to_owned()]).await?;
+            let listed: SecretListing = exchange_typed(
+                client,
+                token,
+                Method::GET,
+                url(server, &["secrets"])?,
+                None,
+                None::<&()>,
+            )
+            .await?;
             println!("SCOPE\tREVISION\tKEY\tSTATIONS");
-            for scope in listed["scopes"].as_array().into_iter().flatten() {
+            for scope in &listed.scopes {
                 println!(
                     "{}\t{}\t{}\t{}{}",
-                    text(&scope["scope"]),
-                    scope["revision"],
-                    text(&scope["key_id"]),
-                    list(&scope["stations"]),
-                    if scope["rotating"] == true {
+                    plain(&scope.scope),
+                    scope.revision,
+                    plain(&scope.key_id),
+                    joined(&scope.stations),
+                    if scope.rotating {
                         "\t(rotation unfinished)"
                     } else {
                         ""
@@ -176,13 +187,13 @@ pub(crate) async fn run(
                 );
             }
             println!("NAME\tSCOPE\tREVISION\tKEY");
-            for value in listed["values"].as_array().into_iter().flatten() {
+            for value in &listed.values {
                 println!(
                     "{}\t{}\t{}\t{}",
-                    text(&value["name"]),
-                    text(&value["scope"]),
-                    value["revision"],
-                    text(&value["key_id"]),
+                    plain(&value.name),
+                    plain(&value.scope),
+                    value.revision,
+                    plain(&value.key_id),
                 );
             }
             return Ok(());
@@ -201,51 +212,58 @@ pub(crate) async fn run(
             expect,
             wait,
         } => (
-            json!({
-                "verb": "put", "name": name, "scope": scope, "value": value_from_stdin()?,
-                "operation": operation, "expect": expect, "stations": stations, "pins": pins(&pin_args)?,
-            }),
+            SecretRequest::Put {
+                name,
+                scope,
+                value: value_from_stdin()?,
+                expect,
+                operation,
+                stations,
+                pins: pins(&pin_args)?,
+            },
             wait,
         ),
         SecretCommand::Rotate { name, expect, wait } => (
-            json!({"verb": "rotate", "name": name, "value": value_from_stdin()?, "expect": expect}),
+            SecretRequest::Rotate {
+                name,
+                value: value_from_stdin()?,
+                expect,
+            },
             wait,
         ),
-        SecretCommand::RotateKey { scope, wait } => {
-            (json!({"verb": "rotate-key", "scope": scope}), wait)
-        }
+        SecretCommand::RotateKey { scope, wait } => (SecretRequest::RotateKey { scope }, wait),
         SecretCommand::Grant {
             scope,
             station,
             pin,
             wait,
         } => (
-            json!({"verb": "grant", "scope": scope, "station": station, "pin": pin}),
+            SecretRequest::Grant {
+                scope,
+                station,
+                pin,
+            },
             wait,
         ),
         SecretCommand::Revoke {
             scope,
             station,
             wait,
-        } => (
-            json!({"verb": "revoke", "scope": scope, "station": station}),
-            wait,
-        ),
-        SecretCommand::Remove { name, scope, wait } => (
-            json!({"verb": "remove", "name": name, "scope": scope}),
-            wait,
-        ),
+        } => (SecretRequest::Revoke { scope, station }, wait),
+        SecretCommand::Remove { name, scope, wait } => {
+            (SecretRequest::Remove { name, scope }, wait)
+        }
     };
-    let accepted = exchange(
+    let accepted: SecretAccepted = exchange_typed(
         client,
         token,
         Method::POST,
         url(server, &["secrets", "requests"])?,
         None,
-        Some(body),
+        Some(&body),
     )
     .await?;
-    let id = text(&accepted["id"]);
+    let id = plain(&accepted.id);
     if wait.wait == 0 {
         println!("request\t{id}");
         return Ok(());
@@ -258,7 +276,7 @@ pub(crate) async fn run(
             id.clone(),
         ])
         .await?;
-        if answered["state"] != "pending" {
+        if answered.state != SecretState::Pending {
             return print_answer(&answered);
         }
         if Instant::now() >= until {
@@ -270,35 +288,49 @@ pub(crate) async fn run(
     }
 }
 
-fn print_answer(answered: &Value) -> Result<(), String> {
-    match answered["state"].as_str() {
-        Some("pending") => {
+fn joined(items: &[String]) -> String {
+    items
+        .iter()
+        .map(|item| plain(item))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn print_answer(answered: &SecretAnswer) -> Result<(), String> {
+    match answered.state {
+        SecretState::Pending => {
             println!("pending");
-            if let Some(why) = answered["unverified"].as_str() {
+            if let Some(why) = &answered.unverified {
                 println!("unverified\t{}", plain(why));
             }
             Ok(())
         }
-        Some("done") => {
-            let outcome = &answered["outcome"];
+        SecretState::Done => {
+            let outcome = answered.outcome.clone().unwrap_or_default();
             println!(
                 "{}\t{}\t{}",
-                text(&outcome["verb"]),
-                text(&outcome["scope"]),
-                text(&outcome["name"]),
+                plain(&outcome.verb),
+                plain(outcome.scope.as_deref().unwrap_or_default()),
+                plain(outcome.name.as_deref().unwrap_or_default()),
             );
-            if let Some(revision) = outcome["revision"].as_u64() {
+            if let Some(revision) = outcome.revision {
                 println!("revision\t{revision}");
             }
-            println!("key\t{}", text(&outcome["key_id"]));
-            println!("stations\t{}", list(&outcome["stations"]));
-            for note in outcome["notes"].as_array().into_iter().flatten() {
-                println!("note\t{}", plain(&text(note)));
+            println!(
+                "key\t{}",
+                plain(outcome.key_id.as_deref().unwrap_or_default())
+            );
+            println!("stations\t{}", joined(&outcome.stations));
+            for note in &outcome.notes {
+                println!("note\t{}", plain(note));
             }
             Ok(())
         }
-        Some("failed") => Err(format!("refused: {}", text(&answered["error"]))),
-        _ => Err("the gateway's answer was not one this knows".to_owned()),
+        SecretState::Failed => Err(format!(
+            "refused: {}",
+            plain(answered.error.as_deref().unwrap_or_default())
+        )),
+        SecretState::Unknown => Err("the gateway's answer was not one this knows".to_owned()),
     }
 }
 

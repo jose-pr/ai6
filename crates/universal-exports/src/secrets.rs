@@ -18,11 +18,13 @@
 use ai6::directorates::q::sealing::{
     self, Recipient, RequestStatus, Scope, SecretOutcome, SecretRequest,
 };
+use ai6::wire::secrets::{
+    ScopeRow, SecretAccepted, SecretAnswer, SecretListing, SecretState, ValueRow,
+};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use serde::Serialize;
 
 use crate::{ApiError, Gateway, bearer, resolve_user, resource_action_allowed, unix_timestamp};
 
@@ -45,38 +47,12 @@ async fn require(
     }
 }
 
-#[derive(Serialize)]
-struct ValueRow {
-    name: String,
-    scope: String,
-    revision: u64,
-    key_id: String,
-}
-
-#[derive(Serialize)]
-struct ScopeRow {
-    scope: String,
-    revision: u64,
-    key_id: String,
-    stations: Vec<String>,
-    rotating: bool,
-    /// Why M's signature on the record does not verify; its Stations are then not listed.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    refused: Option<String>,
-}
-
-#[derive(Serialize)]
-pub(crate) struct Listing {
-    values: Vec<ValueRow>,
-    scopes: Vec<ScopeRow>,
-}
-
 /// `GET /v1/user/secrets`: needs `config.read` on `config:secrets`. The values and scope keys the
 /// Registry holds, with no value in it.
 pub(crate) async fn list(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
-) -> Result<Json<Listing>, ApiError> {
+) -> Result<Json<SecretListing>, ApiError> {
     require(&gateway, &headers, "config.read").await?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     let trust = gateway.secret_trust.clone();
@@ -90,7 +66,7 @@ pub(crate) async fn list(
     .await
     .map_err(|_| ApiError::internal())?
     .map_err(|_| ApiError::unavailable())?;
-    Ok(Json(Listing {
+    Ok(Json(SecretListing {
         values: values
             .into_iter()
             .map(|value| ValueRow {
@@ -112,11 +88,6 @@ pub(crate) async fn list(
             })
             .collect(),
     }))
-}
-
-#[derive(Serialize)]
-struct Accepted {
-    id: String,
 }
 
 /// Who is asked, and what the audit says, for `request`: the Stations M's verified record of the
@@ -254,19 +225,7 @@ pub(crate) async fn request(
         }
     };
     crate::roster::audit(&gateway, &person, RESOURCE, "secret.request", &target).await?;
-    Ok((StatusCode::ACCEPTED, Json(Accepted { id })).into_response())
-}
-
-#[derive(Serialize)]
-pub(crate) struct Answer {
-    state: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    outcome: Option<SecretOutcome>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
-    /// Why an answer that is there is not trusted; the request is still `pending`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    unverified: Option<String>,
+    Ok((StatusCode::ACCEPTED, Json(SecretAccepted { id })).into_response())
 }
 
 /// `GET /v1/user/secrets/requests/{id}`: needs `config.read` on `config:secrets`. `pending`,
@@ -277,7 +236,7 @@ pub(crate) async fn answer(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(id): Path<String>,
-) -> Result<Json<Answer>, ApiError> {
+) -> Result<Json<SecretAnswer>, ApiError> {
     require(&gateway, &headers, "config.read").await?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     let trust = gateway.secret_trust.clone();
@@ -286,12 +245,12 @@ pub(crate) async fn answer(
         tokio::task::spawn_blocking(move || sealing::status(registry.as_ref(), &trust, &id, now))
             .await
             .map_err(|_| ApiError::internal())?;
-    let answer = |state: &'static str,
+    let answer = |state: SecretState,
                   outcome: Option<SecretOutcome>,
                   error: Option<String>,
                   unverified: Option<String>|
-     -> Result<Json<Answer>, ApiError> {
-        Ok(Json(Answer {
+     -> Result<Json<SecretAnswer>, ApiError> {
+        Ok(Json(SecretAnswer {
             state,
             outcome,
             error,
@@ -299,10 +258,10 @@ pub(crate) async fn answer(
         }))
     };
     match status {
-        Ok(RequestStatus::Pending) => answer("pending", None, None, None),
-        Ok(RequestStatus::Done(done)) => answer("done", Some(done), None, None),
-        Ok(RequestStatus::Failed(why)) => answer("failed", None, Some(why), None),
-        Ok(RequestStatus::Unverified(why)) => answer("pending", None, None, Some(why)),
+        Ok(RequestStatus::Pending) => answer(SecretState::Pending, None, None, None),
+        Ok(RequestStatus::Done(done)) => answer(SecretState::Done, Some(done), None, None),
+        Ok(RequestStatus::Failed(why)) => answer(SecretState::Failed, None, Some(why), None),
+        Ok(RequestStatus::Unverified(why)) => answer(SecretState::Pending, None, None, Some(why)),
         Err(sealing::VaultError::NotFound) => Err(ApiError::not_found()),
         Err(_) => Err(ApiError::unavailable()),
     }

@@ -19,10 +19,8 @@
 //! that is not, or a grant or revoke M's signed record does not show, as done.
 
 use std::collections::BTreeMap;
-use std::fmt;
 
-use serde::{Deserialize, Serialize};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 use super::envelope::{Scope, ScopeKeyInfo, key_basis, value_basis, verified_scope};
 use super::signing::Verified;
@@ -32,76 +30,11 @@ use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::sealed::{
     SealedCopy, SealedExpect, SealedRecord, SealedWriteError,
 };
+pub use crate::wire::secrets::{SecretOutcome, SecretRequest};
 
 const REQUEST_PREFIX: &str = "secret-request/";
 const CLAIM_PREFIX: &str = "secret-claim/";
 const RESULT_PREFIX: &str = "secret-result/";
-
-/// What a person asks of the Stations about a secret. A value is in the request only until a
-/// Station opens it.
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "verb", rename_all = "kebab-case", deny_unknown_fields)]
-pub enum SecretRequest {
-    /// Writes `value` as `name`, in `scope` (the scope it is in, else `global`). A scope with no
-    /// key gets one, wrapped for `stations` (this Station when none), each pinned by `pins`.
-    Put {
-        /// The value's name.
-        name: String,
-        /// The scope, `global`, `operation:<id>` or `compartment:<id>`.
-        scope: Option<String>,
-        /// The value.
-        value: String,
-        /// The revision it replaces; any when none.
-        expect: Option<u64>,
-        /// The Operation a new value belongs to: with no `scope` and no value of the name, its
-        /// scope is `operation:<id>`, and not `global`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        operation: Option<String>,
-        /// The Stations a new scope key is wrapped for.
-        #[serde(default)]
-        stations: Vec<String>,
-        /// The fingerprint each Station's sealing key must be signed by, by Station.
-        #[serde(default)]
-        pins: BTreeMap<String, String>,
-    },
-    /// Writes a new value of one that exists, in its own scope, under the scope's key.
-    Rotate {
-        /// The value's name.
-        name: String,
-        /// The new value.
-        value: String,
-        /// The revision it replaces; any when none.
-        expect: Option<u64>,
-    },
-    /// Replaces the scope's key and encrypts every value of the scope again.
-    RotateKey {
-        /// The scope.
-        scope: String,
-    },
-    /// Wraps the scope's key for one more Station.
-    Grant {
-        /// The scope.
-        scope: String,
-        /// The Station.
-        station: String,
-        /// The fingerprint its sealing key must be signed by.
-        pin: Option<String>,
-    },
-    /// Takes a Station out of the scope: its wrap goes and the key is replaced.
-    Revoke {
-        /// The scope.
-        scope: String,
-        /// The Station.
-        station: String,
-    },
-    /// Removes a value of `scope`.
-    Remove {
-        /// The value's name.
-        name: String,
-        /// The scope it must be in.
-        scope: String,
-    },
-}
 
 impl SecretRequest {
     /// Whether doing this writes a scope key record, which only a Station holding M's key can.
@@ -123,59 +56,6 @@ impl SecretRequest {
             Self::RotateKey { .. } | Self::Grant { .. } | Self::Revoke { .. } => true,
         }
     }
-}
-
-impl Drop for SecretRequest {
-    fn drop(&mut self) {
-        match self {
-            Self::Put { value, .. } | Self::Rotate { value, .. } => value.zeroize(),
-            _ => {}
-        }
-    }
-}
-
-impl fmt::Debug for SecretRequest {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let verb = match self {
-            Self::Put { .. } => "Put",
-            Self::Rotate { .. } => "Rotate",
-            Self::RotateKey { .. } => "RotateKey",
-            Self::Grant { .. } => "Grant",
-            Self::Revoke { .. } => "Revoke",
-            Self::Remove { .. } => "Remove",
-        };
-        f.debug_struct("SecretRequest")
-            .field("verb", &verb)
-            .finish_non_exhaustive()
-    }
-}
-
-/// What a Station did, in words with no value in them.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SecretOutcome {
-    /// The verb.
-    pub verb: String,
-    /// The value, for a verb about one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    /// The scope.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scope: Option<String>,
-    /// The value's revision after a write.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub revision: Option<u64>,
-    /// The scope key's ID now.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key_id: Option<String>,
-    /// The Station a grant or a revoke was about.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub station: Option<String>,
-    /// The Stations the scope key is wrapped for now.
-    #[serde(default)]
-    pub stations: Vec<String>,
-    /// What the person must still know.
-    #[serde(default)]
-    pub notes: Vec<String>,
 }
 
 /// Where a request stands.
