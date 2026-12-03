@@ -716,6 +716,210 @@ mod client {
                     .unwrap();
             assert_eq!(output["decision"], "deny");
         }
+
+        #[test]
+        fn the_decisions_a_hook_prints_are_fixed() {
+            assert_eq!(
+                deny("why"),
+                r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"why"}}"#
+            );
+            let nameless = json!({ "toolCall": { "name": "run_command", "args": {} } });
+            assert_eq!(
+                pre_tool_use(&nameless.to_string(), None).as_deref(),
+                Some(
+                    r#"{"decision":"deny","reason":"Green ink: the hook input names no command, so the call is held."}"#
+                )
+            );
+        }
+
+        /// One request a stand-in endpoint took: its method, the MCP headers and its body.
+        #[derive(Debug)]
+        struct Taken {
+            method: String,
+            session: Option<String>,
+            version: Option<String>,
+            body: String,
+        }
+
+        /// Serves `requests` HTTP requests, one connection each, as an MCP endpoint answering
+        /// `initialize` with protocol revision `2025-03-26`, a run `run-1`, and `check_approval`
+        /// with `answer` as its text.
+        fn endpoint(
+            requests: usize,
+            answer: &'static str,
+        ) -> (String, std::thread::JoinHandle<Vec<Taken>>) {
+            use std::io::{BufRead, BufReader, Read, Write};
+
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+            let serving = std::thread::spawn(move || {
+                let mut taken = Vec::new();
+                for _ in 0..requests {
+                    let (stream, _) = listener.accept().unwrap();
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    let method = line.split(' ').next().unwrap().to_owned();
+                    let (mut length, mut session, mut version, mut chunked) =
+                        (0, None, None, false);
+                    loop {
+                        let mut header = String::new();
+                        reader.read_line(&mut header).unwrap();
+                        let header = header.trim_end().to_owned();
+                        if header.is_empty() {
+                            break;
+                        }
+                        let (name, value) = header.split_once(':').unwrap();
+                        let value = value.trim().to_owned();
+                        match name.to_ascii_lowercase().as_str() {
+                            "content-length" => length = value.parse().unwrap(),
+                            "mcp-session-id" => session = Some(value),
+                            "mcp-protocol-version" => version = Some(value),
+                            "transfer-encoding" => chunked = value.eq_ignore_ascii_case("chunked"),
+                            _ => {}
+                        }
+                    }
+                    let mut body = Vec::new();
+                    if chunked {
+                        loop {
+                            let mut size = String::new();
+                            reader.read_line(&mut size).unwrap();
+                            let size = usize::from_str_radix(size.trim(), 16).unwrap();
+                            let mut chunk = vec![0; size + 2];
+                            reader.read_exact(&mut chunk).unwrap();
+                            if size == 0 {
+                                break;
+                            }
+                            body.extend_from_slice(&chunk[..size]);
+                        }
+                    } else {
+                        body = vec![0; length];
+                        reader.read_exact(&mut body).unwrap();
+                    }
+                    let body = String::from_utf8(body).unwrap();
+                    let said: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                    let (status, extra, reply) = if said["method"] == "initialize" {
+                        (
+                            "200 OK",
+                            "Mcp-Session-Id: run-1\r\n",
+                            json!({"jsonrpc": "2.0", "id": 1, "result": {
+                                "protocolVersion": "2025-03-26",
+                                "capabilities": {},
+                                "serverInfo": {"name": "stand-in", "version": "1"},
+                            }})
+                            .to_string(),
+                        )
+                    } else if said["method"] == "tools/call" {
+                        (
+                            "200 OK",
+                            "",
+                            json!({"jsonrpc": "2.0", "id": 2, "result": {
+                                "content": [{"type": "text", "text": answer}],
+                                "isError": false,
+                            }})
+                            .to_string(),
+                        )
+                    } else if method == "POST" {
+                        ("202 Accepted", "", String::new())
+                    } else {
+                        ("200 OK", "", String::new())
+                    };
+                    let mut stream = stream;
+                    write!(
+                        stream,
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{extra}\
+                         Content-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                        reply.len()
+                    )
+                    .unwrap();
+                    taken.push(Taken {
+                        method,
+                        session,
+                        version,
+                        body,
+                    });
+                }
+                taken
+            });
+            (url, serving)
+        }
+
+        /// The messages the gate sends a Station, fixed: the handshake, the call and the end of
+        /// the run, with the protocol revision the Station chose carried onward.
+        #[test]
+        fn the_gate_speaks_the_messages_fixed_for_it() {
+            let (url, serving) = endpoint(4, r#"[{"status":"approved","message":"go on"}]"#);
+            let client = GateClient::new(url, "token".to_owned(), (Duration::from_secs(20), 3));
+            let steps = [ActionScope {
+                kind: "push".to_owned(),
+                target: "origin:refs/heads/main".to_owned(),
+            }];
+            let answers = client.check(&steps).unwrap();
+            assert_eq!(
+                answers,
+                vec![("approved".to_owned(), Some("go on".to_owned()))]
+            );
+            let taken = serving.join().unwrap();
+            let bodies: Vec<Value> = taken
+                .iter()
+                .take(3)
+                .map(|request| serde_json::from_str(&request.body).unwrap())
+                .collect();
+            assert_eq!(
+                bodies,
+                [
+                    json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                        "protocolVersion": "2025-06-18",
+                        "capabilities": {},
+                        "clientInfo": {
+                            "name": "ai6-green-ink-gate",
+                            "version": env!("CARGO_PKG_VERSION"),
+                        },
+                    }}),
+                    json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                    json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+                        "name": "check_approval",
+                        "arguments": {"steps": [
+                            {"kind": "push", "target": "origin:refs/heads/main"},
+                        ]},
+                    }}),
+                ]
+            );
+            let heads: Vec<_> = taken
+                .iter()
+                .map(|request| {
+                    (
+                        request.method.as_str(),
+                        request.session.as_deref(),
+                        request.version.as_deref(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                heads,
+                [
+                    ("POST", None, Some("2025-06-18")),
+                    ("POST", Some("run-1"), Some("2025-03-26")),
+                    ("POST", Some("run-1"), Some("2025-03-26")),
+                    ("DELETE", Some("run-1"), Some("2025-03-26")),
+                ]
+            );
+            // The HTTP client writes the body indented; the members and their order are what is fixed.
+            let raw: Vec<String> = taken
+                .iter()
+                .take(3)
+                .map(|r| r.body.split_whitespace().collect())
+                .collect();
+            let version = env!("CARGO_PKG_VERSION");
+            assert_eq!(
+                raw,
+                [
+                    format!(r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18","capabilities":{{}},"clientInfo":{{"name":"ai6-green-ink-gate","version":"{version}"}}}}}}"#),
+                    r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.to_owned(),
+                    r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"check_approval","arguments":{"steps":[{"kind":"push","target":"origin:refs/heads/main"}]}}}"#.to_owned(),
+                ]
+            );
+        }
     }
 }
 

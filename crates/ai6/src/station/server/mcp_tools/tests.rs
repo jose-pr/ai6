@@ -6,6 +6,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use serde_json::json;
+
 use super::super::tests::test_state;
 use super::*;
 
@@ -215,4 +217,68 @@ fn a_server_this_station_does_not_have_is_said_so() {
         Some("this Station has no [mcp.other]")
     );
     assert!(answer.tools.is_empty());
+}
+
+/// A server that writes every line it reads to `$CAPTURE`, asks a ping (whose id is a text)
+/// before it answers `initialize`, and lists one tool.
+const CAPTURES: &str = r#"#!/bin/sh
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$CAPTURE"
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":"ping-1","method":"ping"}\n'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","serverInfo":{"name":"capturing","version":"0.1"}}}\n' "$id" ;;
+    *'"method":"tools/list"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"only","description":"One","inputSchema":{"type":"object","properties":{"a":{"type":"string"}}}}]}}\n' "$id" ;;
+  esac
+done
+"#;
+
+/// The requests this Station sends a server are the messages MCP defines, fixed here: the same
+/// members and values whatever builds them, and a server's own ping is answered under its id.
+#[test]
+fn the_requests_sent_to_a_server_are_the_messages_fixed_for_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let capture = dir.path().join("lines.txt");
+    let mut environment = environment();
+    environment.insert("CAPTURE".to_owned(), capture.display().to_string());
+    let listed = list_tools(
+        &script(dir.path(), CAPTURES),
+        &environment,
+        TimeLimit::secs(20),
+        Limit::at(1 << 20),
+    );
+    assert_eq!(listed.error, None);
+    assert_eq!(listed.tools.len(), 1);
+    let text = std::fs::read_to_string(&capture).unwrap();
+    let lines: Vec<serde_json::Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let version = env!("CARGO_PKG_VERSION");
+    assert_eq!(
+        lines,
+        [
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "ai6", "version": version},
+            }}),
+            json!({"jsonrpc": "2.0", "id": "ping-1", "result": {}}),
+            json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}),
+        ]
+    );
+    // The bytes, in the order the members are written.
+    let wanted = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ai6","version":"@VERSION@"}}}"#,
+        r#"{"jsonrpc":"2.0","id":"ping-1","result":{}}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#,
+    ]
+    .join("\n")
+    .replace("@VERSION@", version)
+        + "\n";
+    assert_eq!(text, wanted);
 }

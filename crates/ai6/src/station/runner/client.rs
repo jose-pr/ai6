@@ -947,6 +947,71 @@ mod tests {
         drop(silent);
     }
 
+    /// A runner that takes one line, keeps it and answers `answer`; what `authenticated_stream`
+    /// made of it, and the line.
+    fn authenticate_against(answer: &'static str) -> (Result<(), String>, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let runner = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        std::fs::write(
+            dir.path().join(super::super::INFO_FILE),
+            serde_json::to_vec(&super::super::RunnerInfo {
+                address: runner.local_addr().unwrap().to_string(),
+                pid: 1,
+                version: "test".to_owned(),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(dir.path().join(super::super::TOKEN_FILE), "secret\n").unwrap();
+        let serving = std::thread::spawn(move || {
+            let (stream, _) = runner.accept().unwrap();
+            let mut line = String::new();
+            std::io::BufReader::new(stream.try_clone().unwrap())
+                .read_line(&mut line)
+                .unwrap();
+            let mut stream = stream;
+            writeln!(stream, "{answer}").unwrap();
+            line
+        });
+        let outcome = authenticated_stream(dir.path(), &RunnerLimits::default()).map(|_| ());
+        (outcome, serving.join().unwrap())
+    }
+
+    /// The request that carries the runner's token, fixed, and how each answer to it is read.
+    #[test]
+    fn the_token_is_sent_as_the_authenticate_request_fixed_for_it() {
+        let (outcome, line) =
+            authenticate_against(r#"{"jsonrpc":"2.0","id":"ai6-connect","result":{}}"#);
+        assert_eq!(outcome, Ok(()));
+        let sent: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(
+            sent,
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": "ai6-connect",
+                "method": "authenticate",
+                "params": {"methodId": RUNNER_TOKEN_METHOD, "_meta": {"token": "secret"}},
+            })
+        );
+        assert_eq!(
+            line,
+            "{\"jsonrpc\":\"2.0\",\"id\":\"ai6-connect\",\"method\":\"authenticate\",\"params\":{\"methodId\":\"ai6-runner-token\",\"_meta\":{\"token\":\"secret\"}}}\n"
+        );
+    }
+
+    #[test]
+    fn a_refused_token_and_an_answer_that_is_not_json_are_told_apart() {
+        let (outcome, _) = authenticate_against(
+            r#"{"jsonrpc":"2.0","id":"ai6-connect","error":{"code":-32000,"message":"no"}}"#,
+        );
+        assert_eq!(outcome, Err("the runner refused the token".to_owned()));
+        let (outcome, _) = authenticate_against("welcome");
+        assert_eq!(
+            outcome,
+            Err("the runner did not answer the authentication".to_owned())
+        );
+    }
+
     #[test]
     fn the_ready_line_is_read_at_the_terminal_poll() {
         let waits = Arc::new(Mutex::new(Vec::new()));

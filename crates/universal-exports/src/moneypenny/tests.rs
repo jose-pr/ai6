@@ -6897,6 +6897,7 @@ mod guides;
 mod handoff;
 mod images;
 mod links;
+mod mcp_wire;
 mod mission_loop;
 mod opening;
 mod own_agent;
