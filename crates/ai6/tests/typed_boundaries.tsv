@@ -12,7 +12,6 @@ crates/ai6/src/directorates/q/overlays/skills.rs	0	4	0	0	6	0
 crates/ai6/src/directorates/q/sealing/signing.rs	1	1	0	0	0	0
 crates/ai6/src/directorates/q/terminal.rs	0	2	0	0	0	0
 crates/ai6/src/directorates/registry/approvals.rs	0	1	0	0	0	0
-crates/ai6/src/directorates/registry/bona_fides.rs	0	7	0	0	0	0
 crates/ai6/src/directorates/registry/mission_issues.rs	2	3	0	0	0	0
 crates/ai6/src/directorates/registry/oo_preferences.rs	0	3	0	0	0	0
 crates/ai6/src/directorates/registry/runs.rs	0	1	0	0	0	0

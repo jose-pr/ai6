@@ -173,28 +173,8 @@ pub fn record_digest(brief: &Brief) -> String {
         handle: None,
         ..brief.clone()
     };
-    let canonical = serde_json::to_value(&record)
-        .map(canonical)
-        .and_then(|value| serde_json::to_vec(&value))
-        .unwrap_or_default();
+    let canonical = super::canonical::to_string(&record).unwrap_or_default();
     format!("sha256:{}", hex_digest(&Sha256::digest(canonical)))
-}
-
-/// `value` with its object keys sorted at every depth, whatever order the map kept.
-fn canonical(value: serde_json::Value) -> serde_json::Value {
-    match value {
-        serde_json::Value::Object(map) => {
-            let sorted: std::collections::BTreeMap<String, serde_json::Value> = map
-                .into_iter()
-                .map(|(key, value)| (key, canonical(value)))
-                .collect();
-            serde_json::Value::Object(sorted.into_iter().collect())
-        }
-        serde_json::Value::Array(items) => {
-            serde_json::Value::Array(items.into_iter().map(canonical).collect())
-        }
-        other => other,
-    }
 }
 
 fn is_digest(text: &str) -> bool {
@@ -1031,14 +1011,21 @@ mod tests {
         rich.url = Some("https://example.invalid/a?b=c&d".to_owned());
         rich.data.exposure = Some(Vec::new());
         for (key, json) in [
-            ("nested", r#"{"b": {"z": 1, "a": [3, {"y": null, "x": 2.5}]}, "a": 2}"#),
-            ("numbers", r#"{"i": -7, "f": 1.0e21, "s": 0.1, "big": 18446744073709551615}"#),
+            (
+                "nested",
+                r#"{"b": {"z": 1, "a": [3, {"y": null, "x": 2.5}]}, "a": 2}"#,
+            ),
+            (
+                "numbers",
+                r#"{"i": -7, "f": 1.0e21, "s": 0.1, "big": 18446744073709551615}"#,
+            ),
             ("scalars", r#"[true, false, null, "x"]"#),
             ("text", r#""café \u0001  ""#),
         ] {
-            rich.data
-                .extras
-                .insert(key.to_owned(), serde_json::from_str::<crate::Opaque>(json).unwrap());
+            rich.data.extras.insert(
+                key.to_owned(),
+                serde_json::from_str::<crate::Opaque>(json).unwrap(),
+            );
         }
         note("rich", &rich);
         let mut sealed = rich.clone();
