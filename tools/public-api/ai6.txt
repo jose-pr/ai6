@@ -11579,22 +11579,23 @@ pub ai6::providers::FoundLibrary::signed: bool
 pub ai6::providers::FoundLibrary::verdict: alloc::string::String
 pub struct ai6::providers::ProviderEntry
 pub ai6::providers::ProviderEntry::digest: alloc::string::String
-pub ai6::providers::ProviderEntry::form: core::option::Option<serde_json::value::Value>
+pub ai6::providers::ProviderEntry::form: core::option::Option<guatiao_serde::carried::SerdeValue>
 pub ai6::providers::ProviderEntry::id: alloc::string::String
 pub ai6::providers::ProviderEntry::kinds: alloc::vec::Vec<alloc::string::String>
 pub ai6::providers::ProviderEntry::library: core::option::Option<alloc::string::String>
 pub ai6::providers::ProviderEntry::name: alloc::string::String
-pub ai6::providers::ProviderEntry::schema: core::option::Option<serde_json::value::Value>
+pub ai6::providers::ProviderEntry::schema: core::option::Option<guatiao_serde::carried::SerdeValue>
 pub ai6::providers::ProviderEntry::schema_omitted: bool
 pub ai6::providers::ProviderEntry::unavailable: core::option::Option<alloc::string::String>
 pub ai6::providers::ProviderEntry::version: alloc::string::String
 impl ai6::providers::ProviderEntry
+pub fn ai6::providers::ProviderEntry::schema_ref(&self) -> core::option::Option<guatiao::schema::read::SchemaRef<'_>>
 pub fn ai6::providers::ProviderEntry::serves(&self, &str) -> bool
 pub fn ai6::providers::ProviderEntry::without_schema(self) -> Self
 pub const ai6::providers::FLAT_SETTINGS_FORMAT: &str
 pub const ai6::providers::PROVIDER_FORMAT: &str
 pub const ai6::providers::SETTINGS_FORMAT: &str
-pub fn ai6::providers::check_provider_settings(&serde_json::value::Value, &serde_json::value::Value, &ai6::providers::Reports) -> core::result::Result<(), alloc::string::String>
+pub fn ai6::providers::check_provider_settings<D: serde_core::ser::Serialize + ?core::marker::Sized>(&guatiao::value::value::Value, &D, &ai6::providers::Reports) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::providers::settings_of(&str) -> core::option::Option<(&str, core::option::Option<&str>)>
 pub type ai6::providers::Reports = [(alloc::string::String, alloc::vec::Vec<ai6::providers::ProviderEntry>)]
 pub mod ai6::settings
@@ -11608,7 +11609,7 @@ pub fn ai6::settings::reference::stale_models(&std::path::Path) -> core::result:
 pub fn ai6::settings::reference::table(&str) -> core::result::Result<alloc::string::String, alloc::string::String>
 pub fn ai6::settings::reference::write(&std::path::Path) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::settings::reference::write_models(&std::path::Path) -> core::result::Result<(), alloc::string::String>
-pub fn ai6::settings::schema(&str) -> core::option::Option<serde_json::value::Value>
+pub fn ai6::settings::schema(&str) -> core::option::Option<guatiao::value::value::Value>
 pub fn ai6::settings::sections() -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
 pub mod ai6::station
 pub mod ai6::station::elevation
@@ -12947,6 +12948,7 @@ pub ai6::wire::ModelFound::source: alloc::string::String
 pub ai6::wire::ModelFound::token_cap: core::option::Option<u64>
 pub struct ai6::wire::OpaqueJson(_)
 impl ai6::wire::OpaqueJson
+pub fn ai6::wire::OpaqueJson::canonical(&self) -> alloc::string::String
 pub fn ai6::wire::OpaqueJson::capture(impl serde_core::ser::Serialize) -> serde_json::error::Result<Self>
 pub fn ai6::wire::OpaqueJson::decode<T: serde_core::de::DeserializeOwned>(self) -> serde_json::error::Result<T>
 pub fn ai6::wire::OpaqueJson::is_empty_object(&self) -> bool
