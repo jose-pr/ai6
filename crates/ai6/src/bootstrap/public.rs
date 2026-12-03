@@ -8,7 +8,9 @@
 
 use std::fmt;
 
-use serde_json::{Map, Value};
+use serde::de::{IgnoredAny, MapAccess, Visitor};
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::Bootstrap;
 use super::format::{self, Format, FormatError};
@@ -67,26 +69,107 @@ fn is_word(text: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// A setting under `[oo]` as the allow list sees it: a number and a boolean are kept, a text is
+/// kept when its key says so, and anything else (a table, a list) is only named.
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum Setting {
+    Flag(bool),
+    Number(serde_json::Number),
+    Text(String),
+    #[serde(skip_serializing)]
+    Other(IgnoredAny),
+}
+
+/// What an `[oo]` entry holds: a table of settings, or something that is not a table.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Entry {
+    Table(Ordered<Setting>),
+    Other(IgnoredAny),
+}
+
+/// Members in the order the file wrote them.
+struct Ordered<T>(Vec<(String, T)>);
+
+impl<T> Default for Ordered<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Ordered<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Members<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Members<T> {
+            type Value = Ordered<T>;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a table")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut members = Vec::new();
+                while let Some(member) = map.next_entry::<String, T>()? {
+                    members.push(member);
+                }
+                Ok(Ordered(members))
+            }
+        }
+        deserializer.deserialize_map(Members(std::marker::PhantomData))
+    }
+}
+
+impl<T: Serialize> Serialize for Ordered<T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for (key, value) in &self.0 {
+            map.serialize_entry(key, value)?;
+        }
+        map.end()
+    }
+}
+
+/// The public file: the gateway's address and the `[oo]` tables that remain.
+#[derive(Serialize)]
+struct PublicDocument {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unex: Option<PublicUnex>,
+    #[serde(skip_serializing_if = "Ordered::is_empty")]
+    oo: Ordered<Ordered<Setting>>,
+}
+
+#[derive(Serialize)]
+struct PublicUnex {
+    url: String,
+}
+
+impl<T> Ordered<T> {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 /// What the allow list keeps of one `[oo]` table.
 fn public_table(
     name: &str,
-    table: &Map<String, Value>,
+    table: Ordered<Setting>,
     left_out: &mut Vec<String>,
-) -> Map<String, Value> {
-    let mut kept = Map::new();
-    for (key, value) in table {
-        let allowed = match value {
-            Value::Number(_) | Value::Bool(_) => true,
-            Value::String(text) => PUBLIC_TEXT.contains(&(name, key.as_str())) && is_word(text),
-            _ => false,
+) -> Ordered<Setting> {
+    let mut kept = Vec::new();
+    for (key, setting) in table.0 {
+        let allowed = match &setting {
+            Setting::Number(_) | Setting::Flag(_) => true,
+            Setting::Text(text) => PUBLIC_TEXT.contains(&(name, key.as_str())) && is_word(text),
+            Setting::Other(_) => false,
         };
         if allowed {
-            kept.insert(key.clone(), value.clone());
+            kept.push((key, setting));
         } else {
             left_out.push(format!("oo.{name}.{key}"));
         }
     }
-    kept
+    Ordered(kept)
 }
 
 /// Writes the public file of `bootstrap`. Its `[unex] url` is the host's `[unex] public_origin`,
@@ -97,37 +180,34 @@ fn public_table(
 /// [`PublicError::NotAnOrigin`] when the address it would write holds a credential, a query or a
 /// fragment.
 pub fn public_file(bootstrap: &Bootstrap) -> Result<PublicFile, PublicError> {
-    let mut document = Map::new();
     let address = match (&bootstrap.unex.public_origin, &bootstrap.unex.url) {
         (Some(origin), _) => Some(("public_origin", origin)),
         (None, Some(url)) => Some(("url", url)),
         (None, None) => None,
     };
-    if let Some((key, url)) = address {
-        if !is_plain_origin(url) {
-            return Err(PublicError::NotAnOrigin(key));
-        }
-        let mut unex = Map::new();
-        unex.insert("url".to_owned(), Value::String(url.clone()));
-        document.insert("unex".to_owned(), Value::Object(unex));
-    }
+    let unex = match address {
+        Some((key, url)) if !is_plain_origin(url) => return Err(PublicError::NotAnOrigin(key)),
+        Some((_, url)) => Some(PublicUnex { url: url.clone() }),
+        None => None,
+    };
     let mut left_out = Vec::new();
-    let mut oo = Map::new();
-    for (name, value) in &bootstrap.oo {
-        let Value::Object(table) = value else {
+    let mut oo = Vec::new();
+    for (name, entry) in &bootstrap.oo {
+        // `oo` is held as written: a table of tables is read as the settings it holds.
+        let Ok(Entry::Table(table)) = Entry::deserialize(entry.clone()) else {
             left_out.push(format!("oo.{name}"));
             continue;
         };
         let kept = public_table(name, table, &mut left_out);
         if !kept.is_empty() {
-            oo.insert(name.clone(), Value::Object(kept));
+            oo.push((name.clone(), kept));
         }
     }
-    if !oo.is_empty() {
-        document.insert("oo".to_owned(), Value::Object(oo));
-    }
-    let text =
-        format::to_string(Format::Toml, &Value::Object(document)).map_err(PublicError::Format)?;
+    let document = PublicDocument {
+        unex,
+        oo: Ordered(oo),
+    };
+    let text = format::to_string(Format::Toml, &document).map_err(PublicError::Format)?;
     Ok(PublicFile { text, left_out })
 }
 
@@ -135,6 +215,8 @@ pub fn public_file(bootstrap: &Bootstrap) -> Result<PublicFile, PublicError> {
 mod tests {
     use std::collections::BTreeSet;
     use std::path::Path;
+
+    use serde_json::Value;
 
     use super::*;
 
@@ -326,7 +408,6 @@ reason_chars = 512
             Some("https://ai6.example")
         );
     }
-
 
     /// What `[oo]` can hold, written out as the file the page fetches.
     #[test]
