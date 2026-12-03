@@ -112,7 +112,7 @@ pub(super) fn base(state: &DaemonState) -> BTreeMap<String, String> {
 fn ask(
     state: &DaemonState,
     handler: &str,
-    settings: &serde_json::Map<String, serde_json::Value>,
+    settings: &crate::provider_settings::ChosenSettings,
     environment: BTreeMap<String, String>,
 ) -> StartOptions {
     let built = state.plugins.handler_with(handler, settings);
@@ -336,7 +336,12 @@ fn of_account(
 ) -> Found {
     let holder = format!("models-{}-{}", pool.id(), account.name());
     let options = match with_account(state, broker, pool, account, &holder, |environment| {
-        ask(state, pool.handler(), &serde_json::Map::new(), environment)
+        ask(
+            state,
+            pool.handler(),
+            &crate::provider_settings::ChosenSettings::new(),
+            environment,
+        )
     }) {
         Ok(options) => options,
         Err(reason) => StartOptions::unknown(reason),

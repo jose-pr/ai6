@@ -456,7 +456,7 @@ the crate root: several table names repeat the Registry's (`AccountLimits`, `App
 `AuditLimits`, `SourceLimits`, `StationLimits`).
 
 ```rust
-pub struct StationLimits { /* one field per table, and */ pub providers: BTreeMap<String, serde_json::Value> }
+pub struct StationLimits { /* one field per table, and */ pub providers: BTreeMap<String, ChosenSettings> }
 impl StationLimits { pub fn validate(&self) -> Result<(), String>; }   // zero queues/pages/runs, a non-table provider
 ```
 
@@ -485,8 +485,8 @@ global. Free functions that bounded with a constant take the table or the value:
 `HarnessPolicy::decide(root, &HarnessLimits)`, `probe(.., &ProvisionLimits)`,
 `strip_controls(bytes, csi_bytes)`, `JsonLines::new(&TerminalOutputLimits)`,
 `read_review(text, &VettingLimits)`, `Vetting::within(&VettingLimits)`.
-`Plugins::with_provider_configs` takes `[providers.<id>]` as Guatiao values
-(`plugins::provider_configs` converts them).
+`Plugins::with_provider_configs` takes `[providers.<id>]` as `ChosenSettings`
+(a table of the provider's own keys).
 
 ## Watchdog (`ai6::directorates::medical::watchdog`)
 
@@ -1330,7 +1330,7 @@ pub struct StationRuntime { max_concurrent_missions, stall_timeout, loop_timeout
     scheduler, publisher, sources, transports, recovery, vetting, accounts, approvals, harness,
     provision, secrets, terminal_output, green_ink, detached, runner, api, audit, theaters,
     theater_tools, head_of_station, probes, peers,
-    providers: BTreeMap<String, serde_json::Value> }   // [providers.<id>], each a table
+    providers: BTreeMap<String, ChosenSettings> }   // [providers.<id>], each a table
 impl StationRuntime { pub fn validate(&self) -> Result<(), String>;   // includes StationLimits::validate
     pub fn limits(&self) -> StationLimits;                             // the tables and providers
     pub fn weakenings(&self) -> Vec<String>;
@@ -1707,7 +1707,7 @@ pub trait TheaterProvider: Send + Sync {
 pub struct TheaterRequest { pub name: String, pub template: String, pub mission: String }
 pub struct MadeTheater { pub name: String, pub template: String, pub mission: String,
     pub created_at: u64 /* default 0 */, pub transport: String,
-    pub settings: serde_json::Map<String, serde_json::Value> /* the transport's settings */ }
+    pub settings: ChosenSettings /* the transport's settings */ }
 pub struct MadeTheaters { pub theaters: Vec<MadeTheater> }
 pub struct TheaterMaker;   // typed wrapper: new(Box<dyn TheaterProvider>), capabilities, create, destroy, list
 ```
@@ -6351,13 +6351,13 @@ impl RunnerConfig {
     pub fn with_plugin_paths(self, paths: impl IntoIterator<Item = PathBuf>) -> Self;
     pub fn with_terminal(self, terminal: impl Into<String>) -> Self;
     pub fn with_limits(self, limits: RunnerLimits) -> Self;
-    pub fn with_provider_configs(self, configs: BTreeMap<String, serde_json::Value>) -> Self;
+    pub fn with_provider_configs(self, configs: BTreeMap<String, ChosenSettings>) -> Self;
 }
 pub const SETTINGS_FILE: &str = "settings.json";             // what serve runs by, in the state directory
 /// {"runner": RunnerLimits, "providers": {...}}; serde default, deny_unknown_fields
-#[non_exhaustive] pub struct RunnerHandoff { pub runner: RunnerLimits, pub providers: BTreeMap<String, serde_json::Value> }
+#[non_exhaustive] pub struct RunnerHandoff { pub runner: RunnerLimits, pub providers: BTreeMap<String, ChosenSettings> }
 impl RunnerHandoff {
-    pub fn new(runner: RunnerLimits, providers: BTreeMap<String, serde_json::Value>) -> Self;
+    pub fn new(runner: RunnerLimits, providers: BTreeMap<String, ChosenSettings>) -> Self;
     pub fn read(path: &Path) -> io::Result<Self>;            // InvalidData: not settings, replay_batch 0, a provider value Guatiao cannot hold
     pub fn parse(bytes: &[u8]) -> io::Result<Self>;
     pub fn in_state_dir(state_dir: &Path) -> io::Result<Self>;   // SETTINGS_FILE, defaults when absent
@@ -6766,10 +6766,8 @@ Station and a runner choose a harness's terminal with it.
 impl Plugins { pub fn scan_with(paths: &[PathBuf], policy: &PluginPolicy) -> Plugins; } // scan() = default policy
 impl Plugins {
     /// Provider <id> built with configs[<id>] when its caller gives None (every kind).
-    pub fn with_provider_configs(self, configs: BTreeMap<String, Value>) -> Self;
+    pub fn with_provider_configs(self, configs: BTreeMap<String, ChosenSettings>) -> Self;
 }
-/// The station record's [providers.<id>] as Guatiao values; Err names a number Guatiao cannot hold.
-pub fn provider_configs(configs: &BTreeMap<String, serde_json::Value>) -> Result<BTreeMap<String, Value>, String>;
 impl Plugins {
     pub fn terminal_offers(&self) -> Vec<TerminalOffer>;
     pub fn choose_terminal(&self, stdio: HarnessStdio, pinned: Option<&str>)

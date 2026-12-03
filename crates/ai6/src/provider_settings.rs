@@ -8,18 +8,6 @@ use guatiao::{
 };
 use guatiao_serde::SerdeValue;
 
-/// A JSON object (an Agent's `handler_settings`, a Theater's `access` settings) as a value.
-///
-/// # Errors
-///
-/// A message when the object holds a number a value cannot.
-pub fn settings_value(
-    settings: &serde_json::Map<String, serde_json::Value>,
-) -> Result<Value, String> {
-    guatiao_serde::from_serde(serde_json::Value::Object(settings.clone()))
-        .map_err(|error: serde_json::Error| error.to_string())
-}
-
 /// A TOML table (an Operation's source settings) as a value.
 ///
 /// # Errors
@@ -59,17 +47,6 @@ pub fn check_settings(provider: &str, schema: &Value, settings: &Value) -> Resul
     Ok(())
 }
 
-/// A provider's settings type read from a JSON object, as its schema declares it.
-///
-/// # Errors
-///
-/// A message naming the first key that is unknown or not acceptable.
-pub fn settings_of<T: FromValue>(
-    settings: &serde_json::Map<String, serde_json::Value>,
-) -> Result<T, String> {
-    T::from_value(&settings_value(settings)?).map_err(|error| error.to_string())
-}
-
 /// A provider's settings type read from TOML text, for a provider's own tests.
 ///
 /// # Errors
@@ -91,15 +68,15 @@ pub const AGENT_SECTION: &str = "agent";
 /// # Errors
 ///
 /// A message naming the provider and the key.
-pub fn check_agent_settings(
+pub fn check_agent_settings<'a>(
     provider: &str,
     schema: &serde_json::Value,
-    settings: &serde_json::Map<String, serde_json::Value>,
+    keys: impl IntoIterator<Item = &'a str>,
 ) -> Result<(), String> {
     let properties = schema
         .get("properties")
         .and_then(serde_json::Value::as_object);
-    for key in settings.keys() {
+    for key in keys {
         let section = properties
             .and_then(|properties| properties.get(key))
             .map(|property| {

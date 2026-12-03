@@ -13,8 +13,8 @@ fn plugins() -> Plugins {
 }
 
 /// The Agent's `handler_settings` as the roster's table.
-fn agent_settings(toml_text: &str) -> serde_json::Map<String, serde_json::Value> {
-    toml::from_str(toml_text).unwrap()
+fn agent_settings(toml_text: &str) -> ai6::ChosenSettings {
+    ai6::ChosenSettings::from_serde(&toml::from_str::<toml::Table>(toml_text).unwrap()).unwrap()
 }
 
 #[test]
@@ -56,9 +56,12 @@ fn an_agents_settings_reach_the_built_library_and_its_weakenings_come_back() {
 
 /// Whether the library builds with the Station record's `[providers.antigravity]` table.
 fn builds_with(config: serde_json::Value) -> bool {
-    let configs = std::collections::BTreeMap::from([("antigravity".to_owned(), config)]);
+    let configs = std::collections::BTreeMap::from([(
+        "antigravity".to_owned(),
+        ai6::ChosenSettings::from_serde(&config).unwrap(),
+    )]);
     plugins()
-        .with_provider_configs(ai6::station::plugins::provider_configs(&configs).unwrap())
+        .with_provider_configs(configs)
         .handler("antigravity", None)
         .is_ok()
 }
@@ -79,7 +82,10 @@ fn an_agent_cannot_set_the_executable_but_the_station_record_can() {
     let plugins = plugins();
     let settings = serde_json::json!({"executable": "elsewhere"});
     let error = plugins
-        .handler_with("antigravity", settings.as_object().unwrap())
+        .handler_with(
+            "antigravity",
+            &ai6::ChosenSettings::from_serde(&settings).unwrap(),
+        )
         .err()
         .expect("an Agent's executable is refused")
         .to_string();
@@ -89,7 +95,10 @@ fn an_agent_cannot_set_the_executable_but_the_station_record_can() {
             && error.contains("Station setting"),
         "{error}"
     );
-    let station = ai6::provider_settings::settings_value(settings.as_object().unwrap()).unwrap();
+    let station = ai6::ChosenSettings::from_serde(&settings)
+        .unwrap()
+        .value()
+        .clone();
     plugins
         .handler("antigravity", Some(&station))
         .expect("the station record may set the executable");

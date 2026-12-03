@@ -13306,7 +13306,10 @@
         },
         "providers": {
           "type": "object",
-          "additionalProperties": {},
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {}
+          },
           "title": "Provider configurations",
           "description": "`[providers.<id>]`: provider `<id>`'s Guatiao configuration when the Station builds it with none of its own (handlers, terminals and safe houses).",
           "default": {}

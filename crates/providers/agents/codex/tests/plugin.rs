@@ -30,9 +30,12 @@ fn the_built_library_is_built_with_its_default_settings() {
 
 /// Whether the library builds  with the Station record's `[providers.codex]` table `config`.
 fn builds_with(config: serde_json::Value) -> bool {
-    let configs = std::collections::BTreeMap::from([("codex".to_owned(), config)]);
+    let configs = std::collections::BTreeMap::from([(
+        "codex".to_owned(),
+        ai6::ChosenSettings::from_serde(&config).unwrap(),
+    )]);
     plugins()
-        .with_provider_configs(ai6::station::plugins::provider_configs(&configs).unwrap())
+        .with_provider_configs(configs)
         .handler("codex", None)
         .is_ok()
 }
@@ -59,7 +62,10 @@ fn an_agent_cannot_set_the_executable_but_the_station_record_can() {
     let plugins = plugins();
     let settings = serde_json::json!({"executable": "elsewhere"});
     let error = plugins
-        .handler_with("codex", settings.as_object().unwrap())
+        .handler_with(
+            "codex",
+            &ai6::ChosenSettings::from_serde(&settings).unwrap(),
+        )
         .err()
         .expect("an Agent's executable is refused")
         .to_string();
@@ -69,7 +75,10 @@ fn an_agent_cannot_set_the_executable_but_the_station_record_can() {
             && error.contains("Station setting"),
         "{error}"
     );
-    let station = ai6::provider_settings::settings_value(settings.as_object().unwrap()).unwrap();
+    let station = ai6::ChosenSettings::from_serde(&settings)
+        .unwrap()
+        .value()
+        .clone();
     plugins
         .handler("codex", Some(&station))
         .expect("the station record may set the executable");

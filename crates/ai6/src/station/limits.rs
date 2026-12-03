@@ -85,12 +85,11 @@ pub struct StationLimits {
     pub peers: PeerLimits,
     /// `[providers.<id>]`: the Guatiao configuration a Station hands provider `<id>` when it
     /// builds it with none of its own (handlers, terminals and safe houses).
-    pub providers: BTreeMap<String, serde_json::Value>,
+    pub providers: BTreeMap<String, crate::provider_settings::ChosenSettings>,
 }
 
 impl StationLimits {
-    /// Checks what cannot work: a queue, page or run count of zero, or a provider
-    /// configuration that is not a table.
+    /// Checks what cannot work: a queue, page or run count of zero.
     ///
     /// # Errors
     ///
@@ -180,13 +179,6 @@ impl StationLimits {
         }
         if self.peers.handshake_timeout.0.is_zero() {
             return Err("station.peers.handshake_timeout: seconds past 0".to_owned());
-        }
-        if let Some((id, _)) = self
-            .providers
-            .iter()
-            .find(|(_, config)| !config.is_object())
-        {
-            return Err(format!("station.providers.{id}: a table"));
         }
         Ok(())
     }
@@ -2070,13 +2062,27 @@ mod tests {
         );
         assert_eq!(limits.publisher.queue, 1);
         assert_eq!(limits.secrets.max_lease_ttl, TimeLimit::UNBOUNDED);
-        assert_eq!(limits.providers["pty"]["scrollback"], 10);
+        assert_eq!(
+            serde_json::to_value(&limits.providers["pty"]).unwrap()["scrollback"],
+            10
+        );
         limits.validate().unwrap();
         assert!(read("[scheduler]\nunknown = 1\n").is_err());
         let zero = read("[publisher]\nqueue = 0\n").unwrap();
         assert!(zero.validate().unwrap_err().contains("publisher.queue"));
         let zero = read("[runner]\nreplay_batch = 0\n").unwrap();
         assert!(zero.validate().unwrap_err().contains("runner.replay_batch"));
+    }
+
+    #[test]
+    fn a_provider_table_that_is_not_a_table_is_refused_when_the_record_is_read() {
+        let refused = read("[providers]\npty = 3\n").unwrap_err();
+        assert!(refused.contains("pty"), "{refused}");
+        let kept = read("[providers.pty]\nshell = \"sh\"\nratio = 1.5\n").unwrap();
+        assert_eq!(
+            serde_json::to_value(&kept.providers).unwrap(),
+            serde_json::json!({"pty": {"shell": "sh", "ratio": 1.5}})
+        );
     }
 
     #[test]

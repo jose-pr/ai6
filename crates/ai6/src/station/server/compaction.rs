@@ -410,7 +410,7 @@ pub(super) fn shorten(
 pub(super) fn declared(
     state: &DaemonState,
     handler: &str,
-    settings: Option<&serde_json::Map<String, serde_json::Value>>,
+    settings: Option<&crate::provider_settings::ChosenSettings>,
 ) -> SessionCommands {
     let built = match settings {
         Some(settings) => state.plugins.handler_with(handler, settings),

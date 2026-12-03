@@ -43,6 +43,7 @@ use crate::directorates::q::{PoolStrategy, RunEnv};
 use crate::directorates::registry::clearance::ClearanceGrant;
 use crate::directorates::registry::sleepers::Sleeper;
 use crate::directorates::registry::store::validate_station_id;
+use crate::provider_settings::ChosenSettings;
 
 const AGENTS_FILE: &str = "agents.toml";
 /// An Operation's own agents file, without its extension.
@@ -99,7 +100,7 @@ pub struct Agent {
     /// Settings for the handler provider, as its documentation describes them (`handler_settings`
     /// in the roster); the provider validates them and refuses unknown keys. Empty takes the
     /// provider's defaults.
-    pub handler_settings: serde_json::Map<String, serde_json::Value>,
+    pub handler_settings: ChosenSettings,
     /// Preferred model, when configured.
     pub model: Option<String>,
     /// Preferred reasoning effort, when configured.
@@ -171,8 +172,8 @@ pub struct AgentRoute {
         format = "settings-of:handler#agent",
         advanced
     )]
-    #[map(with = guatiao_serde::adapt::object, default)]
-    pub handler_settings: serde_json::Map<String, serde_json::Value>,
+    #[map(default)]
+    pub handler_settings: ChosenSettings,
     /// The account pool this route draws from; the Agent's when empty.
     #[schema(title = "Account pool")]
     pub pool: Option<String>,
@@ -506,7 +507,7 @@ impl Agent {
             description: String::new(),
             aliases: Vec::new(),
             handler: None,
-            handler_settings: serde_json::Map::new(),
+            handler_settings: ChosenSettings::new(),
             model: None,
             effort: None,
             routes: Vec::new(),
@@ -2556,8 +2557,8 @@ struct WorkspaceDefinition {
         title = "Safe house settings",
         format = "settings-of:provider#operation"
     )]
-    #[map(with = guatiao_serde::adapt::object, default)]
-    settings: serde_json::Map<String, serde_json::Value>,
+    #[map(default)]
+    settings: ChosenSettings,
 }
 
 impl Default for WorkspaceDefinition {
@@ -2565,7 +2566,7 @@ impl Default for WorkspaceDefinition {
         Self {
             provider: None,
             source: None,
-            settings: serde_json::Map::new(),
+            settings: ChosenSettings::new(),
         }
     }
 }
@@ -2584,29 +2585,29 @@ impl WorkspaceDefinition {
                 "Operation {id:?}: workspace.settings.{key} must be {wanted}"
             ))
         };
-        for (key, value) in self.settings {
-            match key.as_str() {
+        for (key, value) in self.settings.iter() {
+            match key {
                 "base" => {
-                    workspace.base = value.as_str().ok_or_else(|| bad(&key, "text"))?.to_owned();
+                    workspace.base = <&str>::try_from(value)
+                        .map_err(|_| bad(key, "text"))?
+                        .to_owned();
                 }
                 "branch" => {
-                    workspace.branch = value.as_str().ok_or_else(|| bad(&key, "text"))?.to_owned();
+                    workspace.branch = <&str>::try_from(value)
+                        .map_err(|_| bad(key, "text"))?
+                        .to_owned();
                 }
                 "isolate" => {
                     workspace.isolate =
-                        value.as_bool().ok_or_else(|| bad(&key, "true or false"))?;
+                        bool::from_value(value).map_err(|_| bad(key, "true or false"))?;
                 }
                 "checkpoint_remote" => {
-                    workspace.checkpoint_remote = match value {
-                        serde_json::Value::Null => None,
-                        serde_json::Value::String(remote) => Some(remote),
-                        _ => return Err(bad(&key, "text")),
-                    };
+                    workspace.checkpoint_remote =
+                        Option::<String>::from_value(value).map_err(|_| bad(key, "text"))?;
                 }
                 "checkpoint_secs" => {
-                    workspace.checkpoint_secs = value
-                        .as_u64()
-                        .ok_or_else(|| bad(&key, "a whole number of seconds"))?;
+                    workspace.checkpoint_secs = u64::from_value(value)
+                        .map_err(|_| bad(key, "a whole number of seconds"))?;
                 }
                 // Another key is the safe house's own; its schema judges it where it is loaded.
                 _ => {}
@@ -2894,8 +2895,8 @@ pub(crate) struct AgentDefinition {
         format = "settings-of:handler#agent",
         advanced
     )]
-    #[map(with = guatiao_serde::adapt::object, default)]
-    handler_settings: serde_json::Map<String, serde_json::Value>,
+    #[map(default)]
+    handler_settings: ChosenSettings,
     /// Several ways to reach the model, each a handler, what that source calls the model and an
     /// account source, in place of the handler above. What a route leaves out it takes from
     /// here. Routes of one Agent are meant to be one model; AI6 does not check it.
@@ -4515,6 +4516,36 @@ sources = {{ jira = \"GUA\" }}\n",
             directory.write("operations.toml", &format!("[operation.C]\n{invalid}\n"));
             assert!(Roster::load(&directory.0).is_err(), "{invalid}");
         }
+    }
+
+    #[test]
+    fn a_workspace_setting_of_the_wrong_type_is_refused_naming_the_key_and_the_type() {
+        let directory = TestDirectory::new();
+        for (setting, wanted) in [
+            ("base = 3", "workspace.settings.base must be text"),
+            ("branch = true", "workspace.settings.branch must be text"),
+            ("isolate = \"yes\"", "must be true or false"),
+            (
+                "checkpoint_remote = 4",
+                "workspace.settings.checkpoint_remote must be text",
+            ),
+            ("checkpoint_secs = 1.5", "must be a whole number of seconds"),
+        ] {
+            directory.write(
+                "operations.toml",
+                &format!("[operation.C]\nworkspace = {{ settings = {{ {setting} }} }}\n"),
+            );
+            let refused = Roster::load(&directory.0).unwrap_err().to_string();
+            assert!(refused.contains(wanted), "{setting}: {refused}");
+        }
+        directory.write(
+            "operations.toml",
+            "[operation.C]\nworkspace = { settings = { base = \"main\", isolate = true, theirs = [1] } }\n",
+        );
+        let roster = Roster::load(&directory.0).unwrap();
+        let workspace = &roster.operation("C").unwrap().workspace;
+        assert_eq!(workspace.base, "main");
+        assert!(workspace.isolate);
     }
 
     #[test]

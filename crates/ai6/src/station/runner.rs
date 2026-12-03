@@ -47,6 +47,7 @@ use crate::directorates::q::terminal::{HarnessStdio, TerminalBridge};
 use crate::directorates::section_00::acp::HandlerSpec;
 use crate::directorates::section_00::acp::ends_turn;
 use crate::directorates::section_00::agent::{AgentResume, AgentStart, checked_run_id};
+use crate::provider_settings::ChosenSettings;
 use crate::station::limits::{ApiLimits, RunnerLimits};
 use crate::station::plugins::Plugins;
 use coqui_acp_provider::{AgentEvent, AgentSession};
@@ -125,13 +126,13 @@ pub struct RunnerHandoff {
     #[map(default)]
     pub runner: RunnerLimits,
     /// The Guatiao configuration each provider is built with when a request gives none.
-    #[map(with = guatiao_serde::adapt::object, default)]
-    pub providers: BTreeMap<String, serde_json::Value>,
+    #[map(default)]
+    pub providers: BTreeMap<String, ChosenSettings>,
 }
 
 impl RunnerHandoff {
     /// The settings `runner` and `providers`.
-    pub fn new(runner: RunnerLimits, providers: BTreeMap<String, serde_json::Value>) -> Self {
+    pub fn new(runner: RunnerLimits, providers: BTreeMap<String, ChosenSettings>) -> Self {
         Self { runner, providers }
     }
 
@@ -172,8 +173,6 @@ impl RunnerHandoff {
                 "runner.replay_batch: at least 1",
             ));
         }
-        crate::station::plugins::provider_configs(&settings.providers)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         Ok(settings)
     }
 
@@ -226,7 +225,7 @@ impl RunnerConfig {
     /// Builds provider `<id>` with `configs[<id>]` when a request gives no configuration of
     /// its own.
     #[must_use]
-    pub fn with_provider_configs(mut self, configs: BTreeMap<String, serde_json::Value>) -> Self {
+    pub fn with_provider_configs(mut self, configs: BTreeMap<String, ChosenSettings>) -> Self {
         self.settings.providers = configs;
         self
     }
@@ -273,8 +272,7 @@ pub async fn serve<F>(config: RunnerConfig, shutdown: F) -> io::Result<()>
 where
     F: Future<Output = ()> + Send + 'static,
 {
-    let configs = crate::station::plugins::provider_configs(&config.settings.providers)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    let configs = config.settings.providers.clone();
     let plugins = Arc::new(
         Plugins::scan_with(&config.plugin_paths, &config.plugin_policy)
             .with_provider_configs(configs),
@@ -1008,8 +1006,8 @@ impl Runner {
             return Err("a Run key uses 1 to 128 letters, digits, '.', '_' or '-'".to_owned());
         }
         let settings = match &handler.config {
-            serde_json::Value::Object(settings) => settings.clone(),
-            _ => serde_json::Map::new(),
+            config @ serde_json::Value::Object(_) => ChosenSettings::from_serde(config)?,
+            _ => ChosenSettings::new(),
         };
         let built = self
             .inner
@@ -1220,7 +1218,10 @@ mod tests {
             settings.runner.keep_ended,
             RunnerLimits::default().keep_ended
         );
-        assert_eq!(settings.providers["pty"]["shell"], serde_json::Value::Null);
+        assert_eq!(
+            serde_json::to_value(&settings.providers["pty"]).unwrap()["shell"],
+            serde_json::Value::Null
+        );
         assert_eq!(
             RunnerHandoff::parse(&settings.to_json_bytes().unwrap()).unwrap(),
             settings

@@ -31,6 +31,7 @@ use crate::directorates::registry::bona_fides::{
     KeepVerified, LibraryPin, PinCheck, PinSet, PluginProfile, PublisherKey, library_pin,
     publisher_message,
 };
+use crate::provider_settings::ChosenSettings;
 use crate::providers::{FoundLibrary, ProviderEntry};
 
 use crate::directorates::m::access::{
@@ -523,8 +524,11 @@ impl Plugins {
     /// Builds provider `<id>` with `configs[<id>]` when its caller gives no configuration of
     /// its own, as the `station` record's `[providers.<id>]` tables say.
     #[must_use]
-    pub fn with_provider_configs(mut self, configs: BTreeMap<String, Value>) -> Self {
-        self.defaults = configs;
+    pub fn with_provider_configs(mut self, configs: BTreeMap<String, ChosenSettings>) -> Self {
+        self.defaults = configs
+            .into_iter()
+            .map(|(id, config)| (id, config.value().clone()))
+            .collect();
         self
     }
 
@@ -787,7 +791,7 @@ impl Plugins {
     pub fn handler_with(
         &self,
         provider: &str,
-        settings: &serde_json::Map<String, serde_json::Value>,
+        settings: &ChosenSettings,
     ) -> Result<Box<dyn AgentHandler>, PluginBuildError> {
         if settings.is_empty() {
             return self.handler(provider, None);
@@ -797,11 +801,15 @@ impl Plugins {
             reason,
         };
         if let Some(schema) = self.config_schema(provider) {
-            crate::provider_settings::check_agent_settings(provider, &schema, settings)
-                .map_err(|reason| invalid(format!("handler_settings: {reason}")))?;
+            crate::provider_settings::check_agent_settings(
+                provider,
+                &schema,
+                settings.iter().map(|(key, _)| key),
+            )
+            .map_err(|reason| invalid(format!("handler_settings: {reason}")))?;
         }
         let config = self
-            .checked(provider, crate::provider_settings::settings_value(settings))
+            .checked(provider, Ok(settings.value().clone()))
             .map_err(|reason| invalid(format!("handler_settings: {reason}")))?;
         let read = |value: &Value| {
             BTreeMap::<String, Value>::from_value(value).map_err(|error| invalid(error.to_string()))
@@ -1951,24 +1959,6 @@ fn providers(registry: &Registry, kind: &str) -> Vec<ProviderInfo> {
         .collect()
 }
 
-/// Provider configurations as Guatiao values, from the JSON the `station` record holds.
-///
-/// # Errors
-///
-/// Names the provider whose configuration holds a number Guatiao cannot represent.
-pub fn provider_configs(
-    configs: &BTreeMap<String, serde_json::Value>,
-) -> Result<BTreeMap<String, Value>, String> {
-    configs
-        .iter()
-        .map(|(id, config)| {
-            guatiao_serde::from_serde(config.clone())
-                .map(|value| (id.clone(), value))
-                .map_err(|reason: serde_json::Error| format!("providers.{id}: {reason}"))
-        })
-        .collect()
-}
-
 fn build<K>(
     registry: &Registry,
     provider: &str,
@@ -2123,7 +2113,7 @@ mod tests {
     #[test]
     fn a_station_record_provider_table_configures_a_provider_built_with_none() {
         assert!(mock_x().terminal("mock-x", None).unwrap().tty());
-        let record: BTreeMap<String, serde_json::Value> =
+        let record: BTreeMap<String, ChosenSettings> =
             crate::directorates::m::records::from_toml::<
                 crate::directorates::m::config::StationRuntime,
             >(
@@ -2133,7 +2123,7 @@ tty = false
             )
             .unwrap()
             .providers;
-        let configured = mock_x().with_provider_configs(provider_configs(&record).unwrap());
+        let configured = mock_x().with_provider_configs(record);
         assert!(!configured.terminal("mock-x", None).unwrap().tty());
         let own = MockXConfig { tty: true }.to_value().unwrap();
         assert!(configured.terminal("mock-x", Some(&own)).unwrap().tty());

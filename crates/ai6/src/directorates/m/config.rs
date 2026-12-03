@@ -52,6 +52,7 @@ use crate::directorates::q::LoadoutCatalog;
 use crate::directorates::registry::bona_fides::PinSet;
 use crate::directorates::registry::cables::CableConfig;
 use crate::directorates::registry::limits::RegistryLimits;
+use crate::provider_settings::ChosenSettings;
 use crate::station::limits;
 
 /// The families of record a configuration provider holds.
@@ -805,8 +806,8 @@ pub struct StationRuntime {
     /// `[providers.<id>]`: provider `<id>`'s Guatiao configuration when the Station builds it with
     /// none of its own (handlers, terminals and safe houses).
     #[schema(title = "Provider configurations")]
-    #[map(with = guatiao_serde::adapt::object, default)]
-    pub providers: BTreeMap<String, serde_json::Value>,
+    #[map(default)]
+    pub providers: BTreeMap<String, ChosenSettings>,
 }
 
 /// `[ops]` of the `station` record: where one Station keeps the Operations it carries.

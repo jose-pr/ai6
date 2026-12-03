@@ -30,16 +30,19 @@ fn the_built_library_is_built_with_its_default_settings() {
 
 /// Whether the library builds  with the Station record's `[providers.claude]` table `config`.
 fn builds_with(config: serde_json::Value) -> bool {
-    let configs = std::collections::BTreeMap::from([("claude".to_owned(), config)]);
+    let configs = std::collections::BTreeMap::from([(
+        "claude".to_owned(),
+        ai6::ChosenSettings::from_serde(&config).unwrap(),
+    )]);
     plugins()
-        .with_provider_configs(ai6::station::plugins::provider_configs(&configs).unwrap())
+        .with_provider_configs(configs)
         .handler("claude", None)
         .is_ok()
 }
 
 /// The Agent's `handler_settings` as the roster's table.
-fn agent_settings(toml_text: &str) -> serde_json::Map<String, serde_json::Value> {
-    toml::from_str(toml_text).unwrap()
+fn agent_settings(toml_text: &str) -> ai6::ChosenSettings {
+    ai6::ChosenSettings::from_serde(&toml::from_str::<toml::Table>(toml_text).unwrap()).unwrap()
 }
 
 #[test]
@@ -75,10 +78,10 @@ fn an_agents_settings_reach_the_built_library_and_its_weakenings_come_back() {
 fn an_agents_settings_go_beside_the_stations_table_for_the_handler() {
     let configs = std::collections::BTreeMap::from([(
         "claude".to_owned(),
-        serde_json::json!({ "tail_lines": "many" }),
+        ai6::ChosenSettings::from_serde(&serde_json::json!({ "tail_lines": "many" })).unwrap(),
     )]);
     let refused = plugins()
-        .with_provider_configs(ai6::station::plugins::provider_configs(&configs).unwrap())
+        .with_provider_configs(configs)
         .handler_with("claude", &agent_settings("denied_tools = [\"Bash\"]\n"));
     assert!(
         refused.is_err(),
@@ -108,7 +111,10 @@ fn an_agent_cannot_set_the_executable_but_the_station_record_can() {
     let plugins = plugins();
     let settings = serde_json::json!({"executable": "elsewhere"});
     let error = plugins
-        .handler_with("claude", settings.as_object().unwrap())
+        .handler_with(
+            "claude",
+            &ai6::ChosenSettings::from_serde(&settings).unwrap(),
+        )
         .err()
         .expect("an Agent's executable is refused")
         .to_string();
@@ -118,12 +124,15 @@ fn an_agent_cannot_set_the_executable_but_the_station_record_can() {
             && error.contains("Station setting"),
         "{error}"
     );
-    let station = ai6::provider_settings::settings_value(settings.as_object().unwrap()).unwrap();
+    let station = ai6::ChosenSettings::from_serde(&settings)
+        .unwrap()
+        .value()
+        .clone();
     plugins
         .handler("claude", Some(&station))
         .expect("the station record may set the executable");
     let tools = serde_json::json!({"allowed_tools": ["WebFetch"], "denied_tools": ["Bash(rm *)"]});
     plugins
-        .handler_with("claude", tools.as_object().unwrap())
+        .handler_with("claude", &ai6::ChosenSettings::from_serde(&tools).unwrap())
         .expect("an Agent may set the tool lists");
 }

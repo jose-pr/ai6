@@ -961,7 +961,7 @@ fn stored_records_keep_their_values_nulls_and_lifted_bounds() {
     );
     assert_eq!(station.labels["site"], "west");
     assert_eq!(
-        station.providers["pty"],
+        serde_json::to_value(&station.providers["pty"]).unwrap(),
         serde_json::json!({
             "scrollback": 10, "shell": null, "ratio": 1.5,
             "nested": {"list": [1, "two", true]}

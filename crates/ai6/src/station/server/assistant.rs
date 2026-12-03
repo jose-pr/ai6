@@ -410,7 +410,7 @@ impl CableGate for ExportsGate {
 type Running = (SharedRun, Arc<Flags>, f64, String, Option<SharedWorkspace>);
 
 /// The settings a handler starts with: its route's, or its Agent's.
-type HandlerSettings = serde_json::Map<String, serde_json::Value>;
+type HandlerSettings = crate::provider_settings::ChosenSettings;
 
 /// Starts and resumes harnesses: the Station's own handlers and terminal, or a test's.
 pub(super) trait Harness: Send + Sync {
@@ -4697,7 +4697,11 @@ priority = 1
             panic!("a start");
         };
         assert_eq!(handler, "mock-grok", "the first in order");
-        assert_eq!(settings["command"], "grok", "the route's own settings");
+        assert_eq!(
+            settings.get_str("command"),
+            Some("grok"),
+            "the route's own settings"
+        );
         assert!(!start.environment.contains_key("ANTHROPIC_BASE_URL"));
         let RoutedAsk::Start(handler, settings, start) = asked[1].clone() else {
             panic!("a Run of another source is not resumed");

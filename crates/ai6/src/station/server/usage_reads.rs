@@ -445,10 +445,10 @@ fn read_account(state: &DaemonState, account: &AccountState) -> Read {
         return Read::NotPolled("this Station does not serve the account".to_owned());
     };
     let holder = format!("usage-{}", account.account);
-    let handler = match state
-        .plugins
-        .handler_with(&profile.handler, &serde_json::Map::new())
-    {
+    let handler = match state.plugins.handler_with(
+        &profile.handler,
+        &crate::provider_settings::ChosenSettings::new(),
+    ) {
         Ok(handler) => handler,
         Err(_) => return Read::NotPolled("this handler is not on this Station".to_owned()),
     };

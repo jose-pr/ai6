@@ -358,10 +358,7 @@ fn the_three_outcomes_cross_the_plugin_boundary() {
         Plugins::scan(&[deps])
     };
     let fake = env!("CARGO_BIN_EXE_ai6-acp-fake-agent");
-    let settings = serde_json::json!({"command": fake})
-        .as_object()
-        .unwrap()
-        .clone();
+    let settings = ai6::ChosenSettings::from_serde(&serde_json::json!({"command": fake})).unwrap();
     let built = plugins.handler_with("acp", &settings).expect("builds");
     let options = built
         .start_options(environment(&[("FAKE_OPTIONS", "1")]))

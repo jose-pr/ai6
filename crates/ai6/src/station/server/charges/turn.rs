@@ -605,7 +605,7 @@ fn open(
 /// Starts `request` with a handler and terminal built anew, as a fresh Run for `why`.
 fn start(
     state: &DaemonState,
-    (handler, settings, provider): (&str, &serde_json::Map<String, serde_json::Value>, &str),
+    (handler, settings, provider): (&str, &crate::provider_settings::ChosenSettings, &str),
     request: AgentStart,
     scope: &ChargeScope,
     who: &str,

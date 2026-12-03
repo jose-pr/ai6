@@ -1109,8 +1109,7 @@ where
     )
     .and_then(|relay| relay.with_message_limits(cable_config.message_limits()))
     .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
-    let provider_configs = plugins::provider_configs(&config.station.limits().providers)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("station.{error}")))?;
+    let provider_configs = config.station.limits().providers.clone();
     let plugins = Arc::new(
         plugins::Plugins::scan_with(&config.plugin_paths, &plugin_policy)
             .with_provider_configs(provider_configs),
@@ -6597,7 +6596,7 @@ async fn start_mission(
                 link.clone(),
                 HandlerSpec::new(
                     handler_provider.clone(),
-                    serde_json::Value::Object(handler_settings.clone()),
+                    serde_json::to_value(&handler_settings).unwrap_or_default(),
                 ),
             );
             let key = attachment.key.clone();
@@ -7715,7 +7714,7 @@ async fn resume_mission(
                 link.clone(),
                 HandlerSpec::new(
                     handler_provider.clone(),
-                    serde_json::Value::Object(resume_agent.handler_settings.clone()),
+                    serde_json::to_value(&resume_agent.handler_settings).unwrap_or_default(),
                 ),
             );
             let key = attachment.key.clone();
@@ -11844,7 +11843,10 @@ queue = 1
         };
         let handler = serde_json::json!({"allowed_tools": ["x"], "bogus": 1});
         let error = plugins
-            .handler_with("mock-denied", handler.as_object().unwrap())
+            .handler_with(
+                "mock-denied",
+                &crate::provider_settings::ChosenSettings::from_serde(&handler).unwrap(),
+            )
             .err()
             .unwrap();
         named(&error.to_string(), "mock-denied");
