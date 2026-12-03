@@ -21,8 +21,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use guatiao::library::ProviderError;
-use guatiao::{Alloc, FromValue, Map, Schema, Secret, Status, ToValue, Value};
-use zeroize::{Zeroize, Zeroizing};
+use guatiao::schema::read::SchemaRef;
+use guatiao::{Alloc, FromValue, Map, Schema, Secret, Status, ToValue, Value, ValueError};
+use zeroize::Zeroizing;
 
 /// The keys a secret's own fields may not use: the reference's (`provider`, `key`, `secret`) and
 /// AI6's (`env`, `green_ink`, `kinds`, `targets`).
@@ -44,26 +45,54 @@ pub const BUILT_IN: [&str; 3] = ["file", "env", "inline"];
 pub const REGISTRY_PROVIDER: &str = "registry";
 
 /// The fields of a secret reference or a provider instance beyond the keys AI6 reads, by name,
-/// as they were written. Never printed: [`Debug`](fmt::Debug) shows the names alone, and every
-/// text in it is overwritten with zeros when it is dropped, since a field such as `inline`'s
-/// `value` may hold the secret itself.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct SecretFields(serde_json::Map<String, serde_json::Value>);
+/// as they were written. Never printed: [`Debug`](fmt::Debug) shows the names alone. They are held
+/// as a Guatiao map in memory that is overwritten when it is freed, since a field such as
+/// `inline`'s `value` may hold the secret itself. It serializes as the plain object.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SecretFields(Map);
+
+impl Default for SecretFields {
+    fn default() -> Self {
+        Self(Map::new_in(Alloc::wiping()))
+    }
+}
 
 impl SecretFields {
-    /// The fields of `map`.
-    pub fn new(map: serde_json::Map<String, serde_json::Value>) -> Self {
-        Self(map)
+    /// The fields of `map`, copied into memory that is wiped when freed.
+    ///
+    /// # Errors
+    ///
+    /// When the copy cannot be allocated.
+    pub fn new(map: &Map) -> Result<Self, ValueError> {
+        map.clone_in(Alloc::wiping()).map(Self)
+    }
+
+    /// The fields of any serde object (a JSON one, say), for a caller that builds them from data.
+    ///
+    /// # Errors
+    ///
+    /// A message when `object` is not an object or holds what a value cannot.
+    pub fn from_serde<T: serde::Serialize + ?Sized>(object: &T) -> Result<Self, String> {
+        let value = guatiao_serde::adapt::to_value_in(object, Alloc::wiping())
+            .map_err(|error| error.to_string())?;
+        Map::try_from(value)
+            .map(Self)
+            .map_err(|_| "the fields are not a map".to_owned())
     }
 
     /// The field `name`.
-    pub fn get(&self, name: &str) -> Option<&serde_json::Value> {
+    pub fn get(&self, name: &str) -> Option<&Value> {
         self.0.get(name)
+    }
+
+    /// The field `name`, when it is text.
+    pub fn get_str(&self, name: &str) -> Option<&str> {
+        <&str>::try_from(self.0.get(name)?).ok()
     }
 
     /// The names, in order.
     pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.0.keys().map(String::as_str)
+        self.0.keys()
     }
 
     /// Whether there is none.
@@ -71,8 +100,8 @@ impl SecretFields {
         self.0.is_empty()
     }
 
-    /// The fields as JSON, for a caller that hands them on.
-    pub fn as_json(&self) -> &serde_json::Map<String, serde_json::Value> {
+    /// The fields as the map they are.
+    pub fn as_map(&self) -> &Map {
         &self.0
     }
 
@@ -80,13 +109,11 @@ impl SecretFields {
     ///
     /// # Errors
     ///
-    /// A field Guatiao cannot hold, such as a number past its range.
+    /// When the copy cannot be allocated.
     pub fn to_map_in(&self, alloc: Alloc) -> Result<Map, ProviderError> {
-        use serde::de::DeserializeSeed as _;
-        let value = guatiao_serde::ValueSeed::new(alloc)
-            .deserialize(serde_json::Value::Object(self.0.clone()))
-            .map_err(|_| bad_value("a field of the secret cannot be handed to its provider"))?;
-        Map::try_from(value).map_err(|_| bad_value("the fields of a secret are not a map"))
+        self.0
+            .clone_in(alloc)
+            .map_err(|_| bad_value("a field of the secret cannot be handed to its provider"))
     }
 }
 
@@ -96,17 +123,20 @@ impl fmt::Debug for SecretFields {
     }
 }
 
-impl Drop for SecretFields {
-    fn drop(&mut self) {
-        fn wipe(value: &mut serde_json::Value) {
-            match value {
-                serde_json::Value::String(text) => text.zeroize(),
-                serde_json::Value::Array(values) => values.iter_mut().for_each(wipe),
-                serde_json::Value::Object(map) => map.values_mut().for_each(wipe),
-                _ => {}
-            }
-        }
-        self.0.values_mut().for_each(wipe);
+impl serde::Serialize for SecretFields {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let value = Value::from(self.0.clone());
+        guatiao_serde::Serializable::from(&value).serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for SecretFields {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::DeserializeSeed as _;
+        let value = guatiao_serde::ValueSeed::new(Alloc::wiping()).deserialize(deserializer)?;
+        Map::try_from(value)
+            .map(Self)
+            .map_err(|_| serde::de::Error::custom("the fields are not a map"))
     }
 }
 
@@ -337,12 +367,13 @@ impl SecretKeeper {
         let schema = provider
             .fields()
             .map_err(|_| "its field schema could not be read".to_owned())?;
-        let schema = serde_json::to_value(guatiao_serde::Serializable::from(&schema))
-            .map_err(|_| "its field schema is not JSON".to_owned())?;
-        let fields: Vec<String> = schema
-            .get("properties")
-            .and_then(serde_json::Value::as_object)
-            .map(|properties| properties.keys().cloned().collect())
+        let fields: Vec<String> = SchemaRef::new(&schema)
+            .map(|schema| {
+                schema
+                    .fields()
+                    .map(|field| field.key().to_owned())
+                    .collect()
+            })
             .unwrap_or_default();
         if let Some(reserved) = fields
             .iter()
@@ -542,7 +573,7 @@ pub(crate) fn read_inline(fields: &SecretFields) -> Result<Zeroizing<String>, Re
             format!("the inline provider takes only `value`, not `{other}`"),
         ));
     }
-    match fields.get("value").and_then(serde_json::Value::as_str) {
+    match fields.get_str("value") {
         Some(value) if !value.is_empty() => Ok(Zeroizing::new(value.to_owned())),
         _ => Err((
             io::ErrorKind::InvalidInput,
@@ -575,9 +606,11 @@ pub(crate) fn builtin_settings_check(provider: &str, settings: &SecretFields) ->
         return Some(format!("the {provider} provider has no setting `{name}`"));
     }
     if provider == "file"
-        && settings
-            .get("dir")
-            .is_some_and(|dir| dir.as_str().is_none_or(|dir| dir.trim().is_empty()))
+        && settings.get("dir").is_some_and(|_| {
+            settings
+                .get_str("dir")
+                .is_none_or(|dir| dir.trim().is_empty())
+        })
     {
         return Some("the file provider's `dir` is a non-empty path".to_owned());
     }
@@ -681,17 +714,9 @@ pub mod builtin {
         let ask = SecretAsk::from_value(ask).map_err(|error| {
             ProviderError::new(Status::GUATIAO_ERR_BAD_VALUE, &error.to_string())
         })?;
-        let fields = serde_json::to_value(guatiao_serde::Serializable::from(&Value::from(
-            ask.fields.clone_in(Alloc::wiping()).map_err(|_| {
-                ProviderError::new(Status::GUATIAO_ERR_ALLOC, "the fields could not be read")
-            })?,
-        )))
-        .ok()
-        .and_then(|value| match value {
-            serde_json::Value::Object(map) => Some(SecretFields::new(map)),
-            _ => None,
-        })
-        .ok_or_else(|| ProviderError::new(Status::GUATIAO_ERR_BAD_VALUE, "fields are not a map"))?;
+        let fields = SecretFields::new(&ask.fields).map_err(|_| {
+            ProviderError::new(Status::GUATIAO_ERR_ALLOC, "the fields could not be read")
+        })?;
         Ok((ask, fields))
     }
 

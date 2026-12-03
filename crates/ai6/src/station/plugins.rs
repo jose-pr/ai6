@@ -20,6 +20,7 @@ use guatiao::library::{
     Declared, Instance, Kind, KindMismatch, Order, Registry, SearchPath, bundle_binary, probe,
     scan_path_with,
 };
+use guatiao::schema::read::{Kind as SchemaKind, SchemaRef};
 use guatiao::{FromValue as _, Status, ToValue as _, Value};
 use ring::signature::{ED25519, Ed25519KeyPair, KeyPair as _, UnparsedPublicKey};
 use rustls_pki_types::PrivatePkcs8KeyDer;
@@ -684,11 +685,10 @@ impl Plugins {
     }
 
     /// The JSON Schema of provider `id`'s configuration, as its library describes it.
-    pub fn config_schema(&self, id: &str) -> Option<serde_json::Value> {
+    pub fn config_schema(&self, id: &str) -> Option<&Value> {
         self.registry
             .providers_of(id)
             .find_map(|provider| provider.config_schema())
-            .and_then(|schema| serde_json::to_value(guatiao_serde::Serializable::from(schema)).ok())
     }
 
     /// The environment variables a Source provider reads credentials from, as its configuration
@@ -702,17 +702,17 @@ impl Plugins {
         settings: Option<&crate::station::sources::SourceSettings>,
     ) -> Vec<String> {
         let mut names = Vec::new();
-        let schema = self.config_schema(provider);
-        let properties = schema
-            .as_ref()
-            .and_then(|schema| schema.get("properties"))
-            .and_then(serde_json::Value::as_object);
-        for (key, field) in properties.into_iter().flatten() {
-            let Some(declared) = field
-                .get("format")
-                .and_then(serde_json::Value::as_str)
-                .and_then(|format| format.strip_prefix("credential-variable"))
+        let schema = self.config_schema(provider).and_then(SchemaRef::new);
+        for field in schema.iter().flat_map(|schema| schema.fields()) {
+            let key = field.key();
+            let SchemaKind::Str {
+                format: Some(format),
+                ..
+            } = field.kind()
             else {
+                continue;
+            };
+            let Some(declared) = format.strip_prefix("credential-variable") else {
                 continue;
             };
             names.extend(
@@ -725,7 +725,9 @@ impl Plugins {
             );
             let named = match settings.and_then(|settings| settings.get(key)) {
                 Some(set) => <&str>::try_from(set).ok(),
-                None => field.get("default").and_then(serde_json::Value::as_str),
+                None => field
+                    .default()
+                    .and_then(|default| <&str>::try_from(default).ok()),
             };
             names.extend(named.map(str::to_owned));
         }
@@ -803,7 +805,7 @@ impl Plugins {
         if let Some(schema) = self.config_schema(provider) {
             crate::provider_settings::check_agent_settings(
                 provider,
-                &schema,
+                schema,
                 settings.iter().map(|(key, _)| key),
             )
             .map_err(|reason| invalid(format!("handler_settings: {reason}")))?;

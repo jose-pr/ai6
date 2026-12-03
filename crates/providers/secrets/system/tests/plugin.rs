@@ -28,12 +28,15 @@ fn the_library_loads_as_a_secret_provider_with_its_typed_settings() {
         "{:?}",
         plugins.scan_summary()
     );
-    let schema = plugins.config_schema("system").unwrap();
-    let properties = schema["properties"].as_object().unwrap();
+    let schema =
+        ai6::guatiao::schema::read::SchemaRef::new(plugins.config_schema("system").unwrap())
+            .unwrap();
     for name in ["service", "program", "timeout_secs"] {
-        assert!(properties.contains_key(name), "{name}");
+        assert!(schema.find(name).is_some(), "{name}");
     }
-    assert_eq!(schema["additionalProperties"], false);
+    let closed: &ai6::guatiao::Map = schema.as_value().try_into().unwrap();
+    let closed = closed.get("additionalProperties").unwrap();
+    assert_eq!(bool::try_from(closed), Ok(false));
 }
 
 #[test]

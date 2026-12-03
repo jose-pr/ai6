@@ -302,7 +302,7 @@ impl FromValue for SecretRef {
             .filter(|provider| !provider.trim().is_empty())
             .ok_or_else(refused)?;
         let key = text("key")?.unwrap_or_default();
-        let mut fields = serde_json::Map::new();
+        let mut fields = guatiao::Map::new_in(guatiao::Alloc::wiping());
         for entry in map.iter() {
             let name = entry.key();
             if name == "provider" || name == "key" {
@@ -311,14 +311,16 @@ impl FromValue for SecretRef {
             if secret_kind::RESERVED_FIELDS.contains(&name) {
                 return Err(refused());
             }
-            let field = serde_json::to_value(guatiao_serde::Serializable::from(entry.value()))
+            let field = entry
+                .value()
+                .clone_in(guatiao::Alloc::wiping())
                 .map_err(|_| refused())?;
-            fields.insert(name.to_owned(), field);
+            fields.set(name, field);
         }
         let source = SecretSource {
             provider,
             key,
-            fields: SecretFields::new(fields),
+            fields: SecretFields::new(&fields).map_err(|_| refused())?,
         };
         let builtin_key_ok = match source.provider.as_str() {
             "file" => !source.key.trim().is_empty(),

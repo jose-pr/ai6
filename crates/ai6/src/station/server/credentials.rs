@@ -142,7 +142,7 @@ impl CredentialDesk {
         let mut weakened = Vec::new();
         for (name, instance) in catalog.secret_providers() {
             if instance.provider() == "file"
-                && let Some(dir) = instance.settings().get("dir").and_then(|d| d.as_str())
+                && let Some(dir) = instance.settings().get_str("dir")
                 && self
                     .secrets_dir
                     .as_deref()
@@ -315,16 +315,15 @@ impl Finder {
                 (instance.provider().to_owned(), instance.settings().clone())
             }
             None => {
-                let mut settings = serde_json::Map::new();
+                let mut settings = guatiao::Map::new_in(guatiao::Alloc::wiping());
                 if name == "file"
                     && let Some(dir) = &self.secrets_dir
                 {
-                    settings.insert(
-                        "dir".to_owned(),
-                        serde_json::Value::String(dir.to_string_lossy().into_owned()),
-                    );
+                    settings.set("dir", dir.to_string_lossy().into_owned());
                 }
-                (name.to_owned(), SecretFields::new(settings))
+                let settings = SecretFields::new(&settings)
+                    .map_err(|_| format!("the settings of {name:?} cannot be held"))?;
+                (name.to_owned(), settings)
             }
         };
         if let Some(built) = self
@@ -375,44 +374,47 @@ impl Finder {
         settings: &SecretFields,
         within: &mut Vec<String>,
     ) -> Result<guatiao::Value, String> {
-        let mut settings = settings.as_json().clone();
-        if let Some(schema) = self.plugins.config_schema(provider) {
-            self.resolve(&schema, &mut settings, within)?;
-        }
-        let value = SecretFields::new(settings)
-            .to_map_in(guatiao::Alloc::wiping())
+        let mut settings = settings
+            .as_map()
+            .clone_in(guatiao::Alloc::wiping())
             .map_err(|_| format!("the settings of {provider:?} cannot be handed to it"))?;
-        Ok(value.into())
+        if let Some(schema) = self
+            .plugins
+            .config_schema(provider)
+            .and_then(guatiao::schema::read::SchemaRef::new)
+        {
+            self.resolve(schema.fields().collect(), &mut settings, within)?;
+        }
+        Ok(settings.into())
     }
 
-    /// Replaces each value in `settings` that `schema` marks `x-sensitive` with what its secret
-    /// reference reads, at any depth of `properties`.
+    /// Replaces each value in `settings` that its field marks `x-sensitive` with what its secret
+    /// reference reads, at any depth of nested fields.
     fn resolve(
         &self,
-        schema: &serde_json::Value,
-        settings: &mut serde_json::Map<String, serde_json::Value>,
+        fields: Vec<guatiao::schema::read::FieldRef<'_>>,
+        settings: &mut guatiao::Map,
         within: &mut Vec<String>,
     ) -> Result<(), String> {
-        let Some(properties) = schema.get("properties").and_then(|p| p.as_object()) else {
-            return Ok(());
-        };
-        for (field, property) in properties {
-            let Some(value) = settings.get_mut(field) else {
+        for field in fields {
+            let name = field.key();
+            let Some(value) = settings.get_mut(name) else {
                 continue;
             };
-            if property
-                .get("x-sensitive")
-                .and_then(serde_json::Value::as_bool)
-                == Some(true)
-            {
-                let reference: crate::bootstrap::SecretRef =
-                    crate::directorates::m::records::from_json(value).map_err(|_| {
-                        format!("its setting `{field}` is a credential: a secret reference")
-                    })?;
+            if field.is_sensitive() {
+                let reference =
+                    <crate::bootstrap::SecretRef as guatiao::FromValue>::from_value(value)
+                        .map_err(|_| {
+                            format!("its setting `{name}` is a credential: a secret reference")
+                        })?;
                 let read = self.read(&reference, within)?;
-                *value = serde_json::Value::String(read.as_str().to_owned());
-            } else if let Some(inner) = value.as_object_mut() {
-                self.resolve(property, inner, within)?;
+                let alloc = guatiao::Alloc::wiping();
+                *value = guatiao::Value::from(
+                    guatiao::Text::new_in(alloc, read.as_str())
+                        .map_err(|_| format!("its setting `{name}` cannot be held"))?,
+                );
+            } else if let Some(inner) = guatiao::TryAsMut::<guatiao::Map>::try_as_mut(value) {
+                self.resolve(field.kind().fields().collect(), inner, within)?;
             }
         }
         Ok(())

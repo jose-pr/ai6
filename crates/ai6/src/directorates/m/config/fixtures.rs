@@ -11,6 +11,8 @@ use std::fs;
 use std::path::Path;
 
 use super::*;
+// typed-boundary: free-form the fixtures record the JSON text the layer stores today
+type Json = serde_json::Value;
 
 /// One document with a record in every family, in the shapes the families take (tables, a
 /// singleton, a whole-file family, `[[library]]` entries), with numbers, nesting, arrays,
@@ -149,7 +151,7 @@ pub(super) fn expected(name: &str, actual: &str) {
     assert_eq!(held, actual, "{name} differs from the recorded output");
 }
 
-pub(super) fn records() -> Vec<(ConfigRecord, String, serde_json::Value)> {
+pub(super) fn records() -> Vec<(ConfigRecord, String, Json)> {
     parse_document(Path::new("fixed.toml"), None, DOCUMENT).expect("the fixed document parses")
 }
 
@@ -183,7 +185,7 @@ fn family_texts(format: crate::bootstrap::format::Format) -> String {
         let tables = document_tables(record, records);
         writeln!(text, "### {record}").unwrap();
         text.push_str(
-            &crate::bootstrap::format::to_string(format, &serde_json::Value::Object(tables))
+            &crate::bootstrap::format::to_string(format, &Json::Object(tables))
                 .expect("a family writes"),
         );
     }
@@ -216,7 +218,7 @@ fn the_fingerprints_of_the_fixed_layer_are_the_recorded_digests() {
 fn a_directory_of_the_written_family_files_reads_as_the_same_layer() {
     use crate::bootstrap::format::Format;
     let root = tempfile::tempdir().unwrap();
-    let mut files: BTreeMap<&str, serde_json::Map<String, serde_json::Value>> = BTreeMap::new();
+    let mut files: BTreeMap<&str, serde_json::Map<String, Json>> = BTreeMap::new();
     for record in ConfigRecord::ALL {
         let records: Vec<_> = records()
             .into_iter()
@@ -230,8 +232,7 @@ fn a_directory_of_the_written_family_files_reads_as_the_same_layer() {
     }
     for (stem, document) in files {
         let text =
-            crate::bootstrap::format::to_string(Format::Toml, &serde_json::Value::Object(document))
-                .unwrap();
+            crate::bootstrap::format::to_string(Format::Toml, &Json::Object(document)).unwrap();
         fs::write(root.path().join(format!("{stem}.toml")), text).unwrap();
     }
     let read = FileProvider::new(root.path())

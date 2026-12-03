@@ -62,30 +62,26 @@ pub fn settings_from_text<T: FromValue>(text: &str) -> Result<T, String> {
 pub const AGENT_SECTION: &str = "agent";
 
 /// Refuses a key of an Agent's `handler_settings` that `schema` (a provider's configuration
-/// schema as JSON) does not mark [`AGENT_SECTION`], naming the provider and the key: which program
-/// or path a Station runs is the Station record's to set, not the roster's.
+/// schema) does not mark [`AGENT_SECTION`], naming the provider and the key: which program or path
+/// a Station runs is the Station record's to set, not the roster's.
 ///
 /// # Errors
 ///
 /// A message naming the provider and the key.
 pub fn check_agent_settings<'a>(
     provider: &str,
-    schema: &serde_json::Value,
+    schema: &Value,
     keys: impl IntoIterator<Item = &'a str>,
 ) -> Result<(), String> {
-    let properties = schema
-        .get("properties")
-        .and_then(serde_json::Value::as_object);
+    let schema = SchemaRef::new(schema);
+    fn section<'a>(field: &guatiao::schema::read::FieldRef<'a>) -> Option<&'a str> {
+        field
+            .extra("x-section")
+            .and_then(|section| <&str>::try_from(section).ok())
+    }
     for key in keys {
-        let section = properties
-            .and_then(|properties| properties.get(key))
-            .map(|property| {
-                property
-                    .get("x-section")
-                    .and_then(serde_json::Value::as_str)
-            });
-        match section {
-            Some(Some(AGENT_SECTION)) => {}
+        match schema.as_ref().and_then(|schema| schema.find(key)) {
+            Some(field) if section(&field) == Some(AGENT_SECTION) => {}
             Some(_) => {
                 return Err(format!(
                     "provider {provider:?}: setting {key:?} is a Station setting; set it in the \
@@ -93,16 +89,11 @@ pub fn check_agent_settings<'a>(
                 ));
             }
             None => {
-                let known: Vec<&str> = properties
-                    .into_iter()
-                    .flatten()
-                    .filter(|(_, property)| {
-                        property
-                            .get("x-section")
-                            .and_then(serde_json::Value::as_str)
-                            == Some(AGENT_SECTION)
-                    })
-                    .map(|(name, _)| name.as_str())
+                let known: Vec<&str> = schema
+                    .iter()
+                    .flat_map(|schema| schema.fields())
+                    .filter(|field| section(field) == Some(AGENT_SECTION))
+                    .map(|field| field.key())
                     .collect();
                 return Err(format!(
                     "provider {provider:?}: unknown setting {key:?} (an Agent may set {})",

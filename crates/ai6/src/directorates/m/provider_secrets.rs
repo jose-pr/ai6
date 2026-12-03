@@ -14,6 +14,7 @@
 
 use std::collections::BTreeSet;
 
+use guatiao::schema::read::{FieldRef, SchemaRef};
 use serde_json::{Map, Value};
 pub use zeroize::Zeroizing;
 
@@ -26,32 +27,37 @@ pub const REDACTED: &str = "<redacted>";
 #[derive(Debug, Clone, Copy)]
 pub struct SecretBearing<'a> {
     /// The provider's configuration schema, when one is known.
-    pub schema: Option<&'a Value>,
+    pub schema: Option<&'a guatiao::Value>,
     /// The record's `secret_fields`.
     pub listed: &'a [String],
 }
 
-impl SecretBearing<'_> {
+impl<'a> SecretBearing<'a> {
+    /// The fields the provider's schema declares at the top.
+    fn declared(&self) -> Vec<FieldRef<'a>> {
+        self.schema
+            .and_then(SchemaRef::new)
+            .map(|schema| schema.fields().collect())
+            .unwrap_or_default()
+    }
+
     /// Calls `visit` on each secret-bearing field of `config`, at any depth.
     fn walk<E>(
         &self,
         config: &mut Map<String, Value>,
-        schema: Option<&Value>,
+        declared: &[FieldRef<'_>],
         visit: &mut dyn FnMut(&str, &mut Value) -> Result<(), E>,
     ) -> Result<(), E> {
-        let properties = schema
-            .and_then(|schema| schema.get("properties"))
-            .and_then(Value::as_object);
         for (field, value) in config.iter_mut() {
-            let property = properties.and_then(|properties| properties.get(field));
-            let marked = property
-                .and_then(|property| property.get("x-sensitive"))
-                .and_then(Value::as_bool)
-                == Some(true);
+            let property = declared.iter().find(|property| property.key() == field);
+            let marked = property.is_some_and(FieldRef::is_sensitive);
             if marked || self.listed.iter().any(|name| name == field) {
                 visit(field, value)?;
             } else if let Some(inner) = value.as_object_mut() {
-                self.walk(inner, property, visit)?;
+                let nested: Vec<FieldRef<'_>> = property
+                    .map(|property| property.kind().fields().collect())
+                    .unwrap_or_default();
+                self.walk(inner, &nested, visit)?;
             }
         }
         Ok(())
@@ -60,7 +66,7 @@ impl SecretBearing<'_> {
     /// `config` with each secret-bearing literal replaced by [`REDACTED`]; a reference stays.
     pub fn redact(&self, config: &mut Map<String, Value>) {
         let shown: Result<(), std::convert::Infallible> =
-            self.walk(config, self.schema, &mut |_, value| {
+            self.walk(config, &self.declared(), &mut |_, value| {
                 if value.is_string() {
                     *value = Value::String(REDACTED.to_owned());
                 }
@@ -81,7 +87,7 @@ impl SecretBearing<'_> {
             }
             Ok(())
         };
-        let _ = self.walk(&mut literals, self.schema, &mut collect);
+        let _ = self.walk(&mut literals, &self.declared(), &mut collect);
         let mut restore = |field: &str, value: &mut Value| -> Result<(), ()> {
             if value.as_str() == Some(REDACTED)
                 && let Some((_, literal)) = kept.iter().find(|(name, _)| name == field)
@@ -90,7 +96,7 @@ impl SecretBearing<'_> {
             }
             Ok(())
         };
-        let _ = self.walk(config, self.schema, &mut restore);
+        let _ = self.walk(config, &self.declared(), &mut restore);
     }
 
     /// Replaces each reference in a secret-bearing field with what `read` gives for it; a literal
@@ -105,7 +111,7 @@ impl SecretBearing<'_> {
         config: &mut Map<String, Value>,
         read: &dyn Fn(&SecretRef) -> Result<Zeroizing<String>, String>,
     ) -> Result<(), String> {
-        self.walk(config, self.schema, &mut |field, value| {
+        self.walk(config, &self.declared(), &mut |field, value| {
             if !value.is_object() {
                 return Ok(());
             }
@@ -121,14 +127,16 @@ impl SecretBearing<'_> {
     pub fn literals(&self, config: &Map<String, Value>) -> BTreeSet<String> {
         let mut found = BTreeSet::new();
         let mut copy = config.clone();
-        let _ = self.walk(&mut copy, self.schema, &mut |field,
-                                                        value|
-         -> Result<(), ()> {
-            if value.is_string() {
-                found.insert(field.to_owned());
-            }
-            Ok(())
-        });
+        let _ = self.walk(
+            &mut copy,
+            &self.declared(),
+            &mut |field, value| -> Result<(), ()> {
+                if value.is_string() {
+                    found.insert(field.to_owned());
+                }
+                Ok(())
+            },
+        );
         found
     }
 }
@@ -159,8 +167,12 @@ mod tests {
             .to_vec()
     }
 
-    fn schema() -> Value {
-        json!({"properties": {"inner": {"properties": {"name": {"x-sensitive": true}}}}})
+    fn schema() -> guatiao::Value {
+        guatiao_serde::from_serde(
+            json!({"type": "object", "properties": {"inner": {"type": "object",
+                "properties": {"name": {"type": "string", "x-sensitive": true}}}}}),
+        )
+        .unwrap()
     }
 
     #[test]

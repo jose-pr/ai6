@@ -391,9 +391,10 @@ fn the_built_ins_read_a_file_a_variable_and_an_inline_value() {
 fn a_built_in_refuses_a_field_it_does_not_take_without_repeating_it() {
     let dir = tempfile::tempdir().unwrap();
     let keeper = keeper(FileSecrets::default());
-    let mut fields = serde_json::Map::new();
-    fields.insert("extra".to_owned(), PLANTED.into());
-    let fields = crate::directorates::q::secret_kind::SecretFields::new(fields);
+    let fields = crate::directorates::q::secret_kind::SecretFields::from_serde(
+        &serde_json::json!({"extra": PLANTED}),
+    )
+    .unwrap();
     let refused = keeper.check_fields(&fields).unwrap_err();
     assert!(refused.contains("extra") && !refused.contains(PLANTED));
     let read = keeper
@@ -560,4 +561,16 @@ fn a_secret_with_no_operations_list_is_a_reported_weakening() {
         "{open}"
     );
     assert!(catalog.secret("open").serves(Some("H"), &[]));
+}
+
+#[test]
+fn secret_fields_are_the_plain_object_in_the_order_written_and_show_only_their_names() {
+    use crate::directorates::q::secret_kind::SecretFields;
+    let fields: SecretFields = serde_json::from_str(r#"{"z":1,"a":{"b":[true,"x"]}}"#).unwrap();
+    assert_eq!(
+        serde_json::to_string(&fields).unwrap(),
+        r#"{"z":1,"a":{"b":[true,"x"]}}"#
+    );
+    assert_eq!(format!("{fields:?}"), r#"{"z", "a"}"#);
+    assert!(serde_json::from_str::<SecretFields>("[1]").is_err());
 }

@@ -1316,9 +1316,8 @@ fn provider_config(
         .clone()
         .map(|object| {
             let mut map = object.into_inner();
-            let schema = plugins.config_schema(provider);
             ai6::directorates::m::provider_secrets::SecretBearing {
-                schema: schema.as_ref(),
+                schema: plugins.config_schema(provider),
                 listed: &record.secret_fields,
             }
             .resolve(&mut map, &|reference| {

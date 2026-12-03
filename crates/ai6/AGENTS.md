@@ -4880,10 +4880,11 @@ impl SecretDefinition {
 pub struct SecretInstance;   // name(), provider() (a loaded provider, never another instance), settings() -> &SecretFields
 pub struct SecretSource { pub provider: String, pub key: String, pub fields: SecretFields }  // Debug: names only
 impl SecretSource { pub fn new(provider: impl Into<String>, key: impl Into<String>) -> Self; }
-pub struct SecretFields;     // a JSON map; Debug shows names only; every text zeroed on drop
-impl SecretFields { pub fn new(serde_json::Map<..>) -> Self; pub fn get(&self, name) -> Option<&serde_json::Value>;
+pub struct SecretFields;     // a guatiao Map in wiping memory (zeroed when freed); serializes as the plain object; Debug shows names only
+impl SecretFields { pub fn new(&guatiao::Map) -> Result<Self, ValueError>; pub fn from_serde<T: Serialize>(&T) -> Result<Self, String>;
+    pub fn get(&self, name) -> Option<&guatiao::Value>; pub fn get_str(&self, name) -> Option<&str>;
     pub fn names(&self) -> impl Iterator<Item = &str>; pub fn is_empty(&self) -> bool;
-    pub fn as_json(&self) -> &serde_json::Map<..>; pub fn to_map_in(&self, Alloc) -> Result<guatiao::Map, ProviderError>; }
+    pub fn as_map(&self) -> &guatiao::Map; pub fn to_map_in(&self, Alloc) -> Result<guatiao::Map, ProviderError>; }
 ```
 
 ### Secret providers (`ai6::directorates::q::secret_kind`)
@@ -6875,7 +6876,7 @@ pub fn settings_value(&serde_json::Map<String, serde_json::Value>) -> Result<gua
 pub fn table_value(&toml::Table) -> Result<guatiao::Value, String>;                                  // an Operation's sources
 pub fn check_settings(provider: &str, schema: &guatiao::Value, settings: &guatiao::Value) -> Result<(), String>;
 pub const AGENT_SECTION: &str;   // "agent": the x-section of a config field an Agent's handler_settings may set
-pub fn check_agent_settings(provider: &str, schema: &serde_json::Value, settings: &serde_json::Map<..>) -> Result<(), String>;  // other keys: "a Station setting"
+pub fn check_agent_settings<'a>(provider: &str, schema: &guatiao::Value, keys: impl IntoIterator<Item = &'a str>) -> Result<(), String>;  // other keys: "a Station setting"
 pub fn settings_of<T: FromValue>(&serde_json::Map<..>) -> Result<T, String>;
 pub fn settings_from_text<T: FromValue>(&str) -> Result<T, String>;                                  // a provider's own tests
 pub struct ChosenSettings(guatiao_serde::SerdeValue);   // re-exported as `ai6::ChosenSettings`: what a record holds for the provider it chose, an object as guatiao's value

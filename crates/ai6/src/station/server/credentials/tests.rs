@@ -289,10 +289,12 @@ fn the_built_ins_are_registered_first_and_appear_with_their_schemas() {
     for id in ["file", "env", "inline", "test-vault"] {
         assert!(ids.iter().any(|loaded| loaded == id), "{id}: {ids:?}");
     }
-    let file = plugins.config_schema("file").unwrap();
-    assert!(file["properties"].get("dir").is_some(), "{file}");
-    let vault = plugins.config_schema("test-vault").unwrap();
-    assert_eq!(vault["properties"]["run"]["x-sensitive"], true, "{vault}");
+    let file =
+        guatiao::schema::read::SchemaRef::new(plugins.config_schema("file").unwrap()).unwrap();
+    assert!(file.find("dir").is_some());
+    let vault = guatiao::schema::read::SchemaRef::new(plugins.config_schema("test-vault").unwrap())
+        .unwrap();
+    assert!(vault.find("run").unwrap().is_sensitive());
 }
 
 #[test]

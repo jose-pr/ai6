@@ -203,9 +203,7 @@ fn keeper(config: BitwardenConfig, bw: &Arc<FakeBw>) -> SecretKeeper {
 }
 
 fn fields(field: &str) -> SecretFields {
-    let mut map = serde_json::Map::new();
-    map.insert("field".to_owned(), field.into());
-    SecretFields::new(map)
+    SecretFields::from_serde(&serde_json::json!({ "field": field })).unwrap()
 }
 
 fn read(keeper: &SecretKeeper, key: &str, fields: &SecretFields) -> Result<String, ProviderError> {
@@ -437,9 +435,8 @@ fn the_provider_declares_a_field_and_refuses_the_reserved_ones() {
     let keeper = keeper(session_config(), &bw);
     assert_eq!(keeper.fields(), ["field"]);
     assert!(keeper.check_fields(&fields("password")).is_ok());
-    let mut other = serde_json::Map::new();
-    other.insert("vault".to_owned(), "x".into());
-    assert!(keeper.check_fields(&SecretFields::new(other)).is_err());
+    let other = SecretFields::from_serde(&serde_json::json!({ "vault": "x" })).unwrap();
+    assert!(keeper.check_fields(&other).is_err());
     let refused = read(&keeper, "  ", &SecretFields::default()).unwrap_err();
     assert_eq!(refused.status, Status::GUATIAO_ERR_BAD_VALUE);
 }

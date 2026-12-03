@@ -28,14 +28,12 @@ fn the_library_loads_and_marks_its_credentials_sensitive_so_a_station_reads_them
         "{:?}",
         plugins.scan_summary()
     );
-    let schema = plugins.config_schema("bitwarden").unwrap();
-    let properties = schema["properties"].as_object().unwrap();
+    let schema =
+        ai6::guatiao::schema::read::SchemaRef::new(plugins.config_schema("bitwarden").unwrap())
+            .unwrap();
     for name in ["session", "password", "client_secret"] {
-        assert_eq!(
-            properties[name]["x-sensitive"], true,
-            "{name}: {}",
-            properties[name]
-        );
+        let field = schema.find(name).unwrap_or_else(|| panic!("{name}"));
+        assert!(field.is_sensitive(), "{name}");
     }
     for name in [
         "program",
@@ -45,10 +43,12 @@ fn the_library_loads_and_marks_its_credentials_sensitive_so_a_station_reads_them
         "client_id",
         "timeout_secs",
     ] {
-        assert!(properties.contains_key(name), "{name}");
-        assert_ne!(properties[name]["x-sensitive"], true, "{name}");
+        let field = schema.find(name).unwrap_or_else(|| panic!("{name}"));
+        assert!(!field.is_sensitive(), "{name}");
     }
-    assert_eq!(schema["additionalProperties"], false);
+    let closed: &ai6::guatiao::Map = schema.as_value().try_into().unwrap();
+    let closed = closed.get("additionalProperties").unwrap();
+    assert_eq!(bool::try_from(closed), Ok(false));
 }
 
 #[test]

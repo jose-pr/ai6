@@ -96,9 +96,7 @@ fn the_provider_declares_no_field_and_refuses_one() {
     let memory = Arc::new(Memory::default());
     let keeper = keeper("ai6", &memory);
     assert!(keeper.fields().is_empty());
-    let mut fields = serde_json::Map::new();
-    fields.insert("field".to_owned(), "password".into());
-    let fields = SecretFields::new(fields);
+    let fields = SecretFields::from_serde(&serde_json::json!({ "field": "password" })).unwrap();
     assert!(keeper.check_fields(&fields).is_err());
     let refused = keeper.read("k", &fields).err().unwrap();
     assert_eq!(refused.status, Status::GUATIAO_ERR_BAD_VALUE);

@@ -1146,12 +1146,8 @@ mod tests {
         let b = station(&registry, "b");
         let keeper = SecretKeeper::new(Box::new(RegistrySecrets::new(a))).unwrap();
         assert_eq!(keeper.fields(), ["stations", "scope", "operation", "pins"]);
-        let fields = SecretFields::new(
-            serde_json::json!({"stations": ["a", "b"]})
-                .as_object()
-                .unwrap()
-                .clone(),
-        );
+        let fields =
+            SecretFields::from_serde(&serde_json::json!({"stations": ["a", "b"]})).unwrap();
         keeper.check_fields(&fields).unwrap();
         let stored = keeper.store("v", &fields, "one", None).unwrap();
         assert_eq!(stored.revision.as_deref(), Some("1"));
@@ -1183,7 +1179,7 @@ mod tests {
         let registry = registry(dir.path());
         let a = Arc::new(station(&registry, "a"));
         let writer = SecretKeeper::new(Box::new(RegistrySecrets::new(a.clone()))).unwrap();
-        let fields = |text: serde_json::Value| SecretFields::new(text.as_object().unwrap().clone());
+        let fields = |text: serde_json::Value| SecretFields::from_serde(&text).unwrap();
         // No scope named, an Operation named: the value is the Operation's, not global.
         writer
             .store(
@@ -1256,22 +1252,14 @@ mod tests {
             RegistrySecrets::new(a.clone()).with_guard(Arc::new(|_| Ok(()))),
         ))
         .unwrap();
-        let fields = SecretFields::new(
-            serde_json::json!({"stations": ["a", "b"], "scope": "operation:alpha"})
-                .as_object()
-                .unwrap()
-                .clone(),
-        );
+        let fields = SecretFields::from_serde(
+            &serde_json::json!({"stations": ["a", "b"], "scope": "operation:alpha"}),
+        )
+        .unwrap();
         keeper.store("forge", &fields, PLANTED, None).unwrap();
         assert_eq!(b.read_value("forge").unwrap().value.as_str(), PLANTED);
-        let scoped = |text: &str| {
-            SecretFields::new(
-                serde_json::json!({ "scope": text })
-                    .as_object()
-                    .unwrap()
-                    .clone(),
-            )
-        };
+        let scoped =
+            |text: &str| SecretFields::from_serde(&serde_json::json!({ "scope": text })).unwrap();
         let read = keeper.read("forge", &scoped("operation:alpha")).unwrap();
         assert_eq!(read.value.expose(), PLANTED);
         // A secret that names no scope means `global`: another scope's value is refused, unless
@@ -1283,12 +1271,7 @@ mod tests {
             PLANTED
         );
         // A rewrite stays in the scope it was made in, whatever the fields say now.
-        let other = SecretFields::new(
-            serde_json::json!({"scope": "global"})
-                .as_object()
-                .unwrap()
-                .clone(),
-        );
+        let other = SecretFields::from_serde(&serde_json::json!({"scope": "global"})).unwrap();
         keeper.store("forge", &other, "two", Some("1")).unwrap();
         assert_eq!(
             b.read_value("forge").unwrap().scope.as_str(),
@@ -1298,12 +1281,7 @@ mod tests {
             keeper.store("forge", &SecretFields::default(), "x", Some("1")),
             Err(SecretStoreError::Conflict)
         ));
-        let bad = SecretFields::new(
-            serde_json::json!({"scope": "team:x"})
-                .as_object()
-                .unwrap()
-                .clone(),
-        );
+        let bad = SecretFields::from_serde(&serde_json::json!({"scope": "team:x"})).unwrap();
         assert!(keeper.store("fresh", &bad, "x", None).is_err());
     }
 

@@ -976,7 +976,7 @@ struct RawSecret {
     key: Option<String>,
     #[serde(flatten)]
     #[map(skip)]
-    fields: serde_json::Map<String, serde_json::Value>,
+    fields: SecretFields,
 }
 
 impl FromValue for RawSecret {
@@ -999,7 +999,7 @@ struct RawSecretProvider {
     provider: String,
     #[serde(flatten)]
     #[map(skip)]
-    settings: serde_json::Map<String, serde_json::Value>,
+    settings: SecretFields,
 }
 
 impl FromValue for RawSecretProvider {
@@ -1376,7 +1376,7 @@ fn build_catalog(
                 "an instance may not take a built-in provider's name".to_owned(),
             ));
         }
-        let settings = SecretFields::new(raw.settings);
+        let settings = raw.settings;
         if let Some(reason) = secret_kind::builtin_settings_check(&raw.provider, &settings) {
             return Err(refused(reason));
         }
@@ -1430,14 +1430,14 @@ fn build_catalog(
         }
         if let Some(reserved) = raw
             .fields
-            .keys()
-            .find(|field| secret_kind::RESERVED_FIELDS.contains(&field.as_str()))
+            .names()
+            .find(|field| secret_kind::RESERVED_FIELDS.contains(field))
         {
             return Err(refused(format!(
                 "`{reserved}` is not a field of its provider"
             )));
         }
-        definition.source.fields = SecretFields::new(raw.fields);
+        definition.source.fields = raw.fields;
         let provider = instances
             .get(&definition.source.provider)
             .map_or(definition.source.provider.as_str(), |instance| {
