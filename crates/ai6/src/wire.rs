@@ -18,13 +18,13 @@ pub mod attach;
 mod check_in;
 pub mod controls;
 pub mod keys;
+pub mod login;
 pub mod notes;
 mod opaque_json;
-pub mod purge;
-pub mod login;
-pub mod secrets;
 pub mod pairing;
+pub mod purge;
 pub mod reviews;
+pub mod secrets;
 pub use opaque_json::OpaqueJson;
 
 pub use check_in::{
