@@ -11,6 +11,7 @@ use guatiao_intake::Form;
 
 use crate::directorates::m::assistant::NetworkPolicy;
 use crate::directorates::q::RunEnv;
+use crate::provider_settings::ChosenSettings;
 
 /// How a Station reaches a Theater: one of the groups below.
 #[derive(Debug, Clone, Default, ToValue, FromValue, Schema, Form)]
@@ -36,8 +37,8 @@ pub(crate) struct TransportForm {
     provider: String,
     /// That transport's settings.
     #[schema(title = "Transport settings", format = "settings-of:provider")]
-    #[map(with = guatiao_serde::adapt::object, default)]
-    config: serde_json::Map<String, serde_json::Value>,
+    #[map(default)]
+    config: ChosenSettings,
 }
 
 /// SSH connection settings, as the `ssh` transport takes them.
@@ -74,8 +75,8 @@ pub(crate) struct EphemeralForm {
     provider: String,
     /// That provider's settings.
     #[schema(title = "Provider settings", format = "settings-of:provider")]
-    #[map(with = guatiao_serde::adapt::object, default)]
-    config: serde_json::Map<String, serde_json::Value>,
+    #[map(default)]
+    config: ChosenSettings,
     /// How many failed Missions' Theaters to keep.
     #[schema(title = "Failed Theaters kept")]
     keep_failed: Option<u64>,
@@ -351,8 +352,8 @@ pub(crate) struct SecretProviderForm {
     provider: String,
     /// That provider's settings, written beside the provider.
     #[schema(title = "Provider settings", format = "flat-settings-of:provider")]
-    #[map(with = guatiao_serde::adapt::object, default)]
-    settings: serde_json::Map<String, serde_json::Value>,
+    #[map(default)]
+    settings: ChosenSettings,
 }
 
 /// How a pool picks among its accounts.
@@ -885,8 +886,8 @@ pub(crate) struct SourceInstanceForm {
     retakes: Option<u64>,
     /// The chosen provider's settings, written beside the provider's name.
     #[schema(title = "Provider settings", format = "flat-settings-of:provider")]
-    #[map(with = guatiao_serde::adapt::object, default)]
-    settings: serde_json::Map<String, serde_json::Value>,
+    #[map(default)]
+    settings: ChosenSettings,
 }
 
 #[cfg(test)]
@@ -930,13 +931,19 @@ mod tests {
         let transport = serde_json::json!({"provider": "mock-box", "config": mixed_settings()});
         let written = round::<TransportForm>(transport.clone()).1;
         assert_eq!(written, transport);
-        assert_eq!(serde_json::to_string(&written["config"]).unwrap(), MIXED_WRITTEN);
+        assert_eq!(
+            serde_json::to_string(&written["config"]).unwrap(),
+            MIXED_WRITTEN
+        );
         let ephemeral = serde_json::json!({
             "provider": "container", "config": mixed_settings(), "keep_failed": 2
         });
         let written = round::<EphemeralForm>(ephemeral.clone()).1;
         assert_eq!(written, ephemeral);
-        assert_eq!(serde_json::to_string(&written["config"]).unwrap(), MIXED_WRITTEN);
+        assert_eq!(
+            serde_json::to_string(&written["config"]).unwrap(),
+            MIXED_WRITTEN
+        );
         let secret = serde_json::json!({
             "provider": "bitwarden", "settings": {"zeta": 1, "alpha": {"b": 1, "a": 2}}
         });
@@ -949,8 +956,14 @@ mod tests {
         let source = serde_json::json!({"provider": "github", "settings": mixed_settings()});
         let written = round::<SourceInstanceForm>(source.clone()).1;
         assert_eq!(written["provider"], "github");
-        assert_eq!(serde_json::to_string(&written["settings"]).unwrap(), MIXED_WRITTEN);
+        assert_eq!(
+            serde_json::to_string(&written["settings"]).unwrap(),
+            MIXED_WRITTEN
+        );
         let defaults = round::<TransportForm>(serde_json::json!({"provider": "adb"})).1;
-        assert_eq!(defaults, serde_json::json!({"provider": "adb", "config": {}}));
+        assert_eq!(
+            defaults,
+            serde_json::json!({"provider": "adb", "config": {}})
+        );
     }
 }

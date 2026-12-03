@@ -40,6 +40,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::directorates::q::provision::{ProbeReport, ProvisionSpec, Requirements};
 use crate::directorates::q::transport::Capabilities;
+use crate::provider_settings::ChosenSettings;
 
 /// The Theater every Station reaches without configuration: its own host.
 pub const LOCAL_THEATER: &str = "local";
@@ -64,11 +65,9 @@ pub enum TheaterAccess {
 impl TheaterAccess {
     /// The transport provider that reaches the Theater and its settings. An
     /// ephemeral template has none: the Theaters made from it do.
-    pub fn transport(
-        &self,
-    ) -> Result<(String, serde_json::Map<String, serde_json::Value>), TheaterError> {
+    pub fn transport(&self) -> Result<(String, ChosenSettings), TheaterError> {
         match self {
-            Self::Local => Ok(("native".to_owned(), serde_json::Map::new())),
+            Self::Local => Ok(("native".to_owned(), ChosenSettings::new())),
             Self::Ssh(ssh) => Ok(("ssh".to_owned(), ssh.provider_settings())),
             Self::Transport(access) => Ok((access.provider.clone(), access.config.clone())),
             Self::Ephemeral(_) => Err(TheaterError(
@@ -98,7 +97,7 @@ pub struct EphemeralAccess {
     pub provider: String,
     /// The provider's settings; the provider validates them and refuses unknown keys.
     #[serde(default)]
-    pub config: serde_json::Map<String, serde_json::Value>,
+    pub config: ChosenSettings,
     /// How many failed Missions' Theaters to keep; [`DEFAULT_KEEP_FAILED`] when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_failed: Option<usize>,
@@ -112,7 +111,7 @@ impl EphemeralAccess {
     pub fn new(provider: impl Into<String>) -> Self {
         Self {
             provider: provider.into(),
-            config: serde_json::Map::new(),
+            config: ChosenSettings::new(),
             keep_failed: None,
             keep_failed_hours: None,
         }
@@ -123,9 +122,10 @@ impl EphemeralAccess {
     pub fn with_setting(
         mut self,
         key: impl Into<String>,
-        value: impl Into<serde_json::Value>,
+        value: impl Into<guatiao::Value>,
     ) -> Self {
-        self.config.insert(key.into(), value.into());
+        let key: String = key.into();
+        self.config.insert(&key, value);
         self
     }
 
@@ -138,7 +138,7 @@ impl EphemeralAccess {
     }
 
     /// The provider's settings.
-    pub fn settings(&self) -> &serde_json::Map<String, serde_json::Value> {
+    pub fn settings(&self) -> &ChosenSettings {
         &self.config
     }
 }
@@ -152,7 +152,7 @@ pub struct TransportAccess {
     pub provider: String,
     /// The provider's settings; the provider validates them and refuses unknown keys.
     #[serde(default)]
-    pub config: serde_json::Map<String, serde_json::Value>,
+    pub config: ChosenSettings,
 }
 
 impl TransportAccess {
@@ -160,7 +160,7 @@ impl TransportAccess {
     pub fn new(provider: impl Into<String>) -> Self {
         Self {
             provider: provider.into(),
-            config: serde_json::Map::new(),
+            config: ChosenSettings::new(),
         }
     }
 
@@ -169,9 +169,10 @@ impl TransportAccess {
     pub fn with_setting(
         mut self,
         key: impl Into<String>,
-        value: impl Into<serde_json::Value>,
+        value: impl Into<guatiao::Value>,
     ) -> Self {
-        self.config.insert(key.into(), value.into());
+        let key: String = key.into();
+        self.config.insert(&key, value);
         self
     }
 }
@@ -280,35 +281,34 @@ impl SshAccess {
 
     /// The settings of the `ssh` provider that carry this access: its own keys, spelled as the provider spells them.
     /// Trust on first contact is the provider's `tofu` check, and a pinned key wins over it.
-    pub fn provider_settings(&self) -> serde_json::Map<String, serde_json::Value> {
-        use serde_json::{Value, json};
-        let mut settings = serde_json::Map::new();
-        settings.insert("host".to_owned(), json!(self.host));
+    pub fn provider_settings(&self) -> ChosenSettings {
+        let mut settings = ChosenSettings::new();
+        settings.insert("host", self.host.clone());
         if let Some(user) = &self.user {
-            settings.insert("user".to_owned(), json!(user));
+            settings.insert("user", user.clone());
         }
         if let Some(port) = self.port {
-            settings.insert("port".to_owned(), json!(port));
+            settings.insert("port", port);
         }
         if let Some(identity) = &self.identity {
-            settings.insert("identity".to_owned(), json!(identity));
+            settings.insert("identity", identity.clone());
         }
         if let Some(key) = &self.host_key {
-            settings.insert("host_key".to_owned(), json!(key));
+            settings.insert("host_key", key.clone());
         } else if self.trust_on_first_use {
-            settings.insert("host_key_check".to_owned(), Value::from("tofu"));
+            settings.insert("host_key_check", "tofu");
         }
         if let Some(secs) = self.connect_timeout_secs {
-            settings.insert("connect_timeout".to_owned(), json!(secs));
+            settings.insert("connect_timeout", secs);
         }
         if let Some(millis) = self.exit_grace_ms {
-            settings.insert("exit_grace".to_owned(), json!(format!("{millis}ms")));
+            settings.insert("exit_grace", format!("{millis}ms"));
         }
         if let Some(secs) = self.keepalive_secs {
-            settings.insert("keepalive".to_owned(), json!(secs));
+            settings.insert("keepalive", secs);
         }
         if let Some(max) = self.keepalive_max {
-            settings.insert("keepalive_max".to_owned(), json!(max));
+            settings.insert("keepalive_max", max);
         }
         settings
     }
@@ -745,6 +745,17 @@ impl Theater {
                         "Theater {id:?}: transport provider must be a non-empty word not starting with '-'"
                     )));
                 }
+                // The one transport whose settings type this crate links: its settings are read
+                // here, so a wrong one is refused with the member named, not when a Run needs it.
+                #[cfg(feature = "host-providers")]
+                if transport.provider == "ssh" {
+                    transport
+                        .config
+                        .read::<bohio_provider_ssh::SshSettings>()
+                        .map_err(|error| {
+                            TheaterError(format!("Theater {id:?}: ssh transport settings: {error}"))
+                        })?;
+                }
             }
             TheaterAccess::Ephemeral(template) => {
                 if !word(&template.provider) {
@@ -1126,14 +1137,8 @@ harnesses = ["claude", "codex"]
         assert_eq!(phone.egress, Egress::Direct);
         assert_eq!(phone.workdir.as_deref(), Some("/sdcard/work"));
         assert_eq!(
-            phone.access.transport().unwrap(),
-            (
-                "adb".to_owned(),
-                serde_json::json!({"serial": "emulator-5554"})
-                    .as_object()
-                    .unwrap()
-                    .clone()
-            )
+            transport_json(&phone.access),
+            serde_json::json!({"provider": "adb", "settings": {"serial": "emulator-5554"}})
         );
         let lab = theaters.find("lab").unwrap();
         assert_eq!(lab.harnesses, ["claude", "codex"]);
@@ -1241,7 +1246,7 @@ agents = "remote-hands"
             (Some(1), None)
         );
         assert_eq!(
-            serde_json::Value::Object(template.settings().clone()),
+            serde_json::to_value(template.settings()).unwrap(),
             serde_json::json!({"engine": "podman", "image": "fedora:44"})
         );
         assert!(scratch.access.transport().is_err());
@@ -1269,7 +1274,7 @@ agents = "remote-hands"
         let (provider, settings) = access.transport().unwrap();
         assert_eq!(provider, "ssh");
         assert_eq!(
-            serde_json::Value::Object(settings),
+            serde_json::to_value(&settings).unwrap(),
             serde_json::json!({
                 "host": "h.example",
                 "user": "ci",
@@ -1279,12 +1284,12 @@ agents = "remote-hands"
         );
         assert_eq!(
             TheaterAccess::Local.transport().unwrap(),
-            ("native".to_owned(), serde_json::Map::new())
+            ("native".to_owned(), ChosenSettings::new())
         );
         let (_, loose) = TheaterAccess::Ssh(SshAccess::new("h").trusting_on_first_use())
             .transport()
             .unwrap();
-        assert_eq!(loose["host_key_check"], "tofu");
+        assert_eq!(loose.get_str("host_key_check"), Some("tofu"));
     }
 
     #[test]
@@ -1306,8 +1311,8 @@ keepalive_max = 9
             (Some(50), Some(0), Some(9))
         );
         let (_, settings) = TheaterAccess::Ssh(access).transport().unwrap();
-        assert_eq!(settings["keepalive"], 0);
-        assert_eq!(settings["exit_grace"], "50ms");
+        assert_eq!(serde_json::to_value(&settings).unwrap()["keepalive"], 0);
+        assert_eq!(settings.get_str("exit_grace"), Some("50ms"));
         assert!(SshAccess::new("h").exit_grace_ms.is_none());
     }
 
@@ -1484,6 +1489,39 @@ access = { ssh = { host = "t.example", trust_on_first_use = true } }
         assert_eq!(
             transport_json(&TheaterAccess::Local),
             serde_json::json!({"provider": "native", "settings": {}})
+        );
+    }
+
+    #[cfg(feature = "host-providers")]
+    #[test]
+    fn the_ssh_transport_settings_are_read_into_their_type_when_the_record_is() {
+        let refused = Theaters::parse(
+            "[theater.box]\naccess = { transport = { provider = \"ssh\", config = { host = \"h\", port = \"22\" } } }\n",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            refused.contains("box") && refused.contains("port"),
+            "names the Theater and the member: {refused}"
+        );
+        assert!(
+            Theaters::parse(
+                "[theater.box]\naccess = { transport = { provider = \"ssh\", config = { host = \"h\", port = 22 } } }\n",
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_provider_setting_that_is_not_a_table_is_refused_when_the_record_is_read() {
+        let refused = Theaters::parse(
+            "[theater.box]\naccess = { transport = { provider = \"adb\", config = 5 } }\n",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            refused.contains("a table of settings"),
+            "names what it wants: {refused}"
         );
     }
 }

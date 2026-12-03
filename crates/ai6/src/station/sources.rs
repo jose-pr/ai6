@@ -49,7 +49,7 @@ pub(crate) use crate::directorates::m::source_instance::{
 };
 
 /// An instance's provider settings: the keys that are not the Station's own.
-pub(crate) type SourceSettings = serde_json::Map<String, serde_json::Value>;
+pub(crate) type SourceSettings = crate::provider_settings::ChosenSettings;
 
 /// Constructs the provider for a provider ID and an Operation's settings.
 pub(crate) type SourceBuilder<'a> =
@@ -2632,10 +2632,12 @@ mod tests {
     #[test]
     fn a_key_the_providers_schema_does_not_know_is_refused_naming_the_provider_and_the_key() {
         let plugins = plugins();
-        let settings = serde_json::json!({ "ids": ["1"], "bogus": true })
-            .as_object()
-            .unwrap()
-            .clone();
+        let settings = SourceSettings::from_serde(
+            serde_json::json!({ "ids": ["1"], "bogus": true })
+                .as_object()
+                .unwrap(),
+        )
+        .unwrap();
         for error in [
             build_source(&plugins, "fake", &settings).err().unwrap(),
             build_tracker(&plugins, "fake", &settings).err().unwrap(),
@@ -2645,10 +2647,9 @@ mod tests {
                 "{error}"
             );
         }
-        let known = serde_json::json!({ "ids": ["1"] })
-            .as_object()
-            .unwrap()
-            .clone();
+        let known =
+            SourceSettings::from_serde(serde_json::json!({ "ids": ["1"] }).as_object().unwrap())
+                .unwrap();
         assert!(build_source(&plugins, "fake", &known).is_ok());
     }
 
@@ -2881,7 +2882,7 @@ mod tests {
         let (_dir, roster) = roster_with("covert", "{ fake = \"GUA\" }");
         let setups = source_setups(roster.operation("G").unwrap(), &SourceLimits::default());
         let setup = setups.into_iter().next().unwrap().unwrap();
-        assert_eq!(setup.settings["target"].as_str(), Some("GUA"));
+        assert_eq!(setup.settings.get_str("target"), Some("GUA"));
         assert_eq!(setup.interval, SourceLimits::default().poll.0);
     }
 

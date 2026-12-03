@@ -45,11 +45,8 @@ struct Fixture {
 }
 
 /// What a GitHub or Jira Source provider says of an instance, for a gateway that loads none.
-fn source_pages_stand_in(
-    provider: &str,
-    settings: &serde_json::Map<String, serde_json::Value>,
-) -> ai6::SourceFacts {
-    let get = |key: &str| settings.get(key).and_then(serde_json::Value::as_str);
+fn source_pages_stand_in(provider: &str, settings: &ai6::ChosenSettings) -> ai6::SourceFacts {
+    let get = |key: &str| settings.get_str(key);
     let mut facts = ai6::SourceFacts::default();
     match provider {
         "github" => {

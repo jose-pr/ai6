@@ -11848,18 +11848,16 @@ queue = 1
             .err()
             .unwrap();
         named(&error.to_string(), "mock-denied");
-        let maker = serde_json::json!({"root": "/tmp", "bogus": 1});
+        let maker = crate::ChosenSettings::new()
+            .with("root", "/tmp")
+            .with("bogus", 1);
         let error = plugins
-            .theater_provider_with("mock-maker", maker.as_object().unwrap())
+            .theater_provider_with("mock-maker", &maker)
             .err()
             .unwrap();
         named(&error.to_string(), "mock-maker");
-        let ok = serde_json::json!({"root": "/tmp"});
-        assert!(
-            plugins
-                .theater_provider_with("mock-maker", ok.as_object().unwrap())
-                .is_ok()
-        );
+        let ok = crate::ChosenSettings::new().with("root", "/tmp");
+        assert!(plugins.theater_provider_with("mock-maker", &ok).is_ok());
     }
 
     #[test]

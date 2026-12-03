@@ -4108,7 +4108,10 @@ sources = {{ jira = \"GUA\" }}\n",
         assert_eq!(operation.workspace.branch, "ai6/{id}");
         assert!(!operation.workspace.isolate);
         assert_eq!(operation.cover_identity.as_ref().unwrap().name, "Station");
-        assert_eq!(operation.sources["jira"].settings["target"], "GUA");
+        assert_eq!(
+            operation.sources["jira"].settings.get_str("target"),
+            Some("GUA")
+        );
         let agent = roster.agent(Some("project"), "JamesBond").unwrap();
         assert_eq!(agent.id, "007");
         assert_eq!(agent.handler.as_deref(), Some("codex"));
@@ -4901,13 +4904,13 @@ sources = {{ jira = \"GUA\" }}\n",
             Some("ai6:working")
         );
         assert_eq!(board.keys.decisions.approvers, ["7"]);
-        assert_eq!(board.settings["repo"], "o/board");
+        assert_eq!(board.settings.get_str("repo"), Some("o/board"));
         assert_eq!(
-            board.settings["labels"],
+            serde_json::to_value(&board.settings).unwrap()["labels"],
             serde_json::json!(["ai6:ready", "triage"])
         );
         assert!(!board.settings.contains_key("retakes"), "a desk key");
-        assert_eq!(read["jira"].settings["target"], "GUA");
+        assert_eq!(read["jira"].settings.get_str("target"), Some("GUA"));
     }
 
     #[test]
@@ -4916,7 +4919,10 @@ sources = {{ jira = \"GUA\" }}\n",
             "yaml",
             "operation:\n  G:\n    path: /srv/g\n    sources:\n      gh: { provider: github, repo: o/n, assignee: null }\n",
         );
-        assert_eq!(sources["gh"].settings["assignee"], serde_json::Value::Null);
+        assert_eq!(
+            serde_json::to_value(&sources["gh"].settings).unwrap()["assignee"],
+            serde_json::Value::Null
+        );
     }
 
     #[test]

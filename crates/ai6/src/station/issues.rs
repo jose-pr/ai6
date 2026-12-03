@@ -189,7 +189,10 @@ pub(crate) fn weakenings(roster: &Roster) -> Vec<String> {
                 .into_iter()
                 .map(|line| format!("Operation {:?} issues is weakened: {line}", operation.id));
             let trusted = operation.sources.iter().filter_map(|(name, source)| {
-                let file = source.settings.get("ca_file")?;
+                let file = serde_json::to_string(&guatiao_serde::Serializable::from(
+                    source.settings.get("ca_file")?,
+                ))
+                .ok()?;
                 Some(format!(
                     "Operation {:?} source {name:?}: ca_file is set to {file} (default none): its certificates are trusted besides the public roots",
                     operation.id

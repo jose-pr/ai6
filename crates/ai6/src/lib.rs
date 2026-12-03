@@ -23,6 +23,7 @@ pub mod tls;
 pub mod wire;
 
 pub use bounds::{Limit, Rate, Seconds, TimeLimit};
+pub use provider_settings::ChosenSettings;
 pub mod directorates;
 pub mod station;
 

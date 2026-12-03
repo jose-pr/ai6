@@ -763,10 +763,10 @@ fn intake_labels_in_settings(
     crate::SourceFacts {
         intake_labels: settings
             .get("labels")
-            .and_then(serde_json::Value::as_array)
+            .and_then(|labels| <&[guatiao::Value]>::try_from(labels).ok())
             .into_iter()
             .flatten()
-            .filter_map(|label| label.as_str().map(str::to_owned))
+            .filter_map(|label| <&str>::try_from(label).ok().map(str::to_owned))
             .collect(),
         ..crate::SourceFacts::default()
     }

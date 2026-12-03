@@ -18,6 +18,7 @@ use crate::directorates::m::theaters::{
 use crate::directorates::q::ephemeral::{MadeTheater, TheaterMaker, TheaterRequest};
 use crate::directorates::q::provision::{self, StepStatus};
 use crate::directorates::q::transport::describe;
+use crate::provider_settings::ChosenSettings;
 use crate::station::transports::Made;
 
 use super::DaemonState;
@@ -119,7 +120,7 @@ fn adopt(
     operation: Option<&Operation>,
 ) -> Result<Theater, String> {
     let mut access = TransportAccess::new(made.transport.clone());
-    access.config.clone_from(&made.settings);
+    access.config = ChosenSettings::from_serde(&made.settings)?;
     let mut theater = template.clone();
     theater.id.clone_from(&made.name);
     theater.access = TheaterAccess::Transport(access);
@@ -283,13 +284,12 @@ fn is_trial(state: &DaemonState, mission_id: &str) -> bool {
 /// The container options in a template's `run_args` that mount a path or pass a variable into
 /// the container: `-v`, `-e`, `--mount` and their long and joined forms.
 pub(super) fn reaching_options(
-    config: &serde_json::Map<String, serde_json::Value>,
+    config: &crate::provider_settings::ChosenSettings,
 ) -> Option<Vec<String>> {
-    let found: Vec<String> = config
-        .get("run_args")?
-        .as_array()?
+    let words = <&[guatiao::Value]>::try_from(config.get("run_args")?).ok()?;
+    let found: Vec<String> = words
         .iter()
-        .filter_map(serde_json::Value::as_str)
+        .filter_map(|word| <&str>::try_from(word).ok())
         .filter(|word| {
             ["-v", "-e", "--mount", "--volume", "--env", "--env-file"]
                 .iter()
@@ -518,13 +518,15 @@ mod tests {
     fn a_trial_template_with_mounts_or_variables_is_named_in_the_refusal() {
         use crate::station::server::ephemeral::reaching_options;
         let args = |words: &[&str]| {
-            serde_json::json!({"run_args": words})
-                .as_object()
-                .unwrap()
-                .clone()
+            use guatiao::ToValue;
+            crate::provider_settings::ChosenSettings::new()
+                .with("run_args", words.to_vec().to_value().unwrap())
         };
         assert_eq!(reaching_options(&args(&["--network", "none"])), None);
-        assert_eq!(reaching_options(&serde_json::Map::new()), None);
+        assert_eq!(
+            reaching_options(&crate::provider_settings::ChosenSettings::new()),
+            None
+        );
         assert_eq!(
             reaching_options(&args(&[
                 "-v",

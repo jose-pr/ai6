@@ -152,16 +152,8 @@ pub use pools::{
 };
 /// What is known of a Source instance, from its Operation ID, its name, its provider ID and its
 /// settings; `None` when nothing is, and the gateway falls back to the instance's own `labels`.
-pub type SourceFactsFn = Arc<
-    dyn Fn(
-            &str,
-            &str,
-            &str,
-            &serde_json::Map<String, serde_json::Value>,
-        ) -> Option<ai6::SourceFacts>
-        + Send
-        + Sync,
->;
+pub type SourceFactsFn =
+    Arc<dyn Fn(&str, &str, &str, &ai6::ChosenSettings) -> Option<ai6::SourceFacts> + Send + Sync>;
 pub use source_facts::published_source_facts;
 
 pub use ai6::wire::{
@@ -1178,11 +1170,11 @@ impl Gateway {
                         intake_labels: instance
                             .settings
                             .get("labels")
-                            .and_then(serde_json::Value::as_array)
+                            .and_then(|labels| <&[guatiao::Value]>::try_from(labels).ok())
                             .map(|labels| {
                                 labels
                                     .iter()
-                                    .filter_map(serde_json::Value::as_str)
+                                    .filter_map(|label| <&str>::try_from(label).ok())
                                     .map(str::to_owned)
                                     .collect()
                             })

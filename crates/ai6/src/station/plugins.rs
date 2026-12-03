@@ -719,10 +719,10 @@ impl Plugins {
                     .filter(|alias| !alias.is_empty())
                     .map(str::to_owned),
             );
-            let named = settings
-                .and_then(|settings| settings.get(key))
-                .or_else(|| field.get("default"))
-                .and_then(serde_json::Value::as_str);
+            let named = match settings.and_then(|settings| settings.get(key)) {
+                Some(set) => <&str>::try_from(set).ok(),
+                None => field.get("default").and_then(serde_json::Value::as_str),
+            };
             names.extend(named.map(str::to_owned));
         }
         names
@@ -944,15 +944,12 @@ impl Plugins {
             .get(&provider)
             .cloned()
         {
-            let config = crate::provider_settings::settings_value(&settings)?;
+            let config = settings.value().clone();
             return make(&config).map(TransportClient::new);
         }
         let config = match access {
             TheaterAccess::Local => None,
-            _ => Some(self.checked(
-                &provider,
-                crate::provider_settings::settings_value(&settings),
-            )?),
+            _ => Some(self.checked(&provider, Ok(settings.value().clone()))?),
         };
         let local = matches!(access, TheaterAccess::Local) || provider == "native";
         let sources = self
@@ -1037,7 +1034,7 @@ impl Plugins {
         provider: &str,
         settings: &crate::station::sources::SourceSettings,
     ) -> Result<Value, PluginBuildError> {
-        self.checked(provider, crate::provider_settings::settings_value(settings))
+        self.checked(provider, Ok(settings.value().clone()))
             .map_err(|reason| PluginBuildError::InvalidConfiguration {
                 provider: provider.to_owned(),
                 reason,
@@ -1052,10 +1049,10 @@ impl Plugins {
     pub fn theater_provider_with(
         &self,
         provider: &str,
-        settings: &serde_json::Map<String, serde_json::Value>,
+        settings: &crate::provider_settings::ChosenSettings,
     ) -> Result<Box<dyn TheaterProvider>, PluginBuildError> {
         let config = self
-            .checked(provider, crate::provider_settings::settings_value(settings))
+            .checked(provider, Ok(settings.value().clone()))
             .map_err(|reason| PluginBuildError::InvalidConfiguration {
                 provider: provider.to_owned(),
                 reason,

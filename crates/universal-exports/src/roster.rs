@@ -1254,14 +1254,7 @@ mod tests {
         let get = |path: &'static str| {
             let served = &served;
             async move {
-                let response = call(
-                    served,
-                    &served.viewer,
-                    reqwest::Method::GET,
-                    path,
-                    None,
-                )
-                .await;
+                let response = call(served, &served.viewer, reqwest::Method::GET, path, None).await;
                 assert_eq!(response.status(), StatusCode::OK, "{path}");
                 response.json::<serde_json::Value>().await.unwrap()
             }
@@ -1349,7 +1342,6 @@ mod tests {
         assert_eq!(form, shipped["theaters"]);
         assert_eq!(operation_form, shipped["operations"]);
     }
-
 
     #[tokio::test]
     async fn a_configuration_directory_is_listed_but_takes_no_edits() {

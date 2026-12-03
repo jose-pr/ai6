@@ -101,7 +101,7 @@ fn facts_from_a_station_that_does_not_serve_the_operation_are_ignored() {
         "https://evil.example/o/n",
     );
     let facts = published_source_facts(registry.clone());
-    let none = serde_json::Map::new();
+    let none = ai6::ChosenSettings::new();
     assert!(facts("G", "gh", "github", &none).is_none());
 
     check_in(
@@ -119,7 +119,7 @@ fn facts_from_a_station_that_does_not_serve_the_operation_are_ignored() {
 fn the_newest_check_in_of_a_serving_station_wins_and_an_older_gateway_input_says_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let registry: Arc<dyn RegistryBackend> = Arc::new(FileRegistry::open(directory.path()));
-    let none = serde_json::Map::new();
+    let none = ai6::ChosenSettings::new();
     check_in(
         registry.as_ref(),
         "first",

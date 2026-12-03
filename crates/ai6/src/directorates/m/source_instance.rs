@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use guatiao::{Alloc, FromValue, Map, MapError, Schema, ToValue, Value, ValueError};
 
 use crate::directorates::m::family_forms::SourceInstanceForm;
+use crate::provider_settings::ChosenSettings;
 
 /// How many times a failed Mission of a still-labeled item is taken again unless the instance says.
 pub const DEFAULT_RETAKES: u64 = 1;
@@ -201,41 +202,19 @@ pub struct SourceInstance {
     /// What the Station reads of the instance.
     pub keys: InstanceKeys,
     /// The chosen provider's own settings: every key that is not one of the Station's.
-    pub settings: serde_json::Map<String, serde_json::Value>,
+    pub settings: ChosenSettings,
 }
 
 impl SourceInstance {
     /// An instance of `provider` with its `target` set, as a bare text under `sources` reads.
     pub fn targeting(provider: Option<&str>, target: &str) -> Self {
-        let mut settings = serde_json::Map::new();
-        settings.insert("target".to_owned(), target.into());
         Self {
             provider: provider.map(str::to_owned),
             intake: None,
             interval_secs: None,
             keys: InstanceKeys::default(),
-            settings,
+            settings: ChosenSettings::new().with("target", target),
         }
-    }
-}
-
-/// `value` with the keys of every table in order.
-fn canonical(value: serde_json::Value) -> serde_json::Value {
-    match value {
-        serde_json::Value::Object(table) => {
-            let mut entries: Vec<_> = table.into_iter().collect();
-            entries.sort_by(|a, b| a.0.cmp(&b.0));
-            serde_json::Value::Object(
-                entries
-                    .into_iter()
-                    .map(|(key, value)| (key, canonical(value)))
-                    .collect(),
-            )
-        }
-        serde_json::Value::Array(items) => {
-            serde_json::Value::Array(items.into_iter().map(canonical).collect())
-        }
-        other => other,
     }
 }
 
@@ -262,7 +241,7 @@ impl FromValue for SourceInstance {
             return Err(MapError::bad_value("a positive number of seconds").under("interval_secs"));
         }
         let mut own = Map::new();
-        let mut settings: Vec<(String, serde_json::Value)> = Vec::new();
+        let mut settings = Map::new();
         for entry in map.iter() {
             let key = entry.key();
             if DESK_KEYS.contains(&key) {
@@ -272,19 +251,15 @@ impl FromValue for SourceInstance {
                 own.set(key, entry.value().clone());
                 continue;
             }
-            let setting = serde_json::to_value(guatiao_serde::Serializable::from(entry.value()))
-                .map_err(|_| MapError::bad_value("a setting").under(key))?;
-            settings.push((key.to_owned(), canonical(setting)));
+            settings.set(key, entry.value().clone());
         }
         // Whatever order the document wrote them in, the same keys are the same instance.
-        settings.sort_by(|a, b| a.0.cmp(&b.0));
-        let settings: serde_json::Map<String, serde_json::Value> = settings.into_iter().collect();
         Ok(Self {
             provider,
             intake: desk_key(map, "intake")?,
             interval_secs,
             keys: InstanceKeys::from_value(&Value::from(own))?,
-            settings,
+            settings: ChosenSettings::from_value(&Value::from(settings))?.in_key_order(),
         })
     }
 }
@@ -311,10 +286,8 @@ impl ToValue for SourceInstance {
                 }
             }
         }
-        for (key, setting) in &self.settings {
-            let setting = guatiao_serde::from_serde(setting.clone())
-                .map_err(|_: serde_json::Error| ValueError::Unrepresentable)?;
-            map.try_set(key, setting)?;
+        for (key, setting) in self.settings.iter() {
+            map.try_set(key, setting.clone_in(alloc)?)?;
         }
         Ok(map.into())
     }
@@ -369,7 +342,10 @@ mod tests {
         keys.insert("provider".to_owned(), "mock".into());
         keys.insert("interval_secs".to_owned(), 90.into());
         keys.insert("retakes".to_owned(), 3.into());
-        keys.insert("agent_labels".to_owned(), serde_json::json!(["ai6:working"]));
+        keys.insert(
+            "agent_labels".to_owned(),
+            serde_json::json!(["ai6:working"]),
+        );
         let instance = read(record);
         assert_eq!(instance.provider.as_deref(), Some("mock"));
         assert_eq!(instance.interval_secs, Some(90));
@@ -383,13 +359,19 @@ mod tests {
             "{{\"provider\":\"mock\",\"interval_secs\":90,\"agent_labels\":[\"ai6:working\"],\"retakes\":3,{}",
             &MIXED_SORTED[1..]
         );
-        assert_eq!(serde_json::to_string(&written(&instance)).unwrap(), expected);
+        assert_eq!(
+            serde_json::to_string(&written(&instance)).unwrap(),
+            expected
+        );
     }
 
     #[test]
     fn fixed_json_a_bare_target_and_a_written_instance() {
         let bare = read(serde_json::json!("GUA"));
-        assert_eq!(serde_json::to_value(&bare.settings).unwrap(), serde_json::json!({"target": "GUA"}));
+        assert_eq!(
+            serde_json::to_value(&bare.settings).unwrap(),
+            serde_json::json!({"target": "GUA"})
+        );
         assert_eq!(written(&bare), serde_json::json!({"target": "GUA"}));
     }
 }
