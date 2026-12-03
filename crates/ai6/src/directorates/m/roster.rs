@@ -18,6 +18,7 @@ use crate::bounds::{Limit, Seconds};
 use crate::directorates::m::approvals::{GreenInkDefinition, GreenInkPolicy};
 use crate::directorates::m::assistant::AssistantSettings;
 use crate::directorates::m::charges::{Charge, charges_from_records};
+use crate::directorates::m::config::StoredRecord;
 use crate::directorates::m::cover::{Cover, CoverError, Covers};
 use crate::directorates::m::harness::HarnessPolicy;
 use crate::directorates::m::inherit;
@@ -1998,22 +1999,22 @@ impl Roster {
 #[derive(Debug, Default, FromValue)]
 #[map(deny_unknown_fields)]
 struct ReviewsDocument {
-    #[map(with = guatiao_serde::adapt::any, default)]
-    review: BTreeMap<String, serde_json::Value>,
+    #[map(default)]
+    review: BTreeMap<String, StoredRecord>,
 }
 
 #[derive(Debug, Default, FromValue)]
 #[map(deny_unknown_fields)]
 struct ChargesDocument {
-    #[map(with = guatiao_serde::adapt::any, default)]
-    charge: BTreeMap<String, serde_json::Value>,
+    #[map(default)]
+    charge: BTreeMap<String, StoredRecord>,
 }
 
 #[derive(Debug, Default, FromValue)]
 #[map(deny_unknown_fields)]
 struct OperationsDocument {
-    #[map(with = guatiao_serde::adapt::any, default)]
-    operation: BTreeMap<String, serde_json::Value>,
+    #[map(default)]
+    operation: BTreeMap<String, StoredRecord>,
     #[map(default)]
     roster: RosterSettings,
 }
@@ -2060,7 +2061,7 @@ fn check_tree(parents: &BTreeMap<&str, Option<&str>>, max_depth: Limit) -> Resul
 /// ancestors' ([`inherit::layer`]) up to the nearest one that does not inherit, and read
 /// with its presets and defaults.
 fn resolve_operations(
-    definitions: impl IntoIterator<Item = (String, serde_json::Value)>,
+    definitions: impl IntoIterator<Item = (String, StoredRecord)>,
     settings: &RosterSettings,
     source: &dyn fmt::Display,
 ) -> Result<Vec<Operation>, RosterError> {
@@ -2069,10 +2070,7 @@ fn resolve_operations(
     };
     let mut tables = BTreeMap::new();
     for (id, definition) in definitions {
-        let table = guatiao_serde::from_serde(&definition)
-            .ok()
-            .and_then(|value| <&guatiao::Map>::try_from(&value).ok().cloned());
-        let Some(table) = table else {
+        let Some(table) = definition.map().cloned() else {
             return Err(invalid(&id, &"the definition is not a table"));
         };
         tables.insert(id, table);
@@ -2124,13 +2122,14 @@ fn resolve_operations(
 
 /// The `roster` record's settings, every unset one at its default.
 pub(crate) fn roster_settings(
-    definition: Option<&serde_json::Value>,
+    definition: Option<&StoredRecord>,
     source: &dyn fmt::Display,
 ) -> Result<RosterSettings, RosterError> {
     let Some(definition) = definition else {
         return Ok(RosterSettings::default());
     };
-    let settings: RosterSettings = records::from_json(definition)
+    let settings: RosterSettings = definition
+        .read()
         .map_err(|reason| error(format!("{source}: roster: {reason}")))?;
     settings
         .validate()
@@ -2141,11 +2140,11 @@ pub(crate) fn roster_settings(
 /// The Operation records that cannot be read, each with why. An Operation is probed with the
 /// ancestors it inherits from, so one whose parent is unreadable is unreadable too.
 pub(crate) fn unreadable_operations(
-    definitions: &[(String, serde_json::Value)],
+    definitions: &[(String, StoredRecord)],
     settings: &RosterSettings,
     source: &dyn fmt::Display,
 ) -> Vec<(String, String)> {
-    let by_id: BTreeMap<&str, &serde_json::Value> = definitions
+    let by_id: BTreeMap<&str, &StoredRecord> = definitions
         .iter()
         .map(|(id, definition)| (id.as_str(), definition))
         .collect();
@@ -2154,7 +2153,7 @@ pub(crate) fn unreadable_operations(
         let mut chain = vec![(id.clone(), definition.clone())];
         let mut seen = BTreeSet::from([id.as_str()]);
         let mut current = definition;
-        while let Some(parent) = current.get("parent").and_then(serde_json::Value::as_str)
+        while let Some(parent) = current.get_str("parent")
             && seen.insert(parent)
             && let Some(next) = by_id.get(parent)
         {
@@ -2169,21 +2168,17 @@ pub(crate) fn unreadable_operations(
 }
 
 /// The Agent records that cannot be read as an Agent, each with why.
-pub(crate) fn unreadable_agents(
-    definitions: &[(String, serde_json::Value)],
-) -> Vec<(String, String)> {
+pub(crate) fn unreadable_agents(definitions: &[(String, StoredRecord)]) -> Vec<(String, String)> {
     definitions
         .iter()
         .filter_map(|(id, definition)| {
-            let read = records::from_json::<AgentDefinition>(definition)
-                .map_err(|reason| reason.to_string())
-                .and_then(|definition| {
-                    definition
-                        .budget
-                        .resolve()
-                        .map(|_| ())
-                        .map_err(|message| message.to_string())
-                });
+            let read = definition.read::<AgentDefinition>().and_then(|definition| {
+                definition
+                    .budget
+                    .resolve()
+                    .map(|_| ())
+                    .map_err(|message| message.to_string())
+            });
             read.err().map(|reason| (id.clone(), reason))
         })
         .collect()
@@ -2191,15 +2186,15 @@ pub(crate) fn unreadable_agents(
 
 /// The role records that cannot be read, each with why.
 pub(crate) fn unreadable_roles(
-    definitions: &[(String, serde_json::Value)],
+    definitions: &[(String, StoredRecord)],
     fragments: &BTreeMap<String, String>,
     source: &dyn fmt::Display,
 ) -> Vec<(String, String)> {
     definitions
         .iter()
         .filter_map(|(id, definition)| {
-            let read = records::from_json::<AgentRoleDefinition>(definition)
-                .map_err(|reason| reason.to_string())
+            let read = definition
+                .read::<AgentRoleDefinition>()
                 .and_then(|definition| {
                     definition
                         .resolve(id.clone(), fragments, source)
@@ -3086,13 +3081,11 @@ fn expand_fragments(policy: &str, fragments: &BTreeMap<String, String>) -> Resul
 }
 
 /// The text of each fragment among `definitions` that can be read, by name.
-pub(crate) fn fragment_texts(
-    definitions: &[(String, serde_json::Value)],
-) -> BTreeMap<String, String> {
+pub(crate) fn fragment_texts(definitions: &[(String, StoredRecord)]) -> BTreeMap<String, String> {
     definitions
         .iter()
         .filter_map(|(name, definition)| {
-            let read = records::from_json::<FragmentDefinition>(definition).ok()?;
+            let read = definition.read::<FragmentDefinition>().ok()?;
             read.check().ok()?;
             Some((name.clone(), read.text))
         })
@@ -3101,13 +3094,13 @@ pub(crate) fn fragment_texts(
 
 /// The fragment records that cannot be read, each with why.
 pub(crate) fn unreadable_fragments(
-    definitions: &[(String, serde_json::Value)],
+    definitions: &[(String, StoredRecord)],
 ) -> Vec<(String, String)> {
     definitions
         .iter()
         .filter_map(|(name, definition)| {
-            let read = records::from_json::<FragmentDefinition>(definition)
-                .map_err(|reason| reason.to_string())
+            let read = definition
+                .read::<FragmentDefinition>()
                 .and_then(|read| read.check());
             read.err().map(|reason| (name.clone(), reason))
         })
@@ -3141,21 +3134,21 @@ impl AgentRoleDefinition {
 /// as the keys of its table in `operations.toml` or `agents.toml`, keyed by its ID.
 pub(crate) struct RosterDefinitions {
     /// `[operation.<id>]` tables.
-    pub(crate) operations: Vec<(String, serde_json::Value)>,
+    pub(crate) operations: Vec<(String, StoredRecord)>,
     /// `[agent.<codename>]` tables.
-    pub(crate) agents: Vec<(String, serde_json::Value)>,
+    pub(crate) agents: Vec<(String, StoredRecord)>,
     /// `[role.<id>]` tables.
-    pub(crate) roles: Vec<(String, serde_json::Value)>,
+    pub(crate) roles: Vec<(String, StoredRecord)>,
     /// `[fragment.<name>]` tables.
-    pub(crate) fragments: Vec<(String, serde_json::Value)>,
+    pub(crate) fragments: Vec<(String, StoredRecord)>,
     /// `[review.<name>]` tables.
-    pub(crate) reviews: Vec<(String, serde_json::Value)>,
+    pub(crate) reviews: Vec<(String, StoredRecord)>,
     /// `[charge.<scope>]` tables.
-    pub(crate) charges: Vec<(String, serde_json::Value)>,
+    pub(crate) charges: Vec<(String, StoredRecord)>,
     /// The `[assistant]` table; `None` is the default settings.
-    pub(crate) assistant: Option<serde_json::Value>,
+    pub(crate) assistant: Option<StoredRecord>,
     /// The `[roster]` table; `None` is the default settings.
-    pub(crate) settings: Option<serde_json::Value>,
+    pub(crate) settings: Option<StoredRecord>,
 }
 
 /// The roster of `definitions`, built into typed records and checked by
@@ -3184,7 +3177,8 @@ pub(crate) fn roster_from_definitions(
     };
     let settings = match settings {
         Some(definition) => {
-            let settings: RosterSettings = records::from_json(&definition)
+            let settings: RosterSettings = definition
+                .read()
                 .map_err(|reason| error(format!("{source}: roster: {reason}")))?;
             settings
                 .validate()
@@ -3196,8 +3190,9 @@ pub(crate) fn roster_from_definitions(
     let parsed = resolve_operations(operations, &settings, source)?;
     let mut definitions = BTreeMap::new();
     for (id, definition) in agents {
-        let definition: AgentDefinition =
-            records::from_json(&definition).map_err(|reason| invalid("Agent", &id, &reason))?;
+        let definition: AgentDefinition = definition
+            .read()
+            .map_err(|reason| invalid("Agent", &id, &reason))?;
         definition
             .budget
             .resolve()
@@ -3213,7 +3208,8 @@ pub(crate) fn roster_from_definitions(
         .collect::<Result<Vec<_>, _>>()?;
     let mut fragment_texts = BTreeMap::new();
     for (name, definition) in fragments {
-        let definition: FragmentDefinition = records::from_json(&definition)
+        let definition: FragmentDefinition = definition
+            .read()
             .map_err(|reason| invalid("fragment", &name, &reason))?;
         definition
             .check()
@@ -3222,13 +3218,15 @@ pub(crate) fn roster_from_definitions(
     }
     let mut typed_roles = Vec::new();
     for (id, definition) in roles {
-        let definition: AgentRoleDefinition = records::from_json(&definition)
+        let definition: AgentRoleDefinition = definition
+            .read()
             .map_err(|reason| invalid("Agent role", &id, &reason))?;
         typed_roles.push(definition.resolve(id, &fragment_texts, source)?);
     }
     let assistant = match assistant {
         Some(definition) => {
-            let settings: AssistantSettings = records::from_json(&definition)
+            let settings: AssistantSettings = definition
+                .read()
                 .map_err(|reason| error(format!("{source}: assistant: {reason}")))?;
             settings
                 .validate()
@@ -4436,15 +4434,18 @@ sources = {{ jira = \"GUA\" }}\n",
         assert!(refused.contains("another fragment"), "{refused}");
 
         // A stored record set: the role is refused alone, naming the fragment.
-        let fragments = vec![("ok".to_owned(), serde_json::json!({"text": "shared"}))];
+        let fragments = vec![(
+            "ok".to_owned(),
+            crate::directorates::m::config::stored::json!({"text": "shared"}),
+        )];
         let roles = vec![
             (
                 "good".to_owned(),
-                serde_json::json!({"purpose": "p", "policy": "{{fragment.ok}}"}),
+                crate::directorates::m::config::stored::json!({"purpose": "p", "policy": "{{fragment.ok}}"}),
             ),
             (
                 "bad".to_owned(),
-                serde_json::json!({"purpose": "p", "policy": "{{fragment.gone}}"}),
+                crate::directorates::m::config::stored::json!({"purpose": "p", "policy": "{{fragment.gone}}"}),
             ),
         ];
         let refused = unreadable_roles(&roles, &fragment_texts(&fragments), &"test");

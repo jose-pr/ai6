@@ -612,7 +612,7 @@ pub fn totp_builder(
     sealer: &Arc<FactorSealer>,
 ) -> Result<TotpBuilder, String> {
     let settings: TotpSettings = match config {
-        Some(object) => serde_json::from_value(serde_json::Value::Object(object.0.clone()))
+        Some(object) => ai6::guatiao_serde::adapt::from_value(object.value())
             .map_err(|error| error.to_string())?,
         None => TotpSettings::default(),
     };

@@ -49,7 +49,7 @@ async fn green_ink_sources_name_the_page_a_station_published() {
             ConfigRecord::Operation,
             &ConfigScope::Global,
             "G",
-            &json!({"sources": {"gh": {"provider": "github", "repo": "o/n"}}}),
+            &crate::rec(json!({"sources": {"gh": {"provider": "github", "repo": "o/n"}}})),
         )
         .unwrap();
     // The wiring `main` does: the hook reads the Registry the Stations check in to.

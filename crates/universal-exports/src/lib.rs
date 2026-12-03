@@ -16,6 +16,13 @@ mod browser_link;
 mod charges;
 mod compartments;
 mod config_secrets;
+
+/// A record from a JSON value, for tests.
+#[cfg(test)]
+pub(crate) fn rec(value: serde_json::Value) -> ai6::StoredRecord {
+    ai6::StoredRecord::from_serde(&value).unwrap()
+}
+
 mod controls;
 mod documents;
 #[cfg(test)]

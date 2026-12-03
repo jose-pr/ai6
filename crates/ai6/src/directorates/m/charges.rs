@@ -381,12 +381,13 @@ impl Charge {
 ///
 /// Names the first scope that is not one, or the first key that is not acceptable.
 pub fn charges_from_records(
-    records: impl IntoIterator<Item = (String, serde_json::Value)>,
+    records: impl IntoIterator<Item = (String, crate::directorates::m::config::StoredRecord)>,
 ) -> Result<BTreeMap<String, Charge>, String> {
     let mut charges = BTreeMap::new();
     for (key, definition) in records {
         let scope: ChargeScope = key.parse()?;
-        let settings: ChargeDefinition = crate::directorates::m::records::from_json(&definition)
+        let settings: ChargeDefinition = definition
+            .read()
             .map_err(|reason| format!("charge {key:?}: {reason}"))?;
         charges.insert(scope.to_string(), Charge::new(scope, settings));
     }

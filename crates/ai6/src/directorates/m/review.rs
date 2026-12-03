@@ -371,14 +371,15 @@ impl ReviewPolicy {
 ///
 /// Names the first record that does not parse or means nothing.
 pub fn policies_from_records(
-    records: impl IntoIterator<Item = (String, serde_json::Value)>,
+    records: impl IntoIterator<Item = (String, crate::directorates::m::config::StoredRecord)>,
 ) -> Result<BTreeMap<String, ReviewPolicy>, String> {
     let mut policies = BTreeMap::new();
     for (name, definition) in records {
         if name == NO_REVIEW {
             return Err(format!("review {name:?}: the name means no review"));
         }
-        let policy: ReviewPolicy = crate::directorates::m::records::from_json(&definition)
+        let policy: ReviewPolicy = definition
+            .read()
             .map_err(|reason| format!("review {name:?}: {reason}"))?;
         policy
             .validate()

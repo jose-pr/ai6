@@ -45,7 +45,6 @@ use std::str::FromStr;
 
 use crate::bounds::Limit;
 use crate::directorates::m::config::ConfigLimits;
-use crate::directorates::m::records;
 use guatiao::{Alloc, FromValue, MapError, Schema, ToValue, Value, ValueError};
 use serde::{Deserialize, Serialize};
 
@@ -683,15 +682,15 @@ impl LoadoutCatalog {
 
     /// Reads the assembled record document within the provider's limits.
     pub(crate) fn from_records(
-        definition: &serde_json::Value,
+        definition: &crate::directorates::m::config::StoredRecord,
         limits: &ConfigLimits,
     ) -> Result<Self, QError> {
-        let bytes = serde_json::to_vec(definition).map_err(|_| invalid_shape(None))?;
-        if !limits.loadout_bytes.allows(bytes.len()) {
+        if !limits.loadout_bytes.allows(definition.text().len()) {
             return Err(too_large(None, limits));
         }
-        let document =
-            records::from_json::<Document>(definition).map_err(|_| invalid_shape(None))?;
+        let document = definition
+            .read::<Document>()
+            .map_err(|_| invalid_shape(None))?;
         build_catalog(document, None, limits)
     }
 

@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::Path;
 
+use crate::directorates::m::config::StoredRecord;
 use crate::directorates::m::records;
 use crate::directorates::m::roster::CoverIdentity;
 use crate::directorates::q::safehouse::Change;
@@ -494,11 +495,9 @@ pub(crate) struct CoverDefinition {
 }
 
 /// A cover policy from the keys of its `[cover.<name>]` table.
-pub(crate) fn cover_from(
-    name: String,
-    definition: &serde_json::Value,
-) -> Result<Cover, CoverError> {
-    records::from_json::<CoverDefinition>(definition)
+pub(crate) fn cover_from(name: String, definition: &StoredRecord) -> Result<Cover, CoverError> {
+    definition
+        .read::<CoverDefinition>()
         .map_err(|error| CoverError(format!("cover {name:?}: {error}")))?
         .resolve(name)
 }

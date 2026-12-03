@@ -342,7 +342,8 @@ async fn the_first_start_seeds_the_built_in_roles_once() {
         .provider
         .definitions(ConfigRecord::Access, &ConfigScope::Global)
         .unwrap();
-    assert!(stored.records[0].1["role"].get("operator").is_none());
+    let record = serde_json::to_value(&stored.records[0].1).unwrap();
+    assert!(record["role"].get("operator").is_none());
     assert_eq!(audits(&h, "access.seeded").len(), 1);
 }
 
@@ -495,7 +496,7 @@ async fn staffed_sql(chiefs: &[&str], plugin: bool) -> Harness {
             ConfigRecord::Access,
             &ConfigScope::Global,
             "settings",
-            &staffed().to_json(),
+            &staffed().to_record(),
         )
         .unwrap();
     serve(provider, dir, chiefs, plugin).await

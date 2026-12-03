@@ -3,9 +3,7 @@
 
 use std::fmt;
 
-use serde_json::Value;
-
-use super::{ConfigRecord, Layer};
+use super::{ConfigRecord, Layer, StoredRecord};
 use crate::directorates::m::roster;
 
 /// A stored record left out of a snapshot because it cannot be read.
@@ -25,7 +23,7 @@ impl fmt::Display for RefusedRecord {
     }
 }
 
-fn definitions(view: &Layer, record: ConfigRecord) -> Vec<(String, Value)> {
+fn definitions(view: &Layer, record: ConfigRecord) -> Vec<(String, StoredRecord)> {
     view.get(&record)
         .map(|records| {
             records
@@ -120,7 +118,7 @@ pub(super) fn without_unreadable(
                     let mut places = Vec::new();
                     if !family.is_singleton() && !family.is_whole_file() {
                         super::places_naming(
-                            definition,
+                            definition.value(),
                             &key,
                             "",
                             &super::NOT_RECORD_NAMES,

@@ -1530,11 +1530,8 @@ fn import_pins(
             .iter()
             .find(|(file, _)| *file == library.file)
             .map(|(_, definition)| {
-                let mut entry = definition.clone();
-                if let Some(table) = entry.as_object_mut() {
-                    table.insert("file".to_owned(), library.file.clone().into());
-                }
-                serde_json::from_value::<ai6::LibraryPin>(entry).map_or_else(
+                let entry = definition.clone().with("file", library.file.as_str());
+                entry.read::<ai6::LibraryPin>().map_or_else(
                     |_| "an entry it cannot read".to_owned(),
                     |old| pin_terms(&old),
                 )
@@ -1550,10 +1547,8 @@ fn import_pins(
             }
             None => report.push_str(&format!("added {}: {now}\n", library.file)),
         }
-        let mut definition = serde_json::to_value(library).map_err(|error| error.to_string())?;
-        if let Some(table) = definition.as_object_mut() {
-            table.remove("file");
-        }
+        let mut definition = ai6::StoredRecord::from_serde(library)?;
+        definition.remove("file");
         records.push((ConfigRecord::Plugin, library.file.clone(), definition));
     }
     if !records.is_empty() {

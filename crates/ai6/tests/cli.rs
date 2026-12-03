@@ -98,7 +98,7 @@ fn plugins_pin_import_replaces_a_rebuilt_library_s_record_and_keeps_the_others()
             .unwrap()
             .records
             .into_iter()
-            .map(|(file, definition)| (file, definition["pin"].as_str().unwrap().to_owned()))
+            .map(|(file, definition)| (file, definition.get_str("pin").unwrap().to_owned()))
             .collect::<Vec<_>>()
     };
 

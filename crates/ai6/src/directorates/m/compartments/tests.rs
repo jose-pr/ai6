@@ -1,4 +1,4 @@
-use serde_json::json;
+use crate::directorates::m::config::stored::json;
 
 use super::*;
 use crate::directorates::m::config::{FileProvider, MemoryProvider, Settings};
@@ -355,7 +355,7 @@ fn an_action_outside_the_vocabulary_is_invalid_and_named() {
         "{refused}"
     );
     assert!(
-        CompartmentSettings::from_json(&json!({"actions": ["access.manage"]}))
+        CompartmentSettings::from_record(&json!({"actions": ["access.manage"]}))
             .unwrap_err()
             .contains("access.manage")
     );
@@ -474,7 +474,7 @@ fn weakenings_name_each_limit_looser_than_its_default() {
     );
 }
 
-fn definition() -> serde_json::Value {
+fn definition() -> crate::directorates::m::config::StoredRecord {
     json!({
         "description": "Release work",
         "actions": ["mission.status", "product.read", "cable.send"],

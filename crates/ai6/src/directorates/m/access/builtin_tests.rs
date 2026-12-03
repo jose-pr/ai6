@@ -150,7 +150,7 @@ fn the_seeded_roles_hold_exactly_the_default_table() {
     }
     compile(&seeded, &[]).unwrap();
     assert_eq!(
-        AccessPolicy::from_json(&seeded.to_json()).unwrap(),
+        AccessPolicy::from_record(&seeded.to_record()).unwrap(),
         seeded,
         "the record round-trips through its JSON form"
     );

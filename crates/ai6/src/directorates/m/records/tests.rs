@@ -749,12 +749,18 @@ fn a_family_record_fits_its_form_and_is_read_by_its_own_parser() {
     #[cfg(feature = "station-tls")]
     from_json::<crate::directorates::m::config::TlsPolicy>(&family_example(ConfigRecord::Tls))
         .unwrap();
-    crate::directorates::m::config::cable_config(&family_example(ConfigRecord::Cables)).unwrap();
+    crate::directorates::m::config::cable_config(&crate::directorates::m::config::stored::rec(
+        family_example(ConfigRecord::Cables),
+    ))
+    .unwrap();
 
     let mut theater = family_example(ConfigRecord::Theater);
     theater["access"] = json!({"transport": {"provider": "qemu", "config": {}}});
-    crate::directorates::m::theaters::Theaters::from_records([("build".to_owned(), theater)])
-        .unwrap();
+    crate::directorates::m::theaters::Theaters::from_records([(
+        "build".to_owned(),
+        crate::directorates::m::config::stored::rec(theater),
+    )])
+    .unwrap();
 }
 
 #[test]
@@ -922,7 +928,11 @@ fn loaded(definitions: Vec<(ConfigRecord, Value)>) -> crate::ConfigSnapshot {
         .map(|(family, definition)| {
             (
                 family,
-                [(ConfigRecord::SINGLETON_KEY.to_owned(), definition)].into(),
+                [(
+                    ConfigRecord::SINGLETON_KEY.to_owned(),
+                    crate::directorates::m::config::stored::rec(definition),
+                )]
+                .into(),
             )
         })
         .collect();
@@ -971,7 +981,7 @@ fn stored_records_keep_their_values_nulls_and_lifted_bounds() {
     assert_eq!(unex.authenticators.len(), 1);
     assert_eq!(unex.authenticators[0].provider, "password");
     assert_eq!(
-        Value::Object(unex.authenticators[0].config.clone().unwrap().0),
+        serde_json::to_value(unex.authenticators[0].config.as_ref().unwrap()).unwrap(),
         serde_json::json!({"file": "accounts.toml", "rounds": 12, "ratio": 0.5, "note": null})
     );
     assert!(unex.directory_config.as_ref().unwrap().is_empty());
@@ -1077,7 +1087,7 @@ fn the_unex_record_reads_a_sign_in_policy_whose_provider_defaults_to_the_rules()
     let policy = record.sign_in_policy.expect("a policy");
     assert_eq!(policy.provider, "coqui_signin_rules");
     assert_eq!(
-        serde_json::Value::Object(policy.config.unwrap().0),
+        serde_json::to_value(policy.config.as_ref().unwrap()).unwrap(),
         serde_json::json!({"rule": [{"allow": [["password"]]}]})
     );
     let none: crate::UnexRecord =

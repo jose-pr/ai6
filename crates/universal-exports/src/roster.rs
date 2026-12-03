@@ -8,7 +8,10 @@
 //! `roster.manage` on the resource `config:roster`. A write may name the revision of the record
 //! it read in `If-Match`, so an edit made meanwhile is not overwritten.
 
-use ai6::{AssistantSettings, AuditRecord, ConfigRecord, Person, RosterError, RosterErrorKind};
+use ai6::{
+    AssistantSettings, AuditRecord, ConfigRecord, Person, RosterError, RosterErrorKind,
+    StoredRecord,
+};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -29,8 +32,8 @@ pub(crate) const ROSTER_RESOURCE: &str = "config:roster";
 pub struct RosterRecord {
     /// The Operation key, Agent codename, role ID, cover name, or `assistant`.
     pub key: String,
-    /// A JSON object with the keys of the record's table in the configuration files.
-    pub definition: serde_json::Value,
+    /// The keys of the record's table in the configuration files.
+    pub definition: StoredRecord,
     /// A digest of the stored record, for `If-Match` on a write.
     pub revision: String,
     /// Effective settings that differ from their defaults.
@@ -67,7 +70,7 @@ pub struct EffectiveOperation {
     pub inherit: bool,
     /// The keys of its `[operation.<id>]` table with its ancestors' layered in, before
     /// presets and defaults; a key no Operation wrote has its default and is absent.
-    pub definition: serde_json::Map<String, serde_json::Value>,
+    pub definition: StoredRecord,
     /// Each written key, dotted (`green_ink.kinds`), and the Operation that wrote it.
     pub origins: std::collections::BTreeMap<String, String>,
     /// The roster revision it was read at, in decimal.
@@ -226,7 +229,7 @@ pub(crate) fn loosened(
     source: &dyn ai6::ConfigProvider,
     record: ConfigRecord,
     scope: &ai6::ConfigScope,
-    changes: &[(String, serde_json::Value)],
+    changes: &[(String, StoredRecord)],
 ) -> Result<Vec<String>, RosterError> {
     if !ai6::directorates::m::config::TRUST_ROOT.contains(&record) {
         return Ok(Vec::new());
@@ -337,7 +340,8 @@ pub(crate) async fn records(
                 // The revision is of what is stored; what is shown holds no credential.
                 revision: token(Some(&definition)),
                 settings_differ: if record == ConfigRecord::Assistant {
-                    ai6::read_definition::<AssistantSettings>(&definition)
+                    definition
+                        .read::<AssistantSettings>()
                         .map(|settings| {
                             settings
                                 .weakenings()
@@ -397,7 +401,7 @@ pub(crate) fn store(
     scope: &ai6::ConfigScope,
     key: &str,
     expected: Option<&str>,
-    definition: &serde_json::Value,
+    definition: &StoredRecord,
 ) -> Result<Result<ai6::ConfigRevision, Changed>, ai6::RosterError> {
     let Some(expected) = expected else {
         return source.put(record, scope, key, definition).map(Ok);
@@ -423,7 +427,7 @@ pub(crate) fn stored_record(
     record: ConfigRecord,
     scope: &ai6::ConfigScope,
     key: &str,
-) -> Result<Option<serde_json::Value>, ai6::RosterError> {
+) -> Result<Option<StoredRecord>, ai6::RosterError> {
     Ok(source
         .definitions(record, scope)?
         .records
@@ -442,7 +446,7 @@ pub(crate) async fn put_record_keyed_schema(
     headers: HeaderMap,
     Path(kind): Path<String>,
     scoped: Query<Scoped>,
-    definition: Json<serde_json::Value>,
+    definition: Json<StoredRecord>,
 ) -> Result<Response, ApiError> {
     put_record(
         state,
@@ -494,12 +498,8 @@ pub(crate) async fn effective(
             .map(str::to_owned)
             .collect(),
         inherit: operation.inherit,
-        definition: match serde_json::to_value(guatiao_serde::Serializable::from(
-            &guatiao::Value::from(operation.definition().clone()),
-        )) {
-            Ok(serde_json::Value::Object(table)) => table,
-            _ => serde_json::Map::new(),
-        },
+        definition: StoredRecord::from_value(&guatiao::Value::from(operation.definition().clone()))
+            .unwrap_or_default(),
         origins: operation.origins().clone(),
         revision: snapshot.revision.get().to_string(),
     }))
@@ -554,13 +554,16 @@ pub(crate) async fn settle(
 async fn provider_refusal(
     gateway: &Gateway,
     record: ConfigRecord,
-    definition: &serde_json::Value,
+    definition: &StoredRecord,
 ) -> Result<Option<String>, ApiError> {
     let Ok(Some(form)) = record.form() else {
         return Ok(None);
     };
+    let Ok(held) = serde_json::to_value(definition) else {
+        return Err(ApiError::bad_request());
+    };
     let reports = crate::providers::every_host(gateway).await?;
-    Ok(ai6::providers::check_provider_settings(&form.schema, definition, &reports).err())
+    Ok(ai6::providers::check_provider_settings(&form.schema, &held, &reports).err())
 }
 
 /// `PUT /v1/user/roster/{kind}/{key}` with the record's definition as a JSON object: needs
@@ -573,7 +576,7 @@ pub(crate) async fn put_record(
     headers: HeaderMap,
     Path((kind, key)): Path<(String, String)>,
     Query(scoped): Query<Scoped>,
-    Json(mut definition): Json<serde_json::Value>,
+    Json(mut definition): Json<StoredRecord>,
 ) -> Result<Response, ApiError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let family = family_of(&kind)?;
@@ -637,7 +640,7 @@ pub(crate) async fn put_record(
             Err(changed) => return Ok(Err(changed)),
         };
         let weakened = current
-            .zip(ai6::read_definition::<AssistantSettings>(&definition).ok())
+            .zip(definition.read::<AssistantSettings>().ok())
             .map(|(current, settings)| settings.changes_from(&current))
             .unwrap_or_default();
         Ok(Ok((Some(revision), weakened)))
@@ -806,7 +809,7 @@ struct ApplyRecord {
     /// The family's name or its plural.
     kind: String,
     key: String,
-    definition: serde_json::Value,
+    definition: StoredRecord,
 }
 
 /// One record of an apply, and what it came to.
@@ -853,7 +856,7 @@ pub(crate) async fn apply(
         return Err(ApiError::invalid("the request holds no records".to_owned()));
     }
     let key_bytes = gateway.config.unex().text.roster_key_bytes;
-    let mut records: Vec<(Family, String, serde_json::Value)> = Vec::new();
+    let mut records: Vec<(Family, String, StoredRecord)> = Vec::new();
     for entry in request.records {
         let family = family_of(&entry.kind)
             .map_err(|_| ApiError::invalid(format!("no kind {:?} is managed here", entry.kind)))?;
@@ -918,7 +921,7 @@ pub(crate) async fn apply(
         None => ai6::ConfigScope::Global,
     };
     let source = source(&gateway)?;
-    let held: Vec<(ConfigRecord, String, serde_json::Value)> = records
+    let held: Vec<(ConfigRecord, String, StoredRecord)> = records
         .iter()
         .map(|(family, key, definition)| (family.record, key.clone(), definition.clone()))
         .collect();
@@ -943,14 +946,14 @@ pub(crate) async fn apply(
         let mut weakened = Vec::new();
         for (record, _, definition) in &stored {
             if *record == ConfigRecord::Assistant
-                && let Ok(settings) = ai6::read_definition::<AssistantSettings>(definition)
+                && let Ok(settings) = definition.read::<AssistantSettings>()
             {
                 let current = source.load("")?.roster.assistant().clone();
                 weakened.extend(settings.changes_from(&current));
             }
         }
         for trusted in ai6::directorates::m::config::TRUST_ROOT {
-            let changes: Vec<(String, serde_json::Value)> = stored
+            let changes: Vec<(String, StoredRecord)> = stored
                 .iter()
                 .filter(|(record, _, _)| *record == trusted)
                 .map(|(_, key, definition)| (key.clone(), definition.clone()))
@@ -1392,7 +1395,7 @@ mod tests {
                 ConfigRecord::Operation,
                 &ai6::ConfigScope::Global,
                 "G",
-                &json!({"roster": ["007"]}),
+                &crate::rec(json!({"roster": ["007"]})),
             )
             .unwrap();
         source
@@ -1400,7 +1403,7 @@ mod tests {
                 ConfigRecord::Agent,
                 &ai6::ConfigScope::Global,
                 "007",
-                &json!({"handler": "mock-agent", "priority": 1}),
+                &crate::rec(json!({"handler": "mock-agent", "priority": 1})),
             )
             .unwrap();
         let served = served_with_roster(ROLES, Some(source.clone())).await;
@@ -1989,6 +1992,7 @@ mod tests {
             .records
             .remove(0)
             .1;
+        let held = serde_json::to_value(held).unwrap();
         assert_eq!(held["directory_config"]["bind_password"], planted);
         assert_eq!(held["directory_config"]["url"], "ldaps://other");
     }
@@ -2126,7 +2130,7 @@ mod tests {
                 ConfigRecord::Operation,
                 &global,
                 "G",
-                &json!({"roster": ["007"]}),
+                &crate::rec(json!({"roster": ["007"]})),
             )
             .unwrap();
         source
@@ -2134,7 +2138,7 @@ mod tests {
                 ConfigRecord::Agent,
                 &global,
                 "007",
-                &json!({"handler": "mock-agent", "clearance": "00"}),
+                &crate::rec(json!({"handler": "mock-agent", "clearance": "00"})),
             )
             .unwrap();
         // A Station reads the same database through a handle of its own.
@@ -2581,7 +2585,7 @@ mod tests {
                 ConfigRecord::Operation,
                 &global,
                 "G",
-                &json!({"roster": ["007"]}),
+                &crate::rec(json!({"roster": ["007"]})),
             )
             .unwrap();
         source
@@ -2589,7 +2593,7 @@ mod tests {
                 ConfigRecord::Agent,
                 &global,
                 "007",
-                &json!({"handler": "mock-agent", "clearance": "00"}),
+                &crate::rec(json!({"handler": "mock-agent", "clearance": "00"})),
             )
             .unwrap();
         source
@@ -2597,7 +2601,7 @@ mod tests {
                 ConfigRecord::Cover,
                 &global,
                 "house",
-                &json!({"description": "House style."}),
+                &crate::rec(json!({"description": "House style."})),
             )
             .unwrap();
         let roles = format!("{ROLES}{CONFIG_ROLES}");

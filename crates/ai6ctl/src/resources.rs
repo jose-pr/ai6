@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::io::{IsTerminal as _, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
+use ai6::StoredRecord;
 use ai6::bootstrap::format::{EXTENSIONS, Format};
 use ai6::directorates::m::config::{document_tables, family_of_kind, parse_document};
 use ai6::guatiao::schema::read::{FieldRef, Kind, SchemaRef};
@@ -469,9 +470,10 @@ fn document(
     // The configuration crate still owns family layout, including plugin and singleton tables.
     let records = records
         .into_iter()
-        .map(|(key, definition)| serde_json::to_value(definition).map(|value| (key, value)))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| error.to_string())?;
+        .map(|(key, definition)| {
+            StoredRecord::from_value(&definition).map(|definition| (key, definition))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     written(format, &document_tables(record, records))
 }
 
@@ -556,12 +558,10 @@ fn read_documents(files: &[String], format: Option<Format>) -> Result<Vec<ApplyR
             {
                 return Err(format!("{kind} {key} is given by two documents"));
             }
-            let definition =
-                ai6::guatiao_serde::from_serde(&definition).map_err(|error| error.to_string())?;
             found.push(ApplyRecord {
                 kind,
                 key,
-                definition: definition.into(),
+                definition: definition.value().clone().into(),
             });
         }
         Ok(())
@@ -796,9 +796,7 @@ pub(crate) async fn edit(gateway: &Gateway<'_>, command: Edit) -> Result<(), Str
             plain(&key)
         ));
     }
-    let definition: SerdeValue = ai6::guatiao_serde::from_serde(&definition)
-        .map_err(|error| error.to_string())?
-        .into();
+    let definition: SerdeValue = definition.value().clone().into();
     if serde_json::to_value(&definition).ok() == serde_json::to_value(&original).ok() {
         println!("{}/{} unchanged", record.name(), plain(&key));
         return Ok(());
@@ -1348,7 +1346,7 @@ mod tests {
             let read = parse_document(Path::new("out"), Some(format), &text).unwrap();
             assert_eq!(read.len(), 2, "{name}");
             assert_eq!(
-                read[0].2,
+                serde_json::to_value(&read[0].2).unwrap(),
                 serde_json::to_value(&records()[0].1).unwrap(),
                 "{name}"
             );

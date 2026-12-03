@@ -23,7 +23,6 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::directorates::m::config::{ConfigProvider, ConfigRecord, ConfigScope};
-use crate::directorates::m::records;
 use crate::directorates::m::roster::{RosterError, RosterErrorKind, RosterSettings};
 use crate::directorates::registry::limits::ReportLimits;
 use crate::directorates::registry::logbook::Severity;
@@ -179,7 +178,7 @@ pub fn settings(provider: &dyn ConfigProvider) -> Result<ReportSettings, RosterE
         Ok(definitions) => Ok(definitions
             .records
             .first()
-            .and_then(|(_, definition)| records::from_json::<RosterSettings>(definition).ok())
+            .and_then(|(_, definition)| definition.read::<RosterSettings>().ok())
             .unwrap_or_default()
             .reports),
         // A provider built in code lists nothing: its snapshot is what it holds.

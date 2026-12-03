@@ -1565,7 +1565,7 @@ async fn a_confirmed_roster_edit_goes_through_the_roster_with_its_checks_and_aud
             ConfigRecord::Operation,
             &ai6::ConfigScope::Global,
             "G",
-            &json!({"roster": ["007"]}),
+            &crate::rec(json!({"roster": ["007"]})),
         )
         .unwrap();
     source
@@ -1573,7 +1573,7 @@ async fn a_confirmed_roster_edit_goes_through_the_roster_with_its_checks_and_aud
             ConfigRecord::Agent,
             &ai6::ConfigScope::Global,
             "007",
-            &json!({"handler": "mock-agent", "priority": 1}),
+            &crate::rec(json!({"handler": "mock-agent", "priority": 1})),
         )
         .unwrap();
     let served = served_with(AssistantConfig::default(), Some(source.clone())).await;
@@ -5498,7 +5498,7 @@ async fn pages_a_quota_raised_in_the_assistant_record_applies_to_the_next_publis
                 ConfigRecord::Assistant,
                 &ai6::ConfigScope::Global,
                 "settings",
-                &json!({"pages": pages}),
+                &crate::rec(json!({"pages": pages})),
             )
             .unwrap();
     };

@@ -62,7 +62,7 @@ async fn fixture() -> Fixture {
                 ConfigRecord::Operation,
                 &ConfigScope::Global,
                 operation,
-                &json!({}),
+                &crate::rec(json!({})),
             )
             .unwrap();
     }
@@ -455,11 +455,11 @@ async fn a_blocked_run_read_through_a_compartment_is_listed_and_the_crossing_is_
             ConfigRecord::Compartment,
             &ConfigScope::Global,
             "LAPWING",
-            &json!({
+            &crate::rec(json!({
                 "actions": ["mission.read"],
                 "covers": [{"operation": "L"}],
                 "read_in": [{"subject": "person:viewer-007"}],
-            }),
+            })),
         )
         .unwrap();
     let after = fixture.summary(&fixture.served.viewer).await;
@@ -699,11 +699,11 @@ async fn a_report_the_person_cannot_read_or_assess_is_not_an_attention_item() {
             ConfigRecord::Compartment,
             &ConfigScope::Global,
             "KESTREL",
-            &json!({
+            &crate::rec(json!({
                 "actions": ["mission.status"],
                 "covers": [],
                 "read_in": [{"subject": "person:someone"}],
-            }),
+            })),
         )
         .unwrap();
     let summary = fixture.summary(&fixture.served.operator).await;
@@ -749,11 +749,11 @@ async fn a_report_read_through_a_compartment_is_not_assessable_and_the_crossing_
             ConfigRecord::Compartment,
             &ConfigScope::Global,
             "LAPWING",
-            &json!({
+            &crate::rec(json!({
                 "actions": ["mission.read"],
                 "covers": [{"operation": "L"}],
                 "read_in": [{"subject": "person:viewer-007"}],
-            }),
+            })),
         )
         .unwrap();
     let after = fixture.summary(&fixture.served.viewer).await;

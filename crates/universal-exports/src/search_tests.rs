@@ -296,7 +296,7 @@ async fn a_compartment_covering_one_mission_shows_it_and_the_crossing_is_audited
                 ConfigRecord::Operation,
                 &ConfigScope::Global,
                 operation,
-                &json!({}),
+                &crate::rec(json!({})),
             )
             .unwrap();
     }
@@ -316,11 +316,11 @@ async fn a_compartment_covering_one_mission_shows_it_and_the_crossing_is_audited
             ConfigRecord::Compartment,
             &ConfigScope::Global,
             "LAPWING",
-            &json!({
+            &crate::rec(json!({
                 "actions": ["mission.read"],
                 "covers": [{"mission": secret.key()}],
                 "read_in": [{"subject": "person:viewer-007"}],
-            }),
+            })),
         )
         .unwrap();
     let (_, page) = search(&served, &served.viewer, "?text=linker").await;

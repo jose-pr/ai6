@@ -25,8 +25,7 @@ use crate::bounds::{Limit, Rate};
 use crate::directorates::m::access::{
     AuthorizationRequest, Authorizer, Lineage, Person, RoleAuthorizer, Rule,
 };
-use crate::directorates::m::config::{ConfigProvider, ConfigRecord, ConfigScope};
-use crate::directorates::m::records;
+use crate::directorates::m::config::{ConfigProvider, ConfigRecord, ConfigScope, StoredRecord};
 use crate::directorates::m::roster::{
     ClearanceLevel, Roster, RosterError, RosterErrorKind, RosterSettings, clearance_rank, error,
 };
@@ -462,42 +461,52 @@ impl Compartment {
         )
     }
 
-    /// The JSON form of the record a configuration provider stores.
-    pub fn to_definition(&self) -> serde_json::Value {
+    /// The record a configuration provider stores.
+    pub fn to_definition(&self) -> StoredRecord {
         let cover_entry = |cover: &CompartmentCover| {
             let (key, id) = match &cover.target {
                 CoverTarget::Operation(id) => ("operation", id),
                 CoverTarget::Mission(id) => ("mission", id),
             };
-            let mut entry = serde_json::Map::new();
-            entry.insert(key.to_owned(), serde_json::Value::String(id.clone()));
+            let mut entry = guatiao::Map::new();
+            entry.set(key, id.as_str());
             if !cover.propagate {
-                entry.insert("propagate".to_owned(), serde_json::Value::Bool(false));
+                entry.set("propagate", false);
             }
-            serde_json::Value::Object(entry)
+            entry
         };
         let read_in_entry = |read_in: &ReadIn| {
-            let mut entry = serde_json::Map::new();
-            entry.insert(
-                "subject".to_owned(),
-                serde_json::Value::String(read_in.subject.to_string()),
-            );
+            let mut entry = guatiao::Map::new();
+            entry.set("subject", read_in.subject.to_string().as_str());
             if !read_in.propagate {
-                entry.insert("propagate".to_owned(), serde_json::Value::Bool(false));
+                entry.set("propagate", false);
             }
-            serde_json::Value::Object(entry)
+            entry
         };
-        let mut definition = serde_json::json!({
-            "description": self.description,
-            "actions": self.actions.iter().map(|action| action.as_str()).collect::<Vec<_>>(),
-            "covers": self.covers.iter().map(cover_entry).collect::<Vec<_>>(),
-            "read_in": self.read_in.iter().map(read_in_entry).collect::<Vec<_>>(),
-            "limits": records::to_json(&self.limits).unwrap_or_default(),
-        });
-        if let Some(clearance) = &self.min_clearance {
-            definition["min_clearance"] = serde_json::Value::String(clearance.clone());
+        let mut definition = guatiao::Map::new();
+        definition.set("description", self.description.as_str());
+        let mut actions = guatiao::List::new();
+        for action in &self.actions {
+            actions.push(action.as_str());
         }
-        definition
+        definition.set("actions", actions);
+        let mut covers = guatiao::List::new();
+        for cover in &self.covers {
+            covers.push(cover_entry(cover));
+        }
+        definition.set("covers", covers);
+        let mut read_in = guatiao::List::new();
+        for entry in &self.read_in {
+            read_in.push(read_in_entry(entry));
+        }
+        definition.set("read_in", read_in);
+        if let Ok(limits) = guatiao::ToValue::to_value(&self.limits) {
+            definition.set("limits", limits);
+        }
+        if let Some(clearance) = &self.min_clearance {
+            definition.set("min_clearance", clearance.as_str());
+        }
+        StoredRecord::from_value(&definition.into()).unwrap_or_default()
     }
 
     /// A compartment from the keys of its `[compartment.<id>]` table.
@@ -508,25 +517,12 @@ impl Compartment {
     /// [`validate`](Self::validate) refuses.
     pub fn from_definition(
         id: impl Into<String>,
-        definition: &serde_json::Value,
+        definition: &StoredRecord,
     ) -> Result<Self, RosterError> {
         let id = id.into();
         let invalid = |reason: &dyn fmt::Display| error(format!("compartment {id:?}: {reason}"));
-        if let Some(actions) = definition
-            .get("actions")
-            .and_then(|actions| actions.as_array())
-        {
-            for action in actions {
-                let name = action.as_str().unwrap_or_default();
-                if CompartmentAction::parse(name).is_none() {
-                    return Err(invalid(&format!(
-                        "action {name:?} is not one a compartment grants: a compartment grants no policy authority"
-                    )));
-                }
-            }
-        }
-        let parsed: CompartmentDefinition =
-            records::from_json(definition).map_err(|reason| invalid(&reason))?;
+        check_actions(definition).map_err(|reason| invalid(&reason))?;
+        let parsed: CompartmentDefinition = definition.read().map_err(|reason| invalid(&reason))?;
         let mut covers = Vec::with_capacity(parsed.covers.len());
         for entry in parsed.covers {
             let target = match (entry.operation, entry.mission) {
@@ -656,27 +652,34 @@ pub struct CompartmentSettings {
     pub limits: CompartmentLimits,
 }
 
+/// Refuses an action of `definition` outside the vocabulary a compartment grants.
+fn check_actions(definition: &StoredRecord) -> Result<(), String> {
+    let Some(actions) = definition
+        .get("actions")
+        .and_then(guatiao::TryAsRef::<guatiao::List>::try_as_ref)
+    else {
+        return Ok(());
+    };
+    for action in actions.iter() {
+        let name = <&str>::try_from(action).unwrap_or_default();
+        if CompartmentAction::parse(name).is_none() {
+            return Err(format!(
+                "action {name:?} is not one a compartment grants: a compartment grants no policy authority"
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl CompartmentSettings {
     /// Settings as a person submitted them.
     ///
     /// # Errors
     ///
     /// Names an action outside the vocabulary, or the key that is not acceptable.
-    pub fn from_json(definition: &serde_json::Value) -> Result<Self, String> {
-        if let Some(actions) = definition
-            .get("actions")
-            .and_then(|actions| actions.as_array())
-        {
-            for action in actions {
-                let name = action.as_str().unwrap_or_default();
-                if CompartmentAction::parse(name).is_none() {
-                    return Err(format!(
-                        "action {name:?} is not one a compartment grants: a compartment grants no policy authority"
-                    ));
-                }
-            }
-        }
-        records::from_json(definition)
+    pub fn from_record(definition: &StoredRecord) -> Result<Self, String> {
+        check_actions(definition)?;
+        definition.read()
     }
 
     /// `base`, or a new compartment `id`, with these settings over it; its covers and read-ins
@@ -723,7 +726,7 @@ impl Compartments {
     ///
     /// [`Compartment::from_definition`]'s.
     pub fn from_records(
-        records: impl IntoIterator<Item = (String, serde_json::Value)>,
+        records: impl IntoIterator<Item = (String, StoredRecord)>,
     ) -> Result<Self, RosterError> {
         let mut read = BTreeMap::new();
         for (id, definition) in records {
@@ -1373,7 +1376,7 @@ pub fn current(provider: &dyn ConfigProvider) -> Result<CompiledCompartments, Ro
     let settings = provider.definitions(ConfigRecord::Roster, &scope)?.records;
     let max_rules = settings
         .first()
-        .and_then(|(_, definition)| records::from_json::<RosterSettings>(definition).ok())
+        .and_then(|(_, definition)| definition.read::<RosterSettings>().ok())
         .unwrap_or_default()
         .max_compartment_rules;
     let lineage = lineage_of(&operations);
@@ -1400,13 +1403,12 @@ pub fn current(provider: &dyn ConfigProvider) -> Result<CompiledCompartments, Ro
 /// The tree the `parent` keys of Operation records make. A missing parent ends a lineage and a
 /// cycle stops at the first repeat: such a record never passes a provider's checks, and an answer
 /// here only has to stay narrow.
-fn lineage_of(operations: &[(String, serde_json::Value)]) -> Lineage {
+fn lineage_of(operations: &[(String, StoredRecord)]) -> Lineage {
     let parents: BTreeMap<&str, &str> = operations
         .iter()
         .filter_map(|(id, definition)| {
             definition
-                .get("parent")
-                .and_then(serde_json::Value::as_str)
+                .get_str("parent")
                 .map(|parent| (id.as_str(), parent))
         })
         .collect();

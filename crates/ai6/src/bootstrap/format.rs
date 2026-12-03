@@ -328,10 +328,19 @@ pub fn read_json<T: FromValue>(document: &serde_json::Value) -> Result<T, Format
 ///
 /// A [`FormatError`] when the text is not `format` or does not have `T`'s shape.
 pub fn from_str<T: DeserializeOwned>(format: Format, text: &str) -> Result<T, FormatError> {
-    let value = formats()?
-        .from_str(text, options().format(format.name()))
-        .map_err(|error| FormatError::of(&error))?;
+    let value = parse_as(format, text)?;
     guatiao_serde::adapt::from_value(&value).map_err(|error| FormatError::of(&error))
+}
+
+/// The document `text` as a value, read as `format` whatever its first line says.
+///
+/// # Errors
+///
+/// A [`FormatError`] naming the position of a syntax error.
+pub fn parse_as(format: Format, text: &str) -> Result<Value, FormatError> {
+    formats()?
+        .from_str(text, options().format(format.name()))
+        .map_err(|error| FormatError::of(&error))
 }
 
 /// Writes `value` as `format`, for a person to read and edit.

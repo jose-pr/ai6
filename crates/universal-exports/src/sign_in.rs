@@ -19,14 +19,13 @@ use ai6::wire::access::{
 };
 use ai6::{
     CONFIG_ACCESS, ConfigProvider, ConfigRecord, ConfigScope, ProviderConfig, RosterErrorKind,
-    SignInFactor, SignInPolicyProvider, UnexRecord,
+    SignInFactor, SignInPolicyProvider, StoredRecord, UnexRecord,
 };
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::header::ORIGIN;
 use axum::http::{HeaderMap, StatusCode};
 use coqui_access_signin::SignInRules;
-use serde_json::{Map, Value};
 
 use crate::access_admin::{AdminError, WriteQuery, audit, revision_of, token};
 use crate::{
@@ -149,10 +148,10 @@ impl LiveSignIn {
             .records
             .into_iter()
             .find(|(key, _)| key == KEY)
-            .and_then(|(_, definition)| definition.get("sign_in_policy").cloned());
+            .and_then(|(_, definition)| policy_of(&definition));
         let record = match stored {
             None => None,
-            Some(value) => match ai6::directorates::m::records::from_json(&value) {
+            Some(value) => match value.read::<SignInPolicyProvider>() {
                 Ok(record) => Some(record),
                 Err(reason) => {
                     let reason = format!("sign_in_policy: {reason}");
@@ -277,16 +276,31 @@ fn listed_providers(record: &SignInPolicyProvider) -> Vec<String> {
     if record.provider != SignInPolicyProvider::RULES {
         return Vec::new();
     }
-    record
+    let member = |value: &guatiao::Value, key: &str| {
+        guatiao::TryAsRef::<guatiao::Map>::try_as_ref(value)?
+            .get(key)
+            .cloned()
+    };
+    let rules = record
         .config
         .as_ref()
-        .and_then(|config| config.0.get("rule"))
-        .and_then(Value::as_array)
+        .and_then(|config| config.get("rule"))
+        .and_then(guatiao::TryAsRef::<guatiao::List>::try_as_ref);
+    rules
         .into_iter()
-        .flatten()
-        .filter_map(|rule| rule.get("providers")?.as_array())
-        .flatten()
-        .filter_map(|id| id.as_str().map(str::to_owned))
+        .flat_map(|rules| rules.iter())
+        .filter_map(|rule| member(rule, "providers"))
+        .flat_map(|providers| {
+            guatiao::TryAsRef::<guatiao::List>::try_as_ref(&providers)
+                .map(|ids| {
+                    ids.iter()
+                        .filter_map(|id| {
+                            guatiao::TryAsRef::<str>::try_as_ref(id).map(str::to_owned)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        })
         .collect()
 }
 
@@ -499,36 +513,37 @@ fn store(live: &LiveSignIn) -> Result<Arc<dyn ConfigProvider>, AdminError> {
 
 /// The `unex` record as stored, and the part of it that is the policy.
 struct Stored {
-    unex: Option<Value>,
+    unex: Option<StoredRecord>,
     writable: bool,
 }
 
+/// The `sign_in_policy` table of a `unex` record.
+fn policy_of(unex: &StoredRecord) -> Option<StoredRecord> {
+    unex.get("sign_in_policy")
+        .and_then(|policy| StoredRecord::from_value(policy).ok())
+}
+
 impl Stored {
-    fn policy(&self) -> Option<&Value> {
-        self.unex.as_ref()?.get("sign_in_policy")
+    fn policy(&self) -> Option<StoredRecord> {
+        policy_of(self.unex.as_ref()?)
     }
 
     /// The policy as it is shown: every credential literal in its configuration is
     /// `<redacted>`, as the `unex` record shows it.
-    fn shown(&self) -> Option<Value> {
+    fn shown(&self) -> Option<StoredRecord> {
         let mut unex = self.unex.clone()?;
         crate::config_secrets::redact_unex(&mut unex);
-        unex.get_mut("sign_in_policy").map(Value::take)
+        policy_of(&unex)
     }
 
     /// `policy` as it is stored: a `<redacted>` the person got from [`Self::shown`] and sent
     /// back keeps the literal stored.
-    fn kept(&self, policy: Value) -> Value {
-        let mut wrapper = Map::new();
-        wrapper.insert("sign_in_policy".to_owned(), policy);
-        let mut wrapper = Value::Object(wrapper);
+    fn kept(&self, policy: StoredRecord) -> StoredRecord {
+        let mut wrapper = StoredRecord::new().with("sign_in_policy", policy.value().clone());
         if let Some(stored) = &self.unex {
             crate::config_secrets::keep_redacted_unex(&mut wrapper, stored);
         }
-        wrapper
-            .get_mut("sign_in_policy")
-            .map(Value::take)
-            .unwrap_or_default()
+        policy_of(&wrapper).unwrap_or_default()
     }
 }
 
@@ -561,13 +576,11 @@ pub(crate) async fn read_policy(
     let stored = read_stored(store(&live)?).await?;
     let nothing = offers_nothing(&live).await;
     Ok(Json(PolicyView {
-        revision: token(stored.policy()),
+        revision: token(stored.policy().as_ref()),
         writable: stored.writable,
         policy: stored
             .shown()
-            .map(|value| ai6::guatiao_serde::from_serde(&value).map(Into::into))
-            .transpose()
-            .map_err(|_| ApiError::internal())?,
+            .map(|policy| ai6::guatiao_serde::SerdeValue::from(policy.value().clone())),
         in_force: live.policy().is_some(),
         offers_nothing: nothing,
         invalid: live.invalid(),
@@ -576,7 +589,7 @@ pub(crate) async fn read_policy(
 }
 
 enum Change {
-    Set(Box<SignInPolicyProvider>, Value),
+    Set(Box<SignInPolicyProvider>, StoredRecord),
     Remove,
 }
 
@@ -589,17 +602,17 @@ pub(crate) async fn put_policy(
     Query(query): Query<WriteQuery>,
     Json(body): Json<PolicyBody>,
 ) -> Result<Json<PolicyChanged>, AdminError> {
-    let mut value = Map::new();
+    let mut value = StoredRecord::new();
     if let Some(provider) = body.provider {
-        value.insert("provider".to_owned(), Value::String(provider));
+        value.insert("provider", provider.as_str());
     }
     if let Some(config) = body.config {
-        let config = serde_json::to_value(config)
+        let config = StoredRecord::from_serde(&config)
             .map_err(|reason| AdminError::Refused(format!("sign_in_policy: {reason}")))?;
-        value.insert("config".to_owned(), config);
+        value.insert("config", config.value().clone());
     }
-    let value = Value::Object(value);
-    let record: SignInPolicyProvider = ai6::directorates::m::records::from_json(&value)
+    let record: SignInPolicyProvider = value
+        .read()
         .map_err(|reason| AdminError::Refused(format!("sign_in_policy: {reason}")))?;
     write(
         gateway,
@@ -652,7 +665,7 @@ async fn write(
             "the configuration provider is read-only".to_owned(),
         ));
     }
-    if token(stored.policy()) != expected {
+    if token(stored.policy().as_ref()) != expected {
         return Err(AdminError::Conflict(
             "the sign-in policy changed since you read it; reload it".to_owned(),
         ));
@@ -661,7 +674,8 @@ async fn write(
     let change = match change {
         Change::Set(_, value) => {
             let value = stored.kept(value);
-            let record: SignInPolicyProvider = ai6::directorates::m::records::from_json(&value)
+            let record: SignInPolicyProvider = value
+                .read()
                 .map_err(|reason| AdminError::Refused(format!("sign_in_policy: {reason}")))?;
             Change::Set(Box::new(record), value)
         }
@@ -701,20 +715,19 @@ async fn write(
             None
         }
     };
-    let mut definition = match stored.unex.clone() {
-        Some(Value::Object(object)) => object,
-        _ => Map::new(),
-    };
+    let mut definition = stored
+        .unex
+        .clone()
+        .filter(StoredRecord::is_object)
+        .unwrap_or_default();
     match &change {
-        Change::Set(_, value) => {
-            definition.insert("sign_in_policy".to_owned(), value.clone());
-        }
+        Change::Set(_, value) => definition.insert("sign_in_policy", value.value().clone()),
         Change::Remove => {
             definition.remove("sign_in_policy");
         }
     }
-    let definition = Value::Object(definition);
-    ai6::directorates::m::records::from_json::<UnexRecord>(&definition)
+    definition
+        .read::<UnexRecord>()
         .map_err(|reason| AdminError::Refused(format!("unex: {reason}")))?;
     // The audit record comes first: a change that cannot be recorded is not stored.
     audit(&gateway, &person, action, None, CONFIG_ACCESS, &target).await?;
@@ -758,7 +771,7 @@ async fn write(
         eprintln!("{}", nothing_offered(keys));
     }
     Ok(Json(PolicyChanged {
-        revision: token(definition.get("sign_in_policy")),
+        revision: token(policy_of(&definition).as_ref()),
         offers_nothing: nothing,
         note: restore_note(&gateway, nothing).map(str::to_owned),
     }))

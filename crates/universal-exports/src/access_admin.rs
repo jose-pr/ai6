@@ -28,7 +28,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -278,7 +278,7 @@ impl LiveAccess {
             &ConfigScope::Global,
             KEY,
             None,
-            &seeded_policy().to_json(),
+            &seeded_policy().to_record(),
         ) {
             Ok(_) => {
                 let at = std::time::SystemTime::now()
@@ -352,7 +352,7 @@ impl Authorizer for EitherAuthorizer {
 }
 
 /// The revision of one stored record: `0` when there is none, else a digest of it.
-pub(crate) fn token(record: Option<&Value>) -> String {
+pub(crate) fn token(record: Option<&ai6::StoredRecord>) -> String {
     let Some(record) = record else {
         return "0".to_owned();
     };
@@ -366,9 +366,9 @@ pub(crate) fn token(record: Option<&Value>) -> String {
 /// The records as the provider holds them now.
 struct Current {
     policy: Option<AccessPolicy>,
-    stored: Option<Value>,
+    stored: Option<ai6::StoredRecord>,
     operations: BTreeMap<String, OperationAccess>,
-    operation_stored: BTreeMap<String, Value>,
+    operation_stored: BTreeMap<String, ai6::StoredRecord>,
     writable: bool,
 }
 
@@ -397,13 +397,13 @@ async fn read_current(live: &Arc<LiveAccess>) -> Result<Current, AdminError> {
                     .map(|(_, definition)| definition);
                 let policy = stored
                     .as_ref()
-                    .map(AccessPolicy::from_json)
+                    .map(AccessPolicy::from_record)
                     .transpose()
                     .map_err(|error| AdminError::Conflict(error.to_string()))?;
                 let mut records = BTreeMap::new();
                 let mut raw = BTreeMap::new();
                 for (key, definition) in operations.records {
-                    let record = OperationAccess::from_json(&definition)
+                    let record = OperationAccess::from_record(&definition)
                         .map_err(|error| AdminError::Conflict(error.to_string()))?;
                     records.insert(key.clone(), record);
                     raw.insert(key, definition);
@@ -672,7 +672,7 @@ async fn write_global(
         .await?;
         return Err(AdminError::Refused(refusal.reason));
     }
-    let definition = after.to_json();
+    let definition = after.to_record();
     let swapped = {
         let (live, stored, definition) = (live.clone(), current.stored.clone(), definition.clone());
         tokio::task::spawn_blocking(move || {
@@ -1051,7 +1051,7 @@ async fn write_operation(
         .await?;
         return Err(AdminError::Refused(refusal.reason));
     }
-    let definition = after.to_json();
+    let definition = after.to_record();
     let swapped = {
         let (live, operation, stored, definition) = (
             live.clone(),
@@ -1298,8 +1298,13 @@ mod tests {
         let live = LiveAccess::new(provider.clone(), vec!["account:boss".into()], None).unwrap();
         let mut good = Settings::default();
         good.access = Some(
-            AccessPolicy::from_json(&json!({"role": {"v": {"actions": ["mission.read"]}},
-                "rule": [{"subject": "account:ann", "scope": "operation:G", "role": "v"}]}))
+            AccessPolicy::from_record(
+                &ai6::StoredRecord::from_serde(
+                    &json!({"role": {"v": {"actions": ["mission.read"]}},
+                    "rule": [{"subject": "account:ann", "scope": "operation:G", "role": "v"}]}),
+                )
+                .unwrap(),
+            )
             .unwrap(),
         );
         provider.replace_all(Roster::default(), good);
@@ -1322,8 +1327,11 @@ mod tests {
 
         let mut bad = Settings::default();
         bad.access = Some(
-            AccessPolicy::from_json(
-                &json!({"rule": [{"subject": "account:ann", "scope": "*", "role": "chief"}]}),
+            AccessPolicy::from_record(
+                &ai6::StoredRecord::from_serde(
+                    &json!({"rule": [{"subject": "account:ann", "scope": "*", "role": "chief"}]}),
+                )
+                .unwrap(),
             )
             .unwrap(),
         );

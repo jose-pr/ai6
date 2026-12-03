@@ -183,7 +183,7 @@ async fn an_apply_shows_what_each_record_comes_to_and_what_it_loosens_and_stores
             ConfigRecord::Operation,
             &ai6::ConfigScope::Global,
             "G",
-            &json!({"roster": ["007"]}),
+            &crate::rec(json!({"roster": ["007"]})),
         )
         .unwrap();
     source
@@ -191,7 +191,7 @@ async fn an_apply_shows_what_each_record_comes_to_and_what_it_loosens_and_stores
             ConfigRecord::Agent,
             &ai6::ConfigScope::Global,
             "007",
-            &json!({"handler": "mock-agent", "priority": 1}),
+            &crate::rec(json!({"handler": "mock-agent", "priority": 1})),
         )
         .unwrap();
     let served = served_with(
@@ -505,12 +505,17 @@ async fn one_confirm_approves_the_previewed_library_and_refuses_a_changed_digest
             ConfigRecord::Plugin,
             &ConfigScope::Global,
             "known.so",
-            &json!({"publisher": publisher}),
+            &crate::rec(json!({"publisher": publisher})),
         )
         .unwrap();
     let prior = json!({"pin": replacement_digest});
     source
-        .put(ConfigRecord::Plugin, &station, "steady.so", &prior)
+        .put(
+            ConfigRecord::Plugin,
+            &station,
+            "steady.so",
+            &crate::rec(prior.clone()),
+        )
         .unwrap();
     let served = served_with(AssistantConfig::default(), Some(source.clone())).await;
     let check_in = |digest: &str| {
@@ -539,6 +544,7 @@ async fn one_confirm_approves_the_previewed_library_and_refuses_a_changed_digest
             .unwrap()
             .records
             .into_iter()
+            .map(|(key, definition)| (key, serde_json::to_value(definition).unwrap()))
             .collect::<BTreeMap<_, _>>()
     };
     let (mut app, job) = accepted(&served, &served.operator, "Approve these libraries.").await;
@@ -571,7 +577,7 @@ async fn one_confirm_approves_the_previewed_library_and_refuses_a_changed_digest
             ConfigRecord::Plugin,
             &station,
             "changed-record.so",
-            &json!({"pin": replacement_digest}),
+            &crate::rec(json!({"pin": replacement_digest})),
         )
         .unwrap();
     for (proposal, (status, result)) in proposals.iter().zip([
@@ -603,7 +609,7 @@ async fn one_confirm_approves_the_previewed_library_and_refuses_a_changed_digest
     assert_eq!(
         body,
         &json!({"file": "steady.so", "digest": approved_digest, "trust": "publisher",
-                "confirm": true, "record_revision": crate::access_admin::token(Some(&prior)),
+                "confirm": true, "record_revision": crate::access_admin::token(Some(&crate::rec(prior.clone()))),
                 "publisher": publisher})
     );
     let summary = proposals[0]["summary"].as_str().unwrap();
@@ -761,7 +767,7 @@ async fn a_compartment_and_a_role_are_shown_as_a_difference_from_what_is_stored(
             ConfigRecord::Compartment,
             &ai6::ConfigScope::Global,
             "c1",
-            &json!({"description": "Old words", "actions": ["mission.read"]}),
+            &crate::rec(json!({"description": "Old words", "actions": ["mission.read"]})),
         )
         .unwrap();
     let served = served_with(AssistantConfig::default(), Some(source)).await;

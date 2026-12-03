@@ -416,7 +416,7 @@ fn what_no_setting_can_mean_is_refused_by_name() {
 fn a_record_reads_as_written_and_a_bad_one_is_refused_by_name() {
     let policies = policies_from_records([(
         "two-models".to_owned(),
-        serde_json::json!({
+        crate::directorates::m::config::stored::json!({
             "panel": [
                 { "role": "reviewer", "weight": 2, "veto": true },
                 { "agent": "Tanner" },
@@ -441,7 +441,7 @@ fn a_record_reads_as_written_and_a_bad_one_is_refused_by_name() {
 
     let defaults = policies_from_records([(
         "d".to_owned(),
-        serde_json::json!({ "panel": [{"agent": "a"}] }),
+        crate::directorates::m::config::stored::json!({ "panel": [{"agent": "a"}] }),
     )])
     .unwrap();
     assert_eq!(
@@ -451,6 +451,7 @@ fn a_record_reads_as_written_and_a_bad_one_is_refused_by_name() {
     );
 
     let refused = |name: &str, definition: serde_json::Value, word: &str| {
+        let definition = crate::directorates::m::config::stored::rec(definition);
         let reason = policies_from_records([(name.to_owned(), definition)]).unwrap_err();
         assert!(reason.contains(word) && reason.contains(name), "{reason}");
     };

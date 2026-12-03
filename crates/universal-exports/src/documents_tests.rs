@@ -74,7 +74,7 @@ async fn fixture() -> Fixture {
             ConfigRecord::Operation,
             &ConfigScope::Global,
             "G",
-            &json!({"sources": {
+            &crate::rec(json!({"sources": {
                 "github": {
                     "provider": "github",
                     "repo": "o/n",
@@ -85,7 +85,7 @@ async fn fixture() -> Fixture {
                     "site": "https://tracker.example/",
                     "project": "OPS"
                 }
-            }}),
+            }})),
         )
         .unwrap();
     source
@@ -93,7 +93,7 @@ async fn fixture() -> Fixture {
             ConfigRecord::Operation,
             &ConfigScope::Global,
             "L",
-            &json!({}),
+            &crate::rec(json!({})),
         )
         .unwrap();
     let mut unex = ai6::UnexLimits::default();
@@ -423,11 +423,11 @@ async fn a_mission_in_an_operation_the_reader_cannot_read_stays_text() {
             ConfigRecord::Compartment,
             &ConfigScope::Global,
             "LAPWING",
-            &json!({
+            &crate::rec(json!({
                 "actions": ["mission.read"],
                 "covers": [{"operation": "L"}],
                 "read_in": [{"subject": "person:viewer-007"}]
-            }),
+            })),
         )
         .unwrap();
     let document = fixture.document(&viewer, BRIEF).await;
@@ -596,9 +596,9 @@ async fn a_text_past_the_documents_limits_is_cut_and_its_references_stay_text() 
                 ConfigRecord::Operation,
                 &ConfigScope::Global,
                 "G",
-                &json!({"sources": {"jira": {
+                &crate::rec(json!({"sources": {"jira": {
                     "provider": "jira", "site": "https://tracker.example", "project": "OPS"
-                }}}),
+                }}})),
             )
             .unwrap();
         let mut unex = ai6::UnexLimits::default();

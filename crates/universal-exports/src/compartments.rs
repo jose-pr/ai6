@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use ai6::StoredRecord;
 use ai6::directorates::m::compartments::current;
 use ai6::directorates::registry::backend::*;
 use ai6::{
@@ -22,7 +23,6 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use guatiao::library::ProviderError;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use uuid::Uuid;
 
 use crate::access_admin::token;
@@ -235,7 +235,8 @@ pub(crate) struct CompartmentView {
     actions: Vec<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     min_clearance: Option<String>,
-    limits: Value,
+    /// The stored `limits` table as written; `null` when the record sets none.
+    limits: Option<StoredRecord>,
     weakenings: Vec<String>,
     covers: Vec<EntryView>,
     read_in: Vec<EntryView>,
@@ -304,7 +305,7 @@ fn sees(
 
 fn view_of(
     compartment: &Compartment,
-    definition: &Value,
+    definition: &StoredRecord,
     writable: bool,
     access: &CompartmentAccess,
     person: &Person,
@@ -324,7 +325,9 @@ fn view_of(
             .map(|action| action.as_str())
             .collect(),
         min_clearance: compartment.min_clearance.clone(),
-        limits: definition.get("limits").cloned().unwrap_or(Value::Null),
+        limits: definition
+            .get("limits")
+            .and_then(|limits| StoredRecord::from_value(limits).ok()),
         weakenings: compartment.weakenings(),
         covers: compartment
             .covers
@@ -541,11 +544,11 @@ pub(crate) async fn put(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Json(body): Json<Value>,
+    Json(body): Json<StoredRecord>,
 ) -> Result<Response, ApiError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     authorize_resource_action(&gateway, person.clone(), scope(&id), "compartment.manage").await?;
-    let settings = match CompartmentSettings::from_json(&body) {
+    let settings = match CompartmentSettings::from_record(&body) {
         Ok(settings) => settings,
         Err(reason) => return Ok(bad_request(&reason)),
     };

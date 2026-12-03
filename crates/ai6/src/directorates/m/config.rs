@@ -22,11 +22,13 @@ mod file;
 mod fixtures;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod sql;
+pub(crate) mod stored;
 mod unreadable;
 
 pub use file::FileProvider;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 pub use sql::SqlProvider;
+pub use stored::StoredRecord;
 pub use unreadable::RefusedRecord;
 
 use std::collections::BTreeMap;
@@ -35,6 +37,7 @@ use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use guatiao::{List, Map, TryAsRef, Value};
 use sha2::{Digest, Sha256};
 
 use crate::bounds::Limit;
@@ -51,7 +54,7 @@ use crate::directorates::q::LoadoutCatalog;
 use crate::directorates::registry::bona_fides::PinSet;
 use crate::directorates::registry::cables::CableConfig;
 use crate::directorates::registry::limits::RegistryLimits;
-use crate::provider_settings::ChosenSettings;
+use crate::provider_settings::{ChosenSettings, in_key_order};
 use crate::station::limits;
 
 /// The families of record a configuration provider holds.
@@ -347,9 +350,9 @@ impl fmt::Display for ConfigScope {
 pub struct ConfigDefinitions {
     /// The revision they were read at.
     pub revision: ConfigRevision,
-    /// Each record's key and definition: a JSON object with the keys of its table in its
-    /// family file, ordered by key.
-    pub records: Vec<(String, serde_json::Value)>,
+    /// Each record's key and definition: the keys of its table in its family file, ordered by
+    /// key.
+    pub records: Vec<(String, StoredRecord)>,
     /// Whether the provider takes [`put`](ConfigProvider::put) and
     /// [`remove`](ConfigProvider::remove).
     pub writable: bool,
@@ -359,7 +362,7 @@ impl ConfigDefinitions {
     /// `records`, read at `revision`, for a provider built outside this crate.
     pub fn new(
         revision: ConfigRevision,
-        records: Vec<(String, serde_json::Value)>,
+        records: Vec<(String, StoredRecord)>,
         writable: bool,
     ) -> Self {
         Self {
@@ -536,7 +539,8 @@ fn registry_record(view: &Layer) -> Result<RegistryRecord, RosterError> {
         .map_or_else(
             || Ok(RegistryRecord::default()),
             |definition| {
-                records::from_json::<RegistryRecord>(definition)
+                definition
+                    .read::<RegistryRecord>()
                     .map_err(|reason| error(format!("registry: {reason}")))
             },
         )
@@ -936,10 +940,9 @@ impl StationRuntime {
     }
 }
 
-/// A provider's configuration: a JSON object handed to its Guatiao provider as it is. A
-/// credential inside one names a file, never a value.
-pub type ProviderConfig =
-    guatiao_serde::Serde<serde_json::Map<String, serde_json::Value>, guatiao::Map>;
+/// A provider's configuration: an object handed to its Guatiao provider as it is. A credential
+/// inside one names a file, never a value.
+pub type ProviderConfig = ChosenSettings;
 
 /// One sign-in provider of the `unex` record: an Authenticator and its configuration.
 #[non_exhaustive]
@@ -1265,27 +1268,18 @@ impl UnexRecord {
     /// `secret`, `token`, `key`) and that is written inline rather than as a file, worded for a
     /// log line.
     pub fn weakenings(&self) -> Vec<String> {
-        fn inline(
-            path: &str,
-            value: &serde_json::Value,
-            listed: &[String],
-            found: &mut Vec<String>,
-        ) {
-            if let serde_json::Value::Object(entries) = value {
+        fn inline(path: &str, value: &Value, listed: &[String], found: &mut Vec<String>) {
+            let is_text = |value: &Value| TryAsRef::<str>::try_as_ref(value).is_some();
+            if let Some(entries) = TryAsRef::<Map>::try_as_ref(value) {
                 // A secret reference names where a credential is; it is no credential itself.
-                let reference = (entries.len() == 2
-                    && entries
-                        .get("provider")
-                        .is_some_and(serde_json::Value::is_string)
-                    && entries.get("key").is_some_and(serde_json::Value::is_string))
-                    || (entries.len() == 1
-                        && entries
-                            .get("secret")
-                            .is_some_and(serde_json::Value::is_string));
+                let text_at = |key: &str| entries.get(key).is_some_and(is_text);
+                let reference = (entries.len() == 2 && text_at("provider") && text_at("key"))
+                    || (entries.len() == 1 && text_at("secret"));
                 if reference {
                     return;
                 }
-                for (key, value) in entries {
+                for entry in entries.iter() {
+                    let (key, value) = (entry.key(), entry.value());
                     let lower = key.to_ascii_lowercase();
                     let credential = [
                         "password",
@@ -1302,7 +1296,7 @@ impl UnexRecord {
                         || lower.ends_with("_key");
                     let names_file = lower.ends_with("_file") || lower.ends_with("_path");
                     let named = listed.iter().any(|name| name == key);
-                    if (credential && !names_file || named) && value.is_string() {
+                    if (credential && !names_file || named) && is_text(value) {
                         found.push(format!(
                             "unex.{path}.{key} is a credential written inline in the shared \
                              configuration; write a secret reference instead, \n                             `{{ provider = \"file\", key = \"...\" }}`"
@@ -1320,7 +1314,7 @@ impl UnexRecord {
         {
             inline(
                 "sign_in_policy.config",
-                &serde_json::Value::Object(config.0.clone()),
+                config.value(),
                 &self.secret_fields,
                 &mut found,
             );
@@ -1329,7 +1323,7 @@ impl UnexRecord {
             if let Some(config) = &entry.config {
                 inline(
                     &format!("authenticators[{index}].config"),
-                    &serde_json::Value::Object(config.0.clone()),
+                    config.value(),
                     &self.secret_fields,
                     &mut found,
                 );
@@ -1348,12 +1342,7 @@ impl UnexRecord {
             ("page_authenticator_config", &self.page_authenticator_config),
         ] {
             if let Some(config) = config {
-                inline(
-                    name,
-                    &serde_json::Value::Object(config.0.clone()),
-                    &self.secret_fields,
-                    &mut found,
-                );
+                inline(name, config.value(), &self.secret_fields, &mut found);
             }
         }
         found.extend(self.limits().weakenings());
@@ -1519,8 +1508,8 @@ pub trait ConfigProvider: Send + Sync {
     }
 
     /// Stores one record's definition under `key` at `scope`, replacing what was there, and
-    /// returns the revision the provider moved to. `definition` is a JSON object with the
-    /// keys of the record's table in its family file.
+    /// returns the revision the provider moved to. `definition` holds the keys of the record's
+    /// table in its family file.
     ///
     /// # Errors
     ///
@@ -1533,7 +1522,7 @@ pub trait ConfigProvider: Send + Sync {
         record: ConfigRecord,
         scope: &ConfigScope,
         key: &str,
-        definition: &serde_json::Value,
+        definition: &StoredRecord,
     ) -> Result<ConfigRevision, RosterError> {
         let _ = (record, scope, key, definition);
         Err(read_only())
@@ -1552,8 +1541,8 @@ pub trait ConfigProvider: Send + Sync {
         record: ConfigRecord,
         scope: &ConfigScope,
         key: &str,
-        expected: Option<&serde_json::Value>,
-        definition: &serde_json::Value,
+        expected: Option<&StoredRecord>,
+        definition: &StoredRecord,
     ) -> Result<ConfigRevision, RosterError> {
         let stored = self
             .definitions(record, scope)?
@@ -1609,7 +1598,7 @@ pub trait ConfigProvider: Send + Sync {
     fn put_all(
         &self,
         scope: &ConfigScope,
-        records: &[(ConfigRecord, String, serde_json::Value)],
+        records: &[(ConfigRecord, String, StoredRecord)],
     ) -> Result<Option<ConfigRevision>, RosterError> {
         let mut revision = None;
         for (record, key, definition) in records {
@@ -1628,7 +1617,7 @@ pub trait ConfigProvider: Send + Sync {
     fn check_all(
         &self,
         scope: &ConfigScope,
-        records: &[(ConfigRecord, String, serde_json::Value)],
+        records: &[(ConfigRecord, String, StoredRecord)],
     ) -> Result<(), RosterError> {
         let _ = (scope, records);
         Err(read_only())
@@ -1682,39 +1671,31 @@ fn policy_names_fragment(policy: &str, name: &str) -> bool {
 
 /// Every place in `value` that holds `key` as a whole string or as a table's key, but a field in
 /// `skip`.
-fn places_naming(
-    value: &serde_json::Value,
-    key: &str,
-    path: &str,
-    skip: &[&str],
-    found: &mut Vec<String>,
-) {
-    match value {
-        serde_json::Value::String(text) if text == key => {
+fn places_naming(value: &Value, key: &str, path: &str, skip: &[&str], found: &mut Vec<String>) {
+    if let Some(text) = TryAsRef::<str>::try_as_ref(value) {
+        if text == key {
             let field = path.rsplit('.').next().unwrap_or(path);
             if !skip.contains(&field) {
                 found.push(path.to_owned());
             }
         }
-        serde_json::Value::Array(items) => {
-            for item in items {
-                places_naming(item, key, path, skip, found);
-            }
+    } else if let Some(items) = TryAsRef::<List>::try_as_ref(value) {
+        for item in items.iter() {
+            places_naming(item, key, path, skip, found);
         }
-        serde_json::Value::Object(table) => {
-            for (field, inner) in table {
-                let deeper = if path.is_empty() {
-                    field.clone()
-                } else {
-                    format!("{path}.{field}")
-                };
-                if field == key {
-                    found.push(deeper.clone());
-                }
-                places_naming(inner, key, &deeper, skip, found);
+    } else if let Some(table) = TryAsRef::<Map>::try_as_ref(value) {
+        for entry in table.iter() {
+            let field = entry.key();
+            let deeper = if path.is_empty() {
+                field.to_owned()
+            } else {
+                format!("{path}.{field}")
+            };
+            if field == key {
+                found.push(deeper.clone());
             }
+            places_naming(entry.value(), key, &deeper, skip, found);
         }
-        _ => {}
     }
 }
 
@@ -1724,51 +1705,54 @@ fn places_naming(
 /// Secrets are often named like settings (`path`, `token`), so nothing else counts.
 fn secret_places(
     family: ConfigRecord,
-    value: &serde_json::Value,
+    value: &Value,
     key: &str,
     path: &str,
     found: &mut Vec<String>,
 ) {
-    match value {
-        serde_json::Value::Array(items) => {
-            for item in items {
-                secret_places(family, item, key, path, found);
-            }
+    if let Some(items) = TryAsRef::<List>::try_as_ref(value) {
+        for item in items.iter() {
+            secret_places(family, item, key, path, found);
         }
-        serde_json::Value::Object(table) => {
-            for (field, inner) in table {
-                let deeper = if path.is_empty() {
-                    field.clone()
-                } else {
-                    format!("{path}.{field}")
-                };
-                let names = match (field.as_str(), inner) {
-                    ("secrets", serde_json::Value::Array(names)) => {
-                        names.iter().any(|name| name == key)
-                    }
-                    ("secret", serde_json::Value::String(name)) => name == key,
-                    _ => false,
-                };
-                if names {
-                    found.push(deeper.clone());
-                }
-                secret_places(family, inner, key, &deeper, found);
+    } else if let Some(table) = TryAsRef::<Map>::try_as_ref(value) {
+        for entry in table.iter() {
+            let (field, inner) = (entry.key(), entry.value());
+            let deeper = if path.is_empty() {
+                field.to_owned()
+            } else {
+                format!("{path}.{field}")
+            };
+            let names = match field {
+                "secrets" => TryAsRef::<List>::try_as_ref(inner).is_some_and(|names| {
+                    names
+                        .iter()
+                        .any(|name| TryAsRef::<str>::try_as_ref(name) == Some(key))
+                }),
+                "secret" => TryAsRef::<str>::try_as_ref(inner) == Some(key),
+                _ => false,
+            };
+            if names {
+                found.push(deeper.clone());
             }
+            secret_places(family, inner, key, &deeper, found);
         }
-        _ => {}
     }
     if family == ConfigRecord::Pool
         && path.is_empty()
-        && let Some(account) = value.get("account").and_then(|accounts| accounts.get(key))
-        && account.get("secret").is_none()
-        && account
-            .get("kind")
-            .and_then(serde_json::Value::as_str)
+        && let Some(account) = member(value, "account").and_then(|accounts| member(accounts, key))
+        && member(account, "secret").is_none()
+        && member(account, "kind")
+            .and_then(TryAsRef::<str>::try_as_ref)
             .and_then(crate::directorates::q::AccountKind::parse)
             .is_some_and(crate::directorates::q::AccountKind::reads_secret)
     {
         found.push(format!("account.{key}"));
     }
+}
+
+/// The member `key` of `value`, when it is an object that has one.
+fn member<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
+    TryAsRef::<Map>::try_as_ref(value)?.get(key)
 }
 
 /// What still names the record `key` of `record` at `scope`, in every family at every scope.
@@ -1813,14 +1797,13 @@ pub fn references_to(
                     // A role's policy names a fragment inside its text.
                     if family == ConfigRecord::Role
                         && definition
-                            .get("policy")
-                            .and_then(serde_json::Value::as_str)
+                            .get_str("policy")
                             .is_some_and(|policy| policy_names_fragment(policy, key))
                     {
                         places.push("policy".to_owned());
                     }
                 } else if record == ConfigRecord::Secret {
-                    secret_places(family, &definition, key, "", &mut places);
+                    secret_places(family, definition.value(), key, "", &mut places);
                 } else {
                     // A secret, or an instance's credential, names an instance as its `provider`.
                     let skip: &[&str] = if record == ConfigRecord::SecretProvider {
@@ -1828,7 +1811,7 @@ pub fn references_to(
                     } else {
                         &NOT_RECORD_NAMES
                     };
-                    places_naming(&definition, key, "", skip, &mut places);
+                    places_naming(definition.value(), key, "", skip, &mut places);
                 }
                 places.dedup();
                 references.extend(places.into_iter().map(|path| ConfigReference {
@@ -1881,46 +1864,44 @@ pub const IMPORT_ORDER: [ConfigRecord; 26] = [
 /// singleton's `[name]` table, a whole file, or `[[library]]` entries.
 fn family_value(
     record: ConfigRecord,
-    records: impl IntoIterator<Item = (String, serde_json::Value)>,
-) -> serde_json::Map<String, serde_json::Value> {
-    let mut document = serde_json::Map::new();
-    let records: Vec<_> = records.into_iter().collect();
+    records: impl IntoIterator<Item = (String, StoredRecord)>,
+) -> Map {
+    let mut document = Map::new();
+    let records: Vec<(String, StoredRecord)> = records.into_iter().collect();
     if records.is_empty() {
         return document;
     }
     if record.is_whole_file() {
-        if let Some((_, serde_json::Value::Object(whole))) = records.into_iter().next() {
-            return whole;
-        }
-        return document;
-    }
-    let value = if record == ConfigRecord::Plugin {
-        serde_json::Value::Array(
-            records
-                .into_iter()
-                .map(|(key, mut definition)| {
-                    if let Some(entry) = definition.as_object_mut() {
-                        entry.insert("file".to_owned(), serde_json::Value::String(key));
-                    }
-                    definition
-                })
-                .collect(),
-        )
-    } else if record.is_singleton() {
-        records
+        return records
             .into_iter()
             .next()
-            .map(|(_, definition)| definition)
-            .unwrap_or_default()
+            .and_then(|(_, whole)| whole.map().cloned())
+            .unwrap_or(document);
+    }
+    let value: Value = if record == ConfigRecord::Plugin {
+        let mut entries = List::new();
+        for (key, definition) in records {
+            entries.push(definition.with("file", key.as_str()).value().clone());
+        }
+        entries.into()
+    } else if record.is_singleton() {
+        records.into_iter().next().map_or_else(
+            || Map::new().into(),
+            |(_, definition)| definition.value().clone(),
+        )
     } else {
-        serde_json::Value::Object(records.into_iter().collect())
+        let mut table = Map::new();
+        for (key, definition) in records {
+            table.set(&key, definition.value().clone());
+        }
+        table.into()
     };
     let name = if record == ConfigRecord::Plugin {
         "library"
     } else {
         record.name()
     };
-    document.insert(name.to_owned(), value);
+    document.set(name, value);
     document
 }
 
@@ -1940,17 +1921,19 @@ pub fn family_of_kind(kind: &str) -> Option<ConfigRecord> {
 /// inverse of [`document_records`].
 pub fn document_tables(
     record: ConfigRecord,
-    records: impl IntoIterator<Item = (String, serde_json::Value)>,
-) -> serde_json::Map<String, serde_json::Value> {
+    records: impl IntoIterator<Item = (String, StoredRecord)>,
+) -> StoredRecord {
     let records: Vec<_> = records.into_iter().collect();
-    if record.is_whole_file() {
-        let mut document = serde_json::Map::new();
+    let tables = if record.is_whole_file() {
+        let mut document = Map::new();
         if let Some((_, whole)) = records.into_iter().next() {
-            document.insert(record.name().to_owned(), whole);
+            document.set(record.name(), whole.value().clone());
         }
-        return document;
-    }
-    family_value(record, records)
+        document
+    } else {
+        family_value(record, records)
+    };
+    StoredRecord::from_value(&tables.into()).unwrap_or_default()
 }
 
 /// The families that decide whom a Station or the gateway trusts: a record that loosens one of
@@ -1966,10 +1949,7 @@ pub const TRUST_ROOT: [ConfigRecord; 5] = [
 /// What `records` of a [`TRUST_ROOT`] family give up against the built-in defaults, one line
 /// each, worded for a person. Empty for any other family, and for records the family does not
 /// accept (the provider refuses those when they are stored).
-pub fn record_weakenings(
-    record: ConfigRecord,
-    records: &[(String, serde_json::Value)],
-) -> Vec<String> {
+pub fn record_weakenings(record: ConfigRecord, records: &[(String, StoredRecord)]) -> Vec<String> {
     let first = records.first().map(|(_, definition)| definition);
     match record {
         ConfigRecord::Cables => first
@@ -1980,16 +1960,16 @@ pub fn record_weakenings(
             .map(|pins| pins.weakenings())
             .unwrap_or_default(),
         ConfigRecord::Unex => first
-            .and_then(|definition| records::from_json::<UnexRecord>(definition).ok())
+            .and_then(|definition| definition.read::<UnexRecord>().ok())
             .map(|unex| unex.weakenings())
             .unwrap_or_default(),
         ConfigRecord::Station => first
-            .and_then(|definition| records::from_json::<StationRuntime>(definition).ok())
+            .and_then(|definition| definition.read::<StationRuntime>().ok())
             .map(|station| station.weakenings())
             .unwrap_or_default(),
         #[cfg(feature = "station-tls")]
         ConfigRecord::Tls => first
-            .and_then(|definition| records::from_json::<TlsPolicy>(definition).ok())
+            .and_then(|definition| definition.read::<TlsPolicy>().ok())
             .map(|policy| {
                 policy
                     .non_defaults_against(&coqui_peer_tls::Policy::default())
@@ -2020,33 +2000,33 @@ pub fn parse_document(
     path: &Path,
     format: Option<crate::bootstrap::format::Format>,
     text: &str,
-) -> Result<Vec<(ConfigRecord, String, serde_json::Value)>, RosterError> {
+) -> Result<Vec<(ConfigRecord, String, StoredRecord)>, RosterError> {
     let in_file = |reason: &dyn fmt::Display| error(format!("{}: {reason}", path.display()));
     let document = match format {
-        Some(format) => crate::bootstrap::format::from_str::<serde_json::Value>(format, text)
-            .map_err(|reason| in_file(&reason))?,
-        None => {
-            let parsed =
-                crate::bootstrap::format::parse(path, text).map_err(|reason| in_file(&reason))?;
-            serde_json::to_value(guatiao_serde::Serializable::from(&parsed))
-                .map_err(|reason| in_file(&reason))?
-        }
-    };
-    document_records(whole_file_family(path, document)).map_err(|reason| in_file(&reason))
+        Some(format) => crate::bootstrap::format::parse_as(format, text),
+        None => crate::bootstrap::format::parse(path, text),
+    }
+    .map_err(|reason| in_file(&reason))?;
+    document_records(&whole_file_family(path, document)).map_err(|reason| in_file(&reason))
 }
 
 /// A document named for a whole-file family's file (`access.toml`, `tls.yaml`) that holds no
 /// table of that family's name is the record itself, as a family file is laid out.
-fn whole_file_family(path: &Path, document: serde_json::Value) -> serde_json::Value {
+fn whole_file_family(path: &Path, document: Value) -> Value {
     let stem = path.file_stem().and_then(|stem| stem.to_str());
     let record = ConfigRecord::ALL
         .into_iter()
         .find(|record| record.is_whole_file() && Some(record.file()) == stem);
-    match (record, document) {
-        (Some(record), serde_json::Value::Object(whole)) if !whole.contains_key(record.name()) => {
-            serde_json::json!({ record.name(): whole })
+    match record {
+        Some(record)
+            if TryAsRef::<Map>::try_as_ref(&document)
+                .is_some_and(|whole| !whole.contains_key(record.name())) =>
+        {
+            let mut wrapped = Map::new();
+            wrapped.set(record.name(), document);
+            wrapped.into()
         }
-        (_, document) => document,
+        _ => document,
     }
 }
 
@@ -2075,18 +2055,20 @@ pub(crate) fn unknown_table(name: &str) -> RosterError {
 /// [`RosterErrorKind::Invalid`] naming the table for anything else, and for a record given
 /// twice.
 pub fn document_records(
-    mut document: serde_json::Value,
-) -> Result<Vec<(ConfigRecord, String, serde_json::Value)>, RosterError> {
-    document.sort_all_objects();
-    let serde_json::Value::Object(document) = document else {
+    document: &Value,
+) -> Result<Vec<(ConfigRecord, String, StoredRecord)>, RosterError> {
+    let document = in_key_order(document);
+    let Some(document) = TryAsRef::<Map>::try_as_ref(&document) else {
         return Err(error("the document is not a table".to_owned()));
     };
-    let mut found: BTreeMap<(usize, String), (ConfigRecord, serde_json::Value)> = BTreeMap::new();
-    let mut add = |record: ConfigRecord, key: String, value: serde_json::Value| {
+    let mut found: BTreeMap<(usize, String), (ConfigRecord, StoredRecord)> = BTreeMap::new();
+    let mut add = |record: ConfigRecord, key: String, value: &Value| {
         let order = IMPORT_ORDER
             .iter()
             .position(|other| *other == record)
             .unwrap_or(IMPORT_ORDER.len());
+        let value = StoredRecord::from_value(value)
+            .map_err(|reason| error(format!("{record} {key:?}: {reason}")))?;
         if found
             .insert((order, key.clone()), (record, value))
             .is_some()
@@ -2095,45 +2077,42 @@ pub fn document_records(
         }
         Ok(())
     };
-    for (name, value) in document {
+    for entry in document.iter() {
+        let (name, value) = (entry.key(), entry.value());
         if name == "library" {
-            let serde_json::Value::Array(libraries) = value else {
+            let Some(libraries) = TryAsRef::<List>::try_as_ref(value) else {
                 return Err(error("`library` is not an array of tables".to_owned()));
             };
-            for library in libraries {
-                let serde_json::Value::Object(mut library) = library else {
+            for library in libraries.iter() {
+                let Some(mut library) = TryAsRef::<Map>::try_as_ref(library).cloned() else {
                     return Err(error("a [[library]] entry is not a table".to_owned()));
                 };
-                let Some(serde_json::Value::String(file)) = library.remove("file") else {
+                let file = library
+                    .remove("file")
+                    .and_then(|file| <&str>::try_from(&file).ok().map(str::to_owned));
+                let Some(file) = file else {
                     return Err(error("a [[library]] entry names no file".to_owned()));
                 };
-                add(
-                    ConfigRecord::Plugin,
-                    file,
-                    serde_json::Value::Object(library),
-                )?;
+                add(ConfigRecord::Plugin, file, &library.into())?;
             }
             continue;
         }
-        let record = ConfigRecord::from_name(&name)
+        let record = ConfigRecord::from_name(name)
             .filter(|record| *record != ConfigRecord::Plugin)
-            .ok_or_else(|| unknown_table(&name))?;
-        let serde_json::Value::Object(entries) = value else {
+            .ok_or_else(|| unknown_table(name))?;
+        let Some(entries) = TryAsRef::<Map>::try_as_ref(value) else {
             return Err(error(format!("`{name}` is not a table")));
         };
         if record.is_singleton() {
-            add(
-                record,
-                ConfigRecord::SINGLETON_KEY.to_owned(),
-                serde_json::Value::Object(entries),
-            )?;
+            add(record, ConfigRecord::SINGLETON_KEY.to_owned(), value)?;
             continue;
         }
-        for (key, definition) in entries {
-            if !definition.is_object() {
+        for entry in entries.iter() {
+            let (key, definition) = (entry.key(), entry.value());
+            if TryAsRef::<Map>::try_as_ref(definition).is_none() {
                 return Err(error(format!("`{name}.{key}` is not a table")));
             }
-            add(record, key, definition)?;
+            add(record, key.to_owned(), definition)?;
         }
     }
     Ok(found
@@ -2172,19 +2151,20 @@ pub(crate) fn export(provider: &dyn ConfigProvider, dir: &Path) -> Result<usize,
                 return Err(error(format!("station:{id} cannot name a directory")));
             }
         };
-        let mut files: BTreeMap<&'static str, serde_json::Map<String, serde_json::Value>> =
-            BTreeMap::new();
+        let mut files: BTreeMap<&'static str, Map> = BTreeMap::new();
         for record in ConfigRecord::ALL {
             let records = provider.definitions(record, &scope)?.records;
             if records.is_empty() {
                 continue;
             }
-            files
-                .entry(record.file())
-                .or_default()
-                .extend(family_value(record, records));
+            let file = files.entry(record.file()).or_default();
+            for entry in family_value(record, records).iter() {
+                file.set(entry.key(), entry.value().clone());
+            }
         }
         for (stem, document) in files {
+            let document = StoredRecord::from_value(&document.into())
+                .map_err(|reason| error(format!("{stem}: {reason}")))?;
             let text = crate::bootstrap::format::to_string(
                 crate::bootstrap::format::Format::Toml,
                 &document,
@@ -2248,7 +2228,7 @@ pub fn open_with(
 }
 
 /// Each family's records by key, at one scope or in one Station's view.
-pub(crate) type Layer = BTreeMap<ConfigRecord, BTreeMap<String, serde_json::Value>>;
+pub(crate) type Layer = BTreeMap<ConfigRecord, BTreeMap<String, StoredRecord>>;
 
 /// `station`'s records over `global`'s, key by key.
 pub(crate) fn merged(global: &Layer, station: &Layer) -> Layer {
@@ -2317,7 +2297,7 @@ pub(crate) fn assemble(
 ) -> Result<ConfigSnapshot, RosterError> {
     let registry = registry_record(view).map_err(|reason| error(format!("{source}: {reason}")))?;
     let limits = &registry.provider;
-    let family = |record: ConfigRecord| -> Vec<(String, serde_json::Value)> {
+    let family = |record: ConfigRecord| -> Vec<(String, StoredRecord)> {
         view.get(&record)
             .map(|records| {
                 records
@@ -2360,7 +2340,8 @@ pub(crate) fn assemble(
         .map_err(|reason| error(format!("{source}: {reason}")))?;
     let theaters = Theaters::from_records(family(ConfigRecord::Theater))
         .map_err(|reason| error(format!("{source}: {reason}")))?;
-    let loadout_tables = [
+    let mut loadout_tables = Map::new();
+    for record in [
         ConfigRecord::Loadout,
         ConfigRecord::Sandbox,
         ConfigRecord::Mcp,
@@ -2368,20 +2349,22 @@ pub(crate) fn assemble(
         ConfigRecord::Secret,
         ConfigRecord::SecretProvider,
         ConfigRecord::Pool,
-    ]
-    .into_iter()
-    .filter_map(|record| {
+    ] {
         let entries = family(record);
-        (!entries.is_empty()).then(|| {
-            let table = entries.into_iter().collect();
-            (record.name().to_owned(), serde_json::Value::Object(table))
-        })
-    })
-    .collect::<serde_json::Map<_, _>>();
+        if !entries.is_empty() {
+            let mut table = Map::new();
+            for (key, definition) in entries {
+                table.set(&key, definition.value().clone());
+            }
+            loadout_tables.set(record.name(), table);
+        }
+    }
     let loadouts = if loadout_tables.is_empty() {
         LoadoutCatalog::default()
     } else {
-        LoadoutCatalog::from_records(&serde_json::Value::Object(loadout_tables), limits)
+        let tables = StoredRecord::from_value(&loadout_tables.into())
+            .map_err(|reason| error(format!("{source}: loadouts: {reason}")))?;
+        LoadoutCatalog::from_records(&tables, limits)
             .map_err(|reason| error(format!("{source}: loadouts: {reason}")))?
     };
     let singleton = |record| {
@@ -2401,7 +2384,8 @@ pub(crate) fn assemble(
     };
     let station = match family(ConfigRecord::Station).into_iter().next() {
         Some((_, definition)) => {
-            let station = records::from_json::<StationRuntime>(&definition)
+            let station = definition
+                .read::<StationRuntime>()
                 .map_err(|reason| error(format!("{source}: station: {reason}")))?;
             station
                 .validate()
@@ -2415,17 +2399,16 @@ pub(crate) fn assemble(
     }
     #[cfg(feature = "station-tls")]
     let tls = singleton(ConfigRecord::Tls)
-        .map(records::from_json::<TlsPolicy>)
+        .map(StoredRecord::read::<TlsPolicy>)
         .transpose()
         .map_err(|reason| error(format!("{source}: tls: {reason}")))?
         .map(TlsPolicy::into_inner);
     let access = singleton(ConfigRecord::Access)
         .map(|definition| {
-            let bytes = serde_json::to_vec(definition).map_err(|reason| reason.to_string())?;
-            AccessPolicy::check_bytes(bytes.len(), limits.access_policy_bytes)
+            AccessPolicy::check_bytes(definition.text().len(), limits.access_policy_bytes)
                 .map_err(|reason| reason.to_string())?;
             let policy =
-                AccessPolicy::from_json(definition).map_err(|reason| reason.to_string())?;
+                AccessPolicy::from_record(definition).map_err(|reason| reason.to_string())?;
             compile(&policy, &[]).map_err(|reason| reason.to_string())?;
             Ok::<_, String>(policy)
         })
@@ -2433,7 +2416,7 @@ pub(crate) fn assemble(
         .map_err(|reason| error(format!("{source}: access: {reason}")))?;
     let mut operation_access = BTreeMap::new();
     for (operation, definition) in family(ConfigRecord::OperationAccess) {
-        let record = OperationAccess::from_json(&definition).map_err(|reason| {
+        let record = OperationAccess::from_record(&definition).map_err(|reason| {
             error(format!(
                 "{source}: operation_access {operation:?}: {reason}"
             ))
@@ -2441,7 +2424,8 @@ pub(crate) fn assemble(
         operation_access.insert(operation, record);
     }
     let unex = match family(ConfigRecord::Unex).into_iter().next() {
-        Some((_, definition)) => records::from_json::<UnexRecord>(&definition)
+        Some((_, definition)) => definition
+            .read::<UnexRecord>()
             .map_err(|reason| error(format!("{source}: unex: {reason}")))?,
         None => UnexRecord::default(),
     };
@@ -2484,26 +2468,22 @@ fn fingerprint(view: &Layer, record: ConfigRecord) -> [u8; 32] {
     Sha256::digest(text.as_bytes()).into()
 }
 
-pub(crate) fn cable_config(definition: &serde_json::Value) -> Result<CableConfig, String> {
-    let cables = records::from_json::<CableConfig>(definition)
+pub(crate) fn cable_config(definition: &StoredRecord) -> Result<CableConfig, String> {
+    let cables = definition
+        .read::<CableConfig>()
         .map_err(|reason| format!("invalid Cable config: {reason}"))?;
     cables.validate().map_err(|reason| reason.to_string())?;
     Ok(cables)
 }
 
-fn pin_set(
-    records: impl IntoIterator<Item = (String, serde_json::Value)>,
-) -> Result<PinSet, String> {
-    let library: Vec<_> = records
-        .into_iter()
-        .map(|(key, mut definition)| {
-            if let Some(entry) = definition.as_object_mut() {
-                entry.insert("file".to_owned(), serde_json::Value::String(key));
-            }
-            definition
-        })
-        .collect();
-    let pins = records::from_json::<PinSet>(&serde_json::json!({ "library": library }))?;
+fn pin_set(records: impl IntoIterator<Item = (String, StoredRecord)>) -> Result<PinSet, String> {
+    let mut library = List::new();
+    for (key, definition) in records {
+        library.push(definition.with("file", key.as_str()).value().clone());
+    }
+    let mut document = Map::new();
+    document.set("library", library);
+    let pins = records::from_value::<PinSet>(&document.into())?;
     pins.validate()?;
     Ok(pins)
 }
@@ -2642,13 +2622,14 @@ mod tests {
 
     #[test]
     fn record_sizes_are_checked_on_the_compact_json() {
+        use super::stored::rec;
         use serde_json::json;
 
         for (record, key, definition, document, setting, refusal) in [
             (
                 ConfigRecord::Access,
                 ConfigRecord::SINGLETON_KEY,
-                json!({"role": {"reader": {"actions": ["mission.read"]}}}),
+                rec(json!({"role": {"reader": {"actions": ["mission.read"]}}})),
                 json!({"role": {"reader": {"actions": ["mission.read"]}}}),
                 "access_policy_bytes",
                 "access policy exceeds",
@@ -2656,7 +2637,7 @@ mod tests {
             (
                 ConfigRecord::Loadout,
                 "007",
-                json!({"secrets": ["token"]}),
+                rec(json!({"secrets": ["token"]})),
                 json!({"loadout": {"007": {"secrets": ["token"]}}}),
                 "loadout_bytes",
                 "Q Branch loadout exceeds its size limit",
@@ -2673,7 +2654,7 @@ mod tests {
                         ConfigRecord::Registry,
                         BTreeMap::from([(
                             ConfigRecord::SINGLETON_KEY.to_owned(),
-                            json!({"provider": {setting: bound}}),
+                            rec(json!({"provider": {setting: bound}})),
                         )]),
                     ),
                 ])
@@ -2702,7 +2683,7 @@ mod tests {
         assert_eq!(cables.channels()["desk"].len(), 1);
         assert_eq!(cables.max_fanout(), 7);
         assert_eq!(
-            cable_config(&serde_json::json!({"max_fanout": 0})).unwrap_err(),
+            cable_config(&stored::rec(serde_json::json!({"max_fanout": 0}))).unwrap_err(),
             "Cable config limits must be positive, with default_ttl within max_ttl"
         );
     }
@@ -2723,7 +2704,7 @@ mod tests {
         assert_eq!(pins, record_value::<PinSet>(&json));
         assert_eq!(pins.libraries[0].pin.unwrap().to_string(), pin);
         assert_eq!(
-            pin_set([("provider.so".to_owned(), serde_json::json!({}))]).unwrap_err(),
+            pin_set([("provider.so".to_owned(), stored::rec(serde_json::json!({})))]).unwrap_err(),
             "library provider.so names no pin or publisher"
         );
     }
@@ -2812,7 +2793,10 @@ mod tests {
             if let Some(document) = document {
                 view.insert(
                     ConfigRecord::Tls,
-                    BTreeMap::from([(ConfigRecord::SINGLETON_KEY.to_owned(), document)]),
+                    BTreeMap::from([(
+                        ConfigRecord::SINGLETON_KEY.to_owned(),
+                        stored::rec(document),
+                    )]),
                 );
             }
             assemble(ConfigRevision::new(0), &view, &"test").map(|snapshot| snapshot.settings)
@@ -2949,7 +2933,7 @@ mod tests {
             "tls": {"min_version": "1.3"},
             "library": [{"file": "a.dll", "sha256": "00"}],
         });
-        let records = document_records(document.clone()).unwrap();
+        let records = document_records(&stored::doc(document.clone())).unwrap();
         let names: Vec<_> = records
             .iter()
             .map(|(record, key, _)| format!("{record}/{key}"))
@@ -2964,16 +2948,26 @@ mod tests {
                 "charge/operation:G"
             ]
         );
-        assert_eq!(records[2].2, serde_json::json!({"sha256": "00"}));
-        let mut again = serde_json::Map::new();
+        assert_eq!(
+            records[2].2,
+            stored::rec(serde_json::json!({"sha256": "00"}))
+        );
+        let mut again = Map::new();
         for record in ConfigRecord::ALL {
             let held = records
                 .iter()
                 .filter(|(found, _, _)| *found == record)
                 .map(|(_, key, definition)| (key.clone(), definition.clone()));
-            again.extend(document_tables(record, held));
+            let tables = document_tables(record, held);
+            for entry in tables.map().into_iter().flat_map(Map::iter) {
+                again.set(entry.key(), entry.value().clone());
+            }
         }
-        assert_eq!(serde_json::Value::Object(again), document);
+        // The same keys and values; a record keeps the order it was written in.
+        assert_eq!(
+            in_key_order(&again.into()),
+            in_key_order(&stored::doc(document))
+        );
     }
 
     #[test]
@@ -2995,7 +2989,9 @@ mod tests {
                 "plugin \"a\" is given twice",
             ),
         ] {
-            let error = document_records(document).unwrap_err().to_string();
+            let error = document_records(&stored::doc(document))
+                .unwrap_err()
+                .to_string();
             assert!(error.contains(reason), "{reason}: {error}");
         }
     }
@@ -3008,7 +3004,7 @@ mod tests {
         let expected = vec![(
             ConfigRecord::Charge,
             "operation:G".to_owned(),
-            serde_json::json!({"agent": "007"}),
+            stored::rec(serde_json::json!({"agent": "007"})),
         )];
         assert_eq!(
             parse_document(Path::new("a.cfg"), None, toml).unwrap(),

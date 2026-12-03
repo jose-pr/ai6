@@ -211,10 +211,7 @@ fn named_publishers(
     let mut named: std::collections::BTreeMap<String, BTreeSet<String>> = Default::default();
     for scope in [ConfigScope::Global, ConfigScope::Station(host.to_owned())] {
         for (file, definition) in source.definitions(ConfigRecord::Plugin, &scope)?.records {
-            if let Some(key) = definition
-                .get("publisher")
-                .and_then(serde_json::Value::as_str)
-            {
+            if let Some(key) = definition.get_str("publisher") {
                 named.entry(key.to_owned()).or_default().insert(file);
             }
         }
@@ -225,9 +222,9 @@ fn named_publishers(
 /// What the records at hand say, read once.
 struct Records {
     /// The Station's own record for the file, if it has one.
-    own: Option<serde_json::Value>,
+    own: Option<ai6::StoredRecord>,
     /// The global record for the file, which the Station's own would replace.
-    global: Option<serde_json::Value>,
+    global: Option<ai6::StoredRecord>,
     publishers: std::collections::BTreeMap<String, BTreeSet<String>>,
 }
 
@@ -308,7 +305,7 @@ pub(crate) async fn approve(
         let (file, host) = (library.file.clone(), host.clone());
         tokio::task::spawn_blocking(move || {
             let find =
-                |scope: &ConfigScope| -> Result<Option<serde_json::Value>, ai6::RosterError> {
+                |scope: &ConfigScope| -> Result<Option<ai6::StoredRecord>, ai6::RosterError> {
                     Ok(source
                         .definitions(ConfigRecord::Plugin, scope)?
                         .records
@@ -360,11 +357,7 @@ pub(crate) async fn approve(
         }
     };
     let own = records.own.clone();
-    let both = own
-        .as_ref()
-        .and_then(|own| own.get("require"))
-        .and_then(serde_json::Value::as_str)
-        == Some("both");
+    let both = own.as_ref().and_then(|own| own.get_str("require")) == Some("both");
     if trust == Trust::Publisher && both {
         return refuse(
             "the record requires both a pin and a publisher; approve the digest instead".to_owned(),
@@ -373,20 +366,16 @@ pub(crate) async fn approve(
     }
     // Only what was approved is written, so a record the Station does not have yet does not
     // become a frozen copy of the global one.
-    let mut definition = own.clone().unwrap_or_else(|| serde_json::json!({}));
-    let object = definition.as_object_mut().ok_or_else(ApiError::internal)?;
+    let mut definition = own.clone().unwrap_or_default();
+    if !definition.is_object() {
+        return Err(ApiError::internal());
+    }
     let field = match trust {
         Trust::Pin => "pin",
         Trust::Publisher => "publisher",
     };
-    let replaced = object
-        .get(field)
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned);
-    object.insert(
-        field.to_owned(),
-        serde_json::Value::String(admitted.clone()),
-    );
+    let replaced = definition.get_str(field).map(str::to_owned);
+    definition.insert(field, admitted.as_str());
     let mut changes = vec![match trust {
         Trust::Pin => format!("{host} will load {key} when its bytes are {admitted}"),
         Trust::Publisher => {
@@ -401,12 +390,10 @@ pub(crate) async fn approve(
     // What the record lets the library's code reach is shown here, whether or not it changes with this approval: a
     // new digest keeps the record's reach, so approving one is approving that.
     // The record as the Station reads it, so the reach is its typed field and not a guess at a key.
-    let kept_reach = |record: &serde_json::Value| -> Vec<String> {
-        let mut entry = record.clone();
-        if let Some(table) = entry.as_object_mut() {
-            table.insert("file".to_owned(), key.clone().into());
-        }
-        let mut reach = serde_json::from_value::<ai6::LibraryPin>(entry)
+    let kept_reach = |record: &ai6::StoredRecord| -> Vec<String> {
+        let entry = record.clone().with("file", key.as_str());
+        let mut reach = entry
+            .read::<ai6::LibraryPin>()
             .map(|pin| pin.reach)
             .unwrap_or_default();
         reach.sort();

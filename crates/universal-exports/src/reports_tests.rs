@@ -57,7 +57,7 @@ async fn fixture_with(roles: &str) -> Fixture {
                 ConfigRecord::Operation,
                 &ConfigScope::Global,
                 operation,
-                &json!({}),
+                &crate::rec(json!({})),
             )
             .unwrap();
     }
@@ -88,7 +88,9 @@ impl Fixture {
                 ConfigRecord::Compartment,
                 &ConfigScope::Global,
                 id,
-                &json!({"actions": ["mission.status"], "covers": [], "read_in": read_in}),
+                &crate::rec(
+                    json!({"actions": ["mission.status"], "covers": [], "read_in": read_in}),
+                ),
             )
             .unwrap();
     }
@@ -486,7 +488,7 @@ async fn an_assessment_names_a_role_that_exists_and_only_for_a_mission_verdict()
             ConfigRecord::Role,
             &ConfigScope::Global,
             "case-officer",
-            &json!({"purpose": "Runs a Mission end to end.", "policy": "Report to M."}),
+            &crate::rec(json!({"purpose": "Runs a Mission end to end.", "policy": "Report to M."})),
         )
         .unwrap();
     let operator = fixture.served.operator.clone();
@@ -1095,11 +1097,11 @@ impl Fixture {
                 ConfigRecord::Compartment,
                 &ConfigScope::Global,
                 id,
-                &json!({
+                &crate::rec(json!({
                     "actions": actions,
                     "covers": covers,
                     "read_in": [{"subject": subject}],
-                }),
+                })),
             )
             .unwrap();
     }

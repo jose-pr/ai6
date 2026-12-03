@@ -992,7 +992,8 @@ async fn adding_a_sign_in_provider_is_stored_without_a_confirmation() {
     }
     let records = stored();
     assert_eq!(records.len(), 1);
-    let providers: Vec<&str> = records[0].1["authenticators"]
+    let stored_record = serde_json::to_value(&records[0].1).unwrap();
+    let providers: Vec<&str> = stored_record["authenticators"]
         .as_array()
         .unwrap()
         .iter()

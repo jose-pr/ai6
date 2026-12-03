@@ -15,7 +15,7 @@
 use std::collections::BTreeSet;
 
 use guatiao::schema::read::{FieldRef, SchemaRef};
-use serde_json::{Map, Value};
+use guatiao::{Map, TryAsMut, TryAsRef, Value};
 pub use zeroize::Zeroizing;
 
 use crate::bootstrap::SecretRef;
@@ -44,16 +44,17 @@ impl<'a> SecretBearing<'a> {
     /// Calls `visit` on each secret-bearing field of `config`, at any depth.
     fn walk<E>(
         &self,
-        config: &mut Map<String, Value>,
+        config: &mut Map,
         declared: &[FieldRef<'_>],
         visit: &mut dyn FnMut(&str, &mut Value) -> Result<(), E>,
     ) -> Result<(), E> {
-        for (field, value) in config.iter_mut() {
+        for (key, value) in config.iter_mut() {
+            let field: &str = key;
             let property = declared.iter().find(|property| property.key() == field);
             let marked = property.is_some_and(FieldRef::is_sensitive);
             if marked || self.listed.iter().any(|name| name == field) {
                 visit(field, value)?;
-            } else if let Some(inner) = value.as_object_mut() {
+            } else if let Some(inner) = TryAsMut::<Map>::try_as_mut(value) {
                 let nested: Vec<FieldRef<'_>> = property
                     .map(|property| property.kind().fields().collect())
                     .unwrap_or_default();
@@ -64,11 +65,11 @@ impl<'a> SecretBearing<'a> {
     }
 
     /// `config` with each secret-bearing literal replaced by [`REDACTED`]; a reference stays.
-    pub fn redact(&self, config: &mut Map<String, Value>) {
+    pub fn redact(&self, config: &mut Map) {
         let shown: Result<(), std::convert::Infallible> =
             self.walk(config, &self.declared(), &mut |_, value| {
-                if value.is_string() {
-                    *value = Value::String(REDACTED.to_owned());
+                if TryAsRef::<str>::try_as_ref(value).is_some() {
+                    *value = Value::from(REDACTED);
                 }
                 Ok(())
             });
@@ -78,21 +79,21 @@ impl<'a> SecretBearing<'a> {
 
     /// Where a write sends [`REDACTED`] for a secret-bearing field, puts the literal `stored`
     /// holds there back, so a record read and written back loses nothing.
-    pub fn keep_redacted(&self, config: &mut Map<String, Value>, stored: &Map<String, Value>) {
-        let mut kept: Vec<(String, String)> = Vec::new();
+    pub fn keep_redacted(&self, config: &mut Map, stored: &Map) {
+        let mut kept: Vec<(String, Zeroizing<String>)> = Vec::new();
         let mut literals = stored.clone();
         let mut collect = |field: &str, value: &mut Value| -> Result<(), ()> {
-            if let Value::String(text) = value {
-                kept.push((field.to_owned(), std::mem::take(text)));
+            if let Some(text) = TryAsRef::<str>::try_as_ref(value) {
+                kept.push((field.to_owned(), Zeroizing::new(text.to_owned())));
             }
             Ok(())
         };
         let _ = self.walk(&mut literals, &self.declared(), &mut collect);
         let mut restore = |field: &str, value: &mut Value| -> Result<(), ()> {
-            if value.as_str() == Some(REDACTED)
+            if TryAsRef::<str>::try_as_ref(value) == Some(REDACTED)
                 && let Some((_, literal)) = kept.iter().find(|(name, _)| name == field)
             {
-                *value = Value::String(literal.clone());
+                *value = Value::from(literal.as_str());
             }
             Ok(())
         };
@@ -108,30 +109,30 @@ impl<'a> SecretBearing<'a> {
     /// field and never a value.
     pub fn resolve(
         &self,
-        config: &mut Map<String, Value>,
+        config: &mut Map,
         read: &dyn Fn(&SecretRef) -> Result<Zeroizing<String>, String>,
     ) -> Result<(), String> {
         self.walk(config, &self.declared(), &mut |field, value| {
-            if !value.is_object() {
+            if TryAsRef::<Map>::try_as_ref(value).is_none() {
                 return Ok(());
             }
-            let reference: SecretRef = crate::directorates::m::records::from_json(value)
+            let reference: SecretRef = crate::directorates::m::records::from_value(value)
                 .map_err(|_| format!("`{field}` is a credential: a secret reference"))?;
             let text = read(&reference).map_err(|why| format!("`{field}`: {why}"))?;
-            *value = Value::String(text.as_str().to_owned());
+            *value = Value::from(text.as_str());
             Ok(())
         })
     }
 
     /// The credential fields of `config` written as a literal, by name, for a weakening.
-    pub fn literals(&self, config: &Map<String, Value>) -> BTreeSet<String> {
+    pub fn literals(&self, config: &Map) -> BTreeSet<String> {
         let mut found = BTreeSet::new();
         let mut copy = config.clone();
         let _ = self.walk(
             &mut copy,
             &self.declared(),
             &mut |field, value| -> Result<(), ()> {
-                if value.is_string() {
+                if TryAsRef::<str>::try_as_ref(value).is_some() {
                     found.insert(field.to_owned());
                 }
                 Ok(())
@@ -149,16 +150,27 @@ mod tests {
 
     const PLANTED: &str = "hunter2-planted";
 
-    fn config() -> Map<String, Value> {
-        json!({
+    fn map_of(value: serde_json::Value) -> Map {
+        let value: Value = guatiao_serde::from_serde(value).unwrap();
+        TryAsRef::<Map>::try_as_ref(&value).cloned().unwrap()
+    }
+
+    fn config() -> Map {
+        map_of(json!({
             "url": "ldaps://dc",
             "bind_password": PLANTED,
             "inner": { "token": PLANTED, "name": "x" },
             "ref_password": { "provider": "file", "key": "ldap-bind" },
-        })
-        .as_object()
-        .unwrap()
-        .clone()
+        }))
+    }
+
+    /// The text at a dotted path of `config`.
+    fn text<'a>(config: &'a Map, path: &str) -> Option<&'a str> {
+        let mut at: &Value = config.get(path.split('.').next()?)?;
+        for key in path.split('.').skip(1) {
+            at = TryAsRef::<Map>::try_as_ref(at)?.get(key)?;
+        }
+        TryAsRef::<str>::try_as_ref(at)
     }
 
     fn listed() -> Vec<String> {
@@ -184,12 +196,12 @@ mod tests {
         };
         let mut shown = config();
         bearing.redact(&mut shown);
-        assert_eq!(shown["bind_password"], REDACTED);
-        assert_eq!(shown["inner"]["token"], REDACTED);
-        assert_eq!(shown["inner"]["name"], "x");
-        assert_eq!(shown["url"], "ldaps://dc");
-        assert_eq!(shown["ref_password"], config()["ref_password"]);
-        assert!(!Value::Object(shown).to_string().contains(PLANTED));
+        assert_eq!(text(&shown, "bind_password"), Some(REDACTED));
+        assert_eq!(text(&shown, "inner.token"), Some(REDACTED));
+        assert_eq!(text(&shown, "inner.name"), Some("x"));
+        assert_eq!(text(&shown, "url"), Some("ldaps://dc"));
+        assert_eq!(shown.get("ref_password"), config().get("ref_password"));
+        assert!(!format!("{:?}", Value::from(shown)).contains(PLANTED));
     }
 
     #[test]
@@ -201,9 +213,9 @@ mod tests {
         };
         let mut shown = config();
         bearing.redact(&mut shown);
-        assert_eq!(shown["inner"]["name"], REDACTED);
+        assert_eq!(text(&shown, "inner.name"), Some(REDACTED));
         // `bind_password` is named by neither: shown as written.
-        assert_eq!(shown["bind_password"], PLANTED);
+        assert_eq!(text(&shown, "bind_password"), Some(PLANTED));
         assert_eq!(
             bearing.literals(&config()).into_iter().collect::<Vec<_>>(),
             ["name"]
@@ -219,16 +231,16 @@ mod tests {
         };
         let mut sent = config();
         bearing.redact(&mut sent);
-        sent.insert("url".to_owned(), json!("ldaps://other"));
+        sent.set("url", "ldaps://other");
         bearing.keep_redacted(&mut sent, &config());
-        assert_eq!(sent["bind_password"], PLANTED);
-        assert_eq!(sent["inner"]["token"], PLANTED);
-        assert_eq!(sent["url"], "ldaps://other");
+        assert_eq!(text(&sent, "bind_password"), Some(PLANTED));
+        assert_eq!(text(&sent, "inner.token"), Some(PLANTED));
+        assert_eq!(text(&sent, "url"), Some("ldaps://other"));
         // A new literal replaces the old; a reference replaces a literal.
         let mut changed = config();
-        changed.insert("bind_password".to_owned(), json!("new-one"));
+        changed.set("bind_password", "new-one");
         bearing.keep_redacted(&mut changed, &config());
-        assert_eq!(changed["bind_password"], "new-one");
+        assert_eq!(text(&changed, "bind_password"), Some("new-one"));
     }
 
     #[test]
@@ -239,9 +251,9 @@ mod tests {
             listed: &list,
         };
         let mut built = config();
-        built.insert(
-            "bind_password".to_owned(),
-            json!({ "provider": "file", "key": "ldap-bind" }),
+        built.set(
+            "bind_password",
+            map_of(json!({ "provider": "file", "key": "ldap-bind" })),
         );
         let read = |reference: &SecretRef| -> Result<Zeroizing<String>, String> {
             match reference {
@@ -252,19 +264,19 @@ mod tests {
             }
         };
         bearing.resolve(&mut built, &read).unwrap();
-        assert_eq!(built["bind_password"], "from-the-file");
-        assert_eq!(built["ref_password"], "from-the-file");
+        assert_eq!(text(&built, "bind_password"), Some("from-the-file"));
+        assert_eq!(text(&built, "ref_password"), Some("from-the-file"));
         // The literal in `inner.token` stays as written.
-        assert_eq!(built["inner"]["token"], PLANTED);
+        assert_eq!(text(&built, "inner.token"), Some(PLANTED));
 
         let mut bad = config();
-        bad.insert("bind_password".to_owned(), json!({ "nonsense": 1 }));
+        bad.set("bind_password", map_of(json!({ "nonsense": 1 })));
         let refused = bearing.resolve(&mut bad, &read).unwrap_err();
         assert!(refused.contains("bind_password"), "{refused}");
         let mut missing = config();
-        missing.insert(
-            "bind_password".to_owned(),
-            json!({ "provider": "file", "key": "other" }),
+        missing.set(
+            "bind_password",
+            map_of(json!({ "provider": "file", "key": "other" })),
         );
         let refused = bearing.resolve(&mut missing, &read).unwrap_err();
         assert!(

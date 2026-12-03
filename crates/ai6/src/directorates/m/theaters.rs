@@ -981,12 +981,15 @@ impl Theaters {
     /// The Theaters of `theater` records, each the keys of a `[theater.<id>]` table, as a
     /// configuration provider holds them.
     pub(crate) fn from_records(
-        records: impl IntoIterator<Item = (String, serde_json::Value)>,
+        records: impl IntoIterator<Item = (String, crate::directorates::m::config::StoredRecord)>,
     ) -> Result<Self, TheaterError> {
-        let theater: serde_json::Map<String, serde_json::Value> = records.into_iter().collect();
-        let document = guatiao_serde::from_serde(serde_json::json!({ "theater": theater }))
-            .map_err(|e: serde_json::Error| TheaterError(e.to_string()))?;
-        Self::from_value(&document)
+        let mut theater = guatiao::Map::new();
+        for (key, definition) in records {
+            theater.set(&key, definition.value().clone());
+        }
+        let mut document = guatiao::Map::new();
+        document.set("theater", theater);
+        Self::from_value(&document.into())
     }
 
     /// The Theaters of a document read into guatiao's value, whatever format it came in: the one
@@ -1402,14 +1405,14 @@ keepalive_max = 9
         let theaters = Theaters::from_records([
             (
                 "lab".to_owned(),
-                serde_json::json!({
+                crate::directorates::m::config::stored::json!({
                     "access": {"transport": {"provider": "mock-box", "config": mixed_settings()}},
                     "labels": {"os": "linux"}
                 }),
             ),
             (
                 "maker".to_owned(),
-                serde_json::json!({
+                crate::directorates::m::config::stored::json!({
                     "access": {"ephemeral": {
                         "provider": "container",
                         "config": {"image": "fedora:44", "run_args": ["--cpus", "2"], "limit": 4096},

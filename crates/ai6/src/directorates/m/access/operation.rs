@@ -28,19 +28,21 @@ pub struct OperationAccess {
 }
 
 impl OperationAccess {
-    /// Reads the JSON form of a record.
+    /// Reads a record.
     ///
     /// # Errors
     ///
-    /// Returns an error when the value is not the record format.
-    pub fn from_json(value: &serde_json::Value) -> Result<Self, AccessPolicyError> {
-        Self::deserialize(value)
+    /// Returns an error when the record is not the Operation access format.
+    pub fn from_record(
+        record: &crate::directorates::m::config::StoredRecord,
+    ) -> Result<Self, AccessPolicyError> {
+        guatiao_serde::adapt::from_value(record.value())
             .map_err(|error| AccessPolicyError(format!("invalid Operation access: {error}")))
     }
 
-    /// The JSON form of the record a configuration provider stores.
-    pub fn to_json(&self) -> serde_json::Value {
-        serde_json::to_value(self).unwrap_or(serde_json::Value::Null)
+    /// The record a configuration provider stores.
+    pub fn to_record(&self) -> crate::directorates::m::config::StoredRecord {
+        crate::directorates::m::config::StoredRecord::from_serde(self).unwrap_or_default()
     }
 }
 

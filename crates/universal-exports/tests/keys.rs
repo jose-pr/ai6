@@ -264,7 +264,7 @@ async fn serve(with_keys: bool) -> Harness {
             ConfigRecord::Access,
             &ConfigScope::Global,
             "settings",
-            &policy(true).to_json(),
+            &policy(true).to_record(),
         )
         .unwrap();
     let registry = FileRegistry::open(dir.path().join("registry"));
@@ -578,7 +578,7 @@ async fn a_key_loses_what_its_person_loses() {
         .put(ConfigRecord::Access, &ConfigScope::Global, "settings", &{
             let mut without = policy(false);
             without.rules.retain(|rule| rule.subject != "account:alice");
-            without.to_json()
+            without.to_record()
         })
         .unwrap();
     h.live.apply(&h.provider.load("").unwrap());

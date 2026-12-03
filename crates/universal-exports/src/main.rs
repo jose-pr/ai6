@@ -1,19 +1,16 @@
 //! Universal Exports gateway command.
 
 use ai6::station::settings_status::{SettingsNotice, log};
-use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ai6::guatiao::{ToValue, Value};
+use ai6::guatiao::Value;
 use ai6::{Authenticator, Authorizer, ConfigProvider, Directory, UnexRecord};
 use clap::Parser;
 use coqui_access_kit::CacheOptions;
-use guatiao::value::Number;
-use serde_json::Value as JsonValue;
 use universal_exports::{
     AccessProviders, AssistantConfig, EitherAuthorizer, Gateway, GatewayConfig, GatewayLimits,
     KeyProvider, LiveAccess, LiveSignIn, LoginLimits, SignInLoader, ViewLimits, nothing_offered,
@@ -1008,7 +1005,7 @@ impl SignInLoader for PluginPolicies {
     ) -> Result<Arc<dyn ai6::directorates::m::access::SignInPolicy>, String> {
         let value = config
             .map(|object| {
-                json_to_provider_value(JsonValue::Object(object.0.clone()), 0, self.depth)
+                within_depth(object.value(), 0, self.depth).map(|()| object.value().clone())
             })
             .transpose()?;
         if let Some(value) = &value {
@@ -1313,17 +1310,20 @@ fn provider_config(
     value: &Option<ai6::ProviderConfig>,
 ) -> Result<Option<Value>, String> {
     value
-        .clone()
-        .map(|object| {
-            let mut map = object.into_inner();
-            ai6::directorates::m::provider_secrets::SecretBearing {
-                schema: plugins.config_schema(provider),
-                listed: &record.secret_fields,
+        .as_ref()
+        .map(|settings| {
+            let mut built = settings.value().clone();
+            if let Some(map) = ai6::guatiao::TryAsMut::<ai6::guatiao::Map>::try_as_mut(&mut built) {
+                ai6::directorates::m::provider_secrets::SecretBearing {
+                    schema: plugins.config_schema(provider),
+                    listed: &record.secret_fields,
+                }
+                .resolve(map, &|reference| {
+                    read_reference(plugins, catalog, reference)
+                })?;
             }
-            .resolve(&mut map, &|reference| {
-                read_reference(plugins, catalog, reference)
-            })?;
-            json_to_provider_value(JsonValue::Object(map), 0, record.provider_config_depth)
+            within_depth(&built, 0, record.provider_config_depth)?;
+            Ok(built)
         })
         .transpose()
 }
@@ -1365,50 +1365,23 @@ fn read_reference(
         })
 }
 
-fn json_to_provider_value(
-    value: JsonValue,
-    depth: usize,
-    most: ai6::Limit,
-) -> Result<Value, String> {
+/// Whether `value` nests no deeper than `most` values; the error names the bound.
+fn within_depth(value: &Value, depth: usize, most: ai6::Limit) -> Result<(), String> {
     if !most.allows(depth) {
         return Err(format!(
             "provider configuration exceeds {most} nested values"
         ));
     }
-    match value {
-        JsonValue::Null => encode_provider_value(&()),
-        JsonValue::Bool(value) => encode_provider_value(&value),
-        JsonValue::Number(value) => {
-            let number = Number::new(&value.to_string())
-                .map_err(|_| "provider configuration contains an invalid number".to_owned())?;
-            encode_provider_value(&number)
+    if let Some(items) = ai6::guatiao::TryAsRef::<ai6::guatiao::List>::try_as_ref(value) {
+        for item in items.iter() {
+            within_depth(item, depth + 1, most)?;
         }
-        JsonValue::String(value) => {
-            // A credential read from a reference is wiped once it is handed over.
-            let value = ai6::directorates::m::provider_secrets::Zeroizing::new(value);
-            encode_provider_value(&*value)
-        }
-        JsonValue::Array(values) => {
-            let mut converted = VecDeque::with_capacity(values.len());
-            for value in values {
-                converted.push_back(json_to_provider_value(value, depth + 1, most)?);
-            }
-            encode_provider_value(&converted)
-        }
-        JsonValue::Object(values) => {
-            let mut converted = BTreeMap::new();
-            for (key, value) in values {
-                converted.insert(key, json_to_provider_value(value, depth + 1, most)?);
-            }
-            encode_provider_value(&converted)
+    } else if let Some(entries) = ai6::guatiao::TryAsRef::<ai6::guatiao::Map>::try_as_ref(value) {
+        for entry in entries.iter() {
+            within_depth(entry.value(), depth + 1, most)?;
         }
     }
-}
-
-fn encode_provider_value(value: &impl ToValue) -> Result<Value, String> {
-    value
-        .to_value()
-        .map_err(|_| "provider configuration could not be represented".to_owned())
+    Ok(())
 }
 
 /// Resolves at Ctrl-C, or on unix at SIGTERM, which a service manager stops the gateway with.
@@ -1501,6 +1474,7 @@ mod tests {
 
     use super::*;
     use clap::CommandFactory;
+    use std::collections::BTreeMap;
 
     #[test]
     fn a_stored_record_the_gateway_cannot_read_is_left_out_and_reported_degraded() {
@@ -1729,36 +1703,19 @@ assistant_agent = \"second\"
     }
 
     #[test]
-    fn provider_configs_convert_json_objects_to_guatiao_values() {
-        use ai6::guatiao::FromValue;
-
-        let value = json_to_provider_value(
-            serde_json::json!({"path": "accounts.toml", "enabled": true, "nested": [1, true, null]}),
-            0,
-            ai6::Limit::at(64),
-        )
-        .unwrap();
-        let fields = BTreeMap::<String, Value>::from_value(&value).unwrap();
-        assert_eq!(
-            String::from_value(&fields["path"]).unwrap(),
-            "accounts.toml"
-        );
-        assert!(bool::from_value(&fields["enabled"]).unwrap());
-        let nested = VecDeque::<Value>::from_value(&fields["nested"]).unwrap();
-        assert_eq!(nested.len(), 3);
-        assert_eq!(i64::from_value(&nested[0]).unwrap(), 1);
-    }
-
-    #[test]
     fn provider_config_rejects_more_than_sixty_four_nested_values() {
-        let mut nested = serde_json::Value::Null;
+        let mut nested = Value::null();
         for _ in 0..=64 {
-            nested = serde_json::Value::Array(vec![nested]);
+            let mut list = ai6::guatiao::List::new();
+            list.push(nested);
+            nested = list.into();
         }
-        let value = serde_json::json!({ "nested": nested });
-        let error = json_to_provider_value(value.clone(), 0, ai6::Limit::at(64)).unwrap_err();
+        let mut map = ai6::guatiao::Map::new();
+        map.set("nested", nested);
+        let value = Value::from(map);
+        let error = within_depth(&value, 0, ai6::Limit::at(64)).unwrap_err();
         assert!(error.contains("64 nested values"), "{error}");
-        assert!(json_to_provider_value(value, 0, ai6::Limit::UNBOUNDED).is_ok());
+        assert!(within_depth(&value, 0, ai6::Limit::UNBOUNDED).is_ok());
     }
 
     #[test]

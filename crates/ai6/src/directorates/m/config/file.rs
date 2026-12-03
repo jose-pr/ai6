@@ -5,16 +5,18 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use guatiao::{List, Map, TryAsMut, TryAsRef, Value};
 use sha2::{Digest, Sha256};
 
 use super::{
     ConfigDefinitions, ConfigProvider, ConfigRecord, ConfigRevision, ConfigScope, ConfigSnapshot,
-    Layer, RENAMED_FILES, assemble, assemble_loading, check_placement, conflict, merged,
-    provider_limits, unknown_table,
+    Layer, RENAMED_FILES, StoredRecord, assemble, assemble_loading, check_placement, conflict,
+    merged, provider_limits, unknown_table,
 };
 use crate::bootstrap::format::{self, EXTENSIONS, Format};
 use crate::directorates::m::roster::{RosterError, RosterErrorKind, error, error_of};
 use crate::directorates::registry::store::replace_file;
+use crate::provider_settings::in_key_order;
 
 /// The directory of a Station's own family files under the provider's root.
 const STATIONS_DIR: &str = "stations";
@@ -185,13 +187,12 @@ fn read_family(
     let in_file = |reason: &dyn std::fmt::Display| error(format!("{}: {reason}", path.display()));
     let text = fs::read_to_string(path).map_err(|failure| unavailable(path, &failure))?;
     let document = format::parse(path, &text).map_err(|reason| in_file(&reason))?;
-    let mut document = serde_json::to_value(guatiao_serde::Serializable::from(&document))
-        .map_err(|reason| in_file(&reason))?;
     // A record says the same whichever format wrote it; TOML's writer alone moves sub-tables last.
-    document.sort_all_objects();
-    let serde_json::Value::Object(document) = document else {
+    let document = in_key_order(&document);
+    let Some(document) = TryAsRef::<Map>::try_as_ref(&document) else {
         return Err(in_file(&"the document is not a table"));
     };
+    let stored = |value: &Value| StoredRecord::from_value(value).map_err(|reason| in_file(&reason));
     if let Some(record) = ConfigRecord::ALL
         .into_iter()
         .find(|record| record.file() == stem && record.is_whole_file())
@@ -199,29 +200,33 @@ fn read_family(
         check_placement(record, scope, ConfigRecord::SINGLETON_KEY, &path.display())?;
         layer.entry(record).or_default().insert(
             ConfigRecord::SINGLETON_KEY.to_owned(),
-            serde_json::Value::Object(document),
+            stored(&document.clone().into())?,
         );
         return Ok(());
     }
     if stem == ConfigRecord::Plugin.file() {
         let records = layer.entry(ConfigRecord::Plugin).or_default();
-        for (name, value) in document {
-            let serde_json::Value::Array(libraries) = value.clone() else {
+        for entry in document.iter() {
+            let name = entry.key();
+            let Some(libraries) = TryAsRef::<List>::try_as_ref(entry.value()) else {
                 return Err(in_file(&format!("unknown key `{name}`")));
             };
             if name != "library" {
                 return Err(in_file(&format!("unknown key `{name}`")));
             }
-            for library in libraries {
-                let serde_json::Value::Object(mut library) = library else {
+            for library in libraries.iter() {
+                let Some(mut library) = TryAsRef::<Map>::try_as_ref(library).cloned() else {
                     return Err(in_file(&"a [[library]] entry is not a table"));
                 };
-                let Some(serde_json::Value::String(file)) = library.remove("file") else {
+                let file = library
+                    .remove("file")
+                    .and_then(|file| <&str>::try_from(&file).ok().map(str::to_owned));
+                let Some(file) = file else {
                     return Err(in_file(&"a [[library]] entry names no file"));
                 };
                 check_placement(ConfigRecord::Plugin, scope, &file, &path.display())?;
                 if records
-                    .insert(file.clone(), serde_json::Value::Object(library))
+                    .insert(file.clone(), stored(&library.into())?)
                     .is_some()
                 {
                     return Err(in_file(&format!("library {file:?} is given twice")));
@@ -230,25 +235,24 @@ fn read_family(
         }
         return Ok(());
     }
-    for (name, value) in document {
-        let record = ConfigRecord::from_name(&name)
+    for entry in document.iter() {
+        let (name, value) = (entry.key(), entry.value());
+        let record = ConfigRecord::from_name(name)
             .filter(|record| record.file() == stem)
-            .ok_or_else(|| in_file(&unknown_table(&name)))?;
+            .ok_or_else(|| in_file(&unknown_table(name)))?;
         let records = layer.entry(record).or_default();
-        if record.is_singleton() {
-            if !value.is_object() {
-                return Err(in_file(&format!("`{name}` is not a table")));
-            }
-            check_placement(record, scope, ConfigRecord::SINGLETON_KEY, &path.display())?;
-            records.insert(ConfigRecord::SINGLETON_KEY.to_owned(), value);
-            continue;
-        }
-        let serde_json::Value::Object(entries) = value else {
+        let Some(entries) = TryAsRef::<Map>::try_as_ref(value) else {
             return Err(in_file(&format!("`{name}` is not a table")));
         };
-        for (key, definition) in entries {
-            check_placement(record, scope, &key, &path.display())?;
-            records.insert(key, definition);
+        if record.is_singleton() {
+            check_placement(record, scope, ConfigRecord::SINGLETON_KEY, &path.display())?;
+            records.insert(ConfigRecord::SINGLETON_KEY.to_owned(), stored(value)?);
+            continue;
+        }
+        for entry in entries.iter() {
+            let key = entry.key();
+            check_placement(record, scope, key, &path.display())?;
+            records.insert(key.to_owned(), stored(entry.value())?);
         }
     }
     Ok(())
@@ -312,18 +316,16 @@ fn without_toml_table(text: &str, target: &[String]) -> String {
 
 /// A document's table of records with those that hold nothing taken away, so `[agent]` left with
 /// no Agent reads the same as no `[agent]` at all.
-fn without_empty_families(
-    document: &serde_json::Map<String, serde_json::Value>,
-) -> serde_json::Map<String, serde_json::Value> {
-    let empty = |value: &serde_json::Value| {
-        value.as_object().is_some_and(serde_json::Map::is_empty)
-            || value.as_array().is_some_and(Vec::is_empty)
+fn without_empty_families(document: &Map) -> Map {
+    let empty = |value: &Value| {
+        TryAsRef::<Map>::try_as_ref(value).is_some_and(Map::is_empty)
+            || TryAsRef::<List>::try_as_ref(value).is_some_and(|list| list.is_empty())
     };
-    document
-        .iter()
-        .filter(|(_, value)| !empty(value))
-        .map(|(name, value)| (name.clone(), value.clone()))
-        .collect()
+    let mut kept = Map::new();
+    for entry in document.iter().filter(|entry| !empty(entry.value())) {
+        kept.set(entry.key(), entry.value().clone());
+    }
+    kept
 }
 
 impl FileProvider {
@@ -338,15 +340,11 @@ impl FileProvider {
     ) -> Result<String, RosterError> {
         let in_file =
             |reason: &dyn std::fmt::Display| error(format!("{}: {reason}", path.display()));
-        let read = |text: &str| -> Result<serde_json::Map<String, serde_json::Value>, RosterError> {
+        let read = |text: &str| -> Result<Map, RosterError> {
             let document = format::parse(path, text).map_err(|reason| in_file(&reason))?;
-            let mut document = serde_json::to_value(guatiao_serde::Serializable::from(&document))
-                .map_err(|reason| in_file(&reason))?;
-            document.sort_all_objects();
-            match document {
-                serde_json::Value::Object(document) => Ok(document),
-                _ => Err(in_file(&"the document is not a table")),
-            }
+            TryAsRef::<Map>::try_as_ref(&in_key_order(&document))
+                .cloned()
+                .ok_or_else(|| in_file(&"the document is not a table"))
         };
         let mut wanted = read(text)?;
         let name = if record == ConfigRecord::Plugin {
@@ -356,14 +354,22 @@ impl FileProvider {
         };
         let mut target = vec![name.to_owned()];
         if record == ConfigRecord::Plugin {
-            if let Some(serde_json::Value::Array(libraries)) = wanted.get_mut(name) {
-                libraries
-                    .retain(|library| library.get("file").and_then(|f| f.as_str()) != Some(key));
+            if let Some(libraries) = wanted.get(name).and_then(TryAsRef::<List>::try_as_ref) {
+                let mut kept = List::new();
+                for library in libraries.iter().filter(|library| {
+                    TryAsRef::<Map>::try_as_ref(*library)
+                        .and_then(|library| library.get("file"))
+                        .and_then(|file| <&str>::try_from(file).ok())
+                        != Some(key)
+                }) {
+                    kept.push(library.clone());
+                }
+                wanted.set(name, kept);
             }
         } else if record.is_singleton() {
             wanted.remove(name);
         } else {
-            if let Some(serde_json::Value::Object(records)) = wanted.get_mut(name) {
+            if let Some(records) = wanted.get_mut(name).and_then(TryAsMut::<Map>::try_as_mut) {
                 records.remove(key);
             }
             target.push(key.to_owned());
@@ -391,8 +397,9 @@ impl FileProvider {
                 return Ok(edited);
             }
         }
-        let rewritten = format::to_string(format, &serde_json::Value::Object(wanted.clone()))
-            .map_err(|reason| in_file(&reason))?;
+        let document =
+            StoredRecord::from_value(&wanted.clone().into()).map_err(|reason| in_file(&reason))?;
+        let rewritten = format::to_string(format, &document).map_err(|reason| in_file(&reason))?;
         let rewritten = format!("{first}{rewritten}");
         if same(&rewritten) {
             Ok(rewritten)
@@ -541,6 +548,7 @@ impl ConfigProvider for FileProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::directorates::m::config::stored::rec;
 
     fn write(dir: &Path, name: &str, text: &str) {
         fs::create_dir_all(dir).unwrap();
@@ -793,7 +801,9 @@ env = \"DAVE_KEY\"
                 .records,
             [(
                 ConfigRecord::SINGLETON_KEY.to_owned(),
-                serde_json::json!({"allow_elevated": true, "shared": {"ops": {"repo": "/srv/ops.git"}}})
+                rec(
+                    serde_json::json!({"allow_elevated": true, "shared": {"ops": {"repo": "/srv/ops.git"}}})
+                )
             )]
         );
         let agents = provider.definitions(ConfigRecord::Agent, &global).unwrap();
@@ -803,11 +813,16 @@ env = \"DAVE_KEY\"
             agents.records,
             [(
                 "007".to_owned(),
-                serde_json::json!({"handler": "mock-agent", "priority": 5})
+                rec(serde_json::json!({"handler": "mock-agent", "priority": 5}))
             )]
         );
         let refused = provider
-            .put(ConfigRecord::Agent, &global, "008", &serde_json::json!({}))
+            .put(
+                ConfigRecord::Agent,
+                &global,
+                "008",
+                &rec(serde_json::json!({})),
+            )
             .unwrap_err();
         assert_eq!(refused.kind(), RosterErrorKind::ReadOnly);
         let refused = provider

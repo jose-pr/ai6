@@ -14,7 +14,12 @@ use std::time::{Duration, Instant};
 use ai6::directorates::m::config::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
 use ai6::directorates::registry::sql::SqlRegistry;
 use ai6::{AuditStore, HeadquartersLease, Limited, RosterErrorKind, StationStore};
-use serde_json::json;
+/// A record from a JSON literal.
+macro_rules! json {
+    ($($json:tt)+) => {
+        ai6::StoredRecord::from_serde(&serde_json::json!($($json)+)).unwrap()
+    };
+}
 
 const POSTGRES_URL_ENV: &str = "AI6_TEST_POSTGRES_URL";
 /// Short, so the takeover comes quickly, and still several scheduler ticks long.

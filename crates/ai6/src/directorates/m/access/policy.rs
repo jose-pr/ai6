@@ -169,13 +169,16 @@ impl AccessPolicy {
             .map_err(|error| AccessPolicyError(format!("invalid access policy: {error}")))
     }
 
-    /// Reads a policy from the JSON form of its record.
+    /// Reads a policy from its record.
     ///
     /// # Errors
     ///
-    /// Returns an error when the value is not the policy format.
-    pub fn from_json(value: &serde_json::Value) -> Result<Self, AccessPolicyError> {
-        crate::directorates::m::records::from_json(value)
+    /// Returns an error when the record is not the policy format.
+    pub fn from_record(
+        record: &crate::directorates::m::config::StoredRecord,
+    ) -> Result<Self, AccessPolicyError> {
+        record
+            .read()
             .map_err(|reason| AccessPolicyError(format!("invalid access policy: {reason}")))
     }
 
@@ -189,9 +192,9 @@ impl AccessPolicy {
         }
     }
 
-    /// The JSON form of the record a configuration provider stores.
-    pub fn to_json(&self) -> serde_json::Value {
-        serde_json::to_value(self).unwrap_or(serde_json::Value::Null)
+    /// The record a configuration provider stores.
+    pub fn to_record(&self) -> crate::directorates::m::config::StoredRecord {
+        crate::directorates::m::config::StoredRecord::from_serde(self).unwrap_or_default()
     }
 
     /// The Operation actions an Operation's roles may hold: `delegable`, else

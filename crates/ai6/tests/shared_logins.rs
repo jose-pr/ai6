@@ -207,11 +207,12 @@ fn a_login_renews_on_one_station_then_on_the_other(location: &str) {
             ConfigRecord::Station,
             &ConfigScope::Global,
             ConfigRecord::SINGLETON_KEY,
-            &json!({
+            &ai6::StoredRecord::from_serde(&json!({
                 "roles": ["control"],
                 "scheduler": {"check_in": 1, "interval": 1},
                 "accounts": {"renew_every": 1, "renew_within": 3600, "renew_lease": 30},
-            }),
+            }))
+            .unwrap(),
         )
         .unwrap();
     config
@@ -219,7 +220,7 @@ fn a_login_renews_on_one_station_then_on_the_other(location: &str) {
             ConfigRecord::Pool,
             &ConfigScope::Global,
             "fake",
-            &json!({
+            &ai6::StoredRecord::from_serde(&json!({
                 "handler": "mock-agent",
                 "account": {"shared": {
                     "kind": "harness-login",
@@ -229,7 +230,8 @@ fn a_login_renews_on_one_station_then_on_the_other(location: &str) {
                     ],
                     "renew_env": {PROVIDER_ENV: provider_file.to_str().unwrap()},
                 }},
-            }),
+            }))
+            .unwrap(),
         )
         .unwrap();
 

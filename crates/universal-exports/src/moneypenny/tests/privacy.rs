@@ -83,7 +83,7 @@ async fn pages_a_public_link_needs_no_sign_in_serves_no_feed_and_stops_when_turn
                 ConfigRecord::Assistant,
                 &ConfigScope::Global,
                 "settings",
-                &json!({"pages": pages}),
+                &crate::rec(json!({"pages": pages})),
             )
             .unwrap();
     };

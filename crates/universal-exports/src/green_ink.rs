@@ -1269,7 +1269,7 @@ mod tests {
                 ConfigRecord::Operation,
                 &ConfigScope::Global,
                 "G",
-                &serde_json::json!({ "green_ink": { "approval_ttl_secs": 7200 } }),
+                &crate::rec(serde_json::json!({ "green_ink": { "approval_ttl_secs": 7200 } })),
             )
             .unwrap();
         let served = crate::controls::tests::served_with_roster(ROLES, Some(source)).await;

@@ -200,7 +200,7 @@ async fn a_library_a_station_found_is_approved_by_whoever_holds_plugin_manage_an
             .records
             .into_iter()
             .find(|(key, _)| key == file)
-            .map(|(_, definition)| definition)
+            .map(|(_, definition)| serde_json::to_value(definition).unwrap())
     };
     let approve = |token: String, body: serde_json::Value| {
         let served = &served;
@@ -281,7 +281,7 @@ async fn a_library_a_station_found_is_approved_by_whoever_holds_plugin_manage_an
             ConfigRecord::Plugin,
             &station(),
             "ai6_plain.dll",
-            &json!({"pin": old_digest}),
+            &crate::rec(json!({"pin": old_digest})),
         )
         .unwrap();
     let stale = approve(served.operator.clone(), plain(true, Some(&revision))).await;
@@ -298,7 +298,7 @@ async fn a_library_a_station_found_is_approved_by_whoever_holds_plugin_manage_an
             ConfigRecord::Plugin,
             &ConfigScope::Global,
             "ai6_plain.dll",
-            &json!({"pin": old_digest, "publisher": key}),
+            &crate::rec(json!({"pin": old_digest, "publisher": key})),
         )
         .unwrap();
     let held: serde_json::Value = approve(served.operator.clone(), plain(false, None))
@@ -332,7 +332,7 @@ async fn a_library_a_station_found_is_approved_by_whoever_holds_plugin_manage_an
             ConfigRecord::Plugin,
             &station(),
             "ai6_plain.dll",
-            &json!({"pin": old_digest, "reach": ["ai6_source", "ai6_secret"]}),
+            &crate::rec(json!({"pin": old_digest, "reach": ["ai6_source", "ai6_secret"]})),
         )
         .unwrap();
     let held: serde_json::Value = approve(served.operator.clone(), plain(false, None))
@@ -400,7 +400,7 @@ async fn a_library_a_station_found_is_approved_by_whoever_holds_plugin_manage_an
             ConfigRecord::Plugin,
             &ConfigScope::Global,
             "ai6_base.dll",
-            &json!({"publisher": key}),
+            &crate::rec(json!({"publisher": key})),
         )
         .unwrap();
     let held: serde_json::Value = approve(served.operator.clone(), signed(false, None, None))

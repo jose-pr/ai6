@@ -252,7 +252,7 @@ pub struct EffectiveOperation {
     pub operation_id: String,
     pub lineage: Vec<String>,                                   // ancestors, nearest first
     pub inherit: bool,
-    pub definition: serde_json::Map<String, serde_json::Value>, // layered, before presets and defaults
+    pub definition: ai6::StoredRecord,                          // layered, before presets and defaults
     pub origins: BTreeMap<String, String>,                      // dotted key -> Operation that wrote it
     pub revision: String,
 }

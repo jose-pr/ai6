@@ -269,7 +269,7 @@ fn every_family_reads_alike_from_a_directory_and_sqlite() {
             &[(
                 ai6::ConfigRecord::Station,
                 "settings".to_owned(),
-                serde_json::json!({"roles": []}),
+                ai6::StoredRecord::from_serde(&serde_json::json!({"roles": []})).unwrap(),
             )],
         )
         .unwrap_err();

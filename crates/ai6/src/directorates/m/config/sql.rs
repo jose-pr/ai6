@@ -7,7 +7,8 @@ use std::io;
 
 use super::{
     ConfigDefinitions, ConfigProvider, ConfigRecord, ConfigRevision, ConfigScope, ConfigSnapshot,
-    Layer, RENAMED_TABLES, assemble, assemble_loading, check_placement, conflict, merged,
+    Layer, RENAMED_TABLES, StoredRecord, assemble, assemble_loading, check_placement, conflict,
+    merged,
 };
 use crate::directorates::m::roster::{RosterError, RosterErrorKind, error, error_of};
 use crate::directorates::registry::sql::SqlOptions;
@@ -81,7 +82,7 @@ fn layers(records: &Records) -> Result<BTreeMap<ConfigScope, Layer>, RosterError
         let scope = ConfigScope::parse(scope)
             .ok_or_else(|| error(format!("{SOURCE}: {record} {key:?}: scope {scope:?}")))?;
         check_placement(*record, &scope, key, &SOURCE)?;
-        let definition = serde_json::from_str::<serde_json::Value>(text)
+        let definition = StoredRecord::from_text(text)
             .map_err(|reason| error(format!("{SOURCE}: {record} {key:?}: {reason}")))?;
         layers
             .entry(scope)
@@ -245,7 +246,7 @@ impl SqlProvider {
     fn store_all(
         &self,
         scope: &ConfigScope,
-        records: &[(ConfigRecord, String, serde_json::Value)],
+        records: &[(ConfigRecord, String, StoredRecord)],
         keep: bool,
     ) -> Result<Option<ConfigRevision>, RosterError> {
         for (record, key, definition) in records {
@@ -271,7 +272,7 @@ impl SqlProvider {
                     &[
                         scope_text.clone().into(),
                         key.as_str().into(),
-                        definition.to_string().into(),
+                        definition.text().into(),
                         revision.into(),
                     ],
                 )? > 0;
@@ -340,7 +341,7 @@ impl ConfigProvider for SqlProvider {
             .into_iter()
             .filter(|(scope, _, _)| *scope == wanted)
             .map(|(_, key, text)| {
-                serde_json::from_str::<serde_json::Value>(&text)
+                StoredRecord::from_text(&text)
                     .map(|definition| (key.clone(), definition))
                     .map_err(|reason| error(format!("{SOURCE}: {record} {key:?}: {reason}")))
             })
@@ -357,7 +358,7 @@ impl ConfigProvider for SqlProvider {
         record: ConfigRecord,
         scope: &ConfigScope,
         key: &str,
-        definition: &serde_json::Value,
+        definition: &StoredRecord,
     ) -> Result<ConfigRevision, RosterError> {
         if key.trim().is_empty() || !definition.is_object() {
             return Err(error(format!(
@@ -365,7 +366,7 @@ impl ConfigProvider for SqlProvider {
             )));
         }
         check_placement(record, scope, key, &SOURCE)?;
-        let text = definition.to_string();
+        let text = definition.text();
         let sql = format!(
             "INSERT INTO {} (scope, key, definition, revision) VALUES ($1, $2, $3, $4) \
              ON CONFLICT (scope, key) DO UPDATE SET definition = excluded.definition, \
@@ -392,8 +393,8 @@ impl ConfigProvider for SqlProvider {
         record: ConfigRecord,
         scope: &ConfigScope,
         key: &str,
-        expected: Option<&serde_json::Value>,
-        definition: &serde_json::Value,
+        expected: Option<&StoredRecord>,
+        definition: &StoredRecord,
     ) -> Result<ConfigRevision, RosterError> {
         if key.trim().is_empty() || !definition.is_object() {
             return Err(error(format!(
@@ -401,7 +402,7 @@ impl ConfigProvider for SqlProvider {
             )));
         }
         check_placement(record, scope, key, &SOURCE)?;
-        let text = definition.to_string();
+        let text = definition.text();
         let sql = format!(
             "INSERT INTO {} (scope, key, definition, revision) VALUES ($1, $2, $3, $4) \n             ON CONFLICT (scope, key) DO UPDATE SET definition = excluded.definition, \n             revision = excluded.revision",
             table(record)
@@ -411,7 +412,7 @@ impl ConfigProvider for SqlProvider {
             let stored = family(tx, record)?
                 .into_iter()
                 .find(|(row_scope, row_key, _)| *row_scope == scope_text && row_key == key)
-                .map(|(_, _, text)| serde_json::from_str::<serde_json::Value>(&text))
+                .map(|(_, _, text)| StoredRecord::from_text(&text))
                 .transpose()
                 .map_err(|reason| io::Error::new(io::ErrorKind::InvalidData, reason))?;
             if stored.as_ref() != expected {
@@ -456,7 +457,7 @@ impl ConfigProvider for SqlProvider {
     fn put_all(
         &self,
         scope: &ConfigScope,
-        records: &[(ConfigRecord, String, serde_json::Value)],
+        records: &[(ConfigRecord, String, StoredRecord)],
     ) -> Result<Option<ConfigRevision>, RosterError> {
         self.store_all(scope, records, true)
     }
@@ -464,7 +465,7 @@ impl ConfigProvider for SqlProvider {
     fn check_all(
         &self,
         scope: &ConfigScope,
-        records: &[(ConfigRecord, String, serde_json::Value)],
+        records: &[(ConfigRecord, String, StoredRecord)],
     ) -> Result<(), RosterError> {
         self.store_all(scope, records, false).map(|_| ())
     }
@@ -485,7 +486,7 @@ impl ConfigProvider for SqlProvider {
 mod tests {
     use super::super::references_to;
     use super::*;
-    use serde_json::json;
+    use crate::directorates::m::config::stored::json;
 
     const GLOBAL: ConfigScope = ConfigScope::Global;
 
@@ -593,7 +594,7 @@ mod tests {
 
     fn a_tree_of_operations_loads_the_same_through_sql_files_and_code(location: &str) {
         let provider = SqlProvider::open(location).unwrap();
-        let checkout = json!({"path": "/srv/fortitude-south"});
+        let south_record = json!({"path": "/srv/fortitude-south", "parent": "FORTITUDE"});
         assert!(
             provider
                 .put(
@@ -611,11 +612,7 @@ mod tests {
                 json!({"station_labels": {"site": "london"}, "green_ink": {"preset": "licensed"}}),
             ),
             ("FORTITUDE", json!({"parent": "BODYGUARD"})),
-            ("SOUTH", {
-                let mut south = checkout.clone();
-                south["parent"] = json!("FORTITUDE");
-                south
-            }),
+            ("SOUTH", south_record),
         ] {
             provider
                 .put(ConfigRecord::Operation, &GLOBAL, key, &definition)

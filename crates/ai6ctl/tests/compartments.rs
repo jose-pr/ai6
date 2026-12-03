@@ -54,7 +54,7 @@ impl Authorizer for Everyone {
 /// Records in memory, checked only as a compartment's own record checks them.
 #[derive(Default)]
 struct Held {
-    records: Mutex<BTreeMap<(String, String), Value>>,
+    records: Mutex<BTreeMap<(String, String), ai6::StoredRecord>>,
 }
 
 impl ConfigProvider for Held {
@@ -91,7 +91,7 @@ impl ConfigProvider for Held {
         record: ConfigRecord,
         _scope: &ConfigScope,
         key: &str,
-        definition: &Value,
+        definition: &ai6::StoredRecord,
     ) -> Result<ConfigRevision, RosterError> {
         self.records.lock().unwrap().insert(
             (record.name().to_owned(), key.to_owned()),
@@ -131,7 +131,7 @@ async fn start() -> (String, String, oneshot::Sender<()>, tempfile::TempDir) {
             ConfigRecord::Operation,
             &ConfigScope::Global,
             "G",
-            &json!({}),
+            &ai6::StoredRecord::new(),
         )
         .unwrap();
     let brief: ai6::Brief = serde_json::from_value(json!({

@@ -101,7 +101,7 @@ changed_unix? }>` (order is meaning), `delegable: Option<Vec<String>>` (`None` i
 `default_delegable()`: every Operation action but `access.manage`, `approval.class` and
 `compartment.cover`; a compartment grant never counts towards what an editor may hand out),
 `chief: Vec<String>` (subjects) and `limits`. `from_toml`,
-`from_json`, `to_json`; the file form is `[role.<name>]` / `[[rule]]` plus top-level `chief`
+`from_record(&StoredRecord)`, `to_record()`; the file form is `[role.<name>]` / `[[rule]]` plus top-level `chief`
 and `delegable`. `seeded_policy()` is what a first start writes: `controller`, `operator`
 and `auditor` (the table is pinned by a test), ordinary data, never written again.
 
@@ -372,9 +372,9 @@ no policy authority. The `compartment` family is global and applies live.
     pub limits: CompartmentLimits }
 impl Compartment { pub fn new(id) -> Self; /* with_description, with_actions, with_cover, with_read_in,
     with_min_clearance, with_limits */ pub fn validate(&self) -> Result<(), RosterError>;
-    pub fn weakenings(&self) -> Vec<String>; pub fn to_definition(&self) -> Value;
-    pub fn from_definition(id, &Value) -> Result<Self, RosterError>; }
-pub struct CompartmentSettings { pub description, pub actions, pub limits, .. } // the form: from_json, apply(id, base)
+    pub fn weakenings(&self) -> Vec<String>; pub fn to_definition(&self) -> StoredRecord;
+    pub fn from_definition(id, &StoredRecord) -> Result<Self, RosterError>; }
+pub struct CompartmentSettings { pub description, pub actions, pub limits, .. } // the form: from_record(&StoredRecord), apply(id, base)
 pub struct Compartments;   // of(iter), from_records(iter), get, iter, is_empty, weakenings,
                            // compile(&Roster) -> Result<CompiledCompartments, RosterError>
 pub struct CompiledCompartments; // Default grants nothing
@@ -1336,6 +1336,7 @@ impl StationRuntime { pub fn validate(&self) -> Result<(), String>;   // include
     pub fn weakenings(&self) -> Vec<String>;
     pub fn duration(seconds: Option<f64>) -> Option<Duration>; }
 pub struct SignInProvider { provider: String, config: Option<ProviderConfig> }   // new(), config()
+pub type ProviderConfig = ChosenSettings;   // a provider's configuration as guatiao's object
 pub struct SignInPolicyProvider { provider: String /* default "coqui_signin_rules" = RULES */, config: Option<ProviderConfig> }   // new(), rules(config), config()
 /// Links to a person's own agent. The Registry holds the relay's public key id and whose it is,
 /// never a code or a secret (`AgentLinkRecord`: link_id, person_id, label, peer_id `sha256:HEX`,
@@ -1407,26 +1408,48 @@ pub trait ConfigProvider: Send + Sync {
     fn load_degraded(&self, station: &str) -> Result<ConfigSnapshot, RosterError> { self.load(station) }
     fn changes_since(&self, station: &str, since: ConfigRevision) -> Result<Option<ConfigSnapshot>, RosterError>;
     fn revision(&self, station: &str) -> Result<ConfigRevision, RosterError>;
-    /// One family's records at one scope as JSON objects, for an administrator; default ReadOnly.
+    /// One family's records at one scope, for an administrator; default ReadOnly.
     fn definitions(&self, record: ConfigRecord, scope: &ConfigScope) -> Result<ConfigDefinitions, RosterError>;
     /// Store / remove one record, checking every view it touches first; default ReadOnly.
-    fn put(&self, record: ConfigRecord, scope: &ConfigScope, key: &str, definition: &serde_json::Value)
+    fn put(&self, record: ConfigRecord, scope: &ConfigScope, key: &str, definition: &StoredRecord)
         -> Result<ConfigRevision, RosterError>;
     /// Store only when the stored record is `expected` (None: none); Conflict otherwise. SQL
     /// checks and stores in one transaction; the default reads then puts.
     fn put_if(&self, record: ConfigRecord, scope: &ConfigScope, key: &str,
-        expected: Option<&serde_json::Value>, definition: &serde_json::Value)
+        expected: Option<&StoredRecord>, definition: &StoredRecord)
         -> Result<ConfigRevision, RosterError>;
     fn remove_on_host(&self, record: ConfigRecord, scope: &ConfigScope, key: &str)
         -> Result<Option<ConfigRevision>, RosterError>;   // for someone on the host: `remove` by default; FileProvider edits its files, Universal Exports never does
     fn remove(&self, record: ConfigRecord, scope: &ConfigScope, key: &str)
         -> Result<Option<ConfigRevision>, RosterError>;   // None: there was none
     /// Several records as one change: all or none (default: put one by one).
-    fn put_all(&self, scope: &ConfigScope, records: &[(ConfigRecord, String, serde_json::Value)])
+    fn put_all(&self, scope: &ConfigScope, records: &[(ConfigRecord, String, StoredRecord)])
         -> Result<Option<ConfigRevision>, RosterError>;
     /// Global and each Station scope that holds records (default: Global).
     fn scopes(&self) -> Result<Vec<ConfigScope>, RosterError>;
 }
+/// One stored record: the keys of its table in a family file, as guatiao's value. The keys stay in
+/// the order written (the text SQL stores and a family's digest hashes); equality ignores it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Display /* JSON text */)]
+pub struct StoredRecord;
+impl StoredRecord {
+    pub fn new() -> Self;                                   // no keys
+    pub fn from_value(&guatiao::Value) -> Result<Self, String>;
+    pub fn from_serde<T: Serialize + ?Sized>(&T) -> Result<Self, String>;   // a typed struct, a request body
+    pub fn of<T: guatiao::ToValue>(&T) -> Result<Self, String>;
+    pub fn from_text(&str) -> Result<Self, String>;         // JSON text; text() writes it
+    pub fn value(&self) -> &guatiao::Value; pub fn value_mut(&mut self) -> &mut guatiao::Value;
+    pub fn is_object(&self) -> bool; pub fn is_empty(&self) -> bool; pub fn map(&self) -> Option<&guatiao::Map>;
+    pub fn get(&self, key: &str) -> Option<&guatiao::Value>; pub fn get_str(&self, key: &str) -> Option<&str>;
+    pub fn read<T: FromValue>(&self) -> Result<T, String>;  // names the key refused, never its value
+    pub fn with(self, key: &str, value: impl Into<guatiao::Value>) -> Self;
+    pub fn insert(&mut self, key: &str, value: impl Into<guatiao::Value>); pub fn remove(&mut self, key: &str) -> Option<guatiao::Value>;
+}
+pub fn parse_document(path: &Path, format: Option<Format>, text: &str)
+    -> Result<Vec<(ConfigRecord, String, StoredRecord)>, RosterError>;   // a document's records, keys sorted
+pub fn document_records(document: &guatiao::Value) -> Result<Vec<(ConfigRecord, String, StoredRecord)>, RosterError>;
+pub fn document_tables(record: ConfigRecord, records: impl IntoIterator<Item = (String, StoredRecord)>) -> StoredRecord;
+pub fn record_weakenings(record: ConfigRecord, records: &[(String, StoredRecord)]) -> Vec<String>;
 pub const IMPORT_ORDER: [ConfigRecord; 26];   // each family after those it refers to
 pub fn family_document(record: ConfigRecord, records) -> Result<String, RosterError>;   // TOML
 pub fn export(provider: &dyn ConfigProvider, dir: &Path) -> Result<usize, RosterError>;
@@ -1458,7 +1481,7 @@ impl ConfigScope {
 #[non_exhaustive] #[derive(Clone, PartialEq)]
 pub struct ConfigDefinitions {
     pub revision: ConfigRevision,
-    pub records: Vec<(String, serde_json::Value)>,   // by key
+    pub records: Vec<(String, StoredRecord)>,        // by key
     pub writable: bool,                              // the provider takes put/remove
 }   // new(revision, records, writable), for a provider built outside this crate
 /// Check-in key `config` of every Station (serde; empty fields are omitted).

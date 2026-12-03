@@ -1035,10 +1035,10 @@ mod tests {
     /// by each, audited by each, and the roster they ran keeps running.
     #[cfg(any(feature = "sqlite", feature = "postgres"))]
     fn an_edit_in_a_shared_sql_roster_reaches_every_station(location: &str) {
+        use crate::directorates::m::config::stored::json;
         use crate::directorates::m::config::{ConfigRecord, ConfigScope, SqlProvider};
         use crate::directorates::registry::sql::db::{Clock, Database, Location};
         use crate::directorates::registry::sql::{SqlOptions, SqlRegistry};
-        use serde_json::json;
 
         let admin = SqlProvider::open(location).unwrap();
         let global = ConfigScope::Global;
@@ -1160,7 +1160,7 @@ mod tests {
         registry: Arc<dyn crate::directorates::registry::backend::RegistryBackend>,
         source: Arc<dyn ConfigProvider>,
         root: &Path,
-        set: &dyn Fn(Option<serde_json::Value>),
+        set: &dyn Fn(Option<crate::directorates::m::config::StoredRecord>),
     ) {
         use crate::directorates::registry::limits::RegistryLimits;
         use crate::directorates::registry::runs::NewRun;
@@ -1175,7 +1175,7 @@ mod tests {
         open("run-2").unwrap();
 
         set(Some(
-            serde_json::json!({ "limits": { "runs": { "records": 2 } } }),
+            crate::directorates::m::config::stored::json!({ "limits": { "runs": { "records": 2 } } }),
         ));
         assert_eq!(
             registry.limits().runs.records,
@@ -1191,7 +1191,7 @@ mod tests {
         );
 
         set(Some(
-            serde_json::json!({ "limits": { "runs": { "records": 1 } } }),
+            crate::directorates::m::config::stored::json!({ "limits": { "runs": { "records": 1 } } }),
         ));
         assert!(poll(&state));
         assert_eq!(
@@ -1205,7 +1205,7 @@ mod tests {
         );
 
         set(Some(
-            serde_json::json!({ "limits": { "runs": { "records": 10 } } }),
+            crate::directorates::m::config::stored::json!({ "limits": { "runs": { "records": 10 } } }),
         ));
         assert!(poll(&state));
         open("run-3").unwrap();
@@ -1291,8 +1291,8 @@ mod tests {
     /// A charge put into the shared database, as the gateway puts one, is the charge a running
     /// Station keeps from its next poll.
     fn a_charge_set_in_a_shared_sql_roster_reaches_a_running_station(location: &str) {
+        use crate::directorates::m::config::stored::json;
         use crate::directorates::m::config::{ConfigRecord, ConfigScope, SqlProvider};
-        use serde_json::json;
 
         let admin = SqlProvider::open(location).unwrap();
         let global = ConfigScope::Global;

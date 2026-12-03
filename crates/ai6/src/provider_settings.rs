@@ -117,7 +117,7 @@ pub fn check_agent_settings<'a>(
 pub struct ChosenSettings(guatiao_serde::SerdeValue);
 
 /// `value` with the keys of every object sorted.
-fn in_key_order(value: &Value) -> Value {
+pub(crate) fn in_key_order(value: &Value) -> Value {
     if let Ok(entries) = <&[guatiao::Entry]>::try_from(value) {
         let mut sorted: Vec<_> = entries.iter().collect();
         sorted.sort_by(|a, b| a.key().cmp(b.key()));

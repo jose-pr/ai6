@@ -184,7 +184,8 @@ impl SignInLoader for Loader {
         if provider != "coqui_signin_rules" {
             return Err(format!("{provider} is not a sign-in policy provider here"));
         }
-        let config = config.map_or_else(|| json!({}), |config| Value::Object(config.0.clone()));
+        let config =
+            config.map_or_else(|| json!({}), |config| serde_json::to_value(config).unwrap());
         rules(&config).map(|policy| Arc::new(policy) as Arc<dyn SignInPolicy>)
     }
 }
@@ -901,7 +902,8 @@ fn stored(h: &Editable) -> Option<Value> {
         .records
         .into_iter()
         .next()
-        .and_then(|(_, record)| record.get("sign_in_policy").cloned())
+        .and_then(|(_, record)| serde_json::to_value(&record).ok())
+        .and_then(|record| record.get("sign_in_policy").cloned())
 }
 
 #[tokio::test]
@@ -1212,7 +1214,13 @@ async fn a_refresh_takes_the_stored_record_and_never_an_older_one() {
         .records
         .remove(0);
     let before = record.1.clone();
-    record.1["sign_in_policy"] = json!({"config": {"rule": []}});
+    record.1.insert(
+        "sign_in_policy",
+        ai6::StoredRecord::from_serde(&json!({"config": {"rule": []}}))
+            .unwrap()
+            .value()
+            .clone(),
+    );
     h.provider
         .put_if(
             ConfigRecord::Unex,
@@ -2397,7 +2405,10 @@ async fn a_stored_credential_is_never_read_back_and_a_write_that_sends_the_redac
             ConfigRecord::Unex,
             &ConfigScope::Global,
             ConfigRecord::SINGLETON_KEY,
-            &json!({"secret_fields": ["token"], "sign_in_policy": {"config": config}}),
+            &ai6::StoredRecord::from_serde(
+                &json!({"secret_fields": ["token"], "sign_in_policy": {"config": config}}),
+            )
+            .unwrap(),
         )
         .unwrap();
 

@@ -8,16 +8,14 @@
 //! and needs `charge.converse`, since the logbook is what attaching replays. Both read the
 //! Registry and the roster and are not audited, as the roster's reads are not.
 
+use crate::{ApiError, Gateway, bearer, resolve_user, resource_action_allowed, unix_timestamp};
 use ai6::directorates::m::charges::ChargeScope;
 use ai6::directorates::registry::charges::{ChargeLogEntry, ChargeRecord, TURN_WINDOW_SECS};
-use ai6::{ConfigRecord, ConfigScope, Person};
+use ai6::{ConfigRecord, ConfigScope, Person, StoredRecord};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use serde::Serialize;
-use serde_json::Value;
-
-use crate::{ApiError, Gateway, bearer, resolve_user, resource_action_allowed, unix_timestamp};
 
 /// How a charge's Agent reaches its model, from the roster.
 #[derive(Serialize)]
@@ -159,7 +157,7 @@ async fn holds(gateway: &Gateway, person: &Person, resource: &str, action: &'sta
 }
 
 /// The roster's records of a family, by key; empty when the gateway serves no roster.
-async fn roster_of(gateway: &Gateway, record: ConfigRecord) -> Vec<(String, Value)> {
+async fn roster_of(gateway: &Gateway, record: ConfigRecord) -> Vec<(String, StoredRecord)> {
     let Some(source) = gateway.roster.clone() else {
         return Vec::new();
     };
@@ -171,20 +169,24 @@ async fn roster_of(gateway: &Gateway, record: ConfigRecord) -> Vec<(String, Valu
         .unwrap_or_default()
 }
 
-fn route_of(agent: &Value) -> RouteView {
-    let routes = agent.get("route").and_then(Value::as_array);
-    let first = routes.and_then(|routes| routes.first()).unwrap_or(agent);
+fn route_of(agent: &StoredRecord) -> RouteView {
+    use ai6::guatiao::{List, Map, TryAsRef, Value};
+    fn member<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
+        TryAsRef::<Map>::try_as_ref(value).and_then(|table| table.get(key))
+    }
+    let routes = agent.get("route").and_then(TryAsRef::<List>::try_as_ref);
+    let first = routes.and_then(|routes| routes.first());
     let text = |key: &str| {
         first
-            .get(key)
+            .and_then(|first| member(first, key))
             .or_else(|| agent.get(key))
-            .and_then(Value::as_str)
+            .and_then(TryAsRef::<str>::try_as_ref)
             .map(str::to_owned)
     };
     RouteView {
         handler: text("handler"),
         model: text("model"),
-        routes: routes.map_or(1, Vec::len),
+        routes: routes.map_or(1, |routes| routes.len()),
     }
 }
 
@@ -289,8 +291,8 @@ fn plain(text: &str) -> String {
 
 struct Sources {
     records: Vec<ChargeRecord>,
-    configured: Vec<(String, Value)>,
-    agents: Vec<(String, Value)>,
+    configured: Vec<(String, StoredRecord)>,
+    agents: Vec<(String, StoredRecord)>,
     now: f64,
 }
 
@@ -332,8 +334,7 @@ async fn view(
         .map(|record| record.agent.clone())
         .or_else(|| {
             configured
-                .and_then(|(_, definition)| definition.get("agent"))
-                .and_then(Value::as_str)
+                .and_then(|(_, definition)| definition.get_str("agent"))
                 .map(str::to_owned)
         });
     let route = agent.as_ref().and_then(|agent| {

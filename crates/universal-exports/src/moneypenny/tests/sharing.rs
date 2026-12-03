@@ -17,7 +17,7 @@ fn sql_roster(directory: &tempfile::TempDir, pages: Value) -> Arc<SqlProvider> {
                 ConfigRecord::Operation,
                 &ConfigScope::Global,
                 operation,
-                &json!({}),
+                &crate::rec(json!({})),
             )
             .unwrap();
     }
@@ -31,7 +31,7 @@ fn put_pages(source: &SqlProvider, pages: Value) {
             ConfigRecord::Assistant,
             &ConfigScope::Global,
             "settings",
-            &json!({"pages": pages}),
+            &crate::rec(json!({"pages": pages})),
         )
         .unwrap();
 }
@@ -43,11 +43,11 @@ fn compartment(source: &SqlProvider, id: &str, subject: &str) {
             ConfigRecord::Compartment,
             &ConfigScope::Global,
             id,
-            &json!({
+            &crate::rec(json!({
                 "actions": ["mission.read"],
                 "covers": [{"operation": "G"}],
                 "read_in": [{"subject": subject}],
-            }),
+            })),
         )
         .unwrap();
 }

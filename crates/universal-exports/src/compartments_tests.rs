@@ -81,7 +81,7 @@ async fn fixture(roles: &str) -> Fixture {
                 ConfigRecord::Operation,
                 &ConfigScope::Global,
                 operation,
-                &json!({}),
+                &crate::rec(json!({})),
             )
             .unwrap();
     }
@@ -101,7 +101,7 @@ impl Fixture {
                 ConfigRecord::Compartment,
                 &ConfigScope::Global,
                 id,
-                &definition,
+                &crate::rec(definition),
             )
             .unwrap();
     }
@@ -113,7 +113,7 @@ impl Fixture {
             .records
             .into_iter()
             .find(|(key, _)| key == id)
-            .map(|(_, definition)| definition)
+            .map(|(_, definition)| serde_json::to_value(definition).unwrap())
     }
 
     fn audits(&self, action: &str) -> Vec<ai6::AuditRecord> {
@@ -262,7 +262,7 @@ async fn a_compartment_answers_only_for_what_it_can_grant() {
 }
 
 /// What a [`Broken`] provider says its `compartment` records are.
-type Answer = fn() -> Result<Vec<(String, Value)>, ai6::RosterError>;
+type Answer = fn() -> Result<Vec<(String, ai6::StoredRecord)>, ai6::RosterError>;
 
 /// A provider whose `compartment` records are whatever `answer` says, as a database edited around
 /// its checks, or down, would give.
@@ -320,7 +320,7 @@ async fn what_cannot_be_read_grants_nothing() {
     assert_eq!(
         viewer_reads_with(|| Ok(vec![(
             "BROKEN".to_owned(),
-            readers("person:viewer-007", json!({"operation": "L"})),
+            crate::rec(readers("person:viewer-007", json!({"operation": "L"}))),
         )]))
         .await,
         ["mission-g", "mission-l"],
@@ -329,11 +329,11 @@ async fn what_cannot_be_read_grants_nothing() {
     assert_eq!(
         viewer_reads_with(|| Ok(vec![(
             "BROKEN".to_owned(),
-            json!({
+            crate::rec(json!({
                 "actions": ["roster.manage", "mission.read"],
                 "covers": [{"operation": "L"}],
                 "read_in": [{"subject": "person:viewer-007"}]
-            }),
+            })),
         )]))
         .await,
         ["mission-g"],
