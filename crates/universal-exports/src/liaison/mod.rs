@@ -477,38 +477,8 @@ impl Liaison {
         snapshot: &ai6::ConfigSnapshot,
         endpoints: Vec<CableEndpoint>,
     ) -> Result<CableRelay, A2aError> {
-        let registry = self.registry()?;
-        let cables = &snapshot.settings.cables;
-        let policy = cables
-            .policy()
-            .map_err(|_| unavailable("the cables record"))?;
-        let (sender_rate, sender_burst, scope_rate, scope_burst) = cables.quota_limits();
-        let roster = snapshot.roster.clone();
-        let audit = registry.clone();
-        CableRelay::new(
-            registry,
-            policy,
-            move || endpoints.clone(),
-            cables.channels().clone(),
-        )
-        .with_lineage(move |operation| {
-            roster
-                .lineage(operation)
-                .into_iter()
-                .map(str::to_owned)
-                .collect()
-        })
-        .with_durable_audit(move |record| write_cable_audit(audit.as_ref(), record))
-        .with_cross_operation(cables.cross_operation())
-        .with_limits(
-            cables.max_fanout(),
-            sender_rate,
-            sender_burst,
-            scope_rate,
-            scope_burst,
-        )
-        .and_then(|relay| relay.with_message_limits(cables.message_limits()))
-        .map_err(|_| unavailable("the cables record"))
+        cable_relay(self.registry()?, snapshot, endpoints)
+            .ok_or_else(|| unavailable("the cables record"))
     }
 
     /// The principal a peer's Cables go as: its sender, acting for its principal, stamped with
@@ -1278,7 +1248,47 @@ fn reply_message(reply: &CableDelivery, context: &str, task: &str) -> Message {
     }
 }
 
-/// The audit log entry of a Cable Liaison sent for a peer: `cable.send`, its principal as actor.
+/// The Cable relay over `registry`, as the `cables` record of `snapshot` sets it, reaching
+/// `endpoints`; every Cable it takes is audited with the principal it acts for as actor. `None`
+/// when the record cannot be applied.
+pub(crate) fn cable_relay(
+    registry: Arc<dyn RegistryBackend>,
+    snapshot: &ai6::ConfigSnapshot,
+    endpoints: Vec<CableEndpoint>,
+) -> Option<CableRelay> {
+    let cables = &snapshot.settings.cables;
+    let policy = cables.policy().ok()?;
+    let (sender_rate, sender_burst, scope_rate, scope_burst) = cables.quota_limits();
+    let roster = snapshot.roster.clone();
+    let audit = registry.clone();
+    CableRelay::new(
+        registry,
+        policy,
+        move || endpoints.clone(),
+        cables.channels().clone(),
+    )
+    .with_lineage(move |operation| {
+        roster
+            .lineage(operation)
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    })
+    .with_durable_audit(move |record| write_cable_audit(audit.as_ref(), record))
+    .with_cross_operation(cables.cross_operation())
+    .with_limits(
+        cables.max_fanout(),
+        sender_rate,
+        sender_burst,
+        scope_rate,
+        scope_burst,
+    )
+    .and_then(|relay| relay.with_message_limits(cables.message_limits()))
+    .ok()
+}
+
+/// The audit log entry of a Cable sent or read for a principal: `cable.send` or `cable.read`,
+/// the principal as actor.
 fn write_cable_audit(
     registry: &dyn RegistryBackend,
     record: &CableAuditRecord,

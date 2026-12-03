@@ -86,6 +86,9 @@ pub(crate) struct Proposal {
     /// For a Cable Moneypenny asked to send: the Station holding it, which sends it once
     /// confirmed. Such a proposal is not a gateway request.
     pub(crate) cable: Option<CableHold>,
+    /// For a Cable a person's own agent asked to send: exactly what the person was shown. The
+    /// gateway sends it through the Registry's relay once they confirm; no Station holds it.
+    pub(crate) own_cable: Option<OwnCable>,
     /// What she had read when she made it.
     pub(crate) evidence: Evidence,
     /// What the person was shown that must still hold when they confirm.
@@ -113,6 +116,17 @@ pub(crate) struct CableHold {
     pub(crate) digest: String,
     /// The Station whose desk holds it.
     pub(crate) station: String,
+}
+
+/// A Cable a person's own agent proposed, as the person saw it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct OwnCable {
+    pub(crate) operation: String,
+    pub(crate) scope: ai6::CableScope,
+    /// The Agent, Station, Theater or channel the scope names; none for `global`.
+    pub(crate) target: Option<String>,
+    pub(crate) body: String,
+    pub(crate) ttl_seconds: Option<u64>,
 }
 
 /// The write tool that proposes writing one file of a shared repository.

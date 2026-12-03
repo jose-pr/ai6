@@ -502,6 +502,7 @@ impl Assistant {
             receipt: None,
             work: None,
             cable: None,
+            own_cable: None,
             evidence: actions::Evidence::default(),
             guard: None,
         };

@@ -9,6 +9,10 @@
 //! or cancels it. Every Cable sent for the person is audited `moneypenny.cable.sent`, with the
 //! person as actor.
 
+mod own;
+
+pub(super) use own::{is_cable_tool, listings as own_listings};
+
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -227,6 +231,7 @@ fn propose(
         receipt: None,
         work: None,
         cable: Some(hold),
+        own_cable: None,
         evidence: conversation.evidence(),
         guard: None,
     };

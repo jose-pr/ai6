@@ -288,9 +288,15 @@ fn annotated(mut tool: ToolInfo, read_only: bool, destructive: Option<bool>) -> 
     tool
 }
 
-/// The tools as `tools/list` lists them, by name: the read tools, `show`, `navigate` and the
+/// The tools of a pool conversation as `tools/list` lists them, by name: the read tools, `show`, `navigate` and the
 /// `propose_*` tools, which only record a proposal.
+#[cfg(test)]
 pub(crate) fn listed(limits: &views::ViewLimits) -> ToolList {
+    listed_for(limits, false)
+}
+
+/// The tools of one conversation: `own` adds the Cable tools, which only a person's own agent has.
+pub(crate) fn listed_for(limits: &views::ViewLimits, own: bool) -> ToolList {
     let mut tools: Vec<_> = tools::read_tools()
         .iter()
         .map(tools::ReadTool::listing)
@@ -307,6 +313,7 @@ pub(crate) fn listed(limits: &views::ViewLimits) -> ToolList {
         .chain(std::iter::once(actions::shared_change_listing()))
         .chain(knowledge::listings())
         .chain(page_tools::listings())
+        .chain(own.then(super::cables::own_listings).into_iter().flatten())
         .collect();
     tools.sort_by(|a, b| a.name.cmp(&b.name));
     ToolList::new(tools)
@@ -609,6 +616,8 @@ pub(crate) async fn endpoint(
         Err(_) => return Ok(unreadable(&body)),
     };
     let (id, params) = (request.id, request.params);
+    // Only a person's own agent has no Station to serve it Cables.
+    let own = granted.station.starts_with("link:");
     Ok(match request.method.as_str() {
         "initialize" => {
             let asked = match params_of::<InitializeAsked>(params.as_ref()) {
@@ -661,7 +670,7 @@ pub(crate) async fn endpoint(
             },
             Err(why) => invalid_params(id, "resources/read", &why),
         },
-        "tools/list" => answer(id, listed(&assistant.config().views)),
+        "tools/list" => answer(id, listed_for(&assistant.config().views, own)),
         "tools/call" => {
             let Some(call) = serde_json::from_slice::<Request<ToolCall>>(&body)
                 .ok()
@@ -674,7 +683,7 @@ pub(crate) async fn endpoint(
             // agent's text, and it reaches neither the audit log nor a counter.
             let is_read_tool = tools::read_tools().iter().any(|tool| tool.name == name);
             if !is_read_tool
-                && !listed(&assistant.config().views)
+                && !listed_for(&assistant.config().views, own)
                     .tools
                     .iter()
                     .any(|tool| tool.name == name)
@@ -758,6 +767,10 @@ pub(crate) async fn endpoint(
                 views::read_catalog(&call)
             } else if name == "navigate" {
                 assistant.navigate(&granted, &call)
+            } else if super::cables::is_cable_tool(name) {
+                assistant
+                    .cable_tool(&gateway, &granted, &person, &call)
+                    .await
             } else if name == actions::SHARED_CHANGE {
                 assistant.propose_shared(&gateway, &granted, &call).await
             } else {

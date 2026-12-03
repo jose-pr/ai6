@@ -1724,6 +1724,7 @@ impl Assistant {
             receipt: None,
             work: None,
             cable: None,
+            own_cable: None,
             evidence: actions::Evidence::default(),
             guard,
         };
@@ -1793,6 +1794,12 @@ impl Assistant {
         // A held Cable is sent by the Station that holds it, which reports how it went.
         if let Some(hold) = draft.cable.clone() {
             self.confirm_cable(gateway, conversation_id, person, &draft, hold)
+                .await;
+            return Ok(());
+        }
+        // A person's own agent's Cable is sent by the gateway's relay, once.
+        if let Some(cable) = draft.own_cable.clone() {
+            self.confirm_own_cable(gateway, conversation_id, person, &draft, cable)
                 .await;
             return Ok(());
         }
@@ -2598,6 +2605,7 @@ fn commit_proposal(
         receipt: None,
         work: Some(commit),
         cable: None,
+        own_cable: None,
         evidence: actions::Evidence::default(),
         guard: None,
     }
