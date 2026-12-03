@@ -1009,7 +1009,11 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
         // A request or an answer made through the tools is told as what it is; any other control
         // is a person's word.
         let mut event = match super::resources::classify(state, &live.scope, control) {
-            Some((kind, detail)) => ChargeEvent::new(kind, true, detail),
+            Some((kind, detail)) => ChargeEvent::new(
+                kind,
+                true,
+                serde_json::to_value(&detail).unwrap_or_default(),
+            ),
             None if control.restart => ChargeEvent::new(
                 "control",
                 false,

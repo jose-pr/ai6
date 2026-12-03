@@ -241,7 +241,7 @@ impl Desk {
     pub(super) fn answer(
         &self,
         answering: super::resources::Answering,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<super::resources::Answer, String> {
         self.admit()?;
         super::resources::answer(&self.state, &self.agent, answering)
     }

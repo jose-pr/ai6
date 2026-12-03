@@ -272,6 +272,7 @@ async fn a_00_asks_the_station_for_a_theater_and_its_charge_answers_with_the_the
     );
     let agent = format!("k{tag}");
     let account = resources::check(&state, &names_of(tag), "account", Some(&agent)).unwrap();
+    let account = serde_json::to_value(&account).unwrap();
     assert_eq!(account["pools"], json!([]), "{account}");
     let unknown = resources::check(&state, "NOPE", "capacity", None).unwrap_err();
     assert!(unknown.contains("not on the roster"), "{unknown}");
@@ -384,8 +385,8 @@ async fn a_station_with_no_room_says_busy_and_a_charge_that_promises_more_is_ref
     .unwrap();
     // The Operation's charge has run, so the answer is left for it.
     let answered = answered.unwrap();
-    assert_eq!(answered["answer"], "refused", "{answered}");
-    assert_eq!(answered["reason"], json!(busy));
+    assert_eq!(answered.answer, "refused", "{answered:?}");
+    assert_eq!(answered.reason, Some(busy));
     charges::close_all(&state).await;
 }
 

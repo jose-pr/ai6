@@ -2238,7 +2238,7 @@ impl CableTools {
         })
         .await
         {
-            Ok(Ok(answered)) => answered.to_string(),
+            Ok(Ok(answered)) => serde_json::to_string(&answered).unwrap_or_default(),
             Ok(Err(reason)) => format!("Answer refused: {reason}"),
             Err(_) => "Answer failed".to_owned(),
         }

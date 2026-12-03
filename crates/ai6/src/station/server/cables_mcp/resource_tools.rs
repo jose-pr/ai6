@@ -42,15 +42,16 @@ struct FlagArgs {
 }
 
 impl CableTools {
-    async fn with_resources<F>(&self, work: F) -> String
+    async fn with_resources<F, T>(&self, work: F) -> String
     where
-        F: FnOnce(&ResourceDesk) -> Result<serde_json::Value, String> + Send + 'static,
+        F: FnOnce(&ResourceDesk) -> Result<T, String> + Send + 'static,
+        T: serde::Serialize + Send + 'static,
     {
         let Some(desk) = self.resource_desk.get().cloned() else {
             return "These tools are unavailable to this Run".to_owned();
         };
         match tokio::task::spawn_blocking(move || work(&desk)).await {
-            Ok(Ok(answer)) => answer.to_string(),
+            Ok(Ok(answer)) => serde_json::to_string(&answer).unwrap_or_default(),
             Ok(Err(reason)) => {
                 serde_json::json!({ "status": "refused", "reason": reason }).to_string()
             }

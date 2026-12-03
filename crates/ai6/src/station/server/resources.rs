@@ -13,8 +13,11 @@
 //! allowance and the account pools, and an answer that promises more than that is turned into
 //! a refusal with the reason.
 
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use std::fmt;
+
+use serde::de::{self, MapAccess, Visitor};
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::{DaemonState, StationRole};
 use crate::directorates::m::charges::ChargeScope;
@@ -68,11 +71,106 @@ pub(super) struct Answer {
     pub(super) answer: String,
     /// What the Station provides, when it does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) provided: Option<Value>,
+    pub(super) provided: Option<Provided>,
     /// Why not, when it does not. For a refusal the charge wrote, its words; otherwise the
     /// Station's own finding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) reason: Option<String>,
+}
+
+/// What a Station provides for a request.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(super) enum Provided {
+    /// The pools an Agent's account may come from.
+    Account(Account),
+    /// A place: Station, Theater and Agent, and the capacity when none was named.
+    Place(Place),
+}
+
+/// The pools that serve an Agent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Account {
+    pub(super) agent: String,
+    pub(super) pools: Vec<String>,
+    /// Said when no pool serves the Agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) note: Option<String>,
+}
+
+/// Where a request can be placed. Written as `station`, `theater`, `agent` (and `capacity`), or
+/// `station`, `agent`, `theater` when the request named the Agent; read back in the order it was
+/// written.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Place {
+    pub(super) station: String,
+    pub(super) theater: String,
+    pub(super) agent: String,
+    pub(super) capacity: Option<usize>,
+    /// Whether `agent` comes before `theater`.
+    pub(super) agent_first: bool,
+}
+
+impl Serialize for Place {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("station", &self.station)?;
+        if self.agent_first {
+            map.serialize_entry("agent", &self.agent)?;
+            map.serialize_entry("theater", &self.theater)?;
+        } else {
+            map.serialize_entry("theater", &self.theater)?;
+            map.serialize_entry("agent", &self.agent)?;
+        }
+        if let Some(capacity) = self.capacity {
+            map.serialize_entry("capacity", &capacity)?;
+        }
+        map.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for Place {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Members;
+        impl<'de> Visitor<'de> for Members {
+            type Value = Place;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a place")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Place, A::Error> {
+                let (mut station, mut theater, mut agent, mut capacity) = (None, None, None, None);
+                let mut agent_first = false;
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "station" => station = Some(map.next_value()?),
+                        "theater" => theater = Some(map.next_value()?),
+                        "agent" => {
+                            agent_first = theater.is_none();
+                            agent = Some(map.next_value()?);
+                        }
+                        "capacity" => capacity = Some(map.next_value()?),
+                        other => {
+                            return Err(de::Error::unknown_field(
+                                other,
+                                &["station", "theater", "agent", "capacity"],
+                            ));
+                        }
+                    }
+                }
+                Ok(Place {
+                    station: station.ok_or_else(|| de::Error::missing_field("station"))?,
+                    theater: theater.ok_or_else(|| de::Error::missing_field("theater"))?,
+                    agent: agent.ok_or_else(|| de::Error::missing_field("agent"))?,
+                    capacity,
+                    agent_first,
+                })
+            }
+        }
+        deserializer.deserialize_map(Members)
+    }
 }
 
 /// The note of a control that carries `request` or an answer.
@@ -91,7 +189,7 @@ pub(super) fn check(
     operation: &str,
     kind: &str,
     name: Option<&str>,
-) -> Result<Value, String> {
+) -> Result<Provided, String> {
     let roster = &state.roster;
     let found = roster
         .operation(operation)
@@ -133,7 +231,7 @@ fn place(
     operation: &str,
     kind: &str,
     name: Option<&str>,
-) -> Result<Value, String> {
+) -> Result<Provided, String> {
     let request = PlacementRequest {
         stations: vec![state.station_id.clone()],
         agent: (kind == "agent").then(|| name.map(str::to_owned)).flatten(),
@@ -170,24 +268,50 @@ fn place(
                         theaters.join(", ")
                     )
                 })?;
-            Ok(json!({
-                "station": state.station_id,
-                "theater": choice.theater,
-                "agent": choice.agent,
+            Ok(Provided::Place(Place {
+                station: state.station_id.clone(),
+                theater: choice.theater.clone(),
+                agent: choice.agent.clone(),
+                capacity: None,
+                agent_first: false,
             }))
         }
-        ("agent", Some(agent)) => Ok(json!({
-            "station": state.station_id,
-            "agent": agent,
-            "theater": first.theater,
+        ("agent", Some(agent)) => Ok(Provided::Place(Place {
+            station: state.station_id.clone(),
+            theater: first.theater.clone(),
+            agent: agent.to_owned(),
+            capacity: None,
+            agent_first: true,
         })),
-        _ => Ok(json!({
-            "station": state.station_id,
-            "theater": first.theater,
-            "agent": first.agent,
-            "capacity": state.mission_capacity(),
+        _ => Ok(Provided::Place(Place {
+            station: state.station_id.clone(),
+            theater: first.theater.clone(),
+            agent: first.agent.clone(),
+            capacity: Some(state.mission_capacity()),
+            agent_first: false,
         })),
     }
+}
+
+/// The Station's own check of a request, as its charge is told.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum StationCheck {
+    CanProvide(Provided),
+    CannotProvide(String),
+}
+
+/// What a charge is told of a request or an answer.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub(super) enum Detail {
+    Request {
+        request: Request,
+        station_check: StationCheck,
+    },
+    Resources {
+        answer: Answer,
+    },
 }
 
 /// What a control on the charge of `scope` means, when it is a request or an answer made through
@@ -197,7 +321,7 @@ pub(super) fn classify(
     state: &DaemonState,
     scope: &ChargeScope,
     control: &ChargeControl,
-) -> Option<(&'static str, Value)> {
+) -> Option<(&'static str, Detail)> {
     match (scope, serde_json::from_str::<Note>(&control.note).ok()?) {
         (ChargeScope::Station(station), Note::ResourceRequest(request))
             if control.by == format!("{REQUEST_BY}{}", request.operation)
@@ -209,19 +333,22 @@ pub(super) fn classify(
                 &request.kind,
                 request.name.as_deref(),
             ) {
-                Ok(provided) => json!({ "can_provide": provided }),
-                Err(why) => json!({ "cannot_provide": why }),
+                Ok(provided) => StationCheck::CanProvide(provided),
+                Err(why) => StationCheck::CannotProvide(why),
             };
             Some((
                 "request",
-                json!({ "request": request, "station_check": verdict }),
+                Detail::Request {
+                    request,
+                    station_check: verdict,
+                },
             ))
         }
         (ChargeScope::Operation(operation), Note::ResourceAnswer(answer))
             if control.by == format!("{ANSWER_BY}{}", answer.station) =>
         {
             let _ = operation;
-            Some(("resources", json!({ "answer": answer })))
+            Some(("resources", Detail::Resources { answer }))
         }
         _ => None,
     }
@@ -263,6 +390,38 @@ fn audit(state: &DaemonState, action: &str, operation: &str, agent: &str, target
     if let Err(error) = state.intake.record_audit(&record) {
         eprintln!("ai6: audit record {action} was not written: {error}");
     }
+}
+
+/// What a request is told: it was asked, once more or for the first time.
+#[cfg(feature = "cables-mcp")]
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub(super) enum Asking {
+    Repeated {
+        id: String,
+        station: String,
+        status: &'static str,
+        repeated: bool,
+    },
+    Sent {
+        id: String,
+        station: String,
+        status: &'static str,
+        answer: &'static str,
+    },
+}
+
+/// The `status` of a request that was asked.
+#[cfg(feature = "cables-mcp")]
+const ASKED: &str = "asked";
+
+/// A flag filed on M's board.
+#[cfg(feature = "cables-mcp")]
+#[derive(Debug, Serialize)]
+pub(super) struct Flagged {
+    filed: bool,
+    id: String,
+    scope: String,
 }
 
 /// A request as the 00 Agent's tool takes it.
@@ -323,7 +482,7 @@ impl ResourceDesk {
 
     /// Asks a Station for what the Operation needs. The answer comes as a wake of this charge.
     /// Blocks.
-    pub(super) fn ask(&self, asked: Asked) -> Result<Value, String> {
+    pub(super) fn ask(&self, asked: Asked) -> Result<Asking, String> {
         self.admit()?;
         let operation = self
             .scope
@@ -363,9 +522,12 @@ impl ResourceDesk {
                     )
             })
         {
-            return Ok(
-                json!({ "id": id, "station": station, "status": "asked", "repeated": true }),
-            );
+            return Ok(Asking::Repeated {
+                id,
+                station,
+                status: ASKED,
+                repeated: true,
+            });
         }
         let request = Request {
             id: id.clone(),
@@ -389,12 +551,12 @@ impl ResourceDesk {
             &self.agent,
             format!("{id} {} of Station {station}", request.kind),
         );
-        Ok(json!({
-            "id": id,
-            "station": station,
-            "status": "asked",
-            "answer": "the Station's charge answers; it arrives as a wake of your charge",
-        }))
+        Ok(Asking::Sent {
+            id,
+            station,
+            status: ASKED,
+            answer: "the Station's charge answers; it arrives as a wake of your charge",
+        })
     }
 
     /// Raises a flag on M's board: a Report of M's own scope, filed by this charge. Blocks.
@@ -402,7 +564,7 @@ impl ResourceDesk {
         &self,
         filing: crate::directorates::m::reports::ReportFiling,
         run: Option<String>,
-    ) -> Result<Value, String> {
+    ) -> Result<Flagged, String> {
         use crate::directorates::registry::reports::{ReportFiler, ReportScope};
         self.admit()?;
         if !self.is_m() {
@@ -430,7 +592,11 @@ impl ResourceDesk {
             .file_report(&report)
             .map_err(|error| format!("the flag was not filed: {error}"))?;
         audit(state, "flag.raised", "", &self.agent, report.id.clone());
-        Ok(json!({ "filed": true, "id": report.id, "scope": report.scope.to_string() }))
+        Ok(Flagged {
+            filed: true,
+            id: report.id,
+            scope: report.scope.to_string(),
+        })
     }
 }
 
@@ -463,7 +629,7 @@ pub(super) fn answer(
     state: &DaemonState,
     agent: &str,
     answering: Answering,
-) -> Result<Value, String> {
+) -> Result<Answer, String> {
     if !was_asked(state, &answering.operation, &answering.request) {
         audit(
             state,
@@ -526,5 +692,5 @@ pub(super) fn answer(
         agent,
         format!("{} {outcome}", answering.request),
     );
-    serde_json::to_value(&reply).map_err(|error| error.to_string())
+    Ok(reply)
 }

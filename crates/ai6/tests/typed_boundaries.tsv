@@ -53,7 +53,6 @@ crates/ai6/src/station/server/ledger.rs	4	0	0	0	0	0
 crates/ai6/src/station/server/pairing.rs	1	0	0	0	0	0
 crates/ai6/src/station/server/reports.rs	13	7	0	0	0	0
 crates/ai6/src/station/server/reports/overlay.rs	0	1	0	0	0	0
-crates/ai6/src/station/server/resources.rs	10	7	0	0	0	0
 crates/ai6/src/station/server/theater_mcp.rs	0	1	0	0	0	0
 crates/ai6/src/station/server/trials.rs	0	2	0	0	1	0
 crates/ai6/src/station/server/usage_reads.rs	2	1	0	0	0	0
