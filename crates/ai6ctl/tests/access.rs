@@ -137,12 +137,27 @@ async fn show_prints_the_policy_and_an_operation_s_own() {
     let (server, _) = serve().await;
     let (ok, out, err) = ai6ctl(&server, &["access", "show"]).await;
     assert!(ok, "{err}");
-    assert!(out.contains("revision\tr1"));
-    assert!(out.contains("role\tchief (built in, fixed)"));
-    assert!(out.contains("rule 0\tgroup:ops\toperation:G\toperator (this scope only)"));
-    assert!(out.contains("chief host\taccount:root"));
+    assert_eq!(
+        out,
+        concat!(
+            "revision\tr1\nwritable\ttrue\n",
+            "role\tchief (built in, fixed)\tmission.read\n",
+            "role\toperator\tmission.read,mission.create\n",
+            "rule 0\tgroup:ops\toperation:G\toperator (this scope only)\n",
+            "delegable\tmission.read (default)\nchief stored\taccount:boss\nchief host\taccount:root\n",
+        )
+    );
     let (ok, out, _) = ai6ctl(&server, &["access", "show", "--operation", "P"]).await;
-    assert!(ok && out.contains("operation\tP"));
+    assert!(ok);
+    assert_eq!(
+        out,
+        concat!(
+            "revision\tr1\noperation\tP\nwritable\ttrue\n",
+            "role\tchief (built in, fixed)\tmission.read\n",
+            "role\toperator\tmission.read,mission.create\n",
+            "rule 0\tgroup:ops\toperation:G\toperator (this scope only)\n",
+        )
+    );
     let (ok, _, err) = ai6ctl(&server, &["access", "show", "--operation", "Z"]).await;
     assert!(!ok && err.contains("404"), "{err}");
 }
@@ -163,7 +178,7 @@ async fn a_role_is_set_with_the_revision_read_and_a_refusal_prints_the_reason() 
     )
     .await;
     assert!(ok, "{err}");
-    assert!(out.contains("role reviewer changed"));
+    assert_eq!(out, "role reviewer changed\n");
     let put = seen
         .lock()
         .unwrap()
@@ -172,7 +187,7 @@ async fn a_role_is_set_with_the_revision_read_and_a_refusal_prints_the_reason() 
         .cloned()
         .unwrap();
     assert_eq!(put.2.as_deref(), Some("r1"));
-    assert_eq!(put.3["actions"], json!(["mission.read", "run.read"]));
+    assert_eq!(put.3, json!({"actions":["mission.read", "run.read"]}));
     let (ok, _, err) = ai6ctl(
         &server,
         &["access", "role", "set", "bad", "--actions", "x.y"],
@@ -199,7 +214,7 @@ async fn rules_export_and_import_carry_the_revision_and_a_stale_one_fails() {
     assert!(written.contains("revision = \"r1\"") && written.contains("propagate = false"));
     let (ok, out, err) = ai6ctl(&server, &["access", "rules", "import", path]).await;
     assert!(ok, "{err}");
-    assert!(out.contains("1 rules imported"));
+    assert_eq!(out, "1 rules imported\n");
     let put = seen
         .lock()
         .unwrap()
@@ -209,7 +224,11 @@ async fn rules_export_and_import_carry_the_revision_and_a_stale_one_fails() {
         .cloned()
         .unwrap();
     assert_eq!(put.2.as_deref(), Some("r1"));
-    assert_eq!(put.3["rules"][0]["subject"], "group:ops");
+    assert_eq!(
+        put.3,
+        json!({"rules":[{"subject":"group:ops","scope":"operation:G",
+                         "role":"operator","propagate":false}]})
+    );
     std::fs::write(&file, written.replace("r1", "old")).unwrap();
     let (ok, _, err) = ai6ctl(&server, &["access", "rules", "import", path]).await;
     assert!(!ok && err.contains("changed since you read it"), "{err}");
@@ -218,18 +237,20 @@ async fn rules_export_and_import_carry_the_revision_and_a_stale_one_fails() {
 #[tokio::test]
 async fn delegable_chief_and_check() {
     let (server, seen) = serve().await;
-    let (ok, _, err) = ai6ctl(
+    let (ok, out, err) = ai6ctl(
         &server,
         &["access", "delegable", "set", "mission.read,pool.read"],
     )
     .await;
     assert!(ok, "{err}");
-    let (ok, _, err) = ai6ctl(
+    assert_eq!(out, "delegable set\n");
+    let (ok, out, err) = ai6ctl(
         &server,
         &["access", "chief", "set", "account:boss", "group:staff"],
     )
     .await;
     assert!(ok, "{err}");
+    assert_eq!(out, "chief list set\n");
     let puts: Vec<_> = seen
         .lock()
         .unwrap()
@@ -237,8 +258,8 @@ async fn delegable_chief_and_check() {
         .filter(|r| r.0 == "PUT")
         .cloned()
         .collect();
-    assert_eq!(puts[0].3["actions"], json!(["mission.read", "pool.read"]));
-    assert_eq!(puts[1].3["chief"], json!(["account:boss", "group:staff"]));
+    assert_eq!(puts[0].3, json!({"actions":["mission.read", "pool.read"]}));
+    assert_eq!(puts[1].3, json!({"chief":["account:boss", "group:staff"]}));
     let (ok, out, err) = ai6ctl(
         &server,
         &[
@@ -258,31 +279,59 @@ async fn delegable_chief_and_check() {
 
 #[tokio::test]
 async fn accounts_list_create_groups_and_reset_print_the_secret_once() {
-    let (server, _) = serve().await;
+    let (server, seen) = serve().await;
     let (ok, out, err) = ai6ctl(&server, &["accounts"]).await;
     assert!(ok, "{err}");
-    assert!(out.contains("ann\tops\tfalse"));
+    assert_eq!(out, "NAME\tGROUPS\tDISABLED\nann\tops\tfalse\n");
     let (ok, out, _) = ai6ctl(
         &server,
         &["accounts", "create", "ann", "--groups", "ops,qa"],
     )
     .await;
-    assert!(ok && out.contains("password\ts3cret"));
+    assert!(ok);
+    assert_eq!(out, "account ann created\npassword\ts3cret\n");
+    let (ok, out, _) = ai6ctl(&server, &["accounts", "create", "ann"]).await;
+    assert!(ok);
+    assert_eq!(out, "account ann created\npassword\ts3cret\n");
     let (ok, out, err) = ai6ctl(&server, &["accounts", "reset-password", "ann"]).await;
     assert!(ok, "{err}");
-    assert!(out.contains("password\tn3w-s3cret"));
+    assert_eq!(out, "password\tn3w-s3cret\n");
     assert!(
         !err.contains("n3w-s3cret"),
         "the secret goes to stdout only"
     );
     let (ok, out, _) = ai6ctl(&server, &["accounts", "disable", "ann"]).await;
-    assert!(ok && out.contains("disabled"));
+    assert!(ok);
+    assert_eq!(out, "account ann disabled\n");
     let (ok, out, _) = ai6ctl(&server, &["accounts", "enable", "ann"]).await;
-    assert!(ok && out.contains("enabled"));
+    assert!(ok);
+    assert_eq!(out, "account ann enabled\n");
     let (ok, out, _) = ai6ctl(&server, &["accounts", "groups", "ann", "a,b"]).await;
-    assert!(ok && out.contains("groups of ann set"));
+    assert!(ok);
+    assert_eq!(out, "groups of ann set\n");
     let (ok, _, err) = ai6ctl(&server, &["accounts", "disable", "boss"]).await;
     assert!(!ok && err.contains("only a chief"), "{err}");
+    let seen = seen.lock().unwrap();
+    let writes: Vec<_> = seen
+        .iter()
+        .filter(|(method, path, ..)| method != "GET" && path.starts_with("/v1/user/accounts/ann"))
+        .map(|(method, path, _, body)| (method.as_str(), path.as_str(), body.clone()))
+        .collect();
+    assert_eq!(
+        writes,
+        [
+            (
+                "PUT",
+                "/v1/user/accounts/ann",
+                json!({"groups":["ops","qa"]})
+            ),
+            ("PUT", "/v1/user/accounts/ann", json!({})),
+            ("POST", "/v1/user/accounts/ann/secret", Value::Null),
+            ("PUT", "/v1/user/accounts/ann", json!({"disabled":true})),
+            ("PUT", "/v1/user/accounts/ann", json!({"disabled":false})),
+            ("PUT", "/v1/user/accounts/ann", json!({"groups":["a","b"]})),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -290,9 +339,13 @@ async fn an_accounts_pins_are_listed_and_changed_in_one_request() {
     let (server, seen) = serve().await;
     let (ok, out, err) = ai6ctl(&server, &["accounts", "pins", "ann"]).await;
     assert!(ok, "{err}");
-    assert!(out.contains("pin\tsha256:aaaa"), "{out}");
-    assert!(out.contains("map\tsan.email=ann@example.org"), "{out}");
-    assert!(out.contains("max\t4"), "{out}");
+    assert_eq!(
+        out,
+        concat!(
+            "pin\tsha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+            "map\tsan.email=ann@example.org\nmax\t4\n"
+        )
+    );
     let pin = format!("sha256:{}", "b".repeat(64));
     let (ok, _, err) = ai6ctl(
         &server,
@@ -316,10 +369,12 @@ async fn an_accounts_pins_are_listed_and_changed_in_one_request() {
         .find(|(method, ..)| method == "POST")
         .cloned()
         .unwrap();
-    assert_eq!(body["add"], json!([pin]));
     assert_eq!(
-        body["match_remove"],
-        json!([{"field": "san.email", "value": "old@example.org"}])
+        body,
+        json!({
+            "add": [pin], "remove": [], "match_add": [],
+            "match_remove": [{"field": "san.email", "value": "old@example.org"}]
+        })
     );
     let (ok, _, err) = ai6ctl(
         &server,
