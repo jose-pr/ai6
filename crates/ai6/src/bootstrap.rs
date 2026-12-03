@@ -1778,7 +1778,10 @@ mod tests {
     #[test]
     fn no_report_clearance_or_marking_list_is_a_registry_limit() {
         // Who is cleared for what, and the marking lists, are the Registry's and the roster's.
-        let reports = crate::settings::schema("record.registry.limits.reports").unwrap();
+        let reports = serde_json::to_value(guatiao_serde::Serializable::from(
+            &crate::settings::schema("record.registry.limits.reports").unwrap(),
+        ))
+        .unwrap();
         let keys = reports["properties"].as_object().unwrap();
         for key in ["clearances", "classifications", "handlings", "priorities"] {
             assert!(!keys.contains_key(key), "{key} is a registry limit");

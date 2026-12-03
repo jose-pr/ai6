@@ -8,8 +8,8 @@
 pub mod reference;
 mod wire_dart;
 
-use guatiao::Schema;
-use serde_json::Value;
+use guatiao::schema::{FieldRef, KindRef, SchemaRef};
+use guatiao::{Schema, Value};
 
 use crate::bootstrap::Bootstrap;
 use crate::directorates::m::assistant::AssistantSettings;
@@ -22,65 +22,62 @@ use crate::directorates::m::roster::{
     AgentDefinition, AgentRoleDefinition, OperationDefinition, RosterSettings,
 };
 
-/// A declaration's schema as JSON. A derive that cannot build its schema is a defect a test holds
-/// every root to, so it reads as an empty schema here.
-fn json_of<T: Schema>() -> Value {
-    T::schema()
-        .ok()
-        .and_then(|schema| serde_json::to_value(guatiao_serde::Serializable::from(&schema)).ok())
-        .unwrap_or(Value::Null)
+/// A declaration's schema. A derive that cannot build its schema is a defect a test holds every
+/// root to, so it reads as an empty schema here.
+fn schema_of<T: Schema>() -> Value {
+    T::schema().unwrap_or_else(|_| Value::null())
 }
 
 /// The prefix of each declaration, longest first so a path finds the one it is under. The empty
 /// prefix is `ai6.cfg` itself.
 fn roots() -> Vec<(&'static str, Value)> {
     let mut roots = vec![
-        ("record.station", json_of::<StationRuntime>()),
-        ("record.unex", json_of::<UnexRecord>()),
-        ("record.assistant", json_of::<AssistantSettings>()),
-        ("record.operation", json_of::<OperationDefinition>()),
-        ("record.agent", json_of::<AgentDefinition>()),
-        ("record.role", json_of::<AgentRoleDefinition>()),
-        ("record.cover", json_of::<CoverDefinition>()),
-        ("record.roster", json_of::<RosterSettings>()),
-        ("record.compartment", json_of::<CompartmentSettings>()),
-        ("record.review", json_of::<ReviewPolicy>()),
-        ("record.charge", json_of::<ChargeDefinition>()),
-        ("record.registry", json_of::<RegistryRecord>()),
+        ("record.station", schema_of::<StationRuntime>()),
+        ("record.unex", schema_of::<UnexRecord>()),
+        ("record.assistant", schema_of::<AssistantSettings>()),
+        ("record.operation", schema_of::<OperationDefinition>()),
+        ("record.agent", schema_of::<AgentDefinition>()),
+        ("record.role", schema_of::<AgentRoleDefinition>()),
+        ("record.cover", schema_of::<CoverDefinition>()),
+        ("record.roster", schema_of::<RosterSettings>()),
+        ("record.compartment", schema_of::<CompartmentSettings>()),
+        ("record.review", schema_of::<ReviewPolicy>()),
+        ("record.charge", schema_of::<ChargeDefinition>()),
+        ("record.registry", schema_of::<RegistryRecord>()),
     ];
     #[cfg(feature = "daemon")]
     roots.push((
         "record.source",
-        json_of::<crate::station::sources::InstanceKeys>(),
+        schema_of::<crate::station::sources::InstanceKeys>(),
     ));
-    roots.push(("", json_of::<Bootstrap>()));
+    roots.push(("", schema_of::<Bootstrap>()));
     roots
 }
 
 /// The member `key` of an object's schema, an optional object's among its arms.
-fn member<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
-    if let Some(field) = node.get("properties").and_then(|fields| fields.get(key)) {
-        return Some(field);
+fn member_in<'a>(kind: KindRef<'a>, key: &str) -> Option<&'a Value> {
+    match kind {
+        KindRef::Map(object) => SchemaRef::new(object)?
+            .find(key)
+            .map(|field| field.as_value()),
+        KindRef::Union(_) => kind.alternatives().find_map(|arm| member_in(arm, key)),
+        _ => None,
     }
-    node.get("anyOf")?
-        .as_array()?
-        .iter()
-        .find_map(|arm| member(arm, key))
+}
+
+fn member<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
+    member_in(FieldRef::new("", node)?.kind(), key)
 }
 
 /// The fields of a table's schema, its own or an optional table's. A choice between shapes, as
-/// a secret reference is, is one value and has none.
-fn fields(node: &Value) -> Option<&serde_json::Map<String, Value>> {
-    if let Some(fields) = node.get("properties").and_then(Value::as_object) {
-        return Some(fields);
-    }
-    let arms = node.get("anyOf")?.as_array()?;
-    let mut present = arms.iter().filter(|arm| arm["type"] != "null");
-    let only = present.next()?;
-    if present.next().is_some() {
+/// a secret reference is, is one value and has none, and neither has an object that declares no
+/// field.
+pub(crate) fn fields(node: &Value) -> Option<Vec<FieldRef<'_>>> {
+    let KindRef::Map(object) = FieldRef::new("", node)?.kind() else {
         return None;
-    }
-    fields(only)
+    };
+    let fields: Vec<FieldRef<'_>> = SchemaRef::new(object)?.fields().collect();
+    (!fields.is_empty()).then_some(fields)
 }
 
 /// The schema of `section`, a dotted path; `None` when no setting or table has that name.
@@ -112,20 +109,19 @@ pub fn schema(section: &str) -> Option<Value> {
 pub fn sections() -> Vec<(String, String)> {
     fn walk(path: &str, node: &Value, found: &mut Vec<(String, String)>) {
         let Some(members) = fields(node) else { return };
-        let title = node
-            .get("title")
-            .and_then(Value::as_str)
+        let title = FieldRef::new("", node)
+            .map(|field| field.title())
             .unwrap_or_default();
         if !path.is_empty() {
             found.push((path.to_owned(), title.to_owned()));
         }
-        for (key, field) in members {
+        for field in members {
             let at = if path.is_empty() {
-                key.clone()
+                field.key().to_owned()
             } else {
-                format!("{path}.{key}")
+                format!("{path}.{}", field.key())
             };
-            walk(&at, field, found);
+            walk(&at, field.as_value(), found);
         }
     }
     let mut found = Vec::new();
@@ -139,20 +135,24 @@ pub fn sections() -> Vec<(String, String)> {
 mod tests {
     use super::*;
 
+    /// Whether the schema of `section` declares a field `key`.
+    fn declares(section: &str, key: &str) -> bool {
+        let section = schema(section).unwrap();
+        member(&section, key).is_some()
+    }
+
     #[test]
     fn a_section_is_found_by_its_path_and_lists_with_its_title() {
-        assert!(schema("provider").unwrap()["properties"]["poll"].is_object());
-        assert!(
-            schema("record.registry.limits.runs").unwrap()["properties"]["records"].is_object()
-        );
+        assert!(declares("provider", "poll"));
+        assert!(declares("record.registry.limits.runs", "records"));
         assert!(
             schema("registry.limits.runs").is_none(),
             "a bootstrap file holds no limits"
         );
-        assert!(schema("record.station").unwrap()["properties"]["scheduler"].is_object());
-        assert!(schema("record.station.scheduler").unwrap()["properties"]["check_in"].is_object());
-        assert!(schema("record.unex.gateway").unwrap()["properties"]["frame_bytes"].is_object());
-        assert!(schema("record.operation.issues").unwrap()["properties"]["create"].is_object());
+        assert!(declares("record.station", "scheduler"));
+        assert!(declares("record.station.scheduler", "check_in"));
+        assert!(declares("record.unex.gateway", "frame_bytes"));
+        assert!(declares("record.operation.issues", "create"));
         assert!(schema("record.unex.nothing").is_none());
         assert!(schema("nothing").is_none());
         let sections = sections();

@@ -1226,7 +1226,7 @@ fn config_command(command: ConfigCommand) -> Result<String, String> {
                 let schema = ai6::settings::schema(&section).ok_or_else(|| {
                     format!("no section {section:?}; `ai6 config schema` lists them")
                 })?;
-                serde_json::to_string_pretty(&schema)
+                serde_json::to_string_pretty(&guatiao_serde::Serializable::from(&schema))
                     .map(|text| format!("{text}\n"))
                     .map_err(|error| error.to_string())
             }

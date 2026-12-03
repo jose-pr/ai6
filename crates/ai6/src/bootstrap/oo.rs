@@ -606,7 +606,10 @@ mod tests {
     #[test]
     fn every_key_has_a_title_a_default_and_its_unit_and_a_form_that_fits() {
         crate::directorates::m::records::oo_settings_form().unwrap();
-        let schema = crate::settings::schema("oo").unwrap();
+        let schema = serde_json::to_value(guatiao_serde::Serializable::from(
+            &crate::settings::schema("oo").unwrap(),
+        ))
+        .unwrap();
         let tables = schema["properties"].as_object().unwrap();
         assert_eq!(tables.len(), 10);
         for (table, node) in tables {

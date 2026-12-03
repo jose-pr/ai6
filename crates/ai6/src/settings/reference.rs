@@ -7,7 +7,8 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use serde_json::Value;
+use guatiao::schema::{FieldRef, KindRef, SchemaDoc};
+use guatiao::{Number, Tag, TryAsRef, Value};
 
 use super::{fields, schema, wire_dart};
 
@@ -73,45 +74,82 @@ fn seconds(count: f64) -> String {
     }
 }
 
+/// The `format` a schema declares on its own.
+fn own_format(schema: &Value) -> Option<String> {
+    let doc = SchemaDoc::from_value(schema).ok()?;
+    doc.extra("format")
+        .and_then(|format| <&str>::try_from(format).ok())
+        .map(str::to_owned)
+}
+
 /// The format a field declares, its own or its kind's.
-fn format_of(field: &Value) -> Option<&str> {
-    field.get("format").and_then(Value::as_str).or_else(|| {
-        field
-            .get("anyOf")?
-            .as_array()?
-            .iter()
-            .find_map(|arm| arm.get("format").and_then(Value::as_str))
+fn format_of(field: &FieldRef<'_>) -> Option<String> {
+    own_format(field.as_value()).or_else(|| {
+        let doc = SchemaDoc::from_value(field.as_value()).ok()?;
+        let arms = <&[Value]>::try_from(doc.extra("anyOf")?).ok()?;
+        arms.iter().find_map(own_format)
     })
+}
+
+/// The text of a value that is a number, as it was written.
+fn number_text(value: &Value) -> Option<&str> {
+    TryAsRef::<Number>::try_as_ref(value).map(|number| &**number)
+}
+
+/// A number as a reader wants it, by the format of the field that holds it.
+fn shown_number(text: &str, format: Option<&str>) -> String {
+    match (format, text.parse::<u64>().ok()) {
+        (Some("bytes"), Some(count)) => bytes(count),
+        (Some("seconds"), _) => seconds(text.parse().unwrap_or_default()),
+        _ => with_commas(text),
+    }
 }
 
 /// A schema's `default` as a reader wants it: `256 KiB`, `1,024`, `none`, `` `word` ``.
 fn shown(value: &Value, format: Option<&str>) -> String {
-    match value {
-        Value::Null => "none".to_owned(),
-        Value::Bool(flag) => format!("`{flag}`"),
-        Value::Number(number) => match (format, number.as_u64()) {
-            (Some("bytes"), Some(count)) => bytes(count),
-            (Some("seconds"), _) => seconds(number.as_f64().unwrap_or_default()),
-            _ => with_commas(&number.to_string()),
-        },
-        Value::String(word) if word == "none" => "none".to_owned(),
-        Value::String(word) => format!("`{word}`"),
-        Value::Array(list) if list.is_empty() => "none".to_owned(),
-        Value::Array(list) => list
-            .iter()
-            .map(|item| shown(item, format))
-            .collect::<Vec<_>>()
-            .join(", "),
-        Value::Object(map) if map.values().all(Value::is_null) => "none".to_owned(),
-        Value::Object(_) => format!("`{value}`"),
+    if value.tag() == Ok(Tag::GUATIAO_NULL) {
+        return "none".to_owned();
     }
+    if let Some(number) = number_text(value) {
+        return shown_number(number, format);
+    }
+    if let Ok(flag) = bool::try_from(value) {
+        return format!("`{flag}`");
+    }
+    if let Ok(word) = <&str>::try_from(value) {
+        return if word == "none" {
+            "none".to_owned()
+        } else {
+            format!("`{word}`")
+        };
+    }
+    if let Ok(list) = <&[Value]>::try_from(value) {
+        return if list.is_empty() {
+            "none".to_owned()
+        } else {
+            list.iter()
+                .map(|item| shown(item, format))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+    }
+    if let Some(map) = TryAsRef::<guatiao::Map>::try_as_ref(value)
+        && map
+            .iter()
+            .all(|entry| entry.value().tag() == Ok(Tag::GUATIAO_NULL))
+    {
+        return "none".to_owned();
+    }
+    let json = serde_json::to_string(&guatiao_serde::Serializable::from(value));
+    format!("`{}`", json.unwrap_or_default())
 }
 
 /// An option has no schema default, so its doc comment ends `Default: …`. A short one fills the
 /// column and leaves the sentence; a long one stays in the sentence, the column saying where.
-fn default_and_meaning(field: &Value, description: &str) -> (String, String) {
-    if let Some(default) = field.get("default") {
-        return (shown(default, format_of(field)), description.to_owned());
+fn default_and_meaning(field: &FieldRef<'_>, description: &str) -> (String, String) {
+    let format = format_of(field);
+    if let Some(default) = field.default() {
+        return (shown(default, format.as_deref()), description.to_owned());
     }
     let Some(at) = description.find("Default: ") else {
         return ("none".to_owned(), description.to_owned());
@@ -131,10 +169,14 @@ fn default_and_meaning(field: &Value, description: &str) -> (String, String) {
         meaning.extend(letters);
         meaning.push('.');
     }
-    let default = serde_json::from_str::<Value>(head)
-        .ok()
-        .filter(|value| value.is_number() || value.is_boolean())
-        .map_or_else(|| head.to_owned(), |value| shown(&value, format_of(field)));
+    // A number or a boolean in JSON's own spelling is shown as a default is; anything else as said.
+    let default = if head == "true" || head == "false" {
+        format!("`{head}`")
+    } else if Number::is_number(head) {
+        shown_number(head, format.as_deref())
+    } else {
+        head.to_owned()
+    };
     (default, meaning.trim().to_owned())
 }
 
@@ -147,22 +189,18 @@ pub fn table(section: &str) -> Result<String, String> {
     let node = schema(section).ok_or_else(|| format!("no section {section:?}"))?;
     let members = fields(&node).ok_or_else(|| format!("{section:?} is not a table"))?;
     let mut out = String::from("| Key | Default | Meaning |\n| --- | --- | --- |\n");
-    for (key, field) in members {
-        if fields(field).is_some() {
+    for field in members {
+        if fields(field.as_value()).is_some() {
             continue;
         }
+        let key = field.key();
         let description = field
-            .get("description")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
+            .description()
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        let title = field
-            .get("title")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let (default, meaning) = default_and_meaning(field, &description);
+        let title = field.title();
+        let (default, meaning) = default_and_meaning(&field, &description);
         let plain = meaning.trim_end_matches('.');
         let meaning = if plain.eq_ignore_ascii_case(title) || title.is_empty() {
             meaning.clone()
@@ -226,10 +264,10 @@ fn dart_name(table: &str, key: &str) -> String {
 }
 
 /// A schema's default as a Dart constant: a number of seconds is a `Duration`, as the app holds it.
-fn dart_constant(field: &Value) -> Option<String> {
-    let default = field.get("default")?;
-    if format_of(field) == Some("seconds") {
-        let micros = (default.as_f64()? * 1_000_000.0).round() as u64;
+fn dart_constant(field: &FieldRef<'_>) -> Option<String> {
+    let default = field.default()?;
+    if format_of(field).as_deref() == Some("seconds") {
+        let micros = (number_text(default)?.parse::<f64>().ok()? * 1_000_000.0).round() as u64;
         return Some(if micros.is_multiple_of(1_000_000) {
             format!("Duration(seconds: {})", micros / 1_000_000)
         } else if micros.is_multiple_of(1_000) {
@@ -238,14 +276,18 @@ fn dart_constant(field: &Value) -> Option<String> {
             format!("Duration(microseconds: {micros})")
         });
     }
-    match default {
-        Value::Number(number) if field["type"] == "number" => {
-            Some(format!("{:?}", number.as_f64().unwrap_or_default()))
-        }
-        Value::Number(number) => Some(number.to_string()),
-        Value::String(word) => Some(format!("'{word}'")),
-        _ => None,
+    if let Some(number) = number_text(default) {
+        // A plain `number` is a Dart double; an optional one is written as it was declared.
+        let plain = matches!(field.kind(), KindRef::Float { .. }) && !field.is_nullable();
+        return Some(if plain {
+            format!("{:?}", number.parse::<f64>().unwrap_or_default())
+        } else {
+            number.to_owned()
+        });
     }
+    <&str>::try_from(default)
+        .ok()
+        .map(|word| format!("'{word}'"))
 }
 
 /// The app's generated file, from `[oo]`'s declaration.
@@ -264,13 +306,16 @@ fn oo_dart() -> Result<String, String> {
          /// `[oo]`'s defaults, by table and key.\n\
          abstract final class OoDefaults {\n",
     );
-    for (table, node) in tables {
-        for (key, field) in fields(node).ok_or_else(|| format!("[oo.{table}] is not a table"))? {
-            if let Some(constant) = dart_constant(field) {
+    for table in tables {
+        let name = table.key();
+        for field in
+            fields(table.as_value()).ok_or_else(|| format!("[oo.{name}] is not a table"))?
+        {
+            if let Some(constant) = dart_constant(&field) {
                 let _ = writeln!(
                     out,
                     "  static const {} = {constant};",
-                    dart_name(table, key)
+                    dart_name(name, field.key())
                 );
             }
         }
