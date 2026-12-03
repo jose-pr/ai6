@@ -961,14 +961,13 @@ fn open(opening: Opening<'_>) -> Result<CodexRun, ProviderError> {
     if let Some(profile) = loadout.profile.clone() {
         let (config_check, thread_check) = (profile.clone(), profile);
         settings.check_config = Some(Arc::new(move |result| {
-            config_check
-                .check_config(result)
-                .map_err(|found| found.to_string())
+            let result = JsonObject::<ConfigRead>::deserialize(result).map(|object| object.0);
+            config_check.check_config(&result.unwrap_or_default())
         }));
         settings.check_thread = Some(Arc::new(move |result| {
-            thread_check
-                .check_thread(result)
-                .map_err(|found| found.to_string())
+            let result =
+                JsonObject::<ThreadPermissions>::deserialize(result).map(|object| object.0);
+            thread_check.check_thread(&result.unwrap_or_default())
         }));
     }
     let mut limits = ai6::station::limits::TerminalOutputLimits::default();

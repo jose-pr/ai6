@@ -1,0 +1,4 @@
+Ok(())
+Err("Codex's configuration changes the sandbox profile the loadout runs the thread in (permissions.ai6_loadout.filesystem has \"/\" = \"write\"; permissions.ai6_loadout.network is {\"enabled\":true}): remove that from Codex's config.toml or its managed configuration")
+Ok(())
+Err("Codex's configuration changes the sandbox profile the loadout runs the thread in (the thread's permission profile is \"other\"; the thread's sandbox has network access): remove that from Codex's config.toml or its managed configuration")

@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 use ai6::directorates::section_00::loadout::{LoadoutSupport, RunLoadout};
 use ai6::guatiao::Status;
 use ai6::guatiao::library::ProviderError;
-use serde_json::Value;
 
+use crate::policy::{ConfigRead, ThreadPermissions};
 use crate::sandbox::{table, windows_sandbox};
 use crate::{CodexConfig, internal, is_remote_hands, refuse, sandbox};
 
@@ -204,78 +204,17 @@ impl Profile {
     /// Checks an app server's effective configuration (the result of `config/read`): this
     /// profile is the default, holds exactly these filesystem rules and gives no network. Codex
     /// merges a user's `[permissions.<name>]` table into the one passed with `-c`.
-    pub(crate) fn check_config(&self, result: &Value) -> Result<(), String> {
-        let config = result.get("config").unwrap_or(&Value::Null);
-        let mut found = Vec::new();
-        match config.get("default_permissions") {
-            Some(Value::String(name)) if name == PROFILE => {}
-            other => found.push(format!("default_permissions is {}", shown(other))),
-        }
-        match config
-            .pointer(&format!("/permissions/{PROFILE}"))
-            .and_then(Value::as_object)
-        {
-            None => found.push(format!("permissions.{PROFILE} is missing")),
-            Some(profile) => {
-                for (key, value) in profile {
-                    if key == "filesystem" {
-                        found.extend(self.filesystem_changes(value));
-                    } else if !value.is_null() {
-                        found.push(format!("permissions.{PROFILE}.{key} is {value}"));
-                    }
-                }
-            }
-        }
-        changed(found)
+    pub(crate) fn check_config(&self, result: &ConfigRead) -> Result<(), String> {
+        changed(result.profile_changes(PROFILE, &self.rules))
     }
 
-    fn filesystem_changes(&self, table: &Value) -> Vec<String> {
-        let Some(table) = table.as_object() else {
-            return vec![format!("permissions.{PROFILE}.filesystem is {table}")];
-        };
-        let expected: BTreeMap<&str, &str> = self
-            .rules
-            .iter()
-            .map(|(key, access)| (key.as_str(), *access))
-            .collect();
-        let mut found: Vec<String> = table
-            .iter()
-            .filter(|(key, value)| {
-                !value.is_null() && value.as_str() != expected.get(key.as_str()).copied()
-            })
-            .map(|(key, value)| format!("permissions.{PROFILE}.filesystem has {key:?} = {value}"))
-            .collect();
-        found.extend(
-            expected
-                .keys()
-                .filter(|key| table.get(**key).is_none_or(Value::is_null))
-                .map(|key| format!("permissions.{PROFILE}.filesystem lacks {key:?}")),
-        );
-        found
-    }
-
-    /// Checks the thread `thread/start` or `thread/resume` answered with: it runs in this profile
-    /// and its sandbox has no network.
-    pub(crate) fn check_thread(&self, result: &Value) -> Result<(), String> {
-        let mut found = Vec::new();
-        match result.pointer("/activePermissionProfile/id") {
-            Some(Value::String(name)) if name == PROFILE => {}
-            other => found.push(format!(
-                "the thread's permission profile is {}",
-                shown(other)
-            )),
-        }
-        if result.pointer("/sandbox/networkAccess") == Some(&Value::Bool(true)) {
-            found.push("the thread's sandbox has network access".to_owned());
-        }
-        changed(found)
+    /// Checks the permission profile and network access reported for a new or resumed thread.
+    pub(crate) fn check_thread(&self, result: &ThreadPermissions) -> Result<(), String> {
+        changed(result.changes(PROFILE))
     }
 }
 
-fn shown(value: Option<&Value>) -> String {
-    value.map_or_else(|| "missing".to_owned(), Value::to_string)
-}
-
+/// `Err` naming `found`, unless it is empty.
 fn changed(found: Vec<String>) -> Result<(), String> {
     if found.is_empty() {
         return Ok(());
@@ -290,9 +229,11 @@ fn changed(found: Vec<String>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::appserver::JsonObject;
     use ai6::directorates::section_00::loadout::{
         ACCEPT_SANDBOX_NETWORK, LoadoutMcp, LoadoutSandbox,
     };
+    use serde::Deserialize;
     use serde_json::json;
 
     fn files(deny: &[&str]) -> LoadoutMcp {
@@ -440,6 +381,12 @@ mod tests {
         assert!(apply(&config, &loadout, &BTreeMap::new(), "/work", false).is_ok());
     }
 
+    fn read<T: Default + serde::de::DeserializeOwned>(input: &serde_json::Value) -> T {
+        JsonObject::<T>::deserialize(input)
+            .map(|object| object.0)
+            .unwrap_or_default()
+    }
+
     #[test]
     fn the_effective_configuration_is_checked_against_the_profile() {
         let profile = Profile {
@@ -449,7 +396,7 @@ mod tests {
             "default_permissions": PROFILE,
             "permissions": {PROFILE: {"filesystem": {":root": "read", "/work": "write"}}}
         }});
-        assert_eq!(profile.check_config(&good), Ok(()));
+        assert_eq!(profile.check_config(&read(&good)), Ok(()));
         let merged = json!({"config": {
             "default_permissions": PROFILE,
             "permissions": {PROFILE: {
@@ -457,19 +404,29 @@ mod tests {
                 "network": {"enabled": true}
             }}
         }});
-        let refused = profile.check_config(&merged).unwrap_err();
+        let refused = profile.check_config(&read(&merged)).unwrap_err();
         assert!(
             refused.contains("\"/\" = \"write\"") && refused.contains("network"),
             "{refused}"
         );
         let thread = json!({"activePermissionProfile": {"id": PROFILE}, "sandbox": {"networkAccess": false}});
-        assert_eq!(profile.check_thread(&thread), Ok(()));
+        assert_eq!(profile.check_thread(&read(&thread)), Ok(()));
         let open =
             json!({"activePermissionProfile": {"id": "other"}, "sandbox": {"networkAccess": true}});
-        let refused = profile.check_thread(&open).unwrap_err();
+        let refused = profile.check_thread(&read(&open)).unwrap_err();
         assert!(
             refused.contains("other") && refused.contains("network access"),
             "{refused}"
+        );
+        crate::fixed_tests::golden(
+            "loadout-policy.txt",
+            &format!(
+                "{:?}\n{:?}\n{:?}\n{:?}\n",
+                profile.check_config(&read(&good)),
+                profile.check_config(&read(&merged)),
+                profile.check_thread(&read(&thread)),
+                profile.check_thread(&read(&open))
+            ),
         );
     }
 }
