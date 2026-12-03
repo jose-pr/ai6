@@ -327,6 +327,24 @@ reason_chars = 512
         );
     }
 
+
+    /// What `[oo]` can hold, written out as the file the page fetches.
+    #[test]
+    fn the_public_file_is_written_as_recorded() {
+        let mut text = String::new();
+        for source in [
+            whole(),
+            "[unex]\nurl = \"https://ai6.example\"\n[oo]\nflat = 1\nlist = [1]\n[oo.zeta]\nb = true\na = 1.5\nn = -3\nbig = 18446744073709551615\ntheme = \"x\"\nflag = false\n[oo.alpha]\nz = 2\ny = [1, 2]\nx = { k = 1 }\nname = \"v\"\n[oo.appearance]\ntheme = \"two words\"\n[oo.assets]\ncdn = \"ok_word-1\"\nother = \"ok\"\n".to_owned(),
+            "[station]\nid = \"a\"\n".to_owned(),
+        ] {
+            let public = public_file(&bootstrap(&source)).unwrap();
+            text.push_str(&format!(
+                "== text\n{}== left out\n{:?}\n",
+                public.text, public.left_out
+            ));
+        }
+        crate::golden::check("bootstrap_public_files.txt", &text);
+    }
     #[test]
     fn a_file_with_nothing_public_writes_an_empty_document() {
         let public = public_file(&bootstrap("[station]\nid = \"a\"\n")).unwrap();

@@ -1,0 +1,111 @@
+== request events
+{
+  "request": {
+    "id": "ask-1",
+    "kind": "theater",
+    "name": "local",
+    "detail": "to build",
+    "operation": "R1",
+    "agent": "kr1",
+    "station": "stn-r1"
+  },
+  "station_check": {
+    "can_provide": {
+      "station": "stn-r1",
+      "theater": "local",
+      "agent": "007"
+    }
+  }
+}
+== request events
+{
+  "request": {
+    "id": "ask-2",
+    "kind": "theater",
+    "name": "gpu-box",
+    "detail": "to train",
+    "operation": "R1",
+    "agent": "kr1",
+    "station": "stn-r1"
+  },
+  "station_check": {
+    "cannot_provide": "not fitted: Theater \"gpu-box\" is not among the places that fit here (local)"
+  }
+}
+== resource events
+{
+  "answer": {
+    "request": "ask-1",
+    "station": "stn-r1",
+    "kind": "theater",
+    "answer": "provided",
+    "provided": {
+      "station": "stn-r1",
+      "theater": "local",
+      "agent": "007"
+    }
+  }
+}
+== resource events
+{
+  "answer": {
+    "request": "ask-2",
+    "station": "stn-r1",
+    "kind": "theater",
+    "answer": "refused",
+    "reason": "not fitted: Theater \"gpu-box\" is not among the places that fit here (local)"
+  }
+}
+== request_resources replied
+{"id":"ask-1","station":"stn-r1","status":"asked","answer":"the Station's charge answers; it arrives as a wake of your charge"}
+== request_resources replied
+{"id":"ask-2","station":"stn-r1","status":"asked","answer":"the Station's charge answers; it arrives as a wake of your charge"}
+== answer_request replied
+{"request":"ask-1","station":"stn-r1","kind":"theater","answer":"provided","provided":{"station":"stn-r1","theater":"local","agent":"007"}}
+== answer_request replied
+{"request":"ask-2","station":"stn-r1","kind":"theater","answer":"refused","reason":"not fitted: Theater \"gpu-box\" is not among the places that fit here (local)"}
+== check theater Some("local")
+{
+  "station": "stn-r1",
+  "theater": "local",
+  "agent": "007"
+}
+== check theater None
+{
+  "station": "stn-r1",
+  "theater": "local",
+  "agent": "007",
+  "capacity": 4
+}
+== check theater Some("nowhere")
+refused: not fitted: Theater "nowhere" is not among the places that fit here (local)
+== check agent Some("kr1")
+{
+  "station": "stn-r1",
+  "agent": "kr1",
+  "theater": "local"
+}
+== check agent None
+{
+  "station": "stn-r1",
+  "theater": "local",
+  "agent": "007",
+  "capacity": 4
+}
+== check capacity None
+{
+  "station": "stn-r1",
+  "theater": "local",
+  "agent": "007",
+  "capacity": 4
+}
+== check account Some("kr1")
+{
+  "agent": "kr1",
+  "pools": [],
+  "note": "no pool serves this Agent: it uses the login of its own harness"
+}
+== check account None
+refused: an account request names the Agent that needs it
+== check bogus None
+refused: "bogus" is not a request kind: use ["agent", "theater", "account", "capacity"]

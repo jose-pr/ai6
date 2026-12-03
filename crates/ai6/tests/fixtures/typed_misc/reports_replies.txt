@@ -1,0 +1,294 @@
+== file ok
+{
+  "filed": true,
+  "id": "<masked>",
+  "scope": "operation:G"
+}
+== file marked ok
+{
+  "filed": true,
+  "id": "<masked>",
+  "scope": "operation:G"
+}
+== list ok<fenced reports> 
+{
+  "reports": [
+    {
+      "sight": "content",
+      "id": "<masked>",
+      "scope": "operation:G",
+      "classification": null,
+      "handling": null,
+      "compartments": [],
+      "kind": "finding",
+      "severity": "info",
+      "state": "open",
+      "priority": "high",
+      "deadline": null,
+      "credibility": null,
+      "created": "<masked>",
+      "updated": "<masked>",
+      "untrusted": true,
+      "title": "A flaky test",
+      "text": "parser_test fails",
+      "summary": null,
+      "topics": [],
+      "revision": 1,
+      "updated_by": null,
+      "exposed": false,
+      "proposes": null,
+      "filer": {
+        "type": "agent",
+        "agent": "007",
+        "run": "mission-1",
+        "mission": "mission-1"
+      },
+      "source": "agent:007",
+      "reliability": "F",
+      "sub_source": null,
+      "from": null,
+      "links": [
+        {
+          "kind": "mission",
+          "id": "<masked>"
+        }
+      ],
+      "tearline": null,
+      "assessment": null,
+      "resolution": null
+    },
+    {
+      "sight": "markings",
+      "id": "<masked>",
+      "scope": "operation:G",
+      "classification": null,
+      "handling": null,
+      "compartments": [
+        "KESTREL"
+      ]
+    }
+  ]
+}
+== list state ok<fenced reports> 
+{
+  "reports": [
+    {
+      "sight": "content",
+      "id": "<masked>",
+      "scope": "operation:G",
+      "classification": null,
+      "handling": null,
+      "compartments": [],
+      "kind": "finding",
+      "severity": "info",
+      "state": "open",
+      "priority": "high",
+      "deadline": null,
+      "credibility": null,
+      "created": "<masked>",
+      "updated": "<masked>",
+      "untrusted": true,
+      "title": "A flaky test",
+      "text": "parser_test fails",
+      "summary": null,
+      "topics": [],
+      "revision": 1,
+      "updated_by": null,
+      "exposed": false,
+      "proposes": null,
+      "filer": {
+        "type": "agent",
+        "agent": "007",
+        "run": "mission-1",
+        "mission": "mission-1"
+      },
+      "source": "agent:007",
+      "reliability": "F",
+      "sub_source": null,
+      "from": null,
+      "links": [
+        {
+          "kind": "mission",
+          "id": "<masked>"
+        }
+      ],
+      "tearline": null,
+      "assessment": null,
+      "resolution": null
+    },
+    {
+      "sight": "markings",
+      "id": "<masked>",
+      "scope": "operation:G",
+      "classification": null,
+      "handling": null,
+      "compartments": [
+        "KESTREL"
+      ]
+    }
+  ]
+}
+== list refused ok
+{
+  "status": "refused",
+  "reason": "operation:G is not yours to read"
+}
+== list unreadable mission ok<fenced reports> 
+{
+  "reports": []
+}
+== read ok<fenced read_report> 
+{
+  "sight": "content",
+  "id": "<masked>",
+  "scope": "operation:G",
+  "classification": null,
+  "handling": null,
+  "compartments": [],
+  "kind": "finding",
+  "severity": "info",
+  "state": "open",
+  "priority": "high",
+  "deadline": null,
+  "credibility": null,
+  "created": "<masked>",
+  "updated": "<masked>",
+  "untrusted": true,
+  "title": "A flaky test",
+  "text": "parser_test fails",
+  "summary": null,
+  "topics": [],
+  "revision": 1,
+  "updated_by": null,
+  "exposed": false,
+  "proposes": null,
+  "filer": {
+    "type": "agent",
+    "agent": "007",
+    "run": "mission-1",
+    "mission": "mission-1"
+  },
+  "source": "agent:007",
+  "reliability": "F",
+  "sub_source": null,
+  "from": null,
+  "links": [
+    {
+      "kind": "mission",
+      "id": "<masked>"
+    }
+  ],
+  "tearline": null,
+  "assessment": null,
+  "resolution": null
+}
+== read marked ok
+{
+  "status": "refused",
+  "reason": "you are not read in to this report, or not cleared for it",
+  "report": "<masked>"
+}
+== read missing ok
+{
+  "status": "refused",
+  "reason": "no such report"
+}
+== search ok<fenced reports> 
+{
+  "reports": [
+    {
+      "id": "<masked>",
+      "scope": "operation:G",
+      "kind": "finding",
+      "state": "open",
+      "title": "A flaky test",
+      "summary": null,
+      "topics": [],
+      "revision": 1,
+      "updated": "<masked>",
+      "exposed": false
+    },
+    {
+      "id": "<masked>",
+      "scope": "global",
+      "kind": "tradecraft",
+      "state": "standing",
+      "title": "Missions and intake",
+      "summary": "How a Mission is briefed, placed, run, cancelled and settled.",
+      "topics": [
+        "mission",
+        "brief",
+        "placement",
+        "cancel"
+      ],
+      "revision": 1,
+      "updated": "<masked>",
+      "exposed": false
+    }
+  ],
+  "total": 2
+}
+== write proposed ok
+{
+  "filed": true,
+  "id": "<masked>",
+  "scope": "operation:G",
+  "state": "open",
+  "note": "it waits for a verdict from your Operation's charge or a person"
+}
+== write kept ok
+{
+  "filed": true,
+  "id": "<masked>",
+  "scope": "operation:G",
+  "state": "open",
+  "note": "it waits for a verdict from your Operation's charge or a person"
+}
+== assess ok
+{
+  "assessed": "accepted",
+  "report": "<masked>",
+  "state": "standing",
+  "judgement": "likely (55-75%), moderate confidence",
+  "note": "recorded on the report and audited"
+}
+== assess unknown verdict ok
+{
+  "status": "refused",
+  "reason": "an assessment is mission, duplicate, related, no_action, awaiting, later, decision or accepted"
+}
+== assess missing ok
+{
+  "status": "refused",
+  "reason": "no such report"
+}
+== reopen ok
+{
+  "reopened": "<masked>",
+  "state": "open"
+}
+== reopen missing ok
+{
+  "status": "refused",
+  "reason": "no such report"
+}
+== forget retire ok
+{
+  "status": "refused",
+  "reason": "There is no such report."
+}
+== forget ok
+{
+  "status": "refused",
+  "reason": "There is no such report."
+}
+== forget missing ok
+{
+  "status": "refused",
+  "reason": "There is no such report."
+}
+== forget proposed ok
+{
+  "status": "refused",
+  "reason": "There is no such report."
+}

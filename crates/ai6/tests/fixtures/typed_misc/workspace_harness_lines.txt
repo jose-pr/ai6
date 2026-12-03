@@ -1,0 +1,41 @@
+{"method":"item/started","params":{"item":{
+        "type":"mcpToolCall","id":"exec-1","server":"moneypenny","tool":"propose_shared_change",
+        "status":"inProgress","arguments":{"group":"ops","path":"notes/plan.md",
+        "content":"SHARED-CONTENT\n","message":"plan"},"appContext":null,"result":null,
+        "error":null,"durationMs":null},"threadId":"t","turnId":"u","startedAtMs":1}}
+  shared: [("ops", "notes/plan.md", "SHARED-CONTENT\n")]
+  pages: []
+{"message":{"content":[{"type":"tool_use","name":"mcp__moneypenny__propose_shared_change","input":{"group":"ops","path":"a.md","content":"x"}},{"type":"tool_use","name":"mcp__moneypenny__propose_shared_change","input":{"group":"ops","path":"a.md","content":"x"}}]}}
+  shared: [("ops", "a.md", "x"), ("ops", "a.md", "x")]
+  pages: []
+{"message":{"content":[1,"text",null,{"type":"tool_use","name":"mcp__moneypenny__propose_shared_change","input":{"group":"ops","path":"a.md"}},{"type":"tool_use","name":"mcp__moneypenny__propose_shared_change","input":{"group":"ops","path":5,"content":"x"}}]}}
+  shared: []
+  pages: []
+{"message":{"content":[{"type":"tool_use","name":"mcp__moneypenny__publish_page","input":{"path":"personal/s"}},{"type":"tool_use","name":"mcp__moneypenny__publish_page","input":{"path":7}}]}}
+  shared: []
+  pages: ["personal/s"]
+{"method":"item/started","params":{"item":{"type":"mcpToolCall","server":"moneypenny","tool":"publish_page","arguments":{"path":"scratch/run.log"}}}}
+  shared: []
+  pages: ["scratch/run.log"]
+{"method":"item/started","params":{"item":{"type":"mcpToolCall","server":"moneypenny","tool":"publish_page","arguments":{"path":3}}}}
+  shared: []
+  pages: []
+{"method":"item/started","params":{"item":"x"}}
+  shared: []
+  pages: []
+{"method":5,"message":{"content":[{"type":"tool_use","name":"mcp__moneypenny__publish_page","input":{"path":"p"}}]}}
+  shared: []
+  pages: ["p"]
+{"message":{"content":"text"}}
+  shared: []
+  pages: []
+{"message":{"content":[{"type":5,"name":"mcp__moneypenny__publish_page","input":{"path":"p"}},{"type":"tool_use","name":"mcp__moneypenny__publish_page","input":{"path":"q"}}]}}
+  shared: []
+  pages: ["q"]
+[1,2]
+  shared: []
+  pages: []
+not json
+  shared: []
+  pages: []
+none: [] []

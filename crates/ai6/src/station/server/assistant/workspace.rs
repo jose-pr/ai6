@@ -1124,6 +1124,52 @@ mod tests {
     }
 
     #[test]
+    fn harness_lines_are_read_as_recorded() {
+        let claude = |blocks: &str| format!(r#"{{"message":{{"content":{blocks}}}}}"#);
+        let shared = |input: &str| {
+            format!(
+                r#"{{"type":"tool_use","name":"mcp__moneypenny__propose_shared_change","input":{input}}}"#
+            )
+        };
+        let page = |input: &str| {
+            format!(r#"{{"type":"tool_use","name":"mcp__moneypenny__publish_page","input":{input}}}"#)
+        };
+        let full = r#"{"group":"ops","path":"a.md","content":"x"}"#;
+        let lines = [
+            CODEX_SHARED_CALL.to_owned(),
+            claude(&format!("[{},{}]", shared(full), shared(full))),
+            claude(&format!(
+                "[1,\"text\",null,{},{}]",
+                shared(r#"{"group":"ops","path":"a.md"}"#),
+                shared(r#"{"group":"ops","path":5,"content":"x"}"#)
+            )),
+            claude(&format!("[{},{}]", page(r#"{"path":"personal/s"}"#), page(r#"{"path":7}"#))),
+            r#"{"method":"item/started","params":{"item":{"type":"mcpToolCall","server":"moneypenny","tool":"publish_page","arguments":{"path":"scratch/run.log"}}}}"#.to_owned(),
+            r#"{"method":"item/started","params":{"item":{"type":"mcpToolCall","server":"moneypenny","tool":"publish_page","arguments":{"path":3}}}}"#.to_owned(),
+            r#"{"method":"item/started","params":{"item":"x"}}"#.to_owned(),
+            r#"{"method":5,"message":{"content":[{"type":"tool_use","name":"mcp__moneypenny__publish_page","input":{"path":"p"}}]}}"#.to_owned(),
+            r#"{"message":{"content":"text"}}"#.to_owned(),
+            r#"{"message":{"content":[{"type":5,"name":"mcp__moneypenny__publish_page","input":{"path":"p"}},{"type":"tool_use","name":"mcp__moneypenny__publish_page","input":{"path":"q"}}]}}"#.to_owned(),
+            "[1,2]".to_owned(),
+            "not json".to_owned(),
+        ];
+        let mut text = String::new();
+        for line in &lines {
+            text.push_str(&format!(
+                "{line}\n  shared: {:?}\n  pages: {:?}\n",
+                shared_change_calls(Some(line.as_bytes())),
+                publish_page_paths(Some(line.as_bytes()))
+            ));
+        }
+        text.push_str(&format!(
+            "none: {:?} {:?}\n",
+            shared_change_calls(None),
+            publish_page_paths(None)
+        ));
+        crate::golden::check("workspace_harness_lines.txt", &text);
+    }
+
+    #[test]
     fn a_change_names_only_files_of_its_repository() {
         let escape = AssistantChange::new(BTreeMap::from([(
             "../x.md".to_owned(),

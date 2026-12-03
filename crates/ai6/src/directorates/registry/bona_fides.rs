@@ -1017,6 +1017,39 @@ mod tests {
     }
 
     #[test]
+    fn record_digests_are_the_recorded_ones() {
+        let mut text = String::new();
+        let mut note = |name: &str, brief: &Brief| {
+            text.push_str(&format!("{name} {}\n", record_digest(brief)));
+        };
+        let base = brief("d");
+        note("base", &base);
+        let mut rich = base.clone();
+        rich.title = "t\u{e9}\"\\n<&>\u{1f600}".to_owned();
+        rich.stations = vec!["s2".to_owned(), "s1".to_owned()];
+        rich.operation = Some("G".to_owned());
+        rich.url = Some("https://example.invalid/a?b=c&d".to_owned());
+        rich.data.exposure = Some(Vec::new());
+        for (key, json) in [
+            ("nested", r#"{"b": {"z": 1, "a": [3, {"y": null, "x": 2.5}]}, "a": 2}"#),
+            ("numbers", r#"{"i": -7, "f": 1.0e21, "s": 0.1, "big": 18446744073709551615}"#),
+            ("scalars", r#"[true, false, null, "x"]"#),
+            ("text", r#""café \u0001  ""#),
+        ] {
+            rich.data
+                .extras
+                .insert(key.to_owned(), serde_json::from_str::<crate::Opaque>(json).unwrap());
+        }
+        note("rich", &rich);
+        let mut sealed = rich.clone();
+        sealed.mission_id = Some("m".to_owned());
+        sealed.handle = Some("h".to_owned());
+        sealed.provenance = Some(operator(&sealed));
+        note("sealed", &sealed);
+        crate::golden::check("bona_fides_digests.txt", &text);
+    }
+
+    #[test]
     fn a_record_s_own_provenance_is_never_read_and_a_kept_one_must_match_the_text() {
         let mut forged = brief("forged");
         forged.provenance = Some(

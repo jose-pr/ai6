@@ -1,0 +1,41 @@
+== text
+[unex]
+url = "https://ai6.example"
+
+[oo.appearance]
+theme = "night-ops"
+
+[oo.assets]
+cdn = "none"
+
+[oo.chat]
+width = 400
+
+[oo.refresh]
+runs = 3
+
+[oo.limits]
+reason_chars = 512
+== left out
+["oo.note", "oo.appearance.note", "oo.chat.token", "oo.chat.nested", "oo.chat.listed"]
+== text
+[unex]
+url = "https://ai6.example"
+
+[oo.zeta]
+b = true
+a = 1.5
+n = -3
+big = 18446744073709551615
+flag = false
+
+[oo.alpha]
+z = 2
+
+[oo.assets]
+cdn = "ok_word-1"
+== left out
+["oo.flat", "oo.list", "oo.zeta.theme", "oo.alpha.y", "oo.alpha.x", "oo.alpha.name", "oo.appearance.theme", "oo.assets.other"]
+== text
+== left out
+[]

@@ -1382,3 +1382,194 @@ fn a_filing_in_a_compartment_the_charge_is_not_read_in_to_is_refused() {
         "{refused}"
     );
 }
+
+/// `answer` as a person reads it in a fixture: JSON pretty-printed after its fence is taken off,
+/// with the members a clock or a generator sets masked.
+fn recorded(name: &str, answer: Result<impl ToString, String>) -> String {
+    fn mask(value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                for (key, value) in map.iter_mut() {
+                    if matches!(key.as_str(), "id" | "report" | "reopened")
+                        || key.ends_with("_at")
+                        || matches!(key.as_str(), "created" | "updated" | "at")
+                    {
+                        *value = json!("<masked>");
+                    } else {
+                        mask(value);
+                    }
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(mask),
+            _ => {}
+        }
+    }
+    let (text, ok) = match answer {
+        Ok(text) => (text.to_string(), true),
+        Err(text) => (text, false),
+    };
+    let (fence, body) = match text.strip_prefix("<ai6-data tool=\"") {
+        Some(rest) => {
+            let (tool, rest) = rest.split_once("\">\n").unwrap();
+            let body = rest.strip_suffix("\n</ai6-data>").unwrap();
+            (format!("<fenced {tool}> "), body.to_owned())
+        }
+        None => (String::new(), text),
+    };
+    let shown = match serde_json::from_str::<Value>(&body) {
+        Ok(mut value) => {
+            mask(&mut value);
+            serde_json::to_string_pretty(&value).unwrap()
+        }
+        Err(_) => body,
+    };
+    format!("== {name} {}{fence}\n{shown}\n", if ok { "ok" } else { "err" })
+}
+
+#[test]
+fn every_report_tool_answers_in_its_recorded_text() {
+    use crate::directorates::m::knowledge::{KnowledgeChange, KnowledgeTarget};
+    let root = tempfile::tempdir().unwrap();
+    compartments(
+        root.path(),
+        &[("KESTREL", &["mission.status"], "", &["agent:007"])],
+    );
+    let state = station(root.path(), ReportLimits::default());
+    let desk = ReportDesk::new(state.clone());
+    let filer = reader("007", "G", "mission-1");
+    let colleague = reader("licensed", "G", "mission-2");
+    let outsider = reader("007", "B", "B-1");
+    let charge = Reader {
+        agent: "licensed".to_owned(),
+        operation: "G".to_owned(),
+        mission: None,
+        exposure: ExposureGate::default(),
+    };
+    let mut text = String::new();
+    let mut add = |part: String| text.push_str(&part);
+    let first = desk
+        .file(
+            &filer,
+            None,
+            filing(json!({"title": "A flaky test", "text": "parser_test fails", "priority": "high"})),
+        )
+        .map(|filed| filed.to_string());
+    let id = serde_json::from_str::<Value>(first.as_ref().unwrap()).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    add(recorded("file", first));
+    let marked = desk
+        .file(
+            &filer,
+            None,
+            filing(json!({"title": "Marked", "text": "x", "compartments": ["KESTREL"]})),
+        )
+        .map(|filed| filed.to_string());
+    let marked_id = serde_json::from_str::<Value>(marked.as_ref().unwrap()).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    add(recorded("file marked", marked));
+    add(recorded("list", desk.list(&colleague, None, None, None, None)));
+    add(recorded(
+        "list state",
+        desk.list(&colleague, None, None, None, Some("open")),
+    ));
+    add(recorded(
+        "list refused",
+        desk.list(&outsider, None, Some("operation:G"), None, None),
+    ));
+    add(recorded(
+        "list unreadable mission",
+        desk.list(&outsider, None, None, Some("mission-1".to_owned()), None),
+    ));
+    add(recorded("read", desk.read(&colleague, None, &id)));
+    add(recorded("read marked", desk.read(&colleague, None, &marked_id)));
+    add(recorded("read missing", desk.read(&colleague, None, "nope")));
+    add(recorded(
+        "search",
+        desk.search(&colleague, None, None, Some("flaky"), None, &[], None, None),
+    ));
+    let proposal = desk
+        .write_known(
+            &filer,
+            None,
+            KnowledgeChange::new(
+                KnowledgeTarget::New {
+                    scope: ReportScope::Operation("G".to_owned()),
+                    kind: "tradecraft".to_owned(),
+                },
+                "Raising a periscope",
+                "Check the mast first.",
+            )
+            .summarised("How a periscope is raised")
+            .on_topics(["periscopes"]),
+        )
+        .map(|written| written.to_string());
+    let proposal_id = serde_json::from_str::<Value>(proposal.as_ref().unwrap()).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    add(recorded("write proposed", proposal));
+    let kept = desk
+        .write_known(
+            &charge,
+            None,
+            KnowledgeChange::new(
+                KnowledgeTarget::New {
+                    scope: ReportScope::Operation("G".to_owned()),
+                    kind: "memory".to_owned(),
+                },
+                "A kept memory",
+                "It stands.",
+            ),
+        )
+        .map(|written| written.to_string());
+    let kept_id = serde_json::from_str::<Value>(kept.as_ref().unwrap())
+        .ok()
+        .and_then(|value| value["id"].as_str().map(str::to_owned));
+    add(recorded("write kept", kept));
+    let ask = |report: &str, assessment: &str| AssessCall {
+        report: report.to_owned(),
+        assessment: assessment.to_owned(),
+        reason: "checked".to_owned(),
+        likelihood: Some("likely".to_owned()),
+        confidence: Some("moderate".to_owned()),
+        ..AssessCall::default()
+    };
+    let ttl = Duration::from_secs(60);
+    add(recorded(
+        "assess",
+        desk.assess(&charge, &ask(&proposal_id, "accepted"), "charge:operation:G", ttl),
+    ));
+    add(recorded(
+        "assess unknown verdict",
+        desk.assess(&charge, &ask(&id, "perhaps"), "charge:operation:G", ttl),
+    ));
+    add(recorded(
+        "assess missing",
+        desk.assess(&charge, &ask("nope", "accepted"), "charge:operation:G", ttl),
+    ));
+    add(recorded(
+        "reopen",
+        desk.reopen(&charge, &proposal_id, "new facts", "charge:operation:G"),
+    ));
+    add(recorded(
+        "reopen missing",
+        desk.reopen(&charge, "nope", "new facts", "charge:operation:G"),
+    ));
+    add(recorded(
+        "forget retire",
+        desk.forget(&charge, None, &proposal_id, None),
+    ));
+    if let Some(kept_id) = kept_id {
+        add(recorded("forget", desk.forget(&charge, None, &kept_id, None)));
+    }
+    add(recorded("forget missing", desk.forget(&charge, None, "nope", None)));
+    add(recorded(
+        "forget proposed",
+        desk.forget(&filer, None, &id, None),
+    ));
+    crate::golden::check("reports_replies.txt", &text);
+}

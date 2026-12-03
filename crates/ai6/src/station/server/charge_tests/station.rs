@@ -275,6 +275,47 @@ async fn a_00_asks_the_station_for_a_theater_and_its_charge_answers_with_the_the
     assert_eq!(account["pools"], json!([]), "{account}");
     let unknown = resources::check(&state, "NOPE", "capacity", None).unwrap_err();
     assert!(unknown.contains("not on the roster"), "{unknown}");
+    let mut recorded = String::new();
+    for (name, events) in [
+        ("request events", heard(&st_key, "request")),
+        ("resource events", heard(&op_key, "resources")),
+    ] {
+        for event in events {
+            recorded.push_str(&format!(
+                "== {name}\n{}\n",
+                serde_json::to_string_pretty(&event).unwrap()
+            ));
+        }
+    }
+    for (key, tool) in [(&op_key, "request_resources"), (&st_key, "answer_request")] {
+        for answer in answered(key, tool) {
+            recorded.push_str(&format!("== {tool} replied\n{answer}\n"));
+        }
+    }
+    fn shown<T: serde::Serialize>(answer: Result<T, String>) -> String {
+        match answer {
+            Ok(value) => serde_json::to_string_pretty(&value).unwrap(),
+            Err(reason) => format!("refused: {reason}"),
+        }
+    }
+    let operation = names_of(tag);
+    for (kind, name) in [
+        ("theater", Some("local")),
+        ("theater", None),
+        ("theater", Some("nowhere")),
+        ("agent", Some(agent.as_str())),
+        ("agent", None),
+        ("capacity", None),
+        ("account", Some(agent.as_str())),
+        ("account", None),
+        ("bogus", None),
+    ] {
+        recorded.push_str(&format!(
+            "== check {kind} {name:?}\n{}\n",
+            shown(resources::check(&state, &operation, kind, name))
+        ));
+    }
+    crate::golden::check("resources_replies.txt", &recorded);
     charges::close_all(&state).await;
 }
 
