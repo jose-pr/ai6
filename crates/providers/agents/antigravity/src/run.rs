@@ -15,10 +15,159 @@ use ai6::{
     AgentEvent, AgentMessage, CLEARED_EVENT, COMPACT_FAILED_EVENT, COMPACTED_EVENT, DENIED_EVENT,
     LIMIT_EVENT, LimitHit, SessionChange, SessionCommand, Spend, UsageReport, infer_limit,
 };
-use serde_json::{Value, json};
+use serde::de::{IgnoredAny, MapAccess, Visitor, value::MapAccessDeserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::files::RunFiles;
 use crate::{AntigravityConfig, refuse, spawn};
+
+/// A field agy sent, read independently of the rest of its event. As in the
+/// stream's original reader, a field of the wrong type does not hide its siblings.
+#[derive(Debug)]
+pub(crate) struct Field<T> {
+    present: bool,
+    pub(crate) read: Option<T>,
+}
+
+impl<T> Default for Field<T> {
+    fn default() -> Self {
+        Self {
+            present: false,
+            read: None,
+        }
+    }
+}
+
+impl Field<String> {
+    pub(crate) fn text(&self) -> Option<&str> {
+        self.read.as_deref()
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Field<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Read<T> {
+            Typed(T),
+            Other(IgnoredAny),
+        }
+        Ok(Self {
+            present: true,
+            read: match Read::deserialize(deserializer)? {
+                Read::Typed(read) => Some(read),
+                Read::Other(_) => None,
+            },
+        })
+    }
+}
+
+/// Serde structs also accept arrays of positional fields. The agy protocol reads objects.
+#[derive(Debug, Default)]
+pub(crate) struct ObjectFields<T>(pub(crate) T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for ObjectFields<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Members<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Members<T> {
+            type Value = ObjectFields<T>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("an agy JSON object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<ObjectFields<T>, A::Error> {
+                T::deserialize(MapAccessDeserializer::new(map)).map(ObjectFields)
+            }
+        }
+        deserializer.deserialize_map(Members(std::marker::PhantomData))
+    }
+}
+
+impl<T> Field<ObjectFields<T>> {
+    pub(crate) fn object(&self) -> Option<&T> {
+        self.read.as_ref().map(|object| &object.0)
+    }
+}
+
+#[derive(Serialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+enum Request<'a> {
+    User { message: UserMessage<'a> },
+}
+
+#[derive(Serialize)]
+struct UserMessage<'a> {
+    content: &'a str,
+}
+
+// The raw line travels with the event where callers expect it. These types decode
+// only what the handler uses to interpret that line.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AgyLine {
+    event: Field<String>,
+    conversation_id: Field<String>,
+    step_update: Field<ObjectFields<Step>>,
+    result: Field<ObjectFields<TurnResult>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Step {
+    state: Field<String>,
+    step_type: Field<String>,
+    step_index: Field<i64>,
+    text_delta: Field<String>,
+    usage: Field<ObjectFields<TokenCounts>>,
+    tool_name: Field<String>,
+    tool_info: Field<ObjectFields<ToolInfo>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ToolInfo {
+    error: Field<ObjectFields<ToolError>>,
+    parameters: Field<ObjectFields<ToolParameters>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ToolError {
+    message: Field<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+struct ToolParameters {
+    server_name: Field<String>,
+    tool_name: Field<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct TokenCounts {
+    input_tokens: Field<u64>,
+    output_tokens: Field<u64>,
+    cache_read_tokens: Field<u64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct TurnResult {
+    conversation_id: Field<String>,
+    status: Field<String>,
+    finished_reason: Field<String>,
+    error: Field<String>,
+    response: Field<String>,
+    denied_actions: Field<Vec<Field<ObjectFields<DeniedAction>>>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct DeniedAction {
+    display_name: Field<String>,
+}
 
 /// What a restricted (answer-only or assistant) Run may call.
 #[derive(Debug, Clone)]
@@ -152,10 +301,9 @@ impl AntigravityRun {
 
     /// Writes one message as one line in a single write.
     pub(crate) fn send(&self, text: &str) -> Result<(), ProviderError> {
-        let mut line = serde_json::to_vec(&json!({
-            "event": "user",
-            "message": { "content": text },
-        }))
+        let mut line = serde_json::to_vec(&Request::User {
+            message: UserMessage { content: text },
+        })
         .map_err(crate::internal)?;
         line.push(b'\n');
         self.turn_running.store(true, Ordering::Release);
@@ -353,7 +501,8 @@ impl AntigravityRun {
                     return Ok(Some(event("output", Some(text))));
                 }
                 Some(StreamLine::Json { value, text, .. }) => {
-                    if let Some(found) = self.on_line(&value, text)? {
+                    let read = ObjectFields::<AgyLine>::deserialize(value).unwrap_or_default();
+                    if let Some(found) = self.on_line(&read.0, text)? {
                         return Ok(Some(found));
                     }
                     continue;
@@ -398,11 +547,16 @@ impl AntigravityRun {
     }
 
     /// One JSON line of the stream; `None` for one that makes no event.
-    fn on_line(&self, value: &Value, line: Vec<u8>) -> Result<Option<AgentEvent>, ProviderError> {
-        match value.get("event").and_then(Value::as_str) {
-            Some("init") => self.on_init(value, line).map(Some),
-            Some("step_update") => self.on_step(value, line),
-            Some("result") => self.on_result(value, line).map(Some),
+    fn on_line(&self, read: &AgyLine, line: Vec<u8>) -> Result<Option<AgentEvent>, ProviderError> {
+        match read.event.text() {
+            Some("init") => self.on_init(read.conversation_id.text(), line).map(Some),
+            Some("step_update") => match read.step_update.object() {
+                Some(step) => self.on_step(step, line),
+                None => Ok(None),
+            },
+            Some("result") => self
+                .on_result(read.result.object().unwrap_or(&TurnResult::default()), line)
+                .map(Some),
             Some(other) => {
                 let mut passed = event(other, None);
                 passed.data = Some(line);
@@ -418,8 +572,8 @@ impl AntigravityRun {
 
     /// Learns the conversation from its stream. A resume that names another conversation has
     /// started a new one, with none of the history asked for, so nothing is sent to it.
-    fn on_init(&self, value: &Value, line: Vec<u8>) -> Result<AgentEvent, ProviderError> {
-        self.check_conversation(value.get("conversation_id"))?;
+    fn on_init(&self, id: Option<&str>, line: Vec<u8>) -> Result<AgentEvent, ProviderError> {
+        self.check_conversation(id)?;
         self.initialized.store(true, Ordering::Release);
         let held = std::mem::take(&mut *lock(&self.held)?);
         for message in &held {
@@ -440,8 +594,8 @@ impl AntigravityRun {
         Ok(init)
     }
 
-    fn check_conversation(&self, id: Option<&Value>) -> Result<(), ProviderError> {
-        let Some(id) = id.and_then(Value::as_str) else {
+    fn check_conversation(&self, id: Option<&str>) -> Result<(), ProviderError> {
+        let Some(id) = id else {
             return Ok(());
         };
         let run_id = RunId::try_from(id.to_owned())
@@ -464,22 +618,19 @@ impl AntigravityRun {
         Ok(())
     }
 
-    fn on_step(&self, value: &Value, line: Vec<u8>) -> Result<Option<AgentEvent>, ProviderError> {
-        let Some(step) = value.get("step_update") else {
-            return Ok(None);
-        };
-        let state = step.get("state").and_then(Value::as_str).unwrap_or("");
-        match step.get("step_type").and_then(Value::as_str) {
+    fn on_step(&self, step: &Step, line: Vec<u8>) -> Result<Option<AgentEvent>, ProviderError> {
+        let state = step.state.text().unwrap_or_default();
+        match step.step_type.text() {
             Some("agent_response") => {
                 let mut response = lock(&self.response)?;
-                if let Some(delta) = step.get("text_delta").and_then(Value::as_str) {
+                if let Some(delta) = step.text_delta.text() {
                     response.push_str(delta);
                 }
                 if state == "ACTIVE" {
                     return Ok(None);
                 }
                 let text = std::mem::take(&mut *response);
-                let usage = decode_usage(step.get("usage"));
+                let usage = decode_usage(&step.usage);
                 if text.trim().is_empty() && usage.is_none() {
                     return Ok(None);
                 }
@@ -515,15 +666,17 @@ impl AntigravityRun {
     /// refused goes on the turn's list.
     fn on_tool_step(
         &self,
-        step: &Value,
+        step: &Step,
         state: &str,
         line: Vec<u8>,
     ) -> Result<Option<AgentEvent>, ProviderError> {
         let name = tool_name(step);
         if state == "ERROR"
             && step
-                .pointer("/tool_info/error/message")
-                .and_then(Value::as_str)
+                .tool_info
+                .object()
+                .and_then(|info| info.error.object())
+                .and_then(|error| error.message.text())
                 .is_some_and(is_denial)
         {
             let mut denied = lock(&self.denied)?;
@@ -531,7 +684,7 @@ impl AntigravityRun {
                 denied.push(name.clone());
             }
         }
-        let index = step.get("step_index").and_then(Value::as_i64);
+        let index = step.step_index.read;
         {
             let mut last = lock(&self.last_tool_step)?;
             if index.is_some() && *last == index {
@@ -551,14 +704,11 @@ impl AntigravityRun {
     /// The `failed` event that ends a restricted Run whose step calls what it may not, after
     /// closing it. The agent's tool list and the rules are meant to make this impossible; this
     /// backs them up.
-    fn tripped_by(&self, step: &Value, name: &str) -> Result<Option<AgentEvent>, ProviderError> {
+    fn tripped_by(&self, step: &Step, name: &str) -> Result<Option<AgentEvent>, ProviderError> {
         let Some(restricted) = &self.restricted else {
             return Ok(None);
         };
-        let tool = step
-            .get("tool_name")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let tool = step.tool_name.text().unwrap_or_default();
         let allowed = restricted.tools.contains(&tool)
             && match server_of(step) {
                 Some(server) => restricted.servers.iter().any(|allowed| allowed == server),
@@ -581,36 +731,29 @@ impl AntigravityRun {
     /// `error`, and exits with code 3; a soft-denied tool leaves `status` `SUCCESS`, exit code 0 and
     /// `denied_actions`, which a deny rule's refusal is not listed in, so the turn's own steps are
     /// what the denial reports. `finished_reason` (from agy 1.4.11) marks a cut-off answer.
-    fn on_result(&self, value: &Value, line: Vec<u8>) -> Result<AgentEvent, ProviderError> {
-        let empty = json!({});
-        let result = value.get("result").unwrap_or(&empty);
-        self.check_conversation(result.get("conversation_id"))?;
+    fn on_result(&self, result: &TurnResult, line: Vec<u8>) -> Result<AgentEvent, ProviderError> {
+        self.check_conversation(result.conversation_id.text())?;
         self.turn_running.store(false, Ordering::Release);
         *lock(&self.last_tool_step)? = None;
         lock(&self.response)?.clear();
-        let status = result.get("status").and_then(Value::as_str).unwrap_or("");
-        let reason = result.get("finished_reason").and_then(Value::as_str);
-        let error = result.get("error").and_then(Value::as_str);
+        let status = result.status.text().unwrap_or_default();
+        let reason = result.finished_reason.text();
+        let error = result.error.text();
         let mut denied = std::mem::take(&mut *lock(&self.denied)?);
         if denied.is_empty() {
             denied.extend(
                 result
-                    .get("denied_actions")
-                    .and_then(Value::as_array)
+                    .denied_actions
+                    .read
+                    .as_ref()
                     .into_iter()
                     .flatten()
-                    .filter_map(|action| action.get("display_name").and_then(Value::as_str))
+                    .filter_map(|action| action.object()?.display_name.text())
                     .map(str::to_owned),
             );
         }
         let mut closing = if status == "SUCCESS" && reason.is_none() {
-            let mut completed = event(
-                "completed",
-                result
-                    .get("response")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-            );
+            let mut completed = event("completed", result.response.read.clone());
             completed.data = Some(line);
             completed
         } else {
@@ -696,35 +839,36 @@ impl ai6::AgentSession for AntigravityRun {
 
 /// The name a tool call goes by in AI6's events: agy's own, or for a call through `call_mcp_tool`
 /// the `mcp__<server>__<tool>` form AI6 names MCP tools by.
-fn tool_name(step: &Value) -> String {
-    let tool = step
-        .get("tool_name")
-        .and_then(Value::as_str)
-        .unwrap_or("unknown");
-    let called = step
-        .pointer("/tool_info/parameters/ToolName")
-        .and_then(Value::as_str);
+fn tool_name(step: &Step) -> String {
+    let tool = step.tool_name.text().unwrap_or("unknown");
+    let called = tool_parameters(step).and_then(|parameters| parameters.tool_name.text());
     match (server_of(step), called) {
         (Some(server), Some(called)) => format!("mcp__{server}__{called}"),
         _ => tool.to_owned(),
     }
 }
 
-fn server_of(step: &Value) -> Option<&str> {
-    step.pointer("/tool_info/parameters/ServerName")
-        .and_then(Value::as_str)
+fn tool_parameters(step: &Step) -> Option<&ToolParameters> {
+    step.tool_info.object()?.parameters.object()
+}
+
+fn server_of(step: &Step) -> Option<&str> {
+    tool_parameters(step)?.server_name.text()
 }
 
 /// A model call's usage, on the `DONE` update of its response step. `result` also has a total, but
 /// that one runs across every launch of the conversation (agy 1.4.12), so the steps are what is
 /// counted. `input_tokens` leaves out `cache_read_tokens`, and `output_tokens` holds the thinking.
-fn decode_usage(usage: Option<&Value>) -> Option<Spend> {
-    let usage = usage?;
-    let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+fn decode_usage(usage: &Field<ObjectFields<TokenCounts>>) -> Option<Spend> {
+    if !usage.present {
+        return None;
+    }
     let mut spend = Spend::new("");
-    spend.input = count("input_tokens");
-    spend.output = count("output_tokens");
-    spend.cache_read = count("cache_read_tokens");
+    if let Some(usage) = usage.object() {
+        spend.input = usage.input_tokens.read.unwrap_or(0);
+        spend.output = usage.output_tokens.read.unwrap_or(0);
+        spend.cache_read = usage.cache_read_tokens.read.unwrap_or(0);
+    }
     Some(spend)
 }
 
