@@ -461,6 +461,59 @@ mod tests {
         );
     }
 
+    /// The responses the catalog and the validator give today, written down as they were produced.
+    #[test]
+    fn the_catalog_and_the_validator_answer_as_they_always_did() {
+        let schema = record_schema();
+        let reports = reports();
+        let check =
+            |definition: serde_json::Value| check_provider_settings(&schema, &definition, &reports);
+        assert_eq!(
+            check(json!({"workspace": {"provider": "git", "settings": {"base": "main"}}})),
+            Ok(())
+        );
+        assert_eq!(
+            check(json!({"workspace": {"provider": "git", "settings": {"nope": 1}}})),
+            Err("workspace.settings: provider \"git\" has no setting \"nope\" (it takes base, branch)"
+                .to_owned())
+        );
+        assert_eq!(
+            check(json!({"workspace": {"provider": "copy", "settings": {"base": "main"}}})),
+            Err("workspace.settings: provider \"copy\" has no setting \"base\" (it takes none)"
+                .to_owned())
+        );
+        assert_eq!(
+            check(json!({"workspace": {"provider": "worktree"}})),
+            Err("workspace.provider: no host reports a provider \"worktree\" of kind \
+                 ai6_safehouse (they report copy, git)"
+                .to_owned())
+        );
+        // A value of the wrong type for a declared key is not looked at: only the key is.
+        assert_eq!(
+            check(json!({"workspace": {"provider": "git", "settings": {"base": 7}}})),
+            Ok(())
+        );
+
+        let entry = entry(
+            "git",
+            "ai6_safehouse",
+            Some(json!({"properties": {"base": {"title": "Base"}}})),
+        );
+        assert_eq!(
+            serde_json::to_string(&entry).unwrap(),
+            r#"{"id":"git","name":"git","version":"0","kinds":["ai6_safehouse"],"schema":{"properties":{"base":{"title":"Base"}}},"digest":""}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&entry.clone().without_schema()).unwrap(),
+            r#"{"id":"git","name":"git","version":"0","kinds":["ai6_safehouse"],"schema_omitted":true,"digest":""}"#
+        );
+        let back: ProviderEntry = serde_json::from_str(
+            r#"{"id":"git","name":"git","version":"0","kinds":["ai6_safehouse"],"schema":{"properties":{"base":{"title":"Base"}}},"digest":""}"#,
+        )
+        .unwrap();
+        assert_eq!(back, entry);
+    }
+
     #[test]
     fn a_settings_format_names_its_sibling_and_section() {
         assert_eq!(
