@@ -20,7 +20,10 @@ use agentic_host_child::{Child, Pump, capture, start_failure};
 use ai6::guatiao::Bytes;
 use ai6::guatiao::library::ProviderError;
 use ai6::guatiao::{FromValue, Status, ToValue, Value};
-use ai6::{Capabilities, MadeTheater, MadeTheaters, Output, TheaterProvider, TheaterRequest};
+use ai6::{
+    Capabilities, ChosenSettings, MadeTheater, MadeTheaters, Output, TheaterProvider,
+    TheaterRequest,
+};
 
 pub use settings::Settings;
 
@@ -163,8 +166,9 @@ impl ContainerTheaters {
             transport: "container".to_owned(),
             settings: transport
                 .into_iter()
-                .map(|(key, value)| (key, value.into()))
-                .collect(),
+                .fold(ChosenSettings::new(), |settings, (key, value)| {
+                    settings.with(&key, value)
+                }),
         })
     }
 }
@@ -438,7 +442,7 @@ run_args = ["--network", "none"]
         let made = create(&provider, "scratch-m1", "m1");
         assert_eq!(made.transport, "container");
         assert_eq!(
-            serde_json::Value::Object(made.settings.clone()),
+            serde_json::to_value(&made.settings).unwrap(),
             serde_json::json!({"container": "ai6-scratch-m1", "engine": "podman"})
         );
         let run = engine.commands.lock().unwrap()[1].clone();

@@ -44,7 +44,7 @@ fn a_container_theater_is_made_fitted_out_used_and_gone_afterwards() {
 
     // Q fits it out over the transport the provider named, which a Station has built in.
     let mut access = TransportAccess::new(made.transport.clone());
-    access.config = ai6::provider_settings::ChosenSettings::from_serde(&made.settings).unwrap();
+    access.config = made.settings.clone();
     let client = Plugins::scan(&[])
         .theater_transport(&name, &TheaterAccess::Transport(access.clone()))
         .expect("the container transport is built in");

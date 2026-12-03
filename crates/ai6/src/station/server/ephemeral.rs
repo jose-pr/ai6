@@ -18,7 +18,6 @@ use crate::directorates::m::theaters::{
 use crate::directorates::q::ephemeral::{MadeTheater, TheaterMaker, TheaterRequest};
 use crate::directorates::q::provision::{self, StepStatus};
 use crate::directorates::q::transport::describe;
-use crate::provider_settings::ChosenSettings;
 use crate::station::transports::Made;
 
 use super::DaemonState;
@@ -120,7 +119,7 @@ fn adopt(
     operation: Option<&Operation>,
 ) -> Result<Theater, String> {
     let mut access = TransportAccess::new(made.transport.clone());
-    access.config = ChosenSettings::from_serde(&made.settings)?;
+    access.config = made.settings.clone().in_key_order();
     let mut theater = template.clone();
     theater.id.clone_from(&made.name);
     theater.access = TheaterAccess::Transport(access);
@@ -390,11 +389,9 @@ pub(super) mod testing {
         root: String,
     }
 
-    fn root_settings(dir: &std::path::Path) -> serde_json::Map<String, serde_json::Value> {
-        serde_json::Map::from_iter([(
-            "root".to_owned(),
-            serde_json::Value::String(dir.to_string_lossy().into_owned()),
-        )])
+    fn root_settings(dir: &std::path::Path) -> crate::provider_settings::ChosenSettings {
+        crate::provider_settings::ChosenSettings::new()
+            .with("root", dir.to_string_lossy().into_owned())
     }
 
     #[derive(Provider)]

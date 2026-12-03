@@ -16,6 +16,7 @@ use guatiao::library::ProviderError;
 use guatiao::{FromValue, Schema, Status, ToValue, Value};
 
 use crate::directorates::q::transport::Capabilities;
+use crate::provider_settings::ChosenSettings;
 
 /// What to make. Crosses as a value.
 #[derive(ToValue, FromValue, Schema, Debug, Clone, PartialEq, Eq)]
@@ -48,8 +49,8 @@ pub struct MadeTheater {
     /// The transport provider that reaches it.
     pub transport: String,
     /// That transport's settings.
-    #[map(with = guatiao_serde::adapt::object, default)]
-    pub settings: serde_json::Map<String, serde_json::Value>,
+    #[map(default)]
+    pub settings: ChosenSettings,
 }
 
 /// The Theaters a provider made from one template. Crosses as a value.
@@ -138,10 +139,7 @@ mod tests {
             mission: "m1".to_owned(),
             created_at: 7,
             transport: "container".to_owned(),
-            settings: serde_json::Map::from_iter([(
-                "container".to_owned(),
-                "ai6-scratch-m1".into(),
-            )]),
+            settings: ChosenSettings::new().with("container", "ai6-scratch-m1"),
         };
         let mut value = made.to_value().unwrap();
         assert_eq!(MadeTheater::from_value(&value).unwrap(), made);
