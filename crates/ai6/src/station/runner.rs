@@ -1482,6 +1482,63 @@ mod tests {
     use coqui_acp_provider::AgentMessage;
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn typed_boundary_runner_fixture() {
+        use serde_json::{Value, json};
+        use std::io::{BufRead, BufReader, Write};
+
+        let serving = Serving::start().await;
+        let (address, token) = (serving.address(), serving.token());
+        let frames = tokio::task::spawn_blocking(move || {
+            let stream = std::net::TcpStream::connect(address).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            let mut writer = stream.try_clone().unwrap();
+            let mut reader = BufReader::new(stream);
+            let launch = LaunchMeta::from_start(&start_request("fixture"))
+                .with_handler(HandlerSpec::new("stream-agent", Value::Null))
+                .with_key("fixture");
+            let mut sent = vec![
+                json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}),
+                json!({"jsonrpc":"2.0","id":2,"method":"authenticate","params":{
+                    "methodId": RUNNER_TOKEN_METHOD, "_meta":{"token":token}}}),
+                json!({"jsonrpc":"2.0","id":3,"method":"session/new","params":{
+                    "cwd":".", "mcpServers":[], "_meta":{LAUNCH_META_KEY:launch.to_value()}}}),
+                json!({"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{
+                    "sessionId":"fixture", "prompt":[{"type":"text","text":"finish"}]}}),
+            ];
+            let mut received = Vec::new();
+            for request in &sent {
+                writeln!(writer, "{request}").unwrap();
+                loop {
+                    let mut line = String::new();
+                    assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                    let frame: Value = serde_json::from_str(&line).unwrap();
+                    let answered = frame["id"] == request["id"];
+                    let first_event = request["id"] == 4 && frame["params"]["seq"] == 1;
+                    received.push(frame);
+                    if answered || first_event {
+                        break;
+                    }
+                }
+            }
+            sent[1]["params"]["_meta"]["token"] = json!("fixture-token");
+            assert_eq!(received.last().unwrap()["params"]["event"]["kind"], "text");
+            // The first event can be spooled on either side of the feeder's first read.
+            assert!(matches!(received[3]["params"]["last"].as_u64(), Some(0 | 1)));
+            assert!(received[4]["params"]["replay"].is_boolean());
+            received[3]["params"]["last"] = json!(1);
+            received[4]["params"]["replay"] = json!(true);
+            json!({"sent":sent, "received":received})
+        }).await.unwrap();
+        serving.stop().await;
+        let expected: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/typed_acp_runner.json"
+        )))
+        .unwrap();
+        assert_eq!(frames, expected);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_run_runs_over_acp_and_a_dropped_connection_replays_the_spool_once() {
         let serving = Serving::start().await;
         let (options, attach_first, attach_second, transport, t2, t3) = (

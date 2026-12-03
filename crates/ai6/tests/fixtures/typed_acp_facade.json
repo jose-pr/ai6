@@ -1,0 +1,101 @@
+{
+  "initialize": {
+    "protocolVersion": 1,
+    "agentCapabilities": {
+      "loadSession": true,
+      "promptCapabilities": {},
+      "mcpCapabilities": {
+        "http": false,
+        "sse": false
+      },
+      "sessionCapabilities": {
+        "resume": {},
+        "close": {}
+      },
+      "_meta": {
+        "dev.coqui.ai6/events": true
+      }
+    },
+    "authMethods": [],
+    "agentInfo": {
+      "name": "ai6",
+      "version": "0.1.0"
+    }
+  },
+  "new": {
+    "cwd": "/work",
+    "mcpServers": [],
+    "_meta": {
+      "dev.coqui.ai6/launch": {
+        "mission_id": "mission-1",
+        "agent_id": "007",
+        "initial_context": [
+          "You are 007",
+          "Be brief"
+        ],
+        "clearance": "restricted",
+        "environment": {},
+        "model": "haiku",
+        "effort": "low",
+        "max_cost_micro_usd": 5000000,
+        "project_settings": true,
+        "project_mcp": false,
+        "answer_only": false,
+        "assistant": null,
+        "overlays": {
+          "roots": [],
+          "skills": [],
+          "plugin_dir": null,
+          "hooks": []
+        },
+        "loadout": {
+          "mcp_servers": [],
+          "sandbox": null,
+          "accepted": []
+        },
+        "ledger": null,
+        "handler": null,
+        "terminal": null,
+        "key": null,
+        "cables": false
+      }
+    }
+  },
+  "promptResult": {
+    "stopReason": "end_turn",
+    "_meta": {
+      "providerId": "provider-1"
+    }
+  },
+  "events": [
+    {
+      "sessionId": "facade-run",
+      "providerId": "provider-1",
+      "event": null
+    },
+    {
+      "sessionId": "facade-run",
+      "providerId": "provider-1",
+      "event": {
+        "kind": "text",
+        "text": "hello",
+        "data": null,
+        "limit": null,
+        "tools": [],
+        "report": null
+      }
+    },
+    {
+      "sessionId": "facade-run",
+      "providerId": "provider-1",
+      "event": {
+        "kind": "completed",
+        "text": null,
+        "data": null,
+        "limit": null,
+        "tools": [],
+        "report": null
+      }
+    }
+  ]
+}

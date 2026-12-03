@@ -262,21 +262,53 @@ impl Elicitor for GateElicitor {
             let Ok(text) = self.client.call_tool("ask_person", &args) else {
                 return ElicitationAnswer::Cancel;
             };
-            let Ok(answer) = serde_json::from_str::<Value>(&text) else {
-                return ElicitationAnswer::Cancel;
-            };
-            match answer.get("status").and_then(Value::as_str) {
-                Some("approved") => {
-                    return match answer.get("answers").and_then(Value::as_object) {
-                        Some(map) => ElicitationAnswer::Accept(map.clone()),
-                        None => ElicitationAnswer::Cancel,
-                    };
-                }
-                Some("rejected") => return ElicitationAnswer::Decline,
-                Some("expired") => return ElicitationAnswer::Cancel,
-                Some("pending") => std::thread::sleep(Duration::from_millis(200)),
-                _ => return ElicitationAnswer::Cancel,
+            if let Some(answer) = read_reply(&text) {
+                return answer;
             }
+            std::thread::sleep(Duration::from_millis(200));
         }
     }
+}
+
+fn read_reply(text: &str) -> Option<ElicitationAnswer> {
+    let Ok(answer) = serde_json::from_str::<Value>(text) else {
+        return Some(ElicitationAnswer::Cancel);
+    };
+    match answer.get("status").and_then(Value::as_str) {
+        Some("approved") => Some(
+            answer
+                .get("answers")
+                .and_then(Value::as_object)
+                .map_or(ElicitationAnswer::Cancel, |map| {
+                    ElicitationAnswer::Accept(map.clone())
+                }),
+        ),
+        Some("rejected") => Some(ElicitationAnswer::Decline),
+        Some("pending") => None,
+        _ => Some(ElicitationAnswer::Cancel),
+    }
+}
+
+#[test]
+fn typed_boundary_gate_reply_fixture() {
+    let fixtures: Vec<serde_json::Value> = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/typed_acp_gate.json"
+    )))
+    .unwrap();
+    let decoded: Vec<_> = fixtures
+        .iter()
+        .map(|reply| read_reply(&reply.to_string()))
+        .collect();
+    assert_eq!(
+        decoded,
+        [
+            None,
+            Some(ElicitationAnswer::Accept(
+                fixtures[1]["answers"].as_object().unwrap().clone()
+            )),
+            Some(ElicitationAnswer::Decline),
+            Some(ElicitationAnswer::Cancel),
+        ]
+    );
 }

@@ -31,6 +31,47 @@ fn reference() -> AccountRef {
     AccountRef::new("fake", "shared")
 }
 
+#[test]
+fn typed_boundary_sealed_login_fixture() {
+    use crate::directorates::registry::sealed::SealedStore;
+    use crate::directorates::registry::store::FileRegistry;
+
+    const LOGIN: &[u8] =
+        b"{ \"expiry\": 1790000000123, \"accountId\": \"fixture\", \"extras\": [null, true] }\n";
+    let root = tempfile::tempdir().unwrap();
+    let registry = Arc::new(FileRegistry::open(root.path().join("registry")));
+    let key = Arc::new(SealingKey::generate());
+    registry
+        .publish_sealing_key(&StationSealingKey::new(
+            "fixture",
+            key.public_key().to_text(),
+        ))
+        .unwrap();
+    let vault = Vault::new(registry, "fixture", key).with_trust(Trust::unsigned());
+    let home = root.path().join("harness");
+    std::fs::create_dir_all(home.join(".fake")).unwrap();
+    std::fs::write(home.join(FILE), LOGIN).unwrap();
+    add_login(
+        &vault,
+        &reference(),
+        &home,
+        &[FILE.to_owned()],
+        &[Recipient::named("fixture")],
+        NOW,
+    )
+    .unwrap();
+    let opened = vault.open(&sealed_name(&reference())).unwrap();
+    let fixture = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/typed_acp_login.json"
+    ));
+    // Sealed boxes are randomized. Compare every byte of what was actually encrypted.
+    assert_eq!(opened.value.as_bytes(), fixture.trim_end().as_bytes());
+    let files = LoginFiles::from_value(&opened.value).unwrap();
+    assert_eq!(files.get(FILE), Some(LOGIN));
+    assert_eq!(files.expires_at(), Some(1_790_000_000.123));
+}
+
 fn limits() -> AccountLimits {
     AccountLimits {
         renew_within: crate::bounds::Seconds::new(3_600),

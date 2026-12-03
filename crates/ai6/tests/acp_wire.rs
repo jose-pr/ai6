@@ -323,6 +323,55 @@ fn raw_call(
 }
 
 #[test]
+fn typed_boundary_facade_fixture() {
+    let (facade, _) = facade(vec![event("text", Some("hello")), event("completed", None)]);
+    let (agent_end, client_end) = duplex();
+    facade.serve(agent_end);
+    let mut begun = start();
+    begun.environment.clear();
+    let launch = LaunchMeta::from_start(&begun).to_value();
+    let new = json!({"cwd": "/work", "mcpServers": [], "_meta": {LAUNCH_META_KEY: launch}});
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let notifications = seen.clone();
+    let result = futures::executor::block_on(
+        Client
+            .builder()
+            .on_receive_notification(
+                async move |message: UntypedMessage, _cx: ConnectionTo<Agent>| {
+                    if message.method() == "_ai6/event" {
+                        let mut params = message.params().clone();
+                        params["sessionId"] = json!("facade-run");
+                        notifications.lock().unwrap().push(params);
+                    }
+                    Ok(())
+                },
+                on_receive_notification!(),
+            )
+            .connect_with(client_end, async |cx| {
+                let init = raw_call(&cx, "initialize", json!({"protocolVersion": 1})).await?;
+                let opened = raw_call(&cx, "session/new", new.clone()).await?;
+                let result = raw_call(
+                    &cx,
+                    "session/prompt",
+                    json!({
+                        "sessionId": opened["sessionId"],
+                        "prompt": [{"type": "text", "text": "go"}],
+                    }),
+                )
+                .await?;
+                Ok(
+                    json!({"initialize": init, "new": new, "promptResult": result,
+                "events": *seen.lock().unwrap()}),
+                )
+            }),
+    )
+    .unwrap();
+    let expected: Value =
+        serde_json::from_str(include_str!("fixtures/typed_acp_facade.json")).unwrap();
+    assert_eq!(result, expected);
+}
+
+#[test]
 fn a_cancel_answers_the_waiting_prompt_cancelled() {
     // The handler never ends its turn.
     let (facade, log) = facade(vec![event("text", Some("working"))]);

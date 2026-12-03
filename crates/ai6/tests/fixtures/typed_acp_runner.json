@@ -1,0 +1,157 @@
+{
+  "sent": [
+    {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 1
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "method": "authenticate",
+      "params": {
+        "methodId": "ai6-runner-token",
+        "_meta": {
+          "token": "fixture-token"
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "method": "session/new",
+      "params": {
+        "cwd": ".",
+        "mcpServers": [],
+        "_meta": {
+          "dev.coqui.ai6/launch": {
+            "mission_id": "fixture",
+            "agent_id": "007",
+            "initial_context": [],
+            "clearance": "standard",
+            "environment": {},
+            "model": null,
+            "effort": null,
+            "max_cost_micro_usd": null,
+            "project_settings": false,
+            "project_mcp": false,
+            "answer_only": false,
+            "assistant": null,
+            "overlays": {
+              "roots": [],
+              "skills": [],
+              "plugin_dir": null,
+              "hooks": []
+            },
+            "loadout": {
+              "mcp_servers": [],
+              "sandbox": null,
+              "accepted": []
+            },
+            "ledger": null,
+            "handler": {
+              "id": "stream-agent",
+              "config": null
+            },
+            "terminal": null,
+            "key": "fixture",
+            "cables": false
+          }
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "id": 4,
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "fixture",
+        "prompt": [
+          {
+            "type": "text",
+            "text": "finish"
+          }
+        ]
+      }
+    }
+  ],
+  "received": [
+    {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "protocolVersion": 1,
+        "agentCapabilities": {
+          "loadSession": true,
+          "promptCapabilities": {},
+          "mcpCapabilities": {
+            "http": false,
+            "sse": false
+          },
+          "sessionCapabilities": {
+            "resume": {},
+            "close": {}
+          },
+          "_meta": {
+            "dev.coqui.ai6/events": true
+          }
+        },
+        "authMethods": [
+          {
+            "id": "ai6-runner-token",
+            "name": "Runner token"
+          }
+        ],
+        "agentInfo": {
+          "name": "ai6-runner",
+          "version": "0.1.0"
+        }
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "result": {}
+    },
+    {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "result": {
+        "sessionId": "fixture"
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "_ai6/event",
+      "params": {
+        "sessionId": "fixture",
+        "providerId": "stream-run-1",
+        "event": null,
+        "terminal": "pipe",
+        "handler": "stream-agent",
+        "last": 1
+      }
+    },
+    {
+      "jsonrpc": "2.0",
+      "method": "_ai6/event",
+      "params": {
+        "sessionId": "fixture",
+        "providerId": "stream-run-1",
+        "seq": 1,
+        "replay": true,
+        "event": {
+          "kind": "text",
+          "text": "hello finish",
+          "data": null,
+          "limit": null,
+          "tools": [],
+          "report": null
+        }
+      }
+    }
+  ]
+}
