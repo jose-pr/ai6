@@ -37,8 +37,6 @@ crates/ai6/src/station/pairing_wire.rs	0	1	0	0	0	0
 crates/ai6/src/station/plugins/sources.rs	0	2	1	0	2	0
 crates/ai6/src/station/runner.rs	1	1	0	0	0	0
 crates/ai6/src/station/runner/cable.rs	1	0	0	0	0	0
-crates/ai6/src/station/runner/client.rs	0	5	0	0	2	0
-crates/ai6/src/station/runner/wire.rs	13	26	0	0	6	0
 crates/ai6/src/station/server.rs	1	0	0	0	0	0
 crates/ai6/src/station/server/accounts.rs	2	1	0	0	0	0
 crates/ai6/src/station/server/assessing.rs	1	0	0	0	0	0

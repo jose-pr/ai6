@@ -38,11 +38,15 @@ pub use coqui_acp::{
     PermissionRequest, RefuseAll, RpcFailure,
 };
 pub use facade::{AcpFacade, Credential, FacadeAuth, TerminalFactory, ToolGate};
+#[cfg(feature = "daemon")]
+pub(crate) use facade::{prompt_text, reply};
 #[cfg(feature = "gate")]
 pub use gate_decider::{GateDecider, GateElicitor, elicitation_to_schema};
 pub use lines::TerminalIo;
 pub use meta::{AcpExtras, AcpMeta, HandlerSpec, LaunchExtension, LaunchMeta, ResumeMeta};
 pub(crate) use meta::{EventAck, EventNotice, initialize_reply, launch_of, read_params};
+#[cfg(feature = "daemon")]
+pub(crate) use meta::{InitializeReply, sdk_meta};
 
 /// The `_meta` key of `session/new`, `session/load` and `session/resume` that carries
 /// [`LaunchMeta`] or [`ResumeMeta`].

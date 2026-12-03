@@ -11,9 +11,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use agent_client_protocol::schema::v1::{AuthenticateRequest, AuthenticateResponse};
 use guatiao::Bytes;
 use guatiao::Status;
 use guatiao::library::{Object, ProviderError};
+use serde::Serialize;
+use serde::de::{DeserializeOwned, IgnoredAny};
 
 use super::{Launch, RunReport, RunnerHandoff, SETTINGS_FILE};
 use crate::directorates::m::identity::RunId;
@@ -23,7 +26,7 @@ use crate::directorates::q::transport::{RunSpec, TransportClient, describe};
 use crate::directorates::section_00::acp::{
     AcpOptions, AcpRun, Authenticate, Exchange, ExtensionHandler, HandlerSpec, LaunchMeta,
     RUNNER_TOKEN_METHOD, ResumeMeta, RpcFailure, TerminalIo, UNBOUNDED_LINE_BYTES, UNBOUNDED_MS,
-    duration_of,
+    duration_of, sdk_meta,
 };
 use crate::directorates::section_00::agent::provider_id;
 use crate::station::limits::RunnerLimits;
@@ -108,7 +111,10 @@ struct Connection {
 fn token_auth(token: &str) -> Authenticate {
     Authenticate {
         method: RUNNER_TOKEN_METHOD.to_owned(),
-        meta: serde_json::Map::from_iter([("token".to_owned(), token.trim().into())]),
+        meta: sdk_meta(&super::wire::RunnerCredential {
+            token: token.trim().to_owned(),
+        })
+        .expect("runner authentication metadata serializes"),
     }
 }
 
@@ -271,11 +277,18 @@ impl RunnerLink {
         }
     }
 
-    /// Makes `calls` on a connection of its own; each answers by itself.
-    fn exchange(
+    /// Opens a control connection, optionally carrying a typed request and reply.
+    fn exchange<P: Serialize, R: DeserializeOwned>(
         &self,
-        calls: Vec<(String, serde_json::Value)>,
-    ) -> Result<Vec<Result<serde_json::Value, RpcFailure>>, Unreachable> {
+        call: Option<(&str, P)>,
+    ) -> Result<Option<Result<R, RpcFailure>>, Unreachable> {
+        let calls = call
+            .into_iter()
+            .map(|(method, params)| {
+                serde_json::to_value(params).map(|body| (method.to_owned(), body))
+            })
+            .collect::<serde_json::Result<Vec<_>>>()
+            .map_err(|error| Unreachable(error.to_string()))?;
         let connection = self.connect()?;
         let mut exchange = Exchange::new()
             .client_info("ai6", env!("CARGO_PKG_VERSION"))
@@ -288,12 +301,19 @@ impl RunnerLink {
         if let Some(on_close) = connection.on_close {
             on_close();
         }
-        answered.map_err(|error| Unreachable(error.to_string()))
+        let mut answers = answered.map_err(|error| Unreachable(error.to_string()))?;
+        match answers.pop() {
+            Some(Ok(body)) => serde_json::from_value(body)
+                .map(|reply| Some(Ok(reply)))
+                .map_err(|error| Unreachable(error.to_string())),
+            Some(Err(failure)) => Ok(Some(Err(failure))),
+            None => Ok(None),
+        }
     }
 
     /// Whether a runner answers.
     pub(crate) fn probe(&self) -> Result<(), Unreachable> {
-        self.exchange(Vec::new()).map(drop)
+        self.exchange::<(), IgnoredAny>(None).map(drop)
     }
 
     /// Starts the runner unless one already answers.
@@ -486,16 +506,11 @@ impl RunnerLink {
 
     /// What the runner knows of Run `key`; `None` when it has no such Run.
     pub(crate) fn status(&self, key: &str) -> Result<Option<RunReport>, String> {
-        let mut answers = self
-            .exchange(vec![(
-                "_ai6/run_status".to_owned(),
-                params(&RunKey { key }),
-            )])
+        let answer = self
+            .exchange(Some(("_ai6/run_status", RunKey { key })))
             .map_err(|Unreachable(why)| why)?;
-        match answers.pop() {
-            Some(Ok(value)) => serde_json::from_value(value)
-                .map(Some)
-                .map_err(|error| error.to_string()),
+        match answer {
+            Some(Ok(report)) => Ok(Some(report)),
             Some(Err(RpcFailure { code, .. })) if code == NOT_FOUND => Ok(None),
             Some(Err(failure)) => Err(format!("the runner refused: {}", failure.message)),
             None => Err("the runner gave no answer".to_owned()),
@@ -504,13 +519,14 @@ impl RunnerLink {
 
     /// Ends Run `key` on the runner, attached or not.
     pub(crate) fn close_run(&self, key: &str) -> Result<(), String> {
-        let mut answers = self
-            .exchange(vec![(
-                "session/close".to_owned(),
-                params(&SessionKey { session_id: key }),
-            )])
+        use agent_client_protocol::schema::v1::{CloseSessionRequest, CloseSessionResponse};
+        let answer = self
+            .exchange::<_, CloseSessionResponse>(Some((
+                "session/close",
+                CloseSessionRequest::new(key.to_owned()),
+            )))
             .map_err(|Unreachable(why)| why)?;
-        match answers.pop() {
+        match answer {
             Some(Ok(_)) => Ok(()),
             Some(Err(RpcFailure { code, .. })) if code == NOT_FOUND => Ok(()),
             Some(Err(failure)) => Err(format!("the runner refused: {}", failure.message)),
@@ -804,12 +820,12 @@ pub(crate) fn authenticated_stream(
     let authenticate = Request::new(
         "ai6-connect",
         "authenticate",
-        AuthenticateParams {
-            method_id: RUNNER_TOKEN_METHOD,
-            meta: RunnerToken {
-                token: token.trim(),
-            },
-        },
+        AuthenticateRequest::new(RUNNER_TOKEN_METHOD).meta(
+            sdk_meta(&super::wire::RunnerCredential {
+                token: token.trim().to_owned(),
+            })
+            .map_err(|error| error.to_string())?,
+        ),
     );
     let authenticate = serde_json::to_string(&authenticate).map_err(|error| error.to_string())?;
     writeln!(writer, "{authenticate}").map_err(|error| error.to_string())?;
@@ -830,7 +846,7 @@ pub(crate) fn authenticated_stream(
         .get_ref()
         .set_read_timeout(None)
         .map_err(|error| error.to_string())?;
-    let answer: Response = serde_json::from_str(answer.trim())
+    let answer: Response<AuthenticateResponse> = serde_json::from_str(answer.trim())
         .map_err(|_| "the runner did not answer the authentication".to_owned())?;
     if answer.into_result().is_err() {
         return Err("the runner refused the token".to_owned());
@@ -838,36 +854,10 @@ pub(crate) fn authenticated_stream(
     Ok((stream, reader))
 }
 
-/// The parameters of the `authenticate` request: the method and, in `_meta`, the token.
-#[derive(serde::Serialize)]
-struct AuthenticateParams<'a> {
-    #[serde(rename = "methodId")]
-    method_id: &'a str,
-    #[serde(rename = "_meta")]
-    meta: RunnerToken<'a>,
-}
-
-#[derive(serde::Serialize)]
-struct RunnerToken<'a> {
-    token: &'a str,
-}
-
 /// The parameters of `_ai6/run_status`.
 #[derive(serde::Serialize)]
 struct RunKey<'a> {
     key: &'a str,
-}
-
-/// The parameters of `session/close`.
-#[derive(serde::Serialize)]
-struct SessionKey<'a> {
-    #[serde(rename = "sessionId")]
-    session_id: &'a str,
-}
-
-/// `parameters` as the open value the exchange carries.
-fn params<P: serde::Serialize>(parameters: &P) -> serde_json::Value {
-    serde_json::to_value(parameters).expect("a struct of texts is a value")
 }
 
 /// What `ai6 runner connect` does: relays this process's standard input and output to the

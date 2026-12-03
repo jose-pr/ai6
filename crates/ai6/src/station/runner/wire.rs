@@ -6,23 +6,88 @@ use std::net::{Shutdown, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use agent_client_protocol::schema::v1::{
+    AuthMethod, AuthMethodAgent, AuthenticateRequest, AuthenticateResponse, CloseSessionResponse,
+    LoadSessionResponse, NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse,
+    ResumeSessionRequest, StopReason,
+};
 use agent_client_protocol::{
     Agent, Client, ConnectionTo, Error, Responder, UntypedMessage, on_receive_notification,
     on_receive_request,
 };
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
-use super::{Hosted, Launch, Runner, cable, lock_of};
+use super::{Hosted, Launch, RunReport, Runner, cable, lock_of};
 use crate::directorates::section_00::acp::{
-    EVENT_NOTIFICATION, EVENTS_CAPABILITY, LAUNCH_META_KEY, LaunchMeta, RUNNER_TOKEN_METHOD,
-    ResumeMeta, UNBOUNDED_LINE_BYTES, ends_turn,
+    AcpMeta, EVENT_NOTIFICATION, EventAck, EventNotice, InitializeReply, LaunchMeta,
+    RUNNER_TOKEN_METHOD, ResumeMeta, UNBOUNDED_LINE_BYTES, ends_turn, initialize_reply, launch_of,
+    prompt_text, read_params, reply,
 };
 use coqui_acp::lines::over_io;
 use coqui_acp_provider::{AgentMessage, CANCELLED_EVENT};
 
-/// The `_meta` key of `session/load`: replay what follows this sequence number.
-const AFTER_KEY: &str = "dev.coqui.ai6/after";
+#[derive(Serialize)]
+#[serde(untagged)]
+enum RunnerReply {
+    Initialize(Box<InitializeReply>),
+    Authenticate(AuthenticateResponse),
+    Open(NewSessionResponse),
+    Load(LoadSessionResponse),
+    Close(CloseSessionResponse),
+    Status(RunReport),
+}
+
+/// The AI6 control methods also accept the Run key under its original name.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RunReference {
+    #[serde(alias = "key")]
+    session_id: String,
+    #[serde(rename = "_meta", default)]
+    meta: Option<AcpMeta>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct RunnerCredential {
+    pub token: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Started<'a> {
+    #[serde(flatten)]
+    run: EventNotice<'a>,
+    terminal: &'a str,
+    handler: &'a str,
+    last: u64,
+}
+
+#[derive(Serialize)]
+struct Spooled<'a> {
+    #[serde(flatten)]
+    run: EventNotice<'a>,
+    seq: u64,
+    replay: bool,
+}
+
+/// The take-over notice predates the normal spool shape and still uses its legacy fields.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Detached<'a> {
+    session_id: &'a str,
+    event: DetachedEvent,
+}
+
+#[derive(Serialize)]
+struct DetachedEvent {
+    kind: &'static str,
+    text: &'static str,
+    data: (),
+    limit: (),
+    usage: (),
+    tools: [&'static str; 0],
+}
 
 /// What one connection holds of one Run: its feeder, and the prompts it waits on.
 pub(super) struct Binding {
@@ -30,7 +95,7 @@ pub(super) struct Binding {
     /// The `session/new` launch, until the first prompt starts the harness.
     launch: Mutex<Option<(LaunchMeta, String)>>,
     hosted: Mutex<Option<Arc<Hosted>>>,
-    pending: Mutex<Vec<Responder<Value>>>,
+    pending: Mutex<Vec<Responder<PromptResponse>>>,
     stop: AtomicBool,
     stream: TcpStream,
     cx: ConnectionTo<Client>,
@@ -70,8 +135,7 @@ impl Binding {
         if self.stop.load(Ordering::SeqCst) {
             return None;
         }
-        let message =
-            UntypedMessage::new(cable::REQUEST, serde_json::to_value(request).ok()?).ok()?;
+        let message = UntypedMessage::new(cable::REQUEST, request).ok()?;
         let answers = self.cables.add(request.id);
         if self.cx.send_notification(message).is_err() {
             self.cables.remove(request.id);
@@ -85,9 +149,13 @@ impl Binding {
                     return;
                 };
                 binding.cables.remove(id);
-                if let Ok(message) =
-                    UntypedMessage::new(cable::CANCEL, json!({"sessionId": binding.key, "id": id}))
-                {
+                if let Ok(message) = UntypedMessage::new(
+                    cable::CANCEL,
+                    cable::Cancel {
+                        run_id: binding.key.clone(),
+                        id,
+                    },
+                ) {
                     let _ = binding.cx.send_notification(message);
                 }
             }),
@@ -135,7 +203,7 @@ pub(super) fn serve_connection(
             .name("ai6-runner")
             .on_receive_request(
                 async move |message: UntypedMessage,
-                            responder: Responder<Value>,
+                            responder: Responder,
                             cx: ConnectionTo<Client>| {
                     handle_request(&for_requests, message, responder, cx);
                     Ok(())
@@ -175,39 +243,6 @@ fn unbind(connection: &Connection, binding: &Arc<Binding>) {
     }
 }
 
-fn launch_meta<T: serde::de::DeserializeOwned>(params: &Value) -> Result<T, Error> {
-    let raw = params
-        .get("_meta")
-        .and_then(|meta| meta.get(LAUNCH_META_KEY))
-        .ok_or_else(|| {
-            Error::invalid_params().data(format!("the request needs _meta[{LAUNCH_META_KEY}]"))
-        })?;
-    serde_json::from_value(raw.clone())
-        .map_err(|error| Error::invalid_params().data(format!("{LAUNCH_META_KEY}: {error}")))
-}
-
-fn text_of(params: &Value) -> String {
-    params
-        .get("prompt")
-        .and_then(Value::as_array)
-        .map(|blocks| {
-            blocks
-                .iter()
-                .filter_map(|block| block.get("text").and_then(Value::as_str))
-                .collect::<Vec<_>>()
-                .join("\n\n")
-        })
-        .unwrap_or_default()
-}
-
-fn key_of(params: &Value) -> Result<&str, Error> {
-    params
-        .get("sessionId")
-        .or_else(|| params.get("key"))
-        .and_then(Value::as_str)
-        .ok_or_else(Error::invalid_params)
-}
-
 fn not_found(key: &str) -> Error {
     Error::resource_not_found(Some(key.to_owned()))
 }
@@ -215,22 +250,16 @@ fn not_found(key: &str) -> Error {
 fn handle_request(
     connection: &Arc<Connection>,
     message: UntypedMessage,
-    responder: Responder<Value>,
+    responder: Responder,
     cx: ConnectionTo<Client>,
 ) {
-    let method = message.method().to_owned();
-    let params = message.params().clone();
     let connection = connection.clone();
-    // Nothing here may block the connection's own dispatch loop: starting a harness takes
-    // as long as it takes.
+    // Starting a harness must leave the ACP dispatch loop free to carry its requests.
     std::thread::spawn(move || {
         let mut slot = Some(responder);
-        let outcome = dispatch(&connection, &method, &params, &mut slot, &cx);
+        let outcome = dispatch(&connection, &message, &mut slot, &cx);
         if let (Some(outcome), Some(responder)) = (outcome, slot) {
-            let _ = match outcome {
-                Ok(value) => responder.respond(value),
-                Err(error) => responder.respond_with_error(error),
-            };
+            reply(responder, outcome);
         }
     });
 }
@@ -238,38 +267,45 @@ fn handle_request(
 /// Answers one request; `None` when a prompt keeps its responder until its turn ends.
 fn dispatch(
     connection: &Arc<Connection>,
-    method: &str,
-    params: &Value,
-    slot: &mut Option<Responder<Value>>,
+    message: &UntypedMessage,
+    slot: &mut Option<Responder>,
     cx: &ConnectionTo<Client>,
-) -> Option<Result<Value, Error>> {
-    match method {
-        "initialize" => return Some(Ok(initialize())),
-        "authenticate" => return Some(authenticate(connection, params)),
+) -> Option<Result<RunnerReply, Error>> {
+    match message.method() {
+        "initialize" => {
+            return Some(Ok(RunnerReply::Initialize(Box::new(initialize_reply(
+                "ai6-runner",
+                vec![AuthMethod::Agent(AuthMethodAgent::new(
+                    RUNNER_TOKEN_METHOD,
+                    "Runner token",
+                ))],
+            )))));
+        }
+        "authenticate" => {
+            return Some(authenticate(connection, message).map(RunnerReply::Authenticate));
+        }
         _ if !connection.authenticated.load(Ordering::SeqCst) => {
             return Some(Err(Error::auth_required()));
         }
         _ => {}
     }
     let runner = &connection.runner;
-    Some(match method {
+    Some(match message.method() {
         "_ai6/run_status" => (|| {
-            let key = key_of(params)?;
-            let hosted = runner.hosted(key).ok_or_else(|| not_found(key))?;
-            serde_json::to_value(hosted.report())
-                .map_err(|error| Error::internal_error().data(error.to_string()))
+            let RunReference {
+                session_id: key, ..
+            } = read_params(message)?;
+            let hosted = runner.hosted(&key).ok_or_else(|| not_found(&key))?;
+            Ok(RunnerReply::Status(hosted.report()))
         })(),
         "session/new" => (|| {
-            let launch: LaunchMeta = launch_meta(params)?;
+            let params: NewSessionRequest = read_params(message)?;
+            let launch: LaunchMeta = launch_of(params.meta.as_ref())?;
             let key = launch
                 .key
                 .clone()
                 .ok_or_else(|| Error::invalid_params().data("the launch names no Run key"))?;
-            let cwd = params
-                .get("cwd")
-                .and_then(Value::as_str)
-                .ok_or_else(Error::invalid_params)?
-                .to_owned();
+            let cwd = params.cwd.to_string_lossy().into_owned();
             bind(
                 connection,
                 Arc::new(Binding::new(
@@ -283,23 +319,20 @@ fn dispatch(
                     cx.clone(),
                 )),
             );
-            Ok(json!({"sessionId": key}))
+            Ok(RunnerReply::Open(NewSessionResponse::new(key)))
         })(),
         "session/prompt" => {
-            prompt(connection, params, slot.take()?);
+            prompt(connection, message, slot.take()?.cast());
             return None;
         }
         "session/resume" => (|| {
-            let meta: ResumeMeta = launch_meta(params)?;
+            let params: ResumeSessionRequest = read_params(message)?;
+            let meta: ResumeMeta = launch_of(params.meta.as_ref())?;
             let key = meta
                 .key
                 .clone()
                 .ok_or_else(|| Error::invalid_params().data("the launch names no Run key"))?;
-            let cwd = params
-                .get("cwd")
-                .and_then(Value::as_str)
-                .ok_or_else(Error::invalid_params)?
-                .to_owned();
+            let cwd = params.cwd.to_string_lossy().into_owned();
             let spec = meta
                 .handler
                 .clone()
@@ -333,15 +366,16 @@ fn dispatch(
             };
             *lock_of(&binding.hosted) = Some(hosted.clone());
             feed(connection, &binding, &hosted, 0);
-            Ok(json!({"sessionId": key}))
+            Ok(RunnerReply::Open(NewSessionResponse::new(key)))
         })(),
         "session/load" => (|| {
-            let key = key_of(params)?;
-            let hosted = runner.hosted(key).ok_or_else(|| not_found(key))?;
-            let after = params
-                .get("_meta")
-                .and_then(|meta| meta.get(AFTER_KEY))
-                .and_then(Value::as_u64)
+            let RunReference {
+                session_id: key,
+                meta,
+            } = read_params(message)?;
+            let hosted = runner.hosted(&key).ok_or_else(|| not_found(&key))?;
+            let after = meta
+                .and_then(|meta| meta.after)
                 .unwrap_or_else(|| lock_of(&hosted.spool).cursor());
             let binding = Arc::new(Binding::new(
                 key.to_owned(),
@@ -355,45 +389,52 @@ fn dispatch(
             ));
             bind(connection, binding.clone());
             feed(connection, &binding, &hosted, after);
-            Ok(json!({}))
+            Ok(RunnerReply::Load(LoadSessionResponse::new()))
         })(),
         "session/close" => (|| {
-            let key = key_of(params)?;
-            let hosted = runner.hosted(key).ok_or_else(|| not_found(key))?;
+            let RunReference {
+                session_id: key, ..
+            } = read_params(message)?;
+            let hosted = runner.hosted(&key).ok_or_else(|| not_found(&key))?;
             hosted.close();
-            Ok(json!({}))
+            Ok(RunnerReply::Close(CloseSessionResponse::new()))
         })(),
         _ => Err(Error::method_not_found()),
     })
 }
 
-fn initialize() -> Value {
-    json!({
-        "protocolVersion": 1,
-        "agentCapabilities": {
-            "loadSession": true,
-            "promptCapabilities": {},
-            "mcpCapabilities": {"http": false, "sse": false},
-            "sessionCapabilities": {"resume": {}, "close": {}},
-            "_meta": {EVENTS_CAPABILITY: true},
-        },
-        "authMethods": [{"id": RUNNER_TOKEN_METHOD, "name": "Runner token"}],
-        "agentInfo": {"name": "ai6-runner", "version": env!("CARGO_PKG_VERSION")},
-    })
-}
-
-fn authenticate(connection: &Connection, params: &Value) -> Result<Value, Error> {
-    let supplied = params
-        .get("_meta")
-        .and_then(|meta| meta.get("token"))
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let right = params.get("methodId").and_then(Value::as_str) == Some(RUNNER_TOKEN_METHOD)
-        && supplied.len() == connection.token.len()
-        && bool::from(supplied.as_bytes().ct_eq(connection.token.as_bytes()));
+fn authenticate(
+    connection: &Connection,
+    message: &UntypedMessage,
+) -> Result<AuthenticateResponse, Error> {
+    let right = read_params::<AuthenticateRequest>(message)
+        .ok()
+        .is_some_and(|auth| {
+            auth.method_id.0.as_ref() == RUNNER_TOKEN_METHOD
+                && auth
+                    .meta
+                    .and_then(|meta| {
+                        RunnerCredential::deserialize(serde::de::value::MapDeserializer::<
+                            _,
+                            serde_json::Error,
+                        >::new(
+                            meta.into_iter()
+                        ))
+                        .ok()
+                    })
+                    .is_some_and(|credential| {
+                        credential.token.len() == connection.token.len()
+                            && bool::from(
+                                credential
+                                    .token
+                                    .as_bytes()
+                                    .ct_eq(connection.token.as_bytes()),
+                            )
+                    })
+        });
     if right {
         connection.authenticated.store(true, Ordering::SeqCst);
-        Ok(json!({}))
+        Ok(AuthenticateResponse::new())
     } else {
         Err(Error::auth_required().data("a valid runner token is required"))
     }
@@ -410,14 +451,17 @@ fn bind(connection: &Arc<Connection>, binding: Arc<Binding>) {
         old.release();
         if let Ok(message) = UntypedMessage::new(
             EVENT_NOTIFICATION,
-            json!({
-                "sessionId": old.key,
-                "event": {
-                    "kind": super::DETACHED_EVENT,
-                    "text": "another connection took this Run over",
-                    "data": null, "limit": null, "usage": null, "tools": [],
+            Detached {
+                session_id: &old.key,
+                event: DetachedEvent {
+                    kind: super::DETACHED_EVENT,
+                    text: "another connection took this Run over",
+                    data: (),
+                    limit: (),
+                    usage: (),
+                    tools: [],
                 },
-            }),
+            },
         ) {
             let _ = old.cx.send_notification(message);
         }
@@ -434,21 +478,26 @@ fn bind(connection: &Arc<Connection>, binding: Arc<Binding>) {
     *lock_of(&connection.binding) = Some(binding);
 }
 
-fn prompt(connection: &Arc<Connection>, params: &Value, responder: Responder<Value>) {
-    let fail = |responder: Responder<Value>, error: Error| {
+fn prompt(
+    connection: &Arc<Connection>,
+    message: &UntypedMessage,
+    responder: Responder<PromptResponse>,
+) {
+    let fail = |responder: Responder<PromptResponse>, error: Error| {
         let _ = responder.respond_with_error(error);
     };
-    let key = match key_of(params) {
-        Ok(key) => key,
+    let params: PromptRequest = match read_params(message) {
+        Ok(params) => params,
         Err(error) => return fail(responder, error),
     };
+    let key = params.session_id.0.clone();
     let Some(binding) = lock_of(&connection.binding)
         .clone()
-        .filter(|binding| binding.key == key)
+        .filter(|binding| binding.key == key.as_ref())
     else {
-        return fail(responder, not_found(key));
+        return fail(responder, not_found(&key));
     };
-    let text = text_of(params);
+    let text = prompt_text(params);
     let hosted = lock_of(&binding.hosted).clone();
     match hosted {
         Some(hosted) => {
@@ -499,34 +548,42 @@ fn handle_notification(connection: &Arc<Connection>, message: &UntypedMessage) {
     if !connection.authenticated.load(Ordering::SeqCst) {
         return;
     }
-    let params = message.params();
-    let Ok(key) = key_of(params) else {
-        return;
-    };
-    if message.method() == cable::ANSWER {
-        let bound = lock_of(&connection.binding)
-            .clone()
-            .filter(|binding| binding.key == key);
-        if let (Some(binding), Ok(answer)) = (
-            bound,
-            serde_json::from_value::<cable::Answer>(params.clone()),
-        ) {
-            binding.cables.deliver(answer);
-        }
-        return;
-    }
-    let Some(hosted) = connection.runner.hosted(key) else {
-        return;
-    };
     match message.method() {
+        cable::ANSWER => {
+            let Ok(answer) = read_params::<cable::Answer>(message) else {
+                return;
+            };
+            let bound = lock_of(&connection.binding)
+                .clone()
+                .filter(|binding| binding.key == answer.run_id);
+            if let Some(binding) = bound {
+                binding.cables.deliver(answer);
+            }
+        }
         "_ai6/ack" => {
-            if let Some(seq) = params.get("seq").and_then(Value::as_u64)
+            let Ok(EventAck {
+                session_id: key,
+                seq,
+            }) = read_params(message)
+            else {
+                return;
+            };
+            if let Some(hosted) = connection.runner.hosted(&key)
                 && let Err(error) = lock_of(&hosted.spool).acknowledge(seq)
             {
                 eprintln!("ai6 runner: Run {key:?} cursor not written: {error}");
             }
         }
         "session/cancel" => {
+            let Ok(RunReference {
+                session_id: key, ..
+            }) = read_params(message)
+            else {
+                return;
+            };
+            let Some(hosted) = connection.runner.hosted(&key) else {
+                return;
+            };
             let binding = lock_of(&connection.binding).clone();
             std::thread::spawn(move || {
                 let _ = hosted.with_harness(|harness| {
@@ -536,7 +593,7 @@ fn handle_notification(connection: &Arc<Connection>, message: &UntypedMessage) {
                 });
                 if let Some(binding) = binding {
                     answer(&binding, |responder| {
-                        responder.respond(json!({"stopReason": "cancelled"}))
+                        responder.respond(PromptResponse::new(StopReason::Cancelled))
                     });
                 }
             });
@@ -545,7 +602,7 @@ fn handle_notification(connection: &Arc<Connection>, message: &UntypedMessage) {
     }
 }
 
-fn answer(binding: &Binding, reply: impl Fn(Responder<Value>) -> Result<(), Error>) {
+fn answer(binding: &Binding, reply: impl Fn(Responder<PromptResponse>) -> Result<(), Error>) {
     for responder in std::mem::take(&mut *lock_of(&binding.pending)) {
         let _ = reply(responder);
     }
@@ -559,21 +616,21 @@ fn feed(connection: &Arc<Connection>, binding: &Arc<Binding>, hosted: &Arc<Hoste
     std::thread::Builder::new()
         .name(format!("ai6-runner-feed-{}", binding.key))
         .spawn(move || {
-            let send = |params: Value| {
-                if let Ok(message) = UntypedMessage::new(EVENT_NOTIFICATION, params) {
-                    let _ = binding.cx.send_notification(message);
-                }
-            };
-            let provider =
-                |hosted: &Hosted| lock_of(&hosted.run_id).as_ref().map(ToString::to_string);
-            send(json!({
-                "sessionId": binding.key,
-                "providerId": provider(&hosted),
-                "event": null,
-                "terminal": hosted.terminal,
-                "handler": hosted.handler,
-                "last": lock_of(&hosted.spool).last(),
-            }));
+            let provider = || lock_of(&hosted.run_id).as_ref().map(ToString::to_string);
+            let id = provider();
+            send_event(
+                &binding.cx,
+                Started {
+                    run: EventNotice {
+                        session_id: &binding.key,
+                        provider_id: id.as_deref(),
+                        event: None,
+                    },
+                    terminal: &hosted.terminal,
+                    handler: &hosted.handler,
+                    last: lock_of(&hosted.spool).last(),
+                },
+            );
             let replay_until = lock_of(&hosted.spool).last();
             let mut sent = after;
             loop {
@@ -594,20 +651,26 @@ fn feed(connection: &Arc<Connection>, binding: &Arc<Binding>, hosted: &Arc<Hoste
                     let last = ends_turn(&entry.event);
                     let kind = entry.event.kind.clone();
                     let text = entry.event.text.clone();
-                    send(json!({
-                        "sessionId": binding.key,
-                        "providerId": provider(&hosted),
-                        "seq": entry.seq,
-                        "replay": entry.seq <= replay_until && after < replay_until,
-                        "event": entry.event,
-                    }));
+                    let id = provider();
+                    send_event(
+                        &binding.cx,
+                        Spooled {
+                            run: EventNotice {
+                                session_id: &binding.key,
+                                provider_id: id.as_deref(),
+                                event: Some(&entry.event),
+                            },
+                            seq: entry.seq,
+                            replay: entry.seq <= replay_until && after < replay_until,
+                        },
+                    );
                     if last && entry.seq > replay_until {
                         match kind.as_str() {
                             "completed" => answer(&binding, |responder| {
-                                responder.respond(json!({"stopReason": "end_turn"}))
+                                responder.respond(PromptResponse::new(StopReason::EndTurn))
                             }),
                             CANCELLED_EVENT | "blocked" => answer(&binding, |responder| {
-                                responder.respond(json!({"stopReason": "cancelled"}))
+                                responder.respond(PromptResponse::new(StopReason::Cancelled))
                             }),
                             _ => answer(&binding, |responder| {
                                 responder.respond_with_error(
@@ -620,4 +683,10 @@ fn feed(connection: &Arc<Connection>, binding: &Arc<Binding>, hosted: &Arc<Hoste
             }
         })
         .ok();
+}
+
+fn send_event(cx: &ConnectionTo<Client>, params: impl Serialize) {
+    if let Ok(message) = UntypedMessage::new(EVENT_NOTIFICATION, params) {
+        let _ = cx.send_notification(message);
+    }
 }
