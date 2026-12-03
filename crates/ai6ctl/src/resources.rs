@@ -1097,14 +1097,11 @@ async fn stored(
         .await?
         .into_iter()
         .find(|stored| stored.key == key)
-        .map_or_else(
-            || Stored {
-                key: key.to_owned(),
-                definition: SerdeValue::new(Map::new().into()),
-                revision: "0".to_owned(),
-            },
-            |stored| stored,
-        ))
+        .unwrap_or_else(|| Stored {
+            key: key.to_owned(),
+            definition: SerdeValue::new(Map::new().into()),
+            revision: "0".to_owned(),
+        }))
 }
 
 pub(crate) async fn set(gateway: &Gateway<'_>, command: Set) -> Result<(), String> {
