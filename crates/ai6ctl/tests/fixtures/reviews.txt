@@ -17,8 +17,8 @@ stdout: ""
 stderr: "ai6ctl: Universal Exports returned HTTP 400 Bad Request: an overrule gives its reason\n"
 
 $ reviews overrule --operation G G-1 --decision bogus --reason x
-sent: POST /v1/user/operations/G/missions/G-1/reviews/output/overrule {"decision":"bogus","reason":"x"}
+sent: 
 ok: false
 stdout: ""
-stderr: "ai6ctl: Universal Exports returned HTTP 400 Bad Request: an overrule gives its reason\n"
+stderr: "error: invalid value 'bogus' for '--decision <DECISION>': \"bogus\" is not pass, redo or refuse\n\nFor more information, try '--help'.\n"
 

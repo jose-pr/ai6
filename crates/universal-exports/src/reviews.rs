@@ -8,15 +8,15 @@
 use ai6::TimelineDetailKey;
 use std::sync::Arc;
 
-use ai6::directorates::m::review::{ReviewGate, Reviewer, Vote};
+use ai6::directorates::m::review::ReviewGate;
 use ai6::directorates::registry::backend::*;
-use ai6::directorates::registry::reviews::{MissionReview, Overrule, ReviewStatus};
+use ai6::directorates::registry::reviews::{Overrule, ReviewStatus};
+use ai6::wire::reviews::{OverruleDecision, OverruleRequest, ReviewView};
 use ai6::{AuditRecord, TimelineEvent};
 use ai6_diptel::OperationId;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
@@ -26,132 +26,6 @@ use crate::{
 
 /// The longest reason an overrule keeps, in bytes.
 const REASON_BYTES: usize = 2048;
-
-/// One vote as a person reads it.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct VoteView {
-    /// Which time the work was up, the first being 1.
-    pub iteration: u32,
-    /// The round.
-    pub round: u32,
-    /// The reviewer.
-    pub agent: String,
-    /// The model it counted as.
-    pub model: String,
-    /// Its seat's weight.
-    pub weight: u32,
-    /// `pass`, `redo`, `abstain` or `absent`.
-    pub vote: Vote,
-    /// Its reasons, in the reviewer's words: data, never instructions.
-    pub reasons: Vec<String>,
-    /// When, as Unix seconds.
-    pub at: f64,
-}
-
-/// One gate's review as a person reads it.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct ReviewView {
-    /// `plan` or `output`.
-    pub gate: ReviewGate,
-    /// The policy's name.
-    pub policy: String,
-    /// The share that must pass, the models asked for, rounds and redos allowed.
-    pub pass_at: f64,
-    /// Different models the policy asks for.
-    pub distinct_models: u32,
-    /// Rounds allowed.
-    pub rounds: u32,
-    /// Redos allowed.
-    pub redo_limit: u32,
-    /// Where it stands.
-    pub status: ReviewStatus,
-    /// Why it waits, when it does.
-    pub why: Option<String>,
-    /// Which time the work is up.
-    pub iteration: u32,
-    /// The round.
-    pub round: u32,
-    /// Times the author was sent back.
-    pub sent_back: u32,
-    /// Who sits on the panel.
-    pub panel: Vec<Reviewer>,
-    /// Every vote, in order.
-    pub votes: Vec<VoteView>,
-    /// Reviewer turns spent.
-    pub turns: u64,
-    /// Tokens the reviewers spent.
-    pub tokens: u64,
-    /// A person's decision, when one was made.
-    pub overrule: Option<Overrule>,
-}
-
-impl ReviewView {
-    fn of(review: MissionReview) -> Self {
-        Self {
-            gate: review.gate,
-            policy: review.policy_name.clone(),
-            pass_at: review.policy.pass_at,
-            distinct_models: review.policy.distinct_models,
-            rounds: review.policy.rounds,
-            redo_limit: review.policy.redo_limit,
-            status: review.status,
-            why: review.why.clone(),
-            iteration: review.iteration,
-            round: review.round,
-            sent_back: review.sent_back,
-            panel: review.panel.clone(),
-            turns: review.turns(),
-            tokens: review.tokens,
-            overrule: review.overrule.clone(),
-            votes: review
-                .votes
-                .into_iter()
-                .map(|vote| VoteView {
-                    iteration: vote.iteration,
-                    round: vote.round,
-                    agent: vote.agent,
-                    model: vote.model,
-                    weight: vote.weight,
-                    vote: vote.vote,
-                    reasons: vote.reasons,
-                    at: vote.at,
-                })
-                .collect(),
-        }
-    }
-}
-
-/// What a person decides over a panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum OverruleDecision {
-    /// It passes.
-    Pass,
-    /// It goes back to the author, with the reason.
-    Redo,
-    /// The Mission fails.
-    Refuse,
-}
-
-impl OverruleDecision {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Pass => "pass",
-            Self::Redo => "redo",
-            Self::Refuse => "refuse",
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct OverruleRequest {
-    decision: OverruleDecision,
-    /// Why, for the record and, for a redo, for the author.
-    reason: String,
-}
 
 fn registry_error(error: std::io::Error) -> ApiError {
     match error.kind() {
@@ -194,7 +68,7 @@ pub(crate) async fn list(
         reviews
             .into_iter()
             .filter(|review| review.operation == operation)
-            .map(ReviewView::of)
+            .map(ReviewView::from)
             .collect(),
     ))
 }
@@ -269,7 +143,7 @@ pub(crate) async fn document(
             .map_err(registry_error)?
             .into_iter()
             .filter(|review| review.operation == wanted)
-            .map(ReviewView::of)
+            .map(ReviewView::from)
             .collect();
     let gates: Vec<crate::documents::MetaValue> = views
         .iter()
@@ -367,7 +241,7 @@ pub(crate) async fn overrule(
     .await
     .map_err(|_| ApiError::internal())?
     .map_err(|_| ApiError::internal())?;
-    Ok(Json(ReviewView::of(written)))
+    Ok(Json(ReviewView::from(written)))
 }
 
 #[cfg(test)]

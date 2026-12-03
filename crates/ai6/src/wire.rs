@@ -21,6 +21,7 @@ pub mod keys;
 pub mod notes;
 mod opaque_json;
 pub mod purge;
+pub mod reviews;
 pub use opaque_json::OpaqueJson;
 
 pub use check_in::{

@@ -1,11 +1,12 @@
 //! `ai6ctl reviews`: what a Mission's review panel decided and why, and a person's overrule,
 //! through the gateway's routes. A refusal prints the gateway's reason.
 
+use ai6::wire::reviews::{OverruleDecision, OverruleRequest, ReviewView};
 use clap::Subcommand;
 use reqwest::{Client, Method, Url};
-use serde_json::{Value, json};
 
-use crate::access::{exchange, text, url};
+use crate::access::{exchange_typed, url};
+use crate::plain;
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum ReviewsCommand {
@@ -30,7 +31,7 @@ pub(crate) enum ReviewsCommand {
         gate: String,
         /// `pass`, `redo` (the reason goes to the author) or `refuse` (the Mission fails).
         #[arg(long)]
-        decision: String,
+        decision: OverruleDecision,
         /// Why.
         #[arg(long)]
         reason: String,
@@ -48,7 +49,7 @@ pub(crate) async fn run(
             operation,
             mission_id,
         } => {
-            let reviews = exchange(
+            let reviews: Vec<ReviewView> = exchange_typed(
                 client,
                 token,
                 Method::GET,
@@ -57,10 +58,10 @@ pub(crate) async fn run(
                     &["operations", &operation, "missions", &mission_id, "reviews"],
                 )?,
                 None,
-                None,
+                None::<&()>,
             )
             .await?;
-            for review in reviews.as_array().into_iter().flatten() {
+            for review in &reviews {
                 print_review(review);
             }
         }
@@ -71,7 +72,7 @@ pub(crate) async fn run(
             decision,
             reason,
         } => {
-            let review = exchange(
+            let review: ReviewView = exchange_typed(
                 client,
                 token,
                 Method::POST,
@@ -88,7 +89,7 @@ pub(crate) async fn run(
                     ],
                 )?,
                 None,
-                Some(json!({ "decision": decision, "reason": reason })),
+                Some(&OverruleRequest { decision, reason }),
             )
             .await?;
             print_review(&review);
@@ -97,57 +98,55 @@ pub(crate) async fn run(
     Ok(())
 }
 
-fn print_review(review: &Value) {
+fn print_review(review: &ReviewView) {
     println!(
         "{}\t{}\t{}\titeration {}\tround {}\tsent back {}\tturns {}\ttokens {}",
-        text(&review["gate"]),
-        text(&review["policy"]),
-        text(&review["status"]),
-        review["iteration"],
-        review["round"],
-        review["sent_back"],
-        review["turns"],
-        review["tokens"],
+        review.gate.as_str(),
+        plain(&review.policy),
+        review.status.as_str(),
+        review.iteration,
+        review.round,
+        review.sent_back,
+        review.turns,
+        review.tokens,
     );
-    if let Some(why) = review["why"].as_str() {
-        println!("  why\t{}", crate::plain(why));
+    if let Some(why) = &review.why {
+        println!("  why\t{}", plain(why));
     }
-    for seat in review["panel"].as_array().into_iter().flatten() {
+    for seat in &review.panel {
         println!(
             "  seat {}\t{}\tweight {}{}\t{}",
-            seat["seat"],
-            text(&seat["agent"]),
-            seat["weight"],
-            if seat["veto"].as_bool() == Some(true) {
-                " veto"
-            } else {
-                ""
-            },
-            text(&seat["model"]),
+            seat.seat,
+            plain(&seat.agent),
+            seat.weight,
+            if seat.veto { " veto" } else { "" },
+            plain(&seat.model),
         );
     }
-    for vote in review["votes"].as_array().into_iter().flatten() {
-        let reasons = vote["reasons"]
-            .as_array()
-            .map(|reasons| reasons.iter().map(text).collect::<Vec<_>>().join("; "))
-            .unwrap_or_default();
+    for vote in &review.votes {
+        let reasons = vote
+            .reasons
+            .iter()
+            .map(|reason| plain(reason))
+            .collect::<Vec<_>>()
+            .join("; ");
         println!(
             "  {}.{}\t{}\t{}\tweight {}\t{}\t{}",
-            vote["iteration"],
-            vote["round"],
-            text(&vote["agent"]),
-            text(&vote["vote"]),
-            vote["weight"],
-            text(&vote["model"]),
+            vote.iteration,
+            vote.round,
+            plain(&vote.agent),
+            vote.vote.as_str(),
+            vote.weight,
+            plain(&vote.model),
             reasons,
         );
     }
-    if let Some(by) = review["overrule"]["by"].as_str() {
+    if let Some(overrule) = &review.overrule {
         println!(
             "  overruled by {}: {}, {}",
-            crate::plain(by),
-            text(&review["overrule"]["decision"]),
-            text(&review["overrule"]["reason"]),
+            plain(&overrule.by),
+            plain(&overrule.decision),
+            plain(&overrule.reason),
         );
     }
 }
