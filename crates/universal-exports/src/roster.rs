@@ -559,11 +559,12 @@ async fn provider_refusal(
     let Ok(Some(form)) = record.form() else {
         return Ok(None);
     };
-    let Ok(held) = serde_json::to_value(definition) else {
-        return Err(ApiError::bad_request());
+    // A schema that cannot be read as a value is one nobody can judge a record by.
+    let Ok(schema) = guatiao_serde::from_serde(form.schema.clone()) else {
+        return Ok(None);
     };
     let reports = crate::providers::every_host(gateway).await?;
-    Ok(ai6::providers::check_provider_settings(&form.schema, &held, &reports).err())
+    Ok(ai6::providers::check_provider_settings(&schema, definition, &reports).err())
 }
 
 /// `PUT /v1/user/roster/{kind}/{key}` with the record's definition as a JSON object: needs

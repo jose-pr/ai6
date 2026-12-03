@@ -1,6 +1,12 @@
 //! The providers a host reports: what each serves and the schema and form of its configuration.
 
+use guatiao::schema::validate::validate_value;
+use guatiao::schema::{FieldRef, KindRef, SchemaDoc, SchemaRef};
+use guatiao::{Alloc, Map, TryAsRef, Value};
+use guatiao_serde::SerdeValue;
 use serde::{Deserialize, Serialize};
+
+use crate::provider_settings::ChosenSettings;
 
 /// One loaded provider as a Station reports it: what it serves, and the schema and form of its
 /// configuration, so a person can configure it without the app knowing its kind.
@@ -20,13 +26,13 @@ pub struct ProviderEntry {
     /// Why the provider is unavailable on this host, if it said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<String>,
-    /// The JSON Schema of its configuration; absent when it takes none, or when the catalog was
-    /// too large to carry it (`schema_omitted`).
+    /// The JSON Schema of its configuration, as guatiao's value; absent when it takes none, or when
+    /// the catalog was too large to carry it (`schema_omitted`). [`SchemaRef`] reads it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub schema: Option<serde_json::Value>,
+    pub schema: Option<SerdeValue>,
     /// Guatiao's form over that schema: the one it declares, else the one the schema implies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub form: Option<serde_json::Value>,
+    pub form: Option<SerdeValue>,
     /// Whether the schema and form were left out to keep the catalog within its budget.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub schema_omitted: bool,
@@ -76,6 +82,12 @@ impl ProviderEntry {
     pub fn serves(&self, kind: &str) -> bool {
         self.kinds.iter().any(|served| served == kind)
     }
+
+    /// The configuration schema, when the entry carries one.
+    #[must_use]
+    pub fn schema_ref(&self) -> Option<SchemaRef<'_>> {
+        SchemaRef::new(self.schema.as_ref()?)
+    }
 }
 
 /// The prefix of a field's `format` that makes it a choice of the loaded providers of one
@@ -108,126 +120,156 @@ pub type Reports = [(String, Vec<ProviderEntry>)];
 /// Refuses a record whose provider settings are not the settings of the provider it chose,
 /// against what the hosts report.
 ///
-/// For every field of `schema` whose format is `settings-of:<sibling>`, the sibling's
-/// `provider:<kind>` format names the kind and the sibling's value the provider. A provider that
-/// no host reports is judged by nobody (the hosts may be down) unless some host reports other
-/// providers of that kind, in which case it is refused as not installed. Settings are refused
-/// when the chosen provider's schema does not declare a key (or, with a section, does not mark it
-/// for that section), naming the provider and the key.
+/// `schema` is the record's schema and `definition` the record, which is written as a guatiao
+/// value to be read against it. For every field of `schema` whose format is `settings-of:<sibling>`,
+/// the sibling's `provider:<kind>` format names the kind and the sibling's value the provider. A
+/// provider that no host reports is judged by nobody (the hosts may be down) unless some host
+/// reports other providers of that kind, in which case it is refused as not installed. Settings are
+/// refused when the chosen provider's schema does not declare a key (or, with a section, does not
+/// mark it for that section), naming the provider and the key, and when the value of a declared key
+/// is not what the provider's schema accepts.
 ///
 /// # Errors
 ///
 /// A message naming the field, the provider and the key.
-pub fn check_provider_settings(
-    schema: &serde_json::Value,
-    definition: &serde_json::Value,
+pub fn check_provider_settings<D: Serialize + ?Sized>(
+    schema: &Value,
+    definition: &D,
     reports: &Reports,
 ) -> Result<(), String> {
-    walk(schema, definition, reports, "")
+    let held = guatiao_serde::adapt::to_value_in(definition, Alloc::rust())
+        .map_err(|error| error.to_string())?;
+    let Some(field) = FieldRef::new("", schema) else {
+        return Ok(());
+    };
+    walk(field.kind(), &held, reports, "")
 }
 
-fn object_arm(schema: &serde_json::Value) -> &serde_json::Value {
-    schema
-        .get("anyOf")
-        .and_then(serde_json::Value::as_array)
-        .and_then(|arms| arms.iter().find(|arm| arm.get("properties").is_some()))
-        .unwrap_or(schema)
-}
-
-fn walk(
-    schema: &serde_json::Value,
-    value: &serde_json::Value,
-    reports: &Reports,
-    path: &str,
-) -> Result<(), String> {
-    let schema = object_arm(schema);
-    match value {
-        serde_json::Value::Object(map) => {
-            let properties = schema
-                .get("properties")
-                .and_then(serde_json::Value::as_object);
-            // Settings written beside the provider's name are the keys the record does not
-            // declare itself.
-            for (field, member) in properties.into_iter().flatten() {
-                let Some(sibling) = member
-                    .get("format")
-                    .and_then(serde_json::Value::as_str)
-                    .and_then(|format| format.strip_prefix(FLAT_SETTINGS_FORMAT))
-                else {
-                    continue;
-                };
-                let kind = properties
-                    .and_then(|properties| properties.get(sibling))
-                    .and_then(|sibling| sibling.get("format"))
-                    .and_then(serde_json::Value::as_str)
-                    .and_then(|format| format.strip_prefix(PROVIDER_FORMAT));
-                let chosen = map.get(sibling).and_then(serde_json::Value::as_str);
-                let beside: serde_json::Map<String, serde_json::Value> = map
-                    .iter()
-                    .filter(|(key, _)| {
-                        properties.is_some_and(|properties| !properties.contains_key(*key))
-                    })
-                    .map(|(key, value)| (key.clone(), value.clone()))
-                    .collect();
-                if let (Some(kind), Some(chosen)) = (kind, chosen) {
-                    let here = if path.is_empty() {
-                        field.clone()
-                    } else {
-                        format!("{path}.{field}")
-                    };
-                    check_settings(&here, kind, chosen, None, &beside, reports)?;
-                }
-            }
-            for (key, held) in map {
-                let here = if path.is_empty() {
-                    key.clone()
-                } else {
-                    format!("{path}.{key}")
-                };
-                let member = properties
-                    .and_then(|properties| properties.get(key))
-                    .or_else(|| schema.get("additionalProperties"));
-                let Some(member) = member else { continue };
-                let format = member
-                    .get("format")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or_default();
-                if let Some((sibling, section)) = settings_of(format) {
-                    if let Some(settings) = held.as_object() {
-                        let kind = properties
-                            .and_then(|properties| properties.get(sibling))
-                            .and_then(|sibling| sibling.get("format"))
-                            .and_then(serde_json::Value::as_str)
-                            .and_then(|format| format.strip_prefix(PROVIDER_FORMAT));
-                        let chosen = map.get(sibling).and_then(serde_json::Value::as_str);
-                        if let (Some(kind), Some(chosen)) = (kind, chosen) {
-                            check_settings(&here, kind, chosen, section, settings, reports)?;
-                        }
-                    }
-                    continue;
-                }
-                if let (Some(kind), Some(chosen)) = (
-                    format.strip_prefix(PROVIDER_FORMAT),
-                    held.as_str().filter(|chosen| !chosen.is_empty()),
-                ) {
-                    check_installed(&here, kind, chosen, reports)?;
-                    continue;
-                }
-                walk(member, held, reports, &here)?;
-            }
-            Ok(())
-        }
-        serde_json::Value::Array(items) => {
-            let Some(inner) = schema.get("items") else {
-                return Ok(());
-            };
-            for (index, item) in items.iter().enumerate() {
-                walk(inner, item, reports, &format!("{path}[{index}]"))?;
-            }
-            Ok(())
-        }
-        _ => Ok(()),
+/// The object a kind describes: itself, or the first object among a choice's arms.
+fn object_of(kind: KindRef<'_>) -> Option<SchemaRef<'_>> {
+    match kind {
+        KindRef::Map(object) => SchemaRef::new(object),
+        KindRef::Union(_) => kind.alternatives().find_map(object_of),
+        _ => None,
     }
+}
+
+/// The kind of the values of a map whose keys are data: itself, or the first such among a choice's
+/// arms.
+fn values_of(kind: KindRef<'_>) -> Option<KindRef<'_>> {
+    match kind {
+        KindRef::MapOf(_) => Some(kind.values()),
+        KindRef::Union(_) => kind.alternatives().find_map(values_of),
+        _ => None,
+    }
+}
+
+/// The `format` a field's own schema declares, whatever its kind.
+fn format_of(field: &FieldRef<'_>) -> Option<String> {
+    let schema = SchemaDoc::from_ref(SchemaRef::new(field.as_value())?).ok()?;
+    schema
+        .extra("format")
+        .and_then(|format| <&str>::try_from(format).ok())
+        .map(str::to_owned)
+}
+
+/// The Guatiao kind of the providers the field `sibling` of an object chooses.
+fn provider_kind(fields: &[FieldRef<'_>], sibling: &str) -> Option<String> {
+    let field = fields.iter().find(|field| field.key() == sibling)?;
+    let format = format_of(field)?;
+    format.strip_prefix(PROVIDER_FORMAT).map(str::to_owned)
+}
+
+fn text_of<'a>(map: &'a Map, key: &str) -> Option<&'a str> {
+    map.get(key).and_then(|value| <&str>::try_from(value).ok())
+}
+
+fn joined(path: &str, key: &str) -> String {
+    if path.is_empty() {
+        key.to_owned()
+    } else {
+        format!("{path}.{key}")
+    }
+}
+
+fn walk(kind: KindRef<'_>, value: &Value, reports: &Reports, path: &str) -> Result<(), String> {
+    if let Some(map) = TryAsRef::<Map>::try_as_ref(value) {
+        let fields: Vec<FieldRef<'_>> = object_of(kind)
+            .map(|object| object.fields().collect())
+            .unwrap_or_default();
+        // Settings written beside the provider's name are the keys the record does not
+        // declare itself.
+        for field in &fields {
+            let Some(sibling) = format_of(field)
+                .and_then(|format| format.strip_prefix(FLAT_SETTINGS_FORMAT).map(str::to_owned))
+            else {
+                continue;
+            };
+            let provider = provider_kind(&fields, &sibling);
+            let chosen = text_of(map, &sibling);
+            let mut beside = Map::new();
+            for entry in map {
+                if !fields.iter().any(|field| field.key() == entry.key()) {
+                    beside.set(entry.key(), entry.value().clone());
+                }
+            }
+            if let (Some(provider), Some(chosen)) = (provider, chosen) {
+                let settings = ChosenSettings::from_value(&beside.into())
+                    .map_err(|error| error.to_string())?;
+                let here = joined(path, field.key());
+                check_settings(&here, &provider, chosen, None, &settings, reports)?;
+            }
+        }
+        let open = values_of(kind);
+        for entry in map {
+            let key = entry.key();
+            let held = entry.value();
+            let here = joined(path, key);
+            let declared = fields.iter().find(|field| field.key() == key);
+            let (member, format) = match (declared, open) {
+                (Some(field), _) => (field.kind(), format_of(field)),
+                (None, Some(values)) => {
+                    let format = match values {
+                        KindRef::Str { format, .. } => format.map(str::to_owned),
+                        _ => None,
+                    };
+                    (values, format)
+                }
+                (None, None) => continue,
+            };
+            let format = format.unwrap_or_default();
+            if let Some((sibling, section)) = settings_of(&format) {
+                if TryAsRef::<Map>::try_as_ref(held).is_some() {
+                    let provider = provider_kind(&fields, sibling);
+                    let chosen = text_of(map, sibling);
+                    if let (Some(provider), Some(chosen)) = (provider, chosen) {
+                        let settings =
+                            ChosenSettings::from_value(held).map_err(|error| error.to_string())?;
+                        check_settings(&here, &provider, chosen, section, &settings, reports)?;
+                    }
+                }
+                continue;
+            }
+            if let (Some(kind), Some(chosen)) = (
+                format.strip_prefix(PROVIDER_FORMAT),
+                <&str>::try_from(held)
+                    .ok()
+                    .filter(|chosen| !chosen.is_empty()),
+            ) {
+                check_installed(&here, kind, chosen, reports)?;
+                continue;
+            }
+            walk(member, held, reports, &here)?;
+        }
+        return Ok(());
+    }
+    if let Ok(items) = <&[Value]>::try_from(value) {
+        let inner = kind.items();
+        for (index, item) in items.iter().enumerate() {
+            walk(inner, item, reports, &format!("{path}[{index}]"))?;
+        }
+    }
+    Ok(())
 }
 
 fn serving<'a>(kind: &'a str, reports: &'a Reports) -> impl Iterator<Item = &'a ProviderEntry> {
@@ -258,7 +300,7 @@ fn check_settings(
     kind: &str,
     chosen: &str,
     section: Option<&str>,
-    settings: &serde_json::Map<String, serde_json::Value>,
+    settings: &ChosenSettings,
     reports: &Reports,
 ) -> Result<(), String> {
     check_installed(path, kind, chosen, reports)?;
@@ -270,35 +312,35 @@ fn check_settings(
     else {
         return Ok(());
     };
-    let properties = entry
-        .schema
+    let schema = entry.schema_ref();
+    let allowed: Vec<FieldRef<'_>> = schema
         .as_ref()
-        .and_then(|schema| schema.get("properties"))
-        .and_then(serde_json::Value::as_object);
-    let allowed: Vec<&str> = properties
+        .map(|schema| schema.fields().collect::<Vec<_>>())
+        .unwrap_or_default()
         .into_iter()
-        .flatten()
-        .filter(|(_, property)| {
+        .filter(|field| {
             section.is_none_or(|section| {
-                property
-                    .get("x-section")
-                    .and_then(serde_json::Value::as_str)
+                field
+                    .extra("x-section")
+                    .and_then(|held| <&str>::try_from(held).ok())
                     == Some(section)
             })
         })
-        .map(|(name, _)| name.as_str())
         .collect();
-    for key in settings.keys() {
-        if !allowed.contains(&key.as_str()) {
-            let has = if allowed.is_empty() {
+    for (key, held) in settings.iter() {
+        let Some(field) = allowed.iter().find(|field| field.key() == key) else {
+            let names: Vec<&str> = allowed.iter().map(FieldRef::key).collect();
+            let has = if names.is_empty() {
                 "it takes none".to_owned()
             } else {
-                format!("it takes {}", allowed.join(", "))
+                format!("it takes {}", names.join(", "))
             };
             return Err(format!(
                 "{path}: provider {chosen:?} has no setting {key:?} ({has})"
             ));
-        }
+        };
+        validate_value(*field, held)
+            .map_err(|error| format!("{path}: provider {chosen:?} setting {key:?}: {error}"))?;
     }
     Ok(())
 }
@@ -309,6 +351,10 @@ mod tests {
 
     use super::*;
 
+    fn guatiao_value(json: serde_json::Value) -> Value {
+        guatiao_serde::from_serde(json).unwrap()
+    }
+
     fn entry(id: &str, kind: &str, schema: Option<serde_json::Value>) -> ProviderEntry {
         ProviderEntry {
             id: id.to_owned(),
@@ -317,15 +363,15 @@ mod tests {
             kinds: vec![kind.to_owned()],
             library: None,
             unavailable: None,
-            schema,
+            schema: schema.map(|schema| SerdeValue::from(guatiao_value(schema))),
             form: None,
             schema_omitted: false,
             digest: String::new(),
         }
     }
 
-    fn record_schema() -> serde_json::Value {
-        json!({"type": "object", "properties": {
+    fn record_schema() -> Value {
+        guatiao_value(json!({"type": "object", "properties": {
             "workspace": {"type": "object", "properties": {
                 "provider": {"type": ["string", "null"], "format": "provider:ai6_safehouse"},
                 "settings": {"type": "object", "format": "settings-of:provider"}
@@ -333,7 +379,7 @@ mod tests {
             "handler": {"type": ["string", "null"], "format": "provider:ai6_agent_handler"},
             "handler_settings": {"type": "object", "format": "settings-of:handler#agent"},
             "loose": {"type": "object", "format": "flat-settings-of:handler"}
-        }})
+        }}))
     }
 
     fn reports() -> Vec<(String, Vec<ProviderEntry>)> {
@@ -436,10 +482,10 @@ mod tests {
 
     #[test]
     fn settings_beside_the_providers_name_are_checked_too() {
-        let schema = json!({"type": "object", "properties": {
+        let schema = guatiao_value(json!({"type": "object", "properties": {
             "provider": {"type": "string", "format": "provider:ai6_safehouse"},
             "settings": {"type": "object", "format": "flat-settings-of:provider"}
-        }});
+        }}));
         let reports = reports();
         assert_eq!(
             check_provider_settings(
@@ -479,14 +525,18 @@ mod tests {
         );
         assert_eq!(
             check(json!({"workspace": {"provider": "copy", "settings": {"base": "main"}}})),
-            Err("workspace.settings: provider \"copy\" has no setting \"base\" (it takes none)"
-                .to_owned())
+            Err(
+                "workspace.settings: provider \"copy\" has no setting \"base\" (it takes none)"
+                    .to_owned()
+            )
         );
         assert_eq!(
             check(json!({"workspace": {"provider": "worktree"}})),
-            Err("workspace.provider: no host reports a provider \"worktree\" of kind \
+            Err(
+                "workspace.provider: no host reports a provider \"worktree\" of kind \
                  ai6_safehouse (they report copy, git)"
-                .to_owned())
+                    .to_owned()
+            )
         );
         // A value of the wrong type for a declared key is not looked at: only the key is.
         assert_eq!(
@@ -512,6 +562,38 @@ mod tests {
         )
         .unwrap();
         assert_eq!(back, entry);
+    }
+
+    #[test]
+    fn a_value_the_providers_schema_does_not_accept_is_refused() {
+        let schema = record_schema();
+        let reports = vec![(
+            "worker".to_owned(),
+            vec![entry(
+                "git",
+                "ai6_safehouse",
+                Some(json!({"type": "object", "properties": {
+                    "base": {"type": "string"},
+                    "retries": {"type": "integer", "minimum": 0}
+                }})),
+            )],
+        )];
+        let check = |settings: serde_json::Value| {
+            check_provider_settings(
+                &schema,
+                &json!({"workspace": {"provider": "git", "settings": settings}}),
+                &reports,
+            )
+        };
+        assert_eq!(check(json!({"base": "main", "retries": 2})), Ok(()));
+        let refused = check(json!({"base": 7})).unwrap_err();
+        assert!(
+            refused.starts_with("workspace.settings: provider \"git\" setting \"base\": ")
+                && refused.contains("expects"),
+            "{refused}"
+        );
+        let refused = check(json!({"retries": -1})).unwrap_err();
+        assert!(refused.contains("\"retries\""), "{refused}");
     }
 
     #[test]

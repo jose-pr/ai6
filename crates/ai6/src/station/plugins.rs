@@ -577,10 +577,8 @@ impl Plugins {
         self.registry
             .all_ranked()
             .map(|provider| {
-                let json = |value: &Value| {
-                    serde_json::to_value(guatiao_serde::Serializable::from(value)).ok()
-                };
-                let schema = provider.config_schema().and_then(json);
+                let held = |value: &Value| guatiao_serde::SerdeValue::from(value.clone());
+                let schema = provider.config_schema().map(held);
                 let form = guatiao_intake::provider_form(
                     provider.config_schema(),
                     provider.meta(),
@@ -589,7 +587,7 @@ impl Plugins {
                 .ok()
                 .flatten()
                 .as_ref()
-                .and_then(json);
+                .map(held);
                 let digest = PeerId::of(&serde_json::to_vec(&(&schema, &form)).unwrap_or_default())
                     .to_string();
                 ProviderEntry {
@@ -2095,10 +2093,16 @@ mod tests {
             .expect("the provider is reported");
         assert!(entry.serves(<dyn Terminal>::NAME), "{:?}", entry.kinds);
         assert_eq!(entry.name, "Configured mock");
-        let schema = entry.schema.as_ref().expect("it takes a configuration");
-        assert_eq!(schema["properties"]["tty"]["title"], "Has a tty");
+        let schema = entry.schema_ref().expect("it takes a configuration");
+        assert_eq!(
+            schema.find("tty").expect("it declares tty").title(),
+            "Has a tty"
+        );
         let form = entry.form.as_ref().expect("it declares a form");
-        assert!(form.is_object(), "{form}");
+        assert!(
+            guatiao::TryAsRef::<guatiao::Map>::try_as_ref(&**form).is_some(),
+            "{form:?}"
+        );
         assert!(entry.digest.starts_with("sha256:"));
         // A built-in secret provider is reported in the same way, with no change here.
         assert!(
