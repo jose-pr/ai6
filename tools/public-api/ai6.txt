@@ -10957,6 +10957,11 @@ pub ai6::directorates::section_00::agent::StartOptions::sessions: ai6::directora
 impl ai6::directorates::section_00::agent::StartOptions
 pub fn ai6::directorates::section_00::agent::StartOptions::any_known(&self) -> bool
 pub fn ai6::directorates::section_00::agent::StartOptions::unknown(impl core::convert::Into<alloc::string::String>) -> Self
+pub struct ai6::directorates::section_00::agent::TokenCapRefusal(_)
+impl ai6::directorates::section_00::agent::TokenCapRefusal
+pub fn ai6::directorates::section_00::agent::TokenCapRefusal::into_text(self) -> core::option::Option<alloc::string::String>
+impl<'de> serde_core::de::Deserialize<'de> for ai6::directorates::section_00::agent::TokenCapRefusal
+pub fn ai6::directorates::section_00::agent::TokenCapRefusal::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 pub const ai6::directorates::section_00::agent::READ_CLEARANCE: &str
 pub trait ai6::directorates::section_00::agent::AgentHandler: core::marker::Send + core::marker::Sync
 pub fn ai6::directorates::section_00::agent::AgentHandler::assistant_network(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
@@ -11015,7 +11020,6 @@ pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::
 pub fn ai6::directorates::section_00::agent::clearance_reads_only(&str) -> bool
 pub fn ai6::directorates::section_00::agent::clearance_runs_commands(&str) -> bool
 pub fn ai6::directorates::section_00::agent::is_token_cap_refusal(&str) -> bool
-pub fn ai6::directorates::section_00::agent::token_cap_refusal(&serde_json::value::Value) -> core::option::Option<alloc::string::String>
 pub mod ai6::directorates::section_00::assistant
 pub struct ai6::directorates::section_00::assistant::AssistantCable
 pub ai6::directorates::section_00::assistant::AssistantCable::body: core::option::Option<alloc::string::String>
@@ -11431,8 +11435,8 @@ pub fn ai6::directorates::section_00::ledger_seed::write_transcript(&coqui_acp_h
 pub mod ai6::directorates::section_00::listing
 pub struct ai6::directorates::section_00::listing::Harness
 impl ai6::directorates::section_00::listing::Harness
-pub fn ai6::directorates::section_00::listing::Harness::next_where(&mut self, impl core::ops::function::Fn(&serde_json::value::Value) -> bool) -> core::result::Result<serde_json::value::Value, alloc::string::String>
-pub fn ai6::directorates::section_00::listing::Harness::send(&mut self, &serde_json::value::Value) -> core::result::Result<(), alloc::string::String>
+pub fn ai6::directorates::section_00::listing::Harness::next_where<T: serde_core::de::DeserializeOwned>(&mut self, impl core::ops::function::Fn(&T) -> bool) -> core::result::Result<T, alloc::string::String>
+pub fn ai6::directorates::section_00::listing::Harness::send(&mut self, &impl serde_core::ser::Serialize) -> core::result::Result<(), alloc::string::String>
 impl core::ops::drop::Drop for ai6::directorates::section_00::listing::Harness
 pub fn ai6::directorates::section_00::listing::Harness::drop(&mut self)
 pub fn ai6::directorates::section_00::listing::ask<T>(&str, &[&str], &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, core::time::Duration, impl core::ops::function::FnOnce(&mut ai6::directorates::section_00::listing::Harness) -> core::result::Result<T, alloc::string::String>) -> core::result::Result<T, alloc::string::String>
@@ -18455,6 +18459,11 @@ pub ai6::TimelineLimits::records: ai6::bounds::Limit
 pub ai6::TimelineLimits::text_bytes: ai6::bounds::Limit
 impl core::default::Default for ai6::directorates::registry::limits::TimelineLimits
 pub fn ai6::directorates::registry::limits::TimelineLimits::default() -> Self
+pub struct ai6::TokenCapRefusal(_)
+impl ai6::directorates::section_00::agent::TokenCapRefusal
+pub fn ai6::directorates::section_00::agent::TokenCapRefusal::into_text(self) -> core::option::Option<alloc::string::String>
+impl<'de> serde_core::de::Deserialize<'de> for ai6::directorates::section_00::agent::TokenCapRefusal
+pub fn ai6::directorates::section_00::agent::TokenCapRefusal::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 #[non_exhaustive] pub struct ai6::TokenLimits
 pub ai6::TokenLimits::record_bytes: ai6::bounds::Limit
 impl core::default::Default for ai6::directorates::registry::limits::TokenLimits
@@ -19903,7 +19912,6 @@ pub fn ai6::settings_from_table<T: guatiao::value::convert::FromValue>(toml::tab
 pub fn ai6::settled_cursor(&str, u64) -> core::option::Option<alloc::string::String>
 pub fn ai6::source_brief(&str, &str, &ai6_api::source::SourceItem, &ai6::directorates::registry::limits::SourceLimits) -> ai6::directorates::registry::store::Brief
 pub fn ai6::source_pages<'a>(impl core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a ai6_api::source::SourceFacts)>) -> alloc::vec::Vec<ai6::directorates::m::issues::SourcePage>
-pub fn ai6::token_cap_refusal(&serde_json::value::Value) -> core::option::Option<alloc::string::String>
 pub fn ai6::tool_source(&str, ai6::bounds::Limit) -> alloc::string::String
 pub fn ai6::unsupported(&str) -> guatiao::library::kind::ProviderError
 pub fn ai6::utc_day(i64) -> alloc::string::String
