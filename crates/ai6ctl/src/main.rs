@@ -2550,7 +2550,7 @@ async fn run() -> Result<(), String> {
                 Method::POST,
                 &[&operation, "missions", &mission_id, "settle"],
             )?
-            .json(&serde_json::json!({ "reason": reason }));
+            .json(&ai6::wire::notes::Reason { reason });
             let settled: serde_json::Value = send(request, "mission.control", "settlement").await?;
             println!("MISSION	STATION	STATE");
             println!(
@@ -2585,7 +2585,7 @@ async fn run() -> Result<(), String> {
                 Method::POST,
                 &[&operation, "missions", &mission_id, "withdraw"],
             )?
-            .json(&serde_json::json!({ "note": note }));
+            .json(&ai6::wire::notes::WithdrawNote { note });
             let withdrawn = withdraw_mission(request).await?;
             println!("MISSION\tSTATE\tREASON");
             println!(
@@ -3570,7 +3570,7 @@ async fn green_ink(
                 Method::POST,
                 &[&operation, "green-ink", &request_id, "rework"],
             )?
-            .json(&serde_json::json!({ "note": note }));
+            .json(&ai6::wire::notes::Note { note });
             let step: WaitingStep = send(request, PERMISSION, "green ink rework").await?;
             print_waiting(std::slice::from_ref(&step));
             return Ok(());
@@ -3587,7 +3587,7 @@ async fn green_ink(
                 Method::POST,
                 &[&operation, "green-ink", &request_id, "say"],
             )?
-            .json(&serde_json::json!({ "text": text }));
+            .json(&ai6::wire::notes::Say { text });
             let step: WaitingStep = send(request, PERMISSION, "green ink message").await?;
             print_waiting(std::slice::from_ref(&step));
             return Ok(());
@@ -4374,9 +4374,11 @@ async fn quarantine(
     }
     let request = match &command {
         QuarantineCommand::List { .. } => client.get(url),
-        QuarantineCommand::Lift { reason, .. } => client
-            .post(url)
-            .json(&serde_json::json!({ "reason": reason })),
+        QuarantineCommand::Lift { reason, .. } => {
+            client.post(url).json(&ai6::wire::notes::Reason {
+                reason: reason.clone(),
+            })
+        }
     };
     let response = request
         .bearer_auth(access_token)

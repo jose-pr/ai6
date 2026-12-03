@@ -18,6 +18,7 @@ pub mod attach;
 mod check_in;
 pub mod controls;
 pub mod keys;
+pub mod notes;
 mod opaque_json;
 pub mod purge;
 pub use opaque_json::OpaqueJson;

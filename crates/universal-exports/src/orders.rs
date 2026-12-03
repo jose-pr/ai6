@@ -9,7 +9,7 @@ use ai6_diptel::OperationId;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use uuid::Uuid;
 
 use crate::{ApiError, Gateway, authorize_operation_action, bearer, resolve_user, unix_timestamp};
@@ -114,13 +114,6 @@ pub(crate) async fn enable_sleeper(
     set_disabled(gateway, headers, path, false).await
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SettleRequest {
-    /// Why the Mission is settled, filed as the brief's failure reason.
-    reason: String,
-}
-
 /// A claimed Mission an operator settled.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -142,7 +135,7 @@ pub(crate) async fn settle(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((operation_id, mission_id)): Path<(String, String)>,
-    Json(request): Json<SettleRequest>,
+    Json(request): Json<ai6::wire::notes::Reason>,
 ) -> Result<Json<SettledMission>, ApiError> {
     let key = crate::mission_key(&gateway, &mission_id).await?;
     let person = resolve_user(&gateway, bearer(&headers)?).await?;

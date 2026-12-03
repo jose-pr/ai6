@@ -269,14 +269,6 @@ pub(crate) async fn refuse(
     }))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct WithdrawRequest {
-    /// Why, for the record.
-    #[serde(default)]
-    note: Option<String>,
-}
-
 /// A brief withdrawn before any Station took it.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -392,7 +384,7 @@ pub(crate) async fn withdraw(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((operation_id, mission_id)): Path<(String, String)>,
-    Json(request): Json<WithdrawRequest>,
+    Json(request): Json<ai6::wire::notes::WithdrawNote>,
 ) -> Result<Json<WithdrawnBrief>, ApiError> {
     let key = crate::mission_key(&gateway, &mission_id).await?;
     valid_key(&key)?;

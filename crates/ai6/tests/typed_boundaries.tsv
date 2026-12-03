@@ -65,7 +65,7 @@ crates/ai6ctl/src/access.rs	0	5	0	0	0	0
 crates/ai6ctl/src/attach.rs	0	7	1	0	0	0
 crates/ai6ctl/src/compartments.rs	9	4	0	0	0	0
 crates/ai6ctl/src/login.rs	3	6	0	0	1	0
-crates/ai6ctl/src/main.rs	42	24	2	0	0	0
+crates/ai6ctl/src/main.rs	37	24	2	0	0	0
 crates/ai6ctl/src/quartermaster.rs	2	5	0	0	0	0
 crates/ai6ctl/src/reports.rs	8	8	0	0	1	0
 crates/ai6ctl/src/reviews.rs	1	1	0	0	0	0

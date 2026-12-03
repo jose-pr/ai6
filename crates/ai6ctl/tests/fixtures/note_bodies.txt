@@ -1,0 +1,42 @@
+$ mission settle M1 --reason node lost "for good" --operation G
+sent: POST /v1/user/operations/G/missions/M1/settle {"reason":"node lost \"for good\""}
+ok: true
+stdout: "MISSION\tSTATION\tSTATE\nM1\tS1\tfailed\n"
+stderr: ""
+
+$ mission withdraw M1 --note duplicate é --operation G
+sent: POST /v1/user/operations/G/missions/M1/withdraw {"note":"duplicate é"}
+ok: true
+stdout: "MISSION\tSTATE\tREASON\nM1\tfailed\twithdrawn\n"
+stderr: ""
+
+$ mission withdraw M1 --operation G
+sent: POST /v1/user/operations/G/missions/M1/withdraw {"note":null}
+ok: true
+stdout: "MISSION\tSTATE\tREASON\nM1\tfailed\twithdrawn\n"
+stderr: ""
+
+$ green-ink rework R1 --operation G --note use the other path
+sent: POST /v1/user/operations/G/green-ink/R1/rework {"note":"use the other path"}
+ok: false
+stdout: ""
+stderr: "ai6ctl: Universal Exports returned HTTP 403 Forbidden (approval.decide on the Operation is required)\n"
+
+$ green-ink say --operation G R1 is this safe?
+sent: POST /v1/user/operations/G/green-ink/R1/say {"text":"is this safe?"}
+ok: false
+stdout: ""
+stderr: "ai6ctl: Universal Exports returned HTTP 403 Forbidden (approval.decide on the Operation is required)\n"
+
+$ quarantine lift 007 --reason fixed --operation G
+sent: POST /v1/user/operations/G/quarantine/007/release {"reason":"fixed"}
+ok: true
+stdout: "AGENT\tLIFTED\tMISSIONS\n007\tyes\t2\n"
+stderr: ""
+
+$ quarantine lift 007 --reason fixed --all
+sent: POST /v1/user/quarantine/007/release {"reason":"fixed"}
+ok: true
+stdout: "AGENT\tLIFTED\tMISSIONS\n007\tyes\t2\n"
+stderr: ""
+

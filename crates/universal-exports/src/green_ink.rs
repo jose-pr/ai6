@@ -72,20 +72,6 @@ pub(crate) struct RevokeRequest {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ReworkRequest {
-    /// What the Agent is to change before it asks again.
-    note: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SayRequest {
-    /// What to say to the Agent about the request.
-    text: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct RearmRequest {
     /// Seconds it waits for a decision again; as long as it first waited when omitted.
     expires_in_secs: Option<u64>,
@@ -697,7 +683,7 @@ pub(crate) async fn rework(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((operation_id, request_id)): Path<(String, String)>,
-    Json(request): Json<ReworkRequest>,
+    Json(request): Json<ai6::wire::notes::Note>,
 ) -> Result<Json<ApprovalRequest>, ApiError> {
     speak(
         gateway,
@@ -717,7 +703,7 @@ pub(crate) async fn say(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((operation_id, request_id)): Path<(String, String)>,
-    Json(request): Json<SayRequest>,
+    Json(request): Json<ai6::wire::notes::Say>,
 ) -> Result<Json<ApprovalRequest>, ApiError> {
     speak(
         gateway,

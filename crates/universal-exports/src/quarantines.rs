@@ -8,7 +8,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use uuid::Uuid;
 
 use ai6::directorates::registry::quarantine::Quarantine;
@@ -23,24 +23,17 @@ use crate::{
 /// The resource a quarantine of every Operation is held on.
 const ROOT: &str = "config:agent";
 
-/// The body of a lift.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Lift {
-    reason: String,
+/// The reason of a lift as stored: trimmed, 1 to 512 characters, no control characters.
+fn stored_reason(lift: &Lift) -> Result<String, ApiError> {
+    let reason = lift.reason.trim().to_owned();
+    if reason.is_empty() || reason.chars().count() > 512 || reason.chars().any(char::is_control) {
+        return Err(ApiError::bad_request());
+    }
+    Ok(reason)
 }
 
-impl Lift {
-    /// The reason as stored: trimmed, 1 to 512 characters, no control characters.
-    fn reason(&self) -> Result<String, ApiError> {
-        let reason = self.reason.trim().to_owned();
-        if reason.is_empty() || reason.chars().count() > 512 || reason.chars().any(char::is_control)
-        {
-            return Err(ApiError::bad_request());
-        }
-        Ok(reason)
-    }
-}
+/// The body of a lift.
+type Lift = ai6::wire::notes::Reason;
 
 /// What a lift came to.
 #[derive(Serialize)]
@@ -112,7 +105,7 @@ pub(crate) async fn release_operation(
     if !valid_agent_id(&agent_id) {
         return Err(ApiError::bad_request());
     }
-    let reason = request.reason()?;
+    let reason = stored_reason(&request)?;
     authorize_operation_action(&gateway, person.clone(), &operation_id, "agent.configure").await?;
     // Only this Operation's own record is lifted here; one of every Operation goes through
     // `release_all`.
@@ -138,7 +131,7 @@ pub(crate) async fn release_all(
     if !valid_agent_id(&agent_id) {
         return Err(ApiError::bad_request());
     }
-    let reason = request.reason()?;
+    let reason = stored_reason(&request)?;
     authorize_resource_action(&gateway, person.clone(), ROOT.to_owned(), "agent.configure").await?;
     lift(&gateway, &headers, &person, (&agent_id, None), &reason).await
 }
