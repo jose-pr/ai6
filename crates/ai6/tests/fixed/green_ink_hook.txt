@@ -1,0 +1,3 @@
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Green ink: the hook input names no command, so the call is held."}}
+{"decision":"deny","reason":"Green ink: the hook input names no command, so the call is held."}
+{"decision":"deny","reason":"Green ink: the hook input names no command, so the call is held."}

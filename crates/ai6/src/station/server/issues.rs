@@ -2098,6 +2098,70 @@ mod tests {
         state.intake.outbox_entries(Some(mission)).unwrap()
     }
 
+    #[test]
+    fn fixed_wire_issue_replies() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, mission, desk) = station(root.path(), "fixed", "");
+        let me = caller(&mission, "007");
+        let mut entry = OutboxEntry::new(
+            "G",
+            &mission,
+            "gh",
+            "o/r#1",
+            OutboxKind::Comment,
+            "agent:007",
+            1.0,
+        );
+        entry.id = "entry-1".into();
+        let queued = answer_of(&entry).to_string();
+        entry.state = OutboxState::Held;
+        let held = answer_of(&entry).to_string();
+        entry.payload["approvals"] = json!(["approval-1"]);
+        let approvals = answer_of(&entry).to_string();
+        entry.payload["publisher"] = json!({});
+        let review = answer_of(&entry).to_string();
+        entry.state = OutboxState::Refused;
+        let refused = answer_of(&entry).to_string();
+        let link = desk
+            .propose_link(&me, "gh:o/r#3", "parent", "related work")
+            .unwrap();
+        let listing = desk.issues(&me).unwrap();
+        let me = caller(&mission, "007");
+        let update = UpdateRequest {
+            add_labels: vec!["needs-info".into()],
+            ..UpdateRequest::default()
+        };
+        desk.update(&me, "gh:o/r#1", &update, "change").unwrap();
+        desk.comment(&me, "gh:o/r#1", "A checked comment.", "post")
+            .unwrap();
+        let payloads = entries(&state, &mission);
+        let payload = |kind| {
+            payloads
+                .iter()
+                .find(|entry| entry.kind == kind)
+                .unwrap()
+                .payload
+                .to_string()
+        };
+        let proposed = desk
+            .create(&me, "gh", &new_issue("An example issue"), "create")
+            .unwrap();
+        let proposed = proposed
+            .to_string()
+            .replace(&proposals(&state, &mission)[0].id, "<proposal>");
+        let actual = format!(
+            "{queued}\n{held}\n{approvals}\n{review}\n{refused}\n{link}\n{listing}\n{proposed}\n{}\n{}\n",
+            payload(OutboxKind::Update),
+            payload(OutboxKind::Comment),
+        );
+        let path = FsPath::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixed/issue_replies.txt");
+        if std::env::var_os("AI6_BLESS").is_some() {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, &actual).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(path).unwrap(), actual);
+    }
+
     const PUBLISHER: &str =
         "publisher = { tone = \"Measured\", formatting = \"Start with the result\" }";
 

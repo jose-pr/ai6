@@ -43,6 +43,51 @@ fn tool_call(name: &str) -> String {
 
 #[cfg(unix)]
 #[test]
+fn fixed_wire_overlay_hook() {
+    let dir = tempfile::tempdir().unwrap();
+    let runner = script(
+        dir.path(),
+        "reply.sh",
+        "cat > \"$0.input\"\necho '{\"decision\":\"ask\",\"reason\":\"check the change\",\"context\":\"review it\"}'\n",
+    );
+    let input = r#"{"hook_event_name":"PreToolUse","cwd":"/","tool_name":"Bash","tool_input":{"command":"git status","future":{"z":true,"a":null}},"future_field":[1,2]}"#;
+    let (reply, reports) = claude_code(&[hook("pre-tool", &runner, None, false, 5)], input);
+    let payload = std::fs::read_to_string(runner.with_extension("sh.input")).unwrap();
+    let actual = format!("{payload}\n{reply}\n{reports:?}\n");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixed/overlay_hook.txt");
+    if std::env::var_os("AI6_BLESS").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &actual).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(path).unwrap(), actual);
+}
+
+#[cfg(feature = "gate")]
+#[test]
+fn fixed_wire_green_ink_hook() {
+    use crate::directorates::section_00::gate::pre_tool_use;
+
+    let inputs = [
+        r#"{"cwd":false,"tool_input":{"command":5},"future":true}"#,
+        r#"{"toolCall":{"args":{"CommandLine":false}},"workspacePaths":["/"],"future":true}"#,
+        r#"{"toolCall":null,"tool_input":{"command":"git status"}}"#,
+        r#"{"toolCall":{"args":{"CommandLine":"git status","extra":1},"name":"run_command"},"workspacePaths":["/",17]}"#,
+    ];
+    let actual = inputs
+        .iter()
+        .map(|input| pre_tool_use(input, None).unwrap_or_default())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixed/green_ink_hook.txt");
+    if std::env::var_os("AI6_BLESS").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &actual).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(path).unwrap(), actual);
+}
+
+#[cfg(unix)]
+#[test]
 fn a_deny_stops_the_call_with_the_overlay_s_reason() {
     let dir = tempfile::tempdir().unwrap();
     let deny = script(

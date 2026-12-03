@@ -1,0 +1,10 @@
+{"status":"queued","entry":"entry-1"}
+{"status":"pending","entry":"entry-1","approvals":null,"next":"a person must approve; the decision arrives as a message"}
+{"status":"pending","entry":"entry-1","approvals":["approval-1"],"next":"a person must approve; the decision arrives as a message"}
+{"status":"pending","entry":"entry-1","next":"the Station is waiting for the publisher Agent to review this draft"}
+{"status":"refused","entry":"entry-1","reason":null}
+{"status":"proposed","issue":"gh:o/r#3","next":"a person accepts a proposed link before the Mission may write to it"}
+{"issues":[{"issue":"gh:o/r#1","relation":"source","state":"active","writable":true,"title_untrusted":"Flaky test","issue_state":null,"labels_untrusted":[],"last_status":null,"open_question":false},{"issue":"gh:o/r#2","relation":"related","state":"active","writable":true,"title_untrusted":"Flaky test","issue_state":null,"labels_untrusted":[],"last_status":null,"open_question":false},{"issue":"gh:o/r#3","relation":"parent","state":"proposed","writable":false,"title_untrusted":null,"issue_state":null,"labels_untrusted":null,"last_status":null,"open_question":false}]}
+{"status":"proposed","proposal":"<proposal>","findings":[],"dropped":[],"next":"a person decides; carry on, and the outcome arrives as a message with the new keys"}
+{"add_labels":["needs-info"],"remove_labels":[],"transition":null,"add_assignees":[],"remove_assignees":[],"state":null,"retry_key":"change"}
+{"plain":"A checked comment.","retry_key":"post"}

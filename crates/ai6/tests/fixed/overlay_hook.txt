@@ -1,0 +1,3 @@
+{"event":"pre-tool","harness":"claude-code","cwd":"/","session":"run-1","tool":{"kind":"execute","name":"Bash","input":{"command":"git status","future":{"z":true,"a":null}}}}
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"[overlay guard] review it","permissionDecision":"ask","permissionDecisionReason":"Overlay guard: check the change"}}
+[]
