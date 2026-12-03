@@ -48,8 +48,8 @@ pub use operation::{
     compile_with_operations, validate_operation_access,
 };
 pub use policy::{
-    AccessPolicy, LimitsDef, NOT_DELEGABLE, RoleDef, RuleDef, default_delegable, load_policy,
-    seeded_policy,
+    AccessPolicy, AncestorLimit, LimitsDef, NOT_DELEGABLE, RoleDef, RuleDef, default_delegable,
+    load_policy, seeded_policy,
 };
 
 use crate::bounds::Limit;
@@ -365,6 +365,73 @@ mod tests {
         let unbounded = crate::Limit::UNBOUNDED;
         assert!(access_from_toml("[limits]\nancestors = \"many\"", unbounded).is_err());
         assert!(access_from_toml("[limits]\nancestors = \"none\"", unbounded).is_ok());
+    }
+
+    /// What `[limits] ancestors` accepts, as the compiled policy's answer to three ancestors, read
+    /// from JSON and from a stored record.
+    fn ancestors_outcome(json: &str) -> String {
+        let text = format!(
+            r#"{{"role":{{"v":{{"actions":["mission.read"]}}}},"rule":[{{"subject":"account:v","scope":"operation:P","role":"v"}}],"limits":{{"ancestors":{json}}}}}"#
+        );
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let via_serde =
+            serde_json::from_value::<AccessPolicy>(value.clone()).map_err(|e| e.to_string());
+        let via_record = crate::directorates::m::config::StoredRecord::from_serde(&value)
+            .and_then(|record| AccessPolicy::from_record(&record).map_err(|e| e.to_string()));
+        let outcome = |policy: Result<AccessPolicy, String>| match policy {
+            Err(_) => "refused at read".to_owned(),
+            Ok(policy) => match compile(&policy, &[]) {
+                Err(_) => "refused at compile".to_owned(),
+                Ok(access) => {
+                    let three = access.authorize(AuthorizationRequest {
+                        ancestors: ["operation:A", "operation:B", "operation:C"]
+                            .map(str::to_owned)
+                            .to_vec(),
+                        ..request(person("v", "v", &[]), "mission.read", "operation:G")
+                    });
+                    match three {
+                        Ok(_) => "three ancestors allowed".to_owned(),
+                        Err(_) => "three ancestors refused".to_owned(),
+                    }
+                }
+            },
+        };
+        let serde = outcome(via_serde);
+        let record = outcome(via_record);
+        assert_eq!(serde, record, "{json}: JSON and the stored record agree");
+        serde
+    }
+
+    #[test]
+    fn limits_ancestors_accepts_a_whole_number_or_none_and_refuses_the_rest() {
+        let table = [
+            ("1", "three ancestors refused"),
+            ("3", "three ancestors allowed"),
+            ("0", "three ancestors refused"),
+            ("\"none\"", "three ancestors allowed"),
+            ("null", "three ancestors allowed"),
+            ("\"many\"", "refused at read"),
+            ("-1", "refused at read"),
+            ("1.5", "refused at read"),
+            ("3.0", "refused at read"),
+            ("4294967296", "refused at read"),
+            ("true", "refused at read"),
+            ("[1]", "refused at read"),
+        ];
+        for (json, expected) in table {
+            assert_eq!(ancestors_outcome(json), expected, "ancestors = {json}");
+        }
+        // Written back, a lifted bound stays the word and a count stays a number.
+        for (limits, text) in [
+            (AncestorLimit::Unbounded, r#"{"ancestors":"none"}"#),
+            (AncestorLimit::At(2), r#"{"ancestors":2}"#),
+        ] {
+            let def = LimitsDef {
+                ancestors: Some(limits),
+            };
+            assert_eq!(serde_json::to_string(&def).unwrap(), text);
+            assert_eq!(serde_json::from_str::<LimitsDef>(text).unwrap(), def);
+        }
     }
 
     #[test]

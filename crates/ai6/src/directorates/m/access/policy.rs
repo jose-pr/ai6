@@ -100,11 +100,101 @@ const fn is_true(value: &bool) -> bool {
 pub struct LimitsDef {
     /// How many Operations above a resource one request may name: a number, or `"none"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[map(default, with = guatiao_serde::adapt::any)]
-    pub ancestors: AncestorLimit,
+    #[map(default, with = ancestors_field)]
+    pub ancestors: Ancestors,
 }
 
-type AncestorLimit = Option<serde_json::Value>;
+/// How many Operations above a resource one request may name: a whole number that fits a `u32`,
+/// or the word `"none"` for no bound. Unlike [`Limit`], a `null` is not a value here: it reads as
+/// the field being absent, so the default applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AncestorLimit {
+    /// No bound, written `"none"`.
+    Unbounded,
+    /// At most this many.
+    At(u32),
+}
+
+impl AncestorLimit {
+    const NONE: &'static str = "none";
+
+    /// The bound as the role authorizer takes it.
+    pub(crate) fn limit(self) -> coqui_access::Limit {
+        match self {
+            Self::Unbounded => coqui_access::Limit::UNBOUNDED,
+            Self::At(count) => coqui_access::Limit::at(count),
+        }
+    }
+}
+
+const ANCESTORS_EXPECTED: &str = "a whole number, 0 or more, or \"none\"";
+
+impl Serialize for AncestorLimit {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Unbounded => serializer.serialize_str(Self::NONE),
+            Self::At(count) => serializer.serialize_u32(*count),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for AncestorLimit {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{self, Visitor};
+
+        struct Reader;
+
+        impl Visitor<'_> for Reader {
+            type Value = AncestorLimit;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str(ANCESTORS_EXPECTED)
+            }
+
+            fn visit_u64<E: de::Error>(self, value: u64) -> Result<AncestorLimit, E> {
+                u32::try_from(value)
+                    .map(AncestorLimit::At)
+                    .map_err(|_| E::custom("limits.ancestors is out of range"))
+            }
+
+            fn visit_i64<E: de::Error>(self, value: i64) -> Result<AncestorLimit, E> {
+                u64::try_from(value)
+                    .map_err(|_| E::custom("limits.ancestors is out of range"))
+                    .and_then(|value| self.visit_u64(value))
+            }
+
+            fn visit_str<E: de::Error>(self, value: &str) -> Result<AncestorLimit, E> {
+                if value == AncestorLimit::NONE {
+                    Ok(AncestorLimit::Unbounded)
+                } else {
+                    Err(E::invalid_value(de::Unexpected::Str(value), &self))
+                }
+            }
+        }
+
+        deserializer.deserialize_any(Reader)
+    }
+}
+
+/// The `[limits] ancestors` field: absent, or an [`AncestorLimit`].
+pub type Ancestors = Option<AncestorLimit>;
+
+/// `[limits] ancestors` as a form field: a whole number that fits a `u32`, or the word for no
+/// bound, through serde as the file formats read it.
+mod ancestors_field {
+    pub(super) use guatiao_serde::adapt::{from_value, to_value_in};
+
+    pub(super) fn kind(alloc: guatiao::Alloc) -> guatiao::schema::KindBuilder {
+        use guatiao::schema::KindBuilder;
+        KindBuilder::union_in(
+            alloc,
+            vec![
+                KindBuilder::int_bounds_in(alloc, Some(0), Some(i64::from(u32::MAX))),
+                KindBuilder::enumeration_in(alloc, &[(super::AncestorLimit::NONE, "No limit")]),
+            ],
+        )
+    }
+}
 
 /// The global access policy: the record `access`.
 ///

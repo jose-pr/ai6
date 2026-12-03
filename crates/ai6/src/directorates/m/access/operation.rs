@@ -327,7 +327,7 @@ pub fn compile_with_operations(
     lineage: &Lineage,
 ) -> Result<EffectiveAccess, AccessPolicyError> {
     let access = super::compile(policy, chief_from_host)?;
-    let limits = EffectiveAccess::limits_of(policy)?;
+    let limits = EffectiveAccess::limits_of(policy);
     let set = AccessSet {
         global: policy,
         operations,

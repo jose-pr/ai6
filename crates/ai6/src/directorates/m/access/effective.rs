@@ -210,28 +210,11 @@ impl fmt::Debug for EffectiveAccess {
 }
 
 /// Reads the policy's `limits` table.
-fn limits(policy: &AccessPolicy) -> Result<RoleLimits, AccessPolicyError> {
-    let Some(ancestors) = policy
-        .limits
-        .as_ref()
-        .and_then(|limits| limits.ancestors.as_ref())
-    else {
-        return Ok(RoleLimits::default());
-    };
-    let limit = match ancestors {
-        serde_json::Value::String(text) if text == "none" => coqui_access::Limit::UNBOUNDED,
-        serde_json::Value::Number(count) => count
-            .as_u64()
-            .and_then(|count| u32::try_from(count).ok())
-            .map(coqui_access::Limit::at)
-            .ok_or_else(|| AccessPolicyError("limits.ancestors is out of range".into()))?,
-        _ => {
-            return Err(AccessPolicyError(
-                "limits.ancestors must be a whole number or \"none\"".into(),
-            ));
-        }
-    };
-    Ok(RoleLimits::default().ancestors(limit))
+fn limits(policy: &AccessPolicy) -> RoleLimits {
+    let ancestors = policy.limits.as_ref().and_then(|limits| limits.ancestors);
+    ancestors.map_or_else(RoleLimits::default, |limit| {
+        RoleLimits::default().ancestors(limit.limit())
+    })
 }
 
 /// Checks a stored policy and compiles its global tier. `chief_from_host` are subjects the
@@ -338,7 +321,7 @@ pub(super) fn compile_with_actions(
             index,
         });
     }
-    let global = Tier::build(TierKind::Global, roles, rules, limits(policy)?)?;
+    let global = Tier::build(TierKind::Global, roles, rules, limits(policy))?;
     Ok(EffectiveAccess {
         global,
         operations: BTreeMap::new(),
@@ -361,7 +344,7 @@ impl EffectiveAccess {
     }
 
     /// The limits the policy asks of every tier.
-    pub(super) fn limits_of(policy: &AccessPolicy) -> Result<RoleLimits, AccessPolicyError> {
+    pub(super) fn limits_of(policy: &AccessPolicy) -> RoleLimits {
         limits(policy)
     }
 
