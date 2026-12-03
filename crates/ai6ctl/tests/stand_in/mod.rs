@@ -48,7 +48,12 @@ fn sorted(value: serde_json::Value) -> serde_json::Value {
         Value::Object(map) => {
             let mut entries: Vec<_> = map.into_iter().collect();
             entries.sort_by(|left, right| left.0.cmp(&right.0));
-            Value::Object(entries.into_iter().map(|(key, value)| (key, sorted(value))).collect())
+            Value::Object(
+                entries
+                    .into_iter()
+                    .map(|(key, value)| (key, sorted(value)))
+                    .collect(),
+            )
         }
         Value::Array(items) => Value::Array(items.into_iter().map(sorted).collect()),
         other => other,
@@ -60,9 +65,15 @@ fn canonical(body: &str) -> String {
         .map_or_else(|_| body.to_owned(), |value| sorted(value).to_string())
 }
 
-async fn answer(State(book): State<Shared>, method: Method, uri: Uri, body: String) -> impl IntoResponse {
+async fn answer(
+    State(book): State<Shared>,
+    method: Method,
+    uri: Uri,
+    body: String,
+) -> impl IntoResponse {
     let mut book = book.lock().unwrap();
-    book.seen.push(format!("{method} {uri} {}", canonical(&body)));
+    book.seen
+        .push(format!("{method} {uri} {}", canonical(&body)));
     let key = format!("{method} {}", uri.path());
     let Some(replies) = book.replies.get(&key).cloned() else {
         return (
@@ -140,7 +151,7 @@ pub async fn check(fixture: &str, expected: &str, replies: Replies, cases: Vec<C
             .unwrap()
         };
         let (args, (ok, out, err)) = ran;
-        let sent = book.lock().unwrap().seen.drain(..).collect::<Vec<_>>().join("|");
+        let sent = std::mem::take(&mut book.lock().unwrap().seen).join("|");
         text.push_str(&format!(
             "$ {}\nsent: {sent}\nok: {ok}\nstdout: {out:?}\nstderr: {err:?}\n\n",
             args.join(" ")

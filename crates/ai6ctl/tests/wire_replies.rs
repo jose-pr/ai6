@@ -106,11 +106,11 @@ async fn pairing_sends_and_prints_what_the_fixture_records() {
         "pairing.txt",
         include_str!("fixtures/pairing.txt"),
         vec![
-            ("POST /v1/user/stations/pairing/invite", vec![(200, INVITATION)]),
             (
-                "POST /v1/user/stations/pairing/pin",
-                vec![(200, SHOWN_PIN)],
+                "POST /v1/user/stations/pairing/invite",
+                vec![(200, INVITATION)],
             ),
+            ("POST /v1/user/stations/pairing/pin", vec![(200, SHOWN_PIN)]),
             ("DELETE /v1/user/stations/pairing/pin", vec![(200, "{}")]),
             (
                 "GET /v1/user/stations/pairing",
@@ -158,7 +158,14 @@ async fn pairing_sends_and_prints_what_the_fixture_records() {
             case(&["stations", "pair", "pending"]),
             case(&["stations", "pair", "pending"]),
             case(&["stations", "pair", "pending", "ABCD-1234"]),
-            case(&["stations", "pair", "approve", "ABCD-1234", "--peer-id", "sha256:aa"]),
+            case(&[
+                "stations",
+                "pair",
+                "approve",
+                "ABCD-1234",
+                "--peer-id",
+                "sha256:aa",
+            ]),
             case(&[
                 "stations",
                 "pair",
