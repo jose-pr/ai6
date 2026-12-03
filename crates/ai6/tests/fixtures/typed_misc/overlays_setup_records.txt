@@ -1,0 +1,26 @@
+plugin: {"name":"ai6","description":"The skills of the overlays AI6 issued to this Run"}
+written: {
+  "digest": "sha256:abc",
+  "phase": "install"
+}
+written: {
+  "digest": "sha256:abc",
+  "phase": "sync"
+}
+written: {
+  "digest": "sha256:abc",
+  "phase": "remove"
+}
+none: null
+read "{\"digest\": \"d1\", \"phase\": \"install\"}": Some(("d1", "install"))
+read "{\"phase\":\"sync\",\"digest\":\"d2\",\"more\":1}": Some(("d2", "sync"))
+read "{\"digest\": \"d3\", \"phase\": \"remove\"}": Some(("d3", "remove"))
+read "{\"digest\": \"d4\", \"phase\": \"other\"}": None
+read "{\"digest\": 5, \"phase\": \"sync\"}": None
+read "{\"digest\": \"d6\"}": None
+read "{\"phase\": \"sync\"}": None
+read "[\"d7\", \"sync\"]": None
+read "null": None
+read "\"sync\"": None
+read "not json": None
+read "": None

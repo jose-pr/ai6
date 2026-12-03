@@ -395,12 +395,7 @@ impl Store {
         let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
         files.insert(
             ".claude-plugin/plugin.json".to_owned(),
-            serde_json::json!({
-                "name": crate::directorates::m::assistant::SKILLS_PLUGIN,
-                "description": "The skills of the overlays AI6 issued to this Run",
-            })
-            .to_string()
-            .into_bytes(),
+            plugin_manifest().into_bytes(),
         );
         for (name, dir) in skills {
             collect_files(dir, &format!("skills/{name}"), &mut files)
@@ -2593,6 +2588,15 @@ fn path_of(environment: &BTreeMap<String, String>) -> Option<&str> {
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case("PATH"))
         .map(|(_, value)| value.as_str())
+}
+
+/// The manifest of the plugin that lays out the Run's skills.
+fn plugin_manifest() -> String {
+    serde_json::json!({
+        "name": crate::directorates::m::assistant::SKILLS_PLUGIN,
+        "description": "The skills of the overlays AI6 issued to this Run",
+    })
+    .to_string()
 }
 
 /// A setup record as the Station keeps it: `{"digest": ..., "phase": ...}`.

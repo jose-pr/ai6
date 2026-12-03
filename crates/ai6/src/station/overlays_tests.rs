@@ -1450,3 +1450,36 @@ fn the_store_lives_in_the_state_directory_and_outlasts_a_reinstall_of_the_progra
 fn host_path() -> String {
     std::env::var("PATH").unwrap_or_default()
 }
+
+#[test]
+fn setup_records_and_the_plugin_manifest_are_as_recorded() {
+    let mut text = format!("plugin: {}\n", plugin_manifest());
+    for phase in [Phase::Install, Phase::Sync, Phase::Remove] {
+        let record = SetupRecord::new("sha256:abc", phase);
+        let bytes = setup_record_to(Some(&record)).unwrap();
+        text.push_str(&format!("written: {}\n", String::from_utf8(bytes).unwrap()));
+    }
+    text.push_str(&format!(
+        "none: {}\n",
+        String::from_utf8(setup_record_to(None).unwrap()).unwrap()
+    ));
+    for input in [
+        "{\"digest\": \"d1\", \"phase\": \"install\"}",
+        "{\"phase\":\"sync\",\"digest\":\"d2\",\"more\":1}",
+        "{\"digest\": \"d3\", \"phase\": \"remove\"}",
+        "{\"digest\": \"d4\", \"phase\": \"other\"}",
+        "{\"digest\": 5, \"phase\": \"sync\"}",
+        "{\"digest\": \"d6\"}",
+        "{\"phase\": \"sync\"}",
+        "[\"d7\", \"sync\"]",
+        "null",
+        "\"sync\"",
+        "not json",
+        "",
+    ] {
+        let read = setup_record_from(input.as_bytes())
+            .map(|record| (record.digest.to_string(), record.phase.name()));
+        text.push_str(&format!("read {input:?}: {read:?}\n"));
+    }
+    crate::golden::check("overlays_setup_records.txt", &text);
+}
