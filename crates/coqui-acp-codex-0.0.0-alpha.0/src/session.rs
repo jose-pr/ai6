@@ -15,7 +15,7 @@ use std::thread;
 
 use crate::mode::Shown;
 use coqui_acp_api::usage::Bucket;
-use coqui_acp_harness::event::{Command, Content, Event, Severity, context_block};
+use coqui_acp_harness::event::{Command, Content, Event, Outcome, Severity, context_block};
 use coqui_acp_harness::lines::{self, Tail};
 use coqui_acp_harness::mode::Mode;
 use coqui_acp_harness::stream::Waiting;
@@ -24,6 +24,7 @@ use coqui_acp_harness::{
 };
 use serde_json::{Map, Value, json};
 
+use crate::environment::CodexEnvironment;
 use crate::launch::{CodexLaunch, ThreadStart};
 use crate::parse::{Parser, ParserLimits, Writer, id_text};
 use crate::{Error, TESTED_VERSIONS};
@@ -55,6 +56,12 @@ pub struct CodexSettings {
     pub parser: ParserLimits,
     /// Whether to ask for the models when starting. Off, or when Codex does not answer, they are unknown. Default on.
     pub list_models: bool,
+    /// Whether a thread opened again with a host-given environment is accepted although Codex has not yet said it is in
+    /// that environment (`thread/resume` cannot name one). Default off: such a thread is refused when the session starts.
+    /// On, each turn names the environment and the first one is held back (the crate's header says how); Codex's
+    /// known-safe reads (`ls`, `cat`) may run where Codex is, for a few milliseconds of that first turn, before the
+    /// environment is confirmed.
+    pub resume_unconfirmed_environment: bool,
     /// How often Codex is asked whether it has exited while its output stays open. Default 100 ms.
     pub exit_poll: Duration,
     /// How long a close waits for it to have ended, as the caller may remove its directory next. Default 2 s.
@@ -97,6 +104,10 @@ impl fmt::Debug for CodexSettings {
             .field("max_history_turns", &self.max_history_turns)
             .field("parser", &self.parser)
             .field("list_models", &self.list_models)
+            .field(
+                "resume_unconfirmed_environment",
+                &self.resume_unconfirmed_environment,
+            )
             .field("exit_poll", &self.exit_poll)
             .field("close_wait", &self.close_wait)
             .field("max_queued_writes", &self.max_queued_writes)
@@ -127,6 +138,7 @@ impl CodexSettings {
             max_history_turns: 1000,
             parser: ParserLimits::new(),
             list_models: true,
+            resume_unconfirmed_environment: false,
             exit_poll: Duration::from_millis(100),
             close_wait: Duration::from_secs(2),
             max_queued_writes: 1024,
@@ -235,6 +247,26 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// What a thread opened again knows of the environment its launch gave it: `thread/resume` takes none, so each turn names it.
+enum TurnEnvironments {
+    /// The launch gave none, or the thread was not opened again.
+    None,
+    /// `thread/resume`'s answer already named it first.
+    Confirmed(CodexEnvironment),
+    /// Named on each turn, and not yet read back from Codex.
+    Unconfirmed(CodexEnvironment),
+    /// Codex did not take it: the reason, given again to every prompt.
+    Refused(String),
+}
+
+/// The permission requests of a thread's first turn, held while its environment is not yet confirmed: Codex asks before a
+/// command or a file change is made, and nothing is put to the host (or answered) until the environment is known.
+#[derive(Default)]
+struct Hold {
+    holding: bool,
+    held: Vec<Event>,
+}
+
 /// A running Codex app server with one thread open at a time. Its events go to the sink given to
 /// [`CodexSession::start`], from a thread of its own; every method may be called from any thread.
 pub struct CodexSession {
@@ -266,6 +298,11 @@ pub struct CodexSession {
     /// The thread's `sandbox_workspace_write` table.
     workspace_write: Map<String, Value>,
     titled: AtomicBool,
+    turn_environments: Mutex<TurnEnvironments>,
+    hold: Arc<Mutex<Hold>>,
+    /// The approval policy and reviewer the thread opened with, which a turn that named its own for the first turn restores.
+    thread_policy: Option<(Value, Value)>,
+    policy_restored: AtomicBool,
     /// The skills Codex listed, as (name, path): a prompt that opens with /name of one is sent as that skill.
     skills: Mutex<Vec<(String, String)>>,
     sink: Arc<dyn Fn(Event) -> bool + Send + Sync>,
@@ -425,6 +462,7 @@ impl CodexSession {
                 .spawn(move || lines::read_diagnostics(stderr, max_line, &tail))
                 .map_err(ended_with)?;
         }
+        let hold = Arc::new(Mutex::new(Hold::default()));
         let mut stream = Stream::new(
             "Codex app-server",
             Arc::clone(&process),
@@ -440,13 +478,23 @@ impl CodexSession {
         let ended = Arc::clone(&stream.ended);
         {
             let parser = Arc::clone(&parser);
+            let hold = Arc::clone(&hold);
             stream
                 .read(
                     spawned.stdout,
                     "coqui-acp-codex-stdout",
                     move |value| {
                         let mut parser = locked(&parser);
-                        let events = parser.line(value);
+                        let mut events = parser.line(value);
+                        let mut gate = locked(&hold);
+                        if gate.holding {
+                            let (asks, rest): (Vec<Event>, Vec<Event>) = events
+                                .into_iter()
+                                .partition(|event| matches!(event, Event::Permission(_)));
+                            gate.held.extend(asks);
+                            events = rest;
+                        }
+                        drop(gate);
                         Step::new(events, parser.answers())
                     },
                     Vec::new,
@@ -474,6 +522,10 @@ impl CodexSession {
             plan_told: AtomicBool::new(false),
             workspace_write: workspace_write_of(launch),
             titled: AtomicBool::new(false),
+            turn_environments: Mutex::new(TurnEnvironments::None),
+            hold,
+            thread_policy: None,
+            policy_restored: AtomicBool::new(true),
             skills: Mutex::new(Vec::new()),
             sink,
             prepared: false,
@@ -724,9 +776,34 @@ impl CodexSession {
                 ));
             }
         }
+        let mut turn_environments = TurnEnvironments::None;
         if let (Some(environment), true) = (&launch.environment, wanted_thread) {
-            environment.check_resumed(&opened).map_err(Error::Refused)?;
+            // `thread/resume` takes no environments: when its answer does not name this one, each turn does, and the first
+            // turn's thread is read back before the thread is trusted.
+            turn_environments = match environment.check_resumed(&opened) {
+                Ok(()) => TurnEnvironments::Confirmed(environment.clone()),
+                Err(reason) => {
+                    if !self.settings.resume_unconfirmed_environment {
+                        return Err(Error::Refused(format!(
+                            "{reason}; or turn on the setting `resume_unconfirmed_environment`, which lets this thread run \
+                             in that environment while its first turn is held back, at the price that Codex's known-safe \
+                             reads (`ls`, `cat`) may run where Codex is for a few milliseconds of that turn"
+                        )));
+                    }
+                    environment
+                        .check_version(self.version.as_deref())
+                        .map_err(Error::Refused)?;
+                    TurnEnvironments::Unconfirmed(environment.clone())
+                }
+            };
         }
+        if matches!(turn_environments, TurnEnvironments::Unconfirmed(_)) {
+            self.thread_policy = opened
+                .get("approvalPolicy")
+                .zip(opened.get("approvalsReviewer"))
+                .map(|(policy, reviewer)| (policy.clone(), reviewer.clone()));
+        }
+        self.turn_environments = Mutex::new(turn_environments);
         if let Some(check) = self.settings.check_thread.clone() {
             check(&opened).map_err(Error::Refused)?;
         }
@@ -982,6 +1059,8 @@ impl CodexSession {
         }
         locked(&self.parser).set_thread(&thread);
         self.titled.store(false, Ordering::SeqCst);
+        // `thread/start` named the launch's environments, which the new thread keeps.
+        *locked(&self.turn_environments) = TurnEnvironments::None;
         Ok(thread)
     }
 
@@ -1035,6 +1114,18 @@ impl CodexSession {
         let input = self.with_skill(user_input(content)?);
         let (model, effort) = self.choice();
         let mut params = json!({"threadId": self.thread(), "input": input});
+        let unconfirmed = match &*locked(&self.turn_environments) {
+            TurnEnvironments::Refused(reason) => return Err(Error::Refused(reason.clone())),
+            TurnEnvironments::Confirmed(environment) => {
+                params["environments"] = environment.thread_environments();
+                None
+            }
+            TurnEnvironments::Unconfirmed(environment) => {
+                params["environments"] = environment.thread_environments();
+                Some(environment.clone())
+            }
+            TurnEnvironments::None => None,
+        };
         if let Some(model) = model {
             params["model"] = json!(model);
         }
@@ -1080,6 +1171,21 @@ impl CodexSession {
                 params[key] = value;
             }
         }
+        if unconfirmed.is_some() {
+            // Codex asks before any command or file change that is not one of its known-safe reads, and the asks wait
+            // until the environment is read back. The policy is the turn's and the later turns' own: the next turn
+            // names the thread's again.
+            params["approvalPolicy"] = json!("untrusted");
+            params["approvalsReviewer"] = json!("user");
+            locked(&self.hold).holding = true;
+            self.policy_restored.store(false, Ordering::SeqCst);
+        } else if !self.policy_restored.swap(true, Ordering::SeqCst)
+            && !chosen
+            && let Some((policy, reviewer)) = &self.thread_policy
+        {
+            params["approvalPolicy"] = policy.clone();
+            params["approvalsReviewer"] = reviewer.clone();
+        }
         {
             let mut parser = locked(&self.parser);
             parser.prompting();
@@ -1093,12 +1199,16 @@ impl CodexSession {
                 if matches!(error, Error::Timeout { .. }) {
                     locked(&self.parser).abandon(&id_text(&json!(number)));
                 }
+                self.release(false);
             })?;
         if let Some(turn) = started.pointer("/turn/id").and_then(Value::as_str) {
             let mut parser = locked(&self.parser);
             if parser.turn().is_none() {
                 parser.started(turn);
             }
+        }
+        if let Some(environment) = unconfirmed {
+            self.confirm_environment(&environment)?;
         }
         if !self.titled.swap(true, Ordering::SeqCst)
             && let Some(title) = content.iter().find_map(|block| match block {
@@ -1111,6 +1221,52 @@ impl CodexSession {
             ));
         }
         Ok(())
+    }
+
+    /// Reads the thread back after its first turn was told its environment: a Codex that took it lists the environment first.
+    /// One that did not has the turn interrupted at once, and the session refuses every prompt after it.
+    /// Ends the hold on the first turn's permission requests: each goes to the host as Codex asked, or is refused.
+    fn release(&self, allow: bool) {
+        let held = {
+            let mut gate = locked(&self.hold);
+            gate.holding = false;
+            core::mem::take(&mut gate.held)
+        };
+        for event in held {
+            if allow {
+                (self.sink)(event);
+            } else if let Event::Permission(request) = event {
+                let _ = request.responder.answer(Outcome::Refused);
+            }
+        }
+    }
+
+    fn confirm_environment(&self, environment: &CodexEnvironment) -> Result<(), Error> {
+        let read = self.request(
+            "thread/read",
+            json!({"threadId": self.thread(), "includeTurns": false}),
+            self.settings.request_timeout,
+        );
+        let verdict = match read {
+            Ok(read) => environment.check_turn(&read),
+            Err(error) => Err(format!(
+                "this thread's environment `{}` could not be confirmed ({error}); start a new thread",
+                environment.id
+            )),
+        };
+        match verdict {
+            Ok(()) => {
+                *locked(&self.turn_environments) = TurnEnvironments::Confirmed(environment.clone());
+                self.release(true);
+                Ok(())
+            }
+            Err(reason) => {
+                *locked(&self.turn_environments) = TurnEnvironments::Refused(reason.clone());
+                self.release(false);
+                let _ = self.interrupt();
+                Err(Error::Refused(reason))
+            }
+        }
     }
 
     /// Interrupts the running turn (`turn/interrupt`), which then ends as cancelled; nothing when none runs. Its answer

@@ -1,4 +1,4 @@
-# guatiao/crates/guatiao-builder at 8f0941ad481c9f6ffabaac32515c860729d8d31f, with what it inherits written out.
+# guatiao/crates/guatiao-builder at b672601a33984605a4a213fdfe3432bdd248ec9b, with what it inherits written out.
 [package]
 name = "guatiao-builder"
 description = "guatiao's side of coqui-builder: a schema, a filled Partial and a checked value made from a description, so any struct built field by field can be shown in a form, held as a guatiao value or read from one"

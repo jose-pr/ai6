@@ -146,10 +146,10 @@ returns it), never a struct literal. Fields stay public for reading.
 
 - `SourceInfo { provider, offers, lacks, available, reason }`: `new(provider, offers, lacks)`, `.unavailable(reason)`,
   `.lacks(word)`, `.offers(word)`.
-- `ExecStart { argv, shell, script, cwd, clear_env, env: Vec<EnvVar>, stdin, path, listed, on_host_death, reset_signals }`:
+- `ExecStart { argv, shell, script, cwd, clear_env, env: Vec<EnvVar>, stdin, path, listed, on_host_death, reset_signals, cgroup }`:
   `ExecStart::argv(words)` or `ExecStart::script(shell_kind, script)`, then `cwd`, `clear_env`, `env(EnvVar)`, `stdin`, `path`,
-  `listed`, `on_host_death`, `reset_signals`. `listed`: `argv[0]` is the one found at that name on `path`; `on_host_death` `kill`,
-  `term` or `leave`, absent `kill`; `reset_signals` absent `true`. Its `Debug` shows how many words `argv` has and how long `script`
+  `listed`, `on_host_death`, `reset_signals`, `cgroup`. `listed`: `argv[0]` is the one found at that name on `path`; `on_host_death` `kill`,
+  `term` or `leave`, absent `kill`; `reset_signals` absent `true`; `cgroup` absent `false`, a cgroup of its own that ends with the program's tree (Linux, cgroup v2; a source that cannot ignores it). Its `Debug` shows how many words `argv` has and how long `script`
   is, never their text.
 - `EnvVar { name, value: Option<Secret<String>> }`: `EnvVar::set(name, value)`, `EnvVar::remove(name)`. The value is a guatiao
   `Secret`: wiped on drop, `[redacted]` in `Debug`, marked sensitive in the schema; read it with `.expose()`.

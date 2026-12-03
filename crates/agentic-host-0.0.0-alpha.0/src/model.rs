@@ -353,6 +353,9 @@ pub struct ExecStart {
     /// inherited (Unix; a host started with `&` or `nohup` has them ignored, and its programs would never see an
     /// `interrupt`). Absent is `true`.
     pub reset_signals: Option<bool>,
+    /// Whether the program starts in a cgroup of its own that ends with its tree, so a process that left the program's
+    /// group is ended with it (Linux, cgroup v2). Absent is `false`. A source that cannot (one reached over SSH) ignores it.
+    pub cgroup: Option<bool>,
 }
 
 impl fmt::Debug for ExecStart {
@@ -375,6 +378,7 @@ impl fmt::Debug for ExecStart {
             .field("listed", &self.listed)
             .field("on_host_death", &self.on_host_death)
             .field("reset_signals", &self.reset_signals)
+            .field("cgroup", &self.cgroup)
             .finish()
     }
 }
@@ -452,6 +456,13 @@ impl ExecStart {
     #[must_use]
     pub fn reset_signals(mut self, reset: bool) -> Self {
         self.reset_signals = Some(reset);
+        self
+    }
+
+    /// Whether the program starts in a cgroup of its own that ends with its tree.
+    #[must_use]
+    pub fn cgroup(mut self, cgroup: bool) -> Self {
+        self.cgroup = Some(cgroup);
         self
     }
 }
