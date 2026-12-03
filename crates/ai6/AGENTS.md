@@ -744,7 +744,7 @@ pub struct Operation {
     pub quarantine: QuarantinePolicy,             // 3 stalls/loops, 2 budget stops, 1 blown cover per 24 h
     pub green_ink: GreenInkPolicy,                // strict unless configured; see Green ink
     pub vetting: VettingPolicy,                   // every check on unless configured; see Vetting
-    pub sources: BTreeMap<String, SourceInstance>, // instance name -> provider, intake, interval_secs, the Station's keys (`keys`) and the provider's own `settings`
+    pub sources: BTreeMap<String, SourceInstance>, // instance name -> provider, intake, interval_secs, the Station's keys (`keys`) and the provider's own `settings` (`ChosenSettings`)
     pub intake: SourceIntake,                     // [operation.ID] intake: Charge (default, items are Reports the charge decides) or Direct (each item queued as a brief); Direct is a reported non-default
     pub sleepers: BTreeMap<String, Sleeper>,      // standing orders; see Sleepers
     pub pools: Option<Vec<String>>,               // account pools it may use; None (default): every pool
@@ -1552,18 +1552,18 @@ pub enum TheaterAccess { Local, Ssh(SshAccess), Transport(TransportAccess), Ephe
 impl TheaterAccess {
     /// The transport provider ID and its settings, which the provider's own configuration type
     /// reads; an error for an ephemeral template, which has none of its own.
-    pub fn transport(&self) -> Result<(String, serde_json::Map<String, serde_json::Value>), TheaterError>;
+    pub fn transport(&self) -> Result<(String, ChosenSettings), TheaterError>;
 }
 pub const DEFAULT_KEEP_FAILED: usize = 3;
 pub const DEFAULT_KEEP_FAILED_HOURS: u64 = 24;
 #[non_exhaustive]                            // TOML: access = { ephemeral = { … } }; not on `local`
-pub struct EphemeralAccess { pub provider: String, pub config: serde_json::Map<String, serde_json::Value>,
+pub struct EphemeralAccess { pub provider: String, pub config: ChosenSettings,
     pub keep_failed: Option<usize>, pub keep_failed_hours: Option<u64> }
 impl EphemeralAccess {
     pub fn new(provider: impl Into<String>) -> Self;
-    pub fn with_setting(self, key: impl Into<String>, value: impl Into<serde_json::Value>) -> Self;
+    pub fn with_setting(self, key: impl Into<String>, value: impl Into<guatiao::Value>) -> Self;
     pub fn keeping_failed(self, count: usize, hours: u64) -> Self;
-    pub fn settings(&self) -> &serde_json::Map<String, serde_json::Value>;   // the Theater provider's own configuration type reads it
+    pub fn settings(&self) -> &ChosenSettings;   // the Theater provider's own configuration type reads it
 }
 #[non_exhaustive]
 pub struct SshAccess {
@@ -1585,10 +1585,10 @@ impl SshAccess {
     pub fn with_connect_timeout_secs(self, secs: u64) -> Self;
 }
 #[non_exhaustive]
-pub struct TransportAccess { pub provider: String, pub config: serde_json::Map<String, serde_json::Value> }
+pub struct TransportAccess { pub provider: String, pub config: ChosenSettings }
 impl TransportAccess {
     pub fn new(provider: impl Into<String>) -> Self;
-    pub fn with_setting(self, key: impl Into<String>, value: impl Into<serde_json::Value>) -> Self;
+    pub fn with_setting(self, key: impl Into<String>, value: impl Into<guatiao::Value>) -> Self;
 }
 #[non_exhaustive]
 pub enum AgentMode { Auto, Local, RemoteHands }        // default Auto; as_str() -> "auto" | "local" | "remote-hands"
@@ -6879,6 +6879,17 @@ pub const AGENT_SECTION: &str;   // "agent": the x-section of a config field an 
 pub fn check_agent_settings(provider: &str, schema: &serde_json::Value, settings: &serde_json::Map<..>) -> Result<(), String>;  // other keys: "a Station setting"
 pub fn settings_of<T: FromValue>(&serde_json::Map<..>) -> Result<T, String>;
 pub fn settings_from_text<T: FromValue>(&str) -> Result<T, String>;                                  // a provider's own tests
+pub struct ChosenSettings(guatiao_serde::SerdeValue);   // re-exported as `ai6::ChosenSettings`: what a record holds for the provider it chose, an object as guatiao's value
+impl ChosenSettings {                                    // serializes as the plain object; Default/FromValue/ToValue/Schema (an open object)/Serialize/Deserialize
+    pub fn new() -> Self;  pub fn from_value(&guatiao::Value) -> Result<Self, guatiao::MapError>;   // an object, else "a table of settings"
+    pub fn from_serde<T: serde::Serialize + ?Sized>(&T) -> Result<Self, String>;   // a provider that still hands back serde data (MadeTheater.settings)
+    pub fn value(&self) -> &guatiao::Value;  pub fn get(&self, key: &str) -> Option<&guatiao::Value>;  pub fn get_str(&self, key: &str) -> Option<&str>;
+    pub fn contains_key(&self, key: &str) -> bool;  pub fn iter(&self) -> impl Iterator<Item = (&str, &guatiao::Value)>;  // in the order set
+    pub fn len(&self) -> usize;  pub fn is_empty(&self) -> bool;
+    pub fn insert(&mut self, key: &str, value: impl Into<guatiao::Value>);  pub fn with(self, key: &str, value: impl Into<guatiao::Value>) -> Self;
+    pub fn in_key_order(self) -> Self;                   // keys of every object sorted (a Source instance's settings are)
+    pub fn read<T: FromValue>(&self) -> Result<T, guatiao::MapError>;   // into the provider's own settings type; the error names the member
+}
 ```
 
 `Plugins::check_settings(provider, &value)` refuses a key the provider's configuration schema does not
