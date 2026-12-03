@@ -918,16 +918,7 @@ fn open(opening: Opening<'_>) -> Result<CodexRun, ProviderError> {
     ));
     shared.weakened(weakening);
 
-    let mut settings = CodexSettings::new();
-    settings.max_line = config.json_line_bytes;
-    settings.tail_lines = usize::try_from(config.tail_lines).unwrap_or(usize::MAX);
-    settings.tail_line_bytes = usize::try_from(config.tail_line_bytes).unwrap_or(usize::MAX);
-    settings.initialize_timeout = config.millis(config.start_timeout_ms);
-    settings.request_timeout = config.millis(config.request_timeout_ms);
-    settings.exit_wait = config.millis(config.exit_wait_ms);
-    settings.close_wait = config.millis(config.close_wait_ms);
-    settings.list_models = false;
-    settings.version_wait = Duration::ZERO;
+    let mut settings = session_settings(config);
     {
         let shared = Arc::clone(&shared);
         settings.on_line = Some(Arc::new(move |message| shared.line(message)));
@@ -982,6 +973,22 @@ fn open(opening: Opening<'_>) -> Result<CodexRun, ProviderError> {
         thread_id: Mutex::new(thread_id),
         request_wait: config.millis(config.request_timeout_ms),
     })
+}
+
+/// The app server's settings from the agent's configuration. `resume_unconfirmed_environment` stays at its
+/// default (off): a thread opened again with a host-given environment is refused rather than run unconfirmed.
+fn session_settings(config: &CodexConfig) -> CodexSettings {
+    let mut settings = CodexSettings::new();
+    settings.max_line = config.json_line_bytes;
+    settings.tail_lines = usize::try_from(config.tail_lines).unwrap_or(usize::MAX);
+    settings.tail_line_bytes = usize::try_from(config.tail_line_bytes).unwrap_or(usize::MAX);
+    settings.initialize_timeout = config.millis(config.start_timeout_ms);
+    settings.request_timeout = config.millis(config.request_timeout_ms);
+    settings.exit_wait = config.millis(config.exit_wait_ms);
+    settings.close_wait = config.millis(config.close_wait_ms);
+    settings.list_models = false;
+    settings.version_wait = Duration::ZERO;
+    settings
 }
 
 /// What a failed start was, in AI6's terms.
@@ -2295,6 +2302,12 @@ mod tests {
     };
     use ai6::guatiao::{FromValue, ToValue};
     use std::collections::BTreeMap;
+
+    #[test]
+    fn the_app_server_never_resumes_into_an_unconfirmed_environment() {
+        let settings = session_settings(&CodexConfig::default());
+        assert!(!settings.resume_unconfirmed_environment);
+    }
 
     #[test]
     fn a_trial_has_web_search_off() {
