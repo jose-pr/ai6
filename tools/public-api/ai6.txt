@@ -1813,7 +1813,6 @@ pub fn ai6::directorates::m::issues::compose_status(ai6::directorates::m::cover:
 pub fn ai6::directorates::m::issues::is_ready_label(&[ai6_api::source::SourceFacts], &str) -> bool
 pub fn ai6::directorates::m::issues::published_facts(&ai6_diptel::station::PublishedSource) -> ai6_api::source::SourceFacts
 pub fn ai6::directorates::m::issues::published_source(&str, &ai6_api::source::SourceFacts) -> ai6_diptel::station::PublishedSource
-pub fn ai6::directorates::m::issues::published_sources(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> ai6_diptel::station::PublishedSources
 pub fn ai6::directorates::m::issues::source_pages<'a>(impl core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a ai6_api::source::SourceFacts)>) -> alloc::vec::Vec<ai6::directorates::m::issues::SourcePage>
 pub mod ai6::directorates::m::knowledge
 pub enum ai6::directorates::m::knowledge::KnowledgeForgotten
@@ -2165,19 +2164,6 @@ pub ai6::directorates::m::placement::StationFacts::theaters: alloc::vec::Vec<ai6
 impl ai6::directorates::m::placement::StationFacts
 pub fn ai6::directorates::m::placement::StationFacts::from_record(&ai6::directorates::registry::store::StationRecord, f64, core::time::Duration, usize) -> Self
 pub fn ai6::directorates::m::placement::StationFacts::occupied(&self) -> usize
-#[non_exhaustive] pub struct ai6::directorates::m::placement::StationInfo
-pub ai6::directorates::m::placement::StationInfo::declined: alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>
-pub ai6::directorates::m::placement::StationInfo::resource_limits: ai6::directorates::m::placement::ResourceLimits
-pub ai6::directorates::m::placement::StationInfo::resources: core::option::Option<ai6::directorates::m::placement::Resources>
-pub ai6::directorates::m::placement::StationInfo::theaters: alloc::vec::Vec<ai6::directorates::m::theaters::TheaterSummary>
-impl ai6::directorates::m::placement::StationInfo
-pub fn ai6::directorates::m::placement::StationInfo::of_record(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> Self
-pub fn ai6::directorates::m::placement::StationInfo::write_to(&self, &mut alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>)
-impl guatiao::value::convert::FromValue for ai6::directorates::m::placement::StationInfo
-pub const ai6::directorates::m::placement::StationInfo::KINDS: guatiao::value::convert::kinds::Kinds
-pub fn ai6::directorates::m::placement::StationInfo::from_value(&guatiao::value::value::Value) -> core::result::Result<Self, guatiao::value::convert::MapError>
-impl guatiao::value::convert::ToValue for ai6::directorates::m::placement::StationInfo
-pub fn ai6::directorates::m::placement::StationInfo::to_value_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::value::error::ValueError>
 pub const ai6::directorates::m::placement::DEFAULT_MAX_CPU_PERCENT: u32
 pub const ai6::directorates::m::placement::DEFAULT_MIN_FREE_MEMORY_MB: u64
 pub fn ai6::directorates::m::placement::execution_mode(&ai6::directorates::m::theaters::TheaterSummary) -> core::result::Result<ai6::directorates::m::placement::ExecutionMode, alloc::string::String>
@@ -2987,7 +2973,7 @@ pub ai6::directorates::m::source_instance::SourceInstance::intake: core::option:
 pub ai6::directorates::m::source_instance::SourceInstance::interval_secs: core::option::Option<u64>
 pub ai6::directorates::m::source_instance::SourceInstance::keys: ai6::directorates::m::source_instance::InstanceKeys
 pub ai6::directorates::m::source_instance::SourceInstance::provider: core::option::Option<alloc::string::String>
-pub ai6::directorates::m::source_instance::SourceInstance::settings: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub ai6::directorates::m::source_instance::SourceInstance::settings: ai6::provider_settings::ChosenSettings
 impl ai6::directorates::m::source_instance::SourceInstance
 pub fn ai6::directorates::m::source_instance::SourceInstance::targeting(core::option::Option<&str>, &str) -> Self
 impl guatiao::schema::describe::Schema for ai6::directorates::m::source_instance::SourceInstance
@@ -3065,7 +3051,7 @@ pub ai6::directorates::m::theaters::TheaterAccess::Local
 pub ai6::directorates::m::theaters::TheaterAccess::Ssh(ai6::directorates::m::theaters::SshAccess)
 pub ai6::directorates::m::theaters::TheaterAccess::Transport(ai6::directorates::m::theaters::TransportAccess)
 impl ai6::directorates::m::theaters::TheaterAccess
-pub fn ai6::directorates::m::theaters::TheaterAccess::transport(&self) -> core::result::Result<(alloc::string::String, serde_json::map::Map<alloc::string::String, serde_json::value::Value>), ai6::directorates::m::theaters::TheaterError>
+pub fn ai6::directorates::m::theaters::TheaterAccess::transport(&self) -> core::result::Result<(alloc::string::String, ai6::provider_settings::ChosenSettings), ai6::directorates::m::theaters::TheaterError>
 #[non_exhaustive] pub enum ai6::directorates::m::theaters::TheaterKind
 pub ai6::directorates::m::theaters::TheaterKind::Ephemeral
 pub ai6::directorates::m::theaters::TheaterKind::Local
@@ -3074,15 +3060,15 @@ pub ai6::directorates::m::theaters::TheaterKind::Transport
 impl ai6::directorates::m::theaters::TheaterKind
 pub fn ai6::directorates::m::theaters::TheaterKind::as_str(self) -> &'static str
 #[non_exhaustive] pub struct ai6::directorates::m::theaters::EphemeralAccess
-pub ai6::directorates::m::theaters::EphemeralAccess::config: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub ai6::directorates::m::theaters::EphemeralAccess::config: ai6::provider_settings::ChosenSettings
 pub ai6::directorates::m::theaters::EphemeralAccess::keep_failed: core::option::Option<usize>
 pub ai6::directorates::m::theaters::EphemeralAccess::keep_failed_hours: core::option::Option<u64>
 pub ai6::directorates::m::theaters::EphemeralAccess::provider: alloc::string::String
 impl ai6::directorates::m::theaters::EphemeralAccess
 pub fn ai6::directorates::m::theaters::EphemeralAccess::keeping_failed(self, usize, u64) -> Self
 pub fn ai6::directorates::m::theaters::EphemeralAccess::new(impl core::convert::Into<alloc::string::String>) -> Self
-pub fn ai6::directorates::m::theaters::EphemeralAccess::settings(&self) -> &serde_json::map::Map<alloc::string::String, serde_json::value::Value>
-pub fn ai6::directorates::m::theaters::EphemeralAccess::with_setting(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<serde_json::value::Value>) -> Self
+pub fn ai6::directorates::m::theaters::EphemeralAccess::settings(&self) -> &ai6::provider_settings::ChosenSettings
+pub fn ai6::directorates::m::theaters::EphemeralAccess::with_setting(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<guatiao::value::value::Value>) -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::theaters::RunnerSettings
 pub ai6::directorates::m::theaters::RunnerSettings::command: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::theaters::RunnerSettings::connect_timeout_ms: core::option::Option<u64>
@@ -3109,7 +3095,7 @@ pub ai6::directorates::m::theaters::SshAccess::trust_on_first_use: bool
 pub ai6::directorates::m::theaters::SshAccess::user: core::option::Option<alloc::string::String>
 impl ai6::directorates::m::theaters::SshAccess
 pub fn ai6::directorates::m::theaters::SshAccess::new(impl core::convert::Into<alloc::string::String>) -> Self
-pub fn ai6::directorates::m::theaters::SshAccess::provider_settings(&self) -> serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub fn ai6::directorates::m::theaters::SshAccess::provider_settings(&self) -> ai6::provider_settings::ChosenSettings
 pub fn ai6::directorates::m::theaters::SshAccess::trusting_on_first_use(self) -> Self
 pub fn ai6::directorates::m::theaters::SshAccess::with_connect_timeout_secs(self, u64) -> Self
 pub fn ai6::directorates::m::theaters::SshAccess::with_host_key(self, impl core::convert::Into<alloc::string::String>) -> Self
@@ -3177,11 +3163,11 @@ pub fn ai6::directorates::m::theaters::Theaters::parse(&str) -> core::result::Re
 pub fn ai6::directorates::m::theaters::Theaters::reachable(&self) -> alloc::vec::Vec<ai6::directorates::m::theaters::Theater>
 pub fn ai6::directorates::m::theaters::Theaters::summaries(&self) -> alloc::vec::Vec<ai6::directorates::m::theaters::TheaterSummary>
 #[non_exhaustive] pub struct ai6::directorates::m::theaters::TransportAccess
-pub ai6::directorates::m::theaters::TransportAccess::config: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub ai6::directorates::m::theaters::TransportAccess::config: ai6::provider_settings::ChosenSettings
 pub ai6::directorates::m::theaters::TransportAccess::provider: alloc::string::String
 impl ai6::directorates::m::theaters::TransportAccess
 pub fn ai6::directorates::m::theaters::TransportAccess::new(impl core::convert::Into<alloc::string::String>) -> Self
-pub fn ai6::directorates::m::theaters::TransportAccess::with_setting(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<serde_json::value::Value>) -> Self
+pub fn ai6::directorates::m::theaters::TransportAccess::with_setting(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<guatiao::value::value::Value>) -> Self
 pub const ai6::directorates::m::theaters::DEFAULT_KEEP_FAILED: usize
 pub const ai6::directorates::m::theaters::DEFAULT_KEEP_FAILED_HOURS: u64
 pub const ai6::directorates::m::theaters::LOCAL_THEATER: &str
@@ -6777,21 +6763,21 @@ pub fn ai6::directorates::registry::store::FileRegistry::source_cursor(&self, &s
 pub fn ai6::directorates::registry::store::FileRegistry::source_cursor_updated(&self, &str, &str) -> core::io::error::Result<core::option::Option<f64>>
 pub fn ai6::directorates::registry::store::FileRegistry::unreported_source_briefs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::sources::FinishedSourceBrief>>
 pub trait ai6::directorates::registry::backend::StationStore
-pub fn ai6::directorates::registry::backend::StationStore::check_in(&self, &str, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::backend::StationStore::check_in(&self, &str, ai6::wire::CheckIn) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::backend::StationStore::elect(&self, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::backend::StationStore::headquarters(&self) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::HeadquartersLease>>
 pub fn ai6::directorates::registry::backend::StationStore::set_station_settings(&self, &str, &ai6::directorates::registry::store::StationSettings) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::backend::StationStore::station_settings(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::StationSettings>>
 pub fn ai6::directorates::registry::backend::StationStore::stations(&self, core::time::Duration) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::StationRecord>>
 impl ai6::directorates::registry::store::StationStore for ai6::directorates::registry::sql::SqlRegistry
-pub fn ai6::directorates::registry::sql::SqlRegistry::check_in(&self, &str, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::check_in(&self, &str, ai6::wire::CheckIn) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::elect(&self, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::headquarters(&self) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::HeadquartersLease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_station_settings(&self, &str, &ai6::directorates::registry::store::StationSettings) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::station_settings(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::StationSettings>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::stations(&self, core::time::Duration) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::StationRecord>>
 impl ai6::directorates::registry::store::StationStore for ai6::directorates::registry::store::FileRegistry
-pub fn ai6::directorates::registry::store::FileRegistry::check_in(&self, &str, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::check_in(&self, &str, ai6::wire::CheckIn) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::elect(&self, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::headquarters(&self) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::HeadquartersLease>>
 pub fn ai6::directorates::registry::store::FileRegistry::set_station_settings(&self, &str, &ai6::directorates::registry::store::StationSettings) -> core::io::error::Result<()>
@@ -9694,7 +9680,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::submit_cable(&self, &ai6::
 pub fn ai6::directorates::registry::sql::SqlRegistry::take_quotas(&self, &[(&str, f64, u32)], f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::update_cable_delivery(&self, &str, &str, core::option::Option<&str>, ai6::directorates::registry::cables::CableState, core::option::Option<&str>, core::option::Option<f64>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::cables::Cable>>
 impl ai6::directorates::registry::store::StationStore for ai6::directorates::registry::sql::SqlRegistry
-pub fn ai6::directorates::registry::sql::SqlRegistry::check_in(&self, &str, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::check_in(&self, &str, ai6::wire::CheckIn) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::elect(&self, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::headquarters(&self) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::HeadquartersLease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_station_settings(&self, &str, &ai6::directorates::registry::store::StationSettings) -> core::io::error::Result<()>
@@ -10066,7 +10052,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::submit_cable(&self, &ai
 pub fn ai6::directorates::registry::store::FileRegistry::take_quotas(&self, &[(&str, f64, u32)], f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::update_cable_delivery(&self, &str, &str, core::option::Option<&str>, ai6::directorates::registry::cables::CableState, core::option::Option<&str>, core::option::Option<f64>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::cables::Cable>>
 impl ai6::directorates::registry::store::StationStore for ai6::directorates::registry::store::FileRegistry
-pub fn ai6::directorates::registry::store::FileRegistry::check_in(&self, &str, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::check_in(&self, &str, ai6::wire::CheckIn) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::elect(&self, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::headquarters(&self) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::HeadquartersLease>>
 pub fn ai6::directorates::registry::store::FileRegistry::set_station_settings(&self, &str, &ai6::directorates::registry::store::StationSettings) -> core::io::error::Result<()>
@@ -10127,9 +10113,14 @@ pub fn ai6::directorates::registry::store::MissionProposal::try_new(impl core::c
 pub fn ai6::directorates::registry::store::MissionProposal::with_parent_role(self, core::option::Option<alloc::string::String>) -> Self
 #[non_exhaustive] pub struct ai6::directorates::registry::store::StationRecord
 impl ai6::directorates::registry::store::StationRecord
-pub fn ai6::directorates::registry::store::StationRecord::info(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
+pub fn ai6::directorates::registry::store::StationRecord::check_in(&self) -> &ai6::wire::CheckIn
+pub fn ai6::directorates::registry::store::StationRecord::into_check_in(self) -> ai6::wire::CheckIn
 pub fn ai6::directorates::registry::store::StationRecord::seen(&self) -> f64
 pub fn ai6::directorates::registry::store::StationRecord::station(&self) -> &str
+impl serde_core::ser::Serialize for ai6::directorates::registry::store::StationRecord
+pub fn ai6::directorates::registry::store::StationRecord::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
+impl<'de> serde_core::de::Deserialize<'de> for ai6::directorates::registry::store::StationRecord
+pub fn ai6::directorates::registry::store::StationRecord::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 #[non_exhaustive] pub struct ai6::directorates::registry::store::StationSettings
 impl ai6::directorates::registry::store::StationSettings
 pub fn ai6::directorates::registry::store::StationSettings::max_concurrent_missions(&self) -> usize
@@ -10313,21 +10304,21 @@ pub fn ai6::directorates::registry::store::FileRegistry::submit_cable(&self, &ai
 pub fn ai6::directorates::registry::store::FileRegistry::take_quotas(&self, &[(&str, f64, u32)], f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::update_cable_delivery(&self, &str, &str, core::option::Option<&str>, ai6::directorates::registry::cables::CableState, core::option::Option<&str>, core::option::Option<f64>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::cables::Cable>>
 pub trait ai6::directorates::registry::store::StationStore
-pub fn ai6::directorates::registry::store::StationStore::check_in(&self, &str, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::StationStore::check_in(&self, &str, ai6::wire::CheckIn) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::StationStore::elect(&self, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::StationStore::headquarters(&self) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::HeadquartersLease>>
 pub fn ai6::directorates::registry::store::StationStore::set_station_settings(&self, &str, &ai6::directorates::registry::store::StationSettings) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::StationStore::station_settings(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::StationSettings>>
 pub fn ai6::directorates::registry::store::StationStore::stations(&self, core::time::Duration) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::StationRecord>>
 impl ai6::directorates::registry::store::StationStore for ai6::directorates::registry::sql::SqlRegistry
-pub fn ai6::directorates::registry::sql::SqlRegistry::check_in(&self, &str, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::check_in(&self, &str, ai6::wire::CheckIn) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::elect(&self, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::headquarters(&self) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::HeadquartersLease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_station_settings(&self, &str, &ai6::directorates::registry::store::StationSettings) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::station_settings(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::StationSettings>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::stations(&self, core::time::Duration) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::StationRecord>>
 impl ai6::directorates::registry::store::StationStore for ai6::directorates::registry::store::FileRegistry
-pub fn ai6::directorates::registry::store::FileRegistry::check_in(&self, &str, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::check_in(&self, &str, ai6::wire::CheckIn) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::elect(&self, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::headquarters(&self) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::HeadquartersLease>>
 pub fn ai6::directorates::registry::store::FileRegistry::set_station_settings(&self, &str, &ai6::directorates::registry::store::StationSettings) -> core::io::error::Result<()>
@@ -11471,6 +11462,32 @@ pub const ai6::directorates::section_00::session_command::SESSION_COMMAND_PREFIX
 pub mod ai6::kinds
 pub fn ai6::kinds::json() -> alloc::string::String
 pub mod ai6::provider_settings
+pub struct ai6::provider_settings::ChosenSettings(_)
+impl ai6::provider_settings::ChosenSettings
+pub fn ai6::provider_settings::ChosenSettings::contains_key(&self, &str) -> bool
+pub fn ai6::provider_settings::ChosenSettings::from_serde<T: serde_core::ser::Serialize + ?core::marker::Sized>(&T) -> core::result::Result<Self, alloc::string::String>
+pub fn ai6::provider_settings::ChosenSettings::from_value(&guatiao::value::value::Value) -> core::result::Result<Self, guatiao::value::convert::MapError>
+pub fn ai6::provider_settings::ChosenSettings::get(&self, &str) -> core::option::Option<&guatiao::value::value::Value>
+pub fn ai6::provider_settings::ChosenSettings::get_str(&self, &str) -> core::option::Option<&str>
+pub fn ai6::provider_settings::ChosenSettings::in_key_order(self) -> Self
+pub fn ai6::provider_settings::ChosenSettings::insert(&mut self, &str, impl core::convert::Into<guatiao::value::value::Value>)
+pub fn ai6::provider_settings::ChosenSettings::is_empty(&self) -> bool
+pub fn ai6::provider_settings::ChosenSettings::iter(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&str, &guatiao::value::value::Value)>
+pub fn ai6::provider_settings::ChosenSettings::len(&self) -> usize
+pub fn ai6::provider_settings::ChosenSettings::new() -> Self
+pub fn ai6::provider_settings::ChosenSettings::read<T: guatiao::value::convert::FromValue>(&self) -> core::result::Result<T, guatiao::value::convert::MapError>
+pub fn ai6::provider_settings::ChosenSettings::value(&self) -> &guatiao::value::value::Value
+pub fn ai6::provider_settings::ChosenSettings::with(self, &str, impl core::convert::Into<guatiao::value::value::Value>) -> Self
+impl core::default::Default for ai6::provider_settings::ChosenSettings
+pub fn ai6::provider_settings::ChosenSettings::default() -> Self
+impl guatiao::schema::describe::Schema for ai6::provider_settings::ChosenSettings
+pub fn ai6::provider_settings::ChosenSettings::kind(guatiao::value::alloc::Alloc) -> guatiao::schema::build::KindBuilder
+impl guatiao::value::convert::FromValue for ai6::provider_settings::ChosenSettings
+pub fn ai6::provider_settings::ChosenSettings::from_value(&guatiao::value::value::Value) -> core::result::Result<Self, guatiao::value::convert::MapError>
+impl guatiao::value::convert::ToValue for ai6::provider_settings::ChosenSettings
+pub fn ai6::provider_settings::ChosenSettings::to_value_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::value::error::ValueError>
+impl<'de> serde_core::de::Deserialize<'de> for ai6::provider_settings::ChosenSettings
+pub fn ai6::provider_settings::ChosenSettings::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 pub const ai6::provider_settings::AGENT_SECTION: &str
 pub fn ai6::provider_settings::check_agent_settings(&str, &serde_json::value::Value, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::provider_settings::check_settings(&str, &guatiao::value::value::Value, &guatiao::value::value::Value) -> core::result::Result<(), alloc::string::String>
@@ -12115,7 +12132,7 @@ pub fn ai6::station::plugins::Plugins::catalog(&self) -> alloc::vec::Vec<ai6::pr
 pub fn ai6::station::plugins::Plugins::check_settings(&self, &str, &guatiao::value::value::Value) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::station::plugins::Plugins::choose_terminal(&self, ai6::directorates::q::terminal::HarnessStdio, core::option::Option<&str>) -> core::result::Result<alloc::string::String, ai6::directorates::q::terminal::TerminalRefusal>
 pub fn ai6::station::plugins::Plugins::config_schema(&self, &str) -> core::option::Option<serde_json::value::Value>
-pub fn ai6::station::plugins::Plugins::credential_variables(&self, &str, core::option::Option<&serde_json::map::Map<alloc::string::String, serde_json::value::Value>>) -> alloc::vec::Vec<alloc::string::String>
+pub fn ai6::station::plugins::Plugins::credential_variables(&self, &str, core::option::Option<&ai6::provider_settings::ChosenSettings>) -> alloc::vec::Vec<alloc::string::String>
 pub fn ai6::station::plugins::Plugins::directories(&self) -> alloc::vec::Vec<ai6::station::plugins::ProviderInfo>
 pub fn ai6::station::plugins::Plugins::directory(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn coqui_access::kind::Directory>, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::handler(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::section_00::agent::AgentHandler>, ai6::station::plugins::PluginBuildError>
@@ -12132,17 +12149,17 @@ pub fn ai6::station::plugins::Plugins::secret_providers(&self) -> alloc::vec::Ve
 pub fn ai6::station::plugins::Plugins::sign_in_policies(&self) -> alloc::vec::Vec<ai6::station::plugins::ProviderInfo>
 pub fn ai6::station::plugins::Plugins::sign_in_policy(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn coqui_access::kind::SignInPolicy>, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::source(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6_api::source::Source>, ai6::station::plugins::PluginBuildError>
-pub fn ai6::station::plugins::Plugins::source_with(&self, &str, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6_api::source::Source>, ai6::station::plugins::PluginBuildError>
+pub fn ai6::station::plugins::Plugins::source_with(&self, &str, &ai6::provider_settings::ChosenSettings) -> core::result::Result<alloc::boxed::Box<dyn ai6_api::source::Source>, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::sources(&self) -> alloc::vec::Vec<ai6::station::plugins::ProviderInfo>
 pub fn ai6::station::plugins::Plugins::terminal(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::q::terminal::Terminal>, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::terminal_offers(&self) -> alloc::vec::Vec<ai6::directorates::q::terminal::TerminalOffer>
 pub fn ai6::station::plugins::Plugins::terminals(&self) -> alloc::vec::Vec<ai6::station::plugins::ProviderInfo>
 pub fn ai6::station::plugins::Plugins::theater_provider(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::q::ephemeral::TheaterProvider>, ai6::station::plugins::PluginBuildError>
-pub fn ai6::station::plugins::Plugins::theater_provider_with(&self, &str, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::q::ephemeral::TheaterProvider>, ai6::station::plugins::PluginBuildError>
+pub fn ai6::station::plugins::Plugins::theater_provider_with(&self, &str, &ai6::provider_settings::ChosenSettings) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::q::ephemeral::TheaterProvider>, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::theater_providers(&self) -> alloc::vec::Vec<ai6::station::plugins::ProviderInfo>
 pub fn ai6::station::plugins::Plugins::theater_transport(&self, &str, &ai6::directorates::m::theaters::TheaterAccess) -> core::result::Result<ai6::directorates::q::transport::TransportClient, alloc::string::String>
 pub fn ai6::station::plugins::Plugins::tracker(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6_api::tracker::Tracker>, ai6::station::plugins::PluginBuildError>
-pub fn ai6::station::plugins::Plugins::tracker_with(&self, &str, &serde_json::map::Map<alloc::string::String, serde_json::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6_api::tracker::Tracker>, ai6::station::plugins::PluginBuildError>
+pub fn ai6::station::plugins::Plugins::tracker_with(&self, &str, &ai6::provider_settings::ChosenSettings) -> core::result::Result<alloc::boxed::Box<dyn ai6_api::tracker::Tracker>, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::trackers(&self) -> alloc::vec::Vec<ai6::station::plugins::ProviderInfo>
 pub fn ai6::station::plugins::Plugins::transport_sources(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<ai6::directorates::q::host::Sources, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::transports(&self) -> alloc::vec::Vec<ai6::station::plugins::ProviderInfo>
@@ -12436,11 +12453,29 @@ pub struct ai6::wire::assistant_events::ViewEntry
 pub ai6::wire::assistant_events::ViewEntry::id: alloc::string::String
 pub ai6::wire::assistant_events::ViewEntry::marks: alloc::vec::Vec<alloc::string::String>
 pub ai6::wire::assistant_events::ViewEntry::view: ai6::wire::OpaqueJson
+pub enum ai6::wire::PollStep
+pub ai6::wire::PollStep::Build
+pub ai6::wire::PollStep::Cursor
+pub ai6::wire::PollStep::CursorStore
+pub ai6::wire::PollStep::Deliver
+pub ai6::wire::PollStep::Fetch
+impl ai6::wire::PollStep
+pub fn ai6::wire::PollStep::name(self) -> &'static str
+pub enum ai6::wire::SourcePollState
+pub ai6::wire::SourcePollState::Failed
+pub ai6::wire::SourcePollState::NeverRan
+pub ai6::wire::SourcePollState::Ok
+pub ai6::wire::SourcePollState::Running
 pub struct ai6::wire::AgentClearance
 pub ai6::wire::AgentClearance::aliases: alloc::vec::Vec<alloc::string::String>
 pub ai6::wire::AgentClearance::clearance: core::option::Option<alloc::string::String>
 pub ai6::wire::AgentClearance::configured: core::option::Option<alloc::string::String>
 pub ai6::wire::AgentClearance::unreadable: bool
+pub struct ai6::wire::AgentRetirement
+pub ai6::wire::AgentRetirement::agent: alloc::string::String
+pub ai6::wire::AgentRetirement::on_retire: ai6::directorates::m::roster::OnRetire
+pub ai6::wire::AgentRetirement::retire_on: alloc::string::String
+pub ai6::wire::AgentRetirement::status: ai6::directorates::m::roster::Retirement
 pub struct ai6::wire::BoardMission
 pub ai6::wire::BoardMission::brief: core::option::Option<ai6::wire::LaunchManifest>
 pub ai6::wire::BoardMission::conversation_tokens: core::option::Option<u64>
@@ -12531,39 +12566,46 @@ pub ai6::wire::BoardTheater::settings_status: alloc::vec::Vec<crate::station::se
 pub ai6::wire::BoardTheater::unavailable: core::option::Option<alloc::string::String>
 pub ai6::wire::BoardTheater::weakened: alloc::vec::Vec<alloc::string::String>
 pub ai6::wire::BoardTheater::workdir: core::option::Option<alloc::string::String>
+pub struct ai6::wire::ChargeLiveness
+pub ai6::wire::ChargeLiveness::age_secs: core::option::Option<f64>
+pub ai6::wire::ChargeLiveness::last_turn_ended: core::option::Option<f64>
+pub ai6::wire::ChargeLiveness::scope: alloc::string::String
 pub struct ai6::wire::CheckIn
 pub ai6::wire::CheckIn::agent_clearances: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::wire::AgentClearance>>
 pub ai6::wire::CheckIn::agent_roles: core::option::Option<alloc::vec::Vec<ai6::directorates::m::roster::AgentRole>>
+pub ai6::wire::CheckIn::charges: alloc::vec::Vec<ai6::wire::ChargeLiveness>
 pub ai6::wire::CheckIn::common: ai6_diptel::station::CheckIn
 pub ai6::wire::CheckIn::config: core::option::Option<ai6::directorates::m::config::ConfigStatus>
+pub ai6::wire::CheckIn::controls: core::option::Option<ai6::wire::ControlLiveness>
+pub ai6::wire::CheckIn::declined: alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>
 pub ai6::wire::CheckIn::degraded: alloc::vec::Vec<ai6::directorates::m::placement::Degradation>
 pub ai6::wire::CheckIn::failed_starts: alloc::vec::Vec<ai6::wire::FailedStart>
 pub ai6::wire::CheckIn::found_libraries: alloc::vec::Vec<ai6::providers::FoundLibrary>
 pub ai6::wire::CheckIn::head_of_station: core::option::Option<ai6::directorates::registry::logbook::StationReport>
+pub ai6::wire::CheckIn::intake_non_default: alloc::vec::Vec<alloc::string::String>
 pub ai6::wire::CheckIn::models: alloc::vec::Vec<ai6::wire::ModelFound>
 pub ai6::wire::CheckIn::operation_policies: core::option::Option<alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::m::placement::OperationPolicy>>
+pub ai6::wire::CheckIn::orphaned: alloc::collections::btree::set::BTreeSet<alloc::string::String>
 pub ai6::wire::CheckIn::overlays: core::option::Option<alloc::vec::Vec<ai6::directorates::q::mcp_listing::OverlayReport>>
 pub ai6::wire::CheckIn::providers: alloc::vec::Vec<ai6::providers::ProviderEntry>
 pub ai6::wire::CheckIn::queue: alloc::vec::Vec<ai6::wire::BoardQueueEntry>
+pub ai6::wire::CheckIn::resource_limits: core::option::Option<ai6::directorates::m::placement::ResourceLimits>
+pub ai6::wire::CheckIn::resources: core::option::Option<ai6::directorates::m::placement::Resources>
+pub ai6::wire::CheckIn::retirements: core::option::Option<alloc::vec::Vec<ai6::wire::AgentRetirement>>
+pub ai6::wire::CheckIn::run_liveness: core::option::Option<ai6::wire::RunLiveness>
 pub ai6::wire::CheckIn::settings_status: alloc::vec::Vec<crate::station::settings_status::SettingsNotice>
+pub ai6::wire::CheckIn::source_polls: core::option::Option<alloc::vec::Vec<ai6::wire::SourcePollLiveness>>
+pub ai6::wire::CheckIn::theaters: core::option::Option<alloc::vec::Vec<ai6::directorates::m::theaters::TheaterSummary>>
+pub ai6::wire::CheckIn::waiting_missions: core::option::Option<alloc::collections::btree::set::BTreeSet<alloc::string::String>>
 impl ai6::wire::CheckIn
-pub fn ai6::wire::CheckIn::agent_clearances(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::wire::AgentClearance>>
-pub fn ai6::wire::CheckIn::agent_roles(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::option::Option<alloc::vec::Vec<ai6::directorates::m::roster::AgentRole>>
-pub fn ai6::wire::CheckIn::config(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::option::Option<ai6::directorates::m::config::ConfigStatus>
-pub fn ai6::wire::CheckIn::degraded(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> alloc::vec::Vec<ai6::directorates::m::placement::Degradation>
-pub fn ai6::wire::CheckIn::failed_starts(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> alloc::vec::Vec<ai6::wire::FailedStart>
-pub fn ai6::wire::CheckIn::found_libraries(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> alloc::vec::Vec<ai6::providers::FoundLibrary>
-pub fn ai6::wire::CheckIn::head_of_station(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::option::Option<ai6::directorates::registry::logbook::StationReport>
-pub fn ai6::wire::CheckIn::models(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> alloc::vec::Vec<ai6::wire::ModelFound>
-pub fn ai6::wire::CheckIn::operation_policies(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::option::Option<alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::m::placement::OperationPolicy>>
-pub fn ai6::wire::CheckIn::overlays(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::option::Option<alloc::vec::Vec<ai6::directorates::q::mcp_listing::OverlayReport>>
-pub fn ai6::wire::CheckIn::providers(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> alloc::vec::Vec<ai6::providers::ProviderEntry>
-pub fn ai6::wire::CheckIn::queue(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> alloc::vec::Vec<ai6::wire::BoardQueueEntry>
-pub fn ai6::wire::CheckIn::read(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> Self
-pub fn ai6::wire::CheckIn::settings_status(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> alloc::vec::Vec<SettingsNotice>
-impl ai6::wire::CheckIn
-pub fn ai6::wire::CheckIn::operation_policy(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>, &str) -> core::option::Option<ai6::directorates::m::placement::OperationPolicy>
-pub fn ai6::wire::CheckIn::write_to(&self, &mut alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>)
+pub fn ai6::wire::CheckIn::extras(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::wire::OpaqueJson>
+pub fn ai6::wire::CheckIn::operation_policy(&self, &str) -> core::option::Option<&ai6::directorates::m::placement::OperationPolicy>
+impl<'de> serde_core::de::Deserialize<'de> for ai6::wire::CheckIn
+pub fn ai6::wire::CheckIn::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
+pub struct ai6::wire::ControlLiveness
+pub ai6::wire::ControlLiveness::failed_back: u64
+pub ai6::wire::ControlLiveness::heartbeat: f64
+pub ai6::wire::ControlLiveness::processed: u64
 pub struct ai6::wire::FailedStart
 pub ai6::wire::FailedStart::agent: core::option::Option<alloc::string::String>
 pub ai6::wire::FailedStart::mission_id: alloc::string::String
@@ -12626,11 +12668,27 @@ pub fn ai6::wire::OpaqueJson::is_object(&self) -> bool
 pub fn ai6::wire::OpaqueJson::rewrite_strings(&mut self, &impl core::ops::function::Fn(&str) -> alloc::string::String)
 impl guatiao::schema::describe::Schema for ai6::wire::OpaqueJson
 pub fn ai6::wire::OpaqueJson::kind(guatiao::value::alloc::Alloc) -> guatiao::schema::build::KindBuilder
+pub struct ai6::wire::PollFailure
+pub ai6::wire::PollFailure::error: alloc::string::String
+pub ai6::wire::PollFailure::step: ai6::wire::PollStep
+impl core::fmt::Display for ai6::wire::PollFailure
+pub fn ai6::wire::PollFailure::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ai6::wire::RunLiveness
+pub ai6::wire::RunLiveness::progressing: usize
+pub ai6::wire::RunLiveness::running: usize
 pub struct ai6::wire::RunRegistration
 pub ai6::wire::RunRegistration::mission: core::option::Option<ai6::wire::LaunchManifest>
 pub ai6::wire::RunRegistration::mission_id: alloc::string::String
 pub ai6::wire::RunRegistration::operation_id: alloc::string::String
 pub ai6::wire::RunRegistration::run_id: alloc::string::String
+pub struct ai6::wire::SourcePollLiveness
+pub ai6::wire::SourcePollLiveness::cursor_age_secs: core::option::Option<f64>
+pub ai6::wire::SourcePollLiveness::cursor_updated: core::option::Option<f64>
+pub ai6::wire::SourcePollLiveness::every: f64
+pub ai6::wire::SourcePollLiveness::failed: core::option::Option<ai6::wire::PollFailure>
+pub ai6::wire::SourcePollLiveness::last_completed: core::option::Option<f64>
+pub ai6::wire::SourcePollLiveness::source: alloc::string::String
+pub ai6::wire::SourcePollLiveness::state: ai6::wire::SourcePollState
 pub struct ai6::wire::StationBoard
 pub ai6::wire::StationBoard::gateway_degraded: alloc::vec::Vec<ai6::directorates::m::placement::Degradation>
 pub ai6::wire::StationBoard::gateway_settings_status: alloc::vec::Vec<crate::station::settings_status::SettingsNotice>
@@ -13377,7 +13435,7 @@ pub ai6::TheaterAccess::Local
 pub ai6::TheaterAccess::Ssh(ai6::directorates::m::theaters::SshAccess)
 pub ai6::TheaterAccess::Transport(ai6::directorates::m::theaters::TransportAccess)
 impl ai6::directorates::m::theaters::TheaterAccess
-pub fn ai6::directorates::m::theaters::TheaterAccess::transport(&self) -> core::result::Result<(alloc::string::String, serde_json::map::Map<alloc::string::String, serde_json::value::Value>), ai6::directorates::m::theaters::TheaterError>
+pub fn ai6::directorates::m::theaters::TheaterAccess::transport(&self) -> core::result::Result<(alloc::string::String, ai6::provider_settings::ChosenSettings), ai6::directorates::m::theaters::TheaterError>
 #[non_exhaustive] pub enum ai6::TheaterKind
 pub ai6::TheaterKind::Ephemeral
 pub ai6::TheaterKind::Local
@@ -14795,6 +14853,32 @@ pub ai6::ChoiceInfo::id: alloc::string::String
 pub ai6::ChoiceInfo::name: core::option::Option<alloc::string::String>
 impl ai6::directorates::section_00::agent::ChoiceInfo
 pub fn ai6::directorates::section_00::agent::ChoiceInfo::of(impl core::convert::Into<alloc::string::String>) -> Self
+pub struct ai6::ChosenSettings(_)
+impl ai6::provider_settings::ChosenSettings
+pub fn ai6::provider_settings::ChosenSettings::contains_key(&self, &str) -> bool
+pub fn ai6::provider_settings::ChosenSettings::from_serde<T: serde_core::ser::Serialize + ?core::marker::Sized>(&T) -> core::result::Result<Self, alloc::string::String>
+pub fn ai6::provider_settings::ChosenSettings::from_value(&guatiao::value::value::Value) -> core::result::Result<Self, guatiao::value::convert::MapError>
+pub fn ai6::provider_settings::ChosenSettings::get(&self, &str) -> core::option::Option<&guatiao::value::value::Value>
+pub fn ai6::provider_settings::ChosenSettings::get_str(&self, &str) -> core::option::Option<&str>
+pub fn ai6::provider_settings::ChosenSettings::in_key_order(self) -> Self
+pub fn ai6::provider_settings::ChosenSettings::insert(&mut self, &str, impl core::convert::Into<guatiao::value::value::Value>)
+pub fn ai6::provider_settings::ChosenSettings::is_empty(&self) -> bool
+pub fn ai6::provider_settings::ChosenSettings::iter(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&str, &guatiao::value::value::Value)>
+pub fn ai6::provider_settings::ChosenSettings::len(&self) -> usize
+pub fn ai6::provider_settings::ChosenSettings::new() -> Self
+pub fn ai6::provider_settings::ChosenSettings::read<T: guatiao::value::convert::FromValue>(&self) -> core::result::Result<T, guatiao::value::convert::MapError>
+pub fn ai6::provider_settings::ChosenSettings::value(&self) -> &guatiao::value::value::Value
+pub fn ai6::provider_settings::ChosenSettings::with(self, &str, impl core::convert::Into<guatiao::value::value::Value>) -> Self
+impl core::default::Default for ai6::provider_settings::ChosenSettings
+pub fn ai6::provider_settings::ChosenSettings::default() -> Self
+impl guatiao::schema::describe::Schema for ai6::provider_settings::ChosenSettings
+pub fn ai6::provider_settings::ChosenSettings::kind(guatiao::value::alloc::Alloc) -> guatiao::schema::build::KindBuilder
+impl guatiao::value::convert::FromValue for ai6::provider_settings::ChosenSettings
+pub fn ai6::provider_settings::ChosenSettings::from_value(&guatiao::value::value::Value) -> core::result::Result<Self, guatiao::value::convert::MapError>
+impl guatiao::value::convert::ToValue for ai6::provider_settings::ChosenSettings
+pub fn ai6::provider_settings::ChosenSettings::to_value_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::value::error::ValueError>
+impl<'de> serde_core::de::Deserialize<'de> for ai6::provider_settings::ChosenSettings
+pub fn ai6::provider_settings::ChosenSettings::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 #[non_exhaustive] pub struct ai6::ClassAuthorization
 pub ai6::ClassAuthorization::agents: alloc::vec::Vec<alloc::string::String>
 pub ai6::ClassAuthorization::clearance_min: alloc::string::String
@@ -15099,15 +15183,15 @@ pub ai6::Ended::summary: core::option::Option<alloc::string::String>
 pub ai6::Ended::trial: core::option::Option<ai6::directorates::registry::outcome::TrialResult>
 pub ai6::Ended::verdict: core::option::Option<ai6::directorates::registry::runs::MissionVerdict>
 #[non_exhaustive] pub struct ai6::EphemeralAccess
-pub ai6::EphemeralAccess::config: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub ai6::EphemeralAccess::config: ai6::provider_settings::ChosenSettings
 pub ai6::EphemeralAccess::keep_failed: core::option::Option<usize>
 pub ai6::EphemeralAccess::keep_failed_hours: core::option::Option<u64>
 pub ai6::EphemeralAccess::provider: alloc::string::String
 impl ai6::directorates::m::theaters::EphemeralAccess
 pub fn ai6::directorates::m::theaters::EphemeralAccess::keeping_failed(self, usize, u64) -> Self
 pub fn ai6::directorates::m::theaters::EphemeralAccess::new(impl core::convert::Into<alloc::string::String>) -> Self
-pub fn ai6::directorates::m::theaters::EphemeralAccess::settings(&self) -> &serde_json::map::Map<alloc::string::String, serde_json::value::Value>
-pub fn ai6::directorates::m::theaters::EphemeralAccess::with_setting(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<serde_json::value::Value>) -> Self
+pub fn ai6::directorates::m::theaters::EphemeralAccess::settings(&self) -> &ai6::provider_settings::ChosenSettings
+pub fn ai6::directorates::m::theaters::EphemeralAccess::with_setting(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<guatiao::value::value::Value>) -> Self
 pub struct ai6::EventTrigger
 pub ai6::EventTrigger::event: alloc::string::String
 pub ai6::EventTrigger::source: alloc::string::String
@@ -15476,7 +15560,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::submit_cable(&self, &ai
 pub fn ai6::directorates::registry::store::FileRegistry::take_quotas(&self, &[(&str, f64, u32)], f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::update_cable_delivery(&self, &str, &str, core::option::Option<&str>, ai6::directorates::registry::cables::CableState, core::option::Option<&str>, core::option::Option<f64>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::cables::Cable>>
 impl ai6::directorates::registry::store::StationStore for ai6::directorates::registry::store::FileRegistry
-pub fn ai6::directorates::registry::store::FileRegistry::check_in(&self, &str, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::check_in(&self, &str, ai6::wire::CheckIn) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::elect(&self, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::headquarters(&self) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::HeadquartersLease>>
 pub fn ai6::directorates::registry::store::FileRegistry::set_station_settings(&self, &str, &ai6::directorates::registry::store::StationSettings) -> core::io::error::Result<()>
@@ -17647,7 +17731,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::submit_cable(&self, &ai6::
 pub fn ai6::directorates::registry::sql::SqlRegistry::take_quotas(&self, &[(&str, f64, u32)], f64) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::update_cable_delivery(&self, &str, &str, core::option::Option<&str>, ai6::directorates::registry::cables::CableState, core::option::Option<&str>, core::option::Option<f64>) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::cables::Cable>>
 impl ai6::directorates::registry::store::StationStore for ai6::directorates::registry::sql::SqlRegistry
-pub fn ai6::directorates::registry::sql::SqlRegistry::check_in(&self, &str, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::check_in(&self, &str, ai6::wire::CheckIn) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::elect(&self, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::headquarters(&self) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::HeadquartersLease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_station_settings(&self, &str, &ai6::directorates::registry::store::StationSettings) -> core::io::error::Result<()>
@@ -17687,7 +17771,7 @@ pub ai6::SshAccess::trust_on_first_use: bool
 pub ai6::SshAccess::user: core::option::Option<alloc::string::String>
 impl ai6::directorates::m::theaters::SshAccess
 pub fn ai6::directorates::m::theaters::SshAccess::new(impl core::convert::Into<alloc::string::String>) -> Self
-pub fn ai6::directorates::m::theaters::SshAccess::provider_settings(&self) -> serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub fn ai6::directorates::m::theaters::SshAccess::provider_settings(&self) -> ai6::provider_settings::ChosenSettings
 pub fn ai6::directorates::m::theaters::SshAccess::trusting_on_first_use(self) -> Self
 pub fn ai6::directorates::m::theaters::SshAccess::with_connect_timeout_secs(self, u64) -> Self
 pub fn ai6::directorates::m::theaters::SshAccess::with_host_key(self, impl core::convert::Into<alloc::string::String>) -> Self
@@ -17777,9 +17861,14 @@ impl core::default::Default for ai6::directorates::registry::limits::StationLimi
 pub fn ai6::directorates::registry::limits::StationLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::StationRecord
 impl ai6::directorates::registry::store::StationRecord
-pub fn ai6::directorates::registry::store::StationRecord::info(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>
+pub fn ai6::directorates::registry::store::StationRecord::check_in(&self) -> &ai6::wire::CheckIn
+pub fn ai6::directorates::registry::store::StationRecord::into_check_in(self) -> ai6::wire::CheckIn
 pub fn ai6::directorates::registry::store::StationRecord::seen(&self) -> f64
 pub fn ai6::directorates::registry::store::StationRecord::station(&self) -> &str
+impl serde_core::ser::Serialize for ai6::directorates::registry::store::StationRecord
+pub fn ai6::directorates::registry::store::StationRecord::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
+impl<'de> serde_core::de::Deserialize<'de> for ai6::directorates::registry::store::StationRecord
+pub fn ai6::directorates::registry::store::StationRecord::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 #[non_exhaustive] pub struct ai6::StationReport
 pub ai6::StationReport::agent: core::option::Option<alloc::string::String>
 pub ai6::StationReport::at: i64
@@ -18030,11 +18119,11 @@ pub ai6::TokenLimits::record_bytes: ai6::bounds::Limit
 impl core::default::Default for ai6::directorates::registry::limits::TokenLimits
 pub fn ai6::directorates::registry::limits::TokenLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::TransportAccess
-pub ai6::TransportAccess::config: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub ai6::TransportAccess::config: ai6::provider_settings::ChosenSettings
 pub ai6::TransportAccess::provider: alloc::string::String
 impl ai6::directorates::m::theaters::TransportAccess
 pub fn ai6::directorates::m::theaters::TransportAccess::new(impl core::convert::Into<alloc::string::String>) -> Self
-pub fn ai6::directorates::m::theaters::TransportAccess::with_setting(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<serde_json::value::Value>) -> Self
+pub fn ai6::directorates::m::theaters::TransportAccess::with_setting(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<guatiao::value::value::Value>) -> Self
 pub struct ai6::TransportClient
 impl ai6::directorates::q::transport::TransportClient
 pub fn ai6::directorates::q::transport::TransportClient::capabilities(&self) -> core::result::Result<ai6::directorates::q::transport::Capabilities, guatiao::library::kind::ProviderError>
@@ -19252,21 +19341,21 @@ pub fn ai6::directorates::registry::store::FileRegistry::source_cursor(&self, &s
 pub fn ai6::directorates::registry::store::FileRegistry::source_cursor_updated(&self, &str, &str) -> core::io::error::Result<core::option::Option<f64>>
 pub fn ai6::directorates::registry::store::FileRegistry::unreported_source_briefs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::sources::FinishedSourceBrief>>
 pub trait ai6::StationStore
-pub fn ai6::StationStore::check_in(&self, &str, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<()>
+pub fn ai6::StationStore::check_in(&self, &str, ai6::wire::CheckIn) -> core::io::error::Result<()>
 pub fn ai6::StationStore::elect(&self, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::StationStore::headquarters(&self) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::HeadquartersLease>>
 pub fn ai6::StationStore::set_station_settings(&self, &str, &ai6::directorates::registry::store::StationSettings) -> core::io::error::Result<()>
 pub fn ai6::StationStore::station_settings(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::StationSettings>>
 pub fn ai6::StationStore::stations(&self, core::time::Duration) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::StationRecord>>
 impl ai6::directorates::registry::store::StationStore for ai6::directorates::registry::sql::SqlRegistry
-pub fn ai6::directorates::registry::sql::SqlRegistry::check_in(&self, &str, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::check_in(&self, &str, ai6::wire::CheckIn) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::elect(&self, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::headquarters(&self) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::HeadquartersLease>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::set_station_settings(&self, &str, &ai6::directorates::registry::store::StationSettings) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::station_settings(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::StationSettings>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::stations(&self, core::time::Duration) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::StationRecord>>
 impl ai6::directorates::registry::store::StationStore for ai6::directorates::registry::store::FileRegistry
-pub fn ai6::directorates::registry::store::FileRegistry::check_in(&self, &str, alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::check_in(&self, &str, ai6::wire::CheckIn) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::elect(&self, &str, core::time::Duration) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::headquarters(&self) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::HeadquartersLease>>
 pub fn ai6::directorates::registry::store::FileRegistry::set_station_settings(&self, &str, &ai6::directorates::registry::store::StationSettings) -> core::io::error::Result<()>
@@ -19451,7 +19540,6 @@ pub fn ai6::probe_resources(&ai6::directorates::q::transport::TransportClient, &
 pub fn ai6::propose_from_scorecard(&ai6::directorates::m::scorecard::Scorecard, &[ai6::directorates::m::placement::AgentFacts], &[ai6::directorates::registry::holds::RosterHold], &ai6::directorates::m::stewardship::StewardshipPolicy) -> alloc::vec::Vec<ai6::directorates::m::stewardship::Proposal>
 pub fn ai6::published_facts(&ai6_diptel::station::PublishedSource) -> ai6_api::source::SourceFacts
 pub fn ai6::published_source(&str, &ai6_api::source::SourceFacts) -> ai6_diptel::station::PublishedSource
-pub fn ai6::published_sources(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> ai6_diptel::station::PublishedSources
 pub fn ai6::read_definition<T: guatiao::value::convert::FromValue>(&serde_json::value::Value) -> core::result::Result<T, alloc::string::String>
 pub fn ai6::read_review(&str, &ai6::station::limits::VettingLimits) -> ai6::directorates::m::vetting::Vetting
 pub fn ai6::read_vote(&str, ai6::bounds::Limit, ai6::bounds::Limit, ai6::bounds::Limit) -> ai6::directorates::m::review::VoteAnswer

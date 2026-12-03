@@ -24,8 +24,7 @@ pub ai6_diptel::station::CheckIn::secrets_weakened: alloc::vec::Vec<alloc::strin
 pub ai6_diptel::station::CheckIn::source_facts: core::option::Option<ai6_diptel::station::PublishedSources>
 pub ai6_diptel::station::CheckIn::tls_weakened: alloc::vec::Vec<alloc::string::String>
 impl ai6_diptel::station::CheckIn
-pub fn ai6_diptel::station::CheckIn::read(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> Self
-pub fn ai6_diptel::station::CheckIn::write_to(&self, &mut alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>)
+pub const ai6_diptel::station::CheckIn::KEYS: &'static [&'static str]
 #[non_exhaustive] pub struct ai6_diptel::station::ControlReport
 pub ai6_diptel::station::ControlReport::outcome: alloc::string::String
 pub ai6_diptel::station::ControlReport::reason: core::option::Option<alloc::string::String>
