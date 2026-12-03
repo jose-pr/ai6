@@ -15,10 +15,18 @@ use agent_client_protocol::{
     Client, ConnectionTo, Responder, UntypedMessage, on_receive_notification, on_receive_request,
 };
 use ai6::{AssistantEvent, EVENT_COMMANDS, EVENT_COMPLETED, EVENT_FAILED, EVENT_TEXT, EVENT_TOOL};
-use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
+use ai6::wire::OpaqueJson;
+
+use self::wire::{
+    AgentCapabilities, AskedOption, Cancel, ClientInfo, CommandsUpdate, Header, Initialize,
+    InitializeReply, McpServer, MessageChunk, ModeUpdate, NoCapabilities, OpenSession,
+    PermissionAsk, PermissionReply, Prompt, PromptAnswer, SessionNamed, SessionOptions,
+    SessionReply, SetConfigOption, SetMode, TextBlock, ToolUpdate, UpdateKind, UpdateParams,
+    UsageUpdate,
+};
 use super::links::{AttachedLines, Unattached};
 use super::store::{
     AgentConfigOption, AgentOptionChoice, AgentOptions, Bounds, Entry, PermissionMode, Role, Runner,
@@ -35,6 +43,8 @@ const BUSY_LINK_NOTICE: &str = "Your agent is busy in another conversation.";
 /// agent says is bounded, whatever it sends.
 const SEEN_TOOLS_MOST: usize = 1024;
 const COMMANDS_MOST: usize = 256;
+
+mod wire;
 
 /// Commands delivered to a live own-agent ACP session worker.
 pub(crate) enum Command {
@@ -666,20 +676,20 @@ async fn run_worker(
         .builder()
         .name("moneypenny".to_owned())
         .on_receive_request(
-            async move |message: UntypedMessage, responder: Responder<Value>, _cx| {
+            async move |message: UntypedMessage, responder: Responder<wire::Answer>, _cx| {
                 if message.method() == "session/request_permission" {
                     if !turn_req.load(Ordering::Acquire)
-                        || !from_session(&session_req, message.params())
+                        || !from_session(&session_req, &wire::params(&message))
                     {
-                        let _ = responder.respond(json!({"outcome": {"outcome": "cancelled"}}));
+                        let _ = responder.respond(wire::answer(&PermissionReply::cancelled()));
                         return Ok(());
                     }
                     let ast = Arc::clone(&ast_req);
                     let conv = conv_req.clone();
-                    let params = message.params().clone();
+                    let asked: PermissionAsk = wire::params(&message);
                     tokio::spawn(async move {
-                        let answer = handle_permission(ast, conv, params).await;
-                        let _ = responder.respond(answer);
+                        let answer = handle_permission(ast, conv, asked).await;
+                        let _ = responder.respond(wire::answer(&answer));
                     });
                 } else {
                     let _ = responder
@@ -692,13 +702,13 @@ async fn run_worker(
         .on_receive_notification(
             async move |message: UntypedMessage, _cx| {
                 if message.method() == "session/update"
-                    && from_session(&session_notif, message.params())
+                    && from_session(&session_notif, &wire::params(&message))
                 {
-                    let update = &message.params()["update"];
+                    let update: UpdateParams = wire::params(&message);
                     handle_session_update(
                         &ast_notif,
                         &conv_notif,
-                        update,
+                        &update.update.unwrap_or_default(),
                         replay_notif.load(Ordering::Acquire),
                         turn_notif.load(Ordering::Acquire),
                         &tools_notif,
@@ -785,17 +795,20 @@ async fn drive_session(
 ) -> Result<(), agent_client_protocol::Error> {
     let init = UntypedMessage::new(
         "initialize",
-        json!({
-            "protocolVersion": 1,
-            "clientCapabilities": {},
-            "clientInfo": {"name": "moneypenny", "version": env!("CARGO_PKG_VERSION")},
-        }),
+        Initialize {
+            protocol_version: 1,
+            client_capabilities: NoCapabilities {},
+            client_info: ClientInfo {
+                name: "moneypenny",
+                version: env!("CARGO_PKG_VERSION"),
+            },
+        },
     )?;
-    let init_res: Value = cx.send_request(init).block_task().await?;
-    let caps = &init_res["agentCapabilities"];
-    if init_res["protocolVersion"].as_u64() != Some(1)
-        || caps["mcpCapabilities"]["http"] != json!(true)
-    {
+    let init_res = wire::held(cx.send_request(init).block_task().await?);
+    let (version, caps) = wire::object::<InitializeReply>(&init_res)
+        .unwrap_or_default()
+        .capabilities();
+    if version != Some(1) || caps.mcp_capabilities.as_ref().and_then(|mcp| mcp.http) != Some(true) {
         let mut desk = assistant.desk();
         let bounds = assistant.config().bounds();
         if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
@@ -813,12 +826,16 @@ async fn drive_session(
         return Ok(());
     }
 
-    let mcp_servers = json!([{
-        "type": "http",
-        "name": "moneypenny",
-        "url": mcp_url,
-        "headers": [{"name": "Authorization", "value": format!("Bearer {mcp_token}")}],
-    }]);
+    let bearer = format!("Bearer {mcp_token}");
+    let mcp_servers = [McpServer {
+        kind: "http",
+        name: "moneypenny",
+        url: mcp_url,
+        headers: vec![Header {
+            name: "Authorization",
+            value: &bearer,
+        }],
+    }];
 
     let (prior_run, desired_mode) = {
         let desk = assistant.desk();
@@ -829,7 +846,7 @@ async fn drive_session(
     };
 
     let (session_id, session_res, fresh) = open_or_reconnect_session(
-        caps,
+        &caps,
         &cx,
         &mcp_servers,
         prior_run.as_deref(),
@@ -961,10 +978,13 @@ async fn drive_session(
                 };
                 let prompt_msg = UntypedMessage::new(
                     "session/prompt",
-                    json!({
-                        "sessionId": session_id,
-                        "prompt": [{"type": "text", "text": body}],
-                    }),
+                    Prompt {
+                        session_id: &session_id,
+                        prompt: [TextBlock {
+                            kind: "text",
+                            text: &body,
+                        }],
+                    },
                 )?;
                 // A turn is given up on after `answer_deadline` of silence, as a Station's is; a
                 // request waiting for the person is not silence.
@@ -982,9 +1002,9 @@ async fn drive_session(
                 watch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 turn.store(true, Ordering::Release);
                 let mut prompt_fut = std::pin::pin!(cx.send_request(prompt_msg).block_task());
-                let prompt_result: Result<Value, agent_client_protocol::Error> = loop {
+                let prompt_result: Result<OpaqueJson, agent_client_protocol::Error> = loop {
                     tokio::select! {
-                        res = &mut prompt_fut => break res,
+                        res = &mut prompt_fut => break res.map(wire::held),
                         _ = watch.tick() => {
                             let quiet = {
                                 let desk = assistant.desk();
@@ -1001,7 +1021,9 @@ async fn drive_session(
                             if quiet {
                                 if let Ok(cancel) = UntypedMessage::new(
                                     "session/cancel",
-                                    json!({"sessionId": session_id}),
+                                    Cancel {
+                                        session_id: &session_id,
+                                    },
                                 ) {
                                     let _ = cx.send_notification(cancel);
                                 }
@@ -1013,7 +1035,9 @@ async fn drive_session(
                             Some(Command::Cancel) => {
                                 if let Ok(cancel) = UntypedMessage::new(
                                     "session/cancel",
-                                    json!({"sessionId": session_id}),
+                                    Cancel {
+                                        session_id: &session_id,
+                                    },
                                 ) {
                                     let _ = cx.send_notification(cancel);
                                 }
@@ -1060,14 +1084,14 @@ async fn drive_session(
                 let bounds = assistant.config().bounds();
                 match prompt_result {
                     Ok(answer) => {
-                        let cancelled = answer["stopReason"].as_str() == Some("cancelled");
+                        let answer: PromptAnswer = wire::object(&answer).unwrap_or_default();
+                        let cancelled = answer.stop_reason.as_deref() == Some("cancelled");
                         let mut desk = assistant.desk();
                         if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
                             if cancelled {
                                 stopped(conv, bounds);
                             } else {
-                                let text = answer["text"].as_str().map(str::to_owned);
-                                let done = AssistantEvent::new(EVENT_COMPLETED, text);
+                                let done = AssistantEvent::new(EVENT_COMPLETED, answer.text);
                                 apply_event(conv, &done, bounds);
                             }
                         }
@@ -1133,8 +1157,8 @@ pub(crate) fn release_unwatched(assistant: &Assistant, conversation_id: &str) {
 }
 
 /// Whether `params` name the session this worker opened (any while it is still opening one).
-fn from_session(session: &std::sync::Mutex<Option<String>>, params: &Value) -> bool {
-    let Some(named) = params["sessionId"].as_str() else {
+fn from_session(session: &std::sync::Mutex<Option<String>>, params: &SessionNamed) -> bool {
+    let Some(named) = params.session_id.as_deref() else {
         return false;
     };
     session
@@ -1145,42 +1169,37 @@ fn from_session(session: &std::sync::Mutex<Option<String>>, params: &Value) -> b
 }
 
 async fn open_or_reconnect_session(
-    caps: &Value,
+    caps: &AgentCapabilities,
     cx: &ConnectionTo<agent_client_protocol::Agent>,
-    mcp_servers: &Value,
+    mcp_servers: &[McpServer<'_>],
     prior_run: Option<&str>,
     suppress_replay: &AtomicBool,
-) -> Result<(String, Value, bool), agent_client_protocol::Error> {
+) -> Result<(String, OpaqueJson, bool), agent_client_protocol::Error> {
     if let Some(existing) = prior_run {
-        if !caps["sessionCapabilities"]["resume"].is_null() {
-            let msg = UntypedMessage::new(
-                "session/resume",
-                json!({
-                    "sessionId": existing,
-                    "cwd": ".",
-                    "mcpServers": mcp_servers,
-                }),
-            )?;
-            if let Ok(res) = cx.send_request(msg).block_task().await {
-                let sid = res["sessionId"]
-                    .as_str()
+        let session = |session_id| OpenSession {
+            session_id,
+            cwd: ".",
+            mcp_servers,
+        };
+        if caps
+            .session_capabilities
+            .as_ref()
+            .is_some_and(|sessions| sessions.resume.is_some())
+        {
+            let msg = UntypedMessage::new("session/resume", session(Some(existing)))?;
+            let resumed = cx.send_request(msg).block_task().await.map(wire::held);
+            if let Ok(res) = resumed {
+                let sid = wire::object::<SessionReply>(&res)
+                    .and_then(|reply| reply.session_id)
                     .filter(|s| !s.is_empty())
-                    .unwrap_or(existing)
-                    .to_owned();
+                    .unwrap_or_else(|| existing.to_owned());
                 return Ok((sid, res, false));
             }
         }
-        if caps["loadSession"] == json!(true) {
-            let msg = UntypedMessage::new(
-                "session/load",
-                json!({
-                    "sessionId": existing,
-                    "cwd": ".",
-                    "mcpServers": mcp_servers,
-                }),
-            )?;
+        if caps.load_session == Some(true) {
+            let msg = UntypedMessage::new("session/load", session(Some(existing)))?;
             suppress_replay.store(true, Ordering::Release);
-            let loaded = cx.send_request(msg).block_task().await;
+            let loaded = cx.send_request(msg).block_task().await.map(wire::held);
             tokio::task::yield_now().await;
             suppress_replay.store(false, Ordering::Release);
             if let Ok(res) = loaded {
@@ -1191,13 +1210,16 @@ async fn open_or_reconnect_session(
 
     let msg = UntypedMessage::new(
         "session/new",
-        json!({
-            "cwd": ".",
-            "mcpServers": mcp_servers,
-        }),
+        OpenSession {
+            session_id: None,
+            cwd: ".",
+            mcp_servers,
+        },
     )?;
-    let res: Value = cx.send_request(msg).block_task().await?;
-    let sid = res["sessionId"].as_str().unwrap_or("session-1").to_owned();
+    let res = wire::held(cx.send_request(msg).block_task().await?);
+    let sid = wire::object::<SessionReply>(&res)
+        .and_then(|reply| reply.session_id)
+        .unwrap_or_else(|| "session-1".to_owned());
     Ok((sid, res, true))
 }
 
@@ -1264,10 +1286,13 @@ async fn send_set_mode(
 ) -> Result<(), String> {
     let msg = UntypedMessage::new(
         "session/set_mode",
-        json!({"sessionId": session_id, "modeId": mode_id}),
+        SetMode {
+            session_id,
+            mode_id,
+        },
     )
     .map_err(|e| e.to_string())?;
-    let _: Value = cx
+    let _ = cx
         .send_request(msg)
         .block_task()
         .await
@@ -1285,18 +1310,19 @@ async fn send_set_config_option(
 ) -> Result<(), (&'static str, String)> {
     let msg = UntypedMessage::new(
         "session/set_config_option",
-        json!({
-            "sessionId": session_id,
-            "configId": config_id,
-            "value": value,
-        }),
+        SetConfigOption {
+            session_id,
+            config_id,
+            value,
+        },
     )
     .map_err(|e| ("internal", e.to_string()))?;
-    let answer: Value = cx
-        .send_request(msg)
-        .block_task()
-        .await
-        .map_err(|e| ("unavailable", e.to_string()))?;
+    let answer = wire::held(
+        cx.send_request(msg)
+            .block_task()
+            .await
+            .map_err(|e| ("unavailable", e.to_string()))?,
+    );
     let mut desk = assistant.desk();
     if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
         let mut updated = parse_agent_options(&answer);
@@ -1327,53 +1353,43 @@ async fn send_set_config_option(
     Ok(())
 }
 
-fn parse_agent_options(payload: &Value) -> AgentOptions {
+fn parse_agent_options(payload: &OpaqueJson) -> AgentOptions {
     let mut out = AgentOptions::default();
-    if let Some(items) = payload["configOptions"].as_array() {
-        for item in items {
-            if item["type"].as_str().unwrap_or("select") != "select" {
-                continue;
-            }
-            let Some(id) = item["id"].as_str().map(str::to_owned) else {
-                continue;
-            };
-            let name = item["name"].as_str().unwrap_or(&id).to_owned();
-            let category = item["category"].as_str().map(str::to_owned);
-            let current_value = item["currentValue"].as_str().unwrap_or_default().to_owned();
-            let options = item["options"]
-                .as_array()
-                .map(|choices| {
-                    choices
-                        .iter()
-                        .filter_map(|choice| {
-                            Some(AgentOptionChoice {
-                                value: choice["value"].as_str()?.to_owned(),
-                                name: choice["name"]
-                                    .as_str()
-                                    .or_else(|| choice["value"].as_str())?
-                                    .to_owned(),
-                                description: choice["description"].as_str().map(str::to_owned),
-                            })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            out.config_options.push(AgentConfigOption {
-                id,
-                name,
-                category,
-                current_value,
-                options,
-            });
+    let offered: SessionOptions = wire::object(payload).unwrap_or_default();
+    for item in offered.config_options {
+        if item.kind.as_deref().unwrap_or("select") != "select" {
+            continue;
         }
+        let Some(id) = item.id else {
+            continue;
+        };
+        let name = item.name.unwrap_or_else(|| id.clone());
+        let options = item
+            .options
+            .into_iter()
+            .filter_map(|choice| {
+                let value = choice.value?;
+                Some(AgentOptionChoice {
+                    name: choice.name.unwrap_or_else(|| value.clone()),
+                    value,
+                    description: choice.description,
+                })
+            })
+            .collect();
+        out.config_options.push(AgentConfigOption {
+            id,
+            name,
+            category: item.category,
+            current_value: item.current_value.unwrap_or_default(),
+            options,
+        });
     }
-    out.current_mode = payload["modes"]["currentModeId"]
-        .as_str()
-        .map(str::to_owned);
-    if let Some(modes) = payload["modes"]["availableModes"].as_array() {
+    if let Some(modes) = offered.modes {
+        out.current_mode = modes.current_mode_id;
         out.mode_ids = modes
-            .iter()
-            .filter_map(|m| m["id"].as_str().map(str::to_owned))
+            .available_modes
+            .into_iter()
+            .filter_map(|mode| mode.id)
             .collect();
     }
     refresh_model_effort(&mut out);
@@ -1398,48 +1414,51 @@ fn refresh_model_effort(opts: &mut AgentOptions) {
 fn handle_session_update(
     assistant: &Assistant,
     conversation_id: &str,
-    update: &Value,
+    update: &OpaqueJson,
     suppress: bool,
     in_turn: bool,
     seen_tools: &std::sync::Mutex<HashSet<String>>,
 ) {
-    let kind = update["sessionUpdate"].as_str().unwrap_or_default();
+    let kind: UpdateKind = wire::object(update).unwrap_or_default();
+    let kind = kind.session_update.unwrap_or_default();
     let cfg = assistant.config();
     let bounds = cfg.bounds();
     // What an agent says of its turn counts only while a turn of the person's runs.
     let suppress = suppress || !in_turn;
-    match kind {
+    match kind.as_str() {
         "agent_message_chunk" if !suppress => {
-            if update["content"]["type"].as_str() == Some("text")
-                && let Some(text) = update["content"]["text"].as_str()
+            let chunk: MessageChunk = wire::object(update).unwrap_or_default();
+            if let Some(content) = chunk.content
+                && content.kind.as_deref() == Some("text")
+                && let Some(text) = content.text
                 && !text.is_empty()
             {
                 let mut desk = assistant.desk();
                 if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
                     conv.heard_at = now();
-                    let event = AssistantEvent::new(EVENT_TEXT, Some(text.to_owned()));
+                    let event = AssistantEvent::new(EVENT_TEXT, Some(text));
                     apply_event(conv, &event, bounds);
                 }
             }
         }
         "tool_call" | "tool_call_update" if !suppress => {
-            let call_id = update["toolCallId"].as_str().unwrap_or_default();
-            let Some(title) = update["title"].as_str().filter(|t| !t.trim().is_empty()) else {
+            let call: ToolUpdate = wire::object(update).unwrap_or_default();
+            let call_id = call.tool_call_id.unwrap_or_default();
+            let Some(title) = call.title.filter(|t| !t.trim().is_empty()) else {
                 return;
             };
             let fresh = {
                 let mut seen = seen_tools
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                call_id.is_empty()
-                    || (seen.len() < SEEN_TOOLS_MOST && seen.insert(call_id.to_owned()))
+                call_id.is_empty() || (seen.len() < SEEN_TOOLS_MOST && seen.insert(call_id))
             };
             if fresh {
                 let mut desk = assistant.desk();
                 if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
                     conv.heard_at = now();
                     let mut event = AssistantEvent::new(EVENT_TOOL, None);
-                    event.tools = vec![cut(title, cfg.own_agent.card_input_bytes.or_max())];
+                    event.tools = vec![cut(&title, cfg.own_agent.card_input_bytes.or_max())];
                     apply_event(conv, &event, bounds);
                 }
             }
@@ -1465,21 +1484,24 @@ fn handle_session_update(
             }
         }
         "current_mode_update" => {
-            if let Some(id) = update["currentModeId"].as_str() {
-                note_current_mode(assistant, conversation_id, id);
+            let mode: ModeUpdate = wire::object(update).unwrap_or_default();
+            if let Some(id) = mode.current_mode_id {
+                note_current_mode(assistant, conversation_id, &id);
             }
         }
         "available_commands_update" => {
-            if let Some(cmds) = update["availableCommands"].as_array() {
+            let announced_commands: CommandsUpdate = wire::object(update).unwrap_or_default();
+            if let Some(cmds) = announced_commands.available_commands {
                 let mut event = AssistantEvent::new(EVENT_COMMANDS, None);
                 event.commands = cmds
                     .iter()
                     .take(COMMANDS_MOST)
                     .filter_map(|cmd| {
+                        let cmd: wire::Command = wire::object(cmd).unwrap_or_default();
                         Some(ai6::AssistantCommand {
-                            name: cmd["name"].as_str()?.to_owned(),
-                            description: cmd["description"].as_str().unwrap_or_default().to_owned(),
-                            input_hint: cmd["input"]["hint"].as_str().map(str::to_owned),
+                            name: cmd.name?,
+                            description: cmd.description.unwrap_or_default(),
+                            input_hint: cmd.input.and_then(|input| input.hint),
                         })
                     })
                     .collect();
@@ -1491,12 +1513,13 @@ fn handle_session_update(
             }
         }
         "usage_update" => {
+            let usage: UsageUpdate = wire::object(update).unwrap_or_default();
             let mut desk = assistant.desk();
             if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
-                if let Some(used) = update["used"].as_u64() {
+                if let Some(used) = usage.used {
                     conv.spent_tokens = conv.spent_tokens.saturating_add(used);
                 }
-                if let Some(amount) = update["cost"]["amount"].as_f64() {
+                if let Some(amount) = usage.cost.and_then(|cost| cost.amount) {
                     let micros = (amount * 1_000_000.0).round().max(0.0) as u64;
                     conv.spent_micro_usd = conv.spent_micro_usd.saturating_add(micros);
                 }
@@ -1509,18 +1532,18 @@ fn handle_session_update(
 async fn handle_permission(
     assistant: Arc<Assistant>,
     conversation_id: String,
-    params: Value,
-) -> Value {
-    let tool_call = &params["toolCall"];
+    asked: PermissionAsk,
+) -> PermissionReply {
+    let tool_call = asked.tool_call.unwrap_or_default();
     let cfg = assistant.config();
     let card_bytes = cfg.own_agent.card_input_bytes.or_max();
     let title = cut(
-        tool_call["title"].as_str().unwrap_or("Use a tool"),
+        tool_call.title.as_deref().unwrap_or("Use a tool"),
         card_bytes,
     );
-    let kind = tool_call["kind"].as_str().map(|kind| cut(kind, KIND_BYTES));
-    let raw_input = tool_call.get("rawInput").cloned().unwrap_or(Value::Null);
-    let options = params["options"].as_array().cloned().unwrap_or_default();
+    let kind = tool_call.kind.as_deref().map(|kind| cut(kind, KIND_BYTES));
+    let raw_input = tool_call.raw_input.unwrap_or_default();
+    let options = asked.options;
     // Allowing once is the only allowance a person's click or a mode gives; the permanent one is
     // used only when the agent offers nothing else, and is then said so. An option of any other
     // kind is never taken for an allowance.
@@ -1592,7 +1615,7 @@ async fn handle_permission(
         input: Some(PermissionInput::from(shown_input(
             &assistant,
             &conversation_id,
-            &ai6::wire::OpaqueJson::capture(raw_input).unwrap_or_default(),
+            &raw_input,
             card_bytes,
         ))),
         status: PermissionStatus::Pending,
@@ -1632,7 +1655,7 @@ async fn handle_permission(
             desk.pending_permissions
                 .insert((conversation_id.clone(), request_id.clone()), tx);
         } else {
-            return json!({"outcome": {"outcome": "cancelled"}});
+            return PermissionReply::cancelled();
         }
     }
 
@@ -1646,10 +1669,7 @@ async fn handle_permission(
             PermissionStatus::Refused,
             select_outcome(reject_opt.as_deref()),
         ),
-        Ok(Ok(None)) | Ok(Err(_)) => (
-            PermissionStatus::Cancelled,
-            json!({"outcome": {"outcome": "cancelled"}}),
-        ),
+        Ok(Ok(None)) | Ok(Err(_)) => (PermissionStatus::Cancelled, PermissionReply::cancelled()),
         Err(_) => {
             assistant
                 .desk()
@@ -1700,7 +1720,7 @@ const KIND_BYTES: usize = 32;
 fn shown_input(
     assistant: &Assistant,
     conversation_id: &str,
-    input: &ai6::wire::OpaqueJson,
+    input: &OpaqueJson,
     limit: usize,
 ) -> Option<String> {
     if input.is_null() {
@@ -1722,20 +1742,17 @@ fn shown_input(
     })
 }
 
-fn pick_option(options: &[Value], wanted_kinds: &[&str]) -> Option<String> {
+fn pick_option(options: &[AskedOption], wanted_kinds: &[&str]) -> Option<String> {
     options
         .iter()
         .find(|opt| {
-            opt["kind"]
-                .as_str()
+            opt.kind
+                .as_deref()
                 .is_some_and(|k| wanted_kinds.contains(&k))
         })
-        .and_then(|opt| opt["optionId"].as_str().map(str::to_owned))
+        .and_then(|opt| opt.option_id.clone())
 }
 
-fn select_outcome(option_id: Option<&str>) -> Value {
-    match option_id {
-        Some(id) => json!({"outcome": {"outcome": "selected", "optionId": id}}),
-        None => json!({"outcome": {"outcome": "cancelled"}}),
-    }
+fn select_outcome(option_id: Option<&str>) -> PermissionReply {
+    PermissionReply::selecting(option_id)
 }
