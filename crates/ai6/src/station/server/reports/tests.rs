@@ -100,6 +100,7 @@ fn filed(state: &DaemonState, who: &Reader, value: Value) -> String {
     let answer = ReportDesk::new(state.clone())
         .file(who, None, filing(value))
         .unwrap();
+    let answer = serde_json::to_value(&answer).unwrap();
     assert_eq!(answer["filed"], true, "{answer}");
     answer["id"].as_str().unwrap().to_owned()
 }
@@ -340,7 +341,7 @@ fn an_agents_knowledge_waits_for_its_charge_and_a_search_finds_only_what_it_may_
     )
     .summarised("How a periscope is raised")
     .on_topics(["periscopes"]);
-    let wrote = desk.write_known(&proposer, None, change).unwrap();
+    let wrote = serde_json::to_value(desk.write_known(&proposer, None, change).unwrap()).unwrap();
     assert_eq!(wrote["state"], "open", "{wrote}");
     let id = wrote["id"].as_str().unwrap().to_owned();
     let search = |who: &Reader, words: &str, state: Option<&str>| {
@@ -421,7 +422,7 @@ fn m_charge_decides_what_is_proposed_to_the_global_scope_and_nobody_else_but_its
         "Do not wedge a hatch shut.",
     )
     .summarised("A rule for every Agent");
-    let wrote = desk.write_known(&proposer, None, change).unwrap();
+    let wrote = serde_json::to_value(desk.write_known(&proposer, None, change).unwrap()).unwrap();
     assert_eq!(wrote["state"], "open", "{wrote}");
     let id = wrote["id"].as_str().unwrap().to_owned();
     let found = |desk: &ReportDesk, who: &Reader, state: Option<&str>| {
@@ -573,7 +574,7 @@ mod knowledge_of_a_run {
     }
 
     fn written(state: &DaemonState, who: &Reader, change: KnowledgeChange) -> Value {
-        desk(state).write_known(who, None, change).unwrap()
+        serde_json::to_value(desk(state).write_known(who, None, change).unwrap()).unwrap()
     }
 
     fn audits(state: &DaemonState, action: &str) -> usize {
@@ -657,10 +658,12 @@ mod knowledge_of_a_run {
         let id = answer["id"].as_str().unwrap().to_owned();
         assert_eq!(audits(&state, "memory.write"), 1);
         // Its forget is the same; and the global scope stays a proposal at any clearance.
-        let answer = desk(&state).forget(&field, None, &id, None).unwrap();
+        let answer =
+            serde_json::to_value(desk(&state).forget(&field, None, &id, None).unwrap()).unwrap();
         assert_eq!(answer["status"], "proposed", "{answer}");
         assert!(state.intake.report(&id).unwrap().is_some());
-        let answer = desk(&state).forget(&licensed, None, &id, None).unwrap();
+        let answer =
+            serde_json::to_value(desk(&state).forget(&licensed, None, &id, None).unwrap()).unwrap();
         assert_eq!(answer["status"], "forgotten", "{answer}");
         assert!(state.intake.report(&id).unwrap().is_none());
         let answer = written(&state, &licensed, new_in(ReportScope::Global, "asked"));
@@ -807,8 +810,14 @@ mod knowledge_of_a_run {
             let missing = read(&state, who, MISSING);
             assert_eq!(read(&state, who, &protected), missing);
             assert_eq!(
-                desk(&state).forget(who, None, &protected, None).unwrap(),
-                desk(&state).forget(who, None, MISSING, None).unwrap()
+                desk(&state)
+                    .forget(who, None, &protected, None)
+                    .unwrap()
+                    .to_string(),
+                desk(&state)
+                    .forget(who, None, MISSING, None)
+                    .unwrap()
+                    .to_string()
             );
             let change = |id: &str| {
                 KnowledgeChange::new(
@@ -1423,7 +1432,10 @@ fn recorded(name: &str, answer: Result<impl ToString, String>) -> String {
         }
         Err(_) => body,
     };
-    format!("== {name} {}{fence}\n{shown}\n", if ok { "ok" } else { "err" })
+    format!(
+        "== {name} {}{fence}\n{shown}\n",
+        if ok { "ok" } else { "err" }
+    )
 }
 
 #[test]
@@ -1451,7 +1463,9 @@ fn every_report_tool_answers_in_its_recorded_text() {
         .file(
             &filer,
             None,
-            filing(json!({"title": "A flaky test", "text": "parser_test fails", "priority": "high"})),
+            filing(
+                json!({"title": "A flaky test", "text": "parser_test fails", "priority": "high"}),
+            ),
         )
         .map(|filed| filed.to_string());
     let id = serde_json::from_str::<Value>(first.as_ref().unwrap()).unwrap()["id"]
@@ -1471,7 +1485,10 @@ fn every_report_tool_answers_in_its_recorded_text() {
         .unwrap()
         .to_owned();
     add(recorded("file marked", marked));
-    add(recorded("list", desk.list(&colleague, None, None, None, None)));
+    add(recorded(
+        "list",
+        desk.list(&colleague, None, None, None, None),
+    ));
     add(recorded(
         "list state",
         desk.list(&colleague, None, None, None, Some("open")),
@@ -1485,8 +1502,14 @@ fn every_report_tool_answers_in_its_recorded_text() {
         desk.list(&outsider, None, None, Some("mission-1".to_owned()), None),
     ));
     add(recorded("read", desk.read(&colleague, None, &id)));
-    add(recorded("read marked", desk.read(&colleague, None, &marked_id)));
-    add(recorded("read missing", desk.read(&colleague, None, "nope")));
+    add(recorded(
+        "read marked",
+        desk.read(&colleague, None, &marked_id),
+    ));
+    add(recorded(
+        "read missing",
+        desk.read(&colleague, None, "nope"),
+    ));
     add(recorded(
         "search",
         desk.search(&colleague, None, None, Some("flaky"), None, &[], None, None),
@@ -1541,7 +1564,12 @@ fn every_report_tool_answers_in_its_recorded_text() {
     let ttl = Duration::from_secs(60);
     add(recorded(
         "assess",
-        desk.assess(&charge, &ask(&proposal_id, "accepted"), "charge:operation:G", ttl),
+        desk.assess(
+            &charge,
+            &ask(&proposal_id, "accepted"),
+            "charge:operation:G",
+            ttl,
+        ),
     ));
     add(recorded(
         "assess unknown verdict",
@@ -1564,9 +1592,15 @@ fn every_report_tool_answers_in_its_recorded_text() {
         desk.forget(&charge, None, &proposal_id, None),
     ));
     if let Some(kept_id) = kept_id {
-        add(recorded("forget", desk.forget(&charge, None, &kept_id, None)));
+        add(recorded(
+            "forget",
+            desk.forget(&charge, None, &kept_id, None),
+        ));
     }
-    add(recorded("forget missing", desk.forget(&charge, None, "nope", None)));
+    add(recorded(
+        "forget missing",
+        desk.forget(&charge, None, "nope", None),
+    ));
     add(recorded(
         "forget proposed",
         desk.forget(&filer, None, &id, None),

@@ -13,11 +13,12 @@
 
 use crate::TimelineDetailKey;
 use std::collections::BTreeMap;
+use std::fmt;
 use std::io;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde::Serialize;
 use uuid::Uuid;
 
 use super::compartments::Reader;
@@ -260,9 +261,129 @@ impl KnowledgeCaller for RunReader<'_> {
 }
 
 /// How a refusal reads to the Run.
-fn refused(reason: impl Into<String>) -> Value {
-    json!({ "status": "refused", "reason": reason.into() })
+#[derive(Debug, Serialize)]
+pub(super) struct Refused {
+    status: &'static str,
+    reason: String,
 }
+
+fn refusal(reason: impl Into<String>) -> Refused {
+    Refused {
+        status: "refused",
+        reason: reason.into(),
+    }
+}
+
+/// What a tool answers: a refusal, or what it came to.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub(super) enum Reply<T> {
+    Refused(Refused),
+    Done(T),
+}
+
+/// A refusal in place of a reply.
+fn refused<T>(reason: impl Into<String>) -> Reply<T> {
+    Reply::Refused(refusal(reason))
+}
+
+impl<T: Serialize> fmt::Display for Reply<T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&serde_json::to_string(self).map_err(|_| fmt::Error)?)
+    }
+}
+
+/// A Report filed, or a flag raised.
+#[derive(Debug, Serialize)]
+pub(super) struct Filed {
+    filed: bool,
+    id: String,
+    scope: String,
+}
+
+impl fmt::Display for Filed {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&serde_json::to_string(self).map_err(|_| fmt::Error)?)
+    }
+}
+
+/// The Reports of a listing.
+#[derive(Serialize)]
+struct Listed {
+    reports: Vec<ReportView>,
+}
+
+/// The Reports a search found, without their text.
+#[derive(Serialize)]
+struct Searched {
+    reports: Vec<knowledge::KnowledgeBrief>,
+    total: usize,
+}
+
+/// A Report of the kind a person reads: what a write kept, or sent for a verdict.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub(super) enum Written {
+    Kept {
+        filed: bool,
+        id: String,
+        scope: String,
+        state: &'static str,
+        revision: u64,
+    },
+    Proposed {
+        filed: bool,
+        id: String,
+        scope: String,
+        state: &'static str,
+        note: &'static str,
+    },
+}
+
+/// What forgetting a Report came to.
+#[derive(Debug, Serialize)]
+pub(super) struct Forgot {
+    status: &'static str,
+    id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    note: Option<&'static str>,
+}
+
+/// What an assessment came to.
+#[derive(Serialize)]
+struct Assessed {
+    assessed: Option<String>,
+    report: String,
+    state: &'static str,
+    judgement: Option<String>,
+    note: &'static str,
+}
+
+/// A Report opened again.
+#[derive(Serialize)]
+struct Reopened {
+    reopened: String,
+    state: &'static str,
+}
+
+/// What reading a Report answers.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Read {
+    Refused(Refused),
+    /// Refused, with the markings the Run may see.
+    Unreadable {
+        status: &'static str,
+        reason: &'static str,
+        report: ReportView,
+    },
+    Shown(ReportView),
+}
+
+/// The note of a proposal.
+const WAITS_FOR_VERDICT: &str = "it waits for a verdict from your Operation's charge or a person";
 
 /// What a store error says to the Run.
 fn store_refusal(error: &io::Error) -> String {
@@ -350,13 +471,13 @@ impl ReportDesk {
 
     /// Who `reader` is now and what is granted now, for `work`. An Agent off the roster holds
     /// nothing, and neither does anyone when the grants cannot be read.
-    fn with_reader(
+    fn with_reader<T>(
         &self,
         reader: &Reader,
         station: Option<&str>,
         run: Option<String>,
-        work: impl FnOnce(&DaemonState, &RunReader<'_>) -> Value,
-    ) -> Result<Value, String> {
+        work: impl FnOnce(&DaemonState, &RunReader<'_>) -> T,
+    ) -> Result<T, String> {
         let state = self.state.current();
         let clearance = agents::effective(
             &state,
@@ -400,7 +521,7 @@ impl ReportDesk {
         reader: &Reader,
         run: Option<String>,
         filing: ReportFiling,
-    ) -> Result<Value, String> {
+    ) -> Result<Filed, String> {
         let mission = reader
             .mission
             .clone()
@@ -440,7 +561,11 @@ impl ReportDesk {
         if let Err(error) = state.intake.record_event(&event) {
             eprintln!("ai6: a filed report's event was not recorded: {error}");
         }
-        Ok(json!({ "filed": true, "id": report.id, "scope": report.scope.to_string() }))
+        Ok(Filed {
+            filed: true,
+            id: report.id,
+            scope: report.scope.to_string(),
+        })
     }
 
     /// Refuses `report` when the Operation's charge could not read it: its classification above
@@ -559,7 +684,9 @@ impl ReportDesk {
                             caller.reads_scope(&ReportScope::Operation(operation))
                         });
                 if !readable {
-                    return json!({ "reports": [] });
+                    return Reply::Done(Listed {
+                        reports: Vec::new(),
+                    });
                 }
                 filter = filter.clone().about_mission(mission);
             }
@@ -579,11 +706,11 @@ impl ReportDesk {
                 })
                 .map(|report| self.shown(state, caller, report))
                 .collect();
-            json!({ "reports": shown })
+            Reply::Done(Listed { reports: shown })
         })?;
-        Ok(match answer.get("status") {
-            Some(_) => answer.to_string(),
-            None => fenced("reports", &answer),
+        Ok(match answer {
+            Reply::Refused(refused) => serde_json::to_string(&refused).unwrap_or_default(),
+            Reply::Done(listed) => fenced("reports", &listed),
         })
     }
 
@@ -600,7 +727,7 @@ impl ReportDesk {
                 Some(shipped) => shipped.clone(),
                 None => match state.intake.report(id) {
                     Ok(Some(report)) => report,
-                    Ok(None) | Err(_) => return refused("no such report"),
+                    Ok(None) | Err(_) => return Read::Refused(refusal("no such report")),
                 },
             };
             // A Report of a scope the Run may not read answers as one that does not exist.
@@ -610,25 +737,25 @@ impl ReportDesk {
                 caller.reads_scope(&report.scope)
             };
             if !reads {
-                return refused("no such report");
+                return Read::Refused(refusal("no such report"));
             }
             let shown = self.shown(state, caller, &report);
             // What is known and not readable is not there.
             if shown.sight() == ReportSight::Markings && report.is_known() {
-                return refused("no such report");
+                return Read::Refused(refusal("no such report"));
             }
             if shown.sight() == ReportSight::Markings {
-                return json!({
-                    "status": "refused",
-                    "reason": "you are not read in to this report, or not cleared for it",
-                    "report": shown,
-                });
+                return Read::Unreadable {
+                    status: "refused",
+                    reason: "you are not read in to this report, or not cleared for it",
+                    report: shown,
+                };
             }
-            serde_json::to_value(shown).unwrap_or_default()
+            Read::Shown(shown)
         })?;
-        Ok(match answer.get("status") {
-            Some(_) => answer.to_string(),
-            None => fenced("read_report", &answer),
+        Ok(match answer {
+            Read::Shown(view) => fenced("read_report", &view),
+            other => serde_json::to_string(&other).unwrap_or_default(),
         })
     }
 
@@ -645,7 +772,7 @@ impl ReportDesk {
         let answer = self.with_reader(reader, None, None, |state, caller| {
             let report = match self.readable(state, caller, &call.report) {
                 Ok(report) => report,
-                Err(refusal) => return refusal,
+                Err(refusal) => return Reply::Refused(refusal),
             };
             let now = state.clock.now() as f64;
             let parts = VerdictParts {
@@ -685,16 +812,19 @@ impl ReportDesk {
                 agent: &reader.agent,
             };
             match assessments::assess(state.intake.as_ref(), &assessment, &context) {
-                Ok(assessed) => json!({
-                    "assessed": assessed.assessment.as_ref().map(|each| each.verdict.as_str()),
-                    "report": assessed.id,
-                    "state": assessed.state.as_str(),
-                    "judgement": assessed
+                Ok(assessed) => Reply::Done(Assessed {
+                    assessed: assessed
+                        .assessment
+                        .as_ref()
+                        .map(|each| each.verdict.as_str().to_owned()),
+                    report: assessed.id.clone(),
+                    state: assessed.state.as_str(),
+                    judgement: assessed
                         .assessment
                         .as_ref()
                         .and_then(|each| each.judgement)
                         .map(|each| each.statement()),
-                    "note": assessed_note(&assessed),
+                    note: assessed_note(&assessed),
                 }),
                 Err(error) => refused(store_refusal(&error)),
             }
@@ -738,16 +868,16 @@ impl ReportDesk {
             let limits = state.intake.limits().reports.clone();
             match knowledge::search_reports(state.intake.as_ref(), caller, &rules, &query, &limits)
             {
-                Ok(found) => json!({
-                    "reports": found.hits.iter().map(knowledge::knowledge_brief).collect::<Vec<_>>(),
-                    "total": found.total,
+                Ok(found) => Reply::Done(Searched {
+                    reports: found.hits.iter().map(knowledge::knowledge_brief).collect(),
+                    total: found.total,
                 }),
                 Err(refusal) => refused(refusal.to_string()),
             }
         })?;
-        Ok(match answer.get("status") {
-            Some(_) => answer.to_string(),
-            None => fenced("reports", &answer),
+        Ok(match answer {
+            Reply::Refused(refused) => serde_json::to_string(&refused).unwrap_or_default(),
+            Reply::Done(found) => fenced("reports", &found),
         })
     }
 
@@ -758,23 +888,23 @@ impl ReportDesk {
         reader: &Reader,
         run: Option<String>,
         change: KnowledgeChange,
-    ) -> Result<Value, String> {
+    ) -> Result<Reply<Written>, String> {
         self.with_reader(reader, None, run, |state, caller| {
             let rules = ReportRules::new(&caller.settings, &caller.clearances);
             match knowledge::write_report(state.intake.as_ref(), caller, &rules, change) {
-                Ok(KnowledgeOutcome::Kept(done)) => json!({
-                    "filed": true,
-                    "id": done.report.id,
-                    "scope": done.report.scope.to_string(),
-                    "state": done.report.state.as_str(),
-                    "revision": done.report.revision,
+                Ok(KnowledgeOutcome::Kept(done)) => Reply::Done(Written::Kept {
+                    filed: true,
+                    id: done.report.id.clone(),
+                    scope: done.report.scope.to_string(),
+                    state: done.report.state.as_str(),
+                    revision: done.report.revision,
                 }),
-                Ok(KnowledgeOutcome::Proposed(proposal)) => json!({
-                    "filed": true,
-                    "id": proposal.id,
-                    "scope": proposal.scope.to_string(),
-                    "state": proposal.state.as_str(),
-                    "note": "it waits for a verdict from your Operation's charge or a person",
+                Ok(KnowledgeOutcome::Proposed(proposal)) => Reply::Done(Written::Proposed {
+                    filed: true,
+                    id: proposal.id.clone(),
+                    scope: proposal.scope.to_string(),
+                    state: proposal.state.as_str(),
+                    note: WAITS_FOR_VERDICT,
                 }),
                 Err(refusal) => refused(refusal.to_string()),
             }
@@ -789,20 +919,27 @@ impl ReportDesk {
         run: Option<String>,
         id: &str,
         revision: Option<u64>,
-    ) -> Result<Value, String> {
+    ) -> Result<Reply<Forgot>, String> {
         self.with_reader(reader, None, run, |state, caller| {
             let rules = ReportRules::new(&caller.settings, &caller.clearances);
             match knowledge::forget_report(state.intake.as_ref(), caller, &rules, id, revision) {
-                Ok(KnowledgeForgotten::Forgotten(gone)) => {
-                    json!({ "status": "forgotten", "id": gone.id })
-                }
-                Ok(KnowledgeForgotten::Retired(kept)) => {
-                    json!({ "status": "retired", "id": kept.id, "state": kept.state.as_str() })
-                }
-                Ok(KnowledgeForgotten::Proposed(proposal)) => json!({
-                    "status": "proposed",
-                    "id": proposal.id,
-                    "note": "it waits for a verdict from your Operation's charge or a person",
+                Ok(KnowledgeForgotten::Forgotten(gone)) => Reply::Done(Forgot {
+                    status: "forgotten",
+                    id: gone.id.clone(),
+                    state: None,
+                    note: None,
+                }),
+                Ok(KnowledgeForgotten::Retired(kept)) => Reply::Done(Forgot {
+                    status: "retired",
+                    id: kept.id.clone(),
+                    state: Some(kept.state.as_str()),
+                    note: None,
+                }),
+                Ok(KnowledgeForgotten::Proposed(proposal)) => Reply::Done(Forgot {
+                    status: "proposed",
+                    id: proposal.id.clone(),
+                    state: None,
+                    note: Some(WAITS_FOR_VERDICT),
                 }),
                 Err(refusal) => refused(refusal.to_string()),
             }
@@ -821,7 +958,7 @@ impl ReportDesk {
         let answer = self.with_reader(reader, None, None, |state, caller| {
             let report = match self.readable(state, caller, report) {
                 Ok(report) => report,
-                Err(refusal) => return refusal,
+                Err(refusal) => return Reply::Refused(refusal),
             };
             match assessments::reopen(
                 state.intake.as_ref(),
@@ -830,7 +967,10 @@ impl ReportDesk {
                 why,
                 state.clock.now() as f64,
             ) {
-                Ok(opened) => json!({ "reopened": opened.id, "state": opened.state.as_str() }),
+                Ok(opened) => Reply::Done(Reopened {
+                    reopened: opened.id.clone(),
+                    state: opened.state.as_str(),
+                }),
                 Err(error) => refused(store_refusal(&error)),
             }
         })?;
@@ -843,22 +983,22 @@ impl ReportDesk {
         state: &DaemonState,
         caller: &RunReader<'_>,
         id: &str,
-    ) -> Result<Report, Value> {
+    ) -> Result<Report, Refused> {
         let report = match state.intake.report(id) {
             Ok(Some(report)) => report,
-            Ok(None) | Err(_) => return Err(refused("no such report")),
+            Ok(None) | Err(_) => return Err(refusal("no such report")),
         };
         if self.m {
             // M's charge decides only what is proposed to the global scope.
             if report.scope != ReportScope::Global || !report.is_proposal() {
-                return Err(refused("no such report"));
+                return Err(refusal("no such report"));
             }
         } else if report.scope != ReportScope::Operation(caller.reader.operation.clone()) {
-            return Err(refused("no such report"));
+            return Err(refusal("no such report"));
         }
         let rules = ReportRules::new(&caller.settings, &caller.clearances);
         if sight(caller, &report, &rules) != ReportSight::Content {
-            return Err(refused(
+            return Err(refusal(
                 "you are not read in to this report, or not cleared for it",
             ));
         }
