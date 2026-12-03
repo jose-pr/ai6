@@ -11,11 +11,60 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use ai6::guatiao::Status;
 use ai6::guatiao::library::ProviderError;
-use serde_json::{Map, Value, json};
+use serde::de::{MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use ai6::RunOverlays;
 
 use crate::{Plan, internal, refuse};
+
+/// A harness document whose members keep their insertion order, including on replacement.
+#[derive(Debug, Clone)]
+pub(crate) struct Ordered<T>(pub(crate) Vec<(String, T)>);
+
+impl<T> Default for Ordered<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<T> Ordered<T> {
+    fn insert(&mut self, key: String, item: T) {
+        if let Some((_, held)) = self.0.iter_mut().find(|(name, _)| *name == key) {
+            *held = item;
+        } else {
+            self.0.push((key, item));
+        }
+    }
+}
+
+impl<T: Serialize> Serialize for Ordered<T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(self.0.iter().map(|(key, item)| (key, item)))
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Ordered<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Members<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Members<T> {
+            type Value = Ordered<T>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a JSON object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Ordered<T>, A::Error> {
+                let mut members = Ordered::default();
+                while let Some((key, item)) = map.next_entry()? {
+                    members.insert(key, item);
+                }
+                Ok(members)
+            }
+        }
+        deserializer.deserialize_map(Members(std::marker::PhantomData))
+    }
+}
 
 const AGENT_DESCRIPTION: &str = "An AI6 Agent's Run, with the tools AI6 chose for it.";
 
@@ -37,7 +86,7 @@ impl RunFiles {
         working_directory: &str,
         plan: &Plan,
         mcp_timeout_secs: i64,
-        hooks: Option<&Value>,
+        hooks: Option<&impl Serialize>,
         context: &str,
         overlays: &RunOverlays,
     ) -> Result<Self, ProviderError> {
@@ -68,11 +117,14 @@ impl RunFiles {
             let config = mcp_config(plan, mcp_timeout_secs)?;
             write_private(
                 &dot_agents.join("mcp_config.json"),
-                config.to_string().as_bytes(),
+                &serde_json::to_vec(&config).map_err(internal)?,
             )?;
         }
         if let Some(hooks) = hooks {
-            write_private(&dot_agents.join("hooks.json"), hooks.to_string().as_bytes())?;
+            write_private(
+                &dot_agents.join("hooks.json"),
+                &serde_json::to_vec(hooks).map_err(internal)?,
+            )?;
         }
         files.skills = copy_skills(root, &unique, overlays)?;
         Ok(files)
@@ -169,6 +221,34 @@ fn agent_file(name: &str, plan: &Plan, context: &str) -> String {
 /// The prefix of the Theater tools' environment variables.
 const THEATER_PREFIX: &str = "AI6_THEATER_MCP";
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct McpConfig {
+    mcp_servers: Ordered<McpServer>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct McpServer {
+    server_url: String,
+    headers: McpHeaders,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timeout_seconds: Option<TimeoutSeconds>,
+}
+
+#[derive(Serialize)]
+struct McpHeaders {
+    #[serde(rename = "Authorization")]
+    authorization: String,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum TimeoutSeconds {
+    Operator(i64),
+    Theater(u64),
+}
+
 /// Seconds agy waits for a Theater tool call (its own limit is 180 s, which would end a longer
 /// `theater_run`): the Station's `AI6_THEATER_MCP_TIMEOUT_MS`, rounded up.
 fn theater_timeout_secs(plan: &Plan) -> Option<u64> {
@@ -183,26 +263,30 @@ fn theater_timeout_secs(plan: &Plan) -> Option<u64> {
 /// agy's `mcp_config.json`, which expands no `${VARIABLE}` in a URL or a header (agy 1.4.12 sent the
 /// text as written), so it holds the values. A positive `mcp_timeout_secs` applies to every
 /// server and is the operator's choice; at 0 the Theater server gets the Station's own timeout.
-fn mcp_config(plan: &Plan, timeout_secs: i64) -> Result<Value, ProviderError> {
-    let mut servers = Map::new();
+fn mcp_config(plan: &Plan, timeout_secs: i64) -> Result<McpConfig, ProviderError> {
+    let mut mcp_servers = Ordered::default();
     for (name, prefix) in &plan.servers {
         let url = plan_value(plan, prefix, "URL")?;
         let token = plan_value(plan, prefix, "TOKEN")?;
-        let mut server = json!({
-            "serverUrl": url,
-            "headers": { "Authorization": format!("Bearer {token}") },
-        });
-        if timeout_secs != 0 {
-            server["timeoutSeconds"] = json!(timeout_secs);
-        } else if let Some(seconds) = (prefix == THEATER_PREFIX)
-            .then(|| theater_timeout_secs(plan))
-            .flatten()
-        {
-            server["timeoutSeconds"] = json!(seconds);
-        }
-        servers.insert(name.clone(), server);
+        let timeout_seconds = if timeout_secs != 0 {
+            Some(TimeoutSeconds::Operator(timeout_secs))
+        } else if prefix == THEATER_PREFIX {
+            theater_timeout_secs(plan).map(TimeoutSeconds::Theater)
+        } else {
+            None
+        };
+        mcp_servers.insert(
+            name.clone(),
+            McpServer {
+                server_url: url,
+                headers: McpHeaders {
+                    authorization: format!("Bearer {token}"),
+                },
+                timeout_seconds,
+            },
+        );
     }
-    Ok(json!({ "mcpServers": servers }))
+    Ok(McpConfig { mcp_servers })
 }
 
 fn plan_value(plan: &Plan, prefix: &str, part: &str) -> Result<String, ProviderError> {
