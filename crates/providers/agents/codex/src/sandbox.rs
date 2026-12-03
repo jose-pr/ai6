@@ -20,9 +20,9 @@ use ai6::directorates::section_00::assistant::SCRIPT_ENVIRONMENT;
 use ai6::directorates::section_00::programs::{
     canonical, find_program, path_text, program_dirs, station_paths, variable,
 };
-use serde_json::Value;
 
 use crate::CodexConfig;
+use crate::policy::{ConfigRead, ThreadPermissions};
 use crate::tools::CONFIG_ENVIRONMENT;
 
 /// The permission profile an assistant's scripts run under.
@@ -94,96 +94,16 @@ impl Profile {
     /// with `-c` and applies `shell_environment_policy.set` to the variables kept (measured with
     /// Codex 0.164.0: a user's `network.enabled = true` let scripts reach loopback and the
     /// internet). `Err` names what differs.
-    pub(crate) fn check_config(&self, result: &Value) -> Result<(), String> {
-        let config = result.get("config").unwrap_or(&Value::Null);
-        let mut found = Vec::new();
-        match config.get("default_permissions") {
-            Some(Value::String(name)) if name == PROFILE => {}
-            other => found.push(format!("default_permissions is {}", shown(other))),
-        }
-        match config
-            .pointer(&format!("/permissions/{PROFILE}"))
-            .and_then(Value::as_object)
-        {
-            None => found.push(format!("permissions.{PROFILE} is missing")),
-            Some(profile) => {
-                for (key, value) in profile {
-                    if key == "filesystem" {
-                        found.extend(self.filesystem_changes(value));
-                    } else if !value.is_null() {
-                        found.push(format!("permissions.{PROFILE}.{key} is {value}"));
-                    }
-                }
-            }
-        }
-        match config
-            .get("shell_environment_policy")
-            .and_then(Value::as_object)
-        {
-            None => found.push("shell_environment_policy is missing".to_owned()),
-            Some(policy) => {
-                for (key, value) in policy {
-                    let expected = if key == "include_only" {
-                        serde_json::json!(SCRIPT_ENVIRONMENT)
-                    } else {
-                        Value::Null
-                    };
-                    if *value != expected {
-                        found.push(format!("shell_environment_policy.{key} is {value}"));
-                    }
-                }
-            }
-        }
+    pub(crate) fn check_config(&self, result: &ConfigRead) -> Result<(), String> {
+        let mut found = result.profile_changes(PROFILE, &self.rules);
+        found.extend(result.environment_changes());
         changed(found)
     }
 
-    /// The entries of the effective `filesystem` table that differ from these rules.
-    fn filesystem_changes(&self, table: &Value) -> Vec<String> {
-        let Some(table) = table.as_object() else {
-            return vec![format!("permissions.{PROFILE}.filesystem is {table}")];
-        };
-        let expected: BTreeMap<&str, &str> = self
-            .rules
-            .iter()
-            .map(|(key, access)| (key.as_str(), *access))
-            .collect();
-        let mut found: Vec<String> = table
-            .iter()
-            .filter(|(key, value)| {
-                !value.is_null() && value.as_str() != expected.get(key.as_str()).copied()
-            })
-            .map(|(key, value)| format!("permissions.{PROFILE}.filesystem has {key:?} = {value}"))
-            .collect();
-        found.extend(
-            expected
-                .keys()
-                .filter(|key| table.get(**key).is_none_or(Value::is_null))
-                .map(|key| format!("permissions.{PROFILE}.filesystem lacks {key:?}")),
-        );
-        found
+    /// Checks the permission profile and network access reported for a new or resumed thread.
+    pub(crate) fn check_thread(&self, result: &ThreadPermissions) -> Result<(), String> {
+        changed(result.changes(PROFILE))
     }
-
-    /// Checks the thread `thread/start` or `thread/resume` answered with: it runs in
-    /// [`PROFILE`] (`activePermissionProfile`) and its sandbox has no network.
-    pub(crate) fn check_thread(&self, result: &Value) -> Result<(), String> {
-        let mut found = Vec::new();
-        match result.pointer("/activePermissionProfile/id") {
-            Some(Value::String(name)) if name == PROFILE => {}
-            other => found.push(format!(
-                "the thread's permission profile is {}",
-                shown(other)
-            )),
-        }
-        if result.pointer("/sandbox/networkAccess") == Some(&Value::Bool(true)) {
-            found.push("the thread's sandbox has network access".to_owned());
-        }
-        changed(found)
-    }
-}
-
-/// `value` as JSON, or `missing`.
-fn shown(value: Option<&Value>) -> String {
-    value.map_or_else(|| "missing".to_owned(), Value::to_string)
 }
 
 /// `Err` naming `found`, unless it is empty.
@@ -562,7 +482,10 @@ mod tree {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::appserver::JsonObject;
     use ai6::directorates::section_00::programs::{STATION_CONFIG_ROOTS, denied_station_paths};
+    use serde::Deserialize;
+    use serde_json::Value;
 
     fn parsed(argv: &[String], key: &str) -> toml::Value {
         let pair = argv
@@ -739,28 +662,61 @@ mod tests {
         }
     }
 
+    fn config(input: &Value) -> ConfigRead {
+        JsonObject::<ConfigRead>::deserialize(input)
+            .map(|object| object.0)
+            .unwrap_or_default()
+    }
+
+    fn thread(input: &Value) -> ThreadPermissions {
+        JsonObject::<ThreadPermissions>::deserialize(input)
+            .map(|object| object.0)
+            .unwrap_or_default()
+    }
+
     fn json(text: &str) -> Value {
         serde_json::from_str(text).unwrap()
     }
 
     #[test]
+    fn effective_scripts_policy_is_fixed() {
+        let profile = fixture_profile();
+        let mut text = String::new();
+        for input in [CONFIG_READ, CONFIG_READ_MERGED, CONFIG_READ_ENV_SET, "null"] {
+            text.push_str(&format!(
+                "{:?}\n",
+                profile.check_config(&config(&json(input)))
+            ));
+        }
+        for input in [THREAD_START, THREAD_START_MERGED, "null"] {
+            text.push_str(&format!(
+                "{:?}\n",
+                profile.check_thread(&thread(&json(input)))
+            ));
+        }
+        crate::fixed_tests::golden("scripts-policy.txt", &text);
+    }
+
+    #[test]
     fn a_users_configuration_merged_into_the_scripts_profile_is_refused() {
         let profile = fixture_profile();
-        assert_eq!(profile.check_config(&json(CONFIG_READ)), Ok(()));
-        assert_eq!(profile.check_thread(&json(THREAD_START)), Ok(()));
+        assert_eq!(profile.check_config(&config(&json(CONFIG_READ))), Ok(()));
+        assert_eq!(profile.check_thread(&thread(&json(THREAD_START))), Ok(()));
 
-        let merged = profile.check_config(&json(CONFIG_READ_MERGED)).unwrap_err();
+        let merged = profile
+            .check_config(&config(&json(CONFIG_READ_MERGED)))
+            .unwrap_err();
         assert!(
             merged.contains("filesystem has \"/\" = \"write\"")
                 && merged.contains("permissions.ai6_assistant.network is"),
             "{merged}"
         );
-        let thread = profile
-            .check_thread(&json(THREAD_START_MERGED))
+        let thread_error = profile
+            .check_thread(&thread(&json(THREAD_START_MERGED)))
             .unwrap_err();
-        assert!(thread.contains("network access"), "{thread}");
+        assert!(thread_error.contains("network access"), "{thread_error}");
         let set = profile
-            .check_config(&json(CONFIG_READ_ENV_SET))
+            .check_config(&config(&json(CONFIG_READ_ENV_SET)))
             .unwrap_err();
         assert!(set.contains("shell_environment_policy.set is"), "{set}");
 
@@ -770,15 +726,15 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("/usr");
-        let found = profile.check_config(&other).unwrap_err();
+        let found = profile.check_config(&config(&other)).unwrap_err();
         assert!(
             found.contains("default_permissions is \"wide\"") && found.contains("lacks \"/usr\""),
             "{found}"
         );
         let mut unprofiled = json(THREAD_START);
         unprofiled["activePermissionProfile"] = Value::Null;
-        assert!(profile.check_thread(&unprofiled).is_err());
-        assert!(profile.check_config(&Value::Null).is_err());
+        assert!(profile.check_thread(&thread(&unprofiled)).is_err());
+        assert!(profile.check_config(&config(&Value::Null)).is_err());
     }
 
     #[test]

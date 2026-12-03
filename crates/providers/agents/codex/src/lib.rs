@@ -7,6 +7,7 @@ ai6::guatiao::providers!(CodexHandler);
 
 mod appserver;
 mod loadout;
+mod policy;
 mod sandbox;
 mod terminal;
 mod tools;
@@ -44,8 +45,8 @@ use ai6::{
     SessionChange, SessionCommand, Spend, UsageReport, UsageSource, UsageSupport, infer_limit,
 };
 use appserver::{
-    CommandInput, Details, Empty, Initialize, Item, Message, Notification, OfThread, Request,
-    ThreadConfig, ThreadList, ThreadPolicy, WINDOWS, Window,
+    CommandInput, Details, Empty, Initialize, Item, JsonObject, Message, Notification, OfThread,
+    Request, ThreadConfig, ThreadList, ThreadPolicy, WINDOWS, Window,
 };
 use coqui_acp_codex::harness::PlainSpawn;
 use coqui_acp_codex::harness::event::{Content, Event as CodexEvent, Outcome, PermissionRequest};
@@ -54,6 +55,7 @@ use coqui_acp_codex::{
     ClientInfo, CodexLaunch, CodexSession as AppServer, CodexSettings, Error as CodexError,
     ThreadStart,
 };
+use policy::{ConfigRead, ThreadPermissions};
 use serde::Deserialize;
 use serde_json::Value;
 #[cfg(test)]
@@ -947,14 +949,13 @@ fn open(opening: Opening<'_>) -> Result<CodexRun, ProviderError> {
     if let Some(profile) = profile {
         let (config_check, thread_check) = (profile.clone(), profile.clone());
         settings.check_config = Some(Arc::new(move |result| {
-            config_check
-                .check_config(result)
-                .map_err(|found| found.to_string())
+            let result = JsonObject::<ConfigRead>::deserialize(result).map(|object| object.0);
+            config_check.check_config(&result.unwrap_or_default())
         }));
         settings.check_thread = Some(Arc::new(move |result| {
-            thread_check
-                .check_thread(result)
-                .map_err(|found| found.to_string())
+            let result =
+                JsonObject::<ThreadPermissions>::deserialize(result).map(|object| object.0);
+            thread_check.check_thread(&result.unwrap_or_default())
         }));
     }
     if let Some(profile) = loadout.profile.clone() {
