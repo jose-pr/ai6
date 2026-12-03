@@ -307,4 +307,79 @@ mod tests {
         assert!(!echoes.take(b"{\"n\":0}"), "the oldest line was forgotten");
         assert!(echoes.take(format!("{{\"n\":{ECHOES}}}").as_bytes()));
     }
+
+    /// A program on the real `pty` provider that echoes each line it reads, ended `\r\n` as a
+    /// terminal that renders its input does, and then writes a line of its own.
+    #[cfg(unix)]
+    #[test]
+    fn a_pty_program_that_echoes_a_written_line_has_the_echo_dropped() {
+        use ai6::directorates::q::terminal::TerminalBridge;
+        use ai6::station::limits::TerminalOutputLimits;
+        use ai6::station::plugins::Plugins;
+        use std::io::BufRead;
+
+        const SCRIPT: &str = r#"n=0; while IFS= read -r line; do n=$((n+1)); printf '%s\r\n' "$line"; printf '{"own":%s}\n' "$n"; done"#;
+        // The provider is loaded as a plugin from beside the test binary, as the Station does: two
+        // providers cannot be linked into one binary.
+        let beside = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_owned();
+        let configs = std::collections::BTreeMap::from([(
+            "pty".to_owned(),
+            ai6::ChosenSettings::from_serde(&serde_json::json!({ "allow_root": true })).unwrap(),
+        )]);
+        let provider = Plugins::scan(&[beside])
+            .with_provider_configs(configs)
+            .terminal("pty", None)
+            .expect("the pty terminal provider is built beside the test binary");
+        let terminal = TerminalBridge::agent_terminal(provider);
+        let link = Arc::new(Link::default());
+        let spawn = TerminalSpawn {
+            terminal,
+            environment: Default::default(),
+            limits: TerminalOutputLimits::default(),
+            link: Arc::clone(&link),
+        };
+        let launch = Launch::new("/bin/sh").arg("-c").arg(SCRIPT);
+        let spawned = spawn.spawn(&launch).expect("the pty starts the program");
+        let Spawned {
+            mut stdin,
+            stdout,
+            process,
+            ..
+        } = spawned;
+        let done = Arc::new(AtomicBool::new(false));
+        let watchdog = {
+            let (done, link) = (Arc::clone(&done), Arc::clone(&link));
+            std::thread::spawn(move || {
+                for _ in 0..300 {
+                    if done.load(Ordering::Acquire) {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                link.kill();
+            })
+        };
+        let mut stdout = io::BufReader::new(stdout);
+        let written = [
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"a\nb \u001b é \"q\""}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":"second"}}"#,
+        ];
+        for (number, line) in written.iter().enumerate() {
+            stdin.write_all(format!("{line}\n").as_bytes()).unwrap();
+            let mut read = String::new();
+            stdout.read_line(&mut read).unwrap();
+            assert_eq!(
+                read.trim_end(),
+                format!("{{\"own\":{}}}", number + 1),
+                "the echo of {line} was dropped and only the program's own line read"
+            );
+        }
+        done.store(true, Ordering::Release);
+        let _ = process.kill();
+        watchdog.join().unwrap();
+    }
 }

@@ -35,4 +35,7 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 ai6 = { path = "../../../ai6", features = ["daemon"] }
+# Built beside the test binaries and loaded as a plugin, never linked: a second provider in one
+# binary defines the same library entry symbols.
+ai6-terminal-pty = { path = "../../terminals/pty" }
 toml.workspace = true
