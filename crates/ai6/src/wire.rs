@@ -21,6 +21,7 @@ pub mod keys;
 pub mod notes;
 mod opaque_json;
 pub mod purge;
+pub mod login;
 pub mod secrets;
 pub mod pairing;
 pub mod reviews;

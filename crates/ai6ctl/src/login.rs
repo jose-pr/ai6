@@ -6,11 +6,14 @@
 use std::io::{BufRead as _, Write as _};
 use std::path::PathBuf;
 
+use ai6::wire::login::{
+    FactorBegun, FactorCode, FactorState, IssuedAccessToken, LoginRequest, SignInStep,
+};
 use clap::{Args, Subcommand};
 use reqwest::{Client, Method, StatusCode, Url};
-use serde_json::{Value, json};
+use serde::Deserialize;
 
-use crate::access::{exchange, list, text, url};
+use crate::access::{exchange_typed, exchange_unit, url};
 use crate::plain;
 
 /// The environment variable that holds the password, instead of a prompt.
@@ -72,7 +75,11 @@ fn read_line(prompt: &str) -> Result<String, String> {
     Ok(line)
 }
 
-async fn post(client: &Client, server: &Url, body: &Value) -> Result<(StatusCode, Value), String> {
+async fn post(
+    client: &Client,
+    server: &Url,
+    body: &LoginRequest,
+) -> Result<(StatusCode, Vec<u8>), String> {
     let mut url = server.clone();
     url.set_path("/v1/auth/login");
     let response = client
@@ -82,15 +89,23 @@ async fn post(client: &Client, server: &Url, body: &Value) -> Result<(StatusCode
         .await
         .map_err(|error| crate::contact_failure(&error))?;
     let status = response.status();
-    let value: Value = response.json().await.unwrap_or(Value::Null);
-    Ok((status, value))
+    let body = response
+        .bytes()
+        .await
+        .map(|bytes| bytes.to_vec())
+        .unwrap_or_default();
+    Ok((status, body))
 }
 
-fn refused(status: StatusCode, value: &Value) -> String {
-    let reason = value
-        .get("error")
-        .and_then(Value::as_str)
-        .map_or_else(String::new, |reason| format!(": {}", plain(reason)));
+fn refused(status: StatusCode, body: &[u8]) -> String {
+    #[derive(Deserialize)]
+    struct Refusal {
+        error: Option<String>,
+    }
+    let reason = serde_json::from_slice::<Refusal>(body)
+        .ok()
+        .and_then(|refusal| refusal.error)
+        .map_or_else(String::new, |reason| format!(": {}", plain(&reason)));
     format!("Universal Exports returned HTTP {status}{reason}")
 }
 
@@ -105,19 +120,26 @@ pub(crate) async fn login(client: &Client, server: &Url, args: LoginArgs) -> Res
         (None, Ok(secret)) if !secret.is_empty() => secret,
         _ => read_line("Password: ")?,
     };
-    let (mut status, mut value) = post(
+    let (mut status, mut body) = post(
         client,
         server,
-        &json!({"name": args.name, "secret": secret}),
+        &LoginRequest {
+            name: args.name,
+            secret,
+            ..LoginRequest::default()
+        },
     )
     .await?;
     let mut first_code = std::env::var(CODE_ENV).ok().filter(|code| !code.is_empty());
     while status == StatusCode::ACCEPTED {
-        let pending = value["pending"]
-            .as_str()
-            .ok_or("the gateway asked for another step without a pending sign-in")?
-            .to_owned();
-        let offered = list(&value["methods"]);
+        let step: SignInStep = serde_json::from_slice(&body)
+            .map_err(|_| "the gateway asked for another step without a pending sign-in")?;
+        let offered = step
+            .methods
+            .iter()
+            .map(|method| plain(method))
+            .collect::<Vec<_>>()
+            .join(",");
         let method = if args.recovery {
             "recovery_code"
         } else {
@@ -136,19 +158,24 @@ pub(crate) async fn login(client: &Client, server: &Url, args: LoginArgs) -> Res
                 "Code: "
             })?,
         };
-        (status, value) = post(
+        (status, body) = post(
             client,
             server,
-            &json!({"pending": pending, "method": method, "secret": code}),
+            &LoginRequest {
+                pending: Some(step.pending),
+                method: Some(method.to_owned()),
+                secret: code,
+                ..LoginRequest::default()
+            },
         )
         .await?;
     }
     if status != StatusCode::CREATED {
-        return Err(refused(status, &value));
+        return Err(refused(status, &body));
     }
-    let token = value["token"]
-        .as_str()
-        .ok_or("the gateway issued no token")?;
+    let issued: IssuedAccessToken =
+        serde_json::from_slice(&body).map_err(|_| "the gateway issued no token")?;
+    let token = issued.token.as_str();
     match args.output {
         Some(path) => {
             let mut options = std::fs::OpenOptions::new();
@@ -178,33 +205,33 @@ pub(crate) async fn run(
 ) -> Result<(), String> {
     match command {
         FactorsCommand::Status => {
-            let view = exchange(
+            let view: FactorState = exchange_typed(
                 client,
                 token,
                 Method::GET,
                 url(server, &["factors"])?,
                 None,
-                None,
+                None::<&()>,
             )
             .await?;
-            println!("configured\t{}", view["configured"]);
-            println!("enrolled\t{}", view["enrolled"]);
-            println!("enrolling\t{}", view["enrolling"]);
-            println!("may enrol\t{}", view["may_enrol"]);
+            println!("configured\t{}", view.configured);
+            println!("enrolled\t{}", view.enrolled);
+            println!("enrolling\t{}", view.enrolling);
+            println!("may enrol\t{}", view.may_enrol);
         }
         FactorsCommand::Enrol => {
-            let begun = exchange(
+            let begun: FactorBegun = exchange_typed(
                 client,
                 token,
                 Method::POST,
                 url(server, &["factors", "totp"])?,
                 None,
-                None,
+                None::<&()>,
             )
             .await?;
-            println!("{}", text(&begun["uri"]));
-            for code in begun["recovery_codes"].as_array().into_iter().flatten() {
-                println!("recovery\t{}", text(code));
+            println!("{}", plain(&begun.uri));
+            for code in &begun.recovery_codes {
+                println!("recovery\t{}", plain(code));
             }
             eprintln!("shown once; then run `ai6ctl factors confirm` and enter the app's code");
         }
@@ -213,25 +240,26 @@ pub(crate) async fn run(
                 Some(code) => code,
                 None => read_line("Code: ")?,
             };
-            exchange(
+            exchange_unit(
                 client,
                 token,
                 Method::POST,
                 url(server, &["factors", "totp", "confirm"])?,
-                None,
-                Some(json!({"code": code})),
+                Some(&FactorCode {
+                    code,
+                    pending: None,
+                }),
             )
             .await?;
             println!("second factor enrolled");
         }
         FactorsCommand::Reset { person } => {
-            exchange(
+            exchange_unit(
                 client,
                 token,
                 Method::DELETE,
                 url(server, &["access", "factors", &person])?,
-                None,
-                None,
+                None::<&()>,
             )
             .await?;
             println!("{}: second factor removed", plain(&person));

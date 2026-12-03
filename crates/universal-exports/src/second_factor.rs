@@ -14,6 +14,7 @@ use ai6::directorates::m::access::{
     Person, SignInContext, SignInDecision, methods as method_words, purposes,
 };
 use ai6::guatiao::Status;
+use ai6::wire::login::{FactorBegun, FactorCode, FactorState, SignInStep};
 use ai6::{
     AccountPut, Accounts, Attempt, CONFIG_ACCOUNTS, Lookup, ProviderConfig, RegistryBackend,
     SignInFactor, Verdict,
@@ -217,7 +218,11 @@ fn method_names(decision: &SignInDecision) -> Vec<String> {
 fn next_step(token: &str, methods: Vec<String>, seconds: f64) -> Response {
     let mut response = (
         StatusCode::ACCEPTED,
-        Json(json!({"pending": token, "methods": methods, "expires_in": seconds})),
+        Json(SignInStep {
+            pending: token.to_owned(),
+            methods,
+            expires_in: seconds,
+        }),
     )
         .into_response();
     response
@@ -688,22 +693,6 @@ fn factors_of(gateway: &Gateway) -> Result<Arc<dyn Accounts>, ApiError> {
         .ok_or_else(ApiError::not_found)
 }
 
-/// What beginning an enrolment answers; shown once and kept nowhere as itself.
-#[derive(Serialize)]
-pub(crate) struct Begun {
-    /// The `otpauth://` link, to show as a QR code.
-    uri: String,
-    recovery_codes: Vec<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Code {
-    code: String,
-    #[serde(default)]
-    pending: Option<String>,
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Held {
@@ -856,7 +845,7 @@ async fn begin(
         .secret
         .ok_or(AdminError::Api(ApiError::internal()))?;
     Ok(no_store(
-        Json(Begun {
+        Json(FactorBegun {
             uri,
             recovery_codes: outcome.codes.unwrap_or_default(),
         })
@@ -918,19 +907,6 @@ async fn end_logins(
     let (registry, person_id) = (registry(gateway)?, person_id.to_owned());
     blocking(move || registry.revoke_person_logins(&person_id, &keep)).await?;
     Ok(())
-}
-
-/// What `GET /v1/user/factors` says of the signed-in person.
-#[derive(Serialize)]
-pub(crate) struct FactorState {
-    /// Whether a one-time code provider is configured.
-    configured: bool,
-    /// Whether the person has a confirmed one-time code factor.
-    enrolled: bool,
-    /// Whether an enrolment waits for its first code.
-    enrolling: bool,
-    /// Whether the sign-in policy lets this sign-in set up a factor.
-    may_enrol: bool,
 }
 
 /// `GET /v1/user/factors`.
@@ -1039,7 +1015,7 @@ pub(crate) async fn confirm_enrolment(
     State(gateway): State<Gateway>,
     connection: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
-    Json(body): Json<Code>,
+    Json(body): Json<FactorCode>,
 ) -> Result<Response, AdminError> {
     code_shaped(&body.code)?;
     let (signed, accounts, _) = enrolling_person(&gateway, connection, &headers).await?;
@@ -1142,7 +1118,7 @@ pub(crate) async fn confirm_first(
     State(gateway): State<Gateway>,
     connection: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
-    Json(body): Json<Code>,
+    Json(body): Json<FactorCode>,
 ) -> Result<Response, AdminError> {
     code_shaped(&body.code)?;
     let token = body

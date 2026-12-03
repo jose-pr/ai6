@@ -58,7 +58,6 @@ crates/ai6/src/station/server/usage_reads.rs	2	1	0	0	0	0
 crates/ai6ctl/src/access.rs	0	5	0	0	0	0
 crates/ai6ctl/src/attach.rs	0	7	1	0	0	0
 crates/ai6ctl/src/compartments.rs	9	4	0	0	0	0
-crates/ai6ctl/src/login.rs	3	6	0	0	1	0
 crates/ai6ctl/src/main.rs	37	24	2	0	0	0
 crates/ai6ctl/src/quartermaster.rs	2	5	0	0	0	0
 crates/ai6ctl/src/reports.rs	8	8	0	0	1	0
@@ -85,7 +84,7 @@ crates/universal-exports/src/purge.rs	1	0	0	0	0	0
 crates/universal-exports/src/refused.rs	1	1	0	0	0	0
 crates/universal-exports/src/reports.rs	0	2	0	0	0	0
 crates/universal-exports/src/run_attach.rs	5	2	0	0	0	0
-crates/universal-exports/src/second_factor.rs	2	0	0	0	0	0
+crates/universal-exports/src/second_factor.rs	1	0	0	0	0	0
 crates/universal-exports/src/source_reads.rs	4	0	0	0	0	0
 crates/universal-exports/src/station_auth.rs	1	0	0	0	0	0
 crates/universal-exports/src/stations_pairing.rs	4	3	0	0	2	0

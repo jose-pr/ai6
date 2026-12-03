@@ -100,6 +100,7 @@ mod unstarted_tests;
 mod verdicts;
 
 use ai6::TimelineDetailKey;
+use ai6::wire::login::{IssuedAccessToken, LoginRequest};
 use core::future::Future;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -4220,38 +4221,6 @@ async fn health() -> StatusCode {
 struct IssueAccessTokenRequest {
     person_id: String,
     ttl_seconds: u64,
-}
-
-#[derive(Clone, Deserialize)]
-struct LoginRequest {
-    #[serde(default)]
-    name: String,
-    #[serde(default)]
-    secret: String,
-    /// The pending sign-in a next step belongs to, as `202` gave it.
-    #[serde(default)]
-    pending: Option<String>,
-    /// The method a next step is presented as: `totp`, `recovery_code`, `proxy` or `password`.
-    #[serde(default)]
-    method: Option<String>,
-    #[serde(default)]
-    ttl_seconds: Option<u64>,
-    /// `false` asks a browser's sign-in not to get a session cookie.
-    #[serde(default)]
-    session_cookie: Option<bool>,
-}
-
-#[derive(Serialize)]
-struct IssuedAccessToken {
-    token_id: String,
-    token: String,
-    expires_at: f64,
-    /// Seconds it has left, so a client schedules by this rather than by its own clock.
-    expires_in: f64,
-    /// When renewing stops ([`session_end`]).
-    ends_at: Option<f64>,
-    /// When the sign-in goes idle without another renewal; `None` with no idle limit.
-    idle_ends_at: Option<f64>,
 }
 
 /// What `POST /v1/auth/renew` answers: the token's times, and no secret.
