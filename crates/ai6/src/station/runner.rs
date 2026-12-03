@@ -1436,9 +1436,7 @@ mod tests {
                 close_on_drop: false,
                 ..AcpOptions::default()
             };
-            options
-                .meta
-                .insert(LAUNCH_META_KEY.to_owned(), launch.to_value());
+            options.meta.start(launch);
             options
         }
 
@@ -1499,7 +1497,7 @@ mod tests {
                 json!({"jsonrpc":"2.0","id":2,"method":"authenticate","params":{
                     "methodId": RUNNER_TOKEN_METHOD, "_meta":{"token":token}}}),
                 json!({"jsonrpc":"2.0","id":3,"method":"session/new","params":{
-                    "cwd":".", "mcpServers":[], "_meta":{LAUNCH_META_KEY:launch.to_value()}}}),
+                    "cwd":".", "mcpServers":[], "_meta":{LAUNCH_META_KEY:serde_json::to_value(&launch).unwrap()}}}),
                 json!({"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{
                     "sessionId":"fixture", "prompt":[{"type":"text","text":"finish"}]}}),
             ];
@@ -1602,12 +1600,10 @@ mod tests {
                 prompt: Some("work".to_owned()),
                 ..AcpOptions::default()
             };
-            bare.meta.insert(
-                LAUNCH_META_KEY.to_owned(),
+            bare.meta.start(
                 LaunchMeta::from_start(&start_request("k2"))
                     .with_handler(HandlerSpec::defaults("stream-agent"))
-                    .with_key("k2")
-                    .to_value(),
+                    .with_key("k2"),
             );
             let bare_error = AcpRun::connect(refused, bare, None).err().unwrap();
             (error.to_string(), bare_error.to_string(), probe)

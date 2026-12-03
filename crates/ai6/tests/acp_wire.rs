@@ -187,10 +187,7 @@ fn options_for(start: &AgentStart) -> AcpOptions {
         prompt: Some(start.prompt.clone()),
         ..AcpOptions::default()
     };
-    options.meta.insert(
-        LAUNCH_META_KEY.to_owned(),
-        LaunchMeta::from_start(start).to_value(),
-    );
+    options.meta.start(LaunchMeta::from_start(start));
     options
 }
 
@@ -329,7 +326,7 @@ fn typed_boundary_facade_fixture() {
     facade.serve(agent_end);
     let mut begun = start();
     begun.environment.clear();
-    let launch = LaunchMeta::from_start(&begun).to_value();
+    let launch = serde_json::to_value(LaunchMeta::from_start(&begun)).unwrap();
     let new = json!({"cwd": "/work", "mcpServers": [], "_meta": {LAUNCH_META_KEY: launch}});
     let seen = Arc::new(Mutex::new(Vec::new()));
     let notifications = seen.clone();
@@ -443,7 +440,7 @@ fn a_cancel_answers_the_waiting_prompt_cancelled() {
     let (agent_end, client_end) = duplex();
     facade.serve(agent_end);
     let begun = start();
-    let meta = LaunchMeta::from_start(&begun).to_value();
+    let meta = serde_json::to_value(LaunchMeta::from_start(&begun)).unwrap();
     let answer = futures::executor::block_on(async {
         Client
             .builder()
@@ -523,10 +520,7 @@ fn a_run_resumes_through_the_facade() {
         resume: Some("provider-9".to_owned()),
         ..AcpOptions::default()
     };
-    options.meta.insert(
-        LAUNCH_META_KEY.to_owned(),
-        ResumeMeta::from_resume(&resume).to_value(),
-    );
+    options.meta.resume(ResumeMeta::from_resume(&resume));
     let (agent_end, client_end) = duplex();
     facade.serve(agent_end);
     let run = AcpRun::connect(client_end, options, None).unwrap();
@@ -960,9 +954,11 @@ fn model_and_effort_use_the_agents_options() {
 #[test]
 fn an_agent_without_http_mcp_refuses_a_run_that_needs_it() {
     let mut options = external("go");
-    options.mcp_servers.push(
-        json!({"type": "http", "name": "cables", "url": "http://127.0.0.1:1/mcp", "headers": []}),
-    );
+    use agent_client_protocol::schema::v1::{McpServer, McpServerHttp};
+    options.mcp_servers.push(McpServer::Http(McpServerHttp::new(
+        "cables",
+        "http://endpoint.invalid/mcp",
+    )));
     let (run, _) = connect_agent(Script::default(), options);
     let error = run.err().expect("refused");
     assert!(error.to_string().contains("MCP"), "{error}");
@@ -1198,7 +1194,7 @@ fn a_restricted_run_ends_when_a_tool_runs_without_asking() {
 fn launch_meta_round_trips_and_never_prints_the_environment() {
     let begun = start();
     let meta = LaunchMeta::from_start(&begun);
-    let sent: LaunchMeta = serde_json::from_value(meta.to_value()).unwrap();
+    let sent: LaunchMeta = serde_json::from_value(serde_json::to_value(&meta).unwrap()).unwrap();
     assert_eq!(sent, meta);
     assert_eq!(
         sent.into_start(begun.prompt.clone(), begun.working_directory.clone()),
@@ -1226,7 +1222,7 @@ fn launch_meta_round_trips_and_never_prints_the_environment() {
         loadout: Default::default(),
     });
     assert!(!format!("{resume:?}").contains("hunter2-secret"));
-    let back: ResumeMeta = serde_json::from_value(resume.to_value()).unwrap();
+    let back: ResumeMeta = serde_json::from_value(serde_json::to_value(&resume).unwrap()).unwrap();
     assert_eq!(back, resume);
 }
 
@@ -1248,7 +1244,7 @@ fn elicit_once(
         requests: Mutex::new(Vec::new()),
     });
     let for_requests = seen.clone();
-    let meta = LaunchMeta::from_start(&start()).to_value();
+    let meta = serde_json::to_value(LaunchMeta::from_start(&start())).unwrap();
     let outcome = futures::executor::block_on(async {
         Client
             .builder()

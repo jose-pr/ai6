@@ -197,11 +197,6 @@ impl LaunchMeta {
             ledger: self.ledger,
         }
     }
-
-    /// This launch as the JSON value of `_meta[LAUNCH_META_KEY]`.
-    pub fn to_value(&self) -> serde_json::Value {
-        serde_json::to_value(self).unwrap_or(serde_json::Value::Null)
-    }
 }
 
 impl fmt::Debug for LaunchMeta {
@@ -363,11 +358,6 @@ impl ResumeMeta {
             loadout: self.loadout,
         }
     }
-
-    /// This resume as the JSON value of `_meta[LAUNCH_META_KEY]`.
-    pub fn to_value(&self) -> serde_json::Value {
-        serde_json::to_value(self).unwrap_or(serde_json::Value::Null)
-    }
 }
 
 impl fmt::Debug for ResumeMeta {
@@ -434,6 +424,10 @@ impl AcpMeta {
     /// Set the launch metadata for a resumed Run.
     pub fn resume(&mut self, resume: ResumeMeta) {
         self.launch = Some(LaunchExtension::Resume(Box::new(resume)));
+    }
+
+    pub(crate) fn sdk(&self) -> serde_json::Result<Meta> {
+        sdk_meta(self)
     }
 }
 
@@ -511,4 +505,12 @@ pub(crate) struct EventNotice<'a> {
     pub session_id: &'a str,
     pub provider_id: Option<&'a str>,
     pub event: Option<&'a coqui_acp_provider::AgentEvent>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EventAck {
+    #[serde(alias = "key")]
+    pub session_id: String,
+    pub seq: u64,
 }

@@ -9,8 +9,8 @@ use guatiao::library::{Object, ProviderError};
 
 use crate::directorates::q::terminal::AgentTerminal;
 use crate::directorates::section_00::acp::{
-    AcpFacade, AcpOptions, AcpRun, Elicitor, LAUNCH_META_KEY, LaunchMeta, PermissionDecider,
-    ResumeMeta, ToolGate, UNBOUNDED_MS, duplex,
+    AcpFacade, AcpOptions, AcpRun, Elicitor, LaunchMeta, PermissionDecider, ResumeMeta, ToolGate,
+    UNBOUNDED_MS, duplex,
 };
 use crate::directorates::section_00::agent::{AgentHandler, AgentResume, AgentStart};
 use coqui_acp_provider::AgentSession;
@@ -107,10 +107,7 @@ pub(crate) fn start_with(
     }
     options.elicitor = elicitor;
     options.prompt = Some(request.prompt.clone());
-    options.meta.insert(
-        LAUNCH_META_KEY.to_owned(),
-        LaunchMeta::from_start(&request).to_value(),
-    );
+    options.meta.start(LaunchMeta::from_start(&request));
     AcpRun::connect(client_end, options, None).map(AcpRun::into_handle)
 }
 
@@ -152,10 +149,7 @@ pub(crate) fn resume_gated(
         options.decider = decider;
     }
     options.resume = Some(request.run_id.to_string());
-    options.meta.insert(
-        LAUNCH_META_KEY.to_owned(),
-        ResumeMeta::from_resume(&request).to_value(),
-    );
+    options.meta.resume(ResumeMeta::from_resume(&request));
     AcpRun::connect(client_end, options, None).map(AcpRun::into_handle)
 }
 

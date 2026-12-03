@@ -21,9 +21,9 @@ use crate::directorates::m::theaters::{RunnerSettings, Theater, TheaterAccess};
 use crate::directorates::q::terminal::{STREAM_COLS, Spec, TerminalRun};
 use crate::directorates::q::transport::{RunSpec, TransportClient, describe};
 use crate::directorates::section_00::acp::{
-    AcpOptions, AcpRun, Authenticate, Exchange, ExtensionHandler, HandlerSpec, LAUNCH_META_KEY,
-    LaunchMeta, RUNNER_TOKEN_METHOD, ResumeMeta, RpcFailure, TerminalIo, UNBOUNDED_LINE_BYTES,
-    UNBOUNDED_MS, duration_of,
+    AcpOptions, AcpRun, Authenticate, Exchange, ExtensionHandler, HandlerSpec, LaunchMeta,
+    RUNNER_TOKEN_METHOD, ResumeMeta, RpcFailure, TerminalIo, UNBOUNDED_LINE_BYTES, UNBOUNDED_MS,
+    duration_of,
 };
 use crate::directorates::section_00::agent::provider_id;
 use crate::station::limits::RunnerLimits;
@@ -414,27 +414,23 @@ impl RunnerLink {
             Launch::Start(start) => {
                 options.cwd = start.working_directory.clone();
                 options.prompt = Some(start.prompt.clone());
-                options.meta.insert(
-                    LAUNCH_META_KEY.to_owned(),
+                options.meta.start(
                     LaunchMeta::from_start(&start)
                         .with_handler(handler.clone())
                         .with_terminal(self.terminal.clone())
                         .with_key(key)
-                        .with_cables(relayed)
-                        .to_value(),
+                        .with_cables(relayed),
                 );
             }
             Launch::Resume(resume) => {
                 options.cwd = resume.working_directory.clone();
                 options.resume = Some(resume.run_id.to_string());
-                options.meta.insert(
-                    LAUNCH_META_KEY.to_owned(),
+                options.meta.resume(
                     ResumeMeta::from_resume(&resume)
                         .with_handler(handler.clone())
                         .with_terminal(self.terminal.clone())
                         .with_key(key)
-                        .with_cables(relayed)
-                        .to_value(),
+                        .with_cables(relayed),
                 );
             }
         }
@@ -444,17 +440,10 @@ impl RunnerLink {
         let report = RunReport {
             key: key.to_owned(),
             handler: handler.id.clone(),
-            terminal: info
-                .get("terminal")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
+            terminal: info.terminal.unwrap_or_default(),
             run_id: provider_id(run.session_id()).map_err(|error| error.to_string())?,
             ended: false,
-            last: info
-                .get("last")
-                .and_then(serde_json::Value::as_u64)
-                .unwrap_or_default(),
+            last: info.last.unwrap_or_default(),
             cursor: 0,
         };
         Ok((report, run))

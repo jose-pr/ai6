@@ -3,19 +3,23 @@
 //! sequence numbers a reattaching Station acknowledges, what a restricted Run may use, and
 //! the words of `limit`, `blocked` and `failed` events.
 
+use agent_client_protocol::UntypedMessage;
+use agent_client_protocol::schema::v1::McpServer;
 use coqui_acp::sdk::{Client as Role, ConnectTo};
 use coqui_acp::{Builder, Client, Event, Session};
 use guatiao::Status;
 use guatiao::library::{Object, ProviderError};
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::wire::OpaqueJson;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::super::session_command::{SessionChange, SessionCommand};
 use super::{
-    EVENT_NOTIFICATION, EVENTS_CAPABILITY, Elicitor, PermissionDecider, PermissionDecision,
-    PermissionRequest, RESTRICTED_KINDS, RefuseAll, UNBOUNDED_MS,
+    AcpMeta, EVENT_NOTIFICATION, EVENTS_CAPABILITY, Elicitor, EventAck, PermissionDecider,
+    PermissionDecision, PermissionRequest, RESTRICTED_KINDS, RefuseAll, UNBOUNDED_MS,
 };
 use coqui_acp_api::{LimitHit, Spend, UsageReport, infer_limit};
 use coqui_acp_provider::{
@@ -23,9 +27,6 @@ use coqui_acp_provider::{
 };
 
 use super::super::session_command::{CLEARED_EVENT, COMPACTED_EVENT};
-
-/// The `_meta` key of `session/load` that asks a runner to replay what follows a sequence number.
-const AFTER_KEY: &str = "dev.coqui.ai6/after";
 
 /// The method of the notification that acknowledges a runner's event.
 const ACK_NOTIFICATION: &str = "_ai6/ack";
@@ -42,9 +43,9 @@ pub struct AcpOptions {
     /// The agent's working directory (`session/new.cwd`).
     pub cwd: String,
     /// MCP servers for the run, as ACP's `mcpServers` entries.
-    pub mcp_servers: Vec<Value>,
+    pub mcp_servers: Vec<McpServer>,
     /// The `_meta` of the run request (the launch extension, an adapter's options).
-    pub meta: Map<String, Value>,
+    pub meta: AcpMeta,
     /// The requested model, set through the agent's model config option.
     pub model: Option<String>,
     /// The requested reasoning effort, set through the agent's thought-level config option.
@@ -119,7 +120,7 @@ pub type DisconnectDetail = Box<dyn FnOnce() -> Option<String> + Send>;
 pub trait ExtensionHandler: Send + Sync {
     /// `method` and `params` as the agent sent them; `reply` notifies the agent back on the same
     /// connection for as long as the Run holds it.
-    fn handle(&self, method: &str, params: &Value, reply: Notifier);
+    fn handle(&self, message: &UntypedMessage, reply: Notifier);
 }
 
 /// Sends notifications to an agent on the connection a Run holds; once the Run is
@@ -128,25 +129,25 @@ pub trait ExtensionHandler: Send + Sync {
 pub struct Notifier(Arc<SendNotification>);
 
 /// Sends one notification and says whether the connection took it.
-type SendNotification = dyn Fn(&str, Value) -> bool + Send + Sync;
+type SendNotification = dyn Fn(UntypedMessage) -> bool + Send + Sync;
 
 impl Notifier {
     /// A notifier that hands each notification to `send`, which says whether it was taken.
-    pub fn new(send: impl Fn(&str, Value) -> bool + Send + Sync + 'static) -> Self {
+    pub fn new(send: impl Fn(UntypedMessage) -> bool + Send + Sync + 'static) -> Self {
         Self(Arc::new(send))
     }
 
     fn of(run: &Arc<Session>) -> Self {
         let run = Arc::downgrade(run);
-        Self::new(move |method, params| {
+        Self::new(move |message| {
             run.upgrade()
-                .is_some_and(|run| run.notify(method, params).is_ok())
+                .is_some_and(|run| run.notify(message.method, message.params).is_ok())
         })
     }
 
     /// Sends `method` with `params`; whether the connection took it.
-    pub fn notify(&self, method: &str, params: Value) -> bool {
-        (self.0)(method, params)
+    pub fn notify(&self, method: &str, params: impl Serialize) -> bool {
+        UntypedMessage::new(method, params).is_ok_and(|message| (self.0)(message))
     }
 }
 
@@ -161,7 +162,7 @@ impl Default for AcpOptions {
         Self {
             cwd: String::new(),
             mcp_servers: Vec::new(),
-            meta: Map::new(),
+            meta: AcpMeta::default(),
             model: None,
             effort: None,
             model_option: None,
@@ -255,13 +256,71 @@ fn turn_ending(kind: &str, text: Option<&str>) -> bool {
     ) || (kind == "blocked" && text == Some(TURN_CANCELLED))
 }
 
-/// Whether a notification of a facade's event stream carries an event that ends its turn.
-fn notification_ends_turn(method: &str, params: &Value) -> bool {
-    method == EVENT_NOTIFICATION
-        && params.get("event").is_some_and(|event| {
-            let field = |key: &str| event.get(key).and_then(Value::as_str);
-            field("kind").is_some_and(|kind| turn_ending(kind, field("text")))
-        })
+#[derive(Deserialize)]
+struct TurnMarker {
+    event: Option<TurnEnd>,
+}
+
+#[derive(Deserialize)]
+struct TurnEnd {
+    kind: String,
+    #[serde(default, deserialize_with = "optional_member")]
+    text: Option<String>,
+}
+
+/// The runner's binding details from the AI6 start marker.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunStartInfo {
+    /// The ACP ID of the binding.
+    #[serde(default, deserialize_with = "optional_member")]
+    pub session_id: Option<String>,
+    /// The provider's ID for the Run.
+    #[serde(default, deserialize_with = "optional_member")]
+    pub provider_id: Option<String>,
+    /// The runner's terminal provider.
+    #[serde(default, deserialize_with = "optional_member")]
+    pub terminal: Option<String>,
+    /// The runner's handler provider.
+    #[serde(default, deserialize_with = "optional_member")]
+    pub handler: Option<String>,
+    /// The most recent event already in the runner's spool at attachment.
+    #[serde(default, deserialize_with = "optional_member")]
+    pub last: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct EventMessage {
+    #[serde(flatten)]
+    start: RunStartInfo,
+    #[serde(default, deserialize_with = "optional_member")]
+    seq: Option<u64>,
+    #[serde(default, deserialize_with = "event_body")]
+    event: Option<serde_json::Result<AgentEvent>>,
+}
+
+fn optional_member<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    // The original wire reader treated an unreadable optional member as absent.
+    Ok(OpaqueJson::deserialize(deserializer)?.read())
+}
+
+fn event_body<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<serde_json::Result<AgentEvent>>, D::Error> {
+    let raw = OpaqueJson::deserialize(deserializer)?;
+    Ok((!raw.is_null()).then(|| raw.decode()))
+}
+
+#[derive(Deserialize)]
+struct RestrictedInput {
+    #[serde(default, deserialize_with = "optional_member")]
+    variant: Option<String>,
+    #[serde(default, deserialize_with = "optional_member")]
+    tool_name: Option<String>,
 }
 
 /// Whether a restricted Run lets the agent have what it asked for: reading, and the tools of
@@ -278,21 +337,19 @@ fn restricted_allows(asked: &PermissionRequest, servers: &[String]) -> bool {
     };
     // The Grok CLI names the tool in the input of its `UseTool`, and lets the model write the title
     // of a subagent; another agent has no such input and names it in the title.
-    match asked
+    let input = asked
         .raw_input
         .as_ref()
-        .and_then(|input| input.get("variant"))
-    {
-        Some(Value::String(variant)) => {
+        .and_then(|raw| RestrictedInput::deserialize(raw).ok());
+    match input.as_ref().and_then(|input| input.variant.as_deref()) {
+        Some(variant) => {
             variant == "UseTool"
-                && asked
-                    .raw_input
+                && input
                     .as_ref()
-                    .and_then(|input| input.get("tool_name"))
-                    .and_then(Value::as_str)
+                    .and_then(|input| input.tool_name.as_deref())
                     .is_some_and(|name| of_a_server(name, ""))
         }
-        _ => asked
+        None => asked
             .title
             .as_deref()
             .is_some_and(|title| of_a_server(title, "mcp__")),
@@ -328,7 +385,7 @@ struct State {
     /// ACP run ID.
     provider_id: Option<String>,
     /// The parameters of the notification that said the operation started.
-    start_info: Option<Value>,
+    start_info: Option<RunStartInfo>,
     /// The newest runner sequence number handed out by `next_event`.
     delivered: u64,
     /// The one handed out and not yet acknowledged: the caller acknowledges it by asking for
@@ -368,21 +425,29 @@ impl State {
     }
 
     /// What a façade's `_ai6/event` notification says.
-    fn extension(&mut self, params: &Value) {
-        if let Some(started) = params.get("providerId").and_then(Value::as_str) {
-            self.provider_id = Some(started.to_owned());
-        }
-        match params.get("event") {
-            Some(Value::Null) | None => self.start_info = Some(params.clone()),
-            Some(raw) => match serde_json::from_value::<AgentEvent>(raw.clone()) {
-                Ok(agent_event) => {
-                    self.push(params.get("seq").and_then(Value::as_u64), agent_event);
+    fn extension(&mut self, message: Result<EventMessage, serde_json::Error>) {
+        match message {
+            Ok(EventMessage {
+                start,
+                seq,
+                event: body,
+            }) => {
+                if let Some(provider) = &start.provider_id {
+                    self.provider_id = Some(provider.clone());
                 }
-                Err(error) => self.push(
-                    None,
-                    event("notice", Some(format!("unreadable event: {error}"))),
-                ),
-            },
+                match body {
+                    None => self.start_info = Some(start),
+                    Some(Ok(agent_event)) => self.push(seq, agent_event),
+                    Some(Err(error)) => self.push(
+                        None,
+                        event("notice", Some(format!("unreadable event: {error}"))),
+                    ),
+                }
+            }
+            Err(error) => self.push(
+                None,
+                event("notice", Some(format!("unreadable event: {error}"))),
+            ),
         }
     }
 }
@@ -421,7 +486,7 @@ impl AcpRun {
             options.prompt.is_some() || (options.resume.is_some() && options.reattach.is_none());
         let start_timeout = duration_of(options.start_timeout_ms);
         let has_prompt = options.prompt.is_some();
-        let mut run = Self::builder(&options);
+        let mut run = Self::builder(&options)?;
         if let Some(detail) = options.disconnect_detail.take() {
             run = run.disconnect_detail(detail);
         }
@@ -455,11 +520,17 @@ impl AcpRun {
         Ok(opened)
     }
 
-    fn builder(options: &AcpOptions) -> Builder {
+    fn builder(options: &AcpOptions) -> Result<Builder, ProviderError> {
         let mut builder = Client::builder(options.cwd.clone())
             .client_info("ai6", env!("CARGO_PKG_VERSION"))
             .turn_end_by(EVENTS_CAPABILITY)
-            .ends_turn(notification_ends_turn)
+            .ends_turn(|method, params| {
+                method == EVENT_NOTIFICATION
+                    && TurnMarker::deserialize(params)
+                        .ok()
+                        .and_then(|marker| marker.event)
+                        .is_some_and(|event| turn_ending(&event.kind, event.text.as_deref()))
+            })
             .initialize_timeout(duration_of(options.initialize_timeout_ms))
             .request_timeout(duration_of(options.request_timeout_ms))
             .close_grace(duration_of(options.close_grace_ms))
@@ -471,10 +542,21 @@ impl AcpRun {
             .close_on_drop(options.close_on_drop)
             .fail_on_disconnect(options.fail_on_disconnect);
         for server in &options.mcp_servers {
-            builder = builder.mcp_server(server.clone());
+            builder = builder.mcp_server(
+                serde_json::to_value(server).map_err(|error| provider_error(error.to_string()))?,
+            );
         }
-        for (key, value) in &options.meta {
-            builder = builder.meta(key.clone(), value.clone());
+        let mut meta = options.meta.clone();
+        if options.resume.is_some()
+            && let Some(after) = options.reattach.filter(|after| *after != u64::MAX)
+        {
+            meta.after = Some(after);
+        }
+        for (key, value) in meta
+            .sdk()
+            .map_err(|error| provider_error(error.to_string()))?
+        {
+            builder = builder.meta(key, value);
         }
         if let Some(model) = &options.model {
             builder = builder.model(model.clone());
@@ -495,13 +577,7 @@ impl AcpRun {
             builder = builder.authenticate(authenticate.clone());
         }
         builder = match (&options.resume, options.reattach) {
-            (Some(id), Some(after)) => {
-                // `u64::MAX` asks the agent to continue from where it last heard from this side.
-                if after != u64::MAX {
-                    builder = builder.meta(AFTER_KEY, json!(after));
-                }
-                builder.load(id.clone())
-            }
+            (Some(id), Some(_)) => builder.load(id.clone()),
             (Some(id), None) => builder.resume(id.clone()),
             (None, _) => builder,
         };
@@ -513,8 +589,12 @@ impl AcpRun {
                     servers: options
                         .mcp_servers
                         .iter()
-                        .filter_map(|server| server.get("name").and_then(Value::as_str))
-                        .map(str::to_owned)
+                        .filter_map(|server| match server {
+                            McpServer::Http(server) => Some(server.name.clone()),
+                            McpServer::Sse(server) => Some(server.name.clone()),
+                            McpServer::Stdio(server) => Some(server.name.clone()),
+                            _ => None,
+                        })
                         .collect(),
                 }));
         } else {
@@ -526,7 +606,7 @@ impl AcpRun {
                 .max_elicitation_fields(options.max_elicitation_fields)
                 .max_elicitation_options(options.max_elicitation_options);
         }
-        builder
+        Ok(builder)
     }
 
     /// Reads events until the operation says it started. With a prompt, its failure is the
@@ -612,7 +692,13 @@ impl AcpRun {
             && method != EVENT_NOTIFICATION
         {
             if let Some(handler) = &self.extensions {
-                handler.handle(method, params, Notifier::of(&self.run));
+                handler.handle(
+                    &UntypedMessage {
+                        method: method.clone(),
+                        params: params.clone(),
+                    },
+                    Notifier::of(&self.run),
+                );
             }
             return;
         }
@@ -684,7 +770,7 @@ impl AcpRun {
                     })
                     .collect();
             }
-            Event::Limited(stated) => match serde_json::from_value::<LimitHit>(stated) {
+            Event::Limited(stated) => match LimitHit::deserialize(stated) {
                 Ok(hit) => state.stated_limit = Some(hit),
                 Err(error) => state.push(
                     None,
@@ -756,7 +842,7 @@ impl AcpRun {
                 }
             }
             Event::Extension { method, params } if method == EVENT_NOTIFICATION => {
-                state.extension(&params);
+                state.extension(EventMessage::deserialize(params));
             }
             _ => {}
         }
@@ -784,10 +870,13 @@ impl AcpRun {
             .lock()
             .ok()
             .and_then(|mut state| state.unacked.take());
-        if let (Some(seq), Some(id)) = (taken, self.run.id()) {
-            let _ = self
-                .run
-                .notify(ACK_NOTIFICATION, json!({"sessionId": id, "seq": seq}));
+        if let (Some(seq), Some(id)) = (taken, self.run.id())
+            && let Ok(params) = serde_json::to_value(EventAck {
+                session_id: id,
+                seq,
+            })
+        {
+            let _ = self.run.notify(ACK_NOTIFICATION, params);
         }
     }
 }
@@ -970,9 +1059,8 @@ impl AgentSession for AcpRun {
 }
 
 impl AcpRun {
-    /// The parameters of the notification that said the operation started: the provider
-    /// Run ID and whatever else the agent told (a runner names the terminal it chose).
-    pub fn start_info(&self) -> Option<Value> {
+    /// The IDs and runner details from the notification that said the operation started.
+    pub fn start_info(&self) -> Option<RunStartInfo> {
         self.catch_up();
         self.state
             .lock()

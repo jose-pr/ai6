@@ -27,7 +27,7 @@ mod meta;
 
 pub use client::{
     AcpOptions, AcpRun, DEFAULT_MAX_TOOL_KINDS, DEFAULT_TEXT_FLUSH_BYTES, DisconnectDetail,
-    ExtensionHandler, Notifier,
+    ExtensionHandler, Notifier, RunStartInfo,
 };
 #[cfg_attr(not(feature = "daemon"), allow(unused_imports))]
 pub(crate) use client::{duration_of, ends_turn};
@@ -42,7 +42,7 @@ pub use facade::{AcpFacade, Credential, FacadeAuth, TerminalFactory, ToolGate};
 pub use gate_decider::{GateDecider, GateElicitor, elicitation_to_schema};
 pub use lines::TerminalIo;
 pub use meta::{AcpExtras, AcpMeta, HandlerSpec, LaunchExtension, LaunchMeta, ResumeMeta};
-pub(crate) use meta::{EventNotice, initialize_reply, launch_of, read_params};
+pub(crate) use meta::{EventAck, EventNotice, initialize_reply, launch_of, read_params};
 
 /// The `_meta` key of `session/new`, `session/load` and `session/resume` that carries
 /// [`LaunchMeta`] or [`ResumeMeta`].

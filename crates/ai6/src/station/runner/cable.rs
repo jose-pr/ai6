@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use agent_client_protocol::UntypedMessage;
 use axum::body::{Body, Bytes};
 use axum::extract::{Request as HttpRequest, State};
 use axum::http::{HeaderName, HeaderValue, StatusCode, header};
@@ -76,6 +77,15 @@ pub(crate) struct Request {
     /// The body, in base64.
     #[serde(default)]
     pub(crate) body: String,
+}
+
+/// Cancels a Cable request the runner no longer needs.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Cancel {
+    #[serde(rename = "sessionId")]
+    pub run_id: String,
+    pub id: u64,
 }
 
 /// Part of the answer to one [`Request`]: first the head (`status`, `headers`), then pieces of
@@ -390,27 +400,26 @@ impl CableTunnel {
 impl crate::directorates::section_00::acp::ExtensionHandler for CableTunnel {
     fn handle(
         &self,
-        method: &str,
-        params: &serde_json::Value,
+        message: &UntypedMessage,
         reply: crate::directorates::section_00::acp::Notifier,
     ) {
         let shared = &self.shared;
-        let named = params.get("sessionId").and_then(serde_json::Value::as_str);
-        if named != Some(shared.key.as_str()) {
-            return;
-        }
-        match method {
+        match message.method() {
             CANCEL => {
-                if let Some(id) = params.get("id").and_then(serde_json::Value::as_u64)
-                    && let Some(flag) = super::lock_of(&shared.reading).get(&id)
+                if let Ok(cancel) = Cancel::deserialize(message.params())
+                    && cancel.run_id == shared.key
+                    && let Some(flag) = super::lock_of(&shared.reading).get(&cancel.id)
                 {
                     flag.store(true, Ordering::Release);
                 }
             }
             REQUEST => {
-                let Ok(request) = serde_json::from_value::<Request>(params.clone()) else {
+                let Ok(request) = Request::deserialize(message.params()) else {
                     return;
                 };
+                if request.run_id != shared.key {
+                    return;
+                }
                 let fail = |id: u64, error: String| {
                     send(
                         &reply,
@@ -468,7 +477,7 @@ impl crate::directorates::section_00::acp::ExtensionHandler for CableTunnel {
 }
 
 fn send(reply: &crate::directorates::section_00::acp::Notifier, answer: &Answer) -> bool {
-    serde_json::to_value(answer).is_ok_and(|params| reply.notify(ANSWER, params))
+    reply.notify(ANSWER, answer)
 }
 
 /// Makes `request` of the Station's endpoint and sends the answer back as it is read, until it
@@ -647,8 +656,7 @@ mod tests {
             let pending = self.pending.clone();
             let notifier = notifier_for(Back(pending.clone()));
             station.handle(
-                REQUEST,
-                &serde_json::to_value(request).unwrap(),
+                &UntypedMessage::new(REQUEST, request).unwrap(),
                 notifier.clone(),
             );
             Some(Opened {
@@ -657,8 +665,14 @@ mod tests {
                     pending.remove(id);
                     super::super::lock_of(&cancelled).push(id);
                     station_side.handle(
-                        CANCEL,
-                        &serde_json::json!({"sessionId": "k1", "id": id}),
+                        &UntypedMessage::new(
+                            CANCEL,
+                            Cancel {
+                                run_id: "k1".to_owned(),
+                                id,
+                            },
+                        )
+                        .unwrap(),
                         notifier,
                     );
                 }),
@@ -668,9 +682,10 @@ mod tests {
 
     /// A notifier that hands answers straight to the runner's pending requests.
     fn notifier_for(back: Back) -> crate::directorates::section_00::acp::Notifier {
-        crate::directorates::section_00::acp::Notifier::new(move |method, params| {
-            assert_eq!(method, ANSWER);
-            back.0.deliver(serde_json::from_value(params).unwrap());
+        crate::directorates::section_00::acp::Notifier::new(move |message| {
+            assert_eq!(message.method(), ANSWER);
+            back.0
+                .deliver(Answer::deserialize(message.params()).unwrap());
             true
         })
     }
@@ -774,8 +789,8 @@ mod tests {
     fn the_station_answers_only_its_own_run_within_its_limits() {
         let seen: Arc<Mutex<Vec<Answer>>> = Arc::default();
         let recorder = seen.clone();
-        let notifier = crate::directorates::section_00::acp::Notifier::new(move |_, params| {
-            super::super::lock_of(&recorder).push(serde_json::from_value(params).unwrap());
+        let notifier = crate::directorates::section_00::acp::Notifier::new(move |message| {
+            super::super::lock_of(&recorder).push(Answer::deserialize(message.params()).unwrap());
             true
         });
         let limits = RunnerLimits {
@@ -785,27 +800,22 @@ mod tests {
         };
         let tunnel = CableTunnel::new("k1", "http://127.0.0.1:1/mcp", "t", &limits);
         let request = |run: &str, id: u64, method: &str, body: &[u8]| {
-            serde_json::to_value(Request {
-                run_id: run.to_owned(),
-                id,
-                method: method.to_owned(),
-                headers: Vec::new(),
-                body: encode(body),
-            })
+            UntypedMessage::new(
+                REQUEST,
+                Request {
+                    run_id: run.to_owned(),
+                    id,
+                    method: method.to_owned(),
+                    headers: Vec::new(),
+                    body: encode(body),
+                },
+            )
             .unwrap()
         };
-        tunnel.handle(
-            REQUEST,
-            &request("other", 1, "POST", b"{}"),
-            notifier.clone(),
-        );
-        tunnel.handle(REQUEST, &request("k1", 2, "PUT", b"{}"), notifier.clone());
-        tunnel.handle(
-            REQUEST,
-            &request("k1", 3, "POST", b"too large"),
-            notifier.clone(),
-        );
-        tunnel.handle(REQUEST, &request("k1", 4, "POST", b"{}"), notifier);
+        tunnel.handle(&request("other", 1, "POST", b"{}"), notifier.clone());
+        tunnel.handle(&request("k1", 2, "PUT", b"{}"), notifier.clone());
+        tunnel.handle(&request("k1", 3, "POST", b"too large"), notifier.clone());
+        tunnel.handle(&request("k1", 4, "POST", b"{}"), notifier);
         let seen = super::super::lock_of(&seen).clone();
         let errors: Vec<_> = seen
             .iter()

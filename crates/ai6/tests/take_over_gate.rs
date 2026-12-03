@@ -7,7 +7,7 @@
 use ai6::directorates::m::identity::{MissionId, RunId};
 use ai6::directorates::q::terminal::AgentTerminal;
 use ai6::directorates::section_00::acp::{
-    AcpFacade, AcpOptions, AcpRun, LAUNCH_META_KEY, LaunchMeta, ResumeMeta, ToolGate, duplex,
+    AcpFacade, AcpOptions, AcpRun, LaunchMeta, ResumeMeta, ToolGate, duplex,
 };
 use ai6::directorates::section_00::agent::{AgentHandler, AgentResume, AgentStart};
 use ai6::guatiao::library::{Object, ProviderError};
@@ -235,10 +235,7 @@ fn start_options(begun: &AgentStart) -> AcpOptions {
         prompt: Some(begun.prompt.clone()),
         ..AcpOptions::default()
     };
-    options.meta.insert(
-        LAUNCH_META_KEY.to_owned(),
-        LaunchMeta::from_start(begun).to_value(),
-    );
+    options.meta.start(LaunchMeta::from_start(begun));
     options
 }
 
@@ -266,10 +263,7 @@ fn resume_options(message: Option<&str>) -> AcpOptions {
         resume: Some("provider-1".to_owned()),
         ..AcpOptions::default()
     };
-    options.meta.insert(
-        LAUNCH_META_KEY.to_owned(),
-        ResumeMeta::from_resume(&resume).to_value(),
-    );
+    options.meta.resume(ResumeMeta::from_resume(&resume));
     options
 }
 

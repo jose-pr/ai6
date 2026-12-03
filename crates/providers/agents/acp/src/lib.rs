@@ -6,6 +6,7 @@
 
 ai6::guatiao::providers!(AcpHandler);
 
+use agent_client_protocol::schema::v1::{HttpHeader, McpServer, McpServerHttp, McpServerStdio};
 use std::collections::BTreeMap;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -30,7 +31,7 @@ use ai6::{
 };
 use coqui_acp::DescribeLimits;
 use coqui_acp::lines::{Diagnostics, over_io};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 /// What an `acp` handler is configured with, in the `station` record's `[providers.acp]` and
 /// an Agent's `handler_settings`. Unknown keys are refused.
@@ -265,13 +266,11 @@ fn lost_agent(
 }
 
 /// One HTTP MCP server entry in ACP's form.
-fn http_server(name: &str, url: &str, token: &str) -> Value {
-    json!({
-        "type": "http",
-        "name": name,
-        "url": url,
-        "headers": [{"name": "Authorization", "value": format!("Bearer {token}")}],
-    })
+fn http_server(name: &str, url: &str, token: &str) -> McpServer {
+    McpServer::Http(McpServerHttp::new(name, url).headers(vec![HttpHeader::new(
+        "Authorization",
+        format!("Bearer {token}"),
+    )]))
 }
 
 /// The MCP servers a Run's environment names: the Cable tools and an assistant's own.
@@ -280,7 +279,7 @@ fn mcp_servers(
     assistant: Option<&AssistantMode>,
     loadout: &RunLoadout,
     working_directory: &str,
-) -> Result<Vec<Value>, ProviderError> {
+) -> Result<Vec<McpServer>, ProviderError> {
     if environment.contains_key("AI6_THEATER_MCP_URL") {
         return Err(refuse(
             "a Theater's tools replace the agent's own shell and file tools, which an ACP agent cannot be made to do: \
@@ -304,12 +303,9 @@ fn mcp_servers(
     }
     for server in &loadout.mcp_servers {
         let command = server.command_in(working_directory);
-        servers.push(json!({
-            "name": server.name,
-            "command": command[0],
-            "args": &command[1..],
-            "env": [],
-        }));
+        servers.push(McpServer::Stdio(
+            McpServerStdio::new(server.name.clone(), &command[0]).args(command[1..].to_vec()),
+        ));
     }
     Ok(servers)
 }
@@ -417,7 +413,8 @@ impl AcpHandler {
                 launch.loadout,
                 launch.working_directory,
             )?,
-            meta: settings.meta.clone(),
+            meta: serde::Deserialize::deserialize(serde_json::Value::Object(settings.meta.clone()))
+                .map_err(|error| refuse(format!("invalid ACP metadata: {error}")))?,
             model: launch.model.cloned(),
             effort: launch.effort.cloned(),
             model_option: settings.model_option.clone(),

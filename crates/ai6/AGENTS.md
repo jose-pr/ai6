@@ -4507,9 +4507,11 @@ pub const EVENT_NOTIFICATION: &str = "_ai6/event";          // {sessionId, provi
 pub const RUNNER_TOKEN_METHOD: &str = "ai6-runner-token";   // authenticate._meta.token
 pub fn duplex() -> (Channel, Channel);                       // in-memory pair (the SDK's Channel)
 
-#[non_exhaustive] pub struct HandlerSpec { pub id: String, pub config: serde_json::Value }
+#[non_exhaustive] pub struct HandlerSpec { pub id: String, pub config: Option<ChosenSettings> }
+impl HandlerSpec { pub fn new(id: impl Into<String>, config: ChosenSettings) -> Self;
+    pub fn defaults(id: impl Into<String>) -> Self; }  // defaults serialize as null
 // Every AgentStart field ACP has no home for; cwd is ACP's cwd, the prompt is session/prompt.
-// Debug lists environment variable NAMES only. JSON via serde (`to_value()`).
+// Debug lists environment variable names only. Both metadata types implement serde.
 #[non_exhaustive] pub struct LaunchMeta { pub mission_id, pub agent_id, pub initial_context, pub clearance,
     pub environment: BTreeMap<String,String>, pub model, pub effort, pub max_cost_micro_usd,
     pub project_settings, pub project_mcp, pub answer_only, pub assistant, pub handler: Option<HandlerSpec>,
@@ -4518,10 +4520,15 @@ pub fn duplex() -> (Channel, Channel);                       // in-memory pair (
 impl LaunchMeta { pub fn from_start(&AgentStart) -> Self; pub fn into_start(self, prompt: String,
     working_directory: String) -> AgentStart; pub fn with_handler(self, HandlerSpec) -> Self;
     pub fn with_terminal(self, Option<String>) -> Self; pub fn with_key(self, impl Into<String>) -> Self;
-    pub fn with_cables(self, bool) -> Self; pub fn to_value(&self) -> Value }
+    pub fn with_cables(self, bool) -> Self; }
 #[non_exhaustive] pub struct ResumeMeta { /* as AgentResume: run_id, message, clearance, environment, ... */ }
 impl ResumeMeta { pub fn from_resume(&AgentResume) -> Self; pub fn into_resume(self, working_directory: String)
-    -> AgentResume; /* with_handler, with_terminal, with_key, with_cables, to_value as LaunchMeta */ }
+    -> AgentResume; /* with_handler, with_terminal, with_key, with_cables as LaunchMeta */ }
+pub type AcpExtras = BTreeMap<String, OpaqueJson>;
+pub enum LaunchExtension { Start(Box<LaunchMeta>), Resume(Box<ResumeMeta>) }
+pub struct AcpMeta { pub launch: Option<LaunchExtension>, pub after: Option<u64>,
+    pub events: Option<bool>, pub extras: AcpExtras }
+impl AcpMeta { pub fn start(&mut self, LaunchMeta); pub fn resume(&mut self, ResumeMeta); }
 
 // Re-exported from `coqui_acp`, the ACP client the Run is built on (pinned by revision):
 // `Decider` as PermissionDecider, `Decision` as PermissionDecision, PermissionRequest,
@@ -4535,7 +4542,7 @@ pub const UNBOUNDED_MS: u64 = u64::MAX;               // a timeout that never fi
 pub const UNBOUNDED_LINE_BYTES: u64 = u64::MAX;       // a line length that never fires
 
 pub struct AcpOptions {          // Default: timeouts 20000 / 30000 / 2000 ms, no floors
-    pub cwd: String, pub mcp_servers: Vec<Value>, pub meta: Map<String, Value>,
+    pub cwd: String, pub mcp_servers: Vec<McpServer>, pub meta: AcpMeta,
     pub model: Option<String>, pub effort: Option<String>,
     pub model_option: Option<String>, pub effort_option: Option<String>,  // config option ids
     pub prompt: Option<String>, pub resume: Option<String>, pub restricted: bool,
@@ -4549,10 +4556,12 @@ pub struct AcpOptions {          // Default: timeouts 20000 / 30000 / 2000 ms, n
     pub extensions: Option<Arc<dyn ExtensionHandler>> }  // the agent's `_` notifications but `_ai6/event`
 pub type DisconnectDetail = Box<dyn FnOnce() -> Option<String> + Send>;  // asked at most once
 /// Handed each extension notification as the Run's reader takes it: return at once.
-pub trait ExtensionHandler: Send + Sync { fn handle(&self, method: &str, params: &Value, reply: Notifier); }
+pub trait ExtensionHandler: Send + Sync { fn handle(&self, message: &UntypedMessage, reply: Notifier); }
 #[derive(Clone)] pub struct Notifier;   // notifies the agent on the Run's connection while it is held
-impl Notifier { pub fn new(send: impl Fn(&str, Value) -> bool + Send + Sync + 'static) -> Self;
-    pub fn notify(&self, method: &str, params: Value) -> bool; }  // whether it was taken
+impl Notifier { pub fn new(send: impl Fn(UntypedMessage) -> bool + Send + Sync + 'static) -> Self;
+    pub fn notify(&self, method: &str, params: impl Serialize) -> bool; }  // whether it was taken
+pub struct RunStartInfo { pub session_id: Option<String>, pub provider_id: Option<String>, pub terminal: Option<String>,
+    pub handler: Option<String>, pub last: Option<u64> }
 pub struct AcpRun;           // implements AgentSession
 impl AcpRun {
     /// initialize -> (authenticate) -> session/new | session/resume | session/load -> config
@@ -4560,14 +4569,18 @@ impl AcpRun {
     pub fn connect(transport: impl ConnectTo<Client> + 'static, options: AcpOptions,
         on_close: Option<Box<dyn FnOnce() + Send>>) -> Result<Self, ProviderError>;
     pub fn into_handle(self) -> Object<dyn AgentSession>;
+    pub fn start_info(&self) -> Option<RunStartInfo>;
 }
 
 pub struct AcpFacade;            // an AgentHandler served as an ACP agent
+pub type Credential = dyn Fn(&AcpExtras) -> bool + Send + Sync;
 impl AcpFacade {
     pub fn new(handler: Arc<dyn AgentHandler>, terminal: TerminalFactory) -> Self;
     pub fn with_auth(self, FacadeAuth) -> Self;           // authenticate required before session/*
     pub fn with_gate(self, Arc<dyn ToolGate>) -> Self;    // a run starts with no message; it is sent once the gate is in force
     pub fn serve(&self, transport: impl ConnectTo<Agent> + 'static) -> JoinHandle<()>;
+    pub fn elicit_form(&self, session_id: &str, message: &str, requested_schema: ElicitationSchema)
+        -> Option<Result<CreateElicitationResponse, String>>;
 }
 // NDJSON transports are `coqui_acp::lines::over_io(reader, writer, diagnostic_lines, max_line)`;
 // `UNBOUNDED_LINE_BYTES` as `max_line` sets no limit.
