@@ -53,7 +53,7 @@ use crate::directorates::m::identity::{MissionId, RunId};
 use crate::directorates::medical::exposure::{
     BRIEF_COMPARTMENT, ExposureGate, Restriction, cable_source,
 };
-use crate::directorates::registry::approvals::{ApprovalLink, ApprovalOption};
+use crate::directorates::registry::approvals::{ApprovalForm, ApprovalLink, ApprovalOption};
 use crate::directorates::registry::backend::*;
 use crate::directorates::registry::brief_data::BriefData;
 use crate::directorates::registry::cables::{
@@ -2075,7 +2075,7 @@ struct RequestApprovalArgs {
     /// Optional JSON Schema object (properties, required, enum/oneOf, string/number/integer/boolean)
     /// for questions the signer answers when approving. Never mark fields x-sensitive or writeOnly.
     #[serde(default)]
-    form: Option<serde_json::Value>,
+    form: Option<ApprovalForm>,
     /// The request_id of a request a person sent back with notes, to ask it again as its next
     /// revision (same request, same history) with this reason, target, links, options and form. The kind stays.
     #[serde(default)]
@@ -2090,7 +2090,7 @@ struct AskPersonArgs {
     title: String,
     /// JSON Schema object (properties, required, enum/oneOf, string/number/integer/boolean)
     /// describing the questions to ask. Never mark fields x-sensitive or writeOnly.
-    form: serde_json::Value,
+    form: ApprovalForm,
     /// Why you are asking, in Markdown. Do not include secrets.
     reason: String,
     /// Stable retry key; asking again with it returns the same question and its status/answers.

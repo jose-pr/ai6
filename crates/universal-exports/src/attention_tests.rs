@@ -1032,13 +1032,16 @@ async fn requests_waiting_on_the_agent_are_omitted_and_questions_are_shown_under
     .expiring(now(), Duration::from_secs(3600));
     question.question = true;
     question.title = Some("Pick environment".to_owned());
-    question.form = Some(json!({
-        "type": "object",
-        "required": ["env"],
-        "properties": {
-            "env": {"type": "string"}
-        }
-    }));
+    question.form = Some(
+        serde_json::from_value(json!({
+            "type": "object",
+            "required": ["env"],
+            "properties": {
+                "env": {"type": "string"}
+            }
+        }))
+        .unwrap(),
+    );
     fixture.served.registry.request_approval(&question).unwrap();
 
     // Operator sees only the question waiting on a person, not the request awaiting the Agent.

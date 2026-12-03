@@ -38,7 +38,7 @@ crates/ai6/src/directorates/q/overlays/skills.rs	0	4	0	0	6	0
 crates/ai6/src/directorates/q/sealing/signing.rs	1	1	0	0	0	0
 crates/ai6/src/directorates/q/secret_kind.rs	0	12	0	0	2	0
 crates/ai6/src/directorates/q/terminal.rs	0	2	0	0	0	0
-crates/ai6/src/directorates/registry/approvals.rs	0	20	0	0	5	0
+crates/ai6/src/directorates/registry/approvals.rs	0	1	0	0	0	0
 crates/ai6/src/directorates/registry/assistant_log.rs	0	0	0	0	0	0
 crates/ai6/src/directorates/registry/backfill.rs	0	0	0	0	0	0
 crates/ai6/src/directorates/registry/bona_fides.rs	0	7	0	0	0	0
@@ -80,7 +80,7 @@ crates/ai6/src/station/server/assistant/skills.rs	1	0	0	0	0	0
 crates/ai6/src/station/server/assistant/workspace.rs	0	10	0	0	12	0
 crates/ai6/src/station/server/attach.rs	0	0	0	0	0	0
 crates/ai6/src/station/server/attach/link.rs	0	0	0	0	0	0
-crates/ai6/src/station/server/cables_mcp.rs	6	2	0	0	0	0
+crates/ai6/src/station/server/cables_mcp.rs	6	0	0	0	0	0
 crates/ai6/src/station/server/cables_mcp/area_tools.rs	2	0	0	0	0	0
 crates/ai6/src/station/server/cables_mcp/compartment_tools.rs	1	1	0	0	0	0
 crates/ai6/src/station/server/cables_mcp/decision_tools.rs	1	0	0	0	0	0
@@ -101,7 +101,7 @@ crates/ai6/src/station/server/compartments.rs	8	5	0	0	0	0
 crates/ai6/src/station/server/contexts.rs	3	0	0	0	0	0
 crates/ai6/src/station/server/credentials.rs	0	5	0	0	3	0
 crates/ai6/src/station/server/ephemeral.rs	0	0	0	0	0	0
-crates/ai6/src/station/server/green_ink.rs	0	3	0	0	0	0
+crates/ai6/src/station/server/green_ink.rs	0	0	0	0	0	0
 crates/ai6/src/station/server/head_of_station.rs	0	4	0	0	0	0
 crates/ai6/src/station/server/head_of_station/hygiene.rs	1	1	0	0	0	0
 crates/ai6/src/station/server/issues.rs	18	26	0	0	0	0
@@ -121,7 +121,7 @@ crates/ai6ctl/src/attach.rs	10	12	1	0	0	0
 crates/ai6ctl/src/compartments.rs	9	4	0	0	0	0
 crates/ai6ctl/src/keys.rs	2	2	0	0	1	0
 crates/ai6ctl/src/login.rs	3	6	0	0	1	0
-crates/ai6ctl/src/main.rs	48	30	2	0	0	0
+crates/ai6ctl/src/main.rs	47	29	2	0	0	0
 crates/ai6ctl/src/purge.rs	1	3	0	0	0	0
 crates/ai6ctl/src/quartermaster.rs	2	5	0	0	0	0
 crates/ai6ctl/src/reports.rs	8	8	0	0	1	0

@@ -17,7 +17,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use globset::Glob;
-use serde::{Deserialize, Serialize};
+use guatiao::schema::read::{FieldRef, SchemaRef};
+use guatiao::schema::{SchemaDoc, vocab};
+use guatiao::value::read::bool_or;
+use guatiao::{List, Map, TryAsRef, Value};
+use guatiao_serde::{SerdeValue, Serializable};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
 use sha2::{Digest, Sha256};
 
 use super::limits::ApprovalLimits;
@@ -31,6 +36,110 @@ pub const EXPIRY_SIGNER: &str = "expiry";
 
 /// The `scope.kind` of an `ask_person` question: not a governed green ink step.
 pub const QUESTION_KIND: &str = "question";
+
+/// An Agent's JSON Schema for the questions a person answers.
+#[derive(Debug, Clone)]
+pub struct ApprovalForm(SchemaDoc);
+
+impl ApprovalForm {
+    /// The schema with its fields and annotations in declaration order.
+    pub fn schema(&self) -> &SchemaDoc {
+        &self.0
+    }
+}
+
+impl From<SchemaDoc> for ApprovalForm {
+    fn from(schema: SchemaDoc) -> Self {
+        Self(schema)
+    }
+}
+
+impl PartialEq for ApprovalForm {
+    fn eq(&self, other: &Self) -> bool {
+        // A retry of a revision can send the same object with a different key order.
+        self.0 == other.0 || same_json(self, other)
+    }
+}
+
+impl Serialize for ApprovalForm {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let schema = self.0.to_value().map_err(ser::Error::custom)?;
+        Serializable::from(&schema).serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ApprovalForm {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        SchemaDoc::from_value(&decode_approval_value(deserializer)?)
+            .map(Self)
+            .map_err(de::Error::custom)
+    }
+}
+
+#[cfg(feature = "cables-mcp")]
+impl schemars::JsonSchema for ApprovalForm {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "AnyValue".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        // Keep the Cable tools' advertised argument schema. AI6 validates the supplied
+        // schema against the approval policy when the Agent files the request.
+        true.into()
+    }
+}
+
+/// The person's answers, an object checked against the Agent's [`ApprovalForm`].
+#[derive(Debug, Clone, Serialize)]
+#[serde(transparent)]
+pub struct ApprovalAnswers(SerdeValue);
+
+impl ApprovalAnswers {
+    /// The answers by field name, in the order they were supplied.
+    pub fn as_map(&self) -> &Map {
+        self.0.try_as_ref().expect("answers hold an object")
+    }
+}
+
+impl Default for ApprovalAnswers {
+    fn default() -> Self {
+        Self(SerdeValue::new(Map::new().into()))
+    }
+}
+
+impl PartialEq for ApprovalAnswers {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0 || same_json(self, other)
+    }
+}
+
+impl<'de> Deserialize<'de> for ApprovalAnswers {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = decode_approval_value(deserializer)?;
+        if TryAsRef::<Map>::try_as_ref(&value).is_none() {
+            return Err(de::Error::custom("expected an object of form answers"));
+        }
+        Ok(Self(SerdeValue::new(value)))
+    }
+}
+
+fn decode_approval_value<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Value, D::Error> {
+    // The JSON codec supplies the same key order and number representations as older
+    // writers. Use Guatiao's default reader so data URI strings remain strings.
+    let wire = serde_json::Value::deserialize(deserializer)?;
+    guatiao_serde::from_serde(&wire).map_err(de::Error::custom)
+}
+
+fn same_json(left: &impl Serialize, right: &impl Serialize) -> bool {
+    match (serde_json::to_value(left), serde_json::to_value(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
+}
 
 /// An Agent's request to take one step that needs green ink.
 #[non_exhaustive]
@@ -90,7 +199,7 @@ pub struct ApprovalRequest {
     pub title: Option<String>,
     /// A JSON Schema (`guatiao-intake` form) asking questions to be answered by the person.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub form: Option<serde_json::Value>,
+    pub form: Option<ApprovalForm>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -150,7 +259,7 @@ pub struct Revision {
     pub options: Vec<ApprovalOption>,
     /// The form schema asked then, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub form: Option<serde_json::Value>,
+    pub form: Option<ApprovalForm>,
     /// When it was asked, as Unix seconds.
     pub at: f64,
 }
@@ -244,7 +353,7 @@ pub struct Revising {
     /// The new options offered, if any.
     pub options: Vec<ApprovalOption>,
     /// The new form schema, if any.
-    pub form: Option<serde_json::Value>,
+    pub form: Option<ApprovalForm>,
     /// When it asks, as Unix seconds.
     pub at: f64,
     /// When the revision expires as refused, as Unix seconds.
@@ -282,7 +391,7 @@ impl Revising {
 
     /// Sets the form schema on the revised request.
     #[must_use]
-    pub fn with_form(mut self, form: Option<serde_json::Value>) -> Self {
+    pub fn with_form(mut self, form: Option<ApprovalForm>) -> Self {
         self.form = form;
         self
     }
@@ -444,7 +553,7 @@ impl ApprovalRequest {
 
     /// Attaches a `guatiao-intake` form schema to be answered by the person.
     #[must_use]
-    pub fn with_form(mut self, form: serde_json::Value) -> Self {
+    pub fn with_form(mut self, form: ApprovalForm) -> Self {
         self.form = Some(form);
         self
     }
@@ -694,7 +803,7 @@ pub struct Approval {
     pub option: Option<String>,
     /// Typed answers the person gave to the request's `form`, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub answers: Option<serde_json::Map<String, serde_json::Value>>,
+    pub answers: Option<ApprovalAnswers>,
 }
 
 impl Approval {
@@ -723,7 +832,7 @@ pub struct Ruling {
     /// Which offered option the person approved, when the request offered options.
     pub option: Option<String>,
     /// Typed answers the person gave to the request's `form`, if any.
-    pub answers: Option<serde_json::Map<String, serde_json::Value>>,
+    pub answers: Option<ApprovalAnswers>,
 }
 
 impl Ruling {
@@ -769,7 +878,7 @@ impl Ruling {
 
     /// Attaches validated form `answers` from the person.
     #[must_use]
-    pub fn with_answers(mut self, answers: serde_json::Map<String, serde_json::Value>) -> Self {
+    pub fn with_answers(mut self, answers: ApprovalAnswers) -> Self {
         self.answers = Some(answers);
         self
     }
@@ -2195,8 +2304,7 @@ pub(super) fn ruled(mut request: ApprovalRequest, ruling: &Ruling) -> io::Result
             return Err(invalid_input("provide answers to the question's form"));
         }
         (Decision::Approved, Some(schema), None) => {
-            let empty = serde_json::Map::new();
-            validate_form_answers(schema, &empty)?;
+            validate_form_answers(schema, &ApprovalAnswers::default())?;
             None
         }
         (Decision::Approved, None, Some(_)) => {
@@ -2338,19 +2446,19 @@ fn invalid_input(message: &str) -> io::Error {
 /// # Errors
 ///
 /// `InvalidInput` naming the violation.
-pub fn validate_form_schema(schema: &serde_json::Value, limits: &ApprovalLimits) -> io::Result<()> {
-    let Some(root) = schema.as_object() else {
-        return Err(invalid_input("a form must be a JSON Schema object"));
-    };
-    if let Some(kind) = root.get("type").and_then(serde_json::Value::as_str)
-        && kind != "object"
+pub fn validate_form_schema(form: &ApprovalForm, limits: &ApprovalLimits) -> io::Result<()> {
+    let schema_value = form.schema().to_value().map_err(form_error)?;
+    let schema = SchemaRef::new(&schema_value)
+        .ok_or_else(|| invalid_input("a form must be a JSON Schema object"))?;
+    if let Some(kind) = form
+        .schema()
+        .extra(vocab::TYPE)
+        .and_then(TryAsRef::<str>::try_as_ref)
+        && kind != vocab::TYPE_OBJECT
     {
         return Err(invalid_input("a form schema's type must be \"object\""));
     }
-    let Some(properties) = root
-        .get("properties")
-        .and_then(serde_json::Value::as_object)
-    else {
+    let Some(properties) = schema_properties(schema_map(schema)) else {
         return Err(invalid_input(
             "a form schema must declare its questions in properties",
         ));
@@ -2368,50 +2476,65 @@ pub fn validate_form_schema(schema: &serde_json::Value, limits: &ApprovalLimits)
             limits.form_fields
         )));
     }
-    let value =
-        guatiao_serde::from_serde(schema).map_err(|error| invalid_input(&error.to_string()))?;
-    let schema_ref = guatiao::schema::read::SchemaRef::new(&value)
-        .ok_or_else(|| invalid_input("a form must be a JSON Schema object"))?;
-    let generated = guatiao_intake::for_schema(schema_ref, guatiao::Alloc::rust())
-        .map_err(|error| invalid_input(&error.to_string()))?;
+    let generated =
+        guatiao_intake::for_schema(schema, guatiao::Alloc::rust()).map_err(form_error)?;
     let form_ref = guatiao_intake::FormRef::new(&generated)
         .ok_or_else(|| invalid_input("the form schema could not be turned into a form"))?;
-    guatiao_intake::check(schema_ref, form_ref)
-        .map_err(|error| invalid_input(&error.to_string()))?;
+    guatiao_intake::check(schema, form_ref).map_err(form_error)?;
     Ok(())
 }
 
+fn schema_map(schema: SchemaRef<'_>) -> &Map {
+    schema
+        .as_value()
+        .try_as_ref()
+        .expect("a SchemaRef holds an object")
+}
+
+fn schema_properties(map: &Map) -> Option<&Map> {
+    map.get(vocab::PROPERTIES)
+        .and_then(TryAsRef::<Map>::try_as_ref)
+}
+
+fn form_error(error: impl std::fmt::Display) -> io::Error {
+    invalid_input(&error.to_string())
+}
+
 fn walk_form_schema(
-    value: &serde_json::Value,
+    schema: SchemaRef<'_>,
     depth: usize,
     field_count: &mut usize,
 ) -> io::Result<()> {
+    let map = schema_map(schema);
+    let field = FieldRef::new("", schema.as_value()).expect("a SchemaRef is a field schema");
+    if field.is_sensitive() || bool_or(map.get(vocab::WRITE_ONLY), false) {
+        return Err(invalid_input(
+            "a form field marked x-sensitive or writeOnly is not accepted here; use \
+             secret_request for secrets",
+        ));
+    }
+    // Include every declared property in the bound, including a false boolean schema,
+    // which the borrowed schema model omits from its iterable fields.
+    if let Some(props) = schema_properties(map) {
+        *field_count = field_count.saturating_add(props.len());
+    }
+    // The policy covers every nested schema, including those in combinators and extensions.
+    for entry in map.entries() {
+        walk_form_member(entry.value(), depth + 1, field_count)?;
+    }
+    Ok(())
+}
+
+fn walk_form_member(value: &Value, depth: usize, field_count: &mut usize) -> io::Result<()> {
     if depth >= guatiao::value::error::MAX_DEPTH as usize {
         return Err(invalid_input("the form schema is nested too deeply"));
     }
-    match value {
-        serde_json::Value::Object(map) => {
-            if map.get("x-sensitive").and_then(serde_json::Value::as_bool) == Some(true)
-                || map.get("writeOnly").and_then(serde_json::Value::as_bool) == Some(true)
-            {
-                return Err(invalid_input(
-                    "a form field marked x-sensitive or writeOnly is not accepted here; use \
-                     secret_request for secrets",
-                ));
-            }
-            if let Some(props) = map.get("properties").and_then(serde_json::Value::as_object) {
-                *field_count = field_count.saturating_add(props.len());
-            }
-            for child in map.values() {
-                walk_form_schema(child, depth + 1, field_count)?;
-            }
+    if let Some(schema) = SchemaRef::new(value) {
+        walk_form_schema(schema, depth, field_count)?;
+    } else if let Some(items) = TryAsRef::<List>::try_as_ref(value) {
+        for child in items.iter() {
+            walk_form_member(child, depth + 1, field_count)?;
         }
-        serde_json::Value::Array(items) => {
-            for child in items {
-                walk_form_schema(child, depth + 1, field_count)?;
-            }
-        }
-        _ => {}
     }
     Ok(())
 }
@@ -2422,24 +2545,17 @@ fn walk_form_schema(
 /// # Errors
 ///
 /// `InvalidInput` naming the first field that does not fit.
-pub fn validate_form_answers(
-    schema: &serde_json::Value,
-    answers: &serde_json::Map<String, serde_json::Value>,
-) -> io::Result<()> {
-    let schema_value =
-        guatiao_serde::from_serde(schema).map_err(|error| invalid_input(&error.to_string()))?;
-    let schema_ref = guatiao::schema::read::SchemaRef::new(&schema_value)
+pub fn validate_form_answers(form: &ApprovalForm, answers: &ApprovalAnswers) -> io::Result<()> {
+    let schema_value = form.schema().to_value().map_err(form_error)?;
+    let schema_ref = SchemaRef::new(&schema_value)
         .ok_or_else(|| invalid_input("the request's form is not a schema object"))?;
-    let answers_json = serde_json::Value::Object(answers.clone());
-    let answers_value = guatiao_serde::from_serde(&answers_json)
-        .map_err(|error| invalid_input(&error.to_string()))?;
-    guatiao::schema::validate::validate_map(schema_ref, &answers_value)
-        .map_err(|error| invalid_input(&error.to_string()))?;
-    let open = schema
-        .get("additionalProperties")
-        .is_some_and(|v| v.is_object() || v.as_bool() == Some(true));
+    guatiao::schema::validate::validate_map(schema_ref, &answers.0).map_err(form_error)?;
+    let additional = form.schema().extra(vocab::ADDITIONAL_PROPERTIES);
+    let open =
+        additional.and_then(TryAsRef::<Map>::try_as_ref).is_some() || bool_or(additional, false);
     if !open {
-        for key in answers.keys() {
+        for entry in answers.as_map().entries() {
+            let key = entry.key();
             if schema_ref.find(key).is_none() {
                 let known: Vec<&str> = schema_ref.fields().map(|field| field.key()).collect();
                 return Err(invalid_input(&format!(
@@ -2556,6 +2672,44 @@ mod tests {
             panic!("the stored decision is readable");
         };
         assert_eq!(serde_json::to_string(&read).unwrap(), decided);
+    }
+
+    #[test]
+    fn approval_json_compatibility_refuses_non_schema_form() {
+        let pending = include_str!("fixtures/approval_records.jsonl")
+            .lines()
+            .next()
+            .unwrap();
+        let mut record: serde_json::Value = serde_json::from_str(pending).unwrap();
+        for invalid in [
+            serde_json::json!([]),
+            serde_json::json!(17),
+            serde_json::json!("wrong shape"),
+        ] {
+            record["form"] = invalid;
+            let error = serde_json::from_value::<ApprovalRequest>(record.clone()).unwrap_err();
+            assert!(
+                error.to_string().contains("a schema is a map or a boolean"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reordered_form_matches_the_original_request() {
+        let original = serde_json::from_str(
+            r#"{"type":"object","properties":{"zone":{"type":"string","title":"Zone"}}}"#,
+        )
+        .unwrap();
+        let reordered = serde_json::from_str(
+            r#"{"properties":{"zone":{"title":"Zone","type":"string"}},"type":"object"}"#,
+        )
+        .unwrap();
+        let asked = request("form-retry", QUESTION_KIND, "Display settings");
+        assert_eq!(
+            asked.clone().with_form(original),
+            asked.with_form(reordered)
+        );
     }
 
     #[test]
@@ -3700,7 +3854,7 @@ mod tests {
 
     fn a_request_form_validates_schema_answers_and_refuses_secrets(store: &dyn Store) {
         let registry = store.handle();
-        let schema = serde_json::json!({
+        let schema = serde_json::from_value(serde_json::json!({
             "type": "object",
             "properties": {
                 "target_env": {
@@ -3716,7 +3870,8 @@ mod tests {
                 }
             },
             "required": ["target_env", "replicas"]
-        });
+        }))
+        .unwrap();
         let asked = request("form-1", QUESTION_KIND, "Deploy parameters")
             .asking_question("Deploy parameters")
             .with_form(schema)
@@ -3733,13 +3888,13 @@ mod tests {
             serde_json::json!({ "target_env": "invalid", "replicas": 2 }),
             serde_json::json!({ "target_env": "staging", "replicas": 2, "extra": true }),
         ] {
-            let map = bad.as_object().unwrap().clone();
+            let answers = serde_json::from_value(bad.clone()).unwrap();
             assert_eq!(
                 registry
                     .decide_approval(
                         "G",
                         &asked.id,
-                        &Ruling::approve("ana", NOW + 2.0, NOW + 60.0).with_answers(map),
+                        &Ruling::approve("ana", NOW + 2.0, NOW + 60.0).with_answers(answers),
                     )
                     .unwrap_err()
                     .kind(),
@@ -3748,7 +3903,7 @@ mod tests {
             );
         }
 
-        let good: serde_json::Map<String, serde_json::Value> = serde_json::from_value(
+        let good: ApprovalAnswers = serde_json::from_value(
             serde_json::json!({ "target_env": "production", "replicas": 3 }),
         )
         .unwrap();
@@ -3781,12 +3936,13 @@ mod tests {
 
         // Sensitive fields (`x-sensitive` and `writeOnly`) are refused pointing to `secret_request`.
         for key in ["x-sensitive", "writeOnly"] {
-            let sensitive = serde_json::json!({
+            let sensitive = serde_json::from_value(serde_json::json!({
                 "type": "object",
                 "properties": {
                     "token": { "type": "string", key: true }
                 }
-            });
+            }))
+            .unwrap();
             let err = validate_form_schema(&sensitive, &ApprovalLimits::default()).unwrap_err();
             assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
             assert!(err.to_string().contains("secret_request"), "{err}");
@@ -3798,11 +3954,10 @@ mod tests {
         for i in 0..=most {
             props.insert(format!("f{i}"), serde_json::json!({ "type": "string" }));
         }
-        let err = validate_form_schema(
-            &serde_json::json!({ "type": "object", "properties": props }),
-            &ApprovalLimits::default(),
-        )
-        .unwrap_err();
+        let too_many =
+            serde_json::from_value(serde_json::json!({ "type": "object", "properties": props }))
+                .unwrap();
+        let err = validate_form_schema(&too_many, &ApprovalLimits::default()).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
         assert!(err.to_string().contains("form_fields"), "{err}");
     }

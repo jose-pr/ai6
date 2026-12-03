@@ -3609,7 +3609,7 @@ async fn green_ink(
                 Method::POST,
                 &[&operation, "green-ink", &request_id, "answer"],
             )?
-            .json(&serde_json::json!({ "answers": answers }));
+            .json(&VerdictAnswers { answers });
             let decided: Decided = send(
                 request,
                 "mission.read (or approval.decide for a step form)",
@@ -4202,10 +4202,15 @@ fn operation_request(
     Ok(client.request(method, url).bearer_auth(access_token))
 }
 
+#[derive(serde::Serialize)]
+struct VerdictAnswers {
+    answers: ai6::ApprovalAnswers,
+}
+
 fn read_answers(
     path: &std::path::Path,
     explicit: Option<ai6::bootstrap::format::Format>,
-) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+) -> Result<ai6::ApprovalAnswers, String> {
     use ai6::bootstrap::format::{Format, from_str};
 
     let raw = if path == std::path::Path::new("-") {
@@ -4251,7 +4256,7 @@ fn read_answers(
         }
     };
     if body.trim().is_empty() {
-        return Ok(serde_json::Map::new());
+        return Ok(ai6::ApprovalAnswers::default());
     }
     from_str(format, body).map_err(|error| format!("{}: {error}", path.display()))
 }
@@ -6492,16 +6497,24 @@ mod tests {
         let toml_file = dir.path().join("answers.toml");
         std::fs::write(&toml_file, "env = \"staging\"\ncount = 2\n").unwrap();
         let parsed = read_answers(&toml_file, None).unwrap();
-        assert_eq!(parsed["env"], "staging");
-        assert_eq!(parsed["count"], 2);
+        assert_eq!(
+            serde_json::to_value(VerdictAnswers { answers: parsed }).unwrap(),
+            serde_json::json!({ "answers": { "env": "staging", "count": 2 } })
+        );
         let cfg_json = dir.path().join("answers.cfg");
         std::fs::write(&cfg_json, "#!json\n{\"env\": \"staging\", \"ok\": true}\n").unwrap();
         let parsed_cfg = read_answers(&cfg_json, None).unwrap();
-        assert_eq!(parsed_cfg["ok"], true);
+        assert_eq!(
+            serde_json::to_value(parsed_cfg).unwrap(),
+            serde_json::json!({ "env": "staging", "ok": true })
+        );
         let yaml_file = dir.path().join("answers.yaml");
         std::fs::write(&yaml_file, "env: staging\ncount: 3\n").unwrap();
         let parsed_yaml = read_answers(&yaml_file, None).unwrap();
-        assert_eq!(parsed_yaml["count"], 3);
+        assert_eq!(
+            serde_json::to_value(parsed_yaml).unwrap(),
+            serde_json::json!({ "env": "staging", "count": 3 })
+        );
         assert!(Cli::try_parse_from(["ai6ctl", "green-ink", "list"]).is_err());
         assert!(
             Cli::try_parse_from([

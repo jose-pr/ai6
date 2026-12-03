@@ -14,9 +14,9 @@ use std::time::Duration;
 
 use ai6::directorates::registry::backend::*;
 use ai6::{
-    Amendment, Approval, ApprovalRequest, ApprovalStatus, AuditRecord, CLEARANCE_KIND,
-    ClassAuthorization, DEFAULT_APPROVAL_TTL, Decision, Rearming, Revocation, Ruling, ThreadKind,
-    TimelineEvent,
+    Amendment, Approval, ApprovalAnswers, ApprovalRequest, ApprovalStatus, AuditRecord,
+    CLEARANCE_KIND, ClassAuthorization, DEFAULT_APPROVAL_TTL, Decision, Rearming, Revocation,
+    Ruling, ThreadKind, TimelineEvent,
 };
 use ai6_diptel::OperationId;
 use axum::Json;
@@ -40,14 +40,14 @@ pub(crate) struct ApproveRequest {
     /// Which offered option to approve, when the request offers options.
     option: Option<String>,
     /// Typed answers for the request's form, if any.
-    answers: Option<serde_json::Map<String, serde_json::Value>>,
+    answers: Option<ApprovalAnswers>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AnswerRequest {
     /// Typed answers matching the request's form schema.
-    answers: serde_json::Map<String, serde_json::Value>,
+    answers: ApprovalAnswers,
     /// Seconds an approved step lasts when answering a green ink request with a form.
     expires_in_secs: Option<u64>,
     /// What to tell the Agent, when deciding a green ink request.
@@ -1160,7 +1160,23 @@ mod tests {
     #[tokio::test]
     async fn approval_json_compatibility_on_routes() {
         let served = served_with(ROLES).await;
-        let now = 1_800_000_000.0;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64()
+            .floor();
+        let ttl = std::time::Duration::from_secs(3600);
+        let request_times = format!(
+            r#""requested_at":{now:.1},"expires_at":{:.1}"#,
+            now + ttl.as_secs_f64()
+        );
+        let freeze_request_times = |body: String| {
+            body.replacen(
+                &request_times,
+                r#""requested_at":1800000000.0,"expires_at":1800003600.0"#,
+                1,
+            )
+        };
         let mut fixtures = include_str!("fixtures/approval_routes.jsonl").lines();
         for (kind, target, listing, action, token) in [
             (
@@ -1193,7 +1209,7 @@ mod tests {
             )
             .unwrap()
             .with_form(form)
-            .expiring(now, std::time::Duration::from_secs(3600));
+            .expiring(now, ttl);
             if kind == ai6::QUESTION_KIND {
                 request = request.asking_question(target);
             }
@@ -1205,7 +1221,7 @@ mod tests {
             };
             let response = call(&served, token, reqwest::Method::GET, &path, None).await;
             assert_eq!(response.status(), 200);
-            let body = response.text().await.unwrap();
+            let body = freeze_request_times(response.text().await.unwrap());
             assert_eq!(body, fixtures.next().unwrap(), "{action} pending");
 
             let response = reqwest::Client::new()
@@ -1220,7 +1236,7 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(response.status(), 200);
-            let body = response.text().await.unwrap();
+            let body = freeze_request_times(response.text().await.unwrap());
             // The gateway supplies the decision time. Mask only these two numbers, leaving the
             // complete response and its member ordering covered by the fixture.
             let at = body.rfind(",\"at\":").unwrap();
@@ -1841,7 +1857,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs_f64();
-        let form = serde_json::json!({
+        let form: ai6::ApprovalForm = serde_json::from_value(serde_json::json!({
             "type": "object",
             "properties": {
                 "channel": {
@@ -1858,7 +1874,8 @@ mod tests {
                 }
             },
             "required": ["channel", "rollout_percent"]
-        });
+        }))
+        .unwrap();
         let question = ai6::ApprovalRequest::try_new(
             "G",
             MissionId::try_new("mission-g").unwrap(),

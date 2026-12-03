@@ -3518,9 +3518,11 @@ pub const QUESTION_KIND: &str;   // "question"
 #[non_exhaustive] pub enum Awaiting { Person, Agent }   // serde snake_case
 #[non_exhaustive] pub enum ThreadKind { Rework, Say, Reply }   // serde snake_case
 #[non_exhaustive] pub struct ApprovalOption { pub id: String, pub title: String, pub detail: String, pub target: String }
-#[non_exhaustive] pub struct Revision { pub revision: u32, pub reason: String, pub target: String, pub links: Vec<ApprovalLink>, pub options: Vec<ApprovalOption>, pub form: Option<Value>, pub at: f64 }
+pub struct ApprovalForm;  // From<guatiao::schema::SchemaDoc>; schema() borrows the document
+pub struct ApprovalAnswers;  // Default is empty; as_map() borrows the guatiao::Map
+#[non_exhaustive] pub struct Revision { pub revision: u32, pub reason: String, pub target: String, pub links: Vec<ApprovalLink>, pub options: Vec<ApprovalOption>, pub form: Option<ApprovalForm>, pub at: f64 }
 #[non_exhaustive] pub struct ThreadEntry { pub kind: ThreadKind, pub by: String, pub at: f64, pub text: String, pub revision: u32, pub told_at: Option<f64> }
-#[non_exhaustive] pub struct Revising { pub run: RunId, pub reason: String, pub target: String, pub links: Vec<ApprovalLink>, pub options: Vec<ApprovalOption>, pub form: Option<Value>, pub at: f64, pub expires_at: f64 }
+#[non_exhaustive] pub struct Revising { pub run: RunId, pub reason: String, pub target: String, pub links: Vec<ApprovalLink>, pub options: Vec<ApprovalOption>, pub form: Option<ApprovalForm>, pub at: f64, pub expires_at: f64 }
 #[non_exhaustive] pub enum Amendment { Rework { by, note, at }, Say { by, text, at }, Reply { by, text, at }, Revise(Revising), Told { at } }
 #[non_exhaustive] pub struct ApprovalRequest { pub id: String /* green-ink-<sha256> */, pub operation: String,
     pub mission: MissionId, pub run: RunId, pub agent: String, pub scope: ActionScope,
@@ -3530,7 +3532,7 @@ pub const QUESTION_KIND: &str;   // "question"
     pub links: Vec<ApprovalLink> /* serde default: what it is about, at most `links` (8) */,
     pub revision: u32 /* starts at 1 */, pub earlier: Vec<Revision>, pub thread: Vec<ThreadEntry>,
     pub awaiting: Awaiting, pub options: Vec<ApprovalOption>, pub question: bool, pub title: Option<String>,
-    pub form: Option<Value> /* JSON Schema object validated by validate_form_schema */ }
+    pub form: Option<ApprovalForm> /* validated by validate_form_schema */ }
 impl ApprovalRequest { pub fn with_links(self, Vec<ApprovalLink>) -> Self; }
 #[non_exhaustive] pub struct ApprovalLink { pub label: String, pub url: String }   // new(label, url);
     // https with a host and no credentials, whitespace, control characters or backslashes
@@ -3541,23 +3543,24 @@ impl ApprovalRequest {
         limits: &ApprovalLimits) -> io::Result<Self>;   // key and reason within limits
     pub fn expiring(self, requested_at: f64, ttl: Duration) -> Self;   // required before storing
     pub fn proposing_role(self, Option<String>) -> Self;
+    pub fn with_form(self, ApprovalForm) -> Self;
 }
-pub fn validate_form_schema(form: &Value, limits: &ApprovalLimits) -> io::Result<()>;
-pub fn validate_form_answers(form: &Value, answers: &Map<String, Value>) -> io::Result<()>;
+pub fn validate_form_schema(form: &ApprovalForm, limits: &ApprovalLimits) -> io::Result<()>;
+pub fn validate_form_answers(form: &ApprovalForm, answers: &ApprovalAnswers) -> io::Result<()>;
 #[non_exhaustive] pub enum Decision { Approved, Rejected, Expired }   // serde snake_case; as_str()
 pub struct Revocation { pub by: String, pub at: f64, pub note: Option<String> }   // new(by, at, note)
 #[non_exhaustive] pub struct Approval { pub request: ApprovalRequest, pub decision: Decision,
     pub signer: String /* person, "class:ID" or "expiry" */, pub at: f64, pub expires_at: Option<f64>,
-    pub note: Option<String>, pub option: Option<String>, pub answers: Option<Map<String, Value>>,
+    pub note: Option<String>, pub option: Option<String>, pub answers: Option<ApprovalAnswers>,
     pub revoked: Option<Revocation>, pub notified_at: Option<f64>,
     pub spent_at: Option<f64> /* a green ink credential was leased against it */,
     pub used_at: Option<f64> /* a gate first found it covering a step; unset at lapse = never used */ }
 impl Approval { pub fn is_live(&self, now: f64) -> bool }   // approved, not revoked, not expired
 #[non_exhaustive] pub struct Ruling { pub decision, pub signer, pub at, pub expires_at, pub note,
-    pub option: Option<String>, pub answers: Option<Map<String, Value>> }
+    pub option: Option<String>, pub answers: Option<ApprovalAnswers> }
 impl Ruling { pub fn approve(signer, at, expires_at) -> Self; pub fn reject(signer, at, note: Option<String>) -> Self;
               pub fn with_note(self, note) -> Self; pub fn with_option(self, option: String) -> Self;
-              pub fn with_answers(self, answers: Map<String, Value>) -> Self }
+              pub fn with_answers(self, answers: ApprovalAnswers) -> Self }
 pub enum ApprovalStatus { Pending(ApprovalRequest), Decided(Approval) }   // request(), name()
 #[non_exhaustive] pub struct ClassAuthorization { pub id: String /* class-<uuid> */, pub operation: String,
     pub kinds: Vec<String>, pub target_pattern: String /* glob */, pub agents: Vec<String> /* "*" = any */,

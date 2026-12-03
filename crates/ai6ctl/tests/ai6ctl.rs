@@ -1566,14 +1566,17 @@ async fn green_ink_rework_say_options_and_answer_work_through_ai6ctl() {
     .expiring(now, std::time::Duration::from_secs(3600));
     question.question = true;
     question.title = Some("Deploy target".to_owned());
-    question.form = Some(serde_json::json!({
-        "type": "object",
-        "required": ["env"],
-        "properties": {
-            "env": {"type": "string"},
-            "retries": {"type": "integer"}
-        }
-    }));
+    question.form = Some(
+        serde_json::from_value(serde_json::json!({
+            "type": "object",
+            "required": ["env"],
+            "properties": {
+                "env": {"type": "string"},
+                "retries": {"type": "integer"}
+            }
+        }))
+        .unwrap(),
+    );
     registry.request_approval(&question).unwrap();
 
     let answers_dir = tempfile::tempdir().unwrap();
