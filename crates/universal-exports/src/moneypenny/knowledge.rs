@@ -17,12 +17,13 @@ use ai6::directorates::registry::backend::*;
 use ai6::directorates::registry::knowledge::ReportQuery;
 use ai6::directorates::registry::reports::{Report, ReportScope};
 use axum::http::StatusCode;
+use coqui_acp_api::mcp::{ToolCall, ToolInfo};
+use guatiao::{FromValue, Schema};
 use serde::Serialize;
-use serde_json::{Value, json};
 
-use super::actions::hidden_characters;
+use super::mcp::{self, ToolInteger};
 use super::store::{Entry, Role};
-use super::tools::{self, Outcome, check, object, text};
+use super::tools::{self, Outcome};
 use super::{Assistant, Granted, now};
 use crate::refused::Refused;
 use crate::reports::{Her, PersonReader, blocking, reader_for, registry_of};
@@ -66,99 +67,114 @@ pub(crate) const FORGET_DESCRIPTION: &str = "Forget one memory with its prior re
      good: at once in your memory of the person, as a proposal anywhere else. Tradecraft, a rule \
      or a contact is retired instead, and stays on record. Say so to the person.";
 
-fn integer(description: &str) -> Value {
-    json!({"type": "integer", "description": description})
+#[derive(FromValue, Schema)]
+#[map(deny_unknown_fields)]
+pub(super) struct ReportsArgs {
+    /// The Operation, as the board or profile names it.
+    pub(super) operation_id: Option<String>,
+    /// Words to look for in the title, summary, topics and text.
+    words: Option<String>,
+    /// Only this kind: memory, tradecraft, rule, contact or an observation's.
+    kind: Option<String>,
+    /// Only Reports on each of these topics.
+    topics: Option<Vec<String>>,
+    /// Only Reports whose title holds each of these words.
+    title: Option<String>,
+    /// person, person:ID, operation:ID or global; leave it out for everything you may read.
+    scope: Option<String>,
 }
 
-fn strings(description: &str) -> Value {
-    json!({"type": "array", "items": {"type": "string"}, "description": description})
+impl ReportsArgs {
+    fn searches(&self) -> bool {
+        self.words.is_some()
+            || self.kind.is_some()
+            || self.topics.is_some()
+            || self.title.is_some()
+            || self.scope.is_some()
+    }
 }
 
-/// The input of [`REPORTS`].
-fn reports_schema() -> Value {
-    object(
-        &[
-            super::tools::operation(),
-            (
-                "words",
-                text("Words to look for in the title, summary, topics and text."),
-            ),
-            (
-                "kind",
-                text("Only this kind: memory, tradecraft, rule, contact or an observation's."),
-            ),
-            ("topics", strings("Only Reports on each of these topics.")),
-            (
-                "title",
-                text("Only Reports whose title holds each of these words."),
-            ),
-            (
-                "scope",
-                text(
-                    "person, person:ID, operation:ID or global; leave it out for everything you may read.",
-                ),
-            ),
-        ],
-        &[],
-    )
+#[derive(FromValue, Schema)]
+#[map(deny_unknown_fields)]
+pub(super) struct ReadReportArgs {
+    /// The Report's ID.
+    id: String,
 }
 
-/// The input of [`READ`].
-pub(crate) fn read_schema() -> Value {
-    object(&[("id", text("The Report's ID."))], &["id"])
+#[derive(FromValue, Schema)]
+#[map(deny_unknown_fields)]
+pub(super) struct FileReportArgs {
+    /// The Report to change; leave it out for a new one.
+    id: Option<String>,
+    /// The revision you read; required with id.
+    revision: Option<ToolInteger>,
+    /// For a new one: memory (the default), tradecraft, rule or contact.
+    kind: Option<String>,
+    /// For a new one: person (the default), operation:ID or global.
+    scope: Option<String>,
+    /// A short title; it may repeat.
+    title: String,
+    /// One line saying what it is for.
+    summary: Option<String>,
+    /// The Report's whole new text.
+    text: String,
+    /// Free words a search and a facet use; the whole new list.
+    topics: Option<Vec<String>>,
+    /// Compartments that protect it; the person must be read into each one added or removed.
+    /// Leave it out to keep them.
+    compartments: Option<Vec<String>>,
 }
 
-/// The input of [`FILE`].
-pub(crate) fn file_schema() -> Value {
-    object(
-        &[
-            (
-                "id",
-                text("The Report to change; leave it out for a new one."),
-            ),
-            (
-                "revision",
-                integer("The revision you read; required with id."),
-            ),
-            (
-                "kind",
-                text("For a new one: memory (the default), tradecraft, rule or contact."),
-            ),
-            (
-                "scope",
-                text("For a new one: person (the default), operation:ID or global."),
-            ),
-            ("title", text("A short title; it may repeat.")),
-            ("summary", text("One line saying what it is for.")),
-            ("text", text("The Report's whole new text.")),
-            (
-                "topics",
-                strings("Free words a search and a facet use; the whole new list."),
-            ),
-            (
-                "compartments",
-                strings(
-                    "Compartments that protect it; the person must be read into each one added \
-                     or removed. Leave it out to keep them.",
-                ),
-            ),
-        ],
-        &["title", "text"],
-    )
+#[derive(FromValue, Schema)]
+#[map(deny_unknown_fields)]
+pub(super) struct ForgetReportArgs {
+    /// The Report's ID.
+    id: String,
+    /// The revision you read, if you want it refused once it has moved on.
+    revision: Option<ToolInteger>,
 }
 
-/// The input of [`FORGET`].
-pub(crate) fn forget_schema() -> Value {
-    object(
-        &[
-            ("id", text("The Report's ID.")),
-            (
-                "revision",
-                integer("The revision you read, if you want it refused once it has moved on."),
-            ),
-        ],
-        &["id"],
-    )
+pub(super) fn listings() -> [ToolInfo; 3] {
+    [
+        mcp::taking::<ReadReportArgs>(READ, READ_DESCRIPTION, true, Some(false)),
+        mcp::taking::<FileReportArgs>(FILE, FILE_DESCRIPTION, false, Some(false)),
+        mcp::taking::<ForgetReportArgs>(FORGET, FORGET_DESCRIPTION, false, Some(false)),
+    ]
+}
+
+pub(super) enum KnowledgeArgs {
+    Search(ReportsArgs),
+    Read(ReadReportArgs),
+    File(FileReportArgs),
+    Forget(ForgetReportArgs),
+}
+
+impl KnowledgeArgs {
+    pub(super) fn from_call(call: &ToolCall) -> Option<Result<Self, String>> {
+        Some(match call.name.as_str() {
+            REPORTS => match mcp::arguments::<ReportsArgs>(call) {
+                Ok(args) if args.searches() => Ok(Self::Search(args)),
+                Ok(_) => return None,
+                Err(why) => Err(why),
+            },
+            READ => mcp::arguments(call).map(Self::Read),
+            FILE => mcp::arguments(call).and_then(|args| {
+                mcp::check_hidden_text(call)?;
+                Ok(Self::File(args))
+            }),
+            FORGET => mcp::arguments(call).map(Self::Forget),
+            _ => return None,
+        })
+    }
+
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Search(_) => REPORTS,
+            Self::Read(_) => READ,
+            Self::File(_) => FILE,
+            Self::Forget(_) => FORGET,
+        }
+    }
 }
 
 /// The scope a tool names, `person` being the person's own.
@@ -188,28 +204,14 @@ async fn on_registry<T: Send + 'static>(
 
 impl Assistant {
     /// Runs one of her knowledge tools as the person of `granted`.
-    pub(crate) async fn knowledge_tool(
+    pub(super) async fn knowledge_tool(
         &self,
         gateway: &Gateway,
         granted: &Granted,
-        name: &str,
-        input: &Value,
+        input: KnowledgeArgs,
     ) -> Outcome {
-        let schema = match name {
-            REPORTS => reports_schema(),
-            READ => read_schema(),
-            FILE => file_schema(),
-            _ => forget_schema(),
-        };
-        let invalid = |problem: String| Outcome::error(format!("INVALID_INPUT: {problem}"));
-        if let Err(problem) = check(&schema, input, "input") {
-            return invalid(problem);
-        }
-        if name == FILE
-            && let Err(problem) = hidden_characters(input, "input")
-        {
-            return invalid(problem);
-        }
+        let invalid = |problem: String| Outcome::invalid_input(problem);
+        let name = input.name();
         let Ok(person) = resolve_signed_in(gateway, &granted.bearer).await else {
             return Outcome::error("The person's sign-in has ended; nothing was done.");
         };
@@ -227,29 +229,19 @@ impl Assistant {
             Ok(reader) => reader,
             Err(refused) => return refused_outcome(&refused),
         };
-        let field = |key: &str| input[key].as_str().map(str::to_owned);
-        let list = |key: &str| -> Option<Vec<String>> {
-            input[key].as_array().map(|list| {
-                list.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-        };
-        let revision = input["revision"].as_u64();
-        match name {
-            REPORTS => {
-                let mut query = ReportQuery::words(&field("words").unwrap_or_default());
-                if let Some(kind) = field("kind") {
+        match input {
+            KnowledgeArgs::Search(input) => {
+                let mut query = ReportQuery::words(&input.words.unwrap_or_default());
+                if let Some(kind) = input.kind {
                     query = query.of_kind(kind);
                 }
-                for topic in list("topics").unwrap_or_default() {
+                for topic in input.topics.unwrap_or_default() {
                     query = query.on_topic(topic);
                 }
-                if let Some(title) = field("title") {
+                if let Some(title) = input.title {
                     query = query.titled(&title);
                 }
-                if let Some(scope) = field("scope") {
+                if let Some(scope) = input.scope {
                     match tool_scope(&scope, &person) {
                         Ok(scope) => query = query.in_scope(scope),
                         Err(problem) => return invalid(problem),
@@ -278,8 +270,7 @@ impl Assistant {
                     Err(refused) => refused_outcome(&refused),
                 }
             }
-            READ => {
-                let id = field("id").unwrap_or_default();
+            KnowledgeArgs::Read(ReadReportArgs { id }) => {
                 match on_registry(gateway, reader, move |reader, registry| {
                     knowledge::read_report(registry, reader, &reader.rules(), &id)
                 })
@@ -295,14 +286,16 @@ impl Assistant {
                     Err(refused) => refused_outcome(&refused),
                 }
             }
-            FILE => {
-                let target = match (field("id"), revision) {
-                    (Some(id), Some(revision)) => KnowledgeTarget::Existing { id, revision },
+            KnowledgeArgs::File(input) => {
+                let target = match (input.id, input.revision) {
+                    (Some(id), Some(ToolInteger(revision))) => {
+                        KnowledgeTarget::Existing { id, revision }
+                    }
                     (Some(_), None) => {
                         return invalid("input.revision is required with id".to_owned());
                     }
                     (None, _) => {
-                        let scope = match field("scope") {
+                        let scope = match input.scope {
                             Some(scope) => match tool_scope(&scope, &person) {
                                 Ok(scope) => scope,
                                 Err(problem) => return invalid(problem),
@@ -311,18 +304,14 @@ impl Assistant {
                         };
                         KnowledgeTarget::New {
                             scope,
-                            kind: field("kind").unwrap_or_else(|| "memory".to_owned()),
+                            kind: input.kind.unwrap_or_else(|| "memory".to_owned()),
                         }
                     }
                 };
-                let mut change = KnowledgeChange::new(
-                    target,
-                    field("title").unwrap_or_default(),
-                    field("text").unwrap_or_default(),
-                )
-                .on_topics(list("topics").unwrap_or_default())
-                .with_compartments(list("compartments"));
-                change.summary = field("summary");
+                let mut change = KnowledgeChange::new(target, input.title, input.text)
+                    .on_topics(input.topics.unwrap_or_default())
+                    .with_compartments(input.compartments);
+                change.summary = input.summary;
                 match on_registry(gateway, reader, move |reader, registry| {
                     knowledge::write_report(registry, reader, &reader.rules(), change)
                 })
@@ -360,8 +349,8 @@ impl Assistant {
                     Err(refused) => refused_outcome(&refused),
                 }
             }
-            _ => {
-                let id = field("id").unwrap_or_default();
+            KnowledgeArgs::Forget(ForgetReportArgs { id, revision }) => {
+                let revision = revision.map(|revision| revision.0);
                 match on_registry(gateway, reader, move |reader, registry| {
                     knowledge::forget_report(registry, reader, &reader.rules(), &id, revision)
                 })
@@ -453,7 +442,7 @@ fn refused_outcome(refused: &Refused) -> Outcome {
     if refused.status == StatusCode::NOT_FOUND {
         return Outcome::error(tools::refusal(
             StatusCode::NOT_FOUND,
-            &Value::Null,
+            &(),
             ai6::Limit::UNBOUNDED,
         ));
     }

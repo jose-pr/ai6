@@ -338,26 +338,9 @@ pub(crate) fn listed(limits: &views::ViewLimits) -> ToolList {
             false,
             Some(false),
         )))
+        .chain(knowledge::listings())
         .chain(
             [
-                (
-                    knowledge::READ,
-                    knowledge::READ_DESCRIPTION,
-                    knowledge::read_schema(),
-                    true,
-                ),
-                (
-                    knowledge::FILE,
-                    knowledge::FILE_DESCRIPTION,
-                    knowledge::file_schema(),
-                    false,
-                ),
-                (
-                    knowledge::FORGET,
-                    knowledge::FORGET_DESCRIPTION,
-                    knowledge::forget_schema(),
-                    false,
-                ),
                 (
                     page_tools::PUBLISH,
                     page_tools::PUBLISH_DESCRIPTION,
@@ -593,6 +576,26 @@ pub(super) fn arguments<A: FromValue>(call: &ToolCall) -> Result<A, String> {
     call.arguments::<A>()
 }
 
+/// Scans the text a typed tool was given before it writes or proposes.
+pub(super) fn check_hidden_text(call: &ToolCall) -> Result<(), String> {
+    let mut problem = None;
+    if let Some(args) = &call.arguments {
+        guatiao_intake::path::visit_texts(args, |path, text| {
+            if problem.is_none()
+                && let Some(character) = text
+                    .chars()
+                    .find(|&ch| ai6::directorates::m::vetting::is_invisible(ch))
+            {
+                problem = Some(format!(
+                    "input.{path} holds a hidden character (U+{:04X}); write it without one",
+                    u32::from(character)
+                ));
+            }
+        });
+    }
+    problem.map_or(Ok(()), Err)
+}
+
 /// The arguments of `call`, an object, as the open value a tool's own reader takes.
 pub(super) fn input_of(call: &ToolCall) -> Result<Value, String> {
     let arguments = call.arguments.as_ref().ok_or("the call has no arguments")?;
@@ -754,9 +757,14 @@ pub(crate) async fn endpoint(
                 })),
             );
             let started = std::time::Instant::now();
-            let report_search = name == knowledge::REPORTS
-                && arguments::<tools::ReportsArgs>(&call).is_ok_and(|input| input.searches());
-            let outcome = if is_read_tool && !report_search {
+            let outcome = if let Some(input) = knowledge::KnowledgeArgs::from_call(&call) {
+                let outcome = match input {
+                    Ok(input) => assistant.knowledge_tool(&gateway, &granted, input).await,
+                    Err(why) => tools::Outcome::invalid_input(why),
+                };
+                assistant.note_read(&granted.conversation_id, name, tools::identifiers(&call));
+                outcome
+            } else if is_read_tool {
                 let outcome = tools::run(&gateway, &granted.bearer, &call).await;
                 assistant.note_read(&granted.conversation_id, name, tools::identifiers(&call));
                 outcome
@@ -783,14 +791,6 @@ pub(crate) async fn endpoint(
                         Ok(NoArguments {}) => assistant.list_pages(&gateway, &granted).await,
                         Err(why) => tools::Outcome::error(why),
                     }
-                } else if [knowledge::READ, knowledge::FILE, knowledge::FORGET].contains(&name)
-                    || name == knowledge::REPORTS
-                {
-                    let outcome = assistant
-                        .knowledge_tool(&gateway, &granted, name, &input)
-                        .await;
-                    assistant.note_read(&granted.conversation_id, name, tools::identifiers(&call));
-                    outcome
                 } else if name == actions::SHARED_CHANGE {
                     assistant.propose_shared(&gateway, &granted, &input).await
                 } else if let Some(tool) = write {

@@ -16,6 +16,7 @@ use serde_json::{Map, Value, json};
 use tower::ServiceExt;
 
 use super::guide;
+use super::knowledge::ReportsArgs;
 use super::mcp::{self, NoArguments, ToolInteger};
 use super::routes::{self, Route};
 use crate::Gateway;
@@ -101,6 +102,10 @@ pub(crate) struct Outcome {
 }
 
 impl Outcome {
+    pub(super) fn invalid_input(problem: impl std::fmt::Display) -> Self {
+        Self::error(format!("INVALID_INPUT: {problem}"))
+    }
+
     pub(crate) fn error(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
@@ -449,33 +454,6 @@ struct PlacementPreviewArgs {
     agent: Option<String>,
     /// Only Agents with this role.
     role: Option<String>,
-}
-
-#[derive(FromValue, Schema)]
-#[map(deny_unknown_fields)]
-pub(super) struct ReportsArgs {
-    /// The Operation, as the board or profile names it.
-    pub(super) operation_id: Option<String>,
-    /// Words to look for in the title, summary, topics and text.
-    pub(super) words: Option<String>,
-    /// Only this kind: memory, tradecraft, rule, contact or an observation's.
-    pub(super) kind: Option<String>,
-    /// Only Reports on each of these topics.
-    pub(super) topics: Option<Vec<String>>,
-    /// Only Reports whose title holds each of these words.
-    pub(super) title: Option<String>,
-    /// person, person:ID, operation:ID or global; leave it out for everything you may read.
-    pub(super) scope: Option<String>,
-}
-
-impl ReportsArgs {
-    pub(super) fn searches(&self) -> bool {
-        self.words.is_some()
-            || self.kind.is_some()
-            || self.topics.is_some()
-            || self.title.is_some()
-            || self.scope.is_some()
-    }
 }
 
 #[derive(FromValue, Schema)]
@@ -1333,7 +1311,11 @@ pub(crate) async fn route(
 
 /// What a refused or failed route means, in words Moneypenny can pass on; a quoted answer is
 /// cut past `chars` characters.
-pub(crate) fn refusal(status: StatusCode, value: &Value, chars: ai6::Limit) -> String {
+pub(crate) fn refusal(
+    status: StatusCode,
+    value: &(impl serde::Serialize + ?Sized),
+    chars: ai6::Limit,
+) -> String {
     match status {
         StatusCode::UNAUTHORIZED => {
             "The person's sign-in has ended; ask them to sign in again.".to_owned()
@@ -1370,7 +1352,7 @@ pub(crate) struct Failed {
 impl Failed {
     fn invalid(problem: String) -> Self {
         Self {
-            outcome: Outcome::error(format!("INVALID_INPUT: {problem}")),
+            outcome: Outcome::invalid_input(problem),
             status: None,
         }
     }
