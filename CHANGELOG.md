@@ -88,6 +88,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The field runner reports invalid handler settings when a launch supplies a non-object
+  configuration. A null or omitted configuration still selects the provider defaults.
+
 - A gateway token (`anthropic-auth-token`) account's rate limits are read from the address its Runs send requests to (`ANTHROPIC_BASE_URL`, or the account's `base_url`), never from Anthropic's own; a token that names no address is not read and says `no endpoint`. A Codex key is read from its `openai_base_url` the same way.
 - A script library may not declare `account_provider` (the kind is handed an account's credential): it is refused under every profile that checks, with the reason; only a native library serves it.
 - A source that cannot be scoped to its libraries' reach fails the whole script serve instead of opening them with every provider in reach, and a copy of a source file made for another reach is written read-only into the verified directory, named by its digest and the reach, so two source files of one name no longer share it.

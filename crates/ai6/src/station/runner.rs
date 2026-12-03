@@ -1005,14 +1005,12 @@ impl Runner {
         if !valid_key(key) {
             return Err("a Run key uses 1 to 128 letters, digits, '.', '_' or '-'".to_owned());
         }
-        let settings = match &handler.config {
-            config @ serde_json::Value::Object(_) => ChosenSettings::from_serde(config)?,
-            _ => ChosenSettings::new(),
-        };
+        let defaults = ChosenSettings::new();
+        let settings = handler.config.as_ref().unwrap_or(&defaults);
         let built = self
             .inner
             .plugins
-            .handler_with(&handler.id, &settings)
+            .handler_with(&handler.id, settings)
             .map_err(|error| error.to_string())?;
         use super::settings_status::{SettingsNotice, log};
         let scope = format!("Run {key:?}");
@@ -1308,7 +1306,7 @@ mod tests {
         runner
             .launch(
                 key,
-                &HandlerSpec::new(handler, serde_json::Value::Null),
+                &HandlerSpec::defaults(handler),
                 None,
                 Launch::Start(start_request(key)),
                 false,
@@ -1429,7 +1427,7 @@ mod tests {
 
         fn options(&self, key: &str) -> AcpOptions {
             let launch = LaunchMeta::from_start(&start_request(key))
-                .with_handler(HandlerSpec::new("stream-agent", serde_json::Value::Null))
+                .with_handler(HandlerSpec::defaults("stream-agent"))
                 .with_key(key);
             let mut options = AcpOptions {
                 cwd: ".".to_owned(),
@@ -1494,7 +1492,7 @@ mod tests {
             let mut writer = stream.try_clone().unwrap();
             let mut reader = BufReader::new(stream);
             let launch = LaunchMeta::from_start(&start_request("fixture"))
-                .with_handler(HandlerSpec::new("stream-agent", Value::Null))
+                .with_handler(HandlerSpec::defaults("stream-agent"))
                 .with_key("fixture");
             let mut sent = vec![
                 json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}),
@@ -1607,7 +1605,7 @@ mod tests {
             bare.meta.insert(
                 LAUNCH_META_KEY.to_owned(),
                 LaunchMeta::from_start(&start_request("k2"))
-                    .with_handler(HandlerSpec::new("stream-agent", serde_json::Value::Null))
+                    .with_handler(HandlerSpec::defaults("stream-agent"))
                     .with_key("k2")
                     .to_value(),
             );

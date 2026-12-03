@@ -1,15 +1,18 @@
 //! The AI6 launch extension: what ACP has no field for, carried in `_meta`.
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
+use super::LAUNCH_META_KEY;
+use crate::ChosenSettings;
 use crate::directorates::m::identity::{MissionId, RunId};
 use crate::directorates::section_00::agent::{
     AgentResume, AgentStart, AssistantMode, RunOverlays, StartLedger,
 };
 use crate::directorates::section_00::loadout::RunLoadout;
+use crate::wire::OpaqueJson;
 
 /// The handler provider a field runner starts, by id and Guatiao configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,16 +21,36 @@ pub struct HandlerSpec {
     /// The provider id (`claude`).
     pub id: String,
     /// Its configuration; `null` for the defaults.
-    #[serde(default)]
-    pub config: Value,
+    #[serde(default, deserialize_with = "handler_settings")]
+    pub config: Option<ChosenSettings>,
+}
+
+fn handler_settings<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ChosenSettings>, D::Error> {
+    // The runner's original codec read data URI strings as strings. Decode
+    // through the same Guatiao adapter before handing settings to the provider.
+    Option::<OpaqueJson>::deserialize(deserializer)?
+        .as_ref()
+        .map(ChosenSettings::from_serde)
+        .transpose()
+        .map_err(serde::de::Error::custom)
 }
 
 impl HandlerSpec {
     /// A handler by provider id and configuration.
-    pub fn new(id: impl Into<String>, config: Value) -> Self {
+    pub fn new(id: impl Into<String>, config: ChosenSettings) -> Self {
         Self {
             id: id.into(),
-            config,
+            config: Some(config),
+        }
+    }
+
+    /// A handler using its provider's defaults.
+    pub fn defaults(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            config: None,
         }
     }
 }
@@ -169,8 +192,8 @@ impl LaunchMeta {
     }
 
     /// This launch as the JSON value of `_meta[LAUNCH_META_KEY]`.
-    pub fn to_value(&self) -> Value {
-        serde_json::to_value(self).unwrap_or(Value::Null)
+    pub fn to_value(&self) -> serde_json::Value {
+        serde_json::to_value(self).unwrap_or(serde_json::Value::Null)
     }
 }
 
@@ -335,8 +358,8 @@ impl ResumeMeta {
     }
 
     /// This resume as the JSON value of `_meta[LAUNCH_META_KEY]`.
-    pub fn to_value(&self) -> Value {
-        serde_json::to_value(self).unwrap_or(Value::Null)
+    pub fn to_value(&self) -> serde_json::Value {
+        serde_json::to_value(self).unwrap_or(serde_json::Value::Null)
     }
 }
 
@@ -353,5 +376,56 @@ impl fmt::Debug for ResumeMeta {
             .field("handler", &self.handler.as_ref().map(|handler| &handler.id))
             .field("terminal", &self.terminal)
             .finish_non_exhaustive()
+    }
+}
+
+/// Metadata owned by the ACP peer, forwarded with its original keys and payloads.
+pub type AcpExtras = BTreeMap<String, OpaqueJson>;
+
+/// The AI6 launch carried in the namespaced ACP metadata member.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum LaunchExtension {
+    /// Resume carries a provider ID in addition to the launch information.
+    Resume(Box<ResumeMeta>),
+    /// Start a new Run.
+    Start(Box<LaunchMeta>),
+}
+
+/// The AI6 members of ACP metadata and the peer's opaque extensions.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AcpMeta {
+    /// The application payload for a new or resumed Run.
+    #[serde(
+        rename = "dev.coqui.ai6/launch",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub launch: Option<LaunchExtension>,
+    /// The last event a reattaching Station already has.
+    #[serde(
+        rename = "dev.coqui.ai6/after",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub after: Option<u64>,
+    /// Whether an agent sends AI6 events.
+    #[serde(
+        rename = "dev.coqui.ai6/events",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub events: Option<bool>,
+    /// Metadata belonging to the ACP peer.
+    #[serde(flatten)]
+    pub extras: AcpExtras,
+}
+
+impl AcpMeta {
+    /// Set the launch metadata for a new Run.
+    pub fn start(&mut self, launch: LaunchMeta) {
+        self.launch = Some(LaunchExtension::Start(Box::new(launch)));
+    }
+
+    /// Set the launch metadata for a resumed Run.
+    pub fn resume(&mut self, resume: ResumeMeta) {
+        self.launch = Some(LaunchExtension::Resume(Box::new(resume)));
     }
 }

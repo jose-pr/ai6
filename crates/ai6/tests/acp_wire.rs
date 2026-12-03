@@ -372,6 +372,43 @@ fn typed_boundary_facade_fixture() {
 }
 
 #[test]
+fn typed_boundary_runner_rejects_non_object_handler_settings() {
+    use ai6::directorates::section_00::acp::HandlerSpec;
+
+    let invalid = r#"{"id":"stream-agent","config":"wrong shape"}"#;
+    assert!(serde_json::from_str::<HandlerSpec>(invalid).is_err());
+}
+
+#[test]
+fn typed_boundary_metadata_retains_peer_keys_and_handler_settings() {
+    use ai6::directorates::section_00::acp::{AcpMeta, HandlerSpec, LaunchExtension};
+
+    let mut launch = serde_json::to_value(LaunchMeta::from_start(&start())).unwrap();
+    let handler = json!({"id": "stream-agent", "config": {"text": "data:;base64,YQ=="}});
+    launch["handler"] = handler.clone();
+    let wire = json!({
+        (LAUNCH_META_KEY): launch,
+        "dev.coqui.ai6/after": 7,
+        "com.example/opaque": {"test": [null, true, "data:;base64,YQ=="]},
+    });
+    let meta: AcpMeta = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(meta.after, Some(7));
+    let Some(LaunchExtension::Start(launch)) = &meta.launch else {
+        panic!("expected a start");
+    };
+    let settings = launch.handler.as_ref().unwrap().config.as_ref().unwrap();
+    assert_eq!(settings.get_str("text"), Some("data:;base64,YQ=="));
+    assert_eq!(serde_json::to_value(meta).unwrap(), wire);
+    assert_eq!(
+        serde_json::to_value(HandlerSpec::defaults("stream-agent")).unwrap(),
+        json!({"id": "stream-agent", "config": null}),
+    );
+    let empty: HandlerSpec =
+        serde_json::from_value(json!({"id": "stream-agent", "config": {}})).unwrap();
+    assert_eq!(serde_json::to_value(empty).unwrap()["config"], json!({}));
+}
+
+#[test]
 fn a_cancel_answers_the_waiting_prompt_cancelled() {
     // The handler never ends its turn.
     let (facade, log) = facade(vec![event("text", Some("working"))]);

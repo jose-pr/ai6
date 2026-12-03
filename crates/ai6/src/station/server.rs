@@ -6594,10 +6594,7 @@ async fn start_mission(
         (None, Some(link), Some(attachment)) => {
             let (link, handler) = (
                 link.clone(),
-                HandlerSpec::new(
-                    handler_provider.clone(),
-                    serde_json::to_value(&handler_settings).unwrap_or_default(),
-                ),
+                HandlerSpec::new(handler_provider.clone(), handler_settings.clone()),
             );
             let key = attachment.key.clone();
             let run_attachment = RunnerAttachment {
@@ -7714,7 +7711,7 @@ async fn resume_mission(
                 link.clone(),
                 HandlerSpec::new(
                     handler_provider.clone(),
-                    serde_json::to_value(&resume_agent.handler_settings).unwrap_or_default(),
+                    resume_agent.handler_settings.clone(),
                 ),
             );
             let key = attachment.key.clone();
