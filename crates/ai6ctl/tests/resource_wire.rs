@@ -27,6 +27,25 @@ async fn gateway(
     body: String,
 ) -> axum::Json<Value> {
     let answer = match (method.as_str(), uri.path()) {
+        ("GET", "/v1/board") => json!([{
+            "operation_id": "G", "mission_id": "M-1", "run_id": "run-1", "sequence": 1
+        }]),
+        ("GET", "/v1/stations") => json!({
+            "stations": [{
+                "station_id": "station-1", "healthy": true, "headquarters": true,
+                "seen": 1.0, "roles": [], "running": 0, "capacity": 1, "operations": ["G"],
+                "queue": [{"mission_id":"M-1", "operation_id":"G", "state":"queued", "failures":0}]
+            }]
+        }),
+        ("POST", "/v1/user/operations/G/missions/M-1/actions") => {
+            let request: Value = serde_json::from_str(&body).unwrap();
+            json!({
+                "control_id": "control-1", "operation_id": "G", "mission_id": "M-1",
+                "action": request["action"], "station_id": "station-1", "status": "applied",
+                "state": "blocked", "reason": null, "requested_by": "m",
+                "requested_at": 1.0, "expires_at": 10.0, "queued_ahead": 0
+            })
+        }
         ("GET", "/v1/user/roster/charge/schema") => json!({
             "schema": {
                 "type": "object",
@@ -72,6 +91,106 @@ async fn gateway(
         body: (!body.is_empty()).then(|| serde_json::from_str(&body).unwrap()),
     });
     axum::Json(answer)
+}
+
+#[tokio::test]
+async fn mission_run_and_queue_controls_keep_their_request_bodies_and_output() {
+    let (server, requests) = serve().await;
+    for (mut args, action, body, read) in [
+        (
+            vec!["mission", "cancel", "M-1", "--operation", "G"],
+            "cancel",
+            json!({"action":"cancel","idempotency_key":"fixture"}),
+            None,
+        ),
+        (
+            vec![
+                "mission",
+                "retry",
+                "M-1",
+                "--operation",
+                "G",
+                "--agent",
+                "008",
+            ],
+            "retry",
+            json!({"action":"retry","agent":"008","idempotency_key":"fixture"}),
+            None,
+        ),
+        (
+            vec![
+                "mission",
+                "resume",
+                "M-1",
+                "--operation",
+                "G",
+                "--message",
+                "carry on",
+            ],
+            "resume",
+            json!({"action":"resume","idempotency_key":"fixture","message":"carry on"}),
+            None,
+        ),
+        (
+            vec!["run", "interrupt", "run-1"],
+            "interrupt",
+            json!({"action":"interrupt","idempotency_key":"fixture","run_id":"run-1"}),
+            Some("/v1/board"),
+        ),
+        (
+            vec!["exec", "M-1", "--operation", "G", "--agent", "008"],
+            "retry",
+            json!({"action":"retry","agent":"008","idempotency_key":"fixture"}),
+            Some("/v1/board"),
+        ),
+        (
+            vec!["exec", "run-1", "--message", "carry on"],
+            "resume",
+            json!({"action":"resume","idempotency_key":"fixture","message":"carry on"}),
+            Some("/v1/board"),
+        ),
+        (
+            vec!["station", "queue", "drop", "station-1", "M-1"],
+            "drop",
+            json!({"action":"drop","idempotency_key":"fixture","station":"station-1"}),
+            Some("/v1/stations"),
+        ),
+        (
+            vec!["station", "queue", "reload", "station-1", "M-1"],
+            "reload",
+            json!({"action":"reload","idempotency_key":"fixture","station":"station-1"}),
+            Some("/v1/stations"),
+        ),
+    ] {
+        args.extend(["--idempotency-key", "fixture"]);
+        assert_eq!(
+            invoke(&server, &args, None).await,
+            format!(
+                "CONTROL\tACTION\tMISSION\tSTATION\tSTATUS\tSTATE\tREASON\ncontrol-1\t{action}\tM-1\tstation-1\tapplied\tblocked\t-\n"
+            ),
+            "{args:?}",
+        );
+        let mut expected = Vec::new();
+        if let Some(path) = read {
+            expected.push(Request {
+                method: Method::GET,
+                path: path.to_owned(),
+                revision: None,
+                body: None,
+            });
+        }
+        expected.push(expect(
+            Method::POST,
+            "operations/G/missions/M-1/actions",
+            None,
+            Some(body),
+        ));
+        assert_eq!(
+            std::mem::take(&mut *requests.lock().unwrap()),
+            expected,
+            "{args:?}"
+        );
+    }
 }
 
 async fn serve() -> (String, Requests) {
