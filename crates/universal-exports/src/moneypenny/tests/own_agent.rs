@@ -7,21 +7,30 @@ use super::super::*;
 use super::links::{Relay, bound_link, hello, new_code, own_agent_config, route, until};
 use super::{Served, Socket, WsMessage, audits, call_tool, mcp, receive, remember, said, served};
 
-async fn ws_send(socket: &mut Socket, frame: Value) {
+pub(super) async fn ws_send(socket: &mut Socket, frame: Value) {
     socket
         .send(WsMessage::Text(frame.to_string().into()))
         .await
         .unwrap();
 }
 
-async fn setup_confirmed_agent(
+pub(super) async fn setup_confirmed_agent(
     config: AssistantConfig,
     env: &[(&str, &str)],
+) -> (Served, Relay, String) {
+    setup_agent_with_roster(config, env, None).await
+}
+
+/// As [`setup_confirmed_agent`], over a gateway whose roster is `roster`.
+pub(super) async fn setup_agent_with_roster(
+    config: AssistantConfig,
+    env: &[(&str, &str)],
+    roster: Option<std::sync::Arc<dyn ai6::ConfigProvider>>,
 ) -> (Served, Relay, String) {
     tokio::task::spawn_blocking(super::links::fake_agent_bin)
         .await
         .unwrap();
-    let served = served(config).await;
+    let served = super::served_with(config, roster).await;
     served
         .gateway
         .assistant()
@@ -67,7 +76,7 @@ async fn setup_confirmed_agent(
     (served, connected, link.link_id)
 }
 
-async fn open_ws_with_hello(served: &Served, frame: Value) -> (Socket, Value) {
+pub(super) async fn open_ws_with_hello(served: &Served, frame: Value) -> (Socket, Value) {
     let url = format!(
         "{}/v1/user/moneypenny",
         served.base.replacen("http", "ws", 1)
@@ -1048,7 +1057,7 @@ async fn security_pending_link_token_death_audit_refusal_and_non_mcp_silence() {
     );
 }
 
-fn own_agent_hello(served: &Served, link_id: &str) -> Value {
+pub(super) fn own_agent_hello(served: &Served, link_id: &str) -> Value {
     json!({
         "type": "hello",
         "token": &served.operator,
@@ -1255,7 +1264,11 @@ async fn a_stricter_mode_the_agent_has_no_name_for_reaches_it_as_its_most_restri
 }
 
 /// The tool token the agent of `conversation` holds, once its session is open.
-async fn agent_token(served: &Served, socket: &mut Socket, conversation: &str) -> String {
+pub(super) async fn agent_token(
+    served: &Served,
+    socket: &mut Socket,
+    conversation: &str,
+) -> String {
     super::receive_until(socket, |frame| frame["type"] == "agent_options").await;
     let assistant = served.gateway.assistant().unwrap();
     let desk = assistant.desk();

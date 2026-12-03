@@ -6901,6 +6901,8 @@ mod mcp_wire;
 mod mission_loop;
 mod opening;
 mod own_agent;
+#[cfg(feature = "cli")]
+mod own_cables;
 mod privacy;
 mod proposals;
 mod relay;
