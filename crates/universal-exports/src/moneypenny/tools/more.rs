@@ -9,7 +9,7 @@ use serde::Serialize;
 use super::mcp::{self, NoArguments, ToolInteger};
 use super::{
     Arguments, Call, MissionArgs, OperationArgs, Plan, ReadTool, checked_id, checked_optional_id,
-    encode, prepare,
+    encode, need, prepare,
 };
 
 fn read(path: String) -> Result<Plan, String> {
@@ -31,16 +31,6 @@ fn with_query(path: String, pairs: &[(&str, Option<String>)]) -> String {
     } else {
         format!("{path}?{}", query.join("&"))
     }
-}
-
-/// A required identifier the input left out is refused by name.
-fn need<'a>(value: &'a Option<String>, name: &str) -> Result<&'a str, String> {
-    checked_id(
-        value
-            .as_deref()
-            .ok_or_else(|| format!("{name} is required"))?,
-        name,
-    )
 }
 
 /// `/v1/user/operations/{operation_id}/missions/{mission_id}/{tail}`.

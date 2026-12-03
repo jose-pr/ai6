@@ -160,7 +160,8 @@ struct ResourceAsked {
 pub(super) struct NoArguments {}
 
 /// The tool wire describes these as integers without publishing the Rust width.
-#[derive(Clone, Copy, FromValue)]
+#[derive(Clone, Copy, FromValue, Serialize)]
+#[serde(transparent)]
 #[map(transparent)]
 pub(super) struct ToolInteger(pub(super) u64);
 
@@ -240,14 +241,7 @@ fn compatible_schema(tool: ToolInfo, edit: impl FnOnce(&mut SchemaDoc)) -> ToolI
         .expect("the derived tool schema is a document");
     schema.remove_extra(vocab::SCHEMA);
     edit(&mut schema);
-    let optional: Vec<_> = schema
-        .properties()
-        .filter(|(name, _)| !schema.is_required(name))
-        .map(|(name, _)| name.to_owned())
-        .collect();
-    for name in optional {
-        require_non_null(schema.property_mut(&name).expect("a listed property"));
-    }
+    require_optional_members(&mut schema);
     let schema = schema.to_value().expect("a tool schema is writable");
     let mut map = <&HeldMap>::try_from(&schema)
         .expect("a tool takes an object")
@@ -259,6 +253,18 @@ fn compatible_schema(tool: ToolInfo, edit: impl FnOnce(&mut SchemaDoc)) -> ToolI
     }
     let schema = SchemaDoc::from_value(&map.into()).expect("a tool schema is readable");
     ToolInfo::with_schema(tool.name, tool.description, &schema).expect("a tool schema is writable")
+}
+
+/// Each optional member of an object schema may be omitted but not null.
+pub(super) fn require_optional_members(schema: &mut SchemaDoc) {
+    let optional: Vec<_> = schema
+        .properties()
+        .filter(|(name, _)| !schema.is_required(name))
+        .map(|(name, _)| name.to_owned())
+        .collect();
+    for name in optional {
+        require_non_null(schema.property_mut(&name).expect("a listed property"));
+    }
 }
 
 /// An optional MCP argument may be omitted. Guatiao also publishes null for `Option<T>`.
@@ -342,13 +348,7 @@ pub(crate) fn listed(limits: &views::ViewLimits) -> ToolList {
             true,
             None,
         )))
-        .chain(std::iter::once(entry(
-            actions::SHARED_CHANGE,
-            actions::SHARED_CHANGE_DESCRIPTION,
-            actions::shared_change_schema(),
-            false,
-            Some(false),
-        )))
+        .chain(std::iter::once(actions::shared_change_listing()))
         .chain(knowledge::listings())
         .chain(page_tools::listings())
         .collect();

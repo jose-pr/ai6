@@ -1968,11 +1968,17 @@ impl Assistant {
         granted: &Granted,
         input: &Value,
     ) -> tools::Outcome {
-        let (group, path, content, message) =
+        let change =
             match actions::shared_change(input, &self.config().limits, &self.config().gateway) {
                 Ok(change) => change,
                 Err(outcome) => return outcome,
             };
+        let (group, path, content, message) = (
+            change.group.as_str(),
+            change.path.as_str(),
+            change.content.as_str(),
+            change.message.as_str(),
+        );
         let Ok(person) = resolve_signed_in(gateway, &granted.bearer).await else {
             return tools::Outcome::error("The person's sign-in has ended; nothing was proposed.");
         };

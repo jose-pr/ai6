@@ -127,7 +127,7 @@ pub(crate) fn id<'a>(input: &'a Map<String, Value>, name: &str) -> Result<&'a st
     checked_id(value, name)
 }
 
-fn checked_id<'a>(value: &'a str, name: &str) -> Result<&'a str, String> {
+pub(crate) fn checked_id<'a>(value: &'a str, name: &str) -> Result<&'a str, String> {
     if ai6::directorates::section_00::assistant::valid_identity(value) {
         Ok(value)
     } else {
@@ -145,8 +145,21 @@ pub(crate) fn optional_id<'a>(
         .transpose()
 }
 
-fn checked_optional_id<'a>(value: Option<&'a str>, name: &str) -> Result<Option<&'a str>, String> {
+pub(crate) fn checked_optional_id<'a>(
+    value: Option<&'a str>,
+    name: &str,
+) -> Result<Option<&'a str>, String> {
     value.map(|value| checked_id(value, name)).transpose()
+}
+
+/// A required identifier the input left out is refused by name.
+pub(crate) fn need<'a>(value: &'a Option<String>, name: &str) -> Result<&'a str, String> {
+    checked_id(
+        value
+            .as_deref()
+            .ok_or_else(|| format!("{name} is required"))?,
+        name,
+    )
 }
 
 /// Percent-encodes a path segment or query value: everything but the unreserved characters.
@@ -479,7 +492,7 @@ enum GreenInkView {
 /// A string choice whose names come from an existing table.
 macro_rules! text_choice {
     ($name:ident, $choices:expr, $expected:literal) => {
-        struct $name(String);
+        pub(crate) struct $name(pub(crate) String);
 
         impl FromValue for $name {
             const KINDS: guatiao::Kinds = guatiao::Kinds::STRING;

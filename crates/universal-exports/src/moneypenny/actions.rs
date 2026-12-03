@@ -12,10 +12,16 @@
 //! (`propose_green_ink`); the person's Confirm is the signature, made as theirs.
 
 use axum::http::Method;
+use coqui_acp_api::mcp::{ToolCall, ToolInfo};
+use guatiao::schema::SchemaDoc;
+use guatiao::value::types::Map as HeldMap;
+use guatiao::{FromValue, Schema};
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+use super::mcp::{self, ToolInteger};
 use super::tools::{
-    Call, Outcome, check, encode, id, object, operation, optional_id, string, text,
+    Call, Outcome, RosterKind, check, checked_id, checked_optional_id, encode, need,
 };
 
 /// Where the permission a write needs is checked.
@@ -117,45 +123,43 @@ pub(crate) const SHARED_CHANGE_DESCRIPTION: &str = "Propose writing one file of 
      through at once. Refused when the person is not in the group.";
 
 /// The input of [`SHARED_CHANGE`].
-pub(crate) fn shared_change_schema() -> Value {
-    object(
-        &[
-            (
-                "group",
-                text("The directory group whose repository it is, or \"org\"."),
-            ),
-            (
-                "path",
-                text("The file, relative to the repository's root (docs/on-call.md)."),
-            ),
-            ("content", text("The file's whole new text.")),
-            (
-                "message",
-                text("The commit's subject: what changes and why."),
-            ),
-        ],
-        &["group", "path", "content", "message"],
-    )
+#[derive(FromValue, Schema)]
+#[map(deny_unknown_fields)]
+pub(crate) struct SharedChange {
+    /// The directory group whose repository it is, or "org".
+    pub(crate) group: String,
+    /// The file, relative to the repository's root (docs/on-call.md).
+    pub(crate) path: String,
+    /// The file's whole new text.
+    pub(crate) content: String,
+    /// The commit's subject: what changes and why.
+    pub(crate) message: String,
 }
 
-/// Checks [`SHARED_CHANGE`]'s input: the schema, no hidden character, a repository path, at
+/// The listing of [`SHARED_CHANGE`].
+pub(crate) fn shared_change_listing() -> ToolInfo {
+    mcp::taking::<SharedChange>(SHARED_CHANGE, SHARED_CHANGE_DESCRIPTION, false, Some(false))
+}
+
+/// Checks [`SHARED_CHANGE`]'s input: the arguments, no hidden character, a repository path, at
 /// most `[assistant.limits] change_bytes` of text and a one-line subject of 1 to
-/// `[assistant.gateway] change_message_chars` characters. Answers group, path, content and
-/// subject.
-pub(crate) fn shared_change<'a>(
-    input: &'a Value,
+/// `[assistant.gateway] change_message_chars` characters.
+pub(crate) fn shared_change(
+    input: &Value,
     limits: &ai6::AssistantLimits,
     gateway: &ai6::AssistantGatewayLimits,
-) -> Result<(&'a str, &'a str, &'a str, &'a str), Outcome> {
+) -> Result<SharedChange, Outcome> {
     let invalid = |problem: String| Outcome::error(format!("INVALID_INPUT: {problem}"));
-    check(&shared_change_schema(), input, "input").map_err(invalid)?;
+    let map = input
+        .as_object()
+        .ok_or_else(|| invalid("the input is not an object".to_owned()))?;
+    let change = arguments_from::<SharedChange>(SHARED_CHANGE, map).map_err(invalid)?;
     hidden_characters(input, "input").map_err(invalid)?;
-    let field = |name| input[name].as_str().unwrap_or_default();
     let (group, path, content, message) = (
-        field("group"),
-        field("path"),
-        field("content"),
-        field("message"),
+        change.group.as_str(),
+        change.path.as_str(),
+        change.content.as_str(),
+        change.message.as_str(),
     );
     if !ai6::directorates::m::assistant::file_safe(group) {
         return Err(invalid(format!("{group:?} is not a group")));
@@ -178,7 +182,7 @@ pub(crate) fn shared_change<'a>(
             "message is one line of 1 to {chars} characters"
         )));
     }
-    Ok((group, path, content, message))
+    Ok(change)
 }
 
 impl Proposal {
@@ -235,6 +239,8 @@ impl Proposal {
 
 /// A write tool as Moneypenny sees it.
 pub(crate) struct WriteTool {
+    /// Whether the plan reads typed arguments, which check the input themselves.
+    typed: bool,
     pub(crate) name: &'static str,
     pub(crate) description: &'static str,
     schema: fn() -> Value,
@@ -258,7 +264,9 @@ impl WriteTool {
         current: Option<&ai6::AssistantSettings>,
     ) -> Result<Draft, Outcome> {
         let invalid = |problem: String| Outcome::error(format!("INVALID_INPUT: {problem}"));
-        check(&self.schema(), input, "input").map_err(invalid)?;
+        if !self.typed {
+            check(&self.schema(), input, "input").map_err(invalid)?;
+        }
         hidden_characters(input, "input").map_err(invalid)?;
         let empty = Map::new();
         let input = input.as_object().unwrap_or(&empty);
@@ -366,14 +374,6 @@ fn string_list(input: &Map<String, Value>, name: &str) -> Vec<Value> {
 /// `propose_resources_apply` accept, and no other family the roster route serves.
 pub(crate) const ROSTER_KINDS: [&str; 5] = ["operations", "agents", "roles", "covers", "assistant"];
 
-fn roster_kind() -> Value {
-    json!({
-        "type": "string",
-        "enum": ROSTER_KINDS,
-        "description": "Which records; assistant is your own settings, one record keyed settings."
-    })
-}
-
 /// The settings a `propose_roster_edit` of the `assistant` record sets, or why they are not
 /// acceptable settings under the key `settings`.
 fn assistant_record(input: &Map<String, Value>) -> Result<ai6::AssistantSettings, String> {
@@ -406,83 +406,489 @@ mod prepare;
 
 pub(crate) use prepare::{prepare, recheck, resolve};
 
+/// The schema of `A` as a tool lists it, after `edit`.
+fn schema_of<A: Schema>(edit: impl FnOnce(&mut SchemaDoc)) -> Value {
+    let tool = mcp::taking_with::<A>("schema", "", false, None, edit);
+    serde_json::to_value(tool.input_schema).expect("a tool schema is JSON")
+}
+
+/// `A` read from a tool's arguments given as an object.
+pub(super) fn arguments_from<A: FromValue>(
+    name: &str,
+    input: &serde_json::Map<String, Value>,
+) -> Result<A, String> {
+    let carried = serde_json::from_value(Value::Object(input.clone()))
+        .map_err(|why| format!("the arguments of {name}: {why}"))?;
+    mcp::arguments::<A>(&ToolCall::raw(name, carried))
+}
+
+/// A string choice of fixed names, as a tool's argument and as the body the route reads.
+macro_rules! choice {
+    ($name:ident { $($variant:ident),+ $(,)? }) => {
+        #[derive(Clone, Copy, FromValue, Schema, Serialize)]
+        #[map(rename_all = "snake_case")]
+        #[serde(rename_all = "snake_case")]
+        enum $name {
+            $($variant),+
+        }
+    };
+}
+
+/// The name a choice has on the wire.
+trait Named: Serialize + Copy {
+    fn as_str(self) -> String {
+        match serde_json::to_value(self) {
+            Ok(Value::String(name)) => name,
+            _ => unreachable!("a choice is written as its name"),
+        }
+    }
+}
+
+impl<T: Serialize + Copy> Named for T {}
+
+/// A write tool whose arguments are the struct `$args`: the listing and the checks come from
+/// it, and a malformed argument names its member.
+macro_rules! write_tool {
+    ($name:literal, $description:expr, $args:ty, $plan:expr) => {
+        write_tool!($name, $description, $args, |_| {}, $plan)
+    };
+    ($name:literal, $description:expr, $args:ty, $edit:expr, $plan:expr) => {
+        WriteTool {
+            typed: true,
+            name: $name,
+            description: $description,
+            schema: || schema_of::<$args>($edit),
+            plan: |input, proposal| {
+                let args = arguments_from::<$args>($name, input)?;
+                let plan: fn(&$args, &str) -> Result<Draft, String> = $plan;
+                plan(&args, proposal)
+            },
+        }
+    };
+}
+
+/// A body the route reads, as the JSON a draft carries.
+fn body_of<T: Serialize>(body: &T) -> Option<Value> {
+    Some(serde_json::to_value(body).expect("a request body is written as JSON"))
+}
+
+/// `value` as the compact JSON a summary shows.
+fn shown<T: Serialize>(value: &T) -> String {
+    serde_json::to_string(value).expect("a summary value is written as JSON")
+}
+
+choice!(AccessChange {
+    SetRole,
+    RemoveRole,
+    SetRules,
+    SetDelegable,
+    SetChief,
+});
+
+/// One rule of the ordered access rule list.
+#[derive(FromValue, Schema, Serialize)]
+struct AccessRule {
+    subject: Option<String>,
+    scope: Option<String>,
+    role: Option<String>,
+    propagate: Option<bool>,
+}
+
+#[derive(FromValue, Schema)]
+#[map(deny_unknown_fields)]
+struct AccessChangeArgs {
+    /// An Operation, for its own policy; omit for the global one.
+    operation_id: Option<String>,
+    /// What to change.
+    change: AccessChange,
+    /// The revision the access tool showed.
+    revision: String,
+    /// The role, for set_role and remove_role.
+    role: Option<String>,
+    /// The role's actions, or the cap's, for set_role and set_delegable.
+    actions: Option<Vec<String>>,
+    /// What the role is for, for set_role.
+    description: Option<String>,
+    /// The whole chief list, for set_chief (global only).
+    chief: Option<Vec<String>>,
+    /// The whole ordered list.
+    rules: Option<Vec<AccessRule>>,
+}
+
+#[derive(Serialize)]
+struct RoleBody<'a> {
+    actions: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<&'a str>,
+}
+
+choice!(AccountChange {
+    Create,
+    Disable,
+    Enable,
+    SetGroups,
+    ResetPassword,
+});
+
+#[derive(FromValue, Schema)]
+#[map(deny_unknown_fields)]
+struct AccountChangeArgs {
+    /// The account name.
+    name: String,
+    /// What to do.
+    change: AccountChange,
+    /// The groups, for set_groups and create.
+    groups: Option<Vec<String>>,
+}
+
+#[derive(Serialize)]
+struct AccountBody<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    groups: Option<&'a [String]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    disabled: Option<bool>,
+}
+
+#[derive(FromValue, Schema)]
+#[map(deny_unknown_fields)]
+struct ChargeWakeArgs {
+    /// The charge: `m`, `operation:CODENAME` or `station:ID`, as charges lists it.
+    scope: String,
+}
+
+#[derive(FromValue, Schema, Serialize)]
+#[map(deny_unknown_fields)]
+struct ClassAuthorizationArgs {
+    #[serde(skip_serializing)]
+    /// The Operation, as the board or profile names it.
+    operation_id: String,
+    /// The kinds of step it approves.
+    kinds: Vec<String>,
+    /// Which targets, as a pattern.
+    target_pattern: String,
+    /// Agents it covers ("*" for every Agent).
+    #[serde(serialize_with = "list_or_empty")]
+    agents: Option<Vec<String>>,
+    /// Roles it covers.
+    #[serde(serialize_with = "list_or_empty")]
+    roles: Option<Vec<String>>,
+    /// How long it lasts.
+    expires_in_secs: ToolInteger,
+    /// How often it may be used.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_uses: Option<ToolInteger>,
+}
+
+fn list_or_empty<S: serde::Serializer>(
+    list: &Option<Vec<String>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    list.as_deref().unwrap_or_default().serialize(serializer)
+}
+
+choice!(HeldBriefDecision { Release, Refuse });
+
+#[derive(FromValue, Schema)]
+#[map(deny_unknown_fields)]
+struct HeldBriefDecisionArgs {
+    /// The Operation, as the board or profile names it.
+    operation_id: String,
+    /// The held brief's key, as held_briefs lists it.
+    key: String,
+    decision: HeldBriefDecision,
+    /// Why, for a refusal.
+    reason: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ReasonBody<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'a str>,
+}
+
+#[derive(FromValue, Schema)]
+#[map(deny_unknown_fields)]
+struct IssueCommentArgs {
+    /// The Operation, as the board or profile names it.
+    operation_id: String,
+    /// The Mission: its UID or any handle it had.
+    mission_id: String,
+    /// The linked issue, as TRACKER:ITEM.
+    issue: String,
+    /// The exact text to post.
+    body: String,
+}
+
+#[derive(Serialize)]
+struct CommentBody<'a> {
+    body: &'a str,
+}
+
+#[derive(FromValue, Schema, Serialize)]
+#[map(deny_unknown_fields)]
+struct IssueCreateArgs {
+    #[serde(skip_serializing)]
+    /// The Operation, as the board or profile names it.
+    operation_id: String,
+    /// The tracker instance to create it in.
+    tracker: String,
+    /// The title.
+    title: String,
+    /// The body, as Markdown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    body: Option<String>,
+    /// Labels to set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    labels: Option<Vec<String>>,
+    /// The issue type, where the tracker has them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    issue_type: Option<String>,
+    /// The priority, in the tracker's words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    priority: Option<String>,
+    /// The linked issue it is a child of, as TRACKER:ITEM.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent: Option<String>,
+    /// The Mission to link it to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mission: Option<String>,
+}
+
+choice!(IssueLinkDecision {
+    Link,
+    Accept,
+    Unlink,
+});
+
+choice!(IssueRelation {
+    Related,
+    Child,
+    Parent,
+    Mirror,
+});
+
+#[derive(FromValue, Schema)]
+#[map(deny_unknown_fields)]
+struct IssueLinkArgs {
+    /// The Operation, as the board or profile names it.
+    operation_id: String,
+    /// The Mission: its UID or any handle it had.
+    mission_id: String,
+    /// The issue, as TRACKER:ITEM.
+    issue: String,
+    decision: IssueLinkDecision,
+    relation: Option<IssueRelation>,
+}
+
+#[derive(Serialize)]
+struct LinkBody<'a> {
+    issue: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    relation: Option<IssueRelation>,
+}
+
+choice!(ProposalDecision { Approve, Reject });
+
+#[derive(FromValue, Schema)]
+#[map(deny_unknown_fields)]
+struct IssueProposalDecisionArgs {
+    /// The Operation, as the board or profile names it.
+    operation_id: String,
+    /// The proposal, as issue_proposals lists it.
+    proposal: String,
+    decision: ProposalDecision,
+    mark_ready: Option<bool>,
+    /// Why, for a rejection.
+    reason: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ApproveBody {
+    mark_ready: bool,
+}
+
+#[derive(FromValue, Schema, Serialize)]
+#[map(deny_unknown_fields)]
+struct IssueUpdateArgs {
+    #[serde(skip_serializing)]
+    /// The Operation, as the board or profile names it.
+    operation_id: String,
+    #[serde(skip_serializing)]
+    /// The Mission: its UID or any handle it had.
+    mission_id: String,
+    #[serde(skip_serializing)]
+    /// The linked issue, as TRACKER:ITEM.
+    issue: String,
+    /// Labels to add.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    add_labels: Option<Vec<String>>,
+    /// Labels to remove.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remove_labels: Option<Vec<String>>,
+    /// A workflow transition by name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transition: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    close: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reopen: Option<bool>,
+    /// Assignees to add.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    add_assignees: Option<Vec<String>>,
+    /// Assignees to remove.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    remove_assignees: Option<Vec<String>>,
+}
+
+#[derive(FromValue, Schema, Serialize)]
+#[map(deny_unknown_fields)]
+struct ProposeMissionArgs {
+    #[serde(skip_serializing)]
+    /// The Operation, as the board or profile names it.
+    operation_id: String,
+    /// A short title.
+    title: String,
+    /// The brief: what the Agent should do, in Markdown; cite an issue by its key (OPS-12, owner/repo#12) and a Mission by its ID.
+    prompt: String,
+    /// Only this Agent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_id: Option<String>,
+    /// The role the Mission needs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role: Option<String>,
+    /// Only these Stations.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stations: Option<Vec<String>>,
+}
+
+choice!(MissionAction {
+    Cancel,
+    Retry,
+    Resume,
+    Interrupt,
+});
+
+#[derive(FromValue, Schema)]
+#[map(deny_unknown_fields)]
+struct MissionControlArgs {
+    /// The Operation, as the board or profile names it.
+    operation_id: String,
+    /// The Mission: its UID or any handle it had.
+    mission_id: String,
+    action: MissionAction,
+    /// Retry with this Agent.
+    agent: Option<String>,
+    /// Resume with this message.
+    message: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ControlBody<'a> {
+    action: MissionAction,
+    idempotency_key: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<&'a str>,
+}
+
+#[derive(FromValue, Schema)]
+#[map(deny_unknown_fields)]
+struct MissionProposalDecisionArgs {
+    /// The Operation, as the board or profile names it.
+    operation_id: String,
+    /// As mission_proposals lists it.
+    proposal_id: String,
+    decision: ProposalDecision,
+}
+
+#[derive(FromValue, Schema)]
+#[map(deny_unknown_fields)]
+struct RosterEditArgs {
+    /// Which records; assistant is your own settings, one record keyed settings.
+    kind: RosterKind,
+    /// The record's key: Operation, codename, role, cover or assistant.
+    key: String,
+    /// The record's settings.
+    definition: HeldMap,
+}
+
+#[derive(FromValue, Schema)]
+#[map(deny_unknown_fields)]
+struct RosterRemovalArgs {
+    /// Which records; assistant is your own settings, one record keyed settings.
+    kind: RosterKind,
+    /// The record's key.
+    key: String,
+}
+
+#[derive(FromValue, Schema, Serialize)]
+#[map(deny_unknown_fields)]
+struct StationSettingsArgs {
+    #[serde(skip_serializing)]
+    /// The Station.
+    station_id: String,
+    /// 1 to 1,024.
+    max_concurrent_missions: ToolInteger,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    min_free_memory_mb: Option<ToolInteger>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_cpu_percent: Option<ToolInteger>,
+}
+
+#[derive(FromValue, Schema)]
+#[map(deny_unknown_fields)]
+struct StationPairingArgs {
+    /// The Station.
+    station_id: String,
+}
+
+/// Marks each optional member of a list's items as omittable, not nullable, as the listing
+/// always said.
+fn plain_items(schema: &mut SchemaDoc, property: &str) {
+    if let Some(items) = schema.property_mut(property).and_then(SchemaDoc::items_mut) {
+        mcp::require_optional_members(items);
+        items.remove_extra("additionalProperties");
+    }
+}
+
 static WRITE_TOOLS: &[WriteTool] = &[
-    WriteTool {
-        name: "propose_access_change",
-        description: "Propose one change of the access policy: set or remove a role, replace \
-                      the whole ordered rule list, set the delegation cap or the chief list (global only). \
-                      With operation_id it is that Operation's own policy, else the global \
-                      one. Name the revision you read with the access tool. The server \
-                      refuses what the person could not grant themselves, and a stale \
-                      revision. Nothing changes until the person confirms it in the app. \
-                      Needs access.manage.",
-        schema: || {
-            object(
-                &[
-                    (
-                        "operation_id",
-                        text("An Operation, for its own policy; omit for the global one."),
-                    ),
-                    (
-                        "change",
-                        json!({"type": "string",
-                               "enum": ["set_role", "remove_role", "set_rules", "set_delegable",
-                                        "set_chief"],
-                               "description": "What to change."}),
-                    ),
-                    ("revision", text("The revision the access tool showed.")),
-                    ("role", text("The role, for set_role and remove_role.")),
-                    (
-                        "actions",
-                        strings(
-                            "The role's actions, or the cap's, for set_role and set_delegable.",
-                        ),
-                    ),
-                    ("description", text("What the role is for, for set_role.")),
-                    (
-                        "chief",
-                        strings("The whole chief list, for set_chief (global only)."),
-                    ),
-                    (
-                        "rules",
-                        json!({"type": "array", "description": "The whole ordered list.",
-                               "items": {"type": "object", "properties": {
-                                   "subject": {"type": "string"},
-                                   "scope": {"type": "string"},
-                                   "role": {"type": "string"},
-                                   "propagate": {"type": "boolean"}}}}),
-                    ),
-                ],
-                &["change", "revision"],
-            )
-        },
-        plan: |input, _| {
-            let change = string(input, "change").ok_or("change is required")?;
-            let revision = id(input, "revision")?;
-            let operation = optional_id(input, "operation_id")?;
+    write_tool!(
+        "propose_access_change",
+        "Propose one change of the access policy: set or remove a role, replace \
+         the whole ordered rule list, set the delegation cap or the chief list (global only). \
+         With operation_id it is that Operation's own policy, else the global \
+         one. Name the revision you read with the access tool. The server \
+         refuses what the person could not grant themselves, and a stale \
+         revision. Nothing changes until the person confirms it in the app. \
+         Needs access.manage.",
+        AccessChangeArgs,
+        |schema| plain_items(schema, "rules"),
+        |input, _| {
+            let revision = checked_id(&input.revision, "revision")?;
+            let operation = checked_optional_id(input.operation_id.as_deref(), "operation_id")?;
             let base = match operation {
                 Some(operation) => format!("/v1/user/operations/{}/access", encode(operation)),
                 None => "/v1/user/access".to_owned(),
             };
             let query = format!("?revision={}", encode(revision));
-            let (method, tail, body, summary) = match change {
-                "set_role" => {
-                    let role = id(input, "role")?;
-                    let mut body =
-                        json!({"actions": input.get("actions").cloned().unwrap_or(json!([]))});
-                    if let Some(description) = string(input, "description") {
-                        body["description"] = json!(description);
-                    }
-                    let summary = format!("Set role {role} to {}", body["actions"]);
+            let (method, tail, body, summary) = match input.change {
+                AccessChange::SetRole => {
+                    let role = need(&input.role, "role")?;
+                    let actions = input.actions.as_deref().unwrap_or_default();
+                    let summary = format!("Set role {role} to {}", shown(&actions));
                     (
                         Method::PUT,
                         format!("/roles/{}", encode(role)),
-                        Some(body),
+                        body_of(&RoleBody {
+                            actions,
+                            description: input.description.as_deref(),
+                        }),
                         summary,
                     )
                 }
-                "remove_role" => {
-                    let role = id(input, "role")?;
+                AccessChange::RemoveRole => {
+                    let role = need(&input.role, "role")?;
                     (
                         Method::DELETE,
                         format!("/roles/{}", encode(role)),
@@ -490,33 +896,33 @@ static WRITE_TOOLS: &[WriteTool] = &[
                         format!("Remove role {role}"),
                     )
                 }
-                "set_rules" => {
-                    let rules = input.get("rules").cloned().ok_or("rules is required")?;
-                    let summary = format!("Replace the rule list with {rules}");
+                AccessChange::SetRules => {
+                    let rules = input.rules.as_ref().ok_or("rules is required")?;
+                    let summary = format!("Replace the rule list with {}", shown(rules));
                     (
                         Method::PUT,
                         "/rules".to_owned(),
-                        Some(json!({ "rules": rules })),
+                        body_of(&RulesBody { rules }),
                         summary,
                     )
                 }
-                "set_delegable" if operation.is_none() => {
-                    let actions = input.get("actions").cloned().ok_or("actions is required")?;
-                    let summary = format!("Set the delegation cap to {actions}");
+                AccessChange::SetDelegable if operation.is_none() => {
+                    let actions = input.actions.as_ref().ok_or("actions is required")?;
+                    let summary = format!("Set the delegation cap to {}", shown(actions));
                     (
                         Method::PUT,
                         "/delegable".to_owned(),
-                        Some(json!({ "actions": actions })),
+                        body_of(&ActionsBody { actions }),
                         summary,
                     )
                 }
-                "set_chief" if operation.is_none() => {
-                    let chief = input.get("chief").cloned().ok_or("chief is required")?;
-                    let summary = format!("Set the chief list to {chief}");
+                AccessChange::SetChief if operation.is_none() => {
+                    let chief = input.chief.as_ref().ok_or("chief is required")?;
+                    let summary = format!("Set the chief list to {}", shown(chief));
                     (
                         Method::PUT,
                         "/chief".to_owned(),
-                        Some(json!({ "chief": chief })),
+                        body_of(&ChiefBody { chief }),
                         summary,
                     )
                 }
@@ -539,70 +945,60 @@ static WRITE_TOOLS: &[WriteTool] = &[
                 scope,
                 action: "access.manage",
             })
-        },
-    },
-    WriteTool {
-        name: "propose_account_change",
-        description: "Propose an account change: create one, disable or enable it, set its \
-                      groups (which also needs access.manage), or reset its password. A \
-                      password is never shown to you: the app shows it to the person once \
-                      after they confirm. Nothing changes until the person confirms it in \
-                      the app. Needs account.manage.",
-        schema: || {
-            object(
-                &[
-                    ("name", text("The account name.")),
-                    (
-                        "change",
-                        json!({"type": "string",
-                               "enum": ["create", "disable", "enable", "set_groups",
-                                        "reset_password"],
-                               "description": "What to do."}),
-                    ),
-                    ("groups", strings("The groups, for set_groups and create.")),
-                ],
-                &["name", "change"],
-            )
-        },
-        plan: |input, _| {
-            let name = id(input, "name")?;
-            let change = string(input, "change").ok_or("change is required")?;
+        }
+    ),
+    write_tool!(
+        "propose_account_change",
+        "Propose an account change: create one, disable or enable it, set its \
+         groups (which also needs access.manage), or reset its password. A \
+         password is never shown to you: the app shows it to the person once \
+         after they confirm. Nothing changes until the person confirms it in \
+         the app. Needs account.manage.",
+        AccountChangeArgs,
+        |input, _| {
+            let name = checked_id(&input.name, "name")?;
             let path = format!("/v1/user/accounts/{}", encode(name));
-            let (method, path, body, summary) = match change {
-                "create" => {
-                    let body = input
-                        .get("groups")
-                        .map_or(json!({}), |groups| json!({ "groups": groups }));
-                    (
-                        Method::PUT,
-                        path,
-                        Some(body),
-                        format!("Create account {name}"),
-                    )
-                }
-                "disable" => (
+            let (method, path, body, summary) = match input.change {
+                AccountChange::Create => (
                     Method::PUT,
                     path,
-                    Some(json!({"disabled": true})),
+                    body_of(&AccountBody {
+                        groups: input.groups.as_deref(),
+                        disabled: None,
+                    }),
+                    format!("Create account {name}"),
+                ),
+                AccountChange::Disable => (
+                    Method::PUT,
+                    path,
+                    body_of(&AccountBody {
+                        groups: None,
+                        disabled: Some(true),
+                    }),
                     format!("Disable account {name}"),
                 ),
-                "enable" => (
+                AccountChange::Enable => (
                     Method::PUT,
                     path,
-                    Some(json!({"disabled": false})),
+                    body_of(&AccountBody {
+                        groups: None,
+                        disabled: Some(false),
+                    }),
                     format!("Enable account {name}"),
                 ),
-                "set_groups" => {
-                    let groups = input.get("groups").cloned().ok_or("groups is required")?;
-                    let summary = format!("Set the groups of account {name} to {groups}");
+                AccountChange::SetGroups => {
+                    let groups = input.groups.as_deref().ok_or("groups is required")?;
                     (
                         Method::PUT,
                         path,
-                        Some(json!({ "groups": groups })),
-                        summary,
+                        body_of(&AccountBody {
+                            groups: Some(groups),
+                            disabled: None,
+                        }),
+                        format!("Set the groups of account {name} to {}", shown(&groups)),
                     )
                 }
-                "reset_password" => (
+                AccountChange::ResetPassword => (
                     Method::POST,
                     format!("{path}/secret"),
                     None,
@@ -610,7 +1006,6 @@ static WRITE_TOOLS: &[WriteTool] = &[
                         "Reset the password of account {name} (shown to the person once, not to me)"
                     ),
                 ),
-                _ => return Err("unknown change".to_owned()),
             };
             Ok(Draft {
                 summary,
@@ -618,29 +1013,19 @@ static WRITE_TOOLS: &[WriteTool] = &[
                 scope: Scope::Resource("config:accounts".to_owned()),
                 action: "account.manage",
             })
-        },
-    },
-    WriteTool {
-        name: "propose_charge_wake",
-        description: "Propose asking a charge (M's, an Operation's or a Station's) to run its \
-                      next turn now, as if its timer had fired: a check between its timer \
-                      turns. Nothing changes until the person confirms it in the app; a turn \
-                      already running is reported and no second one is asked for. Needs the \
-                      control of the charge's scope (mission.control on an Operation, \
-                      station.configure on a Station or M) and charge.converse.",
-        schema: || {
-            object(
-                &[(
-                    "scope",
-                    text(
-                        "The charge: `m`, `operation:CODENAME` or `station:ID`, as charges lists it.",
-                    ),
-                )],
-                &["scope"],
-            )
-        },
-        plan: |input, _| {
-            let scope = string(input, "scope").ok_or("scope is required")?;
+        }
+    ),
+    write_tool!(
+        "propose_charge_wake",
+        "Propose asking a charge (M's, an Operation's or a Station's) to run its \
+         next turn now, as if its timer had fired: a check between its timer \
+         turns. Nothing changes until the person confirms it in the app; a turn \
+         already running is reported and no second one is asked for. Needs the \
+         control of the charge's scope (mission.control on an Operation, \
+         station.configure on a Station or M) and charge.converse.",
+        ChargeWakeArgs,
+        |input, _| {
+            let scope = input.scope.as_str();
             let (rights, action) = match scope.parse::<ai6::ChargeScope>() {
                 Ok(ai6::ChargeScope::Operation(operation)) => {
                     (Scope::Operation(operation), "mission.control")
@@ -661,96 +1046,50 @@ static WRITE_TOOLS: &[WriteTool] = &[
                 scope: rights,
                 action,
             })
-        },
-    },
-    WriteTool {
-        name: "propose_class_authorization",
-        description: "Propose a class authorisation (a standing approval of a kind of \
-                      irreversible step) in an Operation. Nothing changes until the person \
-                      confirms it in the app. Needs approval.class.",
-        schema: || {
-            object(
-                &[
-                    operation(),
-                    ("kinds", strings("The kinds of step it approves.")),
-                    ("target_pattern", text("Which targets, as a pattern.")),
-                    (
-                        "agents",
-                        strings("Agents it covers (\"*\" for every Agent)."),
-                    ),
-                    ("roles", strings("Roles it covers.")),
-                    (
-                        "expires_in_secs",
-                        json!({"type": "integer", "description": "How long it lasts."}),
-                    ),
-                    (
-                        "max_uses",
-                        json!({"type": "integer", "description": "How often it may be used."}),
-                    ),
-                ],
-                &["operation_id", "kinds", "target_pattern", "expires_in_secs"],
-            )
-        },
-        plan: |input, _| {
-            let operation = id(input, "operation_id")?;
-            let pattern = string(input, "target_pattern").ok_or("target_pattern is required")?;
-            let mut body = json!({
-                "kinds": string_list(input, "kinds"),
-                "target_pattern": pattern,
-                "agents": string_list(input, "agents"),
-                "roles": string_list(input, "roles"),
-                "expires_in_secs": input.get("expires_in_secs").cloned().unwrap_or(json!(0)),
-            });
-            if let Some(uses) = input.get("max_uses") {
-                body["max_uses"] = uses.clone();
-            }
+        }
+    ),
+    write_tool!(
+        "propose_class_authorization",
+        "Propose a class authorisation (a standing approval of a kind of \
+         irreversible step) in an Operation. Nothing changes until the person \
+         confirms it in the app. Needs approval.class.",
+        ClassAuthorizationArgs,
+        |input, _| {
+            let operation = checked_id(&input.operation_id, "operation_id")?;
+            let pattern = &input.target_pattern;
             Ok(Draft {
                 summary: format!(
                     "Authorise {} steps on {pattern:?} in Operation {operation} for {} seconds",
-                    Value::Array(string_list(input, "kinds")),
-                    body["expires_in_secs"]
+                    shown(&input.kinds),
+                    input.expires_in_secs.0
                 ),
                 call: post(
                     format!(
                         "/v1/user/operations/{}/class-authorizations",
                         encode(operation)
                     ),
-                    Some(body),
+                    body_of(input),
                 ),
                 scope: Scope::Operation(operation.to_owned()),
                 action: "approval.class",
             })
-        },
-    },
-    WriteTool {
-        name: "propose_held_brief_decision",
-        description: "Propose releasing a held brief back to the queue, or refusing it. \
-                      Nothing changes until the person confirms it in the app. Needs \
-                      mission.create.",
-        schema: || {
-            object(
-                &[
-                    operation(),
-                    (
-                        "key",
-                        text("The held brief's key, as held_briefs lists it."),
-                    ),
-                    (
-                        "decision",
-                        json!({"type": "string", "enum": ["release", "refuse"]}),
-                    ),
-                    ("reason", text("Why, for a refusal.")),
-                ],
-                &["operation_id", "key", "decision"],
-            )
-        },
-        plan: |input, _| {
-            let operation = id(input, "operation_id")?;
-            let key = id(input, "key")?;
-            let decision = string(input, "decision").ok_or("decision is required")?;
-            let body = (decision == "refuse").then(|| match string(input, "reason") {
-                Some(reason) => json!({"reason": reason}),
-                None => json!({}),
+        }
+    ),
+    write_tool!(
+        "propose_held_brief_decision",
+        "Propose releasing a held brief back to the queue, or refusing it. \
+         Nothing changes until the person confirms it in the app. Needs \
+         mission.create.",
+        HeldBriefDecisionArgs,
+        |input, _| {
+            let operation = checked_id(&input.operation_id, "operation_id")?;
+            let key = checked_id(&input.key, "key")?;
+            let decision = input.decision.as_str();
+            let body = matches!(input.decision, HeldBriefDecision::Refuse).then(|| {
+                serde_json::to_value(ReasonBody {
+                    reason: input.reason.as_deref(),
+                })
+                .expect("a reason is written as JSON")
             });
             Ok(Draft {
                 summary: format!("{decision} held brief {key} in Operation {operation}"),
@@ -765,33 +1104,20 @@ static WRITE_TOOLS: &[WriteTool] = &[
                 scope: Scope::Operation(operation.to_owned()),
                 action: "mission.create",
             })
-        },
-    },
-    WriteTool {
-        name: "propose_issue_comment",
-        description: "Propose posting a comment on a linked issue, under the Operation's \
-                      identity with the person's name in a footer. On an issue with an open \
-                      question it is the answer, and the Mission resumes. Nothing changes \
-                      until the person confirms it in the app. Needs issue.comment.",
-        schema: || {
-            object(
-                &[
-                    operation(),
-                    (
-                        "mission_id",
-                        text("The Mission: its UID or any handle it had."),
-                    ),
-                    ("issue", text("The linked issue, as TRACKER:ITEM.")),
-                    ("body", text("The exact text to post.")),
-                ],
-                &["operation_id", "mission_id", "issue", "body"],
-            )
-        },
-        plan: |input, _| {
-            let operation = id(input, "operation_id")?;
-            let mission = id(input, "mission_id")?;
-            let issue = id(input, "issue")?;
-            let body = string(input, "body").ok_or("body is required")?;
+        }
+    ),
+    write_tool!(
+        "propose_issue_comment",
+        "Propose posting a comment on a linked issue, under the Operation's \
+         identity with the person's name in a footer. On an issue with an open \
+         question it is the answer, and the Mission resumes. Nothing changes \
+         until the person confirms it in the app. Needs issue.comment.",
+        IssueCommentArgs,
+        |input, _| {
+            let operation = checked_id(&input.operation_id, "operation_id")?;
+            let mission = checked_id(&input.mission_id, "mission_id")?;
+            let issue = checked_id(&input.issue, "issue")?;
+            let body = input.body.as_str();
             Ok(Draft {
                 summary: format!("comment on issue {issue}: {body}"),
                 call: post(
@@ -801,171 +1127,93 @@ static WRITE_TOOLS: &[WriteTool] = &[
                         encode(mission),
                         encode(issue)
                     ),
-                    Some(json!({"body": body})),
+                    body_of(&CommentBody { body }),
                 ),
                 scope: Scope::Operation(operation.to_owned()),
                 action: "issue.comment",
             })
-        },
-    },
-    WriteTool {
-        name: "propose_issue_create",
-        description: "Propose creating an issue in one of the Operation's trackers, as a child \
-                      of a linked issue when `parent` is set. The card shows the destination \
-                      and the exact text. Nothing changes until the person confirms it in the \
-                      app. Needs issue.create; a label that starts work also needs \
-                      mission.create.",
-        schema: || {
-            object(
-                &[
-                    operation(),
-                    ("tracker", text("The tracker instance to create it in.")),
-                    ("title", text("The title.")),
-                    ("body", text("The body, as Markdown.")),
-                    ("labels", strings("Labels to set.")),
-                    (
-                        "issue_type",
-                        text("The issue type, where the tracker has them."),
-                    ),
-                    ("priority", text("The priority, in the tracker's words.")),
-                    (
-                        "parent",
-                        text("The linked issue it is a child of, as TRACKER:ITEM."),
-                    ),
-                    ("mission", text("The Mission to link it to.")),
-                ],
-                &["operation_id", "tracker", "title"],
-            )
-        },
-        plan: |input, _| {
-            let operation = id(input, "operation_id")?;
-            let tracker = id(input, "tracker")?;
-            let title = string(input, "title").ok_or("title is required")?;
-            let mut body = Map::new();
-            for key in [
-                "tracker",
-                "title",
-                "body",
-                "labels",
-                "issue_type",
-                "priority",
-                "parent",
-                "mission",
-            ] {
-                if let Some(value) = input.get(key) {
-                    body.insert(key.to_owned(), value.clone());
-                }
-            }
+        }
+    ),
+    write_tool!(
+        "propose_issue_create",
+        "Propose creating an issue in one of the Operation's trackers, as a child \
+         of a linked issue when `parent` is set. The card shows the destination \
+         and the exact text. Nothing changes until the person confirms it in the \
+         app. Needs issue.create; a label that starts work also needs \
+         mission.create.",
+        IssueCreateArgs,
+        |input, _| {
+            let operation = checked_id(&input.operation_id, "operation_id")?;
+            let tracker = checked_id(&input.tracker, "tracker")?;
             Ok(Draft {
-                summary: format!("create an issue in {tracker}: {title}"),
+                summary: format!("create an issue in {tracker}: {}", input.title),
                 call: post(
                     format!("/v1/user/operations/{}/issues", encode(operation)),
-                    Some(Value::Object(body)),
+                    body_of(input),
                 ),
                 scope: Scope::Operation(operation.to_owned()),
                 action: "issue.create",
             })
-        },
-    },
-    WriteTool {
-        name: "propose_issue_link",
-        description: "Propose linking an issue to a Mission, accepting a link an Agent \
-                      proposed, or unlinking one. Nothing changes until the person confirms \
-                      it in the app. Needs issue.link.",
-        schema: || {
-            object(
-                &[
-                    operation(),
-                    (
-                        "mission_id",
-                        text("The Mission: its UID or any handle it had."),
-                    ),
-                    ("issue", text("The issue, as TRACKER:ITEM.")),
-                    (
-                        "decision",
-                        json!({"type": "string", "enum": ["link", "accept", "unlink"]}),
-                    ),
-                    (
-                        "relation",
-                        json!({"type": "string", "enum": ["related", "child", "parent", "mirror"]}),
-                    ),
-                ],
-                &["operation_id", "mission_id", "issue", "decision"],
-            )
-        },
-        plan: |input, _| {
-            let operation = id(input, "operation_id")?;
-            let mission = id(input, "mission_id")?;
-            let issue = id(input, "issue")?;
-            let decision = string(input, "decision").ok_or("decision is required")?;
+        }
+    ),
+    write_tool!(
+        "propose_issue_link",
+        "Propose linking an issue to a Mission, accepting a link an Agent \
+         proposed, or unlinking one. Nothing changes until the person confirms \
+         it in the app. Needs issue.link.",
+        IssueLinkArgs,
+        |input, _| {
+            let operation = checked_id(&input.operation_id, "operation_id")?;
+            let mission = checked_id(&input.mission_id, "mission_id")?;
+            let issue = checked_id(&input.issue, "issue")?;
             let base = format!(
                 "/v1/user/operations/{}/missions/{}/issues",
                 encode(operation),
                 encode(mission)
             );
-            let call = match decision {
-                "link" => {
-                    let mut body = json!({"issue": issue});
-                    if let Some(relation) = string(input, "relation") {
-                        body["relation"] = json!(relation);
-                    }
-                    post(base, Some(body))
-                }
-                "accept" => post(format!("{base}/{}/accept", encode(issue)), None),
-                "unlink" => Call {
+            let call = match input.decision {
+                IssueLinkDecision::Link => post(
+                    base,
+                    body_of(&LinkBody {
+                        issue,
+                        relation: input.relation,
+                    }),
+                ),
+                IssueLinkDecision::Accept => post(format!("{base}/{}/accept", encode(issue)), None),
+                IssueLinkDecision::Unlink => Call {
                     method: Method::DELETE,
                     path: format!("{base}/{}", encode(issue)),
                     body: None,
                 },
-                _ => return Err("decision is link, accept or unlink".to_owned()),
             };
             Ok(Draft {
-                summary: format!("{decision} issue {issue} on Mission {mission}"),
+                summary: format!(
+                    "{} issue {issue} on Mission {mission}",
+                    input.decision.as_str()
+                ),
                 call,
                 scope: Scope::Operation(operation.to_owned()),
                 action: "issue.link",
             })
-        },
-    },
-    WriteTool {
-        name: "propose_issue_proposal_decision",
-        description: "Propose approving or rejecting what an Agent asked to create. The card \
-                      shows the destination, the exact text, the fields it cannot carry over \
-                      and `mark_ready` when set. Nothing changes until the person confirms it \
-                      in the app. Needs issue.create; mark_ready also needs mission.create.",
-        schema: || {
-            object(
-                &[
-                    operation(),
-                    (
-                        "proposal",
-                        text("The proposal, as issue_proposals lists it."),
-                    ),
-                    (
-                        "decision",
-                        json!({"type": "string", "enum": ["approve", "reject"]}),
-                    ),
-                    ("mark_ready", json!({"type": "boolean"})),
-                    ("reason", text("Why, for a rejection.")),
-                ],
-                &["operation_id", "proposal", "decision"],
-            )
-        },
-        plan: |input, _| {
-            let operation = id(input, "operation_id")?;
-            let proposal = id(input, "proposal")?;
-            let decision = string(input, "decision").ok_or("decision is required")?;
-            let mark_ready = input.get("mark_ready").and_then(Value::as_bool) == Some(true);
-            if decision != "approve" && decision != "reject" {
-                return Err("decision is approve or reject".to_owned());
-            }
-            let body = if decision == "approve" {
-                json!({"mark_ready": mark_ready})
-            } else {
-                match string(input, "reason") {
-                    Some(reason) => json!({"reason": reason}),
-                    None => json!({}),
-                }
+        }
+    ),
+    write_tool!(
+        "propose_issue_proposal_decision",
+        "Propose approving or rejecting what an Agent asked to create. The card \
+         shows the destination, the exact text, the fields it cannot carry over \
+         and `mark_ready` when set. Nothing changes until the person confirms it \
+         in the app. Needs issue.create; mark_ready also needs mission.create.",
+        IssueProposalDecisionArgs,
+        |input, _| {
+            let operation = checked_id(&input.operation_id, "operation_id")?;
+            let proposal = checked_id(&input.proposal, "proposal")?;
+            let decision = input.decision.as_str();
+            let mark_ready = input.mark_ready == Some(true);
+            let body = match input.decision {
+                ProposalDecision::Approve => body_of(&ApproveBody { mark_ready }),
+                ProposalDecision::Reject => body_of(&ReasonBody {
+                    reason: input.reason.as_deref(),
+                }),
             };
             Ok(Draft {
                 summary: format!(
@@ -978,60 +1226,27 @@ static WRITE_TOOLS: &[WriteTool] = &[
                         encode(operation),
                         encode(proposal)
                     ),
-                    Some(body),
+                    body,
                 ),
                 scope: Scope::Operation(operation.to_owned()),
                 action: "issue.create",
             })
-        },
-    },
-    WriteTool {
-        name: "propose_issue_update",
-        description: "Propose changing a linked issue: labels, a workflow transition, closing \
-                      or reopening it, or its assignees. Nothing changes until the person \
-                      confirms it in the app. Needs issue.update.",
-        schema: || {
-            object(
-                &[
-                    operation(),
-                    (
-                        "mission_id",
-                        text("The Mission: its UID or any handle it had."),
-                    ),
-                    ("issue", text("The linked issue, as TRACKER:ITEM.")),
-                    ("add_labels", strings("Labels to add.")),
-                    ("remove_labels", strings("Labels to remove.")),
-                    ("transition", text("A workflow transition by name.")),
-                    ("close", json!({"type": "boolean"})),
-                    ("reopen", json!({"type": "boolean"})),
-                    ("add_assignees", strings("Assignees to add.")),
-                    ("remove_assignees", strings("Assignees to remove.")),
-                ],
-                &["operation_id", "mission_id", "issue"],
-            )
-        },
-        plan: |input, _| {
-            let operation = id(input, "operation_id")?;
-            let mission = id(input, "mission_id")?;
-            let issue = id(input, "issue")?;
-            let mut body = Map::new();
-            for key in [
-                "add_labels",
-                "remove_labels",
-                "transition",
-                "close",
-                "reopen",
-                "add_assignees",
-                "remove_assignees",
-            ] {
-                if let Some(value) = input.get(key) {
-                    body.insert(key.to_owned(), value.clone());
-                }
-            }
-            if body.is_empty() {
+        }
+    ),
+    write_tool!(
+        "propose_issue_update",
+        "Propose changing a linked issue: labels, a workflow transition, closing \
+         or reopening it, or its assignees. Nothing changes until the person \
+         confirms it in the app. Needs issue.update.",
+        IssueUpdateArgs,
+        |input, _| {
+            let operation = checked_id(&input.operation_id, "operation_id")?;
+            let mission = checked_id(&input.mission_id, "mission_id")?;
+            let issue = checked_id(&input.issue, "issue")?;
+            let body = serde_json::to_value(input).expect("an update is written as JSON");
+            if body.as_object().is_some_and(Map::is_empty) {
                 return Err("name something to change".to_owned());
             }
-            let body = Value::Object(body);
             Ok(Draft {
                 summary: format!("change issue {issue}: {body}"),
                 call: post(
@@ -1046,132 +1261,76 @@ static WRITE_TOOLS: &[WriteTool] = &[
                 scope: Scope::Operation(operation.to_owned()),
                 action: "issue.update",
             })
-        },
-    },
-    WriteTool {
-        name: "propose_mission",
-        description: "Propose queuing a new Mission in an Operation, with its title and \
-                      prompt. Find the Operation the person means (by its name or ID) and \
-                      ask only for the details still missing first. The app shows the \
-                      brief for them to edit, where it would run, and Confirm; nothing \
-                      changes until they confirm it. You are then told AI6's answer with \
-                      the Mission's ID: read it with `mission` to say how it stands. \
-                      Draft the brief in Markdown. Needs mission.create.",
-        schema: || {
-            object(
-                &[
-                    operation(),
-                    ("title", text("A short title.")),
-                    (
-                        "prompt",
-                        text(
-                            "The brief: what the Agent should do, in Markdown; cite an issue by its key (OPS-12, owner/repo#12) and a Mission by its ID.",
-                        ),
-                    ),
-                    ("agent_id", text("Only this Agent.")),
-                    ("role", text("The role the Mission needs.")),
-                    ("stations", strings("Only these Stations.")),
-                ],
-                &["operation_id", "title", "prompt"],
-            )
-        },
-        plan: |input, _| {
-            let operation = id(input, "operation_id")?;
-            let title = string(input, "title").ok_or("title is required")?;
-            let prompt = string(input, "prompt").ok_or("prompt is required")?;
-            let mut body = json!({"title": title, "prompt": prompt});
-            if let Some(agent) = optional_id(input, "agent_id")? {
-                body["agent_id"] = json!(agent);
-            }
-            if let Some(role) = optional_id(input, "role")? {
-                body["role"] = json!(role);
-            }
-            if input.contains_key("stations") {
-                body["stations"] = Value::Array(string_list(input, "stations"));
-            }
+        }
+    ),
+    write_tool!(
+        "propose_mission",
+        "Propose queuing a new Mission in an Operation, with its title and \
+         prompt. Find the Operation the person means (by its name or ID) and \
+         ask only for the details still missing first. The app shows the \
+         brief for them to edit, where it would run, and Confirm; nothing \
+         changes until they confirm it. You are then told AI6's answer with \
+         the Mission's ID: read it with `mission` to say how it stands. \
+         Draft the brief in Markdown. Needs mission.create.",
+        ProposeMissionArgs,
+        |input, _| {
+            let operation = checked_id(&input.operation_id, "operation_id")?;
+            checked_optional_id(input.agent_id.as_deref(), "agent_id")?;
+            checked_optional_id(input.role.as_deref(), "role")?;
             Ok(Draft {
-                summary: format!("Queue a Mission in Operation {operation}: {title}"),
+                summary: format!("Queue a Mission in Operation {operation}: {}", input.title),
                 call: post(
                     format!("/v1/user/operations/{}/missions", encode(operation)),
-                    Some(body),
+                    body_of(input),
                 ),
                 scope: Scope::Operation(operation.to_owned()),
                 action: "mission.create",
             })
-        },
-    },
-    WriteTool {
-        name: "propose_mission_control",
-        description: "Propose cancelling, retrying, resuming (with a message) or \
-                      interrupting a Mission. Nothing changes until the person confirms it \
-                      in the app. Needs mission.control.",
-        schema: || {
-            object(
-                &[
-                    operation(),
-                    (
-                        "mission_id",
-                        text("The Mission: its UID or any handle it had."),
-                    ),
-                    (
-                        "action",
-                        json!({"type": "string",
-                               "enum": ["cancel", "retry", "resume", "interrupt"]}),
-                    ),
-                    ("agent", text("Retry with this Agent.")),
-                    ("message", text("Resume with this message.")),
-                ],
-                &["operation_id", "mission_id", "action"],
-            )
-        },
-        plan: |input, proposal_id| {
-            let operation = id(input, "operation_id")?;
-            let mission = id(input, "mission_id")?;
-            let action = string(input, "action").ok_or("action is required")?;
-            let mut body = json!({"action": action, "idempotency_key": proposal_id});
-            if let Some(agent) = optional_id(input, "agent")? {
-                body["agent"] = json!(agent);
-            }
-            if let Some(message) = string(input, "message") {
-                body["message"] = json!(message);
-            }
+        }
+    ),
+    write_tool!(
+        "propose_mission_control",
+        "Propose cancelling, retrying, resuming (with a message) or \
+         interrupting a Mission. Nothing changes until the person confirms it \
+         in the app. Needs mission.control.",
+        MissionControlArgs,
+        |input, proposal_id| {
+            let operation = checked_id(&input.operation_id, "operation_id")?;
+            let mission = checked_id(&input.mission_id, "mission_id")?;
+            let agent = checked_optional_id(input.agent.as_deref(), "agent")?;
             Ok(Draft {
-                summary: format!("{action} Mission {mission} in Operation {operation}"),
+                summary: format!(
+                    "{} Mission {mission} in Operation {operation}",
+                    input.action.as_str()
+                ),
                 call: post(
                     format!(
                         "/v1/user/operations/{}/missions/{}/actions",
                         encode(operation),
                         encode(mission)
                     ),
-                    Some(body),
+                    body_of(&ControlBody {
+                        action: input.action,
+                        idempotency_key: proposal_id,
+                        agent,
+                        message: input.message.as_deref(),
+                    }),
                 ),
                 scope: Scope::Operation(operation.to_owned()),
                 action: "mission.control",
             })
-        },
-    },
-    WriteTool {
-        name: "propose_mission_proposal_decision",
-        description: "Propose approving (queuing) or rejecting a Mission an Agent proposed. \
-                      Nothing changes until the person confirms it in the app. Needs \
-                      mission.create.",
-        schema: || {
-            object(
-                &[
-                    operation(),
-                    ("proposal_id", text("As mission_proposals lists it.")),
-                    (
-                        "decision",
-                        json!({"type": "string", "enum": ["approve", "reject"]}),
-                    ),
-                ],
-                &["operation_id", "proposal_id", "decision"],
-            )
-        },
-        plan: |input, _| {
-            let operation = id(input, "operation_id")?;
-            let proposal = id(input, "proposal_id")?;
-            let decision = string(input, "decision").ok_or("decision is required")?;
+        }
+    ),
+    write_tool!(
+        "propose_mission_proposal_decision",
+        "Propose approving (queuing) or rejecting a Mission an Agent proposed. \
+         Nothing changes until the person confirms it in the app. Needs \
+         mission.create.",
+        MissionProposalDecisionArgs,
+        |input, _| {
+            let operation = checked_id(&input.operation_id, "operation_id")?;
+            let proposal = checked_id(&input.proposal_id, "proposal_id")?;
+            let decision = input.decision.as_str();
             Ok(Draft {
                 summary: format!("{decision} Mission proposal {proposal} in Operation {operation}"),
                 call: post(
@@ -1185,36 +1344,32 @@ static WRITE_TOOLS: &[WriteTool] = &[
                 scope: Scope::Operation(operation.to_owned()),
                 action: "mission.create",
             })
+        }
+    ),
+    write_tool!(
+        "propose_roster_edit",
+        "Propose adding or replacing one roster record (an Operation, Agent, \
+         role, cover, or your own [assistant] settings) with a definition: the \
+         keys of its table in the configuration files. The roster checks the \
+         whole roster when it is confirmed. Nothing changes until the person \
+         confirms it in the app; a setting looser than its default is named in \
+         the proposal. Needs roster.manage.",
+        RosterEditArgs,
+        |schema| {
+            // Any table of settings: the record's own kind says what its keys are.
+            schema
+                .property_mut("definition")
+                .expect("a roster edit takes a definition")
+                .remove_extra("additionalProperties");
         },
-    },
-    WriteTool {
-        name: "propose_roster_edit",
-        description: "Propose adding or replacing one roster record (an Operation, Agent, \
-                      role, cover, or your own [assistant] settings) with a definition: the \
-                      keys of its table in the configuration files. The roster checks the \
-                      whole roster when it is confirmed. Nothing changes until the person \
-                      confirms it in the app; a setting looser than its default is named in \
-                      the proposal. Needs roster.manage.",
-        schema: || {
-            object(
-                &[
-                    ("kind", roster_kind()),
-                    (
-                        "key",
-                        text("The record's key: Operation, codename, role, cover or assistant."),
-                    ),
-                    (
-                        "definition",
-                        json!({"type": "object", "description": "The record's settings."}),
-                    ),
-                ],
-                &["kind", "key", "definition"],
-            )
-        },
-        plan: |input, _| {
-            let kind = string(input, "kind").ok_or("kind is required")?;
-            let key = id(input, "key")?;
-            let definition = input.get("definition").cloned().unwrap_or(json!({}));
+        |input, _| {
+            let kind = input.kind.0.as_str();
+            let key = checked_id(&input.key, "key")?;
+            let definition = serde_json::to_value(guatiao_serde::Serializable::new(
+                &guatiao::Value::from(input.definition.clone()),
+                guatiao_serde::Presentation::default(),
+            ))
+            .expect("a definition is written as JSON");
             // What an `assistant` record changes is added by `WriteTool::draft`.
             let summary = format!("Set roster {kind}/{key} to {definition}");
             Ok(Draft {
@@ -1227,21 +1382,16 @@ static WRITE_TOOLS: &[WriteTool] = &[
                 scope: Scope::Resource("config:roster".to_owned()),
                 action: "roster.manage",
             })
-        },
-    },
-    WriteTool {
-        name: "propose_roster_removal",
-        description: "Propose removing one roster record. Nothing changes until the person \
-                      confirms it in the app. Needs roster.manage.",
-        schema: || {
-            object(
-                &[("kind", roster_kind()), ("key", text("The record's key."))],
-                &["kind", "key"],
-            )
-        },
-        plan: |input, _| {
-            let kind = string(input, "kind").ok_or("kind is required")?;
-            let key = id(input, "key")?;
+        }
+    ),
+    write_tool!(
+        "propose_roster_removal",
+        "Propose removing one roster record. Nothing changes until the person \
+         confirms it in the app. Needs roster.manage.",
+        RosterRemovalArgs,
+        |input, _| {
+            let kind = input.kind.0.as_str();
+            let key = checked_id(&input.key, "key")?;
             Ok(Draft {
                 summary: format!("Remove roster {kind}/{key}"),
                 call: Call {
@@ -1252,36 +1402,18 @@ static WRITE_TOOLS: &[WriteTool] = &[
                 scope: Scope::Resource("config:roster".to_owned()),
                 action: "roster.manage",
             })
-        },
-    },
-    WriteTool {
-        name: "propose_station_settings",
-        description: "Propose a Station's limits: concurrent Missions, and optionally the \
-                      free memory (MiB) and CPU (percent) past which it takes no new \
-                      Missions. Nothing changes until the person confirms it in the app. \
-                      Needs station.configure.",
-        schema: || {
-            object(
-                &[
-                    ("station_id", text("The Station.")),
-                    (
-                        "max_concurrent_missions",
-                        json!({"type": "integer", "description": "1 to 1,024."}),
-                    ),
-                    ("min_free_memory_mb", json!({"type": "integer"})),
-                    ("max_cpu_percent", json!({"type": "integer"})),
-                ],
-                &["station_id", "max_concurrent_missions"],
-            )
-        },
-        plan: |input, _| {
-            let station = id(input, "station_id")?;
-            let mut body = json!({"max_concurrent_missions": input["max_concurrent_missions"]});
-            for key in ["min_free_memory_mb", "max_cpu_percent"] {
-                if let Some(value) = input.get(key) {
-                    body[key] = value.clone();
-                }
-            }
+        }
+    ),
+    write_tool!(
+        "propose_station_settings",
+        "Propose a Station's limits: concurrent Missions, and optionally the \
+         free memory (MiB) and CPU (percent) past which it takes no new \
+         Missions. Nothing changes until the person confirms it in the app. \
+         Needs station.configure.",
+        StationSettingsArgs,
+        |input, _| {
+            let station = checked_id(&input.station_id, "station_id")?;
+            let body = serde_json::to_value(input).expect("limits are written as JSON");
             Ok(Draft {
                 summary: format!("Set Station {station}'s limits to {body}"),
                 call: Call {
@@ -1292,15 +1424,15 @@ static WRITE_TOOLS: &[WriteTool] = &[
                 scope: Scope::Resource(format!("station:{station}")),
                 action: "station.configure",
             })
-        },
-    },
-    WriteTool {
-        name: "propose_station_pairing",
-        description: "Propose withdrawing a Station's active pairing PIN. The person must confirm \
-                      the proposal in the app. Needs station.enroll.",
-        schema: || object(&[("station_id", text("The Station."))], &["station_id"]),
-        plan: |input, _| {
-            let station = id(input, "station_id")?;
+        }
+    ),
+    write_tool!(
+        "propose_station_pairing",
+        "Propose withdrawing a Station's active pairing PIN. The person must confirm \
+         the proposal in the app. Needs station.enroll.",
+        StationPairingArgs,
+        |input, _| {
+            let station = checked_id(&input.station_id, "station_id")?;
             Ok(Draft {
                 summary: format!("Withdraw any active pairing PIN on Station {station}."),
                 call: Call {
@@ -1311,9 +1443,24 @@ static WRITE_TOOLS: &[WriteTool] = &[
                 scope: Scope::Resource(format!("station:{station}")),
                 action: "station.enroll",
             })
-        },
-    },
+        }
+    ),
 ];
+
+#[derive(Serialize)]
+struct RulesBody<'a> {
+    rules: &'a [AccessRule],
+}
+
+#[derive(Serialize)]
+struct ActionsBody<'a> {
+    actions: &'a [String],
+}
+
+#[derive(Serialize)]
+struct ChiefBody<'a> {
+    chief: &'a [String],
+}
 
 #[cfg(test)]
 mod tests {

@@ -85,6 +85,7 @@ pub(super) fn control_of(scope: &str) -> Result<(Scope, &'static str), String> {
 
 pub(super) static MORE: &[WriteTool] = &[
     WriteTool {
+        typed: false,
         name: "propose_agent_change",
         description: "Propose a change of an Operation's Agents: set or remove an Agent role \
                       (set_role, body is the role with its id), lift a hold on an Agent or one \
@@ -252,6 +253,7 @@ pub(super) static MORE: &[WriteTool] = &[
         },
     },
     WriteTool {
+        typed: false,
         name: "propose_charge_change",
         description: "Propose acknowledging that the person saw a charge fail its last turns \
                       (ends its attention item), or restarting a charge: its standing Run ends \
@@ -290,6 +292,7 @@ pub(super) static MORE: &[WriteTool] = &[
         },
     },
     WriteTool {
+        typed: false,
         name: "propose_class_authorization_revoke",
         description: "Propose revoking a class authorisation of an Operation. Nothing changes \
                       until the person confirms it in the app. Needs approval.class.",
@@ -318,6 +321,7 @@ pub(super) static MORE: &[WriteTool] = &[
         },
     },
     WriteTool {
+        typed: false,
         name: "propose_compartment_change",
         description: "Propose a change of a compartment: set its description, actions, floor \
                       and limits (put, body is the record, as record_form shows), remove it, \
@@ -412,6 +416,7 @@ pub(super) static MORE: &[WriteTool] = &[
         },
     },
     WriteTool {
+        typed: false,
         name: "propose_green_ink",
         description: "Propose the person's decision on a request waiting for green ink: approve, \
                       reject (with a reason), rework (a note back to the Agent), say (a message \
@@ -475,6 +480,7 @@ pub(super) static MORE: &[WriteTool] = &[
         },
     },
     WriteTool {
+        typed: false,
         name: "propose_key_revoke",
         description: "Propose revoking one of the person's own API keys, by the id keys lists. \
                       Nothing changes until the person confirms it in the app; the route lets a \
@@ -491,6 +497,7 @@ pub(super) static MORE: &[WriteTool] = &[
         },
     },
     WriteTool {
+        typed: false,
         name: "propose_agent_link_revoke",
         description: "Propose revoking one of the person's links to their own agents, by the \
                       link_id agent_links lists. Nothing changes until the person confirms it in \
@@ -509,6 +516,7 @@ pub(super) static MORE: &[WriteTool] = &[
         },
     },
     WriteTool {
+        typed: false,
         name: "propose_agent_link_accept",
         description: "Propose confirming a pending link to the person's own agent, by the \
                       link_id agent_links lists, once the person has checked in the app that \
@@ -529,6 +537,7 @@ pub(super) static MORE: &[WriteTool] = &[
         },
     },
     WriteTool {
+        typed: false,
         name: "propose_library_approval",
         description: "Propose approving a library a Station found, by the file and digest \
                       libraries shows and the trust to give it (body: {file, digest, trust}). \
@@ -585,6 +594,7 @@ pub(super) static MORE: &[WriteTool] = &[
         },
     },
     WriteTool {
+        typed: false,
         name: "propose_mcp_tools",
         description: "Propose listing a configured MCP server's tools on a named Station. \
                       Only after the person confirms does the Station start the server's \
@@ -619,6 +629,7 @@ pub(super) static MORE: &[WriteTool] = &[
         },
     },
     WriteTool {
+        typed: false,
         name: "propose_mission_decision",
         description: "Propose a decision on a Mission: settle it with a reason (settle), \
                       withdraw it while it is queued (withdraw, optionally a note), rename its \
@@ -732,6 +743,7 @@ pub(super) static MORE: &[WriteTool] = &[
         },
     },
     WriteTool {
+        typed: false,
         name: "propose_mission_delete",
         description: "Propose deleting settled Missions (done or failed) with everything the \
                       Registry keeps by them: their Runs, final reports, ledger, usage, \
@@ -795,6 +807,7 @@ pub(super) static MORE: &[WriteTool] = &[
         },
     },
     WriteTool {
+        typed: false,
         name: "propose_run_delete",
         description: "Propose deleting an ended or lost Run (by its AI6 ID, as a Mission's \
                       history shows it) with its final report, harness context and share of \
@@ -822,6 +835,7 @@ pub(super) static MORE: &[WriteTool] = &[
         },
     },
     WriteTool {
+        typed: false,
         name: "propose_mission_backfill",
         description: "Propose recovering an Operation's historical Mission Reports and links \
                       from the Registry: closed Reports filed from finished Missions' retained \
@@ -847,6 +861,7 @@ pub(super) static MORE: &[WriteTool] = &[
         },
     },
     WriteTool {
+        typed: false,
         name: "propose_oo_preferences",
         description: "Propose replacing the person's own Outer Office preferences (theme, \
                       wallpaper, polling, page sizes and the other [oo] settings, as the \
@@ -877,6 +892,7 @@ pub(super) static MORE: &[WriteTool] = &[
         },
     },
     WriteTool {
+        typed: false,
         name: "propose_pool_change",
         description: "Propose a change of an account pool: lift an account's provider limit \
                       (clear_limit), ask for a fresh read of its usage (read_usage), forget its \
@@ -976,6 +992,7 @@ pub(super) static MORE: &[WriteTool] = &[
         },
     },
     WriteTool {
+        typed: false,
         name: "propose_report_change",
         description: "Propose a change of a Report: reopen it (reopen, with a reason), set its \
                       markings (mark, body {classification, handling, compartments, tearline}), \
@@ -1076,6 +1093,7 @@ pub(super) static MORE: &[WriteTool] = &[
         },
     },
     WriteTool {
+        typed: false,
         name: "propose_resources_apply",
         description: "Propose applying several roster records at once (records: a list of \
                       {kind, key, definition}; kind is operations, agents, roles, covers or \
@@ -1138,6 +1156,7 @@ pub(super) static MORE: &[WriteTool] = &[
         },
     },
     WriteTool {
+        typed: false,
         name: "propose_sleeper",
         description: "Propose acting on an Operation's Sleeper: authorize its current \
                       definition, revoke that, fire it now (optionally superseding a Run in \

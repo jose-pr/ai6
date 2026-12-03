@@ -405,3 +405,44 @@ async fn more_read_tools_name_the_member_of_a_malformed_typed_argument() {
         );
     }
 }
+
+#[tokio::test]
+async fn proposal_tools_name_the_member_of_a_malformed_typed_argument() {
+    let served = served(AssistantConfig::default()).await;
+    let (_app, job) = accepted(&served, &served.viewer, "Hello.").await;
+    for (tool, input, member) in [
+        (
+            "propose_mission_control",
+            r#"{"operation_id":7,"mission_id":"m","action":"cancel"}"#,
+            "operation_id",
+        ),
+        (
+            "propose_mission_control",
+            r#"{"operation_id":"G","mission_id":"m","action":"explode"}"#,
+            "action",
+        ),
+        (
+            "propose_access_change",
+            r#"{"change":"set_rules","revision":"r","rules":[{"propagate":"yes"}]}"#,
+            "propagate",
+        ),
+        (
+            "propose_station_settings",
+            r#"{"station_id":"hq","max_concurrent_missions":-1}"#,
+            "max_concurrent_missions",
+        ),
+        (
+            "propose_roster_edit",
+            r#"{"kind":"agents","key":"k","definition":7}"#,
+            "definition",
+        ),
+    ] {
+        let reply = called(&served, &job.mcp_token, tool, input).await;
+        assert_eq!(reply["result"]["isError"], true, "{tool}: {reply}");
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.contains(&format!("the arguments of {tool}:")) && text.contains(member),
+            "{tool}: {text}"
+        );
+    }
+}
